@@ -107,9 +107,10 @@ struct RunPodQuote {
     double highest = 0;
     QString text; // the whole question
 };
-// The GPU a new instance starts with (the window fills it in once the catalog answers): the cheapest priced one with at least 24 GB
-// that RunPod does not say is gone (availability NONE), else the cheapest priced one; empty when nothing has a price.
-QString defaultRunPodGpu(const QList<RunPodGpu> &catalog);
+// The GPU a new instance starts with (the window fills it in once the catalog answers, and the picker's Recommended): the cheapest
+// priced one with at least `minGb` that RunPod does not say is gone (availability NONE), else the cheapest priced one; empty when
+// nothing has a price.
+QString defaultRunPodGpu(const QList<RunPodGpu> &catalog, int minGb = 24);
 
 // Refuses (usage) a GPU the catalog has no price for, none chosen, or a budget under six minutes of the dearest GPU.
 Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<RunPodGpu> &catalog);

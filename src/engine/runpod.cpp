@@ -564,14 +564,14 @@ struct RunPod::Attempt {
     Done done;
 };
 
-QString defaultRunPodGpu(const QList<RunPodGpu> &catalog) {
+QString defaultRunPodGpu(const QList<RunPodGpu> &catalog, int minGb) {
     const RunPodGpu *best = nullptr, *roomy = nullptr;
     for (const RunPodGpu &gpu : catalog) {
         if (gpu.pricePerHour <= 0)
             continue;
         if (!best || gpu.pricePerHour < best->pricePerHour)
             best = &gpu;
-        if (gpu.memoryGb >= 24 && gpu.availability != QLatin1String("NONE") && (!roomy || gpu.pricePerHour < roomy->pricePerHour))
+        if (gpu.memoryGb >= minGb && gpu.availability != QLatin1String("NONE") && (!roomy || gpu.pricePerHour < roomy->pricePerHour))
             roomy = &gpu;
     }
     return roomy ? roomy->id : best ? best->id : QString();

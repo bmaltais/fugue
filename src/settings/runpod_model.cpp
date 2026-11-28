@@ -132,6 +132,7 @@ void RunPodModel::loadGpus(const QString &name) {
     emit gpusChanged();
     pod->gpus([this, name](const Result<QList<RunPodGpu>> &list) {
         m_gpus.clear();
+        m_catalog.clear();
         if (!list) {
             m_gpusState = QStringLiteral("failed");
             say(list.errors().first().message);
@@ -139,6 +140,7 @@ void RunPodModel::loadGpus(const QString &name) {
             return;
         }
         m_gpusState.clear();
+        m_catalog = list.value();
         for (const RunPodGpu &gpu : list.value())
             m_gpus.append(QVariantMap{{"id", gpu.id}, {"name", gpu.name}, {"memoryGb", gpu.memoryGb}, {"price", gpu.pricePerHour},
                                       {"priceText", tr("%1 per hour").arg(moneyText(gpu.pricePerHour))}, {"availability", gpu.availability}});
@@ -161,6 +163,16 @@ void RunPodModel::ensureGpus(const QString &name) {
     if (m_gpusAsked == key + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud)
         return; // loaded, or failed, for this key and cloud: the refresh asks again
     loadGpus(name);
+}
+
+QString RunPodModel::gpuSummary(const QString &name) const {
+    RunPod *pod = manager(name);
+    return pod ? RunPodGpuPicker::summary(RunPodSettings::fromInstance(pod->instance()).gpus, m_catalog) : QString();
+}
+
+void RunPodModel::openPicker(const QString &name) {
+    if (RunPod *pod = manager(name))
+        m_picker.open(m_catalog, RunPodSettings::fromInstance(pod->instance()).gpus);
 }
 
 QString RunPodModel::startSummary(const QString &name) const {
