@@ -35,6 +35,8 @@ struct RemoteResult {
 class RemoteShell {
 public:
     virtual ~RemoteShell() = default;
+    // false while a rollback runs: a Ctrl-C must not stop the command that puts things back.
+    virtual void setCancellable(bool) {}
     virtual RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) = 0;
 };
 
@@ -44,6 +46,7 @@ class SshShell : public RemoteShell {
 public:
     explicit SshShell(QString host, std::function<bool()> cancelled = {});
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override;
+    void setCancellable(bool on) override { m_cancellable = on; }
     // A host that ssh could take for an option, or that has a character a config name never has.
     static bool validHost(const QString &host);
     // The ssh arguments: the host and `/bin/sh -s`, a command that every login shell (fish, csh, nu...) takes as it is. The command
@@ -56,6 +59,7 @@ public:
 private:
     QString m_host;
     std::function<bool()> m_cancelled;
+    bool m_cancellable = true;
 };
 
 // What the host is, from detectRemote().
@@ -207,6 +211,11 @@ struct PairCallbacks {
     std::function<void(int index, const PairStep &step, bool ok)> stepDone;
     std::function<void(const QString &line)> line;
     std::function<bool()> cancelled;
+    // Called with the provider as it would be saved (address and key), after the unit runs and before the entry is written: the check
+    // that the helper answers. Errors from it (an error, not a warning) roll the host back and nothing is written here.
+    std::function<Errors(const ProviderInstance &)> verify;
+    // Asked before a rollback that follows a failed `verify` (a person may prefer to look at the new helper first). Null: yes.
+    std::function<bool()> confirmRollback;
 };
 
 struct PairOutcome {

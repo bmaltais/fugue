@@ -132,30 +132,44 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
-// Puts the staged program and libraries live: the program by one rename with the old one kept as `.prev` (a hard link), the
-// libraries moved aside as `lib.prev`, the unit's old text as `.prev`. The rollback undoes exactly this.
+// Puts the staged program and libraries live. What this run is about to replace is saved first, as `.prev`, after any `.prev` of an
+// earlier run is deleted, so the rollback restores only what this run saved: the program (a hard link), the libraries (moved aside)
+// and the unit's text (a copy; the unit itself is written by the next step).
 QString switchScript(const Paths &paths, const QString &backend) {
-    const QString stage = shellQuote(paths.stage), bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev"));
+    const QString stage = shellQuote(paths.stage), bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")),
+                  libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit);
     return QStringLiteral("set -e\n"
+                          "rm -f %5.prev %6.prev\n"
                           "rm -rf %3\n"
+                          "if [ -e %5 ]; then ln -f %5 %5.prev; fi\n"
+                          "if [ -e %6 ]; then cp -p %6 %6.prev; fi\n"
                           "if [ -d %1/lib ]; then\n"
                           "  if [ -d %2 ]; then mv %2 %3; fi\n"
                           "  mv %1/lib %2\n"
                           "fi\n"
                           "chmod 755 %1/fugue-helper-%4\n"
-                          "if [ -e %5 ]; then ln -f %5 %5.prev; else rm -f %5.prev; fi\n"
                           "mv -f %1/fugue-helper-%4 %5\n"
                           "rm -rf %1")
-        .arg(stage, lib, libPrev, backend, bin);
+        .arg(stage, lib, libPrev, backend, bin, unit);
 }
 
+// Puts back what the switch saved (each `.prev` only if it is there), and restarts. With nothing saved this was a first install:
+// the new unit is stopped and disabled instead.
 QString rollbackScript(const Paths &paths) {
     const QString bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit);
     return QStringLiteral("set -e\n"
-                          "if [ ! -e %1.prev ]; then echo 'nothing to go back to: this was a first install'; exit 0; fi\n"
-                          "mv -f %1.prev %1\n"
-                          "if [ -d %2 ]; then rm -rf %3 && mv %2 %3; fi\n"
-                          "if [ -e %4.prev ]; then mv -f %4.prev %4; fi\n"
+                          "did=0\n"
+                          "if [ -e %1.prev ]; then\n"
+                          "  if [ %1.prev -ef %1 ]; then rm -f %1.prev; else mv -f %1.prev %1; fi\n"
+                          "  did=1\n"
+                          "fi\n"
+                          "if [ -d %2 ]; then rm -rf %3 && mv %2 %3; did=1; fi\n"
+                          "if [ -e %4.prev ]; then mv -f %4.prev %4; did=1; fi\n"
+                          "if [ $did = 0 ]; then\n"
+                          "  systemctl --user disable --now fugue-helper.service || true\n"
+                          "  echo 'nothing to go back to: this was a first install, so the new helper is stopped and disabled'\n"
+                          "  exit 0\n"
+                          "fi\n"
                           "systemctl --user daemon-reload\n"
                           "systemctl --user restart fugue-helper.service")
         .arg(bin, libPrev, lib, unit);
@@ -207,7 +221,7 @@ AddressKind classifyAddress(const QString &address) {
         }
     }
     if (isFour) {
-        if ((four >> 24) == 0 || four == 0xffffffffu || (four >> 28) >= 0xe)
+        if ((four >> 24) == 0 || four == 0xffffffffu || (four >> 28) >= 0xe || (four >> 16) == 0xa9fe)
             return AddressKind::Refused; // 0.0.0.0/8, broadcast, multicast and the reserved class
         if ((four >> 24) == 127 || (four & 0xffc00000u) == 0x64400000u)
             return AddressKind::Trusted; // loopback, 100.64.0.0/10
@@ -488,7 +502,7 @@ RemoteState parseDetection(const QString &text) {
                 state.dropInExec = true;
     };
     for (const QString &line : cat.split(QLatin1Char('\n'))) {
-        if (line.startsWith(QLatin1String("# /"))) {
+        if (line.startsWith(QLatin1String("# /")) && (header.isEmpty() || line.contains(QLatin1String(".d/")))) {
             endSection();
             if (!header.isEmpty())
                 first = false;
@@ -615,6 +629,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                                      .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
                                           shellQuote(paths.lib + QStringLiteral("/.stage")), shellQuote(paths.lib)));
         }
+        plan.steps << remote(QStringLiteral("Remove the build folder (if there is one)"),
+                             QStringLiteral("set -e\nrm -rf %1\nrmdir %2 2>/dev/null || true").arg(shellQuote(paths.build), shellQuote(dirOf(paths.build))));
         if (options.forgetKey) {
             plan.steps << remote(QStringLiteral("Remove the key file"), QStringLiteral("rm -f %1").arg(shellQuote(paths.key)));
         } else if (state.keyExists || (state.hasUnit && !state.unitKeyFile.isEmpty())) {
@@ -774,8 +790,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         stageStep.showOutput = true;
         plan.steps << stageStep;
     } else {
-        PairStep upload = remote(QStringLiteral("Copy helper/ and bin/build-helper to the host"),
-                                 QStringLiteral("rm -rf %1 && mkdir -p %1 && tar -xf - -C %1").arg(shellQuote(paths.build)));
+        PairStep upload = remote(QStringLiteral("Copy helper/ and bin/build-helper to the host (the build folder %1 stays, so the next upgrade builds incrementally)").arg(show(paths.build)),
+                                 QStringLiteral("rm -rf %1/helper %1/bin && mkdir -p %1 && tar -xf - -C %1").arg(shellQuote(paths.build)));
         if (options.allowDirty) {
             upload.localStdinArgv = {QStringLiteral("tar"), QStringLiteral("-cf"), QStringLiteral("-"), QStringLiteral("--exclude=helper/build*"), QStringLiteral("helper"), QStringLiteral("bin/build-helper")};
             upload.stdinNote = QStringLiteral("helper/ and bin/build-helper as they are on disk (tar)");
@@ -789,8 +805,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                                 QStringLiteral("cd %1 && %2bin/build-helper cuda").arg(shellQuote(paths.build), options.jobsNice ? QStringLiteral("nice -n 15 ") : QString()));
         build.showOutput = true;
         plan.steps << build;
-        plan.steps << remote(QStringLiteral("Stage the built helper and remove the build folder"),
-                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/\nrm -rf %2")
+        plan.steps << remote(QStringLiteral("Stage the built helper"),
+                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/")
                                  .arg(shellQuote(paths.stage), shellQuote(paths.build)));
     }
     plan.steps << remote(QStringLiteral("Make a key if the host has none"),
@@ -807,9 +823,9 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     plan.steps << readKey;
     // From here on a failure puts the old program, libraries and unit back.
     plan.rollbackFrom = plan.steps.size();
-    plan.steps << remote(QStringLiteral("Switch to the new program (the old one stays as .prev)"), switchScript(paths, backend));
-    PairStep unit = remote(QStringLiteral("Write the unit (the old text stays as .prev)"),
-                           QStringLiteral("set -e\nif [ -e %1 ]; then cp -p %1 %1.prev; else rm -f %1.prev; fi\ncat > %1.new\nmv -f %1.new %1").arg(shellQuote(paths.unit)));
+    plan.steps << remote(QStringLiteral("Switch to the new program (what it replaces is kept as .prev; a failure from here on, or a helper that does not answer, puts it back)"), switchScript(paths, backend));
+    PairStep unit = remote(QStringLiteral("Write the unit"),
+                           QStringLiteral("set -e\ncat > %1.new\nmv -f %1.new %1").arg(shellQuote(paths.unit)));
     unit.stdinBytes = plan.unitText.toUtf8();
     unit.stdinNote = QStringLiteral("the unit file below (%1 lines)").arg(plan.unitText.count(QLatin1Char('\n')));
     plan.steps << unit;
@@ -817,7 +833,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.steps << remote(QStringLiteral("Let the helper run without a login session"), QStringLiteral("loginctl enable-linger \"$(id -un)\""));
     plan.steps << remote(QStringLiteral("Enable and start the helper"),
                          QStringLiteral("set -e\nsystemctl --user daemon-reload\nsystemctl --user enable fugue-helper.service\nsystemctl --user restart fugue-helper.service\n"
-                                        "for i in 1 2 3 4 5 6; do systemctl --user is-active --quiet fugue-helper.service && break; sleep 1; done\n"
+                                        "for i in $(seq 1 30); do systemctl --user is-active --quiet fugue-helper.service && break; sleep 1; done\n"
                                         "if ! systemctl --user is-active --quiet fugue-helper.service; then\n"
                                         "  journalctl --user -u fugue-helper.service -n 15 --no-pager >&2 || true\n"
                                         "  echo 'fugue-helper.service is not running' >&2\n"
@@ -850,7 +866,7 @@ QByteArray SshShell::scriptFor(const QString &command, const QByteArray &payload
     QString tag = QStringLiteral("FUGUE_PAIR_EOF");
     for (int n = 0; command.contains(QLatin1Char('\n') + tag + QLatin1Char('\n')) || command.startsWith(tag + QLatin1Char('\n')) || command.endsWith(QLatin1Char('\n') + tag); ++n)
         tag = QStringLiteral("FUGUE_PAIR_EOF_%1").arg(n);
-    QByteArray out;
+    QByteArray out = "set -e\n";
     out += "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair-run.XXXXXX\") || exit 1\n"
            "trap 'rm -rf \"$d\"' EXIT\n";
     out += "cat > \"$d/script\" <<'" + tag.toUtf8() + "'\n" + command.toUtf8() + "\n" + tag.toUtf8() + "\n";
@@ -909,7 +925,7 @@ RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes,
     const QByteArray sendBytes = scriptFor(command, stdinBytes);
     qint64 sent = 0;
     while (process.state() != QProcess::NotRunning) {
-        if (m_cancelled && m_cancelled()) {
+        if (m_cancellable && m_cancelled && m_cancelled()) {
             process.kill();
             process.waitForFinished(2000);
             result.exitCode = -1;
@@ -965,7 +981,9 @@ PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const Pair
     std::function<void(const QString &)> shown;
     if (callbacks.line)
         shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+    shell.setCancellable(false);
     const RemoteResult result = shell.run(plan.rollback.command, {}, shown);
+    shell.setCancellable(true);
     if (result.exitCode != 0) {
         outcome.errors << stepFailed(plan.rollback, result);
         return outcome;
@@ -988,6 +1006,11 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
         if (callbacks.cancelled && callbacks.cancelled()) {
             outcome.errors << problem(QStringLiteral("cancelled"), QStringLiteral("Stopped before \"%1\".").arg(step.title),
                                       QStringLiteral("Run the same command again to continue."));
+            if (plan.rollbackFrom >= 0 && index > plan.rollbackFrom) { // the switch happened: leave nothing half done
+                const PairOutcome back = rollbackPairing(plan, shell, callbacks);
+                outcome.rolledBack = back.rolledBack;
+                outcome.errors << back.errors;
+            }
             return outcome;
         }
         if (callbacks.stepStarted)
@@ -1033,6 +1056,22 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
         }
         case PairStep::Kind::SaveProvider:
         case PairStep::Kind::RemoveProvider: {
+            if (step.kind == PairStep::Kind::SaveProvider && callbacks.verify) {
+                // The helper must answer before the entry is written, so the entry here always matches the helper that runs.
+                ProviderInstance candidate = provider;
+                candidate.key = key;
+                const Errors verdict = callbacks.verify(candidate);
+                if (hasErrors(verdict)) {
+                    outcome.errors << verdict;
+                    if (!callbacks.confirmRollback || callbacks.confirmRollback()) {
+                        const PairOutcome back = rollbackPairing(plan, shell, callbacks);
+                        outcome.rolledBack = back.rolledBack;
+                        outcome.errors << back.errors;
+                    }
+                    ok = false;
+                    break;
+                }
+            }
             Result<QList<ProviderInstance>> loaded = loadForWrite(providersPath);
             if (!loaded) {
                 outcome.errors << loaded.errors();

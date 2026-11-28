@@ -13,7 +13,9 @@
 #include "cli/terminal.h"
 #include "fugue_version.h"
 #include "engine/sandbox.h"
+#include <QElapsedTimer>
 #include <QProcess>
+#include <algorithm>
 #include <QTimer>
 #include "engine/host_models.h"
 #include "engine/pairing.h"
@@ -94,11 +96,17 @@ QJsonObject planJson(const PairPlan &plan) {
 QJsonObject checkHost(const ProviderInstance &instance, QStringList &lines, Errors &warnings) {
     QJsonObject result;
     QMap<QString, Description> answered;
-    for (int attempt = 0; attempt < 3 && !answered.contains(instance.name) && !stopRequested(); ++attempt) {
-        if (attempt > 0) { // it may still be starting
+    // It may still be starting (a first start loads nothing, but the service can be slow to bind): ask for up to a minute, backing off.
+    QElapsedTimer waited;
+    waited.start();
+    int pause = 1000;
+    for (int attempt = 0; !answered.contains(instance.name) && !stopRequested() && (attempt == 0 || waited.elapsed() < 60000); ++attempt) {
+        if (attempt > 0) {
+            say(QStringLiteral("  the helper does not answer yet, asking again in %1 s").arg(pause / 1000));
             QEventLoop wait;
-            QTimer::singleShot(3000, &wait, &QEventLoop::quit);
+            QTimer::singleShot(pause, &wait, &QEventLoop::quit);
             wait.exec();
+            pause = std::min(pause * 2, 10000);
         }
         QEventLoop loop;
         probePairedHelpers({instance}, [&](const QMap<QString, Description> &got) {
@@ -199,7 +207,7 @@ Reply pairHost(const Command &command, Context &context) {
     // Read the host, plan, and settle what the plan needs the person for (the model folders, the links), then ask once.
     PairPlan plan;
     RemoteState state;
-    for (int round = 0; round < 3; ++round) {
+    for (int round = 0; round < 6; ++round) {
         const Result<RemoteState> detected = detectRemote(shell, options.models, showRead);
         if (!detected)
             return Reply::failure(detected.errors());
@@ -224,7 +232,7 @@ Reply pairHost(const Command &command, Context &context) {
                                                 QStringLiteral("%1 is not a tailnet or loopback address: the key and the pictures would cross the network in clear over http.").arg(safe(plan.confirmAddress)),
                                                 QStringLiteral("Run this in a terminal to agree, or use the host's tailnet address (--listen).")));
             say(QStringLiteral("The helper would listen on %1, which is not on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48) or this host. The key and all data cross the network unencrypted over http.").arg(safe(plan.confirmAddress)));
-            if (yesNo(QStringLiteral("Listen there anyway?")) != Answer::Yes)
+            if (yesNo(QStringLiteral("Listen there anyway?"), true) != Answer::Yes)
                 return Reply::failure(makeError(QStringLiteral("cancelled"), QStringLiteral("Nothing was changed."), QStringLiteral("Join the host to your tailnet and run it again.")));
             options.allowOtherAddress = true;
             options.listen = plan.confirmAddress;
@@ -245,6 +253,9 @@ Reply pairHost(const Command &command, Context &context) {
     }
     if (!plan.ok())
         return Reply::failure(plan.problems);
+    if (plan.needsModels || !plan.confirmAddress.isEmpty() || (!options.remove && plan.steps.isEmpty()))
+        return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("The plan could not be settled: the answers keep changing what it needs."),
+                                        QStringLiteral("Name the folders (--models) and the address (--listen) explicitly.")));
     Errors warnings = plan.problems; // only warnings are left
 
     // Lingering is its own question (it lets the helper run with nobody logged in), asked before the plan so the plan shows it.
@@ -279,23 +290,28 @@ Reply pairHost(const Command &command, Context &context) {
     callbacks.cancelled = [] { return stopRequested(); };
     callbacks.stepStarted = [](int index, const PairStep &step) { say(index < 0 ? QStringLiteral("[rollback] %1").arg(step.title) : QStringLiteral("[%1] %2").arg(index + 1).arg(step.title)); };
     callbacks.line = [](const QString &line) { say(QStringLiteral("    %1").arg(line)); };
+    // The helper must answer before the entry here is written; if not, the host goes back to what it had (a person is asked first).
+    QStringList checkLines;
+    Errors checkWarnings;
+    QJsonObject check;
+    if (!options.remove) {
+        callbacks.verify = [&](const ProviderInstance &candidate) {
+            check = checkHost(candidate, checkLines, checkWarnings);
+            if (check.value("answers").toBool())
+                return Errors();
+            return Errors{makeError(QStringLiteral("provider_unreachable"), QStringLiteral("The helper started on %1 but does not answer at %2.").arg(safe(host), candidate.address),
+                                    QStringLiteral("See: journalctl --user -u fugue-helper on the host. The entry here was not written."))};
+        };
+        callbacks.confirmRollback = [] {
+            if (!onTerminal())
+                return true;
+            say(QStringLiteral("The new helper does not answer."));
+            return yesNo(QStringLiteral("Put the previous helper back (no leaves the new one running to look at)?"), true) == Answer::Yes;
+        };
+    }
     const PairOutcome outcome = runPairing(plan, shell, providersPath(), callbacks);
     if (!outcome.ok)
         return Reply::failure(outcome.errors);
-    if (!options.remove && plan.rollbackFrom >= 0) {
-        // The unit runs; does it answer? If not, the previous helper goes back (a first install has none: it stays, said plainly).
-        QStringList probeLines;
-        Errors probeWarnings;
-        const QJsonObject check = checkHost(outcome.provider, probeLines, probeWarnings);
-        if (!check.value("answers").toBool()) {
-            const PairOutcome back = rollbackPairing(plan, shell, callbacks);
-            Error error = makeError(QStringLiteral("provider_unreachable"), QStringLiteral("The helper started on %1 but does not answer at %2.").arg(safe(host), outcome.provider.address),
-                                    back.rolledBack ? QStringLiteral("The previous helper was put back and restarted. See: journalctl --user -u fugue-helper on the host.")
-                                                    : QStringLiteral("There was no previous helper to go back to. See: journalctl --user -u fugue-helper on the host."));
-            return Reply::failure(Errors{error} + back.errors);
-        }
-    }
-
     QJsonObject data = planJson(plan);
     data.insert("host", host);
     QStringList lines;
@@ -304,7 +320,9 @@ Reply pairHost(const Command &command, Context &context) {
         data.insert("removed", true);
     } else {
         lines << QStringLiteral("%1 is paired as \"%2\" at %3 (%4).").arg(safe(host), outcome.provider.name, outcome.provider.address, plan.mode);
-        data.insert("check", checkHost(outcome.provider, lines, warnings));
+        lines << checkLines;
+        warnings << checkWarnings;
+        data.insert("check", check);
     }
     Reply reply = Reply::success(data, lines.join(QLatin1Char('\n')));
     reply.errors = warnings;

@@ -110,7 +110,8 @@ struct Command {
 // up on PATH when not absolute.
 Command build(const Profile &profile);
 
-// `text` with its control characters made spaces (escape sequences, the other C0 characters, DEL and C1), so a program's
+// `text` with its control characters made spaces (escape sequences, the other C0 characters, DEL and C1, and the bidirectional
+// overrides and isolates U+202A-202E and U+2066-2069 that make text read differently from what it is), so a program's
 // words can never drive a terminal: a tab stays, and newlines when `keepNewlines`. For everything a program says that reaches
 // a terminal, a log or an error message.
 QString printable(QString text, bool keepNewlines = false);
