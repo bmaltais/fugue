@@ -173,6 +173,10 @@ The generation helper, stable-diffusion.cpp with Fugue's stage patch, builds on 
 bin/build-helper cuda    # or vulkan, cpu; into build-helper-<backend>/
 ```
 
+## Community
+
+Join the [Fugue Discord](https://discord.gg/BFv8Qz6Nyv) to ask questions, share workflows, and contribute.
+
 ## License
 
 MIT.
