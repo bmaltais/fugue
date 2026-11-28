@@ -4,7 +4,9 @@
 #   FUGUE_HELPER_KEY=<32 or more bytes>        the key, or
 #   FUGUE_HELPER_KEY_FILE=/run/secrets/<name>  a mounted secret holding it (the first line, trimmed)
 #   PORT (8765), FUGUE_MODELS (/workspace/models: folders separated by :)
-#   FUGUE_HELPER_CACHE=<dir>                   adds `--cache <dir>` when this helper has the option (fetch by source)
+#   FUGUE_HELPER_CACHE=<dir>                   where fetched models go (default /workspace/cache; empty: no fetching); passed as
+#                                              `--cache` when this helper has it. It must not overlap FUGUE_MODELS: the helper refuses.
+#   FUGUE_HELPER_CACHE_MAX=<GB>                optional, passed as `--cache-max`
 #   FUGUE_HELPER_ARGS                          more helper options, each checked against the helper's own usage text
 #
 # It listens on 0.0.0.0: inside a container that is the container's own network, and the platform's proxy (a RunPod pod's
@@ -47,9 +49,14 @@ mkdir -p "${models%%:*}" 2>/dev/null || true
 usage="$("$helper" --serve-http 2>&1 || true)"
 has_option() { grep -q -e "$1" <<<"$usage"; }
 args=(--serve-http --listen 0.0.0.0 --port "${PORT:-8765}" --key-file "$dir/helper.key" --models "$models")
-if [[ -n ${FUGUE_HELPER_CACHE:-} ]]; then
-  has_option -- --cache || die "FUGUE_HELPER_CACHE is set, but this helper has no --cache option"
-  args+=(--cache "$FUGUE_HELPER_CACHE")
+cache="${FUGUE_HELPER_CACHE-/workspace/cache}"
+if [[ -n $cache ]]; then
+  if has_option -- --cache; then
+    args+=(--cache "$cache")
+    [[ -z ${FUGUE_HELPER_CACHE_MAX:-} ]] || args+=(--cache-max "$FUGUE_HELPER_CACHE_MAX")
+  elif [[ -n ${FUGUE_HELPER_CACHE+set} ]]; then
+    die "FUGUE_HELPER_CACHE is set, but this helper has no --cache option"
+  fi
 fi
 read -r -a extra <<<"${FUGUE_HELPER_ARGS:-}"
 for word in "${extra[@]}"; do

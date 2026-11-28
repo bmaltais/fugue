@@ -15,6 +15,8 @@ ARG FUGUE_JOBS=4
 WORKDIR /src
 COPY bin/build-helper bin/package-helper ./bin/
 COPY helper ./helper
+# OpenSSL's headers: the helper fetches models over TLS (--cache) only when it is built with them (helper/CMakeLists.txt).
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev >/dev/null && rm -rf /var/lib/apt/lists/*
 RUN FUGUE_PACKAGE_IN_CONTAINER=1 FUGUE_JOBS="${FUGUE_JOBS}" CCACHE_DIR=/ccache bin/package-helper cuda /out \
  && mkdir /dist \
  && tar -C /out --use-compress-program=zstd -xf /out/fugue-helper-cuda-x86_64-linux.tar.zst \
@@ -23,7 +25,7 @@ RUN FUGUE_PACKAGE_IN_CONTAINER=1 FUGUE_JOBS="${FUGUE_JOBS}" CCACHE_DIR=/ccache b
 
 FROM docker.io/nvidia/cuda:12.9.1-runtime-ubuntu22.04@sha256:d90541b92124899904e0860a4ac1955606b3bc45ad6cc9dab16567fd1111e326
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends libgomp1 ca-certificates \
+ && apt-get install -y -qq --no-install-recommends libgomp1 libssl3 ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 --shell /usr/sbin/nologin fugue \
  && mkdir -p /workspace/models /workspace/cache \
@@ -31,7 +33,7 @@ RUN apt-get update -qq \
 COPY --from=build /dist/fugue-helper-cuda /usr/local/bin/fugue-helper-cuda
 COPY --from=build /dist/licenses /usr/share/doc/fugue-helper/licenses
 COPY packaging/docker/helper-entrypoint.sh /usr/local/bin/fugue-helper-entrypoint
-# A bound libgomp-less or driver-less start fails here, at build time, not on a rented GPU.
+# A libgomp-less or driver-less start fails here, at build time, not on a rented GPU.
 RUN ! env -u LD_LIBRARY_PATH ldd /usr/local/bin/fugue-helper-cuda | grep 'not found' | grep -v libcuda.so.1
 
 LABEL org.opencontainers.image.source="https://github.com/bmaltais/fugue" \
