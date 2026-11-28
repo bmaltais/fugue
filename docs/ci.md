@@ -62,3 +62,13 @@ The tool downloads sit in their own folder (`FUGUE_TOOLS_DIR`, default `~/.cache
 build container), not in `.ccache`, so a ccache entry carries no download and the downloads are saved once per version.
 
 Checking it: a PR log shows `Cache restored from key: ...` and no `Cache saved`; a main run shows `Cache saved with key: ...`.
+
+## The CUDA caches (2026-11-28)
+
+The CUDA builds (the x86 helper tarball, the aarch64 CUDA helper in package.yml) take over an hour cold, so their caches are kept
+first:
+- On main, `helper-tarballs.yml` and `package.yml` do not cancel a running build when a newer merge arrives: the new run queues
+  (GitHub keeps only the newest pending one), so the build finishes and saves a whole cache. Other workflows still cancel.
+- `keep-cuda-caches.yml` restores the newest `helper-tarball-cuda-`, `helper-tools-cuda-` and `helper-aarch64-ccache-` entries
+  every day, so least-recently-used eviction takes every other cache first. It saves and builds nothing.
+- If one is still evicted, the next step is keeping it as an artifact in GHCR, which is never evicted.
