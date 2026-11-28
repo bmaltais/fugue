@@ -27,7 +27,9 @@ on:
 # cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
-  cancel-in-progress: true
+  # A CUDA build takes over an hour: on main a newer merge queues behind the running build (GitHub keeps only the newest
+  # pending run) instead of cancelling it, so the build finishes and saves a whole compiler cache. Elsewhere it cancels.
+  cancel-in-progress: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions:
   contents: read

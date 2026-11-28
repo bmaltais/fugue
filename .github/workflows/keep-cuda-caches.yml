@@ -1,0 +1,28 @@
+name: Keep the CUDA caches
+
+# The repo's caches are evicted least recently used first, and the CUDA builds (the helper tarball, the aarch64 CUDA helper)
+# are the slowest to rebuild cold, so this restores their newest main entries every day: a restore counts as a use, so
+# eviction takes every other cache first (docs/ci.md). It saves nothing and builds nothing.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  touch:
+    name: Use the CUDA caches
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [helper-tarball-cuda-, helper-tools-cuda-, helper-aarch64-ccache-]
+    steps:
+      - name: Restore the newest entry
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache-touch
+          key: ${{ matrix.prefix }}keep-warm-never-saved
+          restore-keys: ${{ matrix.prefix }}
