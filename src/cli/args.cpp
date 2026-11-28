@@ -95,6 +95,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"resize", {1, 1, {"to", "fill", "blur"}, {}, canvasResize}},
           {"undo", {1, 1, {}, {}, canvasUndo}},
           {"redo", {1, 1, {}, {}, canvasRedo}}}},
+        {"pair", {{"", {1, 1, {"port", "models", "name", "listen", "key-file"}, {"from-release", "build", "remove", "forget-key", "dirty"}, pairHost}}}},
         {"settings", {{"list", {0, 0, {}, {}, settingsList}}}},
         {"command", {{"list", {0, 0, {}, {}, nullptr}}}},
         {"skill",

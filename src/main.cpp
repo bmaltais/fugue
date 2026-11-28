@@ -1,5 +1,6 @@
 // fugue — one line on what it does.
 
+#include "fugue_version.h"
 #include <memory>
 #include <QCommandLineParser>
 #include <QDesktopServices>
@@ -88,7 +89,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(QStringLiteral(FUGUE_VERSION));
     // Qt Multimedia's FFmpeg backend prints ffmpeg's whole stream dump to stderr for every file a
     // player opens (the player on a video or song node, #116), which drowns the real messages.
     // Started from a terminal or a launcher that already holds an application ID, Qt's try to

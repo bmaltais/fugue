@@ -522,7 +522,10 @@ std::optional<bool> &cachedAvailable() {
 QString printable(QString text, bool keepNewlines) {
     for (QChar &c : text) {
         const char16_t u = c.unicode();
-        if ((u < 0x20 && u != u'\t' && !(keepNewlines && u == u'\n')) || (u >= 0x7f && u < 0xa0))
+        // Control characters, and the bidirectional overrides and isolates (U+202A-202E, U+2066-2069), which can make text read
+        // differently from what it is (a path shown backwards).
+        if ((u < 0x20 && u != u'\t' && !(keepNewlines && u == u'\n')) || (u >= 0x7f && u < 0xa0) || (u >= 0x202a && u <= 0x202e) ||
+            (u >= 0x2066 && u <= 0x2069))
             c = QLatin1Char(' ');
     }
     return text;
