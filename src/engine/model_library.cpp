@@ -329,6 +329,11 @@ QString ModelLibrary::downloadFolder(const PortType &type) const {
     return inLayout(m_roots.value(0));
 }
 
+QString ModelLibrary::layoutFolderName(const PortType &type) const {
+    const DeclaredPortType *declared = resourceType(type);
+    return declared ? folderNames(*declared).value(0) : QString();
+}
+
 QStringList ModelLibrary::downloadRoots(const QList<PortType> &types) const {
     QStringList out;
     for (const QString &root : m_roots) {

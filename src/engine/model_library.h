@@ -141,6 +141,9 @@ public:
     // a root of that one kind is itself. A root of another kind takes none of `type`: then the
     // folder under Fugue's own root. Empty when `type` is not a resource type here.
     QString downloadFolder(const PortType &type) const;
+    // The folder name of `type` in ComfyUI's layout ("diffusion_models"), as a paired host's list and fetch name it; empty when `type` is not a
+    // resource type here.
+    QString layoutFolderName(const PortType &type) const;
     // The roots a download of all of `types` may go in, in order: those in the layout, and a
     // root of one kind when every type is that kind.
     QStringList downloadRoots(const QList<PortType> &types) const;

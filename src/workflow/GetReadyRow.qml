@@ -42,6 +42,13 @@ Rectangle {
     property string choiceName: qsTr("Use my file or download: %1").arg(title)
     property bool choiceLocked: false
     signal choiceMoved(bool useDisk)
+    // Get it on a paired host (#735 step 2): when a host can fetch the file itself, "Download here | Get it on <host>" as a second choice under the row.
+    // `hostName` is that host ("" when none can); `hostOn` the choice; `hostLine` says what it does (source, its free room). Nothing happens until the sheet's yes.
+    property string hostName
+    property bool hostOn: false
+    property string hostLine
+    property bool hostLocked: false
+    signal hostMoved(bool onHost)
     // A kept `.part` of this download (not while it runs): the row's trash button deletes it, with `deleteTip` as its tooltip and name.
     property bool canDeletePartial: false
     property string deleteTip
@@ -181,6 +188,33 @@ Rectangle {
             keepsEnter: false
             text: row.choiceName
             onMoved: index => row.choiceMoved(index === 0)
+        }
+        Text {
+            objectName: "getReadyHostLine"
+            visible: row.hostName !== "" && row.hostOn
+            Layout.fillWidth: true
+            Layout.leftMargin: 6 * row.u
+            Layout.rightMargin: 5 * row.u
+            text: row.hostLine
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: row.look.label
+            font.pixelSize: row.look.labelSize
+        }
+        KitSegmented {
+            id: hostBox
+            objectName: "getReadyHost-" + row.title
+            visible: row.hostName !== "" && row.choice !== "disk" && !row.running
+            Layout.leftMargin: 6 * row.u
+            Layout.topMargin: 0.5 * row.u
+            look: row.look
+            options: [qsTr("Download here"), qsTr("Get it on %1").arg(row.hostName)]
+            optionNames: ["getReadyHostHere-" + row.title, "getReadyHostOn-" + row.title]
+            currentIndex: row.hostOn ? 1 : 0
+            enabled: !row.hostLocked
+            keepsEnter: false
+            text: qsTr("Where to get it: %1").arg(row.title)
+            onMoved: index => row.hostMoved(index === 1)
         }
         KitProgress {
             objectName: "getReadyProgress-" + row.title

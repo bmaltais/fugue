@@ -69,6 +69,10 @@ public:
     // A model only a Switch's lazy side needs (#594) is listed apart and downloaded only when the person chose it here (`on`); the choice
     // acts at the yes, like the others. Only while reviewing.
     Q_INVOKABLE void setOptional(const QString &hash, bool on);
+    // Get it on a paired host (#735 step 2): a model with a source that a host can fetch itself has two answers, "Download here" and "Get it on
+    // <host>"; `host` empty is here. The choice acts only at the yes (start()). The default is the host the workflow pins the model to
+    // (its nodes run there), else here.
+    Q_INVOKABLE void setFetchHost(const QString &hash, const QString &host);
     // The same choice for every model that has a file of its own (the template details' "Download <size>…").
     void chooseAll(bool useDisk);
     // The window's reading of the chosen files, per wanted model: hash -> percent (-1 unknown). A row says "Reading your file…".
@@ -123,6 +127,8 @@ private:
     void runPlan();
     // The models that will be downloaded: those not set to use their file.
     bool usesFile(const ReadinessModel &model) const;
+    // The host chosen to fetch this model (an offer that is still there, and the model not set to use its file), else empty.
+    QString fetchHostOf(const ReadinessModel &model) const;
     qint64 downloadBytesNow(int *count, bool *unknown) const;
     // The models still to download do not fit where they go (the files to use take no room).
     bool lowSpaceNow() const;
@@ -147,6 +153,8 @@ private:
     QHash<QString, QVariantMap> m_offers; // by the missing model's hash, as rebuild() found them
     QSet<QString> m_useDisk;              // the models set to Use my file
     QSet<QString> m_optionalOn;           // the optional models (#594) the person chose to download
+    QHash<QString, QString> m_fetchOn;    // the models set to be fetched by a host, by hash: the host's name
+    QSet<QString> m_seenFetch;            // models whose host offer was seen: the default is chosen once
     QSet<QString> m_seenOffers;           // those that were offered: a model offered for the first time starts on its file
     QHash<QString, QString> m_rowErrors;  // a file that could not be read, by hash
     QVariantMap m_reading;

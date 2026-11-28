@@ -17,9 +17,11 @@
 #include <algorithm>
 #include <optional>
 
+#include "cli/canvas_run.h"
 #include "cli/commands.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
+#include "engine/host_fetch.h"
 #include "engine/host_models.h"
 #include "engine/model_download.h"
 #include "engine/model_folder_finder.h"
@@ -323,6 +325,101 @@ Reply modelFindFolders(const Command &command, Context &context) {
                           lines.join('\n'));
 }
 
+namespace {
+
+// `fugue model get --on HOST`: the models that are not here and that the host lacks are fetched by the host itself, from their sources
+// (8.7), into its cache. Nothing is downloaded here. Each is shown with its size and licence as a download here is, and the host says
+// no to a source it does not take.
+Reply modelGetOnHost(const Command &command, Context &context, const ModelLibrary &library, const QList<MissingModel> &missing, qsizetype named) {
+    const QString hostName = command.value("on");
+    const Result<QList<ProviderInstance>> instances = loadProviderInstances(providersPath());
+    ProviderInstance host;
+    QStringList paired;
+    if (instances)
+        for (const ProviderInstance &each : instances.value())
+            if (each.enabled && isPairedHelper(each)) {
+                paired << each.name;
+                if (each.name == hostName)
+                    host = each;
+            }
+    if (host.name.isEmpty()) {
+        Error error = makeError("usage", QStringLiteral("There is no paired host named %1.").arg(hostName),
+                                paired.isEmpty() ? QStringLiteral("Pair one first (`fugue pair`, or a fugue-helper entry in providers.json).") : QString());
+        error.valid = paired;
+        return Reply::failure(error);
+    }
+    installStopHandlers(); // Ctrl-C asks the host to stop, which keeps its part
+    // What the host has already: its list, asked now.
+    HostModelList list;
+    {
+        QEventLoop loop;
+        bool done = false;
+        HostModelCache::shared().refresh(host, false, {}, [&](const HostModelList &fresh) {
+            list = fresh;
+            done = true;
+            loop.quit();
+        });
+        if (!done)
+            loop.exec();
+    }
+    if (!list.error.isEmpty() && !list.known())
+        return Reply::failure(makeError("provider_unreachable", QStringLiteral("%1 did not answer: %2").arg(host.name, list.error)));
+    Errors errors;
+    QJsonArray fetched;
+    QStringList lines;
+    int onHost = 0;
+    for (const MissingModel &model : missing) {
+        const QString name = model.handle.value("name").toString();
+        const QString hash = model.handle.value("hash").toString();
+        if (!hash.isEmpty() && list.byHash(hash)) {
+            ++onHost;
+            lines << QStringLiteral("%1 has %2 already.").arg(host.name, name);
+            continue;
+        }
+        const std::optional<PortType> type = PortType::parse(model.handle.value("resource").toString());
+        const QString folder = type ? library.layoutFolderName(*type) : QString();
+        if (model.source.isEmpty() || hash.isEmpty() || model.size <= 0 || folder.isEmpty()) {
+            errors << makeError("download_failed",
+                                QStringLiteral("%1 cannot be fetched on %2: %3.").arg(name, host.name,
+                                                                                      model.source.isEmpty() ? QStringLiteral("it names no source")
+                                                                                      : hash.isEmpty()      ? QStringLiteral("it names no hash")
+                                                                                      : model.size <= 0     ? QStringLiteral("it records no size")
+                                                                                                            : QStringLiteral("its type has no folder there")));
+            continue;
+        }
+        HostFetchJob job;
+        job.name = folder + QLatin1Char('/') + name;
+        job.sha256 = hash;
+        job.size = model.size;
+        job.source = QUrl(model.source);
+        context.log(QStringLiteral("%1 fetches %2 (%3) from %4").arg(host.name, name, sizeText(model.size), job.source.host()));
+        int shown = 0;
+        const Errors failed = fetchOnHost(host, job, [&](qint64 got, qint64 total) {
+            const int tenth = total > 0 ? int(got * 10 / total) : 0;
+            if (total > 100000000 && tenth > shown && tenth < 10)
+                context.log(QStringLiteral("  %1% (%2 of %3)").arg(tenth * 10).arg(sizeText(got), sizeText(total)));
+            shown = std::max(shown, tenth);
+        }, [] { return stopRequested(); });
+        if (!failed.isEmpty()) {
+            errors += failed;
+            break;
+        }
+        fetched.append(QJsonObject{{"name", name}, {"host", host.name}, {"hash", hash}, {"handle", model.handle}});
+        lines << QStringLiteral("%1 has %2 now.").arg(host.name, name);
+    }
+    if (!errors.isEmpty()) {
+        for (const QString &line : std::as_const(lines))
+            context.log(line);
+        return Reply::failure(errors);
+    }
+    if (missing.isEmpty())
+        lines << QStringLiteral("Every model it names is here.");
+    return Reply::success(QJsonObject{{"fetched", fetched}, {"host", host.name}, {"here", named - qsizetype(missing.size())}, {"on_host", onHost}},
+                          lines.join('\n'));
+}
+
+} // namespace
+
 Reply modelGet(const Command &command, Context &context) {
     // A workflow file, else a template's id.
     const QString what = command.positionals.at(0);
@@ -377,6 +474,8 @@ Reply modelGet(const Command &command, Context &context) {
             types << *type;
     library.fitDownloadRoot(types);
     const QList<MissingModel> missing = library.missing(named, hashes);
+    if (command.has("on"))
+        return modelGetOnHost(command, context, library, missing, named.size());
     Errors errors;
     QList<DownloadTarget> targets;
     for (const MissingModel &model : missing) {

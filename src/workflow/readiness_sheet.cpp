@@ -127,6 +127,7 @@ ReadinessPlan ReadinessSheet::buildPlan(bool withChoices) const {
     env.packsDir = packsDir();
     env.catalog = &catalog;
     env.hostHaving = HostModelCache::shared().availabilityFunction(); // a paired host's models are not downloads (#735)
+    env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
     {
         // Lists older than a few minutes are asked again without waiting; the plan is read again when they answer.
         QList<ProviderInstance> helpers;
@@ -200,6 +201,43 @@ void ReadinessSheet::rebuild() {
         }
     }
     m_useDisk.removeIf([this](const QString &hash) { return !m_offers.contains(hash); });
+    // A model the workflow pins to a host that can fetch it starts on "Get it on <host>": its nodes run there (once, so a later choice stays).
+    for (const ReadinessModel &m : m_plan.models) {
+        const QString hash = m.entry.value(QStringLiteral("hash")).toString();
+        if (m.fetchOffers.isEmpty() || hash.isEmpty() || m_seenFetch.contains(hash))
+            continue;
+        m_seenFetch.insert(hash);
+        const QString pinned = m.entry.value(QStringLiteral("host_pin")).toObject().value(QStringLiteral("host")).toString();
+        if (!pinned.isEmpty() && std::any_of(m.fetchOffers.cbegin(), m.fetchOffers.cend(), [&pinned](const HostFetchOffer &offer) { return offer.host == pinned; }))
+            m_fetchOn.insert(hash, pinned);
+    }
+    m_fetchOn.removeIf([this](QHash<QString, QString>::iterator it) {
+        const auto row = std::find_if(m_plan.models.cbegin(), m_plan.models.cend(), [&](const ReadinessModel &m) { return m.entry.value(QStringLiteral("hash")).toString() == it.key(); });
+        return row == m_plan.models.cend() || std::none_of(row->fetchOffers.cbegin(), row->fetchOffers.cend(), [&](const HostFetchOffer &offer) { return offer.host == it.value(); });
+    });
+}
+
+QString ReadinessSheet::fetchHostOf(const ReadinessModel &model) const {
+    const QString host = m_fetchOn.value(model.entry.value(QStringLiteral("hash")).toString());
+    if (host.isEmpty() || usesFile(model))
+        return {};
+    return std::any_of(model.fetchOffers.cbegin(), model.fetchOffers.cend(), [&host](const HostFetchOffer &offer) { return offer.host == host; }) ? host : QString();
+}
+
+void ReadinessSheet::setFetchHost(const QString &hash, const QString &host) {
+    if (m_phase != QLatin1String("review") || !m_open || m_usesPending || hash.isEmpty() || m_fetchOn.value(hash) == host)
+        return;
+    const auto row = std::find_if(m_plan.models.cbegin(), m_plan.models.cend(), [&hash](const ReadinessModel &m) { return m.entry.value(QStringLiteral("hash")).toString() == hash; });
+    if (row == m_plan.models.cend())
+        return;
+    if (!host.isEmpty() && std::none_of(row->fetchOffers.cbegin(), row->fetchOffers.cend(), [&host](const HostFetchOffer &offer) { return offer.host == host; }))
+        return;
+    if (host.isEmpty())
+        m_fetchOn.remove(hash);
+    else
+        m_fetchOn.insert(hash, host);
+    m_message.clear();
+    publish();
 }
 
 bool ReadinessSheet::usesFile(const ReadinessModel &model) const {
@@ -211,8 +249,8 @@ qint64 ReadinessSheet::downloadBytesNow(int *count, bool *unknown) const {
     int n = 0;
     bool noSize = false;
     for (const ReadinessModel &m : m_plan.models) {
-        if (usesFile(m))
-            continue;
+        if (usesFile(m) || !fetchHostOf(m).isEmpty())
+            continue; // a file of the person's, or a host's to fetch: nothing is downloaded here
         ++n;
         if (m.size >= 0)
             bytes += m.size;
@@ -423,6 +461,8 @@ void ReadinessSheet::runPlan() {
     }
     if (m_plan.empty() || lowSpaceNow())
         return;
+    for (ReadinessModel &m : m_plan.models)
+        m.fetchOn = fetchHostOf(m); // the host the person chose to get it on; the run does not download it here
     // The yes also makes the folder choice the settings': a picked folder joins the model folders (ComfyUI layout) and the\n    // folder becomes download_folder. Nothing was written before this.
     if (!savePlacement())
         return;
@@ -600,8 +640,17 @@ void ReadinessSheet::publish() {
     int downloads = 0;
     bool unknownSize = false;
     const qint64 downloadBytes = downloadBytesNow(&downloads, &unknownSize);
-    const int uses = int(m_plan.models.size()) - downloads;
-    const bool onlyUses = parts.isEmpty() && downloads == 0 && uses > 0;
+    int fetches = 0; // models a host fetches itself (#735 step 2): nothing comes here
+    qint64 fetchBytes = 0;
+    QString fetchHost;
+    for (const ReadinessModel &m : m_plan.models)
+        if (const QString host = fetchHostOf(m); !host.isEmpty()) {
+            ++fetches;
+            fetchBytes += std::max<qint64>(0, m.size);
+            fetchHost = fetchHost.isEmpty() || fetchHost == host ? host : tr("hosts");
+        }
+    const int uses = int(m_plan.models.size()) - downloads - fetches;
+    const bool onlyUses = parts.isEmpty() && downloads == 0 && fetches == 0 && uses > 0;
     // Kept `.part` files shorten what is left (a stop, a failure, an earlier session): the headline counts that, and the primary says Resume.
     int paused = 0;
     qint64 keptBytes = 0;
@@ -616,19 +665,22 @@ void ReadinessSheet::publish() {
                   : paused > 0 ? tr("download %n models, %1 left", nullptr, downloads).arg(size)
                                : tr("download %n models, %1", nullptr, downloads).arg(size));
     }
+    if (fetches > 0)
+        parts << (fetchBytes > 0 ? tr("have %1 get %n models, %2", nullptr, fetches).arg(fetchHost, ModelDownloads::sizeText(fetchBytes))
+                                 : tr("have %1 get %n models", nullptr, fetches).arg(fetchHost));
     if (uses > 0 && !onlyUses)
         parts << tr("use %n files you already have", nullptr, uses);
-    const bool onlyOptional = parts.isEmpty() && downloads == 0 && uses == 0 && m_plan.problems.isEmpty() && !m_plan.optionalModels.isEmpty();
+    const bool onlyOptional = parts.isEmpty() && downloads == 0 && fetches == 0 && uses == 0 && m_plan.problems.isEmpty() && !m_plan.optionalModels.isEmpty();
     view["headline"] = onlyOptional ? tr("Nothing is needed to run. Models only another branch uses can be downloaded below.")
                        : onlyUses ? tr("Nothing to download: Fugue will use %n files you already have.", nullptr, uses)
                        : parts.isEmpty() ? (m_plan.problems.isEmpty() ? tr("There is nothing to get ready.") : tr("Nothing here can be made ready from this machine."))
                                          : tr("Fugue will %1.").arg(joinParts(parts));
-    view["hasDownloads"] = downloads > 0;
+    view["hasDownloads"] = downloads > 0 || fetches > 0;
     view["resumes"] = paused > 0; // the retry button says Resume while a kept part is left
     view["usesCount"] = uses;
     view["busy"] = m_usesPending;
     // The one primary: Install while anything is installed, trusted, set up or downloaded; "Use my file" when only the person's files are left.
-    const bool morethanFiles = !m_plan.packs.isEmpty() || m_plan.installCount() > 0 || m_plan.trustOnlyCount() > 0 || m_plan.environmentCount() > 0 || downloads > 0;
+    const bool morethanFiles = !m_plan.packs.isEmpty() || m_plan.installCount() > 0 || m_plan.trustOnlyCount() > 0 || m_plan.environmentCount() > 0 || downloads > 0 || fetches > 0;
     view["primary"] = morethanFiles || uses == 0 ? tr("Install") : tr("Use my %n files", nullptr, uses);
     QVariantList packs;
     for (int i = 0; i < m_plan.packs.size(); ++i) {
@@ -669,7 +721,13 @@ void ReadinessSheet::publish() {
             state = QStringLiteral("reading");
             fraction = m_reading.value(hash).toInt() >= 0 ? m_reading.value(hash).toInt() / 100.0 : -1;
         }
-        const bool partial = !m.deferred && !disk && state != QLatin1String("running") && state != QLatin1String("reading") && state != QLatin1String("done") && m_partial.contains(m.target.path);
+        const QString fetchOn = fetchHostOf(m);
+        QVariantList fetchOffers;
+        for (const HostFetchOffer &offer : m.fetchOffers)
+            fetchOffers << QVariantMap{{"host", offer.host},
+                                       {"line", offer.freeBytes >= 0 ? tr("%1 downloads it from %2 into its cache (%3 free there).").arg(offer.host, QUrl(m.sourceUrl).host(), ModelDownloads::sizeText(offer.freeBytes))
+                                                                     : tr("%1 downloads it from %2 into its cache.").arg(offer.host, QUrl(m.sourceUrl).host())}};
+        const bool partial = !m.deferred && !disk && fetchOn.isEmpty() && state != QLatin1String("running") && state != QLatin1String("reading") && state != QLatin1String("done") && m_partial.contains(m.target.path);
         models << QVariantMap{{"hash", hash},
                               {"use", m_offers.value(hash)},
                               {"choice", m_offers.contains(hash) ? (disk ? QStringLiteral("disk") : QStringLiteral("download")) : QString()},
@@ -686,7 +744,9 @@ void ReadinessSheet::publish() {
                                                            : ModelDownloads::sizeText(m_partial.value(m.target.path))},
                               {"state", state}, {"detail", m_rowErrors.value(hash, m_details.value(row))},
                               {"error", m_rowErrors.value(hash)},
-                              {"fraction", fraction}};
+                              {"fraction", fraction},
+                              // "Get it on <host>" (#735 step 2): the hosts that can fetch it, the one chosen, and the line that says what it does.
+                              {"fetchOffers", fetchOffers}, {"fetchOn", fetchOn}, {"fetchLocked", disk}};
     }
     view["models"] = models;
     for (const ReadinessModel &m : m_plan.optionalModels)

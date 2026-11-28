@@ -50,6 +50,11 @@ struct HostModelList {
     int hashStarted = 0;        // files that request got queued
     int unhashed = 0;           // models the host has not hashed yet
     int hashing = 0;            // files the host is hashing now
+    // The host's cache for models it fetches by source (`--cache`, helper/README.md "Fetching models"), as its last list said.
+    bool fetchEnabled = false;
+    qint64 fetchFreeBytes = -1;   // room left in it (its quota, or the disk); -1 unknown
+    qint64 fetchQuotaBytes = -1;  // -1: no quota
+    QStringList fetchHosts;       // the source hosts it takes (huggingface.co, and the --fetch-hosts)
 
     bool known() const { return fetchedAt.isValid(); }
     // The file of this content ("sha256:<hex>" as a handle has it, or bare hex), or null.
@@ -78,6 +83,8 @@ public:
     // not answer, `error` saying why). `hash` and `names` ask it to hash those files in the background. One refresh per host runs at
     // a time: a second call joins it. Only for a paired helper.
     void refresh(const ProviderInstance &instance, bool hash, const QStringList &names, Done done, const Make &make = {});
+    // Keeps a `models` reply the caller got itself (the fetch's end: the host now has the file), for any thread.
+    void record(const ProviderInstance &instance, const QJsonObject &reply) const;
     // The refresh of every paired helper whose list is stale (a few minutes); `changed` is called for each list that was fetched.
     void refreshStale(const QList<ProviderInstance> &instances, int ttlSeconds, const Done &changed, const Make &make = {});
 

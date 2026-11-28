@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "engine/host_fetch.h"
 #include "engine/host_models.h"
 #include "engine/model_library.h"
 #include "engine/model_offers.h"
@@ -272,6 +273,138 @@ private slots:
         for (int i = 0; i < 4100; ++i)
             huge.append(entry(QStringLiteral("vae/%1.safetensors").arg(i), 1, ""));
         QCOMPARE(HostModelList::fromJson(QJsonObject{{"models", huge}}).models.size(), 4000);
+    }
+
+    // ---- #735 step 2: the host fetches a model by its source ----
+
+private:
+    static QJsonObject withFetch(QJsonObject list, bool enabled = true, qint64 free = 50000000000, const QJsonArray &hosts = QJsonArray{"huggingface.co"}) {
+        list.insert("fetch", QJsonObject{{"enabled", enabled}, {"free_bytes", double(free)}, {"quota_bytes", QJsonValue()}, {"hosts", hosts}});
+        return list;
+    }
+    static QUrl hubSource(const QString &commit = QString(40, 'a')) {
+        return QUrl(QStringLiteral("https://huggingface.co/o/r/resolve/%1/z/ae.safetensors").arg(commit));
+    }
+
+private slots:
+    void aListRemembersWhatTheHostCanFetch() {
+        answer(withFetch(reply(QJsonArray{}), true, 123456789));
+        HostModelCache kept = cache();
+        refreshed(kept);
+        const HostModelList read = cache().cached(instance()); // from the file: the next process
+        QVERIFY(read.fetchEnabled);
+        QCOMPARE(read.fetchFreeBytes, qint64(123456789));
+        QCOMPARE(read.fetchQuotaBytes, qint64(-1));
+        QCOMPARE(read.fetchHosts, QStringList{"huggingface.co"});
+        // A host that says nothing (an old helper, or none with --cache) fetches nothing.
+        answer(reply(QJsonArray{}));
+        refreshed(kept);
+        QVERIFY(!cache().cached(instance()).fetchEnabled);
+    }
+
+    void aHostIsOfferedOnlyForASourceItCanFetchAndHasRoomFor() {
+        answer(withFetch(reply(QJsonArray{}), true, 5000));
+        HostModelCache kept = cache();
+        refreshed(kept);
+        const QList<ProviderInstance> hosts{instance()};
+        QCOMPARE(hostFetchOffers(hosts, kept, hubSource(), 4000).size(), 1);
+        QCOMPARE(hostFetchOffers(hosts, kept, hubSource(), 4000).first().host, QStringLiteral("gx10"));
+        QCOMPARE(hostFetchOffers(hosts, kept, hubSource(), 6000).size(), 0); // does not fit its cache
+        QCOMPARE(hostFetchOffers(hosts, kept, hubSource(), 0).size(), 0);    // no size recorded: the host checks the size
+        QCOMPARE(hostFetchOffers(hosts, kept, QUrl("https://huggingface.co/o/r/resolve/main/f.safetensors"), 100).size(), 0); // a branch moves
+        QCOMPARE(hostFetchOffers(hosts, kept, QUrl("http://huggingface.co/o/r/resolve/" + QString(40, 'a') + "/f.safetensors"), 100).size(), 0);
+        QCOMPARE(hostFetchOffers(hosts, kept, QUrl("https://example.org/f.safetensors"), 100).size(), 0); // not in its allow-list
+        answer(withFetch(reply(QJsonArray{}), true, 5000, QJsonArray{"huggingface.co", "models.example.org"}));
+        refreshed(kept);
+        QCOMPARE(hostFetchOffers(hosts, kept, QUrl("https://models.example.org/f.safetensors"), 100).size(), 1);
+        answer(withFetch(reply(QJsonArray{}), false));
+        refreshed(kept);
+        QCOMPARE(hostFetchOffers(hosts, kept, hubSource(), 100).size(), 0); // its helper has no --cache
+    }
+
+private:
+    // A fake `fetch`: queued, then running with bytes, then done (the file then in the host's list), or failed.
+    struct FetchScript {
+        QStringList states; // the answers of fetch_status, in order, the last one repeated
+        QJsonObject failure;
+        int polls = 0;
+        QJsonObject fetchBody;
+        bool cancelled = false;
+    };
+    std::shared_ptr<FetchScript> scriptFetch(const QStringList &states, const QJsonArray &listedAfter = {}) {
+        auto script = std::make_shared<FetchScript>();
+        script->states = states;
+        m_host.on("POST", "/fugue/v1/fetch", [script](const HttpRequest &request) {
+            if (request.headers.value("authorization") != "Bearer " + kKey)
+                return HttpResponse{401, json({{"error", QJsonObject{{"code", "unauthorized"}, {"message", "no"}}}})};
+            script->fetchBody = QJsonDocument::fromJson(request.body).object();
+            return HttpResponse{200, json({{"name", script->fetchBody.value("name")}, {"state", "queued"}, {"received", 0}, {"size", script->fetchBody.value("size")}})};
+        });
+        m_host.on("POST", "/fugue/v1/fetch_status", [script](const HttpRequest &) {
+            const QString state = script->states.value(std::min<int>(script->polls++, int(script->states.size()) - 1));
+            QJsonObject out{{"name", script->fetchBody.value("name")}, {"state", state.section(':', 0, 0)}, {"size", 4000},
+                            {"received", state.contains(':') ? state.section(':', 1).toInt() : 0}};
+            if (state == QLatin1String("failed"))
+                out.insert("error", script->failure);
+            return HttpResponse{200, json(out)};
+        });
+        m_host.on("POST", "/fugue/v1/fetch_cancel", [script](const HttpRequest &) {
+            script->cancelled = true;
+            script->states = {QStringLiteral("cancelled")};
+            script->polls = 0;
+            return HttpResponse{200, json({{"state", "cancelled"}})};
+        });
+        answer(withFetch(reply(listedAfter)));
+        return script;
+    }
+    HostFetchJob fetchJob() const {
+        HostFetchJob job;
+        job.name = QStringLiteral("vae/ae.safetensors");
+        job.sha256 = "sha256:" + kHash;
+        job.size = 4000;
+        job.source = hubSource();
+        return job;
+    }
+
+private slots:
+    void theHostFetchesPollsItsProgressAndKeepsTheNewList() {
+        const auto script = scriptFetch({"running:1000", "running:3000", "done"}, QJsonArray{entry("vae/ae.safetensors", 4000, kHash)});
+        HostModelCache kept = cache();
+        QList<qint64> got;
+        const Errors errors = fetchOnHost(instance(), fetchJob(), [&](qint64 received, qint64) { got << received; }, [] { return false; }, reach(), 20, &kept);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().message));
+        QCOMPARE(script->fetchBody.value("name").toString(), QStringLiteral("vae/ae.safetensors"));
+        QCOMPARE(script->fetchBody.value("sha256").toString(), kHash); // bare hex, as the host reads it
+        QCOMPARE(script->fetchBody.value("size").toInt(), 4000);
+        QCOMPARE(script->fetchBody.value("source").toString(), hubSource().toString());
+        QVERIFY(got.contains(1000) && got.contains(3000)); // the progress, in bytes
+        // The host's list is read again at the end and kept: the file is there now.
+        QVERIFY(kept.cached(instance()).byHash("sha256:" + kHash));
+    }
+
+    void aRefusalOfTheHostIsTheDownloadsError() {
+        const auto script = scriptFetch({"running:10", "failed"});
+        script->failure = QJsonObject{{"code", "fetch_hash_mismatch"}, {"message", "the downloaded file's sha256 is not the one asked for"}};
+        const Errors errors = fetchOnHost(instance(), fetchJob(), {}, [] { return false; }, reach(), 20);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().code, QStringLiteral("download_failed"));
+        QVERIFY(errors.first().message.contains("gx10") && errors.first().message.contains("sha256"));
+        // A host that refuses at once (no --cache) says what to do.
+        m_host.on("POST", "/fugue/v1/fetch", [](const HttpRequest &) {
+            return HttpResponse{400, json({{"error", QJsonObject{{"code", "fetch_disabled"}, {"message", "this helper has no --cache folder"}}}})};
+        });
+        const Errors disabled = fetchOnHost(instance(), fetchJob(), {}, [] { return false; }, reach(), 20);
+        QCOMPARE(disabled.size(), 1);
+        QVERIFY(disabled.first().hint.contains("--cache"));
+    }
+
+    void aStopAsksTheHostToCancelAndKeepsItsPart() {
+        const auto script = scriptFetch({"running:100"});
+        int calls = 0;
+        const Errors errors = fetchOnHost(instance(), fetchJob(), {}, [&calls] { return ++calls > 2; }, reach(), 20);
+        QVERIFY(script->cancelled);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().code, QStringLiteral("cancelled"));
     }
 
     // The picker's group: files under one of the type's folders, as remote rows with the handle a pick stores.
