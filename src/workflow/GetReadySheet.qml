@@ -167,9 +167,10 @@ Popup {
                         KitRow {
                             objectName: "getReadyRunOn"
                             look: sheet.look
-                            label: qsTr("Run on")
+                            label: qsTr("Default for AI nodes")
                             hint: qsTr("Each model is needed on every target its nodes run on.")
                             RunOnChoice {
+                                bare: true
                                 look: sheet.look
                                 entries: App.runOn ? App.runOn.workflowEntries : []
                                 valueText: App.runOn ? App.runOn.workflowText : ""

@@ -16,13 +16,15 @@ Rectangle {
     property bool open: false
     property int elide: Text.ElideMiddle
     property bool pill: true
+    // A Lucide glyph before the text (the run bar's summary of where the workflow runs); none by default.
+    property string glyph
     signal tapped
 
     readonly property real pad: 2.5 * look.unit
     readonly property bool ring: activeFocus && FocusInput.keyboard // the ring is for the keyboard (KitSegmented)
 
     implicitHeight: 7 * look.unit
-    implicitWidth: Math.max(14 * look.unit, label.implicitWidth + look.unit + chevron.implicitWidth + 2 * pad)
+    implicitWidth: Math.max(14 * look.unit, label.implicitWidth + look.unit + chevron.implicitWidth + 2 * pad + lead.width)
     radius: pill && look.params.chipShape === "pill" ? height / 2 : Math.min(look.params.cornerChip * look.unit, 0.45 * height)
     color: open || tap.pressed ? look.menuRow : hover.hovered ? look.kitChipHover : look.kitChip
     Behavior on color { ColorAnimation { duration: dd.look.params.durColor; easing.type: Easing.OutCubic } }
@@ -39,9 +41,18 @@ Rectangle {
     Keys.onDownPressed: dd.tapped()
 
     KitRaise { look: dd.look; radius: dd.radius }
+    Glyph {
+        id: lead
+        visible: dd.glyph !== ""
+        width: visible ? implicitWidth + dd.look.unit : 0
+        anchors { left: parent.left; leftMargin: dd.pad; verticalCenter: parent.verticalCenter }
+        look: dd.look
+        name: dd.glyph
+        color: dd.ink
+    }
     Text {
         id: label
-        anchors { left: parent.left; leftMargin: dd.pad; right: chevron.left; rightMargin: dd.look.unit; verticalCenter: parent.verticalCenter }
+        anchors { left: parent.left; leftMargin: dd.pad + lead.width; right: chevron.left; rightMargin: dd.look.unit; verticalCenter: parent.verticalCenter }
         text: dd.text
         textFormat: Text.PlainText
         elide: dd.elide

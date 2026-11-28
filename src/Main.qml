@@ -578,8 +578,13 @@ ApplicationWindow {
             runOnEntries: App.runOn ? App.runOn.workflowEntries : []
             runOnText: App.runOn ? App.runOn.workflowText : ""
             runOnState: App.runOn ? App.runOn.workflowState : "unknown"
+            runOnSummary: App.runOn ? App.runOn.summaryText : ""
+            runOnKind: App.runOn ? App.runOn.summaryKind : ""
+            runOnNodes: App.runOn ? App.runOn.differing : []
+            runOnBilled: App.runOn ? App.runOn.billed : false
             onRunOnOpening: App.runOn.refresh()
             onRunOnPicked: value => App.runOn.setWorkflow(value)
+            onRunOnNodeChosen: node => App.canvasModel.reveal(node)
             onMenuAboutToOpen: menuItems = App.commands.menu("run")
             onRunRequested: App.commands.trigger("run.start")
             onCancelRequested: App.commands.trigger("run.cancel")
