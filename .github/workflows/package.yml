@@ -1,8 +1,8 @@
 name: Package
 
 # Builds the pacman package from packaging/PKGBUILD in an Arch container. It runs on a push to main that
-# changes the packaging (which also saves the compiler cache a tag build starts from: a cache is only
-# readable from its own branch or the default one), on a v* tag, which also makes a GitHub release with
+# changes what the compiler caches hold (a warm run: it builds and saves the caches a tag build starts from, and
+# uploads nothing; a cache is only readable from its own branch or the default one), on a v* tag, which also makes a GitHub release with
 # the package and its checksum, and by hand. Not on pull requests: it is slow. Tests are test.yml's job,
 # so makepkg skips them here (and does not compile them).
 #
@@ -14,11 +14,13 @@ name: Package
 #
 # Only `fugue` (the Vulkan helper, any GPU) is built here: the CUDA toolkit is too big for a hosted
 # runner, so fugue-helper-cuda is built where there is an NVIDIA card (`makepkg -si` in packaging/).
-# A tag (the release), a pull request that changes the package recipe or this file (tested before the merge, not
-# after it), or by hand.
+# Caches are saved on main only (docs/ci.md).
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    # Only for the branch push: a path filter is not evaluated for a tag.
+    paths: ['helper/**', '!helper/**/*.md', CMakeLists.txt, 'bin/build*', bin/package-helper, packaging/PKGBUILD, .github/workflows/package.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps them warm for the release.
   schedule:
     - cron: '37 6 * * 1'
@@ -26,10 +28,11 @@ on:
     paths: [packaging/PKGBUILD, .github/workflows/package.yml]
   workflow_dispatch:
 
-# A new push to a pull request cancels that pull request's older run. Tags, the weekly runs and manual runs each get
-# their own group (run_id), so a release is never cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
+# A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
+# (one group, 'main'). Tags, the weekly runs and manual runs each get their own group (run_id), so a release is never
+# cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -66,11 +69,13 @@ jobs:
           pacman -S --noconfirm --needed base-devel ccache sudo "${deps[@]%%[<>=]*}"
 
       - name: Restore the compiler cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: package-ccache-${{ github.sha }}
-          restore-keys: package-ccache-
+          key: package-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            package-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-
+            package-ccache-
 
       - name: Build the package
         # makepkg will not run as root. The commit is put on a branch so the clone makepkg makes of this checkout has it.
@@ -85,6 +90,15 @@ jobs:
           su builder -c "cd packaging && FUGUE_SKIP_CUDA=1 FUGUE_SRC='$GITHUB_WORKSPACE' FUGUE_REF='$ref' \
             PKGDEST='$GITHUB_WORKSPACE/dist' CCACHE_DIR='$CCACHE_DIR' makepkg --noconfirm --nocheck --nodeps -f"
 
+      - name: Save the compiler cache
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: package-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+
       - name: Checksums and what is inside
         run: |
           cd dist
@@ -98,6 +112,7 @@ jobs:
         run: su builder -c "CCACHE_DIR='$CCACHE_DIR' ccache -s" || true
 
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         with:
           name: package
           path: dist/*
@@ -110,7 +125,7 @@ jobs:
     timeout-minutes: 360
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1500M
+      CCACHE_MAXSIZE: 1000M
     steps:
       - uses: actions/checkout@v7
 
@@ -124,20 +139,32 @@ jobs:
           sudo ln -sfn /usr/local/cuda-13.0 /usr/local/cuda
 
       - name: Restore the compiler cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: helper-aarch64-ccache-${{ github.sha }}
-          restore-keys: helper-aarch64-ccache-
+          key: helper-aarch64-ccache-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
+          restore-keys: |
+            helper-aarch64-ccache-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-
+            helper-aarch64-ccache-
 
       - name: Build the helper
         run: bin/package-helper dist
+
+      - name: Save the compiler cache
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: helper-aarch64-ccache-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
 
       - name: Compiler cache use
         if: always()
         run: ccache -s || true
 
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         with:
           name: helper-aarch64
           path: dist/*
@@ -156,11 +183,13 @@ jobs:
           fetch-depth: 0 # tags, for the package version
 
       - name: Restore the compiler cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: package-aarch64-ccache-${{ github.sha }}
-          restore-keys: package-aarch64-ccache-
+          key: package-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            package-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-
+            package-aarch64-ccache-
 
       - name: Make the Arch Linux ARM container
         run: |
@@ -223,7 +252,17 @@ jobs:
         if: always()
         run: docker exec arch chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true
 
+      - name: Save the compiler cache
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: package-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         with:
           name: package-aarch64
           path: dist/*

@@ -2,16 +2,24 @@ name: Helper
 
 # stable-diffusion.cpp with Fugue's changes, from its fork (helper/). It takes long to build, so it runs
 # only when the helper or its packaging changes, and keeps ccache's folder between runs.
-# Only on a pull request that changes what it builds (docs excluded), or by hand: the merge itself is not rebuilt.
+# On a pull request that changes what it builds (docs excluded), by hand, and on main: a push that changes what it builds
+# (a warm run: it builds and saves the compiler cache, and skips the checks) and once a week. The cache is saved on
+# main only, which is where a pull request reads it from (docs/ci.md).
 on:
   pull_request:
     paths: ['helper/**', '!helper/**/*.md', bin/build-helper, packaging/PKGBUILD, .github/workflows/helper.yml]
+  push:
+    branches: [main]
+    paths: ['helper/**', '!helper/**/*.md', bin/build-helper, packaging/PKGBUILD, .github/workflows/helper.yml]
+  schedule:
+    - cron: '27 7 * * 1'
   workflow_dispatch:
 
-# A new push to a pull request cancels that pull request's older run. Tags, the weekly runs and manual runs each get
-# their own group (run_id), so a release is never cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
+# A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
+# (one group, 'main'). Tags, the weekly runs and manual runs each get their own group (run_id), so a release is never
+# cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -27,6 +35,8 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      CCACHE_MAXSIZE: 800M
     steps:
       # In a container job `github.workspace` is the host's path (/home/runner/work/...), not where the checkout is
       # mounted (/__w/...), so ccache would write outside the folder the cache steps restore and save (#335).
@@ -45,19 +55,32 @@ jobs:
         run: pacman -S --noconfirm --needed base-devel ccache cmake shaderc spirv-headers vulkan-headers vulkan-icd-loader
 
       - name: Restore the compiler cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: helper-vulkan-${{ hashFiles('helper/**') }}
-          restore-keys: helper-vulkan-
+          key: helper-vulkan-${{ hashFiles('helper/CMakeLists.txt', 'bin/build-helper') }}-${{ github.sha }}
+          restore-keys: |
+            helper-vulkan-${{ hashFiles('helper/CMakeLists.txt', 'bin/build-helper') }}-
+            helper-vulkan-
 
       - name: Build
         run: bin/build-helper vulkan
 
+      - name: Save the compiler cache
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: helper-vulkan-${{ hashFiles('helper/CMakeLists.txt', 'bin/build-helper') }}-${{ github.sha }}
+
       - name: Check the restore program with the engine's checker
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         run: |
           cmake --build build-helper-vulkan --target fugue-helper-restore-test
           ctest --test-dir build-helper-vulkan --output-on-failure
 
       - name: Compiler cache use
-        run: ccache -s
+        if: always()
+        run: ccache -s || true
