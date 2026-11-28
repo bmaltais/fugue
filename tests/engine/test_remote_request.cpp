@@ -290,8 +290,9 @@ private slots:
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("proxy.example"), 3128));
         QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("http://100.64.0.2:8765")).type(), QNetworkProxy::NoProxy);
         QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("http://spark.ts.net")).type(), QNetworkProxy::NoProxy);
-        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("https://pod-8765.proxy.runpod.net")),
-                 QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(QUrl("https://pod-8765.proxy.runpod.net"))).value(0)); // https follows the system's configuration
+        // https is untouched by the rule: as Qt does without it, the application proxy (the system's configuration is not used
+        // unless the application already chose it).
+        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("https://pod-8765.proxy.runpod.net")).hostName(), QStringLiteral("proxy.example"));
         QNetworkProxy::setApplicationProxy(before);
     }
     // main installs the rule once for the process: a manager that never called noProxyForClearText still goes direct for http://.
