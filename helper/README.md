@@ -198,6 +198,47 @@ installs the program in `~/.local/lib/fugue/fugue-helper-cuda` in one rename (th
 Links under the model folders that leave them are warned about (the helper refuses them); it offers to add their folders.
 `loginctl enable-linger` is run only if you say yes. Specification: [spec 8.7](../docs/spec.md#87-shipped-providers); code: `src/engine/pairing.*`.
 
+## Fetching models (`--cache`, #735)
+
+A host that lacks a model can fetch it itself, from the model's source, so the bytes come from the datacenter and not through the
+person's line. It is off unless the host's owner gives a cache folder:
+
+```sh
+fugue-helper-cuda --serve-http ... --models ~/models --cache ~/fugue-cache --cache-max 200 [--fetch-hosts models.example.org]
+```
+
+`--cache DIR` is a writable model root, listed by `models` and searched for handles like the `--models` roots (last). `--cache-max GB`
+caps the files in it (none: the disk's free space is the limit); room is made by removing the cached files used longest ago, never while
+a job is queued or running (`fetch_quota` then). `--fetch-hosts a,b` adds source hosts to the default, `huggingface.co`.
+
+| Request | Reply |
+| --- | --- |
+| `POST /fugue/v1/fetch` `{"name", "sha256", "size", "source"}` | `{"name", "state": "queued" \| "done", "received", "size"}`, or an error. `name` is `<folder>/<file>` under the cache (`diffusion_models/z.gguf`, the folder as the host's layout names the type); `done` at once when a file of that content is under a root already |
+| `POST /fugue/v1/fetch_status` `{"name"?}` | one download: `{"name", "state": "queued" \| "running" \| "done" \| "failed" \| "cancelled", "phase"?, "received", "size", "error"?}`; with no name `{"cache": {...}, "fetches": [...]}` |
+| `POST /fugue/v1/fetch_cancel` `{"name"}` | the download's state; its `.part` is kept for a resume |
+
+The same bearer key as every operation. `models` and `fetch_status` carry the cache: `{"enabled", "free_bytes", "used_bytes", "quota_bytes" or
+null, "hosts": [...]}`, and `describe`'s `operations` has `fetch` when it is on. Errors: `fetch_disabled` (no `--cache`, or built without
+TLS), `fetch_refused` (the source), `fetch_quota`, `fetch_busy` (8 waiting), `input_invalid` (the name or digest), HTTP 400; a download that
+fails later says why in `fetch_status`'s `error` (`fetch_hash_mismatch`, `fetch_size_mismatch`, `fetch_failed`, `fetch_exists`).
+
+What it will and will not do:
+
+- **Sources:** https only, `https://huggingface.co/<owner>/<repo>/resolve/<40-hex commit>/<file>` (a branch name moves, so the hash would
+  not name what arrives) or any path on a `--fetch-hosts` host; no user info, no port but 443, no `..` or encoded slash. A redirect goes only
+  to those hosts and to Hugging Face's own CDN hosts (`cdn-lfs*.hf.co`, `cas-bridge.xethub.hf.co`, `transfer.xethub.hf.co`, `*.cdn.hf.co`),
+  at most 5 hops, never to http, file or another host. It sends no credential and never the key, so a gated model is not reachable.
+- **Names:** relative, with a folder first, a model file extension, no `..`, no hidden part, and no link under the cache that leaves it.
+- **Integrity:** the size must be the file's; the bytes are hashed as they arrive into `<name>.part`, which is renamed into place only
+  when the sha256 is the one asked for (else deleted). A break is resumed with a Range request, a kept part is hashed and resumed, a server
+  that cannot do ranges restarts the file. A file already at the name is verified, never replaced. One download runs at a time.
+- **TLS** is cpp-httplib over OpenSSL (`find_package(OpenSSL)`; the package needs `openssl` at run time), certificates verified against the
+  system's store. Built without OpenSSL the helper still serves and `fetch` answers `fetch_disabled`.
+
+Tests: `helper/test/fetch_test.cpp` (no engine; `cmake --build build-helper-cpu --target fugue-helper-fetch-test && ctest --test-dir
+build-helper-cpu`) runs the program against a server on loopback, which the test-only `--fetch-test-base http://127.0.0.1:PORT` option
+(and `FetchConfig::testBase`) allows as the one plain-http origin; `smoke-http.sh` runs the endpoints through the built helper.
+
 ## Video (Wan)
 
 A context that makes video is run with the same operations and capabilities as an image model

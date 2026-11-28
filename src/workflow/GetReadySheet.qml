@@ -238,11 +238,12 @@ Popup {
                                 id: modelRow
                                 required property var modelData
                                 readonly property string key: "model:" + modelData.name
+                                readonly property bool hasHostOffer: modelData.fetchOffers !== undefined && modelData.fetchOffers.length > 0
                                 objectName: "getReadyModel-" + modelData.name
                                 look: sheet.look
-                                glyph: modelData.choice === "disk" ? "check" : modelData.fetchOn !== "" ? "server" : "download"
+                                glyph: modelData.choice === "disk" ? "check" : hasHostOffer && modelData.fetchOn !== "" ? "server" : "download"
                                 title: modelData.name
-                                trailing: modelData.choice === "disk" ? qsTr("on disk") : modelData.fetchOn !== "" ? qsTr("on %1").arg(modelData.fetchOn) : modelData.partial === true && modelData.partialText !== "" ? modelData.partialText : modelData.size
+                                trailing: modelData.choice === "disk" ? qsTr("on disk") : hasHostOffer && modelData.fetchOn !== "" ? qsTr("on %1").arg(modelData.fetchOn) : modelData.partial === true && modelData.partialText !== "" ? modelData.partialText : modelData.size
                                 subtitle: [modelData.license, modelData.typeFrom].filter(t => t !== "").join(" · ")
                                 more: qsTr("From: %1").arg(modelData.host) + "\n"
                                       + (modelData.license !== "" ? qsTr("Licence: %1").arg(modelData.license) + "\n" : "")
@@ -262,11 +263,11 @@ Popup {
                                 downloadText: modelData.sizeKnown ? qsTr("Download %1").arg(modelData.size) : qsTr("Download")
                                 choiceLocked: sheet.view.busy === true
                                 onChoiceMoved: useDisk => sheet.sheetModel.setChoice(modelData.hash, useDisk)
-                                hostName: modelData.fetchOffers.length > 0 ? modelData.fetchOffers[0].host : ""
-                                hostOn: modelData.fetchOn !== ""
-                                hostLine: modelData.fetchOffers.length > 0 ? modelData.fetchOffers[0].line : ""
+                                hostName: hasHostOffer ? modelData.fetchOffers[0].host : ""
+                                hostOn: hasHostOffer && modelData.fetchOn !== ""
+                                hostLine: hasHostOffer ? modelData.fetchOffers[0].line : ""
                                 hostLocked: sheet.view.busy === true || sheet.sheetModel.phase !== "review"
-                                onHostMoved: onHost => sheet.sheetModel.setFetchHost(modelData.hash, onHost && modelData.fetchOffers.length > 0 ? modelData.fetchOffers[0].host : "")
+                                onHostMoved: onHost => sheet.sheetModel.setFetchHost(modelData.hash, onHost && hasHostOffer ? modelData.fetchOffers[0].host : "")
                                 canDeletePartial: modelData.partial === true && !running
                                 deleteTip: qsTr("Delete the partial download (%1)").arg(modelData.partialSize)
                                 onDeletePartialRequested: sheet.sheetModel.deletePartial(modelData.hash)

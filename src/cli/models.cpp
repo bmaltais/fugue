@@ -345,7 +345,8 @@ Reply modelGetOnHost(const Command &command, Context &context, const ModelLibrar
     if (host.name.isEmpty()) {
         Error error = makeError("usage", QStringLiteral("There is no paired host named %1.").arg(hostName),
                                 paired.isEmpty() ? QStringLiteral("Pair one first (`fugue pair`, or a fugue-helper entry in providers.json).") : QString());
-        error.valid = paired;
+        for (const QString &each : std::as_const(paired))
+            error.valid.append(each);
         return Reply::failure(error);
     }
     installStopHandlers(); // Ctrl-C asks the host to stop, which keeps its part
