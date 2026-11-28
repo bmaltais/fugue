@@ -1826,9 +1826,13 @@ A provider instance is a configured use of a provider module, stored in
     records for its hash; a known source with its sha256, else with its name (the folder aside) and size (the handle's, else the file's here): Fugue's
     model catalogs (`src/catalog/*.json`, the person's `catalog/*.json`, the packs'), then the models the templates record; and, for a file the person
     swapped in ("Opened with your file", [2.5](#25-resource-handles)), the workflow's own file it stands in for (`originalOf`: the `requires.models` entry of the
-    same type and stem, another hash). A source with no sha256 gets the hash of the file here (remembered in `hashes.json`), so the host checks the download
-    against it. A swapped-in file is replaced for the run on the host by the workflow's own handle (the document on screen and the runs on this machine keep
-    the person's); when the host has that file already (Get ready's "Get it on <host>" fetched it) the run only reads it and nothing is asked.
+    same type and stem, another hash). A name and size are not the file (fine-tunes of one architecture share both): for a file here, the hash of the file (remembered
+    in `hashes.json`, read once on the run thread) must equal the source's, else the model is taken to have no source; a source with no sha256 gets the
+    hash of the file here, so the host checks the download against it. A swapped-in file is replaced for the run on the host by the workflow's own handle (the document on screen and the runs on this machine keep
+    the person's), and the run says so in its notices ("gx10 runs X in place of your Y."); when the host has that file already (Get ready's "Get it on
+    <host>" fetched it) the run only reads it and nothing is asked. A file is replaced only when every node that reads it (a stage with capabilities,
+    through its model links) runs on that one host; if the same file is also read on this computer or on another host, there is no replacement or other
+    version: the row says "also uses" and the run stays refused.
   - **A model with no source** (none of the above, or a host that cannot fetch from it) is listed as "Not on <host>, and Fugue doesn't know where to
     download it": the run stays refused, only **Cancel** is offered, with a hint to put the file in the host's model folder or choose another place.
   - **Versions.** A model with other files of the same model that Fugue knows a source and a hash for (the same family and stem in the catalogs and templates,

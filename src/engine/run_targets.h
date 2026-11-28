@@ -96,6 +96,10 @@ struct HostModelNeed {
 // The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads, through the links of its Resource ports; nodes placed
 // on "local" or nothing read none.
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
+// The hosts the readers of each model hash are placed on, by hash ("" is this computer: a node nobody placed, or placed on "local"). A reader is a
+// node whose type declares capabilities (a stage a provider runs): through its Resource links it reads the handles of the loaders upstream. Only
+// a model every reader of which is on one host may be replaced by another file for the run on that host (download on run, spec 8.3).
+QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
 // One error for each need whose host has a fresh, error-free list that lacks the model (`model_missing`, naming node, model and host).
 // A host that is not a paired helper or whose list is unknown or stale is not refused here: its name is added to `unknownHosts`.
 Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);

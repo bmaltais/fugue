@@ -1263,10 +1263,7 @@ void CanvasRuns::answerDownload(bool allow) {
         return;
     const QString run = ask.run;
     const int revision = ask.revision;
-    if (allow) {
-        ask.downloading = true; // shows the bar at once; the run thread's first progress event follows
-        emit downloadQuestionChanged();
-    } else {
+    if (!allow) {
         m_downloadAsks.removeFirst(); // the run's own run.done comes from the run thread
         emit downloadQuestionChanged();
     }

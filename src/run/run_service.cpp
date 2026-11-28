@@ -16,6 +16,7 @@
 #include <QPointer>
 
 #include <atomic>
+#include <mutex>
 #include <memory>
 #include <utility>
 
@@ -130,9 +131,14 @@ class RunThread : public QObject {
     };
 
 public:
-    explicit RunThread(RunSetup setup) : m_setup(std::move(setup)) {}
+    explicit RunThread(RunSetup setup) : m_setup(std::move(setup)) { m_gate->owner = this; }
 
-    ~RunThread() override = default;
+    ~RunThread() override { closeGate(); }
+
+    void closeGate() {
+        std::lock_guard<std::mutex> lock(m_gate->mutex);
+        m_gate->owner = nullptr;
+    }
 
     void init() {
         if (m_setup.addNodeTypes) {
@@ -175,9 +181,10 @@ public:
             down.stop->store(true);
         }
         for (const Downloading &down : std::as_const(m_downloads))
-            if (down.worker) // the fetch asks its host to stop and ends within a poll
-                down.worker->wait(10000);
+            if (down.worker) // the fetch asks its host to stop and ends within a poll; one that does not is left: it owns what it uses
+                down.worker->wait(m_setup.downloadStopWaitMs);
         m_downloads.clear();
+        closeGate(); // a fetch that ends later has nobody to tell
         for (const Parked &parked : std::as_const(m_parked))
             emit event(parked.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
         m_parked.clear();
@@ -271,7 +278,7 @@ public:
         waiting.options.workflow = request.workflow;
         waiting.options.document = request.document.toJson();
         waiting.options.roots = m_setup.roots;
-        waiting.options.warnings = compilation.problems();
+        waiting.options.warnings = compilation.problems() + m_notes.take(id);
         m_waiting.append(waiting);
         m_poll->start();
         poll();
@@ -340,15 +347,16 @@ public:
         // The models the hosts lack and where they come from: asked after the consent question, if there is one (a yes there leads to it).
         HostDownloadPlan downloads;
         if (!lacking.isEmpty()) {
-            const SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.models())
-                                                             : defaultSourceLookup(&m_compileRegistry, request.document.models());
+            SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.models())
+                                                       : defaultSourceLookup(&m_compileRegistry, request.document.models(), &m_process->hashes);
+            lookup.readers = modelReaders(graph, m_compileRegistry, check.pins); // a file replaces another only where every reader of it runs
             downloads = planHostDownloads(lacking, lookup);
         }
         if (uses.isEmpty()) {
             if (downloads.isEmpty())
                 return Consent::Go;
             if (!downloads.needsDownload()) { // the hosts have the workflow's own files already: the run only reads them there
-                start(id, rewritten(request, downloads), true);
+                start(id, rewritten(id, request, downloads), true);
                 return Consent::Asked;
             }
             askDownloads({{id, request}}, downloads, instances);
@@ -466,15 +474,23 @@ public:
             return;
         }
         for (const Parked &run : std::as_const(runs))
-            start(run.id, rewritten(run.request, asking.downloads), true);
+            start(run.id, rewritten(run.id, run.request, asking.downloads), true);
     }
 
     // The request as it runs on the hosts: where the person's file stands in for the workflow's own, which a host gets by its hash, the run
     // reads the workflow's own. The workflow on screen and the runs on this machine keep the person's file (spec 8.3).
-    static RunRequest rewritten(RunRequest request, const HostDownloadPlan &plan) {
+    // Each file replaced is said once in the run's notices.
+    RunRequest rewritten(const QString &id, RunRequest request, const HostDownloadPlan &plan) {
         const Uses uses = plan.uses();
-        if (!uses.isEmpty())
-            request.document = withUses(request.document, uses);
+        if (uses.isEmpty())
+            return request;
+        request.document = withUses(request.document, uses);
+        for (const HostDownload &item : plan.items)
+            if (!item.replaces.isEmpty()) {
+                Error note = makeError(QStringLiteral("model_replaced_on_host"), replacementNote(item));
+                note.severity = Error::Severity::Warning;
+                m_notes[id] << note;
+            }
         return request;
     }
 
@@ -505,7 +521,7 @@ public:
 
     // No ends the runs of the question (and stops the fetches under way, which leaves the hosts' parts removed); yes starts the fetches on
     // a thread of their own, so the run thread stays free for Cancel and for other runs.
-    void answerHostDownloads(const QString &id, bool allow, int) {
+    void answerHostDownloads(const QString &id, bool allow, int revision) {
         int found = -1;
         for (int i = 0; i < m_downloads.size() && found < 0; ++i)
             for (const Parked &run : m_downloads.at(i).runs)
@@ -523,8 +539,13 @@ public:
                 m_downloads.removeAt(found);
             return;
         }
-        if (down.started || !down.plan.allDownloadable())
+        // A yes is for the question as it was shown, and only the lead run's: a list that changed since (a version chosen) asks again.
+        if (down.started || !down.plan.allDownloadable() || down.runs.first().id != id)
             return;
+        if (down.revision != revision) {
+            emit hostDownloadsNeeded(id, down.plan.toJson(), down.revision);
+            return;
+        }
         down.started = true;
         const int serial = down.serial;
         const HostDownloadPlan plan = down.plan;
@@ -536,7 +557,17 @@ public:
         const HostDownload first = plan.toFetch().first();
         emit event(down.runs.first().id, {{"event", "run.downloading"}, {"index", 0}, {"count", int(plan.toFetch().size())}, {"stage", "fetching"},
                                           {"model", first.model}, {"host", first.host}, {"received", 0}, {"total", double(first.size)}});
-        QThread *thread = QThread::create([this, serial, plan, instances, stop] {
+        // The thread owns what it uses: a copy of the plan, the instances, the fetch, its own file-hash store and the gate it posts through,
+        // so one that ends after this object is gone (a host that does not answer while the window quits) touches nothing freed.
+        const auto gate = m_gate;
+        const FetchHostFn fetch = m_setup.fetchOnHost;
+        const auto hashes = std::make_shared<FileHashes>(m_setup.hashesPath.isEmpty() ? FileHashes::defaultPath() : m_setup.hashesPath);
+        const auto post = [gate](const std::function<void(RunThread *)> &call) {
+            std::lock_guard<std::mutex> lock(gate->mutex);
+            if (RunThread *owner = gate->owner)
+                QMetaObject::invokeMethod(owner, [owner, call] { call(owner); }, Qt::QueuedConnection);
+        };
+        QThread *thread = QThread::create([post, serial, plan, instances, stop, fetch, hashes] {
             QElapsedTimer sinceTold;
             QString lastStage;
             int lastIndex = -1;
@@ -547,10 +578,10 @@ public:
                 lastIndex = p.index;
                 lastStage = p.stage;
                 sinceTold.start();
-                QMetaObject::invokeMethod(this, [this, serial, p] { onDownloadProgress(serial, p); }, Qt::QueuedConnection);
+                post([serial, p](RunThread *self) { self->onDownloadProgress(serial, p); });
             };
-            const Errors errors = runHostDownloads(plan, instances, m_process->hashes, progress, [stop] { return stop->load(); }, m_setup.fetchOnHost);
-            QMetaObject::invokeMethod(this, [this, serial, errors] { downloadsDone(serial, errors); }, Qt::QueuedConnection);
+            const Errors errors = runHostDownloads(plan, instances, *hashes, progress, [stop] { return stop->load(); }, fetch);
+            post([serial, errors](RunThread *self) { self->downloadsDone(serial, errors); });
         });
         connect(thread, &QThread::finished, thread, &QObject::deleteLater);
         down.worker = thread;
@@ -599,7 +630,7 @@ public:
             QList<Parked> runs = down.runs;
             std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
             for (const Parked &run : std::as_const(runs))
-                start(run.id, rewritten(run.request, down.plan), true);
+                start(run.id, rewritten(run.id, run.request, down.plan), true);
             return;
         }
     }
@@ -1068,6 +1099,13 @@ private:
     };
     QList<Downloading> m_downloads;
     int m_downloadSerial = 0;
+    QHash<QString, Errors> m_notes; // what a run says of itself when it starts (a file replaced for its host), by run id
+    // What the fetch threads post their news through: cleared (under its lock) when this object goes, so a thread that ends late touches nothing.
+    struct Gate {
+        std::mutex mutex;
+        RunThread *owner = nullptr;
+    };
+    std::shared_ptr<Gate> m_gate = std::make_shared<Gate>();
     bool m_checking = false;
     CheckAbort *m_checkAbort = nullptr; // the check under way's, while m_checking
     QString m_checkingRun;              // the run askRemote's check is for, while it is under way

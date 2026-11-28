@@ -100,7 +100,7 @@ class TestRunDownloads : public QObject {
             RunSetup setup;
             setup.addNodeTypes = [](Registry &registry) {
                 nodes::addBuiltinNodeTypes(registry); // the port types (fugue/diffusion-model)
-                const Errors added = registry.addManifest(json("{'manifest': 1, 'id': 'fugue/with-model', 'version': '1.0.0', 'name': 'Fake', 'runtime': {'kind': 'builtin'},"
+                const Errors added = registry.addManifest(json("{'manifest': 1, 'id': 'fugue/with-model', 'version': '1.0.0', 'name': 'Fake', 'runtime': {'kind': 'builtin'}, 'capabilities': ['latent.sample'],"
                                                "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/diffusion-model', 'optional': true}],"
                                                "'outputs': [{'name': 'text', 'type': 'text'}]}"));
                 if (!added.isEmpty())
@@ -129,6 +129,7 @@ class TestRunDownloads : public QObject {
             setup.consentPath = root + "/remote-consent.json";
             setup.thumbnailDir = root + "/thumbnails";
             setup.collectGarbage = false;
+            setup.downloadStopWaitMs = 100;
             setup.hostHas = [self](const QString &, const QJsonObject &handle) {
                 // The host has the workflow's own file once it was fetched (what a re-read list says), nothing else.
                 std::lock_guard<std::mutex> lock(self->mutex);
@@ -167,9 +168,18 @@ class TestRunDownloads : public QObject {
         ~Rig() { service.reset(); }
 
         // A run of one node placed on the host, reading `handle`.
-        RunRequest request(const QJsonObject &handle) const {
+        RunRequest request(const QJsonObject &handle, bool alsoLocal = false) const {
             QJsonObject node{{"type", "fugue/with-model"}, {"version", "1.0.0"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"model", handle}}}};
-            QJsonObject doc{{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{{"s", node}, {"o", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "s.text"}}}}}}}}}}}};
+            // A second reader of the same file that nobody placed: it reads it on this computer.
+            QJsonObject local{{"type", "fugue/with-model"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"model", handle}}}};
+            const QJsonObject from{{"from", "s.text"}};
+            const QJsonObject preview{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", from}}}};
+            QJsonObject nodes{{"s", node}, {"o", preview}};
+            if (alsoLocal) {
+                nodes.insert("l", local);
+                nodes.insert("o2", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "l.text"}}}}}});
+            }
+            QJsonObject doc{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}};
             if (!documentModels.isEmpty())
                 doc.insert("requires", QJsonObject{{"models", documentModels}});
             RunRequest made;
@@ -350,12 +360,32 @@ private slots:
         rig.fetched.append(QJsonObject{{"sha256", kFp8Hash}}); // the host lists it already (Get ready's "Get it on" fetched it)
         QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
         QString queuedRun;
+        QJsonObject done;
         connect(rig.service.get(), &RunService::event, this, [&](const QString &run, const QJsonObject &event) {
             if (event.value("event").toString() == QLatin1String("run.queued"))
                 queuedRun = run;
+            if (event.value("event").toString() == QLatin1String("run.done"))
+                done = event;
         });
         const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash, kSize)));
         QTRY_COMPARE(queuedRun, run);
+        // The host's job ends (the fake gives its picture), so the run ends and says what it did.
+        QTRY_VERIFY([&] {
+            QStringList jobs;
+            rig.service->onRunThread([&] {
+                jobs = rig.host->jobs();
+                for (const QString &job : std::as_const(jobs))
+                    rig.host->finish(job, {{"result.txt", "a picture"}});
+            });
+            return !jobs.isEmpty();
+        }());
+        QTRY_VERIFY(!done.isEmpty());
+        // The run says what it did: one line among its notices.
+        QStringList notes;
+        for (const QJsonValue &error : done.value("errors").toArray())
+            if (error.toObject().value("code").toString() == QLatin1String("model_replaced_on_host"))
+                notes << error.toObject().value("message").toString();
+        QCOMPARE(notes, QStringList{QStringLiteral("gx10 runs flux-2-klein-4b-fp8.safetensors in place of your flux-2-klein-4b.safetensors.")});
         QCOMPARE(asked.size(), 0);
         QCOMPARE(rig.fetchCalls.load(), 0);
         QCOMPARE(modelOf(rig.workflowOf(run)).value("hash").toString(), kFp8Hash);
@@ -412,15 +442,78 @@ private slots:
         const auto byHash = findModelSource(handleOf("renamed.gguf", kOtherHash, 1), lookup);
         QVERIFY(byHash);
         QCOMPARE(byHash->url.toString(), kHub + "Qwen3-4B-Q8_0.gguf");
-        // 3. A hashless file by name and size (the folder is not part of it); the hash is the source's, so the host can check the download.
+        // 3. A hashless file by name and size (the folder is not part of it), confirmed by the hash of the file here: the host then checks the
+        // download against the source's hash, which is the file's.
+        lookup.localHash = [](const QString &) { return kOtherHash; };
         const auto byName = findModelSource(handleOf("qwen3/Qwen3-4B-Q8_0.gguf", {}, 4280000000), lookup);
         QVERIFY(byName);
         QCOMPARE(byName->sha256, kOtherHash);
         QCOMPARE(byName->via, QStringLiteral("template Klein"));
         // The size is the local file's when the handle has none; another size is another file.
-        QVERIFY(findModelSource(handleOf("Qwen3-4B-Q8_0.gguf"), lookupOf(sources, {}, 4280000000)));
+        SourceLookup sized = lookupOf(sources, {}, 4280000000);
+        sized.localHash = lookup.localHash;
+        QVERIFY(findModelSource(handleOf("Qwen3-4B-Q8_0.gguf"), sized));
         QVERIFY(!findModelSource(handleOf("Qwen3-4B-Q8_0.gguf", {}, 99), lookup));
         QVERIFY(!findModelSource(handleOf("nothing-like-it.gguf", {}, 4280000000), lookup));
+    }
+
+    // The same name and size are not the same file: a fine-tune of the same architecture shares both. The hash of the file here decides.
+    void aNameAndSizeMatchIsConfirmedByTheLocalFilesHash() {
+        const QList<KnownSource> sources = {known("model.safetensors", 1000, kHub + "model.safetensors", kOtherHash)};
+        SourceLookup lookup = lookupOf(sources, {}, 1000);
+        lookup.localHash = [](const QString &) { return kHash; }; // my own fine-tune
+        QVERIFY(!findModelSource(handleOf("model.safetensors", {}, 1000), lookup));
+        const HostDownloadPlan plan = planHostDownloads({need(handleOf("model.safetensors", {}, 1000))}, lookup);
+        QVERIFY(plan.items.first().unknownSource); // sourceless: nothing is fetched under the catalog's name
+        QVERIFY(!plan.allDownloadable());
+        lookup.localHash = [](const QString &) { return kOtherHash; };
+        QVERIFY(findModelSource(handleOf("model.safetensors", {}, 1000), lookup));
+        lookup.localHash = nullptr; // a file that cannot be hashed cannot be confirmed
+        QVERIFY(!findModelSource(handleOf("model.safetensors", {}, 1000), lookup));
+        // A handle with a hash of its own is not given another file's source because the name and size agree.
+        SourceLookup hashed = lookupOf(sources, {}, 1000);
+        QVERIFY(!findModelSource(handleOf("model.safetensors", kHash, 1000), hashed));
+    }
+
+    // A file replaces the person's only where every reader of it is on the one host: a local reader, or one on another host, refuses it.
+    void aReplacementNeedsEveryReaderOnThatHost() {
+        QJsonArray recorded{QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", kFp8Hash}, {"name", "flux-2-klein-4b-fp8.safetensors"},
+                                        {"source", kHub + "flux-2-klein-4b-fp8.safetensors"}, {"size", 3900000000.0}}};
+        const QJsonObject mine = handleOf("flux-2-klein-4b.safetensors", kHash, kSize);
+        SourceLookup lookup = lookupOf({}, recorded);
+        lookup.readers = {{kHash, {QStringLiteral("gx10")}}};
+        HostDownloadPlan plan = planHostDownloads({need(mine)}, lookup);
+        QVERIFY(plan.allDownloadable());
+        QCOMPARE(plan.uses().value(kHash).value("hash").toString(), kFp8Hash);
+        // Also read on this computer.
+        lookup.readers = {{kHash, {QStringLiteral("gx10"), QString()}}};
+        plan = planHostDownloads({need(mine)}, lookup);
+        QVERIFY(!plan.allDownloadable());
+        QVERIFY(plan.items.first().replaceRefused);
+        QVERIFY2(plan.items.first().why.contains("also uses"), qPrintable(plan.items.first().why));
+        QVERIFY(plan.uses().isEmpty());
+        // Missing on two hosts, one file each: the hash would be replaced for both.
+        lookup.readers = {{kHash, {QStringLiteral("gx10"), QStringLiteral("spark")}}};
+        plan = planHostDownloads({need(mine, "s", "gx10"), need(mine, "t", "spark")}, lookup);
+        QCOMPARE(plan.items.size(), 2);
+        for (const HostDownload &item : plan.items)
+            QVERIFY(item.replaceRefused && !item.downloadable());
+        QVERIFY(plan.uses().isEmpty());
+        // No version either where it would change a file read elsewhere.
+        const QList<KnownSource> others = {known("flux-2-klein-4b-bf16.safetensors", 8000000000, kHub + "a.safetensors", kHash),
+                                           known("flux-2-klein-4b-fp8.safetensors", 4000000000, kHub + "b.safetensors", kFp8Hash)};
+        SourceLookup versions = lookupOf(others);
+        versions.readers = {{kHash, {QStringLiteral("gx10"), QString()}}};
+        plan = planHostDownloads({need(handleOf("flux-2-klein-4b-bf16.safetensors", kHash, 8000000000))}, versions);
+        QCOMPARE(plan.items.first().variants.size(), 1);
+        QVERIFY(!plan.choose(0, 1));
+        // Two runs with different swapped-in files of the same original are not one question.
+        HostDownload first, second;
+        first.host = second.host = QStringLiteral("gx10");
+        first.model = second.model = QStringLiteral("flux-2-klein-4b-fp8.safetensors");
+        first.replaces = kHash;
+        second.replaces = kOtherHash;
+        QVERIFY(first.key() != second.key());
     }
 
     void aKnownSourceWithNoHashTakesTheLocalFilesHash() {
@@ -448,6 +541,63 @@ private slots:
                                                });
         QVERIFY(errors.isEmpty());
         QCOMPARE(sent, sha256(QByteArrayView("abc")));
+    }
+
+    // A mixed graph: the same file is read by a node on the host and by one on this computer, so the host cannot take the workflow's file for it.
+    void aFileAlsoReadOnThisComputerIsNotReplacedForTheHost() {
+        Rig rig;
+        rig.documentModels = QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", kFp8Hash}, {"name", "flux-2-klein-4b-fp8.safetensors"},
+                                                    {"source", kHub + "flux-2-klein-4b-fp8.safetensors"}, {"size", 3900000000.0}}};
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash, kSize), true));
+        QTRY_COMPARE(asked.size(), 1);
+        const QJsonObject plan = asked.first().at(1).toJsonObject();
+        QVERIFY(!plan.value("downloadable").toBool());
+        QVERIFY(plan.value("models").toArray().first().toObject().value("why").toString().contains("also uses"));
+        rig.service->answerHostDownloads(run, true, 1); // nothing to start
+        rig.service->answerHostDownloads(run, false, 1);
+        QTRY_COMPARE(rig.service->downloadingRuns(), 0);
+        QCOMPARE(rig.fetchCalls.load(), 0);
+    }
+
+    // The contract of answerHostDownloads: a yes is for the question as shown, and only the lead's.
+    void aYesForAnOlderQuestionAsksAgain() {
+        Rig rig;
+        rig.sources = {known("flux-2-klein-4b-bf16.safetensors", 8000000000, kHub + "a.safetensors", kHash),
+                       known("flux-2-klein-4b-fp8.safetensors", 4000000000, kHub + "b.safetensors", kFp8Hash)};
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b-bf16.safetensors", kHash, 8000000000)));
+        QTRY_COMPARE(asked.size(), 1);
+        rig.service->chooseHostDownloadVariant(run, 0, 1); // the list changes: revision 2
+        QTRY_COMPARE(asked.size(), 2);
+        rig.service->answerHostDownloads(run, true, asked.first().at(2).toInt()); // a yes to the first list
+        QTRY_COMPARE(asked.size(), 3); // asked again, nothing fetched
+        QCOMPARE(rig.fetchCalls.load(), 0);
+        rig.service->answerHostDownloads(run, true, asked.last().at(2).toInt());
+        QTRY_COMPARE(rig.fetchCalls.load(), 1);
+        QCOMPARE(rig.fetched.first().value("sha256").toString(), kFp8Hash);
+    }
+
+    // Closing the window while a host does not answer: the fetch is left behind and touches nothing that was freed.
+    void quittingDuringAFetchThatDoesNotAnswerIsSafe() {
+        Rig rig;
+        rig.sources = {known("a.safetensors", 100, kHub + "a.safetensors", kHash)};
+        std::atomic<bool> release{false}, ended{false};
+        rig.onFetch = [&](const HostFetchJob &, const std::function<bool()> &) -> Errors {
+            while (!release.load())
+                QThread::msleep(5); // a poll that hangs: it does not even look at the stop
+            ended = true;
+            return {};
+        };
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        const QString run = rig.service->start(rig.request(handleOf("a.safetensors", kHash, 100)));
+        QTRY_COMPARE(asked.size(), 1);
+        rig.service->answerHostDownloads(run, true, 1);
+        QTRY_COMPARE(rig.fetchCalls.load(), 1);
+        rig.service.reset(); // the window quits; the wait for the fetch is given up after downloadStopWaitMs
+        release = true;
+        QTRY_VERIFY(ended.load()); // it ends later and finds nobody to tell
+        QTest::qWait(50);
     }
 
     void theCliListsTheModelsAndFetchesOnlyWithTheFlag() {

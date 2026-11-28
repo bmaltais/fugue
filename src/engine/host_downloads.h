@@ -65,6 +65,12 @@ struct SourceLookup {
     std::function<std::optional<LocalModel>(const QJsonObject &handle)> local;
     // Document::models() of the workflow: `source` and `size` by hash.
     QJsonArray documentModels;
+    // The hosts the readers of a model hash are on ("" this computer), run_targets.h modelReaders. A file can stand in for the handle on one host
+    // only when every reader of it is there; a hash with no entry is not limited (tests).
+    QMap<QString, QStringList> readers;
+    // The hash ("sha256:...") of the file at a path, remembered when it was read before; null: no file is hashed, and a source known by name and
+    // size alone is not taken for a file here (it cannot be confirmed).
+    std::function<QString(const QString &path)> localHash;
     // What a host has (HostModelCache::hasFunction): a workflow's own file a host has already needs no download. Null: not asked.
     HostHasFn hostHas;
     // The memory (MB) a host has for a model, when it says (the last describe of a paired helper, or a pod's GPU); null: not known.
@@ -120,6 +126,7 @@ struct HostDownload {
     QString substitute;
     QString replaces;
     QJsonObject replacement;
+    bool replaceRefused = false; // the file that would replace the person's is also read on this computer or another host: no replacement
     bool present = false; // the host has the original already: nothing to download, the run only reads it
     // The versions to choose among (the file the workflow names first); fewer than two: no choice. `variant` is the one chosen: the fields
     // above (model, hostName, size, source, sha256, replacement) are its.
@@ -130,6 +137,7 @@ struct HostDownload {
 
     bool downloadable() const { return why.isEmpty(); }
     // One model on one host: what makes two questions' lists the same.
+    // (the replaced hash and the file that replaces it are part of it: two runs with different swapped-in files are not one question)
     QString key() const;
     QString sourceHost() const { return source.host(); }
     QJsonObject toJson() const;
@@ -182,6 +190,9 @@ struct DownloadProgress {
 using FetchHostFn = std::function<Errors(const ProviderInstance &, const HostFetchJob &, const std::function<void(qint64, qint64)> &,
                                          const std::function<bool()> &)>;
 
+// The one line a run says of a replacement: "gx10 runs x.safetensors in place of your y.safetensors".
+QString replacementNote(const HostDownload &item);
+
 // Has each host fetch its files one after the other, blocking (the calling thread's own event loops). A file with no sha256 is hashed here
 // first (remembered in `hashes`); the first failure or a stop ends it, errors and all. `cancelled` is polled. `fetch` defaults to
 // fetchOnHost on the instance; a test gives a fake host. Errors: `cancelled`, or what the host said (`download_failed`).
@@ -191,6 +202,7 @@ Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstan
 
 // Makes the `lookup` a window or a CLI run uses: Fugue's known sources (read lazily, only when a handle has none of its own), the model
 // folders in effect, the hosts that can fetch. `registry` gives the type folders.
-SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels);
+// `hashes` remembers the hash of a local file (null: its own store, hashes.json of now).
+SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes = nullptr);
 
 } // namespace fugue

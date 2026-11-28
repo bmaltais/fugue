@@ -91,6 +91,8 @@ struct RunSetup {
     HostHasFn hostHas;
     std::function<SourceLookup(const Registry *, const QJsonArray &documentModels)> sourceLookup;
     FetchHostFn fetchOnHost;
+    // How long closing the window waits for fetches to stop (they ask their host to, and a host that does not answer is left behind).
+    int downloadStopWaitMs = 5000;
     // Run folders and the result store are collected (10.5) at most once an hour, as the
     // CLI worker does; off in tests, whose folders are temporary.
     bool collectGarbage = true;

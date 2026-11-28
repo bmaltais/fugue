@@ -233,6 +233,27 @@ void modelsOf(const CompiledGraph &graph, const Registry &registry, const QStrin
 
 } // namespace
 
+QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins) {
+    QMap<QString, QStringList> readers;
+    for (auto node = graph.nodes.cbegin(); node != graph.nodes.cend(); ++node) {
+        const NodeType *type = registry.nodeTypeFor(node->type, node->version.major);
+        if (!type || (type->capabilities.isArray() ? type->capabilities.toArray().isEmpty() : type->capabilities.toObject().isEmpty()))
+            continue;
+        QSet<QString> seen;
+        QList<QJsonObject> handles;
+        modelsOf(graph, registry, node.key(), seen, handles);
+        QString host = pins.value(node.key());
+        if (host == QLatin1String("local"))
+            host.clear();
+        for (const QJsonObject &handle : std::as_const(handles)) {
+            const QString hash = handle.value(QStringLiteral("hash")).toString();
+            if (!hash.isEmpty() && !readers[hash].contains(host))
+                readers[hash] << host;
+        }
+    }
+    return readers;
+}
+
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins) {
     QList<HostModelNeed> needs;
     for (auto pin = pins.cbegin(); pin != pins.cend(); ++pin) {

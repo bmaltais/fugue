@@ -59,6 +59,7 @@ struct FetchMissing {
     // Out: where the person's file stands in for the workflow's own and a host gets the workflow's, the hash of the first to the handle of
     // the second (model_use.h Uses): the run reads that handle. Filled when the models are there or fetched; the caller applies it.
     Uses *replacements = nullptr;
+    QMap<QString, QStringList> readers; // filled by remoteConsentProblems: the hosts that read each model hash (modelReaders)
 };
 
 // What a run does about the models its hosts lack: one `model_missing` error that lists them (name, size, where each comes from, the host that

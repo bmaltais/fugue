@@ -86,12 +86,17 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
                             const FetchMissing &fetchMissing) {
     if (lacking.isEmpty())
         return {};
-    const SourceLookup lookup = fetchMissing.sourceLookup ? fetchMissing.sourceLookup(&context.registry, fetchMissing.documentModels)
-                                                          : defaultSourceLookup(&context.registry, fetchMissing.documentModels);
+    SourceLookup lookup = fetchMissing.sourceLookup ? fetchMissing.sourceLookup(&context.registry, fetchMissing.documentModels)
+                                                    : defaultSourceLookup(&context.registry, fetchMissing.documentModels);
+    if (!fetchMissing.readers.isEmpty())
+        lookup.readers = fetchMissing.readers;
     const HostDownloadPlan plan = planHostDownloads(lacking, lookup);
     const QString hosts = plan.hosts().join(QLatin1String(", "));
     if (fetchMissing.replacements)
         *fetchMissing.replacements = plan.uses();
+    for (const HostDownload &item : plan.items)
+        if (!item.replaces.isEmpty() && item.downloadable())
+            context.log(replacementNote(item)); // the run reads the workflow's own file there
     if (!plan.needsDownload())
         return {}; // the hosts have the workflow's own files: the run reads them there
     if (!plan.allDownloadable() || !fetchMissing.allowed) {
@@ -146,8 +151,10 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
     if (const Errors refused = preRunRefusals(graph, check, context.registry, instances, fetchMissing.hostHas, {}, nullptr, nullptr, &lacking);
         !refused.isEmpty())
         return refused;
+    FetchMissing withReaders = fetchMissing;
+    withReaders.readers = modelReaders(graph, context.registry, check.pins);
     if (!offMachine)
-        return hostDownloadProblems(lacking, instances, context, fetchMissing);
+        return hostDownloadProblems(lacking, instances, context, withReaders);
     RemoteConsent store;
     store.prune(instances);
     const QSet<QString> allowed = store.allowedNames(instances) + RemoteConsent::matching(allowedNow, instances);
@@ -158,7 +165,7 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
     const QList<RemoteUse> uses = notAllowed(remoteUses(check.routes, runs, instances), allowed);
     if (!uses.isEmpty())
         return Errors{consentNeededError(uses)}; // asked before anything is fetched
-    return hostDownloadProblems(lacking, instances, context, fetchMissing);
+    return hostDownloadProblems(lacking, instances, context, withReaders);
 }
 
 } // namespace fugue::cli

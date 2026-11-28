@@ -5,6 +5,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <memory>
 
 #include "engine/hash.h"
 #include "engine/model_catalog.h"
@@ -33,20 +34,38 @@ qint64 sizeOf(const QJsonValue &value) { return value.isDouble() && value.toDoub
 QString baseName(const QString &name) { return name.section(QLatin1Char('/'), -1); }
 
 // A source that names the file by hash, else by name and size (the name in full, or its file name; a size that is unknown matches nothing).
-const KnownSource *matching(const QList<KnownSource> &known, const QString &hash, const QString &name, qint64 size, const QString &resource) {
+// A name and size are not the file: same-architecture fine-tunes share both. So a source whose hash is set must be the handle's hash when it has
+// one, and for a file here (`localPath`) the hash of the file must equal it (`localHash`); a source that cannot be confirmed is not taken.
+const KnownSource *matching(const SourceLookup &lookup, const QList<KnownSource> &known, const QString &hash, const QString &name, qint64 size,
+                            const QString &resource, const QString &localPath) {
     if (!hash.isEmpty())
         for (const KnownSource &entry : known)
             if (!entry.sha256.isEmpty() && entry.sha256 == hash)
                 return &entry;
     if (size <= 0)
         return nullptr;
+    QString localHash;
+    bool hashed = false;
+    const auto confirmed = [&](const KnownSource &entry) {
+        if (entry.sha256.isEmpty())
+            return true; // nothing to compare: the download is checked against the hash of the file here
+        if (!hash.isEmpty())
+            return entry.sha256 == hash; // another file otherwise
+        if (localPath.isEmpty())
+            return true; // no file here to compare with
+        if (!hashed) {
+            hashed = true;
+            localHash = lookup.localHash ? lookup.localHash(localPath) : QString();
+        }
+        return !localHash.isEmpty() && localHash == entry.sha256;
+    };
     const KnownSource *byBase = nullptr;
     for (const KnownSource &entry : known) {
         if (entry.size != size || (!entry.resource.isEmpty() && !resource.isEmpty() && entry.resource != resource))
             continue;
-        if (entry.name == name)
+        if (entry.name == name && confirmed(entry))
             return &entry;
-        if (!byBase && baseName(entry.name).compare(baseName(name), Qt::CaseInsensitive) == 0)
+        if (!byBase && entry.name != name && baseName(entry.name).compare(baseName(name), Qt::CaseInsensitive) == 0 && confirmed(entry))
             byBase = &entry;
     }
     return byBase;
@@ -115,7 +134,7 @@ std::optional<FoundSource> findModelSource(const QJsonObject &handle, const Sour
         return FoundSource{QUrl(own), hash, ownSize, QStringLiteral("workflow"), std::nullopt};
 
     // 2. A known source by hash, else by name and size.
-    const KnownSource *found = matching(lookup.knownSources(), hash, name, size, resource);
+    const KnownSource *found = matching(lookup, lookup.knownSources(), hash, name, size, resource, local() ? local()->path : QString());
     if (!found) {
         // 3. The workflow's own file that this one stands in for.
         if (const std::optional<QJsonObject> original = originalOf(handle, lookup.documentModels))
@@ -141,7 +160,7 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
     item.variant = 0;
     const QString family = modelFamily(item.resource, item.model);
     const QString stem = modelStem(item.model);
-    if (!item.baseHash.isEmpty() && !family.isEmpty() && !stem.isEmpty() && !item.sha256.isEmpty()) {
+    if (!item.baseHash.isEmpty() && !item.replaceRefused && !family.isEmpty() && !stem.isEmpty() && !item.sha256.isEmpty()) {
         QList<DownloadVariant> others;
         QSet<QString> seen{item.sha256};
         for (const KnownSource &entry : lookup.knownSources()) {
@@ -198,7 +217,7 @@ bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
             continue;
         if (seen++ != itemIndex)
             continue;
-        if (variantIndex < 0 || variantIndex >= item.variants.size())
+        if (variantIndex < 0 || variantIndex >= item.variants.size() || (item.replaceRefused && variantIndex != 0))
             return false;
         const DownloadVariant &variant = item.variants.at(variantIndex);
         item.variant = variantIndex;
@@ -217,6 +236,8 @@ bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
             if (item.replaces.isEmpty())
                 item.replaces = item.baseHash;
             item.replacement = QJsonObject{{"resource", item.resource}, {"hash", variant.sha256}, {"name", variant.name}};
+            if (variant.size > 0)
+                item.replacement.insert(QStringLiteral("size"), double(variant.size));
         }
         if (!item.unknownSource) {
             item.why.clear();
@@ -231,7 +252,13 @@ bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
     return false;
 }
 
-QString HostDownload::key() const { return QStringLiteral("%1\n%2\n%3\n%4").arg(host, resource, model, QString::number(size)); }
+QString HostDownload::key() const {
+    return QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6").arg(host, resource, model, QString::number(size), replaces, replacement.value(QStringLiteral("hash")).toString());
+}
+
+QString replacementNote(const HostDownload &item) {
+    return QStringLiteral("%1 runs %2 in place of your %3.").arg(item.host, item.model, item.substitute.isEmpty() ? item.handle.value(QStringLiteral("name")).toString() : item.substitute);
+}
 
 QJsonObject HostDownload::toJson() const {
     QJsonArray versions;
@@ -340,6 +367,7 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
     QHash<QString, qsizetype> index; // host + file -> item
     for (const HostModelNeed &need : lacking) {
         const QString resource = need.handle.value(QStringLiteral("resource")).toString();
+        const QString baseHash = withPrefix(need.handle.value(QStringLiteral("hash")).toString());
         const std::optional<FoundSource> found = findModelSource(need.handle, lookup);
         std::optional<LocalModel> here = lookup.local ? lookup.local(need.handle) : std::nullopt;
         qint64 size = sizeOf(need.handle.value(QStringLiteral("size")));
@@ -372,7 +400,12 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
             item.source = found->url;
             item.sha256 = found->sha256;
             item.via = found->via;
-            if (found->original) { // the host gets the workflow's own file, and the run reads it there
+            const bool replaceable = !lookup.readers.contains(baseHash) || lookup.readers.value(baseHash) == QStringList{need.host};
+            if (found->original && !replaceable) {
+                // The workflow's own file would take the place of the person's for every reader of it, and some are not on this host.
+                item.replaceRefused = true;
+                item.why = QStringLiteral("the workflow's own file would replace your file, which this computer or another host also uses.");
+            } else if (found->original) { // the host gets the workflow's own file, and the run reads it there
                 const QJsonObject &original = *found->original;
                 item.substitute = need.model;
                 item.replaces = withPrefix(need.handle.value(QStringLiteral("hash")).toString());
@@ -380,11 +413,13 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
                 item.size = found->size;
                 item.localPath.clear();
                 item.replacement = QJsonObject{{"resource", resource}, {"hash", item.sha256}, {"name", item.model}};
+                if (item.size > 0)
+                    item.replacement.insert(QStringLiteral("size"), double(item.size));
                 item.hostName = !lookup.hostFolder || lookup.hostFolder(resource).isEmpty() ? QString() : lookup.hostFolder(resource) + QLatin1Char('/') + item.model;
                 if (lookup.hostHas && lookup.hostHas(need.host, item.replacement) == HostHas::Has)
                     item.present = true;
             }
-            if (!item.present) {
+            if (!item.present && item.why.isEmpty()) {
                 if (item.sha256.isEmpty() && item.localPath.isEmpty())
                     item.why = QStringLiteral("it names no hash and is not on this computer to take one from.");
                 else if (item.size <= 0)
@@ -398,7 +433,9 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
                 }
             }
         }
-        item.baseHash = withPrefix(need.handle.value(QStringLiteral("hash")).toString());
+        item.baseHash = baseHash;
+        if (lookup.readers.contains(baseHash) && lookup.readers.value(baseHash) != QStringList{need.host})
+            item.replaceRefused = true; // no other version either: it would replace the file for readers elsewhere
         if (lookup.hostMemoryMb)
             if (const std::optional<qint64> memory = lookup.hostMemoryMb(item.host))
                 item.memoryMb = *memory;
@@ -470,8 +507,11 @@ Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstan
     return {};
 }
 
-SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels) {
+SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes) {
     SourceLookup lookup;
+    // The hash of a file here: remembered by path, size and time, so only a file never hashed is read (a 7 GB file takes about half a minute once).
+    const auto store = hashes ? std::shared_ptr<FileHashes>() : std::make_shared<FileHashes>(FileHashes::defaultPath());
+    lookup.localHash = [hashes, store](const QString &path) { return (hashes ? hashes : store.get())->hash(path); };
     lookup.loadKnown = [registry] { return knownModelSources(registry); };
     lookup.documentModels = documentModels;
     const auto library = std::make_shared<ModelLibrary>(ModelLibrary::current(registry));
