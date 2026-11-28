@@ -17,10 +17,12 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -43,7 +45,8 @@ struct HttpGetOptions {
     std::string host;         // the name: the Host header, the TLS name
     int port = 0;             // 0: the scheme's
     std::string target;       // path and query, as sent
-    std::string address;      // the numeric address to connect to ("" resolves the name here)
+    std::vector<std::string> addresses; // the numeric addresses to try, in order (empty: the name is resolved here)
+    std::chrono::steady_clock::time_point deadline{}; // when the whole reply must have been read (zero: none): headers and chunk lines count
     std::map<std::string, std::string> headers;
     int connectSeconds = 15;
     int readSeconds = 60;
@@ -56,10 +59,11 @@ class HttpGet {
 public:
     // Returns true when the reply was read to its end (or the caller stopped it: `stopped` is then true); false with `why` for a failure of the
     // connection. `onHeaders(status, headers)` returns false to stop before the body; `onBody(data, size)` returns false to stop.
+    // Every wait is cut at the deadline; a reply that is not read in time fails with a `why` that starts with "timeout: ".
     static bool run(const HttpGetOptions &options, const std::function<bool(int, const HttpHeaders &)> &onHeaders,
                     const std::function<bool(const char *, size_t)> &onBody, std::string &why, bool &stopped) {
         stopped = false;
-        Connection conn;
+        Connection conn(options.deadline, options.readSeconds);
         if (!conn.open(options, why))
             return false;
         std::string request = "GET " + options.target + " HTTP/1.1\r\nHost: " + options.host +
@@ -93,6 +97,34 @@ public:
         if (!parseHead(buffer.substr(0, headerEnd), status, headers)) {
             why = "the reply is not HTTP";
             return false;
+        }
+        // Interim replies (100 Continue, 102, 103 Early Hints) come before the real one and are skipped; 101 is not something we asked for.
+        while (status >= 100 && status < 200) {
+            if (status == 101) {
+                why = "the server tried to switch protocols";
+                return false;
+            }
+            buffer.erase(0, headerEnd + 4);
+            headerEnd = buffer.find("\r\n\r\n");
+            while (headerEnd == std::string::npos) {
+                const long got = conn.read(chunk, sizeof chunk, why);
+                if (got <= 0) {
+                    if (got == 0)
+                        why = "the connection closed before the reply's headers";
+                    return false;
+                }
+                buffer.append(chunk, static_cast<size_t>(got));
+                headerEnd = buffer.find("\r\n\r\n");
+                if (headerEnd == std::string::npos && buffer.size() > 65536) {
+                    why = "the reply's headers are too long";
+                    return false;
+                }
+            }
+            headers.clear();
+            if (!parseHead(buffer.substr(0, headerEnd), status, headers)) {
+                why = "the reply is not HTTP";
+                return false;
+            }
         }
         std::string body = buffer.substr(headerEnd + 4);
         if (!onHeaders(status, headers)) {
@@ -178,9 +210,18 @@ private:
         };
         for (;;) {
             size_t eol;
-            while ((eol = pending.find("\r\n")) == std::string::npos)
+            while ((eol = pending.find("\r\n")) == std::string::npos) {
+                if (pending.size() > 1024) { // a chunk-size line is a few digits
+                    why = "a chunk-size line is too long";
+                    return false;
+                }
                 if (!fill())
                     return false;
+            }
+            if (eol > 1024) {
+                why = "a chunk-size line is too long";
+                return false;
+            }
             const uint64_t size = std::strtoull(pending.substr(0, eol).c_str(), nullptr, 16);
             pending.erase(0, eol + 2);
             if (size == 0)
@@ -206,6 +247,7 @@ private:
 
     class Connection {
     public:
+        Connection(std::chrono::steady_clock::time_point deadline, int readSeconds) : m_deadline(deadline), m_readSeconds(readSeconds) {}
         ~Connection() {
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
             if (m_ssl) {
@@ -221,37 +263,43 @@ private:
 
         bool open(const HttpGetOptions &o, std::string &why) {
             const int port = o.port ? o.port : (o.scheme == "https" ? 443 : 80);
-            addrinfo hints {};
-            hints.ai_socktype = SOCK_STREAM;
-            hints.ai_flags = o.address.empty() ? 0 : AI_NUMERICHOST;
-            addrinfo *found = nullptr;
-            if (::getaddrinfo(o.address.empty() ? o.host.c_str() : o.address.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || !found) {
-                why = "cannot resolve " + o.host;
-                return false;
-            }
-            for (const addrinfo *each = found; each && m_fd < 0; each = each->ai_next) {
-                const int fd = ::socket(each->ai_family, each->ai_socktype | SOCK_CLOEXEC, each->ai_protocol);
-                if (fd < 0)
+            // The checked addresses in turn (a host with several, one of them down); else whatever the name resolves to.
+            std::vector<std::string> targets = o.addresses;
+            if (targets.empty())
+                targets.push_back(o.host);
+            for (const std::string &target : targets) {
+                if (m_fd >= 0)
+                    break;
+                addrinfo hints {};
+                hints.ai_socktype = SOCK_STREAM;
+                hints.ai_flags = o.addresses.empty() ? 0 : AI_NUMERICHOST;
+                addrinfo *found = nullptr;
+                if (::getaddrinfo(target.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || !found)
                     continue;
-                ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-                int rc = ::connect(fd, each->ai_addr, each->ai_addrlen);
-                if (rc < 0 && errno == EINPROGRESS) {
-                    pollfd waiting {fd, POLLOUT, 0};
-                    int error = 0;
-                    socklen_t length = sizeof error;
-                    rc = ::poll(&waiting, 1, o.connectSeconds * 1000) == 1 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0 ? 0 : -1;
+                for (const addrinfo *each = found; each && m_fd < 0; each = each->ai_next) {
+                    const int fd = ::socket(each->ai_family, each->ai_socktype | SOCK_CLOEXEC, each->ai_protocol);
+                    if (fd < 0)
+                        continue;
+                    ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+                    int rc = ::connect(fd, each->ai_addr, each->ai_addrlen);
+                    if (rc < 0 && errno == EINPROGRESS) {
+                        pollfd waiting {fd, POLLOUT, 0};
+                        int error = 0;
+                        socklen_t length = sizeof error;
+                        rc = ::poll(&waiting, 1, o.connectSeconds * 1000) == 1 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0 ? 0 : -1;
+                    }
+                    if (rc != 0) {
+                        ::close(fd);
+                        continue;
+                    }
+                    ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+                    timeval timeout {o.readSeconds, 0};
+                    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+                    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout); // a record that stops half way
+                    m_fd = fd;
                 }
-                if (rc != 0) {
-                    ::close(fd);
-                    continue;
-                }
-                ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK);
-                timeval timeout {o.readSeconds, 0};
-                ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
-                ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
-                m_fd = fd;
+                ::freeaddrinfo(found);
             }
-            ::freeaddrinfo(found);
             if (m_fd < 0) {
                 why = "cannot connect to " + o.host;
                 return false;
@@ -302,10 +350,40 @@ private:
             return true;
         }
 
-        // Bytes read; 0 at the end of the connection; -1 with `why` on an error or a silence of the read timeout.
+        // Bytes read; 0 at the end of the connection; -1 with `why` on an error, a silence of the read timeout, or the deadline.
         long read(char *out, size_t size, std::string &why) {
+            long waitMs = static_cast<long>(m_readSeconds) * 1000;
+            bool deadlineHit = false;
+            if (m_deadline != std::chrono::steady_clock::time_point{}) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(m_deadline - std::chrono::steady_clock::now()).count();
+                if (left <= 0) {
+                    why = "timeout: the reply was not read in time";
+                    return -1;
+                }
+                if (left < waitMs) {
+                    waitMs = left;
+                    deadlineHit = true;
+                }
+            }
+            bool buffered = false;
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+            buffered = m_ssl && SSL_pending(m_ssl) > 0;
+#endif
+            if (!buffered) {
+                pollfd waiting {m_fd, POLLIN, 0};
+                const int ready = ::poll(&waiting, 1, static_cast<int>(waitMs));
+                if (ready == 0) {
+                    why = deadlineHit ? "timeout: the reply was not read in time" : "the server sent nothing for too long";
+                    return -1;
+                }
+                if (ready < 0 && errno != EINTR) {
+                    why = "the connection broke";
+                    return -1;
+                }
+            }
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
             if (m_ssl) {
+                errno = 0;
                 const int n = SSL_read(m_ssl, out, static_cast<int>(size));
                 if (n > 0)
                     return n;
@@ -332,6 +410,8 @@ private:
             return ::send(m_fd, data, size, MSG_NOSIGNAL);
         }
 
+        std::chrono::steady_clock::time_point m_deadline;
+        int m_readSeconds = 60;
         int m_fd = -1;
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
         SSL_CTX *m_ctx = nullptr;

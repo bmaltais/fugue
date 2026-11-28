@@ -11,8 +11,8 @@
 // - The name is a relative path under the cache, never "..", never a link out of it; the declared size is the file's size and
 //   the declared sha256 its content: bytes are hashed as they arrive and the file is renamed into place only when both match.
 // - It never sends the helper's key anywhere, and sends no credential of its own (a gated Hugging Face model is not reachable).
-// - One download runs at a time, a few wait; a `.part` is resumed with a Range request; the cache has an optional size quota,
-//   and the files fetched longest ago (not while a job runs) go first to make room.
+// - One download runs at a time, a few wait; a part (`.parts/<sha256>.part`) is resumed with a Range request; the cache has an optional size quota,
+//   and the files this fetcher fetched (its manifest) longest ago, and only while no job runs, go first to make room.
 
 #include <algorithm>
 #include <atomic>
@@ -59,6 +59,22 @@ struct SourceUrl {
     std::string target() const { return query.empty() ? path : path + "?" + query; }
 };
 
+// Text from the network made safe to print or return as JSON: bytes outside printable ASCII become \xNN, and it is cut to `most` bytes.
+inline std::string printable(const std::string &text, size_t most = 120) {
+    std::string out;
+    static const char digits[] = "0123456789abcdef";
+    for (const unsigned char c : text.substr(0, most)) {
+        if (c >= 0x20 && c < 0x7f && c != '\\')
+            out += static_cast<char>(c);
+        else {
+            out += "\\x";
+            out += digits[c >> 4];
+            out += digits[c & 15];
+        }
+    }
+    return out + (text.size() > most ? "..." : "");
+}
+
 inline std::string lowerCase(std::string text) {
     for (char &c : text)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -79,8 +95,10 @@ inline bool parseSourceUrl(const std::string &whole, SourceUrl &out, bool allowQ
             std::any_of(out.query.begin(), out.query.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) == 0x7f; }))
             return false;
     }
+    if (std::any_of(whole.begin(), whole.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) == 0x7f; }))
+        return false; // no C0 or DEL anywhere: NUL, ESC, CR and LF never reach a log, a header or a request line
     const size_t schemeEnd = text.find("://");
-    if (schemeEnd == std::string::npos || text.find_first_of(" \t\r\n\\#") != std::string::npos)
+    if (schemeEnd == std::string::npos || text.find_first_of(" \\#") != std::string::npos)
         return false;
     out.scheme = lowerCase(text.substr(0, schemeEnd));
     const size_t pathStart = text.find('/', schemeEnd + 3);
@@ -143,29 +161,40 @@ inline bool privateAddress(const sockaddr *address) {
     }
     if (address->sa_family == AF_INET6) {
         const unsigned char *b = reinterpret_cast<const sockaddr_in6 *>(address)->sin6_addr.s6_addr;
-        bool zeros = true;
-        for (int i = 0; i < 15; ++i)
-            zeros = zeros && b[i] == 0;
-        if (zeros && (b[15] == 0 || b[15] == 1))
-            return true; // :: and ::1
-        if ((b[0] & 0xfe) == 0xfc || b[0] == 0xff || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80))
-            return true; // fc00::/7, multicast, fe80::/10
-        bool mapped = true;
-        for (int i = 0; i < 10; ++i)
-            mapped = mapped && b[i] == 0;
-        if (mapped && b[10] == 0xff && b[11] == 0xff) { // ::ffff:a.b.c.d
-            sockaddr_in v4 {};
-            v4.sin_family = AF_INET;
-            std::memcpy(&v4.sin_addr, b + 12, 4);
-            return privateAddress(reinterpret_cast<const sockaddr *>(&v4));
+        // The IPv4 address inside an embedding is checked as IPv4.
+        const auto inner = [](const unsigned char *four) {
+            sockaddr_in a4 {};
+            a4.sin_family = AF_INET;
+            std::memcpy(&a4.sin_addr, four, 4);
+            return privateAddress(reinterpret_cast<const sockaddr *>(&a4));
+        };
+        const auto zero = [b](int from, int to) {
+            for (int i = from; i < to; ++i)
+                if (b[i] != 0)
+                    return false;
+            return true;
+        };
+        if (zero(0, 12))
+            return true; // ::/96: :: and ::1 and the deprecated IPv4-compatible addresses
+        if ((b[0] & 0xfe) == 0xfc || b[0] == 0xff || (b[0] == 0xfe && ((b[1] & 0xc0) == 0x80 || (b[1] & 0xc0) == 0xc0)))
+            return true; // fc00::/7, multicast, fe80::/10, fec0::/10
+        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b) {
+            if (zero(4, 12))
+                return inner(b + 12); // 64:ff9b::/96 (NAT64)
+            if (b[4] == 0x00 && b[5] == 0x01)
+                return true; // 64:ff9b:1::/48 (local-use NAT64)
         }
+        if (b[0] == 0x20 && b[1] == 0x02)
+            return inner(b + 2); // 2002::/16 (6to4)
+        if (zero(0, 10) && b[10] == 0xff && b[11] == 0xff)
+            return inner(b + 12); // ::ffff:a.b.c.d
         return false;
     }
     return true;
 }
 
-// The addresses `host` resolves to; empty `why` and one printable address when all are public, else why not.
-inline std::string publicAddressOf(const std::string &host, std::string &ip) {
+// The addresses `host` resolves to: empty `why` and the numeric addresses in `ips` when all are public, else why not.
+inline std::string publicAddressOf(const std::string &host, std::vector<std::string> &ips) {
     addrinfo hints {};
     hints.ai_socktype = SOCK_STREAM;
     addrinfo *found = nullptr;
@@ -177,12 +206,12 @@ inline std::string publicAddressOf(const std::string &host, std::string &ip) {
             why = host + " resolves to a private, loopback or link-local address";
             break;
         }
-        if (ip.empty()) {
+        {
             char text[INET6_ADDRSTRLEN] = {};
             const void *raw = each->ai_family == AF_INET ? static_cast<const void *>(&reinterpret_cast<const sockaddr_in *>(each->ai_addr)->sin_addr)
                                                          : static_cast<const void *>(&reinterpret_cast<const sockaddr_in6 *>(each->ai_addr)->sin6_addr);
-            if (::inet_ntop(each->ai_family, raw, text, sizeof text))
-                ip = text;
+            if (::inet_ntop(each->ai_family, raw, text, sizeof text) && std::find(ips.begin(), ips.end(), text) == ips.end())
+                ips.push_back(text); // every one is tried in turn
         }
     }
     ::freeaddrinfo(found);
@@ -581,6 +610,17 @@ private:
         return total;
     }
 
+    std::string hashOfFile(const fs::path &path) const {
+        std::ifstream in(path, std::ios::binary);
+        Sha256 hash;
+        std::vector<unsigned char> chunk(4u * 1024 * 1024);
+        while (in) {
+            in.read(reinterpret_cast<char *>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+            hash.update(chunk.data(), static_cast<size_t>(in.gcount()));
+        }
+        return in.eof() ? hash.hex() : std::string();
+    }
+
     // Removes a regular file of the cache and takes its bytes off the count.
     void removeFile(const fs::path &path) {
         std::error_code ec;
@@ -591,7 +631,7 @@ private:
             m_used -= std::min<uint64_t>(m_used.load(), size);
     }
 
-    // Parts of downloads nobody is making (older than a day, or `all` older than an hour at start), so a cache does not fill with them.
+    // Parts of downloads nobody is making (untouched for a day; at start, for an hour), so a cache does not fill with them.
     void sweepParts(bool atStart) {
         std::set<std::string> active;
         if (!atStart) {
@@ -667,7 +707,23 @@ private:
                 break;
             if (m_busy && m_busy())
                 break; // a job started meanwhile: its files are in use
-            std::fprintf(stderr, "fugue-helper: cache: removing %s to make room\n", each.path.c_str());
+            // Still the file that was fetched: its name is a valid one, and its size and content are the manifest's.
+            std::string sha;
+            uint64_t size = 0;
+            {
+                std::lock_guard<std::mutex> lock(m_manifestMutex);
+                const auto entry = m_manifest.find(each.name);
+                if (entry == m_manifest.end())
+                    continue;
+                sha = entry->second.first;
+                size = entry->second.second;
+            }
+            std::error_code ec;
+            if (!checkName(each.name).empty() || fs::file_size(each.path, ec) != size || hashOfFile(each.path) != sha) {
+                forget(each.name); // not what was fetched: not ours, left where it is
+                continue;
+            }
+            std::fprintf(stderr, "fugue-helper: cache: removing %s to make room\n", printable(each.path.string(), 300).c_str());
             removeFile(each.path);
             forget(each.name);
         }
@@ -740,6 +796,18 @@ private:
         return left == 0;
     }
 
+public:
+    // Why an HTTP 401 or 403 stopped the download. Only the first request, to huggingface.co, says "gated" (a model that needs a token); on a
+    // redirect hop it is the signed link that was refused or has expired.
+    static std::string refusedReason(int hop, const std::string &host, int status) {
+        if (hop > 0)
+            return "the signed link was refused or has expired (HTTP " + std::to_string(status) + ")";
+        if (host == "huggingface.co")
+            return "gated: the source answered HTTP " + std::to_string(status) + ": the model is gated or private and needs a token, which a host does not use";
+        return "the source answered HTTP " + std::to_string(status) + " (it wants a credential, which a host does not send)";
+    }
+
+private:
     // A "kind: text" reason from the transfer, as a code and a message.
     static void splitReason(const std::string &why, std::string &code, std::string &message) {
         static const std::map<std::string, std::string> codes{{"size", "fetch_size_mismatch"}, {"quota", "fetch_quota"}, {"gated", "fetch_gated"},
@@ -871,7 +939,7 @@ private:
                 }
             }
             const std::string base = url.scheme + "://" + url.host + (url.port ? ":" + std::to_string(url.port) : std::string());
-            std::fprintf(stderr, "fugue-helper: fetch %s: GET %s%s%s\n", fetch.name.c_str(), base.c_str(), url.path.substr(0, 60).c_str(), url.query.empty() ? "" : "?...");
+            std::fprintf(stderr, "fugue-helper: fetch %s: GET %s%s%s\n", printable(fetch.name).c_str(), printable(base).c_str(), printable(url.path, 60).c_str(), url.query.empty() ? "" : "?...");
             HttpGetOptions request;
             request.scheme = url.scheme;
             request.host = url.host;
@@ -879,15 +947,14 @@ private:
             request.target = url.target(); // byte for byte: a signed link must not be re-encoded
             request.connectSeconds = m_config.connectSeconds;
             request.readSeconds = m_config.readSeconds;
+            request.deadline = deadline; // headers, chunk lines and body all count
             if (m_config.testBase.empty() && m_config.pinAddresses) {
                 // Resolved here and connected by address (the name stays the Host and the TLS name): a host that now points inside the
                 // network is refused, and the address checked is the one connected to.
-                std::string ip;
-                if (const std::string bad = publicAddressOf(url.host, ip); !bad.empty()) {
+                if (const std::string bad = publicAddressOf(url.host, request.addresses); !bad.empty()) {
                     why = "refused: " + bad;
                     return kFatal;
                 }
-                request.address = ip;
             }
             request.headers = {{"Accept-Encoding", "identity"}, {"User-Agent", "fugue-helper"}};
             if (have > 0)
@@ -915,7 +982,7 @@ private:
                 }
                 if (status == 401 || status == 403) {
                     outcome = kFatal;
-                    why = "gated: the source answered HTTP " + std::to_string(status) + ": the model is gated or private and needs a token, which a host does not use";
+                    why = refusedReason(hop, url.host, status);
                     return false;
                 }
                 if (status == 206) {
@@ -924,7 +991,7 @@ private:
                     unsigned long long from = 0, to = 0, total = 0;
                     if (std::sscanf(range.c_str(), "bytes %llu-%llu/%llu", &from, &to, &total) != 3 || from != have || total != fetch.size) {
                         outcome = kFatal;
-                        why = "size: the server's range (" + range + ") is not the file of " + std::to_string(fetch.size) + " bytes from " + std::to_string(have);
+                        why = "size: the server's range (" + printable(range) + ") is not the file of " + std::to_string(fetch.size) + " bytes from " + std::to_string(have);
                         return false;
                     }
                 } else if (status == 200) {
@@ -934,9 +1001,14 @@ private:
                         return false;
                     }
                     const std::string length = header("content-length");
-                    if (!length.empty() && length != std::to_string(fetch.size)) {
+                    if (length.empty()) { // room is made only for a length the server has stated
                         outcome = kFatal;
-                        why = "size: the server sends " + length + " bytes, not the " + std::to_string(fetch.size) + " declared";
+                        why = "size: the server did not say how long the file is";
+                        return false;
+                    }
+                    if (length != std::to_string(fetch.size)) {
+                        outcome = kFatal;
+                        why = "size: the server sends " + printable(length, 40) + " bytes, not the " + std::to_string(fetch.size) + " declared";
                         return false;
                     }
                 } else {
@@ -1006,7 +1078,11 @@ private:
             if (outcome == kRetry)
                 return kRetry;
             if (!ended) {
-                why = "the connection failed: " + failure;
+                if (failure.compare(0, 9, "timeout: ") == 0) { // the deadline of the whole download
+                    why = failure;
+                    return kFatal;
+                }
+                why = "the connection failed: " + printable(failure, 200);
                 if (stopped(fetch))
                     return kCancelled;
                 return kRetry;

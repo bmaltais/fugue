@@ -2392,6 +2392,7 @@ int serveHttp(int argc, char **argv) {
         }
         roots.emplace_back(cache); // fetched models are listed and found like a root's (fetch.h): the cache is the last one
     }
+    std::signal(SIGPIPE, SIG_IGN); // a client or a source that hangs up mid-write is an error return, never a signal
     // Work dirs live in one private folder of this process, removed on SIGINT and SIGTERM.
     std::error_code ec;
     std::string base = (fs::temp_directory_path(ec) / "fugue-helper-XXXXXX").string();

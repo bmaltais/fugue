@@ -14,6 +14,8 @@
 
 #include "fetch.h"
 
+#include <netinet/in.h>
+
 using namespace fugue_helper;
 
 namespace {
@@ -59,6 +61,41 @@ std::string slurp(const fs::path &path) {
     std::ifstream in(path, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
+
+// A server that answers one connection with exactly `reply` (after reading the request) and closes; its port.
+struct RawServer {
+    int listener = -1;
+    int port = 0;
+    std::thread thread;
+    explicit RawServer(std::string reply) {
+        listener = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address {};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof address);
+        ::listen(listener, 1);
+        socklen_t length = sizeof address;
+        ::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length);
+        port = ntohs(address.sin_port);
+        thread = std::thread([this, reply = std::move(reply)] {
+            const int conn = ::accept(listener, nullptr, nullptr);
+            char buffer[4096];
+            ::recv(conn, buffer, sizeof buffer, 0);
+            size_t sent = 0;
+            while (sent < reply.size()) {
+                const long n = ::send(conn, reply.data() + sent, reply.size() - sent, MSG_NOSIGNAL);
+                if (n <= 0)
+                    break;
+                sent += static_cast<size_t>(n);
+            }
+            ::close(conn);
+        });
+    }
+    ~RawServer() {
+        thread.join();
+        ::close(listener);
+    }
+};
 
 } // namespace
 
@@ -114,6 +151,18 @@ int main() {
         res.set_content(good, "application/octet-stream");
     });
     server.Get("/gated", [](const httplib::Request &, httplib::Response &res) { res.status = 403; });
+    server.Get("/nolen", [&](const httplib::Request &, httplib::Response &res) {
+        res.set_chunked_content_provider("application/octet-stream", [&](size_t offset, httplib::DataSink &sink) {
+            if (offset == 0)
+                sink.write(good.data(), good.size());
+            sink.done();
+            return true;
+        });
+    });
+    server.Get("/stall", [&](const httplib::Request &, httplib::Response &res) {
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        res.set_content(good, "application/octet-stream");
+    });
     server.Get("/to-good", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("/good.gguf", 302); });
     server.Get("/loop", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("/loop", 302); });
     const int port = server.bind_to_any_port("127.0.0.1");
@@ -268,7 +317,63 @@ int main() {
         // 403 is a gated model.
         answer = submit("vae/gated.safetensors", base + "/gated", goodSha, good.size());
         state = settle(fetcher, "vae/gated.safetensors");
-        expect(state.value("state", "") == "failed" && code(state) == "fetch_gated", "HTTP 403 is said to be a gated or private model");
+        expect(state.value("state", "") == "failed" && code(state) == "fetch_failed" && state["error"].value("message", "").find("HTTP 403") != std::string::npos,
+               "a 403 from a host that is not huggingface.co is no 'gated' claim");
+        expect(Fetcher::refusedReason(0, "huggingface.co", 403).compare(0, 6, "gated:") == 0 && Fetcher::refusedReason(1, "us.aws.cdn.hf.co", 403).find("signed link") != std::string::npos &&
+                   Fetcher::refusedReason(0, "models.example.org", 401).compare(0, 6, "gated:") != 0,
+               "gated only for huggingface.co on the first request; a CDN hop is a signed link refused");
+        // A 200 with no Content-Length is refused (no room is made for a length nobody stated).
+        answer = submit("vae/nolen.safetensors", base + "/nolen", goodSha, good.size());
+        state = settle(fetcher, "vae/nolen.safetensors");
+        expect(state.value("state", "") == "failed" && code(state) == "fetch_size_mismatch", "a 200 without a length is refused");
+        // The deadline covers the wait for the headers: a server that stalls before answering ends it at the deadline.
+        {
+            FetchConfig stalled = config;
+            stalled.cache = root / "stalled";
+            stalled.graceSeconds = 0;
+            stalled.minRate = good.size(); // one second
+            Fetcher waiting(stalled);
+            const auto began = std::chrono::steady_clock::now();
+            waiting.submit({{"name", "vae/stall.safetensors"}, {"source", base + "/stall"}, {"sha256", goodSha}, {"size", good.size()}});
+            const json stuck = settle(waiting, "vae/stall.safetensors", 10);
+            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+            expect(stuck.value("state", "") == "failed" && code(stuck) == "fetch_timeout" && took < 3500, "the deadline cuts the wait for the headers");
+        }
+        // An interim reply (102) before the real one is skipped; a chunk-size line over 1 KB is refused.
+        {
+            const std::string reply = "HTTP/1.1 102 Processing\r\nX-A: b\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+            RawServer interim(reply);
+            HttpGetOptions options;
+            options.scheme = "http";
+            options.host = "127.0.0.1";
+            options.port = interim.port;
+            options.target = "/x";
+            std::string body, why;
+            int seen = 0;
+            bool stopped = false;
+            const bool ended = HttpGet::run(options, [&](int status, const HttpHeaders &) { seen = status; return true; },
+                                            [&](const char *data, size_t n) { body.append(data, n); return true; }, why, stopped);
+            expect(ended && seen == 200 && body == "hello", "an interim 102 reply is skipped");
+        }
+        {
+            RawServer longLine("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + std::string(3000, 'a'));
+            HttpGetOptions options;
+            options.scheme = "http";
+            options.host = "127.0.0.1";
+            options.port = longLine.port;
+            options.target = "/x";
+            std::string why;
+            bool stopped = false;
+            const bool ended = HttpGet::run(options, [](int, const HttpHeaders &) { return true; }, [](const char *, size_t) { return true; }, why, stopped);
+            expect(!ended && why.find("too long") != std::string::npos, "a chunk-size line over 1 KB is refused");
+        }
+        // Control characters anywhere in a source, and what is printed.
+        answer = submit("vae/esc.safetensors", base + "/good.gguf\x1b[2J", goodSha, good.size());
+        expect(answer.contains("error"), "an ESC in the path of a source is refused");
+        SourceUrl scratch;
+        expect(!parseSourceUrl(std::string("https://huggingface.co/a\0b", 26), scratch) && !parseSourceUrl("https://huggingface.co/a\x7f", scratch) && !parseSourceUrl("https://huggingface.co/a\nb", scratch),
+               "NUL, DEL and LF in a URL are refused");
+        expect(printable("a\x1b[31mb\xff") == "a\\x1b[31mb\\xff" && printable(std::string(300, 'x'), 10) == "xxxxxxxxxx...", "what goes to a log is escaped and cut");
         // A download slower than the deadline fails, and keeps no part.
         {
             FetchConfig impatient = config;
@@ -372,9 +477,9 @@ int main() {
         };
         for (const char *ip : {"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0"})
             expect(priv(ip, AF_INET), std::string(ip) + " is private");
-        for (const char *ip : {"::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "::"})
+        for (const char *ip : {"::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "::", "64:ff9b::a00:1", "64:ff9b:1::1", "2002:a00:1::1", "2002:7f00:1::", "fec0::1", "::a00:1"})
             expect(priv(ip, AF_INET6), std::string(ip) + " is private");
-        expect(!priv("8.8.8.8", AF_INET) && !priv("2606:4700::1111", AF_INET6) && !priv("172.32.0.1", AF_INET), "public addresses are not");
+        expect(!priv("8.8.8.8", AF_INET) && !priv("2606:4700::1111", AF_INET6) && !priv("64:ff9b::808:808", AF_INET6) && !priv("2002:808:808::1", AF_INET6) && !priv("172.32.0.1", AF_INET), "public addresses are not");
         SourceUrl signedUrl;
         expect(parseSourceUrl("https://cdn.hf.co/a/b?X-Amz-Signature=ab&x=%2F", signedUrl, true) && signedUrl.query == "X-Amz-Signature=ab&x=%2F" && signedUrl.path == "/a/b",
                "a redirect's signed query is kept apart from the path");
