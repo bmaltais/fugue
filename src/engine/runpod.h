@@ -127,7 +127,7 @@ struct RunPodState {
 
     QJsonObject toJson() const;
     static RunPodState fromJson(const QJsonObject &object);
-    bool recorded() const { return active() || state == QLatin1String("creating"); } // a pod, or a start that may have made one
+    bool recorded() const { return active() || state == QLatin1String("creating") || !nonce.isEmpty(); } // a pod, or a start that may have made one
     bool active() const { return state == QLatin1String("starting") || state == QLatin1String("ready"); }
 };
 

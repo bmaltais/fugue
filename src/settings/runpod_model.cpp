@@ -163,41 +163,60 @@ void RunPodModel::start(const QString &name) {
 
 bool RunPodModel::podRunning() const {
     for (const auto &entry : m_pods)
-        if (loadRunPodState(entry.first).active())
+        if (loadRunPodState(entry.first).recorded() || entry.second->busy()) // a pod, or a start that may have made one
             return true;
     return false;
 }
 
 QString RunPodModel::podRunningText() const {
     double rate = 0, cost = 0;
+    bool any = false;
     for (const auto &entry : m_pods) {
         const QJsonObject s = entry.second->status();
         if (s.value("state").toString() == QLatin1String("ready") || s.value("state").toString() == QLatin1String("starting")) {
+            any = true;
             rate += s.value("price_per_hour").toDouble();
             cost += s.value("cost_usd").toDouble();
         }
     }
-    return tr("A RunPod pod is running (%1 per hour, %2 so far).").arg(moneyText(rate), moneyText(cost));
+    return any ? tr("A RunPod pod is running (%1 per hour, %2 so far).").arg(moneyText(rate), moneyText(cost)) : tr("A RunPod pod is being started.");
+}
+
+// A start that is under way settles first (bounded: 150 s), then whatever it left is stopped.
+void RunPodModel::settleThenStop(RunPod *pod, int waitedMs, std::function<void(const Result<QJsonObject> &)> done) {
+    if (pod->busy() && waitedMs < 150000)
+        return void(QTimer::singleShot(500, this, [this, pod, waitedMs, done] { settleThenStop(pod, waitedMs + 500, done); }));
+    if (loadRunPodState(pod->instance().name).active())
+        return pod->stop(done);
+    pod->cleanUp(done);
 }
 
 void RunPodModel::stopAll() {
+    if (m_stopping)
+        return;
     auto left = std::make_shared<int>(0);
     auto failed = std::make_shared<bool>(false);
     for (const auto &entry : m_pods)
-        if (loadRunPodState(entry.first).active())
+        if (loadRunPodState(entry.first).recorded() || entry.second->busy())
             ++*left;
     if (*left == 0)
         return QTimer::singleShot(0, this, [this] { emit allStopped(true); });
+    m_stopping = true;
+    m_stopError.clear();
+    emit stoppingChanged();
     for (const auto &entry : m_pods) {
-        if (!loadRunPodState(entry.first).active())
+        if (!(loadRunPodState(entry.first).recorded() || entry.second->busy()))
             continue;
-        entry.second->stop([this, left, failed](const Result<QJsonObject> &result) {
+        settleThenStop(entry.second.get(), 0, [this, left, failed](const Result<QJsonObject> &result) {
             if (!result) {
                 *failed = true;
-                say(result.errors().first().message);
+                m_stopError = result.errors().first().message;
             }
-            if (--*left == 0)
+            if (--*left == 0) {
+                m_stopping = false;
+                emit stoppingChanged();
                 emit allStopped(!*failed);
+            }
         });
     }
 }

@@ -902,6 +902,8 @@ private slots:
         QTRY_VERIFY(ask->property("opened").toBool());
         QQuickItem *stop = NEED("quitStopPod");
         QTRY_VERIFY(stop->property("activeFocus").toBool()); // Enter is Stop
+        QVERIFY(!NEED("quitKeep")->property("primary").toBool()); // Keep working is neutral here: the accent is Stop it and quit
+        QVERIFY(NEED("quitStopPod")->property("primary").toBool());
         QVERIFY(NEED("quitAnyway")->property("text").toString().contains("Keep it running"));
         const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
         if (!out.isEmpty()) {

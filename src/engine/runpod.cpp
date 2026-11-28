@@ -154,7 +154,7 @@ public:
         if (!body.isEmpty())
             request.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
         QNetworkReply *reply = nullptr;
-        if (method == "POST" && !body.isEmpty()) {
+        if (method == "POST" && !body.isEmpty() && url.path().endsWith(QLatin1String("/pods"))) { // only the create (it is not idempotent)
             request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
             request.setHeader(QNetworkRequest::ContentLengthHeader, body.size());
             auto *device = new OneShotBody(body, this);
@@ -230,7 +230,8 @@ Errors RunPodSecrets::setApiKey(const QString &key) {
     QDir().mkpath(QFileInfo(m_path).path());
     QLockFile lock(m_path + QStringLiteral(".lock"));
     lock.setStaleLockTime(10000);
-    lock.tryLock(5000);
+    if (!lock.tryLock(5000))
+        return {makeError(QStringLiteral("permission_denied"), QStringLiteral("The RunPod secrets file is locked by another process."), QStringLiteral("Try again in a moment."))};
     PackSecretStore store(m_path);
     return key.trimmed().isEmpty() ? store.clear(kSecretGroup, QStringLiteral("api_key")) : store.set(kSecretGroup, QStringLiteral("api_key"), key.trimmed());
 }
@@ -245,7 +246,8 @@ Errors RunPodSecrets::setPodKey(const QString &podId, const QString &key) {
     QDir().mkpath(QFileInfo(m_path).path());
     QLockFile lock(m_path + QStringLiteral(".lock"));
     lock.setStaleLockTime(10000);
-    lock.tryLock(5000);
+    if (!lock.tryLock(5000))
+        return {makeError(QStringLiteral("permission_denied"), QStringLiteral("The RunPod secrets file is locked by another process."), QStringLiteral("Try again in a moment."))};
     return PackSecretStore(m_path).set(kSecretGroup, secretName(podId), key);
 }
 
@@ -253,7 +255,8 @@ Errors RunPodSecrets::clearPodKey(const QString &podId) {
     QDir().mkpath(QFileInfo(m_path).path());
     QLockFile lock(m_path + QStringLiteral(".lock"));
     lock.setStaleLockTime(10000);
-    lock.tryLock(5000);
+    if (!lock.tryLock(5000))
+        return {makeError(QStringLiteral("permission_denied"), QStringLiteral("The RunPod secrets file is locked by another process."), QStringLiteral("Try again in a moment."))};
     return PackSecretStore(m_path).clear(kSecretGroup, secretName(podId));
 }
 
@@ -934,12 +937,10 @@ void RunPod::reap(std::function<void(const QString &)> done) {
         // The intent of a start is kept until it is settled: end every pod of that name but the one adopted. A start that died while
         // creating (older than three minutes) is cleaned up the same way, and no longer holds the instance.
         const bool crashed = s.state == QLatin1String("creating");
-        if (!crashed || (s.startedAt.isValid() && s.startedAt.secsTo(now()) > 180)) {
-            sweep(s.active() ? s.podId : QString(), [this, crashed](bool ok) {
-                if (ok && crashed)
-                    update([](RunPodState &st) { st.state = QStringLiteral("stopped"); return true; });
-            });
-        }
+        // A start tries each listed GPU for up to 120 s: only after that and a margin is it taken for dead.
+        const qint64 patience = qint64(std::max<qsizetype>(1, m_settings.gpus.size())) * 120 + 30;
+        if (!crashed || (s.startedAt.isValid() && s.startedAt.secsTo(now()) > patience))
+            sweep(s.active() ? s.podId : QString(), [](bool) {}); // the sweep frees a creating state of the same nonce
     }
     if (!s.active())
         return QTimer::singleShot(0, this, [done] { done({}); });
@@ -986,6 +987,8 @@ void RunPod::sweep(const QString &keepId, std::function<void(bool)> done) {
                     if (st.nonce != nonce)
                         return false;
                     st.nonce.clear();
+                    if (st.state == QLatin1String("creating")) // only if it is still the same start: a dead one no longer holds the instance
+                        st.state = QStringLiteral("stopped");
                     return true;
                 });
             done(!*failed);

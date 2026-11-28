@@ -31,6 +31,8 @@ class RunPodModel : public QObject {
     Q_PROPERTY(QString startQuestion READ startQuestion NOTIFY questionChanged) // the question before a start, from the catalog as it is now
     Q_PROPERTY(QString startState READ startState NOTIFY questionChanged)       // "", "loading", "ready", "failed"
     Q_PROPERTY(bool podRunning READ podRunning NOTIFY upChanged)           // any RunPod instance has a pod up: the window's quit asks first
+    Q_PROPERTY(bool stopping READ stopping NOTIFY stoppingChanged)
+    Q_PROPERTY(QString stopError READ stopError NOTIFY stoppingChanged)
     Q_PROPERTY(QString podRunningText READ podRunningText NOTIFY upChanged) // "A RunPod pod is running ($0.69/h, $0.14 so far)"
     Q_PROPERTY(bool volumeBusy READ volumeBusy NOTIFY questionChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)  // the last line of progress or the last failure, for the row
@@ -48,6 +50,8 @@ public:
     QString startQuestion() const { return m_question; }
     QString startState() const { return m_questionState; }
     bool podRunning() const;
+    bool stopping() const { return m_stopping; }
+    QString stopError() const { return m_stopError; }
     QString podRunningText() const;
     bool volumeBusy() const { return m_volumeBusy; }
 
@@ -77,7 +81,8 @@ signals:
     void questionChanged();
     void stateChanged(); // a start, stop or end finished
     void upChanged();
-    void allStopped(bool ok);    // a pod came up or went (a row's status changes)
+    void allStopped(bool ok);
+    void stoppingChanged();    // a pod came up or went (a row's status changes)
 
 private:
     RunPod *manager(const QString &name) const;
@@ -100,6 +105,9 @@ private:
     std::optional<RunPodQuote> m_quote;
     QJsonObject m_questionSettings; // the instance's settings when it was asked: an edit makes the question stale
     bool m_volumeBusy = false;
+    bool m_stopping = false;
+    QString m_stopError;
+    void settleThenStop(RunPod *pod, int waitedMs, std::function<void(const Result<QJsonObject> &)> done);
 };
 
 } // namespace fugue

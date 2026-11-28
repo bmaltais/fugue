@@ -151,13 +151,20 @@ Item {
                 text: quitAsk.pod ? qsTr("%1 Stop it before you quit, or keep it running?").arg(quitAsk.podText) : qsTr("There is unsaved work. Quit anyway?")
                 color: root.look.text
             }
+            Label {
+                Layout.fillWidth: true
+                visible: quitAsk.pod && App.settings.runpod.stopError !== ""
+                wrapMode: Text.Wrap
+                text: App.settings.runpod.stopError
+                color: root.look.dangerSolid
+            }
             KitDialogButtons {
                 ThemedButton {
                     id: quitKeep
                     objectName: "quitKeep"
                     dialogRole: "cancel"
                     text: qsTr("Keep working")
-                    highlighted: true
+                    highlighted: !quitAsk.pod // beside a pod question the accent is the one default action, Stop it and quit
                     onClicked: quitAsk.close()
                 }
                 ThemedButton {
@@ -172,7 +179,8 @@ Item {
                     objectName: "quitStopPod"
                     visible: quitAsk.pod
                     dialogRole: "accept"
-                    text: qsTr("Stop it and quit")
+                    text: App.settings.runpod.stopping ? qsTr("Stopping…") : qsTr("Stop it and quit")
+                    enabled: !App.settings.runpod.stopping
                     highlighted: true
                     onClicked: App.settings.runpod.stopAll()
                 }

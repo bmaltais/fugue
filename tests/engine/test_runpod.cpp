@@ -480,6 +480,7 @@ private slots:
         const Result<QJsonObject> started = start(*pod);
         QVERIFY(!started.ok());
         QVERIFY(started.errors().first().message.contains("No pod named"));
+        QVERIFY(loadRunPodState("RunPod", statePath()).recorded()); // the intent holds the instance until the sweep settles it
         QCOMPARE(pod->status().value("state").toString(), QString("stopped"));
     }
 
