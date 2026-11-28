@@ -31,6 +31,16 @@ void RunPodHelper::submit(const JobRequest &request, Reply<QString> reply) {
     RemoteHelperProvider::submit(request, std::move(reply));
 }
 
+void RunPodHelper::fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) {
+    m_pod.touch();
+    RemoteHelperProvider::fetchModel(body, std::move(reply));
+}
+
+void RunPodHelper::fetchStatus(const QString &name, Reply<QJsonObject> reply) {
+    m_pod.touch(); // polled while the download goes: the idle time counts from the last poll
+    RemoteHelperProvider::fetchStatus(name, std::move(reply));
+}
+
 void RunPodHelper::status(const QString &job, Reply<JobStatus> reply) {
     m_pod.touch(); // a job that is going is not idle
     RemoteHelperProvider::status(job, std::move(reply));

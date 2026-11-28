@@ -19,6 +19,7 @@ namespace fugue::cli {
 struct CompileSettings {
     QString target;
     QString provider;
+    QString runOn; // `--on <name|local|auto>`: replaces the workflow's "Run on" for this compile
 };
 
 // compileForRun (engine/compile_for_run.h) with the configured providers (registerProviders) and

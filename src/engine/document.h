@@ -117,6 +117,9 @@ QString newNodeId(const Nodes &taken);
 struct Graph {
     Nodes nodes;
     QString provider; // the workflow-wide provider pin, or empty
+    // Where the stage nodes a helper can run go (#405, spec 8.3): empty is automatic, "local" this machine, else a provider
+    // instance's name. A node's own pin wins. Written as `graph.run_on`; "auto" reads as empty.
+    QString runOn;
     QJsonObject extra;
 };
 

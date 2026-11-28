@@ -131,6 +131,8 @@ struct Requirement {
     // With `modelsElsewhere`: the paired hosts whose model list has every file the node needs (HostModelCache, #735). Of the helpers
     // that could take the node, those go first: a host that is known to have the model is chosen over one that is not asked or has not.
     QStringList hostsWithModel;
+    // The workflow's "Run on: This computer" (#405): paired helpers and runpod instances are not candidates; this machine's instances are.
+    bool runLocal = false;
 };
 
 struct Selection {

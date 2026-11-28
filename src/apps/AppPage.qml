@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../run"
 import "../workspace"
 
 // The App view (#385, epic #397, spec 12.17): a workflow as one simple screen, in the layout of ComfyUI App Mode (the layout
@@ -448,6 +449,20 @@ Rectangle {
                     wrapMode: Text.Wrap
                     color: page.look.label
                     font.pixelSize: page.look.labelSize
+                }
+                // Where the whole workflow runs (#405): the same choice as the run bar's, for a person who never sees the Graph.
+                RunOnChoice {
+                    objectName: "appRunOnChoice"
+                    Layout.leftMargin: page.look.params.panelPad * page.u
+                    Layout.rightMargin: page.look.params.panelPad * page.u
+                    Layout.alignment: Qt.AlignLeft
+                    visible: App.runOn !== null && (App.runOn.workflowEntries.length > 2 || App.runOn.workflow !== "")
+                    look: page.look
+                    entries: App.runOn ? App.runOn.workflowEntries : []
+                    valueText: App.runOn ? App.runOn.workflowText : ""
+                    targetState: App.runOn ? App.runOn.workflowState : "unknown"
+                    onAboutToOpen: App.runOn.refresh()
+                    onPicked: value => App.runOn.setWorkflow(value)
                 }
                 // Where the app runs, when not here (#395): a quiet line above Run, nothing for a local run. A paired host that does not
                 // answer is said on the same line (#581): the model rows stay in the Needs panel.

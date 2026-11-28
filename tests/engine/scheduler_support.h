@@ -308,7 +308,7 @@ public:
     // Compiles a graph given as its `nodes` object; a node without a version
     // gets 1.0.0.
     CompiledGraph graph(const QByteArray &nodesText) { return graph(json(nodesText)); }
-    CompiledGraph graph(QJsonObject nodes) {
+    CompiledGraph graph(QJsonObject nodes, const QString &runOn = {}) {
         for (auto it = nodes.begin(); it != nodes.end(); ++it) {
             QJsonObject node = it.value().toObject();
             if (!node.contains("version"))
@@ -317,7 +317,7 @@ public:
                 node.insert("inputs", QJsonObject());
             it.value() = node;
         }
-        const Result<Document> document = Document::fromJson(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}});
+        const Result<Document> document = Document::fromJson(QJsonObject{{"fugue", 1}, {"graph", runOn.isEmpty() ? QJsonObject{{"nodes", nodes}} : QJsonObject{{"nodes", nodes}, {"run_on", runOn}}}});
         if (!document)
             qFatal("bad test document: %s", qPrintable(dump(document.errors())));
         const Compilation compiled = compile(*document, registry);

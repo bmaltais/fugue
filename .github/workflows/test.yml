@@ -48,7 +48,7 @@ jobs:
         shell: bash
     env:
       # bin/build uses ccache when it is installed; its folder is kept between runs below.
-      CCACHE_MAXSIZE: 800M
+      CCACHE_MAXSIZE: 400M
     steps:
       # In a container job `github.workspace` is the host's path (/home/runner/work/...), not where the checkout is
       # mounted (/__w/...), so ccache would write outside the folder the cache steps restore and save (#335).
@@ -138,7 +138,7 @@ jobs:
     env:
       # bin/build uses ccache when it is installed; its folder is kept between runs below.
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 800M
+      CCACHE_MAXSIZE: 400M
     steps:
       - uses: actions/checkout@v7
         with:

@@ -18,4 +18,10 @@ struct HostAvailability {
 // `local` are the document's other hashed models, which are on this machine: the host must have them too, since the nodes that go there read them there.
 using HostAvailabilityFn = std::function<HostAvailability(const QList<QJsonObject> &missing, const QList<QJsonObject> &local)>;
 
+// Whether one named paired host has one model file, by its kept list (#405, "Run on" a host: that host's list counts, not this
+// machine's files). Unknown: no fresh, error-free list, the host is not a paired helper, or the handle has no hash.
+// NotAHost: the name is no paired helper or RunPod instance (this machine's helper, a model server, a service): its nodes read this machine's files.
+enum class HostHas { Has, Lacks, Unknown, NotAHost };
+using HostHasFn = std::function<HostHas(const QString &host, const QJsonObject &handle)>;
+
 } // namespace fugue

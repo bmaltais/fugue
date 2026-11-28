@@ -18,6 +18,7 @@
 #include "engine/providers_file.h"
 #include "engine/remote_consent.h"
 #include "engine/runpod.h"
+#include "engine/runpod_provider.h"
 #include "fake_http.h"
 #include "provider_support.h"
 
@@ -304,6 +305,22 @@ private slots:
         QVERIFY(!started.ok());
         QVERIFY(started.errors().first().message.contains("no GPU"));
         QVERIFY(m_fake.server.requests().isEmpty());
+    }
+
+    // A model fetch onto the pod is activity, as a job is (#405): the idle stop must not end the pod under a long download.
+    void aFetchThatIsGoingCountsAsActivity() {
+        m_time = QDateTime(QDate(2020, 1, 1), QTime(10, 0), QTimeZone::UTC); // the helper reads the real clock: later than this
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        const QDateTime before = loadRunPodState("RunPod", statePath()).lastActivity;
+        QVERIFY(before.isValid());
+        ProviderInstance running = instance();
+        running.address = QStringLiteral("http://127.0.0.1:9"); // nothing answers: only the touch is looked at
+        RunPodHelper helper(running);
+        bool answered = false;
+        helper.fetchStatus(QStringLiteral("diffusion_models/z.gguf"), [&](const Result<QJsonObject> &) { answered = true; });
+        QTRY_VERIFY(answered);
+        QVERIFY(loadRunPodState("RunPod", statePath()).lastActivity > before);
     }
 
     // No job for idle_minutes ends the pod (terminate: a stopped pod can lose its GPU, so a start always makes a new one); a job

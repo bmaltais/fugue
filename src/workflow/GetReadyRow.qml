@@ -49,6 +49,8 @@ Rectangle {
     property string hostChosen
     property string hostLine
     property bool hostPinned: false
+    // The workflow runs on that host ("Run on", #405): the file is wanted there whatever is here, so "Download here" is not a choice.
+    property bool hostRequired: false
     property bool hostLocked: false
     signal hostMoved(string host)
     // A kept `.part` of this download (not while it runs): the row's trash button deletes it, with `deleteTip` as its tooltip and name.
@@ -197,7 +199,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 6 * row.u
             Layout.rightMargin: 5 * row.u
-            text: row.hostLine + (row.hostPinned ? " " + qsTr("The workflow's nodes run there.") : "")
+            text: row.hostLine + (row.hostRequired ? " " + qsTr("This workflow runs there, so it needs the file there.") : row.hostPinned ? " " + qsTr("The workflow's nodes run there.") : "")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: row.look.label
@@ -206,7 +208,7 @@ Rectangle {
         KitSegmented {
             id: hostBox
             objectName: "getReadyHost-" + row.title
-            visible: row.hostNames.length > 0 && row.choice !== "disk" && !row.running
+            visible: row.hostNames.length > 0 && row.choice !== "disk" && !row.running && !row.hostRequired
             Layout.leftMargin: 6 * row.u
             Layout.topMargin: 0.5 * row.u
             look: row.look

@@ -172,7 +172,7 @@ Plan graphToRun(const Command &command, Context &context) {
     const Result<QJsonObject> json = readJsonObject(file);
     if (json && json->contains("fugue-compiled")) {
         // Nothing is compiled, so what changes a compile has nothing to act on.
-        for (const char *option : {"set", "to", "provider", "use-on-disk"})
+        for (const char *option : {"set", "to", "provider", "on", "use-on-disk"})
             if (command.has(option))
                 return {makeError("usage", QStringLiteral("--%1 cannot be used with a compiled graph.").arg(option),
                                   "Run the workflow file itself with this option."), {}};
@@ -199,7 +199,7 @@ Plan graphToRun(const Command &command, Context &context) {
         *document = useOnDisk(*document, context);
     else
         notes = onDiskNotes(*document, context);
-    return {compileDocument(*document, context.registry, {command.value("to"), command.value("provider")}),
+    return {compileDocument(*document, context.registry, {command.value("to"), command.value("provider"), command.value("on")}),
             document->toJson(), notes};
 }
 

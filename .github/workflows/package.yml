@@ -82,7 +82,7 @@ jobs:
       run:
         shell: bash
     env:
-      CCACHE_MAXSIZE: 800M
+      CCACHE_MAXSIZE: 1500M
     steps:
       # In a container job `github.workspace` is the host's path (/home/runner/work/...), not where the checkout is
       # mounted (/__w/...), so ccache would write outside the folder the cache steps restore and save (#335).
@@ -223,7 +223,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 800M
+      CCACHE_MAXSIZE: 1500M
     steps:
       - uses: actions/checkout@v7
         with:

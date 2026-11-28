@@ -24,8 +24,10 @@
 #include <QUrl>
 
 #include "engine/file_hashes.h"
+#include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/ids.h"
+#include "engine/run_targets.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
 
@@ -802,14 +804,35 @@ private:
             Requirement requirement = n.providerKernel->requirement(*n.type, n.inputs);
             requirement.nodePin = n.node->provider;
             requirement.workflowPin.clear();
+            // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
+            const QString runOn = n.node->runOn;
+            const bool runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability)
+                                    && followsRunOn(m_candidates, runOn, requirement.capability); // a target that cannot run the node leaves it on Automatic
+            if (runOnStage) {
+                if (runOn == QLatin1String("local"))
+                    requirement.runLocal = true;
+                else
+                    requirement.nodePin = runOn;
+            }
+            if (runOnStage)
+                m_outcome.pins.insert(n.path, runOn);
+            else if (!requirement.nodePin.isEmpty())
+                m_outcome.pins.insert(n.path, requirement.nodePin);
             // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
             QStringList missingHashes;
-            if (requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {
+            if (!runOnStage && requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {
                 requirement.modelsElsewhere = true;
                 // The hosts whose model list has all of them take the node first (#735).
                 requirement.hostsWithModel = HostModelCache::shared().hostsHavingAll(candidateInstances(), missingHashes);
             }
             Result<Selection> selection = selectProvider(m_candidates, requirement);
+            // "Run on" a host that is down is refused with the reason before anything starts, never sent elsewhere (#405).
+            if (!selection && runOnStage && runOn != QLatin1String("local") && selection.errors().first().code == QLatin1String("provider_unreachable")) {
+                Errors refused = selection.errors();
+                if (!refused.first().message.contains(QLatin1String("no pod running")))
+                    refused.first().message = QStringLiteral("%1 is not answering, and this workflow runs on it. %2").arg(runOn, refused.first().message);
+                selection = Result<Selection>(refused);
+            }
             // A paired host that is not answering may still have made this node's result already (#492): the cache is asked with the
             // engine id it had when it last answered, and only a hit is served. Anything else is the error of the host being gone.
             if (!selection && selection.errors().first().code == QLatin1String("provider_unreachable")) {
@@ -1978,6 +2001,7 @@ GraphCheck checkGraph(const CompiledGraph &graph, const RunEnvironment &environm
     check.states = scheduler.outcome().states;
     check.keys = scheduler.outcome().keys;
     check.routes = scheduler.outcome().routes;
+    check.pins = scheduler.outcome().pins;
     check.warnings = scheduler.outcome().errors;
     check.checkErrors = scheduler.outcome().checkErrors;
     check.sizes = scheduler.outcome().sizes;

@@ -74,8 +74,9 @@ public:
     // `POST /fugue/v1/fetch`, `fetch_status` and `fetch_cancel` (8.7): the host downloads a model by source into its --cache. The answers are
     // the host's own, {"name","state","received","size","error"?}; a host without the operation, or with no --cache, is an error
     // (`not_found` for an old helper, `fetch_disabled`).
-    void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply);
-    void fetchStatus(const QString &name, Reply<QJsonObject> reply);
+    // Virtual so a RunPod pod counts a fetch that is going as activity (its idle stop must not end a long download).
+    virtual void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply);
+    virtual void fetchStatus(const QString &name, Reply<QJsonObject> reply);
     void fetchCancel(const QString &name, Reply<QJsonObject> reply);
     // Only for a provider Fugue started: asks it to shut down and ends it; returns once it is gone.
     void shutdown(Reply<Nothing> reply) override;

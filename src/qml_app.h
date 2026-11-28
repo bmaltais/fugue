@@ -9,6 +9,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "apps/app_launcher.h" // a QML type (AppLauncher, Add to launcher and Open in Fugue, #398): the module registers it from here
+#include "run/run_on_model.h" // a QML type (RunOnModel, #405)
 #include "apps/app_shelf.h" // a QML type (AppShelf, the apps shelf's store, #388): registered from here too
 #include "apps/app_view.h" // a QML type (AppView, the App view's store, #385): the module registers it from here
 #include "canvas/active_canvas.h"
@@ -83,6 +84,7 @@ struct AppObjects {
     AppView *appView = nullptr;             // optional: the App view of a workflow with an app block (#385); QML reads null
     AppLauncher *appLauncher = nullptr;     // optional, with appView: the launcher entry and Open in Fugue of the shown app (#398)
     AppShelf *appShelf = nullptr;           // optional: the apps shelf, at home and File > Apps… (#388); QML reads null
+    RunOnModel *runOn = nullptr;            // optional: where the workflow and its nodes run (#405); QML reads null
 };
 
 class QmlApp : public QObject {
@@ -115,6 +117,7 @@ class QmlApp : public QObject {
     Q_PROPERTY(fugue::AppView *appView READ appView CONSTANT)
     Q_PROPERTY(fugue::AppLauncher *appLauncher READ appLauncher CONSTANT)
     Q_PROPERTY(fugue::AppShelf *appShelf READ appShelf CONSTANT)
+    Q_PROPERTY(fugue::RunOnModel *runOn READ runOn CONSTANT)
 
 public:
     explicit QmlApp(const AppObjects &objects, QObject *parent = nullptr) : QObject(parent), m_objects(objects) {}
@@ -144,6 +147,7 @@ public:
     AppView *appView() const { return m_objects.appView; }
     AppLauncher *appLauncher() const { return m_objects.appLauncher; }
     AppShelf *appShelf() const { return m_objects.appShelf; }
+    RunOnModel *runOn() const { return m_objects.runOn; }
 
     // Puts `text` on the system clipboard as plain text (KitCopyButton: an error message a person pastes into a bug report).
     Q_INVOKABLE void copyText(const QString &text) const;
