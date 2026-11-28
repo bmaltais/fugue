@@ -604,7 +604,7 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
         quote.text += QStringLiteral("Community hosts are third parties. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
     quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
-    quote.text += QStringLiteral("Only an open Fugue window (or `fugue runpod status`) ends an idle pod; until the helper's own idle stop exists, stop it yourself when you are done.");
+    quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by the helper on the pod itself after 15 idle minutes; stop it yourself when you are done.");
     return Result<RunPodQuote>(quote);
 }
 
