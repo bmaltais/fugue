@@ -1,6 +1,7 @@
 #include "run/run_service.h"
 
 #include <algorithm>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
@@ -316,6 +317,29 @@ public:
         if (!check.aborted && !m_quitting)
             refused = request.live ? placementRefusals(check)
                                    : preRunRefusals(graph, check, m_compileRegistry, instances, m_setup.hostHas, {}, &abort, nullptr, &lacking);
+        // Where the models the hosts lack come from: still part of the check, because it may hash a file here for a minute, and a Cancel or a quit
+        // must stop that (the hash polls the events and the abort), as they stop checkGraph's wait.
+        HostDownloadPlan downloads;
+        if (!lacking.isEmpty() && refused.isEmpty() && !abort.wasAborted() && !m_quitting) {
+            SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.models())
+                                                       : defaultSourceLookup(&m_compileRegistry, request.document.models(), &m_process->hashes);
+            lookup.readers = modelReaders(graph, m_compileRegistry, check.pins); // a file replaces another only where every reader of it runs
+            if (lookup.localHash) {
+                FileHashes *hashes = &m_process->hashes;
+                lookup.localHash = [this, &abort, hashes](const QString &path) {
+                    QElapsedTimer sinceEvents;
+                    sinceEvents.start();
+                    return hashes->hash(path, [&](qint64, qint64) {
+                        if (sinceEvents.elapsed() >= 50) { // the Cancel or the quit that is waiting is delivered, and ends it
+                            sinceEvents.restart();
+                            QCoreApplication::processEvents();
+                        }
+                        return !abort.wasAborted() && !m_quitting;
+                    });
+                };
+            }
+            downloads = planHostDownloads(lacking, lookup);
+        }
         const bool abortedMeanwhile = abort.wasAborted(); // a Cancel or another Run ended the check, or the wait for a host's list
         m_checkingRun.clear();
         m_checkAbort = nullptr;
@@ -344,14 +368,6 @@ public:
             if (it.value() == NodeState::Stale)
                 runs.insert(it.key());
         const QList<RemoteUse> uses = notAllowed(remoteUses(check.routes, runs, instances), consent.allowedNames(instances));
-        // The models the hosts lack and where they come from: asked after the consent question, if there is one (a yes there leads to it).
-        HostDownloadPlan downloads;
-        if (!lacking.isEmpty()) {
-            SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.models())
-                                                       : defaultSourceLookup(&m_compileRegistry, request.document.models(), &m_process->hashes);
-            lookup.readers = modelReaders(graph, m_compileRegistry, check.pins); // a file replaces another only where every reader of it runs
-            downloads = planHostDownloads(lacking, lookup);
-        }
         if (uses.isEmpty()) {
             if (downloads.isEmpty())
                 return Consent::Go;

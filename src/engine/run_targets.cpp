@@ -237,12 +237,21 @@ QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Regist
     QMap<QString, QStringList> readers;
     for (auto node = graph.nodes.cbegin(); node != graph.nodes.cend(); ++node) {
         const NodeType *type = registry.nodeTypeFor(node->type, node->version.major);
-        if (!type || (type->capabilities.isArray() ? type->capabilities.toArray().isEmpty() : type->capabilities.toObject().isEmpty()))
+        if (!type)
+            continue;
+        const bool stage = type->capabilities.isArray() ? !type->capabilities.toArray().isEmpty() : !type->capabilities.toObject().isEmpty();
+        // A stage a provider runs reads the model where it is placed. A node with no capabilities that makes something other than a model
+        // (one of Fugue's own kernels: an upscaler) reads it here, on this machine. A loader (only Resource outputs) reads nothing: its handles
+        // reach the readers through their links.
+        bool makesData = false;
+        for (const OutputSpec &output : type->outputs)
+            makesData |= registry.portKind(output.type.type) != PortKind::Resource;
+        if (!stage && !makesData)
             continue;
         QSet<QString> seen;
         QList<QJsonObject> handles;
         modelsOf(graph, registry, node.key(), seen, handles);
-        QString host = pins.value(node.key());
+        QString host = stage ? pins.value(node.key()) : QString();
         if (host == QLatin1String("local"))
             host.clear();
         for (const QJsonObject &handle : std::as_const(handles)) {

@@ -106,6 +106,15 @@ class TestRunDownloads : public QObject {
                 if (!added.isEmpty())
                     qFatal("%s", qPrintable(added.first().message));
             };
+            // One of Fugue's own kernels: it reads a model on this machine and declares no capabilities.
+            setup.addNodeTypes = [first = setup.addNodeTypes](Registry &registry) {
+                first(registry);
+                const Errors added = registry.addManifest(json("{'manifest': 1, 'id': 'fugue/local-kernel', 'version': '1.0.0', 'name': 'Kernel', 'runtime': {'kind': 'builtin'},"
+                                                               "'inputs': [{'name': 'model', 'type': 'fugue/diffusion-model', 'optional': true}],"
+                                                               "'outputs': [{'name': 'text', 'type': 'text'}]}"));
+                if (!added.isEmpty())
+                    qFatal("%s", qPrintable(added.first().message));
+            };
             setup.addKernels = [](Kernels &kernels) { kernels.add("fugue/with-model", std::make_shared<SampleKernel>()); };
             auto *self = this;
             setup.registerProviders = [self](Registry &registry) {
@@ -168,7 +177,7 @@ class TestRunDownloads : public QObject {
         ~Rig() { service.reset(); }
 
         // A run of one node placed on the host, reading `handle`.
-        RunRequest request(const QJsonObject &handle, bool alsoLocal = false) const {
+        RunRequest request(const QJsonObject &handle, bool alsoLocal = false, bool kernel = false) const {
             QJsonObject node{{"type", "fugue/with-model"}, {"version", "1.0.0"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"model", handle}}}};
             // A second reader of the same file that nobody placed: it reads it on this computer.
             QJsonObject local{{"type", "fugue/with-model"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"model", handle}}}};
@@ -178,6 +187,10 @@ class TestRunDownloads : public QObject {
             if (alsoLocal) {
                 nodes.insert("l", local);
                 nodes.insert("o2", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "l.text"}}}}}});
+            }
+            if (kernel) {
+                nodes.insert("k", QJsonObject{{"type", "fugue/local-kernel"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"model", handle}}}});
+                nodes.insert("o3", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "k.text"}}}}}});
             }
             QJsonObject doc{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}};
             if (!documentModels.isEmpty())
@@ -555,6 +568,22 @@ private slots:
         QVERIFY(!plan.value("downloadable").toBool());
         QVERIFY(plan.value("models").toArray().first().toObject().value("why").toString().contains("also uses"));
         rig.service->answerHostDownloads(run, true, 1); // nothing to start
+        rig.service->answerHostDownloads(run, false, 1);
+        QTRY_COMPARE(rig.service->downloadingRuns(), 0);
+        QCOMPARE(rig.fetchCalls.load(), 0);
+    }
+
+    // A kernel of Fugue's own (no capabilities) reads the swapped-in file here while a stage reads it on the host: no replacement.
+    void aKernelReadingTheFileLocallyBlocksTheReplacement() {
+        Rig rig;
+        rig.documentModels = QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", kFp8Hash}, {"name", "flux-2-klein-4b-fp8.safetensors"},
+                                                    {"source", kHub + "flux-2-klein-4b-fp8.safetensors"}, {"size", 3900000000.0}}};
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash, kSize), false, true));
+        QTRY_COMPARE(asked.size(), 1);
+        const QJsonObject plan = asked.first().at(1).toJsonObject();
+        QVERIFY(!plan.value("downloadable").toBool());
+        QVERIFY(plan.value("models").toArray().first().toObject().value("why").toString().contains("also uses"));
         rig.service->answerHostDownloads(run, false, 1);
         QTRY_COMPARE(rig.service->downloadingRuns(), 0);
         QCOMPARE(rig.fetchCalls.load(), 0);
