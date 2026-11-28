@@ -650,6 +650,23 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
+    // #405: the Run on control writes the canvas's document while the view runs its own copy: the window hands each change to the view, so
+    // the App view's run goes where the person chose last (no window: the model and the view tied as main() ties them).
+    void theAppViewsRunFollowsTheRunOnChoiceMadeInTheCanvas() {
+        QJsonObject json = QJsonDocument::fromJson(QByteArray(appWorkflow)).object();
+        QJsonObject graph = json.value("graph").toObject();
+        graph.insert("run_on", "Pod");
+        json.insert("graph", graph);
+        App app(load(QJsonDocument(json).toJson()));
+        Rig rig(app);
+        rig.view.show("t", app.model.document(), {}, {});
+        Document chosen = app.model.document();
+        chosen.graph.runOn = QStringLiteral("local"); // as RunOnModel::setWorkflow commits it
+        app.model.commitWhole(chosen, "Run on");
+        QVERIFY(!rig.view.run().isEmpty());
+        QCOMPARE(rig.started.last().document.graph.runOn, QStringLiteral("local"));
+    }
+
     // Takes of an earlier session (#389) and Live (#471) in the real window: the strip has the runs of History for this file, their
     // pictures come by replay when the strip draws them, and Live is a switch Space flips. FUGUE_SHOT_DIR=<dir> also takes a picture.
     void earlierTakesComeBackAndLiveIsASwitch() {

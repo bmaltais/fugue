@@ -813,6 +813,7 @@ QVariantMap CanvasActions::startLive(const Entry &chosen, const canvas::ActPlan 
     run.document = bound;
     run.workflow = chosen.file;
     run.target = target;
+    run.live = true;
     m_liveRun = m_service->start(run);
     m_liveTarget = target;
     m_liveErrors.clear();

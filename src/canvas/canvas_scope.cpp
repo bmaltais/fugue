@@ -103,6 +103,27 @@ QString CanvasModel::scopeGroup() const {
     return chain ? chain->last() : QString();
 }
 
+QString CanvasModel::inheritedPin() const {
+    QString pin = m_root.graph.provider;
+    const Nodes *nodes = &m_root.graph.nodes;
+    bool top = true;
+    for (const QString &id : m_scope) {
+        const auto it = nodes->constFind(id);
+        if (it == nodes->constEnd())
+            break;
+        // The top-level instance's pin, when a model pick made it on its own, gives way to the workflow's Run on (as the compiler resolves it).
+        const bool gives = top && !m_root.graph.runOn.isEmpty() && m_root.hasAutomaticPin(id);
+        top = false;
+        if (!it->provider.isEmpty() && !gives)
+            pin = it->provider;
+        const GroupDefinition *group = m_root.group(it->type);
+        if (!group)
+            break;
+        nodes = &group->nodes;
+    }
+    return pin;
+}
+
 QVariantList CanvasModel::breadcrumb() const {
     QVariantList crumbs;
     const Nodes *nodes = &m_root.graph.nodes;

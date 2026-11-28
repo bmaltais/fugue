@@ -15,16 +15,20 @@ KitChip {
     // App.runOn.badgeFor(): {placeable, text, target, kind, state, pinned}.
     required property var info
     property string note: ""
+    // The service off this machine the node's work is sent to ("<service> (<host>)", 8.2, #404): the chip says it, once, in its tooltip.
+    property string routedTo: ""
     readonly property bool unwell: info.state === "not_running" || info.state === "not_answering"
 
     glyph: info.pinned === true ? "pin" : info.kind === "host" ? "server" : info.kind === "cloud" ? "cloud" : "monitor"
-    text: info.target ? App.runOn.targetText(info.target) : qsTr("Automatic")
+    text: info.target ? App.runOn.targetText(info.target) : routedTo !== "" ? routedTo : qsTr("Automatic")
     current: info.pinned === true
     maxTextWidth: 18 * look.unit
     tip: (info.pinned === true ? qsTr("Pinned to %1: this node always runs there.").arg(App.runOn.targetText(info.target))
+          : info.inherited === true ? qsTr("Its group is pinned to %1: this node runs there.").arg(App.runOn.targetText(info.target))
           : info.target ? qsTr("Follows the workflow: it runs on %1.").arg(App.runOn.targetText(info.target))
           : qsTr("Runs wherever Automatic puts it."))
          + (unwell ? " " + (info.state === "not_running" ? qsTr("It is not running.") : qsTr("It is not answering.")) : "")
+         + (routedTo !== "" ? " " + qsTr("Its inputs are sent to %1.").arg(routedTo) : "")
          + " " + qsTr("Press to choose where this node runs.")
          + (note !== "" ? "\n" + note : "")
     Accessible.name: qsTr("Runs on %1").arg(text)

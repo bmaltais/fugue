@@ -683,6 +683,8 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         const QString name = value.toString().trimmed();
         if (name.isEmpty())
             return tr("A provider needs a name.");
+        if (isReservedInstanceName(name))
+            return tr("\"%1\" is a name Run on uses (This computer, Automatic): choose another name for the provider.").arg(name);
         for (int i = 0; i < instances.size(); ++i)
             if (i != row && instances[i].name == name)
                 return tr("Another provider is named %1.").arg(name);

@@ -1631,6 +1631,14 @@ FocusScope {
         runOnMenu.anchorWidth = anchor.width
         runOnMenu.open()
     }
+    // The services are asked when the menu opens: the rows are made again as their answers arrive, so one that answers late is there.
+    Connections {
+        target: App.runOn
+        function onChanged() {
+            if (runOnMenu.visible && App.runOn)
+                runOnMenu.entries = App.runOn.nodeEntries(runOnMenu.forNodes)
+        }
+    }
     WidgetMenu {
         id: runOnMenu
         objectName: "runOnNodeMenu"

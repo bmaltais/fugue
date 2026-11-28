@@ -285,6 +285,10 @@ public:
     QString runsOn() const { return m_offMachine.isEmpty() ? m_runsOn : m_offMachine; }
     QString silentHost() const { return m_offMachine.isEmpty() ? m_silentHost : QString(); }
 
+    // The workflow's Run on choice now (#405: "" Automatic, "local", an instance's name), which the canvas holds and the Run on control changes.
+    // The view runs its own copy of the document (show()), so the window gives each change here, and a run takes the choice as it is now.
+    void setWorkflowRunOn(const QString &target);
+
     // Queues a run of the shown tab's workflow with the form's values in. Returns its id, empty when it cannot run
     // (`error` says why).
     Q_INVOKABLE QString run();
@@ -437,6 +441,8 @@ private:
     QString m_takesKey; // the app of the shown tab, as its takes know it (apps/app_takes.h); empty: session takes only
     Document m_document;
     std::optional<app::App> m_app;
+    QString m_workflowRunOn; // graph.run_on of the shown tab's workflow, as the canvas has it now (setWorkflowRunOn)
+    bool m_liveRun = false;  // run() is a live or repeat run (AppView::liveFire)
     bool m_split = false;   // the window has several areas (setAreas)
     bool m_areaApp = false; // and the active one shows the App view
     QString m_problem;

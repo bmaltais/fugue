@@ -245,6 +245,9 @@ class CanvasModel : public QObject {
     // The group levels entered (spec 5.2): [{id, title}] from the outside in; empty at the top.
     Q_PROPERTY(QVariantList breadcrumb READ breadcrumb NOTIFY scopeChanged)
     Q_PROPERTY(bool inGroup READ inGroup NOTIFY scopeChanged)
+    // The pin the level on screen's nodes inherit (#405): the nearest pin of the instances entered, else the workflow's own `provider`.
+    // Empty at the top without one. A node's own pin wins over it; the compiler resolves it the same way.
+    Q_PROPERTY(QString inheritedPin READ inheritedPin NOTIFY scopeChanged)
 
 public:
     explicit CanvasModel(const fugue::Registry *registry, QObject *parent = nullptr);
@@ -295,6 +298,7 @@ public:
     // The instances entered, outside in ({id, title}), for the breadcrumb; empty at the top.
     QVariantList breadcrumb() const;
     bool inGroup() const { return !m_scope.isEmpty(); }
+    QString inheritedPin() const;
     QStringList scope() const { return m_scope; }
     // The level's path id prefix (4.8): the instance ids joined with '/', empty at the top.
     QString scopePath() const { return m_scope.join(QLatin1Char('/')); }

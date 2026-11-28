@@ -1008,6 +1008,33 @@ private slots:
         r.runs->cancel();
     }
 
+    // #405: a node a person placed on a target that cannot run it refuses the run before it queues, naming the node and the target; nothing
+    // is written for it and nothing is sent.
+    void aPlacedNodeItsTargetCannotRunRefusesTheRunBeforeItQueues() {
+        RunApp r(kGraph, false, fugue::Description{}, {}, "https://api.example.com/v1"); // "Cloud" offers nothing
+        QVERIFY(r.app.open());
+        QStringList queued;
+        QJsonObject done;
+        connect(r.service.get(), &RunService::event, this, [&](const QString &, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.queued"))
+                queued << QStringLiteral("queued");
+            else if (event.value("event").toString() == QLatin1String("run.done"))
+                done = event;
+        });
+        fugue::RunRequest request;
+        request.document = r.app.model.document();
+        request.document.graph.nodes["gen"].provider = QStringLiteral("Cloud");
+        r.service->start(request);
+        QTRY_VERIFY(!done.isEmpty());
+        QCOMPARE(done.value("status").toString(), QStringLiteral("failed"));
+        const QJsonObject error = done.value("errors").toArray().first().toObject();
+        QCOMPARE(error.value("node").toString(), QStringLiteral("gen"));
+        QVERIFY2(error.value("message").toString().contains("Cloud"), qPrintable(error.value("message").toString()));
+        QVERIFY(queued.isEmpty());
+        QVERIFY(r.jobs().isEmpty());
+        QVERIFY(r.service->askedRuns() == 0);
+    }
+
     // A batch (several starts at once) asks once and keeps its order; No cancels all of it.
     void aBatchAsksOnceAndKeepsItsOrder() {
         RunApp r(kGraph, false, imageDescription(), {}, "https://api.example.com/v1");
@@ -2603,6 +2630,42 @@ echo '{"outputs": {"text": "painted"}}'
             QTest::mouseMove(r.app.window, named(r, "runCancelButton")->mapToScene(QPointF(10, 10)).toPoint());
             QTest::qWait(200);
             QVERIFY(test_support::grab(r.app.window).copy(box.adjusted(-4, -4, 4, 4)).save(base + "-hover.png"));
+        }
+    }
+
+    // Not a check: with FUGUE_SHOT_DIR set, saves a node routed to a service (its one Run on chip, no separate caption) and a node's
+    // error card collapsed and opened with More, dark and light, as <dir>/runon-<theme>-chip.png and -error.png / -error-open.png.
+    void savesTheRunOnChipAndTheErrorCardWhenAsked() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
+        for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
+            const QString base = QString::fromLocal8Bit(dir) + "/runon-" + theme;
+            const auto around = [&](RunApp &r, const QString &node) {
+                QQuickItem *card = item(r.app.window->contentItem(), "node-" + node);
+                const QPoint at = card->mapToScene(QPointF(0, 0)).toPoint();
+                return test_support::grab(r.app.window).copy(QRect(at - QPoint(40, 60), QSize(card->width() + 80, card->height() + 330)));
+            };
+            {
+                RunApp r(kGraph, false, imageDescription(), Look{theme, -1}, "https://api.example.com/v1");
+                QVERIFY(r.app.open());
+                QTRY_COMPARE(r.role("gen", NodeList::RunsOn).toString(), QStringLiteral("Cloud (api.example.com)"));
+                r.app.model.select({"gen"});
+                QTest::qWait(400);
+                QVERIFY(around(r, "gen").save(base + "-chip.png"));
+            }
+            RunApp r(kGraph, false, fugue::Description{}, Look{theme, -1});
+            QVERIFY(r.app.open());
+            r.app.key(Qt::Key_Return, Qt::ControlModifier);
+            QTRY_COMPARE(r.state("gen"), QString("error"));
+            QTest::qWait(400);
+            QVERIFY(around(r, "gen").save(base + "-error.png"));
+            QQuickItem *more = item(item(r.app.window->contentItem(), "node-gen"), "errorMore");
+            if (more && more->isVisible()) {
+                QTest::mouseClick(r.app.window, Qt::LeftButton, {}, more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint());
+                QTest::qWait(300);
+            }
+            QVERIFY(around(r, "gen").save(base + "-error-open.png"));
         }
     }
 

@@ -1,12 +1,16 @@
 #include "run/run_on_model.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 
 #include <algorithm>
 
 #include "canvas/canvas_model.h"
 #include "engine/helper_provider.h"
 #include "engine/links.h"
+#include "engine/paths.h"
+#include "engine/providers.h"
+#include "engine/runpod.h"
 
 namespace fugue {
 
@@ -38,6 +42,7 @@ RunOnModel::RunOnModel(CanvasModel *canvas, InstancesFn instances, MakeProvider 
     connect(canvas, &CanvasModel::edited, this, &RunOnModel::syncWorkflow);
     connect(canvas, &CanvasModel::documentReset, this, &RunOnModel::syncWorkflow);
     m_workflow = canvas->document().graph.runOn;
+    syncAutomatic();
 }
 
 QList<ProviderInstance> RunOnModel::instances() const {
@@ -54,7 +59,23 @@ QString RunOnModel::stateOf(const Candidate &candidate) const {
 }
 
 // The candidates of now: the instances as providers.json has them, each with what it last answered (by name and address).
+// The files the candidates are made from: providers.json, what paired helpers last said, the pods. Their sizes and times, so the badges
+// and the run bar follow a change made in Settings, by pairing or by a pod start or stop, without waiting for a menu to open.
+static QString filesStamp() {
+    QString stamp;
+    for (const QString &path : {providersPath(), stateDir() + QStringLiteral("/paired_helpers.json"), runPodStatePath()}) {
+        const QFileInfo info(path);
+        stamp += info.exists() ? QString::number(info.size()) + QLatin1Char('@') + QString::number(info.lastModified().toMSecsSinceEpoch()) : QStringLiteral("-");
+        stamp += QLatin1Char(';');
+    }
+    return stamp;
+}
+
 QList<Candidate> RunOnModel::candidates() const {
+    const QString stamp = m_instances ? QString() : filesStamp(); // a test's own instances have no files
+    if (m_candidatesValid && stamp == m_candidatesStamp)
+        return m_candidatesMade;
+    m_candidatesStamp = stamp;
     QList<Candidate> now;
     for (const ProviderInstance &instance : instances()) {
         Candidate candidate;
@@ -69,10 +90,32 @@ QList<Candidate> RunOnModel::candidates() const {
             candidate.remembered = rememberedPairedHelper(instance);
         now.append(candidate);
     }
+    m_candidatesMade = now;
+    m_candidatesValid = true;
     return now;
 }
 
+void RunOnModel::syncAutomatic() {
+    QSet<QString> automatic;
+    const Document whole = m_canvas->document();
+    for (auto it = whole.graph.nodes.cbegin(); it != whole.graph.nodes.cend(); ++it)
+        if (whole.hasAutomaticPin(it.key()))
+            automatic.insert(it.key());
+    if (automatic != m_automatic) {
+        m_automatic = automatic;
+        ++m_revision;
+        emit changed();
+    }
+}
+
+QString RunOnModel::ownPin(const QString &node, const QString &pin, int) const {
+    if (pin.isEmpty() || m_workflow.isEmpty() || m_canvas->inGroup() || !m_automatic.contains(node))
+        return pin;
+    return {};
+}
+
 void RunOnModel::syncWorkflow() {
+    syncAutomatic();
     const QString now = m_canvas->document().graph.runOn;
     if (now == m_workflow)
         return;
@@ -84,6 +127,7 @@ void RunOnModel::syncWorkflow() {
 
 void RunOnModel::refresh(bool force) {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    forgetCandidates(); // providers.json may have changed since the menu last opened
     if (m_asking || (!force && m_asked && now - m_askedAt < 30000))
         return;
     m_asking = true;
@@ -93,6 +137,7 @@ void RunOnModel::refresh(bool force) {
         if (ticket != m_ticket)
             return;
         m_candidates = answered;
+        forgetCandidates();
         m_asked = true;
         m_asking = false;
         m_askedAt = QDateTime::currentMSecsSinceEpoch();
@@ -183,6 +228,8 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
             entry.insert("placeHost", candidate.instance.name);
         entries.append(entry);
     }
+    if (m_asking) // the instances that have not answered yet are not listed: say so, and the rows are made again when they answer
+        entries.append(QVariantMap{{"text", tr("Checking the other places…")}, {"value", QString()}, {"enabled", false}, {"dim", true}});
     return entries;
 }
 
@@ -192,8 +239,13 @@ QVariantMap RunOnModel::pinNodes(const QStringList &nodes, const QString &target
     const Document before = level;
     const QList<Candidate> all = candidates();
     const PinOutcome outcome = fugue::pinNodes(level, nodes, wanted, all, [this](const QString &id) { return m_canvas->needsOf(id); });
+    // A model pick's marker that pinNodes dropped is a change too: the pin it names becomes the person's own, and must be committed or the
+    // next write that follows the picks takes it back.
+    const auto marked = [](const Document &document, const QString &id) {
+        return document.layout.value(QStringLiteral("nodes")).toObject().value(id).toObject().contains(QStringLiteral("host_pin"));
+    };
     const bool changed = std::any_of(outcome.pinned.cbegin(), outcome.pinned.cend(), [&](const QString &id) {
-        return level.graph.nodes.value(id).provider != before.graph.nodes.value(id).provider;
+        return level.graph.nodes.value(id).provider != before.graph.nodes.value(id).provider || marked(before, id) != marked(level, id);
     });
     if (changed)
         m_canvas->commit(level, tr("Run on"));
@@ -221,7 +273,7 @@ QString RunOnModel::effective(const QStringList &capabilities, const QString &pi
     return {};
 }
 
-QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString &pin, int) const {
+QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString &pin, int, bool inherited) const {
     if (capabilities.isEmpty())
         return {{"placeable", false}};
     const QString target = effective(capabilities, pin);
@@ -236,7 +288,7 @@ QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString 
             }
     }
     return {{"placeable", true}, {"text", target.isEmpty() ? QString() : tr("Runs on %1").arg(targetText(target))},
-            {"target", target}, {"kind", placeOf(kind)}, {"state", state}, {"pinned", !pin.isEmpty()}};
+            {"target", target}, {"kind", placeOf(kind)}, {"state", state}, {"pinned", !pin.isEmpty() && !inherited}, {"inherited", !pin.isEmpty() && inherited}};
 }
 
 QString RunOnModel::mixNote(const QString &node) const {

@@ -128,6 +128,8 @@ void AppView::setOffMachine(const QString &services) {
         emit runsOnChanged();
 }
 
+void AppView::setWorkflowRunOn(const QString &target) { m_workflowRunOn = target == QLatin1String("auto") ? QString() : target; }
+
 void AppView::show(const QString &tab, const Document &document, const QString &file, const QString &templateFolder) {
     if (tab != m_tab) // another tab: where it runs is decided again
         setPairedHosts({}, {});
@@ -135,6 +137,7 @@ void AppView::show(const QString &tab, const Document &document, const QString &
     m_file = file;
     m_takesKey = !file.isEmpty() ? file : templateFolder.isEmpty() ? QString() : QDir(templateFolder).filePath("workflow.fugue");
     m_document = document;
+    m_workflowRunOn = document.graph.runOn;
     m_app.reset();
     m_problem.clear();
     const Result<std::optional<app::App>> parsed = app::appOf(document);
@@ -856,6 +859,8 @@ QString AppView::run() {
         modesJson.insert(it.key(), it.value());
     RunRequest request;
     request.document = withUses(bound.value(), usesOf(m_tab)); // the files chosen in place of missing models (#605)
+    request.document.graph.runOn = m_workflowRunOn; // the choice now: the Run on control writes the canvas's document, not this copy
+    request.live = m_liveRun;
     // The form as it was run, in the run's own folder: what makes the run a take after a restart (apps/app_takes.h).
     if (!m_takesKey.isEmpty())
         request.document.extra.insert(QLatin1String(app::takeKey), app::takeRecord(m_takesKey, valuesJson, modesJson));
@@ -1387,7 +1392,9 @@ void AppView::liveFire() {
             state.pinned.clear();
     }
     state.liveDirty = false;
+    m_liveRun = true;
     run();
+    m_liveRun = false;
 }
 
 void AppView::reuseInputs(int index) {

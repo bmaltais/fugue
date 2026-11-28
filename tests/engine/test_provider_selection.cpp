@@ -537,6 +537,21 @@ private slots:
         QVERIFY(!selectProvider(candidates, requirement)); // no silent move to gx10
     }
 
+    // "This computer" is this machine: a module or a server at a LAN or remote address is another computer, whatever it offers.
+    void runLocalIgnoresAnInstanceAtAnotherAddress() {
+        Candidate lan = candidate("lan", {generate({model("any")})});
+        lan.instance.type = QStringLiteral("omarchy");
+        lan.instance.address = QStringLiteral("http://spark.example.ts.net:8080");
+        Candidate module = candidate("module", {generate({model("any")})});
+        module.instance.type = QStringLiteral("some-module");
+        module.instance.address = QStringLiteral("https://api.example.com/v1");
+        Candidate mine = candidate("This machine", {generate({model("any")})});
+        Requirement requirement = wants("image.generate");
+        requirement.runLocal = true;
+        QCOMPARE(selectProvider({lan, module, mine}, requirement)->instance, QStringLiteral("This machine"));
+        QVERIFY(!selectProvider({lan, module}, requirement));
+    }
+
     void modelFilesHereKeepTheOrderEvenWithAPairedHelper() {
         const auto chosen = selectProvider(localAndHost(true), wants("image.generate"));
         QVERIFY(chosen);

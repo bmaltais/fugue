@@ -15,6 +15,8 @@
 
 #include "engine/document.h"
 #include "engine/error.h"
+#include "engine/host_models.h"
+#include "engine/model_library.h"
 #include "engine/providers.h"
 #include "engine/scheduler.h"
 
@@ -79,12 +81,42 @@ bool followsRunOn(const QList<Candidate> &candidates, const QString &target, con
 using MakeProvider = std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)>;
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make = {});
 
-// The pre-run check (#405): the nodes a person placed (GraphCheck::pins) that the check says cannot run where they were placed, as one
-// error each, naming the node and the target and why. A cached result that a host made earlier does not count (the check found no
-// warning for it). Empty when every placed node can run.
+// The pre-run check (#405): the nodes a person placed (GraphCheck::pins) that no provider could be chosen for (GraphCheck::unplaced), as one
+// error each, naming the node and the target and why, whatever code the target's answer failed with. A cached result that a host made
+// earlier does not count (the check found no warning for it). Empty when every placed node can run.
 Errors placementRefusals(const GraphCheck &check);
 
-// Whether any node is placed (a node pin, or the workflow's Run on): the run asks for a check before it queues only then.
-bool hasPlacement(const CompiledGraph &graph);
+// A model a placed node reads, and the host it was placed on.
+struct HostModelNeed {
+    QString node;  // path id
+    QString host;  // the instance's name
+    QString model; // the handle's name, for the message
+    QJsonObject handle;
+};
+// The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads, through the links of its Resource ports; nodes placed
+// on "local" or nothing read none.
+QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
+// One error for each need whose host has a fresh, error-free list that lacks the model (`model_missing`, naming node, model and host).
+// A host that is not a paired helper or whose list is unknown or stale is not refused here: its name is added to `unknownHosts`.
+Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);
+// Asks each paired helper of `hosts` for its model list, once, and waits (an event loop of its own, on the calling thread) until all
+// answered, `timeoutMs` passed, or `abort` was called (a Cancel or another Run). The calling thread talks to the host itself and keeps the
+// reply with `keepIn->record()`: it never touches the refresh state of HostModelCache, which belongs to the window's thread.
+// `make` and `keepIn` (default the shared cache) are for tests.
+void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs = 8000, const HostModelCache::Make &make = {},
+                  CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr);
+// The whole check a run makes before it queues, for the window and the CLI: placementRefusals(), then each placed node's models against
+// the host's list (asked once, by askHostsOnce, when it is unknown). Only a node that would run needs its models there: a cached result
+// sends nothing (`check.states`). `hostHas` and `make` are for tests (default: the kept lists, real providers).
+Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
+                      const HostHasFn &hostHas = {}, const HostModelCache::Make &make = {}, CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr);
+
+// Whether the run needs the placement check before it queues: a node's pin or the workflow's Run on names a target that is another
+// computer (a paired helper, a RunPod instance, anything off this machine) or is no instance at all. A target on this machine (the local
+// helper, a model server here) is not asked: an old workflow that pins its local helper starts without a check.
+bool placedElsewhere(const CompiledGraph &graph, const QList<ProviderInstance> &instances);
+
+// `followsRunOn` for ReadinessEnv: over the providers.json of now, with what each paired helper last said (nothing is asked).
+std::function<bool(const QString &host, const QString &capability)> followsRunOnFunction();
 
 } // namespace fugue

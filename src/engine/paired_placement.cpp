@@ -1,4 +1,6 @@
+#include "engine/helper_provider.h"
 #include "engine/paired_placement.h"
+#include "engine/run_targets.h"
 #include "engine/lazy_reach.h"
 
 #include "engine/compiler.h"
@@ -141,6 +143,15 @@ QList<Need> nodesNeedingModels(const Document &document, const ReadinessPlan &pl
     // A node only a lazy input reaches may never run (a Switch's other side): its model does not stop the run, and if the
     // side is chosen the node fails with its own model_missing error (3.4).
     const QSet<QString> conditional = conditionalNodes(*compiled, registry);
+    QList<Candidate> candidates; // what each configured instance last said, for Run on's "can the target run this node"
+    for (const ProviderInstance &instance : request.instances) {
+        Candidate candidate;
+        candidate.instance = instance;
+        candidate.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Not asked.")));
+        if (isPairedHelper(instance))
+            candidate.remembered = request.remembered ? request.remembered(instance) : rememberedPairedHelper(instance);
+        candidates.append(candidate);
+    }
     QList<Need> found;
     for (auto node = nodes.cbegin(); node != nodes.cend(); ++node) {
         if (!reaching.contains(node.key()) || conditional.contains(node.key()))
@@ -151,8 +162,18 @@ QList<Need> nodesNeedingModels(const Document &document, const ReadinessPlan &pl
             continue; // not a provider node: it reads the file on this machine itself, which is not this check's
         requirement->nodePin = node->provider;
         requirement->workflowPin.clear();
-        // The scheduler's rule (#395): a node that names its model is not placed by where the files are.
-        requirement->modelsElsewhere = requirement->model.isEmpty();
+        // The workflow's Run on (#405), as the scheduler applies it: a stage a helper can run goes to the host it names, or stays on this
+        // machine, unless the node is pinned; a target that cannot run the node leaves it on Automatic.
+        const bool runOnStage = requirement->nodePin.isEmpty() && !node->runOn.isEmpty() && helperCapabilities().contains(requirement->capability)
+                                && followsRunOn(candidates, node->runOn, requirement->capability);
+        if (runOnStage) {
+            if (node->runOn == QLatin1String("local"))
+                requirement->runLocal = true;
+            else
+                requirement->nodePin = node->runOn;
+        }
+        // The scheduler's rule (#395): a node that names its model is not placed by where the files are; one placed by Run on is not either.
+        requirement->modelsElsewhere = !runOnStage && requirement->model.isEmpty();
         found.append({node.key(), reaching.value(node.key()).join(QStringLiteral(", ")), *requirement});
     }
     return found;
@@ -214,7 +235,7 @@ QByteArray pairedPlacementKey(const Document &document, const ReadinessPlan &pla
         hashes << handle.value("hash").toString() + QLatin1Char(':') + handle.value("name").toString();
     codes.sort();
     hashes.sort();
-    parts << codes.join(QLatin1Char(',')) << hashes.join(QLatin1Char(',')) << document.graph.provider;
+    parts << codes.join(QLatin1Char(',')) << hashes.join(QLatin1Char(',')) << document.graph.provider << document.graph.runOn;
     parts << document.sourceHash(); // the graph and its groups: every node (type, pin, inputs, mode) and the workflow's pin
     for (const ProviderInstance &instance : instances)
         parts << QStringList{instance.name, instance.type, instance.address, instance.enabled ? "1" : "0"}.join(QLatin1Char('|'));
@@ -309,6 +330,11 @@ void decidePairedPlacement(const Document &document, const ReadinessPlan &plan, 
     QList<Reach> reaches;
     for (const Need &need : needs) {
         Reach reach{need, {}, {}};
+        if (need.requirement.runLocal) { // Run on This computer: no host takes it, and the model is not here
+            verdict.blocked.append(modelMissing(need.node, QStringLiteral("Node %1 runs on This computer (Run on), and the model %2 it needs is not here.")
+                                                               .arg(need.node, need.models)));
+            continue;
+        }
         const ProviderInstance *pinned = need.pin().isEmpty() ? nullptr : instanceNamed(need.pin());
         if (!need.pin().isEmpty() && !pinned) {
             verdict.blocked.append(modelMissing(need.node, QStringLiteral("Node %1 is pinned to %2, but no provider is named %2, and the model %3 it needs is not here.")

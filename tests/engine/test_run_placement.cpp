@@ -6,6 +6,7 @@
 #include "engine/hash.h"
 #include "engine/helper_provider.h"
 #include "engine/readiness.h"
+#include "engine/remote_consent.h"
 #include "engine/run_targets.h"
 #include "scheduler_support.h"
 
@@ -152,7 +153,116 @@ private slots:
         QCOMPARE(check.pins.value("r"), QStringLiteral("This machine"));
         QVERIFY(!check.pins.contains("o"));
         QVERIFY(placementRefusals(check).isEmpty());
-        QVERIFY(hasPlacement(m.graph()));
+        QList<ProviderInstance> instances;
+        for (const ProviderEntry &entry : m.world.providers)
+            instances << entry.instance;
+        QVERIFY(placedElsewhere(m.graph(), instances)); // pinned to a host and a server on the network
+        // A pin to this computer's own helper, or no placement, is not checked: an old workflow starts at once.
+        ProviderInstance mine;
+        mine.name = QStringLiteral("Fugue helper");
+        mine.type = QStringLiteral("fugue-helper");
+        World alone;
+        alone.type("fugue/text-generate", "'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]", nullptr);
+        alone.kernels.add("fugue/text-generate", std::make_shared<CapKernel>("text.generate"));
+        const CompiledGraph pinnedHere = alone.graph(QJsonObject{{"t", node("fugue/text-generate", {{"prompt", "x"}}, "Fugue helper")}});
+        QVERIFY(!placedElsewhere(pinnedHere, {mine}));
+        QVERIFY(!placedElsewhere(alone.graph(QJsonObject{{"t", node("fugue/text-generate", {{"prompt", "x"}})}}, "local"), {mine}));
+    }
+
+    void whateverCodeAPlacedTargetsAnswerFailedWithRefusesTheRun() {
+        Mixed m;
+        m.host->setDescribeErrors({makeError("node_failed", "HTTP 401: the key was refused.")}); // an http service's failure, not a code the old list had
+        const Errors refused = placementRefusals(checkGraph(m.graph(), m.world.environment()));
+        QCOMPARE(refused.size(), 2);
+        QVERIFY2(refused.first().message.contains("gx10") && refused.first().message.contains("401"), qPrintable(refused.first().message));
+    }
+
+    // The same node, run on a host or on this computer, is a different result: the engine the answer names is in the key (10.1).
+    void theCacheKeysOfRunOnLocalAndRunOnAHostStayApart() {
+        Mixed m;
+        const QJsonObject nodes{{"s", node("fugue/latent-sample", {{"prompt", "x"}})}, {"o", node("fugue/save", {{"value", from("s.text")}})}};
+        const GraphCheck onHost = checkGraph(m.world.graph(nodes, "gx10"), m.world.environment());
+        const GraphCheck onLocal = checkGraph(m.world.graph(nodes, "local"), m.world.environment());
+        QCOMPARE(onHost.routes.value("s").instance, QStringLiteral("gx10"));
+        QCOMPARE(onLocal.routes.value("s").instance, QStringLiteral("This machine"));
+        QVERIFY(!onHost.keys.value("s").isEmpty());
+        QVERIFY(onHost.keys.value("s") != onLocal.keys.value("s"));
+    }
+
+    // 8.2: Run on a RunPod instance sends the stage's inputs to the cloud, so it asks like any service off this machine.
+    void runOnARunPodInstanceAsksForConsent() {
+        World world;
+        world.type("fugue/latent-sample", "'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]", nullptr);
+        world.kernels.add("fugue/latent-sample", std::make_shared<CapKernel>("latent.sample"));
+        auto pod = world.provider("Pod", {"any"}, "https://abc123-8787.proxy.runpod.net");
+        world.providers.last().instance.type = QStringLiteral("runpod");
+        pod->setDescription(offering("latent.sample", false, "fake@pod"));
+        auto here = world.provider("This machine", {"any"});
+        here->setDescription(offering("latent.sample", true, "fake"));
+        QList<ProviderInstance> instances;
+        for (const ProviderEntry &entry : world.providers)
+            instances << entry.instance;
+        const QJsonObject nodes{{"s", node("fugue/latent-sample", {{"prompt", "x"}})}, {"o", node("fugue/save", {{"value", from("s.text")}})}};
+        const auto asked = [&](const QString &runOn) {
+            const GraphCheck check = checkGraph(world.graph(nodes, runOn), world.environment());
+            QSet<QString> runs;
+            for (auto it = check.states.cbegin(); it != check.states.cend(); ++it)
+                if (it.value() == NodeState::Stale)
+                    runs.insert(it.key());
+            return notAllowed(remoteUses(check.routes, runs, instances), {});
+        };
+        const QList<RemoteUse> toPod = asked("Pod");
+        QCOMPARE(toPod.size(), 1);
+        QCOMPARE(toPod.first().instance, QStringLiteral("Pod"));
+        QVERIFY(asked("local").isEmpty()); // This computer sends nothing off it
+    }
+
+    // A placed node whose host's fresh list lacks a model it reads is refused naming node, model and host; an unknown list is asked once.
+    void aHostThatLacksAModelRefusesTheNodeThatReadsIt() {
+        Mixed m;
+        m.world.type("fugue/with-model",
+                     "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                     "'outputs': [{'name': 'text', 'type': 'text'}]",
+                     nullptr);
+        m.world.kernels.add("fugue/with-model", std::make_shared<CapKernel>("latent.sample"));
+        const QJsonObject handle{{"resource", "fugue/lora"}, {"hash", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, {"name", "a.safetensors"}};
+        const CompiledGraph graph = m.world.graph(QJsonObject{{"s", node("fugue/with-model", {{"model", handle}}, "gx10")},
+                                                              {"o", node("fugue/save", {{"value", from("s.text")}})}});
+        const GraphCheck check = checkGraph(graph, m.world.environment());
+        const QList<HostModelNeed> needs = hostModelNeeds(graph, m.world.registry, check.pins);
+        QCOMPARE(needs.size(), 1);
+        QCOMPARE(needs.first().host, QStringLiteral("gx10"));
+        QCOMPARE(needs.first().model, QStringLiteral("a.safetensors"));
+
+        HostHas answer = HostHas::Lacks;
+        const HostHasFn hostHas = [&](const QString &, const QJsonObject &) { return answer; };
+        const Errors refused = hostModelRefusals(needs, hostHas);
+        QCOMPARE(refused.size(), 1);
+        QCOMPARE(refused.first().code, QStringLiteral("model_missing"));
+        QCOMPARE(refused.first().node, QStringLiteral("s"));
+        for (const QString word : {"Node s", "gx10", "a.safetensors"})
+            QVERIFY2(refused.first().message.contains(word), qPrintable(refused.first().message));
+        answer = HostHas::Has;
+        QVERIFY(hostModelRefusals(needs, hostHas).isEmpty());
+        answer = HostHas::Unknown;
+        QStringList unknown;
+        QVERIFY(hostModelRefusals(needs, hostHas, &unknown).isEmpty()); // no guess either way
+        QCOMPARE(unknown, QStringList{"gx10"});
+
+        // The whole check asks the host once when its list is unknown, then decides on what it says.
+        QList<ProviderInstance> instances;
+        for (const ProviderEntry &entry : m.world.providers)
+            instances << entry.instance;
+        int asked = 0;
+        const HostHasFn after = [&](const QString &, const QJsonObject &) { return asked ? HostHas::Lacks : HostHas::Unknown; };
+        const HostModelCache::Make make = [&](const ProviderInstance &) {
+            ++asked;
+            return Result<std::shared_ptr<Provider>>(makeError("provider_unreachable", "No answer."));
+        };
+        const Errors all = preRunRefusals(graph, check, m.world.registry, instances, after, make);
+        QCOMPARE(asked, 1);
+        QCOMPARE(all.size(), 1);
+        QCOMPARE(all.first().code, QStringLiteral("model_missing"));
     }
 
     void aStoppedTargetRefusesBeforeTheRunNamingTheNodeAndTheTarget() {
@@ -161,9 +271,9 @@ private slots:
         const GraphCheck check = checkGraph(m.graph(), m.world.environment());
         const Errors refused = placementRefusals(check);
         QCOMPARE(refused.size(), 2); // s and d are on gx10
-        QCOMPARE(refused.first().node, QStringLiteral("s"));
-        QVERIFY2(refused.first().message.contains("gx10") && refused.first().message.contains("Node s"), qPrintable(refused.first().message));
-        QCOMPARE(refused.last().node, QStringLiteral("d"));
+        QCOMPARE(refused.first().node, QStringLiteral("d")); // in node order
+        QCOMPARE(refused.last().node, QStringLiteral("s"));
+        QVERIFY2(refused.last().message.contains("gx10") && refused.last().message.contains("Node s"), qPrintable(refused.last().message));
         QCOMPARE(m.host->jobs().size(), 0);
     }
 
@@ -293,6 +403,104 @@ private slots:
         QCOMPARE(request.uses.value("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").pins, QStringList{"gx10"});
         QVERIFY(request.uses.value("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unpinned); // used on gx10 and by a node that follows the workflow
         QVERIFY(request.uses.value("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc").pins.isEmpty());
+    }
+
+    // A node whose result is cached sends nothing, so it needs nothing on the host.
+    void aCachedNodeNeedsNothingOnItsHost() {
+        Mixed m;
+        m.world.type("fugue/with-model",
+                     "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                     "'outputs': [{'name': 'text', 'type': 'text'}]",
+                     nullptr);
+        m.world.kernels.add("fugue/with-model", std::make_shared<CapKernel>("latent.sample"));
+        const QJsonObject handle{{"resource", "fugue/lora"}, {"hash", "sha256:" + QString(64, 'a')}, {"name", "a.safetensors"}};
+        const CompiledGraph graph = m.world.graph(QJsonObject{{"s", node("fugue/with-model", {{"model", handle}}, "gx10")},
+                                                              {"o", node("fugue/save", {{"value", from("s.text")}})}});
+        GraphCheck check = checkGraph(graph, m.world.environment());
+        QList<ProviderInstance> instances;
+        for (const ProviderEntry &entry : m.world.providers)
+            instances << entry.instance;
+        const HostHasFn lacks = [](const QString &, const QJsonObject &) { return HostHas::Lacks; };
+        QCOMPARE(preRunRefusals(graph, check, m.world.registry, instances, lacks).size(), 1);
+        check.states.insert("s", NodeState::Cached);
+        QVERIFY(preRunRefusals(graph, check, m.world.registry, instances, lacks).isEmpty());
+    }
+
+    // A file picked here has no hash: the run on a pod resolves it by name and size, so the check asks that, and the run is refused before it starts.
+    void anUnhashedFileTheHostLacksRefusesTheRun() {
+        Mixed m;
+        m.world.type("fugue/with-model",
+                     "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                     "'outputs': [{'name': 'text', 'type': 'text'}]",
+                     nullptr);
+        m.world.kernels.add("fugue/with-model", std::make_shared<CapKernel>("latent.sample"));
+        const QJsonObject picked{{"resource", "fugue/lora"}, {"name", "flux-2-klein-4b.safetensors"}, {"size", 7751105712.0}};
+        const CompiledGraph graph = m.world.graph(QJsonObject{{"s", node("fugue/with-model", {{"model", picked}})},
+                                                              {"o", node("fugue/save", {{"value", from("s.text")}})}},
+                                                  "gx10");
+        const GraphCheck check = checkGraph(graph, m.world.environment());
+        QCOMPARE(check.pins.value("s"), QStringLiteral("gx10")); // Run on sends it there
+        QList<ProviderInstance> instances;
+        for (const ProviderEntry &entry : m.world.providers)
+            instances << entry.instance;
+        QJsonObject asked;
+        const HostHasFn lacks = [&](const QString &, const QJsonObject &handle) {
+            asked = handle;
+            return handle.value("hash").toString().isEmpty() ? HostHas::Lacks : HostHas::Has;
+        };
+        const Errors refused = preRunRefusals(graph, check, m.world.registry, instances, lacks);
+        QCOMPARE(refused.size(), 1);
+        QVERIFY2(refused.first().message.contains("flux-2-klein-4b.safetensors") && refused.first().message.contains("gx10"), qPrintable(refused.first().message));
+        QCOMPARE(asked.value("size").toDouble(), 7751105712.0);
+    }
+
+    // The compiler's pin rules: an inner node's own pin wins over its instance's, a nested group inherits the outer pin, and a pin a model pick
+    // made on its own (the layout marker) is kept apart, for Run on to override.
+    void requestForFollowsTheCompilersPins() {
+        World world;
+        world.type("fugue/staged2",
+                   "'capabilities': ['text.encode'],"
+                   "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                   "'outputs': [{'name': 'text', 'type': 'text'}]",
+                   nullptr);
+        const auto handle = [](QChar c) {
+            return QJsonObject{{"resource", "fugue/lora"}, {"hash", "sha256:" + QString(64, c)}, {"name", QString(c) + ".safetensors"}};
+        };
+        const auto stage = [&](QChar c, const QString &pin) {
+            QJsonObject made{{"type", "fugue/staged2"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"model", handle(c)}}}};
+            if (!pin.isEmpty())
+                made.insert("provider", pin);
+            return made;
+        };
+        const auto group = [](const QJsonObject &nodes) {
+            return QJsonObject{{"version", "1.0.0"}, {"name", "G"}, {"inputs", QJsonArray()}, {"outputs", QJsonArray()}, {"nodes", nodes}};
+        };
+        const auto instance = [](const QString &type, const QString &pin) {
+            QJsonObject made{{"type", type}, {"version", "1.0.0"}, {"inputs", QJsonObject()}};
+            if (!pin.isEmpty())
+                made.insert("provider", pin);
+            return made;
+        };
+        const Result<Document> document = Document::fromJson(QJsonObject{
+            {"fugue", 1},
+            {"groups", QJsonObject{{"local/solo", group(QJsonObject{{"q", stage('e', {})}})},
+                                   {"local/inner", group(QJsonObject{{"k", stage('c', {})}})},
+                                   {"local/outer", group(QJsonObject{{"i", stage('a', "Pod")}, {"j", stage('b', {})}, {"n", instance("local/inner", {})}})}}},
+            {"graph", QJsonObject{{"nodes", QJsonObject{{"g", instance("local/outer", "gx10")}, {"m", stage('d', "gx10")}, {"gs", instance("local/solo", "gx10")}}}}},
+            {"layout", QJsonObject{{"nodes", QJsonObject{{"m", QJsonObject{{"host_pin", QJsonObject{{"host", "gx10"}, {"by", "q.model"}}}}},
+                                                          {"gs", QJsonObject{{"host_pin", QJsonObject{{"host", "gx10"}, {"by", "q.model"}}}}}}}}}});
+        QVERIFY2(document.ok(), document.ok() ? "" : qPrintable(document.errors().first().message));
+        const ReadinessRequest request = requestFor(*document, world.registry);
+        const auto use = [&](QChar c) { return request.uses.value("sha256:" + QString(64, c)); };
+        QCOMPARE(use('a').pins, QStringList{"Pod"});  // the inner node's own pin wins
+        QCOMPARE(use('b').pins, QStringList{"gx10"}); // an inner node with none takes its instance's
+        QCOMPARE(use('c').pins, QStringList{"gx10"}); // and so does a nested group's
+        QVERIFY(!use('c').unpinned);
+        QVERIFY(use('d').pins.isEmpty());             // the model pick's own pin gives way to Run on
+        QCOMPARE(use('d').autoPins, QStringList{"gx10"});
+        QVERIFY(use('e').pins.isEmpty()); // a group instance's automatic pin gives way too, for what inherits it
+        QCOMPARE(use('e').autoPins, QStringList{"gx10"});
+        QVERIFY(request.usesKnown);
     }
 
     void describeCandidatesAsksEveryEnabledInstanceAndNotAStoppedPod() {
