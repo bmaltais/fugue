@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
+
 namespace fugue {
 
 namespace {
@@ -92,6 +94,7 @@ QVariantMap RunPodModel::status(const QString &name) const {
         line = tr("No pod running.");
     }
     return QVariantMap{{"state", state}, {"busy", pod->busy()}, {"up", up}, {"line", line}, {"cost", s.value("cost_usd").toDouble()},
+                       {"budget", s.value("budget_usd").toDouble()}, {"ended", !up && !s.value("end_reason").toString().isEmpty()},
                        {"problem", s.value("state_problem").toString()}, {"cleanup", s.value("pending_cleanup").toBool() || state == QLatin1String("creating")}};
 }
 
@@ -125,8 +128,9 @@ void RunPodModel::loadGpus(const QString &name) {
     if (!pod)
         return;
     m_gpusState = QStringLiteral("loading");
+    m_gpusAsked = RunPodSecrets().apiKey() + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud;
     emit gpusChanged();
-    pod->gpus([this](const Result<QList<RunPodGpu>> &list) {
+    pod->gpus([this, name](const Result<QList<RunPodGpu>> &list) {
         m_gpus.clear();
         if (!list) {
             m_gpusState = QStringLiteral("failed");
@@ -139,7 +143,43 @@ void RunPodModel::loadGpus(const QString &name) {
             m_gpus.append(QVariantMap{{"id", gpu.id}, {"name", gpu.name}, {"memoryGb", gpu.memoryGb}, {"price", gpu.pricePerHour},
                                       {"priceText", tr("%1 per hour").arg(moneyText(gpu.pricePerHour))}, {"availability", gpu.availability}});
         emit gpusChanged();
+        // A new instance starts with a sensible GPU, so key and Start is the whole setup; once only, so a list cleared on purpose stays empty.
+        RunPod *pod = manager(name);
+        if (pod && RunPodSettings::fromInstance(pod->instance()).gpus.isEmpty() && !m_defaulted.contains(name)) {
+            m_defaulted.insert(name);
+            if (const QString id = defaultRunPodGpu(list.value()); !id.isEmpty())
+                emit defaultGpuChosen(name, id);
+        }
     });
+}
+
+void RunPodModel::ensureGpus(const QString &name) {
+    RunPod *pod = manager(name);
+    const QString key = RunPodSecrets().apiKey();
+    if (!pod || key.isEmpty() || m_gpusState == QLatin1String("loading"))
+        return;
+    if (m_gpusAsked == key + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud)
+        return; // loaded, or failed, for this key and cloud: the refresh asks again
+    loadGpus(name);
+}
+
+QString RunPodModel::startSummary(const QString &name) const {
+    RunPod *pod = manager(name);
+    if (!pod)
+        return {};
+    const RunPodSettings settings = RunPodSettings::fromInstance(pod->instance());
+    QStringList gpus;
+    for (const QString &id : settings.gpus) {
+        const auto found = std::find_if(m_gpus.cbegin(), m_gpus.cend(), [&](const QVariant &gpu) { return gpu.toMap().value("id").toString() == id; });
+        gpus << (found == m_gpus.cend() ? id : tr("%1 at %2").arg(found->toMap().value("name").toString(), found->toMap().value("priceText").toString()));
+    }
+    if (gpus.isEmpty())
+        return {};
+    QString line = gpus.first();
+    if (gpus.size() > 1)
+        line += tr(" (if it is taken: %1)").arg(gpus.mid(1).join(QStringLiteral(", ")));
+    return settings.budgetUsd > 0 ? tr("%1 · ends at %2 or after %n idle minutes", "", settings.idleMinutes).arg(line, moneyText(settings.budgetUsd))
+                                  : tr("%1 · no budget · ends after %n idle minutes", "", settings.idleMinutes).arg(line);
 }
 
 void RunPodModel::finished(const Result<QJsonObject> &result) {
@@ -231,11 +271,6 @@ void RunPodModel::cleanUp(const QString &name) {
 void RunPodModel::stop(const QString &name) {
     if (RunPod *pod = manager(name))
         pod->stop([this](const Result<QJsonObject> &result) { finished(result); });
-}
-
-void RunPodModel::terminate(const QString &name) {
-    if (RunPod *pod = manager(name))
-        pod->terminate([this](const Result<QJsonObject> &result) { finished(result); });
 }
 
 void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &dataCenter) {

@@ -126,6 +126,7 @@ QtObject {
         Layout.fillWidth: true
         implicitWidth: 60 * App.theme.look.unit // the control column of a kit row
         implicitHeight: 8 * App.theme.look.unit
+        opacity: enabled ? 1 : 0.4 // refused for now (a RunPod key while a pod runs): dimmed, as a chip, with the reason in its row
         function commit() {
             // The text goes back to the stored value first: a change that builds the page again destroys this field, which loses the
             // focus, which commits (a second time, with the same text) from inside the first.

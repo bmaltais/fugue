@@ -94,6 +94,12 @@ Item {
                         }
                         KitChip { text: "Ready"; pill: true; toned: true; current: true; glyph: "check" }
                     }
+                    KitRow {
+                        label: "Chosen, in order"
+                        KitChip { text: "RTX 4090 · 24 GB"; success: true; mark: "1" }
+                        KitChip { text: "A100 · 80 GB"; success: true; mark: "2" }
+                        KitChip { text: "L4 · 24 GB" }
+                    }
                 }
                 KitSection { text: "Open rows" }
                 KitGroup {

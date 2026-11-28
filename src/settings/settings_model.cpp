@@ -70,6 +70,7 @@ struct ModuleField {
     bool advanced = false; // folded under the card's Advanced disclosure
     bool isBool = false;   // a switch; on is stored as true, off removes the setting
     bool required = false; // the service cannot run without it (Cloudflare's account id): the status says "Needs the account id"
+    QString defaultValue = {}; // what an empty setting means: the field shows it, and a typed value equal to it is not stored (it follows the build)
 };
 
 // The settings a provider module declares beyond name, type, address, key and enabled (8.8).
@@ -109,15 +110,22 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         fields.append({QStringLiteral("timeout_s"), false, QCoreApplication::translate("fugue::SettingsModel", "Timeout (seconds)"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 120"), true, false});
     }
     if (instance.type == QLatin1String("runpod")) {
-        // The RunPod provider's settings (spec 8.12). The GPU list has its own picker; the key is the row's Key.
-        fields.append({QStringLiteral("volume_id"), false, QCoreApplication::translate("fugue::SettingsModel", "Network volume"), QCoreApplication::translate("fugue::SettingsModel", "Keeps your models between pods; empty for none"), false, false});
-        fields.append({QStringLiteral("datacenter"), false, QCoreApplication::translate("fugue::SettingsModel", "Volume data center"), QCoreApplication::translate("fugue::SettingsModel", "Where the volume is, such as EU-RO-1"), false, false});
-        fields.append({QStringLiteral("idle_minutes"), false, QCoreApplication::translate("fugue::SettingsModel", "Stop after idle minutes"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 10"), false, false});
-        fields.append({QStringLiteral("budget_usd"), false, QCoreApplication::translate("fugue::SettingsModel", "Budget per session (USD)"), QCoreApplication::translate("fugue::SettingsModel", "The pod is ended when it has cost this; empty is no limit"), false, false});
-        fields.append({QStringLiteral("gpus"), false, QCoreApplication::translate("fugue::SettingsModel", "GPU types"), QCoreApplication::translate("fugue::SettingsModel", "Ids in order of preference, separated by commas"), true, false});
-        fields.append({QStringLiteral("cloud"), false, QCoreApplication::translate("fugue::SettingsModel", "Cloud"), QCoreApplication::translate("fugue::SettingsModel", "SECURE (the default; network volumes need it) or COMMUNITY"), true, false});
-        fields.append({QStringLiteral("image"), false, QCoreApplication::translate("fugue::SettingsModel", "Image"), QCoreApplication::translate("fugue::SettingsModel", "Empty is this Fugue's helper image"), true, false});
-        fields.append({QStringLiteral("container_disk_gb"), false, QCoreApplication::translate("fugue::SettingsModel", "Container disk (GB)"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 40"), true, false});
+        // The RunPod provider's settings (spec 8.12), with their defaults shown as values (RunPodSettings is the one source). The window
+        // (RunPodRows.qml) lays them out itself: the GPU list is its picker, the key is the row's Key.
+        const RunPodSettings defaults;
+        const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
+        fields.append({QStringLiteral("volume_id"), false, tr("Network volume"), tr("Its id, from RunPod or Make a volume below; empty for none"), false, false});
+        fields.append({QStringLiteral("datacenter"), false, tr("Data center"), tr("Where the volume is, such as EU-RO-1; the pod is placed there"), false, false});
+        fields.append({QStringLiteral("idle_minutes"), false, tr("Stop when idle (minutes)"), tr("No job for this long ends the pod, while Fugue is open"), false, false, false,
+                       QString::number(defaults.idleMinutes)});
+        fields.append({QStringLiteral("budget_usd"), false, tr("Budget per session (USD)"), tr("The pod is ended when it has cost this; 0 is no limit"), false, false, false,
+                       QString::number(defaults.budgetUsd)});
+        fields.append({QStringLiteral("gpus"), false, tr("GPU types"), tr("Ids in order of preference, separated by commas"), true, false});
+        fields.append({QStringLiteral("cloud"), false, tr("Cloud"), tr("Secure: RunPod's data centers; network volumes need it. Community: third-party hosts, cheaper, no uptime guarantee"),
+                       true, false, false, defaults.cloud});
+        fields.append({QStringLiteral("image"), false, tr("Image"), tr("The helper image the pod runs; a @sha256 digest pins it"), true, false, false, RunPodSettings::defaultImage()});
+        fields.append({QStringLiteral("container_disk_gb"), false, tr("Container disk (GB)"), tr("Lost when the pod ends; models on a volume are kept"), true, false, false,
+                       QString::number(defaults.containerDiskGb)});
     }
     if (instance.type == QLatin1String("http"))
         for (const char *name : {"api", "image_models", "text_models", "timeout_s"})
@@ -149,6 +157,13 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadProviders();
     // A pod that comes up or goes changes its row's status; a new volume is written into the instance's settings.
     connect(&m_runpod, &RunPodModel::upChanged, this, &SettingsModel::providersChanged);
+    connect(&m_runpod, &RunPodModel::defaultGpuChosen, this, [this](const QString &name, const QString &gpuId) {
+        for (int row = 0; row < m_instances.size(); ++row)
+            if (m_instances.at(row).name == name) {
+                setProviderField(row, QStringLiteral("gpus"), gpuId);
+                break;
+            }
+    });
     connect(&m_runpod, &RunPodModel::volumeCreated, this, [this](const QString &name, const QString &id, const QString &dataCenter) {
         for (int row = 0; row < m_instances.size(); ++row)
             if (m_instances.at(row).name == name) {
@@ -551,6 +566,7 @@ QVariantList SettingsModel::providers() const {
                                       {"secret", field.secret},
                                       {"value", field.secret ? QString() : text},
                                       {"set", !text.isEmpty()},
+                                      {"defaultValue", field.defaultValue},
                                       {"required", field.required}});
             if (field.required && text.isEmpty())
                 missingRequired = field.label.isEmpty() ? field.name : field.label;
@@ -612,6 +628,7 @@ QVariantList SettingsModel::providers() const {
                                 {"enabled", instance.enabled},
                                 {"keySet", keySet},
                                 {"runpod", isRunPod},
+                                {"podHeld", isRunPod && loadRunPodState(instance.name).recorded()}, // the key, name and removal wait until it is stopped
                                 {"saved", m_providersSaved},
                                 {"fields", fields}});
     }
@@ -697,14 +714,31 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         return tr("The type of a provider cannot change; add another.");
     } else {
         bool known = false, isBool = false;
+        QString defaultValue;
         for (const ModuleField &declared : moduleFields(instance)) {
             known = known || declared.name == field;
-            if (declared.name == field)
+            if (declared.name == field) {
                 isBool = declared.isBool;
+                defaultValue = declared.defaultValue;
+            }
         }
         if (!known)
             return tr("%1 has no setting %2.").arg(instance.type, field);
-        const QString text = value.toString().trimmed();
+        QString text = value.toString().trimmed();
+        bool numeric = false;
+        defaultValue.toDouble(&numeric);
+        if (numeric) { // a number with a default: "$5" is 5, and a word is refused rather than read as the default
+            if (text.startsWith(QLatin1Char('$')))
+                text = text.mid(1).trimmed();
+            bool ok = text.isEmpty();
+            const double number = text.isEmpty() ? 0 : text.toDouble(&ok);
+            if (!ok || number < 0)
+                return tr("Type a number, such as %1.").arg(defaultValue);
+        }
+        if (field == QLatin1String("cloud"))
+            text = text.toUpper();
+        if (!defaultValue.isEmpty() && (text == defaultValue || (numeric && text.toDouble() == defaultValue.toDouble())))
+            text.clear(); // the default is not stored: it is what an empty setting means, and it follows the build (the image)
         if (isBool) { // a switch: on is true, off is the module's default
             if (value.toBool() || text == QLatin1String("true"))
                 instance.settings.insert(field, true);
