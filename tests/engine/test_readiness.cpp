@@ -296,6 +296,48 @@ private slots:
         QCOMPARE(onHost, QStringLiteral("gx10"));
     }
 
+    // #405: under a host only the nodes it can run follow it (the others read the file here), and a file picked here (no hash) is asked of the host by name and size.
+    void nodesTheHostCannotRunStayHereAndAnUnhashedFileIsAskedOfTheHost() {
+        QVERIFY(QDir().mkpath(models() + "/loras"));
+        QFile local(models() + "/loras/a.safetensors");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.write(m_bytes);
+        local.close();
+        const QJsonObject here = model("a.safetensors", m_bytes, "/a.safetensors", m_bytes.size());
+        const QString hash = here.value("hash").toString();
+        ReadinessRequest r;
+        r.models = QJsonArray{here};
+        r.runOn = QStringLiteral("gx10");
+        r.uses.insert(hash, {{}, true, {{QStringLiteral("text.generate")}}, {}, {}}); // one unpinned node: a server's, not a helper stage
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}}; };
+        e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Lacks; };
+        e.followsRunOn = [](const QString &, const QString &capability) { return capability != QLatin1String("text.generate"); };
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty()); // it stays on Automatic and reads the file here: nothing for the host to get
+        r.uses.insert(hash, {{}, true, {{QStringLiteral("latent.sample")}}, {}, {}});
+        QCOMPARE(buildReadinessPlan(r, e).models.size(), 1); // a stage follows the host, which lacks it
+
+        // A file picked here and not hashed has no hash to ask a host for: the helper takes it by name and size, and Get ready asks the same.
+        ReadinessRequest picked;
+        picked.unhashedFiles = QJsonArray{QJsonObject{{"resource", "fugue/lora"}, {"name", "flux-2-klein-4b.safetensors"}, {"size", 7751105712.0}}};
+        picked.runOn = QStringLiteral("gx10");
+        QJsonObject asked;
+        e.hostHas = [&](const QString &, const QJsonObject &handle) {
+            asked = handle;
+            return HostHas::Lacks;
+        };
+        const ReadinessPlan missing = buildReadinessPlan(picked, e);
+        QCOMPARE(asked.value("name").toString(), QStringLiteral("flux-2-klein-4b.safetensors"));
+        QCOMPARE(asked.value("size").toDouble(), 7751105712.0);
+        QVERIFY(!missing.problems.isEmpty() || !missing.models.isEmpty()); // never ready
+        QVERIFY(missing.problems.first().message.contains("flux-2-klein-4b.safetensors"));
+        e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Has; };
+        const ReadinessPlan there = buildReadinessPlan(picked, e);
+        QVERIFY(there.problems.isEmpty() && there.models.isEmpty());
+        picked.runOn.clear(); // not on a host: this machine's files, which are not looked for
+        QVERIFY(buildReadinessPlan(picked, e).problems.isEmpty());
+    }
+
     // #405: a node pinned to a host counts that host's list for the models it takes, a node pinned to this machine's helper or a model
     // server reads the file here, and a model used on two targets is needed on both.
     void aModelUsedOnTwoTargetsIsCheckedOnBoth() {
@@ -316,7 +358,7 @@ private slots:
             return host == QLatin1String("gx10") || host == QLatin1String("Pod") ? HostHas::Lacks : HostHas::NotAHost;
         };
 
-        r.uses.insert(hash, {{QStringLiteral("Pod"), QStringLiteral("gx10")}, false}); // two hosts, nothing on this machine
+        r.uses.insert(hash, {{QStringLiteral("Pod"), QStringLiteral("gx10")}, false, {}, {}, {}}); // two hosts, nothing on this machine
         ReadinessPlan plan = buildReadinessPlan(r, e);
         QCOMPARE(plan.models.size(), 2);
         QStringList on;
@@ -327,10 +369,10 @@ private slots:
         QCOMPARE(on, (QStringList{"Pod", "gx10"}));
         QCOMPARE(plan.downloadBytes, qint64(0));
 
-        r.uses.insert(hash, {{QStringLiteral("This machine")}, false}); // a node on this machine's own instance: the file here counts
+        r.uses.insert(hash, {{QStringLiteral("This machine")}, false, {}, {}, {}}); // a node on this machine's own instance: the file here counts
         QVERIFY(buildReadinessPlan(r, e).models.isEmpty());
 
-        r.uses.insert(hash, {{QStringLiteral("gx10")}, true}); // a pinned node and one that follows the workflow (here): both are checked
+        r.uses.insert(hash, {{QStringLiteral("gx10")}, true, {}, {}, {}}); // a pinned node and one that follows the workflow (here): both are checked
         QVERIFY(QFile::remove(models() + "/loras/a.safetensors"));
         plan = buildReadinessPlan(r, e);
         QCOMPARE(plan.models.size(), 2);

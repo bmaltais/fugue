@@ -16,6 +16,7 @@
 
 #include "engine/document.h"
 #include "engine/file_hashes.h"
+#include "engine/helper_provider.h"
 #include "engine/lazy_reach.h"
 #include "engine/model_catalog.h"
 #include "engine/pack_loader.h"
@@ -57,9 +58,19 @@ QString sourceText(const PackSource &source) {
 
 QString packName(const PackSummary &pack) { return pack.name.isEmpty() ? pack.id : pack.name; }
 
-// Which pins read each model (#405): from every node that takes a model (a type with capabilities), back through the links of its
-// Resource ports to the nodes that hold the handle, in the groups' definitions too, where an instance's pin covers its inner nodes.
-void collectUses(const Document &document, const Registry &registry, const Nodes &nodes, const QString &id, const QString &pin,
+// What a node of this type asks for, one any-of list (NodeType::capabilities); empty for a type no provider serves.
+QStringList capabilitiesOf(const NodeType &type) {
+    QStringList capabilities;
+    for (const QJsonValue &value : type.capabilities.toArray())
+        if (value.isString())
+            capabilities << value.toString();
+    return capabilities;
+}
+
+// Which pins read each model (#405): from the nodes that take a model (a type with capabilities), back through the links of their
+// Resource ports to the nodes that hold the handle. `pin` is the node's own, else the enclosing instance's or the workflow's, as the
+// compiler resolves it; `automatic` marks a pin a model pick made on its own (it gives way to Run on).
+void collectUses(const Registry &registry, const Nodes &nodes, const QString &id, const QString &pin, bool automatic, const QStringList &needs,
                  QSet<QString> &seen, QMap<QString, ReadinessRequest::ModelUse> &uses) {
     if (seen.contains(id))
         return;
@@ -70,49 +81,68 @@ void collectUses(const Document &document, const Registry &registry, const Nodes
     const NodeType *type = registry.nodeTypeFor(found->type, found->version.major);
     for (auto input = found->inputs.cbegin(); input != found->inputs.cend(); ++input) {
         if (input->kind() == InputValue::Kind::Resource) {
-            const QString hash = input->handle().value(QStringLiteral("hash")).toString();
+            const QString hash = modelUseKey(input->handle());
             if (hash.isEmpty())
                 continue;
             ReadinessRequest::ModelUse &use = uses[hash];
-            if (pin.isEmpty())
+            if (pin.isEmpty()) {
                 use.unpinned = true;
-            else if (!use.pins.contains(pin))
+                use.unpinnedNeeds.append(needs);
+            } else if (automatic) {
+                use.autoPins.append(pin);
+                use.autoNeeds.append(needs);
+            } else if (!use.pins.contains(pin))
                 use.pins << pin;
         } else if (input->kind() == InputValue::Kind::Link && type) {
             const auto spec = std::find_if(type->inputs.cbegin(), type->inputs.cend(), [&](const InputSpec &each) { return each.name == input.key(); });
             if (spec != type->inputs.cend() && registry.portKind(spec->type.type) == PortKind::Resource)
-                collectUses(document, registry, nodes, input->from().node, pin, seen, uses);
+                collectUses(registry, nodes, input->from().node, pin, automatic, needs, seen, uses);
         }
     }
-    if (const GroupDefinition *group = document.group(found->type))
-        for (auto inner = group->nodes.cbegin(); inner != group->nodes.cend(); ++inner) {
-            const NodeType *innerType = registry.nodeTypeFor(inner->type, inner->version.major);
-            if (innerType && !innerType->capabilities.toArray().isEmpty()) {
-                QSet<QString> insideSeen;
-                collectUses(document, registry, group->nodes, inner.key(), pin, insideSeen, uses);
-            }
+}
+
+// Every provider node of `nodes` and, through a group instance, of its definition (nested too), each under the pin the compiler gives it:
+// its own, else the instance's, else the workflow's (compiler.cpp pinOf).
+void collectScope(const Document &document, const Registry &registry, const Nodes &nodes, const QString &outer, bool top, int depth,
+                  QMap<QString, ReadinessRequest::ModelUse> &uses) {
+    for (auto it = nodes.cbegin(); it != nodes.cend(); ++it) {
+        const bool automatic = top && document.hasAutomaticPin(it.key());
+        const QString pin = it->provider.isEmpty() ? outer : it->provider;
+        if (const GroupDefinition *group = document.group(it->type)) {
+            if (depth < 8)
+                collectScope(document, registry, group->nodes, pin, false, depth + 1, uses);
+            continue;
         }
+        const NodeType *type = registry.nodeTypeFor(it->type, it->version.major);
+        if (!type || type->capabilities.toArray().isEmpty())
+            continue;
+        QSet<QString> seen;
+        collectUses(registry, nodes, it.key(), pin, automatic, capabilitiesOf(*type), seen, uses);
+    }
 }
 
 QMap<QString, ReadinessRequest::ModelUse> usesOf(const Document &document, const Registry &registry) {
     QMap<QString, ReadinessRequest::ModelUse> uses;
-    for (auto it = document.graph.nodes.cbegin(); it != document.graph.nodes.cend(); ++it) {
-        const NodeType *type = registry.nodeTypeFor(it->type, it->version.major);
-        if (!document.group(it->type) && !(type && !type->capabilities.toArray().isEmpty()))
-            continue;
-        QSet<QString> seen;
-        collectUses(document, registry, document.graph.nodes, it.key(), it->provider.isEmpty() ? document.graph.provider : it->provider, seen, uses);
-    }
+    collectScope(document, registry, document.graph.nodes, document.graph.provider, true, 0, uses);
     return uses;
 }
 
 } // namespace
+
+QString modelUseKey(const QJsonObject &handle) {
+    const QString hash = handle.value(QStringLiteral("hash")).toString();
+    if (!hash.isEmpty())
+        return hash;
+    const QString name = handle.value(QStringLiteral("name")).toString();
+    return name.isEmpty() ? QString() : QStringLiteral("name:") + handle.value(QStringLiteral("resource")).toString() + QLatin1Char('/') + name;
+}
 
 ReadinessRequest requestFor(const Document &document, const Registry &registry, const QList<CarriedPack> &carried,
                             const QString &baseFolder) {
     ReadinessRequest request;
     request.models = modelsToHave(document, registry); // not a model only a Switch's lazy side holds (#557)
     request.optionalModels = optionalModels(document, registry); // offered apart (#594)
+    request.unhashedFiles = document.unhashedFiles();            // a host is asked for these by name and size (#405)
     request.runOn = document.graph.runOn; // "Run on" a host counts that host's models (#405)
     request.uses = usesOf(document, registry);                // and so does a node pinned to one
     const QStringList needed = packsNeeded(document, registry);
@@ -467,18 +497,30 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
         if (!optional && (request.runsOnHost() || (!request.uses.isEmpty() && env.hostHas))) {
             entries = QJsonArray();
             bool unknown = false;
-            for (const QJsonValue value : wanted) {
+            QJsonArray toCheck = wanted;
+            for (const QJsonValue file : request.unhashedFiles)
+                toCheck.append(file);
+            for (const QJsonValue value : toCheck) {
                 const QJsonObject entry = value.toObject();
                 QJsonObject handle = entry;
                 const QString source = handle.take(QStringLiteral("source")).toString();
                 const QJsonValue sizeValue = handle.take(QStringLiteral("size"));
-                const QString hash = handle.value(QStringLiteral("hash")).toString();
-                if (hash.isEmpty()) {
-                    if (!request.runsOnHost())
-                        entries.append(entry);
+                // A model not hashed yet (a file picked here) is known to the host by name and size, as its helper resolves it.
+                const QString hash = modelUseKey(handle);
+                QJsonObject asked = handle; // what a host is asked: the handle, with its size when it has no hash to go by
+                if (handle.value(QStringLiteral("hash")).toString().isEmpty() && sizeValue.isDouble())
+                    asked.insert(QStringLiteral("size"), sizeValue);
+                if (hash.isEmpty()) // neither a hash nor a name: nothing to look for
                     continue;
+                ReadinessRequest::ModelUse use = request.uses.value(hash, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
+                const bool runOnChosen = !request.runOn.isEmpty() && request.runOn != QLatin1String("auto");
+                for (qsizetype i = 0; i < use.autoPins.size(); ++i) { // a model pick's own pin gives way to the workflow's Run on
+                    if (runOnChosen) {
+                        use.unpinned = true;
+                        use.unpinnedNeeds.append(use.autoNeeds.value(i));
+                    } else if (!use.pins.contains(use.autoPins.at(i)))
+                        use.pins << use.autoPins.at(i);
                 }
-                const ReadinessRequest::ModelUse use = request.uses.value(hash, ReadinessRequest::ModelUse{{}, true});
                 QStringList hosts;
                 bool here = false;
                 const auto toHost = [&](const QString &pin) {
@@ -486,23 +528,35 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                         hosts << pin;
                 };
                 if (use.unpinned) {
-                    if (request.runsOnHost())
-                        toHost(request.runOn);
-                    else
+                    if (!request.runsOnHost())
                         here = true;
+                    else if (use.unpinnedNeeds.isEmpty() || !env.followsRunOn)
+                        toHost(request.runOn);
+                    else {
+                        // Only the nodes the host can run follow it (the scheduler's test); the others stay on Automatic and read the file here.
+                        for (const QStringList &needs : std::as_const(use.unpinnedNeeds)) {
+                            const bool follows = std::any_of(needs.cbegin(), needs.cend(), [&](const QString &capability) {
+                                return helperCapabilities().contains(capability) && env.followsRunOn(request.runOn, capability);
+                            });
+                            if (follows)
+                                toHost(request.runOn);
+                            else
+                                here = true;
+                        }
+                    }
                 }
                 for (const QString &pin : use.pins) {
                     if (request.runsOnHost() && pin == request.runOn)
                         toHost(pin);
-                    else if (env.hostHas && env.hostHas(pin, handle) != HostHas::NotAHost)
+                    else if (env.hostHas && env.hostHas(pin, asked) != HostHas::NotAHost)
                         toHost(pin);
                     else
                         here = true;
                 }
-                if (here || hosts.isEmpty())
-                    entries.append(entry);
+                if ((here || hosts.isEmpty()) && !entry.value(QStringLiteral("hash")).toString().isEmpty())
+                    entries.append(entry); // a file with no hash is not looked for here: it is not a download
                 for (const QString &host : std::as_const(hosts)) {
-                    const HostHas has = env.hostHas ? env.hostHas(host, handle) : HostHas::Unknown;
+                    const HostHas has = env.hostHas ? env.hostHas(host, asked) : HostHas::Unknown;
                     if (has == HostHas::Unknown) {
                         unknown = true;
                         continue;

@@ -755,8 +755,11 @@ Item {
                         || node.outputs.some(p => p.exposedAs !== undefined))
                 // Where the node runs (#405): its chip is made for a node a provider serves that is pinned, follows a workflow target, or is
                 // under the pointer or selected, so a plain graph pays nothing for it.
+                // Only a node that differs from the workflow shows it (the run bar already says where the workflow runs): a pin, an inherited
+                // pin, a service off this machine (8.2, #404; the chip says it), a node the workflow's target cannot run, or the pointer.
                 readonly property bool runOnShown: node.runCapabilities.length > 0 && face.full && !node.collapsed && App.runOn !== null
-                    && (node.nodePin !== "" || App.runOn.workflow !== "" || node.hovered || node.selected)
+                    && (node.nodePin !== "" || node.canvasModel.inheritedPin !== "" || node.runsOn !== "" || node.hovered || node.selected
+                        || (App.runOn.workflow !== "" && App.runOn.badgeFor(node.runCapabilities, "", App.runOn.revision).target !== App.runOn.workflow))
                 anchors.fill: parent
                 // The width its meta text takes from the title, set by the item while it is there.
                 property real metaWidth: 0
@@ -930,7 +933,8 @@ Item {
                             id: runOnChip
                             look: node.look
                             nodeId: node.nodeId
-                            info: App.runOn.badgeFor(node.runCapabilities, node.nodePin, App.runOn.revision)
+                            routedTo: node.runsOn
+                            info: App.runOn.badgeFor(node.runCapabilities, node.nodePin !== "" ? node.nodePin : node.canvasModel.inheritedPin, App.runOn.revision, node.nodePin === "" && node.canvasModel.inheritedPin !== "")
                             onTapped: node.canvasView.openRunOn(node.selected ? node.canvasModel.selectedIds() : [node.nodeId], runOnChip)
                         }
                     }
@@ -1170,22 +1174,6 @@ Item {
                         font.pixelSize: node.look.captionSize
                     }
 
-                    // Routed to a service off this machine (8.2, #404): a quiet mark above the node, so what a run sends
-                    // there is never a surprise. It clears no other chip: those are under the node.
-                    Text {
-                        objectName: "runsOnMark"
-                        visible: node.runsOn !== "" && face.full
-                        x: 0
-                        y: -height - Math.round(0.5 * face.u)
-                        width: node.width
-                        text: qsTr("Runs on %1").arg(node.runsOn)
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        color: node.look.label
-                        font.pixelSize: node.look.captionSize
-                        Accessible.name: text
-                    }
-
                     // Cannot run now (8.5): what is missing and how to fix it, in a chip under the
                     // node in the label color, until a run says more.
                     Rectangle {
@@ -1228,11 +1216,14 @@ Item {
                     // In error: the message in a chip under the node (4.7). A click lists the
                     // run's errors and brings this node to the middle of the view.
                     Rectangle {
+                        id: errorChip
                         objectName: "errorChip"
+                        // The whole message (its paths too) is read here: "More" opens it, and it can be selected and copied.
+                        property bool expanded: false
                         visible: face.failed && node.error !== "" && face.full
                         y: node.height + Math.round(1.5 * face.u)
                         width: node.width
-                        height: errorText.height + 3 * face.u + (installPackChip.visible ? installPackChip.height + face.u : 0)
+                        height: (errorChip.expanded ? errorFull.height : errorText.height) + (errorMore.visible ? errorMore.height + face.u : 0) + 3 * face.u + (installPackChip.visible ? installPackChip.height + face.u : 0)
                         radius: node.look.smallCorner
                         color: node.look.errorChip
                         // The full text (a missing pack's words are short; the technical text is here).
@@ -1240,11 +1231,7 @@ Item {
                         ToolTip.visible: errorHover.hovered && node.error !== ""
                         ToolTip.delay: node.look.tooltipDelay
                         ToolTip.text: node.errorDetail !== "" ? node.errorDetail : node.error
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: node.canvasView.showNodeError(node.nodeId)
-                        }
+                        TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: node.canvasView.showNodeError(node.nodeId) }
                         Rectangle {
                             width: 2
                             height: parent.height
@@ -1262,6 +1249,7 @@ Item {
                             x: 2 * face.u + 14 + 1.5 * face.u
                             y: 1.5 * face.u
                             width: parent.width - x - 2 * face.u
+                            visible: !errorChip.expanded
                             text: node.error
                             wrapMode: Text.Wrap
                             maximumLineCount: 4
@@ -1272,6 +1260,41 @@ Item {
                             color: node.look.text
                             font.pixelSize: node.look.labelSize
                         }
+                        TextEdit {
+                            id: errorFull
+                            objectName: "errorFull"
+                            x: errorText.x
+                            y: errorText.y
+                            width: errorText.width
+                            visible: errorChip.expanded
+                            readOnly: true
+                            selectByMouse: true
+                            persistentSelection: true
+                            text: node.errorDetail !== "" ? node.errorDetail : node.error
+                            wrapMode: TextEdit.Wrap
+                            textFormat: TextEdit.PlainText
+                            color: node.look.text
+                            selectionColor: node.look.accent
+                            selectedTextColor: node.look.accentForeground
+                            font.pixelSize: node.look.labelSize
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
+                        }
+                        Text {
+                            id: errorMore
+                            objectName: "errorMore"
+                            visible: errorText.truncated || errorChip.expanded
+                            x: errorText.x
+                            y: errorText.y + (errorChip.expanded ? errorFull.height : errorText.height) + face.u
+                            text: errorChip.expanded ? qsTr("Less") : qsTr("More")
+                            textFormat: Text.PlainText
+                            color: node.look.accent
+                            font.pixelSize: node.look.captionSize
+                            font.underline: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: text
+                            TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: errorChip.expanded = !errorChip.expanded }
+                        }
                         // A node of a pack that is not installed: the button of the banner's flow (#91,
                         // Settings > Packs, which asks before it installs and before it trusts).
                         Rectangle {
@@ -1279,7 +1302,7 @@ Item {
                             objectName: "installPackChip"
                             visible: node.errorPack.installable === true
                             x: errorText.x
-                            y: errorText.y + errorText.height + face.u
+                            y: errorText.y + (errorChip.expanded ? errorFull.height : errorText.height) + face.u
                             width: installPackText.implicitWidth + 4 * face.u
                             height: 7 * face.u
                             radius: node.look.smallCorner

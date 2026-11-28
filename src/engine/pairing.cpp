@@ -581,6 +581,10 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("There is no name for the provider."), QStringLiteral("Give one with --name."));
         return plan;
     }
+    if (isReservedInstanceName(name)) {
+        plan.problems << problem(QStringLiteral("usage"), reservedInstanceNameMessage(name), QStringLiteral("Give another with --name."));
+        return plan;
+    }
     if (state.home.isEmpty() || !plainPath(state.home)) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host's home folder (%1) has characters the helper's unit cannot carry.").arg(show(state.home)));
         return plan;

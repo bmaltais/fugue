@@ -40,6 +40,10 @@ void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunSe
     };
     QObject::connect(&workflows, &Workflows::tabsChanged, &view, [give] { give(false); });
     QObject::connect(&view, &AppView::documentWanted, &view, [give] { give(true); });
+    // The Run on control writes the canvas's document, and the view runs its own copy: it takes the choice as it changes (#405).
+    const auto runOnNow = [&view, &canvas] { view.setWorkflowRunOn(canvas.document().graph.runOn); };
+    QObject::connect(&canvas, &CanvasModel::edited, &view, runOnNow);
+    QObject::connect(&canvas, &CanvasModel::documentReset, &view, runOnNow);
     QObject::connect(&workflows, &Workflows::tabClosed, &view, [&view, shown](const QString &id) {
         if (shown->startsWith(id + QLatin1Char('|')))
             shown->clear();

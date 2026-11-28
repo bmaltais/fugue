@@ -1,5 +1,6 @@
 #include "engine/run_targets.h"
 
+#include <QEventLoop>
 #include <QSet>
 #include <QTimer>
 
@@ -8,6 +9,7 @@
 
 #include "engine/compiler.h"
 #include "engine/helper_provider.h"
+#include "engine/host_models.h"
 #include "engine/remote_consent.h"
 
 namespace fugue {
@@ -170,30 +172,186 @@ void describeCandidates(const QList<ProviderInstance> &instances, std::function<
 }
 
 Errors placementRefusals(const GraphCheck &check) {
-    static const QSet<QString> codes{QStringLiteral("capability_unavailable"), QStringLiteral("model_not_running"), QStringLiteral("model_missing"),
-                                     QStringLiteral("provider_unreachable"), QStringLiteral("unknown_provider")};
     Errors refused;
-    QSet<QString> named;
-    for (const Error &warning : check.warnings) {
-        const auto pin = check.pins.constFind(warning.node);
-        if (pin == check.pins.cend() || !codes.contains(warning.code) || named.contains(warning.node))
+    for (auto pin = check.pins.cbegin(); pin != check.pins.cend(); ++pin) {
+        if (!check.unplaced.contains(pin.key()))
             continue;
-        named.insert(warning.node);
+        // Whatever the reason (a target that does not answer, an answer that failed with any code, no such capability): its first warning.
+        const auto why = std::find_if(check.warnings.cbegin(), check.warnings.cend(), [&](const Error &warning) { return warning.node == pin.key(); });
         const QString target = pin.value() == QLatin1String("local") ? QStringLiteral("This computer") : pin.value();
+        const QString reason = why != check.warnings.cend() ? why->message : QStringLiteral("nothing there can run it");
         Error error = makeError(QStringLiteral("provider_unreachable"),
-                                QStringLiteral("Node %1 is placed on %2 and cannot run there: %3").arg(warning.node, target, warning.message),
-                                warning.hint.isEmpty() ? QStringLiteral("Start %1, or choose another place for the node (Run on).").arg(target) : warning.hint);
-        error.node = warning.node;
+                                QStringLiteral("Node %1 is placed on %2 and cannot run there: %3").arg(pin.key(), target, reason),
+                                why != check.warnings.cend() && !why->hint.isEmpty() ? why->hint
+                                                                                      : QStringLiteral("Start %1, or choose another place for the node (Run on).").arg(target));
+        error.node = pin.key();
         refused.append(error);
     }
     return refused;
 }
 
-bool hasPlacement(const CompiledGraph &graph) {
-    for (auto it = graph.nodes.cbegin(); it != graph.nodes.cend(); ++it)
-        if (!it->provider.isEmpty() || !it->runOn.isEmpty())
+namespace {
+
+// Adds every model handle with a hash found in `value` (a handle, or an object holding handles such as a derived model's parts).
+void handlesIn(const QJsonValue &value, QList<QJsonObject> &out) {
+    if (value.isArray()) {
+        for (const QJsonValue &item : value.toArray())
+            handlesIn(item, out);
+        return;
+    }
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("resource")) && (object.contains(QStringLiteral("hash")) || object.contains(QStringLiteral("name")))) {
+        // A file picked here and not hashed yet has no hash: its host knows it by name and size (the helper's own way).
+        if (!object.value(QStringLiteral("hash")).toString().isEmpty() || !object.value(QStringLiteral("name")).toString().isEmpty())
+            out.append(object);
+        return;
+    }
+    for (const QJsonValue &part : object)
+        if (part.isObject() || part.isArray())
+            handlesIn(part, out);
+}
+
+// The model handles a node reads: its own Resource inputs, and through the links of its Resource ports the handles held upstream.
+void modelsOf(const CompiledGraph &graph, const Registry &registry, const QString &path, QSet<QString> &seen, QList<QJsonObject> &out) {
+    if (seen.contains(path))
+        return;
+    seen.insert(path);
+    const auto found = graph.nodes.constFind(path);
+    if (found == graph.nodes.constEnd())
+        return;
+    const NodeType *type = registry.nodeTypeFor(found->type, found->version.major);
+    for (auto input = found->inputs.cbegin(); input != found->inputs.cend(); ++input) {
+        if (input->kind() == InputValue::Kind::Resource) {
+            handlesIn(input->handle(), out);
+        } else if (input->kind() == InputValue::Kind::Link && type) {
+            const InputSpec *spec = type->input(input.key());
+            if (spec && registry.portKind(spec->type.type) == PortKind::Resource)
+                modelsOf(graph, registry, input->from().node, seen, out);
+        }
+    }
+}
+
+} // namespace
+
+QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins) {
+    QList<HostModelNeed> needs;
+    for (auto pin = pins.cbegin(); pin != pins.cend(); ++pin) {
+        if (pin.value().isEmpty() || pin.value() == QLatin1String("local"))
+            continue;
+        QSet<QString> seen;
+        QList<QJsonObject> handles;
+        modelsOf(graph, registry, pin.key(), seen, handles);
+        for (const QJsonObject &handle : std::as_const(handles))
+            needs.append({pin.key(), pin.value(), handle.value(QStringLiteral("name")).toString(), handle});
+    }
+    return needs;
+}
+
+Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
+    Errors refused;
+    if (!hostHas)
+        return refused;
+    QSet<QString> named;
+    for (const HostModelNeed &need : needs) {
+        const HostHas has = hostHas(need.host, need.handle);
+        if (has == HostHas::Unknown) {
+            if (unknownHosts && !unknownHosts->contains(need.host))
+                *unknownHosts << need.host;
+            continue;
+        }
+        if (has != HostHas::Lacks || named.contains(need.node + QLatin1Char('\n') + need.model))
+            continue;
+        named.insert(need.node + QLatin1Char('\n') + need.model);
+        Error error = makeError(QStringLiteral("model_missing"),
+                                QStringLiteral("Node %1 runs on %2, which does not have the model %3.").arg(need.node, need.host, need.model),
+                                QStringLiteral("Get the model onto %1 (Get ready), or choose another place for the node (Run on).").arg(need.host));
+        error.node = need.node;
+        refused.append(error);
+    }
+    return refused;
+}
+
+void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs, const HostModelCache::Make &make) {
+    struct Waiting {
+        int left = 0;
+    };
+    const auto waiting = std::make_shared<Waiting>();
+    QEventLoop loop;
+    for (const ProviderInstance &instance : instances) {
+        if (!hosts.contains(instance.name) || !instance.enabled || !isPairedHelper(instance))
+            continue;
+        ++waiting->left;
+        HostModelCache::shared().refresh(instance, false, {}, [waiting, &loop](const HostModelList &) {
+            if (--waiting->left == 0)
+                QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
+        }, make);
+    }
+    if (waiting->left == 0)
+        return;
+    // A host that never answers ends the wait; its late answer finds nothing to quit (the loop is gone: `done` only touches it while waiting).
+    QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
+    loop.exec();
+    waiting->left = 1 << 20; // a late answer must not reach the loop
+}
+
+Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
+                      const HostHasFn &hostHas, const HostModelCache::Make &make) {
+    Errors refused = placementRefusals(check);
+    QSet<QString> refusedNodes;
+    for (const Error &error : refused)
+        refusedNodes.insert(error.node);
+    // A node whose target is down is refused already; the others are looked at for the models the host must have.
+    QMap<QString, QString> pins = check.pins;
+    for (const QString &node : std::as_const(refusedNodes))
+        pins.remove(node);
+    const QList<HostModelNeed> needs = hostModelNeeds(graph, registry, pins);
+    if (needs.isEmpty())
+        return refused;
+    HostHasFn has = hostHas ? hostHas : HostModelCache::shared().hasFunction();
+    QStringList unknown;
+    Errors lacking = hostModelRefusals(needs, has, &unknown);
+    if (!unknown.isEmpty()) {
+        // The host's list is unknown or stale: ask it once (the models operation), then decide on the answer.
+        askHostsOnce(instances, unknown, 8000, make);
+        has = hostHas ? hostHas : HostModelCache::shared().hasFunction();
+        lacking = hostModelRefusals(needs, has, nullptr);
+    }
+    refused += lacking;
+    return refused;
+}
+
+bool placedElsewhere(const CompiledGraph &graph, const QList<ProviderInstance> &instances) {
+    QSet<QString> names;
+    for (auto it = graph.nodes.cbegin(); it != graph.nodes.cend(); ++it) {
+        names.insert(it->provider);
+        names.insert(it->runOn);
+    }
+    names.remove(QString());
+    names.remove(QStringLiteral("local"));
+    names.remove(QStringLiteral("auto"));
+    for (const QString &name : std::as_const(names)) {
+        const auto found = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == name; });
+        if (found == instances.cend())
+            return true; // no such instance: the check says so before anything queues
+        // A helper or a model server on this machine is checked by the run itself, as before Run on; only another computer needs asking.
+        if (found->enabled && (isPairedHelper(*found) || found->type == QLatin1String("runpod") || placementOf(*found) != Placement::ThisMachine))
             return true;
+    }
     return false;
+}
+
+std::function<bool(const QString &host, const QString &capability)> followsRunOnFunction() {
+    QList<Candidate> candidates;
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        for (const ProviderInstance &instance : loaded.value()) {
+            Candidate candidate;
+            candidate.instance = instance;
+            candidate.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Not asked.")));
+            if (isPairedHelper(instance))
+                candidate.remembered = rememberedPairedHelper(instance);
+            candidates.append(candidate);
+        }
+    return [candidates](const QString &host, const QString &capability) { return followsRunOn(candidates, host, capability); };
 }
 
 } // namespace fugue

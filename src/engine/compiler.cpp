@@ -207,6 +207,7 @@ private:
     NodeType faceOf(Scope *child, const Node &instance) const;
     QStringList knownTypes() const;
 
+    QString pinOf(const Scope *scope, const QString &id, const Node &node) const;
     bool findCycles();
     CompiledGraph shape();
     InputValue bypassValue(const QString &path, const QString &port, int depth) const;
@@ -443,7 +444,7 @@ void Compiler::build(Scope *scope) {
             child->muted = scope->muted || node.mode == NodeMode::Mute;
             child->bypassed = !child->muted && node.mode == NodeMode::Bypass;
             child->hidden = scope->hidden || scope->bypassed;
-            child->provider = node.provider.isEmpty() ? scope->provider : node.provider;
+            child->provider = pinOf(scope, it.key(), node);
             scope->children[it.key()] = child;
             build(child);
             continue;
@@ -1004,7 +1005,7 @@ void Compiler::check(Scope *scope) {
         flat.mode = scope->muted ? NodeMode::Mute : node.mode;
         flat.inGroup = scope->definition != nullptr;
         flat.hidden = scope->hidden || scope->bypassed;
-        flat.provider = node.provider.isEmpty() ? scope->provider : node.provider;
+        flat.provider = pinOf(scope, it.key(), node);
         flat.frozen = node.frozen;
         checkNode(scope, it.key(), flat, false);
         m_flat[path] = flat;
@@ -1012,6 +1013,19 @@ void Compiler::check(Scope *scope) {
 }
 
 // --- after checking: cycles and modes ----------------------------------------
+
+// The pin a node runs under: its own, else the enclosing instance's (or the workflow's). A pin a model pick made on its own (the host_pin
+// marker, top level only) gives way to the workflow's Run on, so only the person's own pins win over it (8.3).
+QString Compiler::pinOf(const Scope *scope, const QString &id, const Node &node) const {
+    if (node.provider.isEmpty())
+        return scope->provider;
+    if (!scope->parent && !scope->definition && m_doc.hasAutomaticPin(id)) {
+        const QString runOn = m_options.runOn.isEmpty() ? m_doc.graph.runOn : m_options.runOn;
+        if (!runOn.isEmpty() && runOn != QLatin1String("auto"))
+            return scope->provider;
+    }
+    return node.provider;
+}
 
 // One `cycle` error per strongly connected component of the flattened graph.
 bool Compiler::findCycles() {

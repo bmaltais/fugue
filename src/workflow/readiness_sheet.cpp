@@ -14,6 +14,7 @@
 #include "engine/sandbox.h"
 #include "engine/file_hashes.h"
 #include "engine/host_models.h"
+#include "engine/run_targets.h"
 #include "engine/model_catalog.h"
 #include "engine/model_library.h"
 #include "engine/pack_loader.h"
@@ -129,6 +130,7 @@ ReadinessPlan ReadinessSheet::buildPlan(bool withChoices) const {
     env.hostHaving = HostModelCache::shared().availabilityFunction(); // a paired host's models are not downloads (#735)
     env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
     env.hostHas = HostModelCache::shared().hasFunction();             // "Run on" a host counts that host's list (#405)
+    env.followsRunOn = followsRunOnFunction();                      // and only the nodes it can run follow it
     {
         // Lists older than a few minutes are asked again without waiting; the plan is read again when they answer.
         QList<ProviderInstance> helpers;

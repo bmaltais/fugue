@@ -183,6 +183,8 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
             entry.insert("placeHost", candidate.instance.name);
         entries.append(entry);
     }
+    if (m_asking) // the instances that have not answered yet are not listed: say so, and the rows are made again when they answer
+        entries.append(QVariantMap{{"text", tr("Checking the other places…")}, {"value", QString()}, {"enabled", false}, {"dim", true}});
     return entries;
 }
 
@@ -192,8 +194,13 @@ QVariantMap RunOnModel::pinNodes(const QStringList &nodes, const QString &target
     const Document before = level;
     const QList<Candidate> all = candidates();
     const PinOutcome outcome = fugue::pinNodes(level, nodes, wanted, all, [this](const QString &id) { return m_canvas->needsOf(id); });
+    // A model pick's marker that pinNodes dropped is a change too: the pin it names becomes the person's own, and must be committed or the
+    // next write that follows the picks takes it back.
+    const auto marked = [](const Document &document, const QString &id) {
+        return document.layout.value(QStringLiteral("nodes")).toObject().value(id).toObject().contains(QStringLiteral("host_pin"));
+    };
     const bool changed = std::any_of(outcome.pinned.cbegin(), outcome.pinned.cend(), [&](const QString &id) {
-        return level.graph.nodes.value(id).provider != before.graph.nodes.value(id).provider;
+        return level.graph.nodes.value(id).provider != before.graph.nodes.value(id).provider || marked(before, id) != marked(level, id);
     });
     if (changed)
         m_canvas->commit(level, tr("Run on"));
@@ -221,7 +228,7 @@ QString RunOnModel::effective(const QStringList &capabilities, const QString &pi
     return {};
 }
 
-QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString &pin, int) const {
+QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString &pin, int, bool inherited) const {
     if (capabilities.isEmpty())
         return {{"placeable", false}};
     const QString target = effective(capabilities, pin);
@@ -236,7 +243,7 @@ QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString 
             }
     }
     return {{"placeable", true}, {"text", target.isEmpty() ? QString() : tr("Runs on %1").arg(targetText(target))},
-            {"target", target}, {"kind", placeOf(kind)}, {"state", state}, {"pinned", !pin.isEmpty()}};
+            {"target", target}, {"kind", placeOf(kind)}, {"state", state}, {"pinned", !pin.isEmpty() && !inherited}, {"inherited", !pin.isEmpty() && inherited}};
 }
 
 QString RunOnModel::mixNote(const QString &node) const {

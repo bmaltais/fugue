@@ -1289,7 +1289,8 @@ folder, a `.fuguepack` or `.fugueapp`, a run folder or a log:
 
 - **Run on a host (#405).** When the workflow's `graph.run_on` names a host (or `--on <name>` is given to
   `fugue template prepare` / `fugue workflow prepare`), Get ready counts that host's model list, not this
-  machine's files: every hashed model the host lacks is a row "Get it on <host>" (`host_only`, `fetch_on`),
+  machine's files, for the nodes that follow it (a node the host cannot run stays on Automatic and reads the file
+  here; a model with no hash is checked here as without Run on): every hashed model the host lacks is a row "Get it on <host>" (`host_only`, `fetch_on`),
   even when the file is here, and "Download here" is not offered; a host that cannot fetch it (no cache, no
   room, source not allowed, no source) or whose list is unknown is a problem row. `local` and `auto` read the
   files here as before. A node pinned to a host counts that host's list for the models it takes (the
@@ -1806,7 +1807,8 @@ A provider instance is a configured use of a provider module, stored in
   (absent, today's placement), `local`, or a provider instance's name (a paired `fugue-helper`
   host or a `runpod` instance). It applies to the nodes a helper can run (`text.encode`,
   `latent.sample`, `latent.decode`, `latent.encode`, `image.upscale`, `image.restore`) and a
-  node's own pin (or `graph.provider`) wins over it. With a host, those nodes go there whatever
+  node's own pin (or `graph.provider`) wins over it, but only the person's own pin: a pin a model pick made on its
+  own (the `host_pin` marker, [8.7](#87-shipped-providers) pins) gives way to the workflow's Run on, `local` included. With a host, those nodes go there whatever
   files are on this machine, and a host that is down refuses the run with the reason
   (`provider_unreachable`: "<host> is not answering, and this workflow runs on it", or "Start the
   RunPod pod first"): there is no fallback to this machine. `local` never uses a paired host or a
@@ -1821,8 +1823,11 @@ A provider instance is a configured use of a provider module, stored in
   step and says how many could not. A group instance takes one pin that its inner nodes inherit, and only
   when every provider node inside can run there. The person's pin carries no `host_pin` marker, so
   nothing removes it later. Before a run is queued, a node that was placed (a pin, or the workflow's
-  Run on) whose target is down or cannot run it refuses the whole run naming the node and the target
-  (the check the window runs when anything is placed); a cached result a host made earlier does not count.
+  Run on) whose target is down, whose describe failed with any code, or cannot run it refuses the whole run naming
+  the node and the target, and so does a node whose host's fresh model list lacks a model it reads (the list is
+  asked once when it is unknown or stale), in the window and in `fugue run` / `fugue app run` alike. The check
+  runs only when a node is placed on another computer, never for a live preview; a cached result a host made
+  earlier does not count. A target named `local` or `auto` is not a provider instance name (reserved).
   Data passes between targets by upload and download on every run.
 - The engine and model actually used are reported as values used and are part of the cache key
   ([10.1](#101-keys)). The instance name is not: the same engine and model at another address

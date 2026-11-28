@@ -127,6 +127,34 @@ private slots:
         QCOMPARE(values(m_runOn->nodeEntries({"res"})), (QStringList{"auto", "Fugue helper", "gx10", "Pod"}));
     }
 
+    // A model pick's pin carries a marker that later writes follow; pinning to the same host makes it the person's own, which is a change to commit.
+    void pinningToTheHostAModelPickUsedCommitsTheMarkerAway() {
+        build();
+        Document picked = m_canvas->document();
+        picked.graph.nodes["smp"].provider = QStringLiteral("gx10");
+        picked.layout.insert("nodes", QJsonObject{{"smp", QJsonObject{{"pos", QJsonArray{300, 0}}, {"host_pin", QJsonObject{{"host", "gx10"}, {"by", "a.model"}}}}}});
+        m_canvas->commitWhole(picked, "pick");
+        QCOMPARE(m_runOn->pinNodes({"smp"}, "gx10").value("pinned").toInt(), 1);
+        QCOMPARE(pinOf("smp"), QStringLiteral("gx10"));
+        QVERIFY(!m_canvas->document().layout.value("nodes").toObject().value("smp").toObject().contains("host_pin"));
+    }
+
+    // Inside a group an inner node shows the pin it inherits, and says it is not its own; the menu says it is still asking.
+    void aBadgeShowsAnInheritedPinAndTheMenuSaysItIsChecking() {
+        build();
+        const QVariantMap inherited = m_runOn->badgeFor({"image.restore"}, "gx10", m_runOn->revision(), true);
+        QCOMPARE(inherited.value("target").toString(), QStringLiteral("gx10"));
+        QVERIFY(inherited.value("inherited").toBool());
+        QVERIFY(!inherited.value("pinned").toBool());
+        QVERIFY(m_runOn->badgeFor({"image.restore"}, "gx10", m_runOn->revision()).value("pinned").toBool());
+        m_runOn->refresh(true);
+        QVERIFY(m_runOn->asking());
+        const QVariantList asking = m_runOn->nodeEntries({"res"});
+        QCOMPARE(asking.last().toMap().value("enabled").toBool(), false);
+        QTRY_VERIFY(!m_runOn->asking());
+        QVERIFY(m_runOn->nodeEntries({"res"}).last().toMap().value("enabled", true).toBool());
+    }
+
     void theMixedGraphIsPlacedNodeByNodeEachPinTheirOwn() {
         build();
         QCOMPARE(m_runOn->pinNodes({"enh"}, "Spark").value("pinned").toInt(), 1);

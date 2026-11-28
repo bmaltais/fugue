@@ -174,6 +174,29 @@ private slots:
         QVERIFY(m_view->runsOn().isEmpty() && m_view->silentHost().isEmpty());
     }
 
+    // #405: the Run on control writes the canvas's document, and the view runs its own copy of it: a run takes the choice made since.
+    void aRunTakesTheWorkflowsRunOnAsItIsNow() {
+        QJsonObject json = workflow();
+        QJsonObject graph = json.value("graph").toObject();
+        graph.insert("run_on", "Pod");
+        json.insert("graph", graph);
+        m_view->show("a", load(json), {});
+        const auto runNow = [this] {
+            const QString run = m_view->run();
+            Q_ASSERT(!run.isEmpty());
+            m_view->onEvent(run, evt("run.done", {{"status", "ok"}})); // one run of a tab at a time
+        };
+        runNow();
+        QCOMPARE(m_started.last().document.graph.runOn, QStringLiteral("Pod"));
+        m_view->setWorkflowRunOn("local"); // the person picked This computer in the App view
+        runNow();
+        QCOMPARE(m_started.last().document.graph.runOn, QStringLiteral("local"));
+        m_view->setWorkflowRunOn("auto");
+        runNow();
+        QVERIFY(m_started.last().document.graph.runOn.isEmpty());
+        QVERIFY(!m_started.last().live);
+    }
+
     void aWorkflowWithoutABlockIsNoApp() {
         QJsonObject plain = workflow();
         plain.remove("app");

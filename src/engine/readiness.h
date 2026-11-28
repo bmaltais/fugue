@@ -54,12 +54,18 @@ struct WantedPack {
     PackSource source;
 };
 
+// What identifies a model in `ReadinessRequest::uses`: its hash, else (a file picked here and not hashed yet) its type and name, which is
+// how a host's helper resolves it (name and size). Empty for a handle with neither.
+QString modelUseKey(const QJsonObject &handle);
+
 struct ReadinessRequest {
     QList<WantedPack> packs;
     QJsonArray models; // Document::models()'s form
     // Models only a Switch's lazy side holds (#594): they block nothing, so the plan lists them apart (`optionalModels`), unless the
     // person chose one (its hash is in `optionalChosen`): then it is a row of the plan like the others, marked `optional`.
     QJsonArray optionalModels;
+    // Files picked here and not hashed (Document::unhashedFiles): not a download, but under Run on a host the host must have each by name and size.
+    QJsonArray unhashedFiles;
     QSet<QString> optionalChosen;
     // The workflow's "Run on" (#405): a host's name. The models the helper-run nodes read are then counted by that host's list, not by this
     // machine's files, and each it lacks is a row to get on it (`hostOnly`). Empty, "auto" and "local": the plan is as it was.
@@ -70,6 +76,13 @@ struct ReadinessRequest {
     struct ModelUse {
         QStringList pins;
         bool unpinned = false;
+        // What each unpinned node asks for (one list of any-of capabilities per node): under a host the node follows Run on only when
+        // the host can serve one of them, as the scheduler decides; the others stay on Automatic and read the file here. Empty: all follow.
+        QList<QStringList> unpinnedNeeds;
+        // Pins a model pick made on its own (the layout's host_pin marker) with what their nodes ask for, in step: they give way to
+        // the workflow's Run on, so with a Run on choice those nodes count as unpinned, else as pinned to the host.
+        QStringList autoPins;
+        QList<QStringList> autoNeeds;
     };
     QMap<QString, ModelUse> uses;
     bool runsOnHost() const { return !runOn.isEmpty() && runOn != QLatin1String("auto") && runOn != QLatin1String("local"); }
@@ -205,6 +218,8 @@ struct ReadinessEnv {
     HostFetchFn hostFetch;
     // The named host's own list (HostModelCache::hasFunction), for a request that runs on a host (ReadinessRequest::runOn).
     HostHasFn hostHas;
+    // Whether a node asking for the capability follows the workflow's Run on that host (run_targets.h followsRunOn); null: it does.
+    std::function<bool(const QString &host, const QString &capability)> followsRunOn;
     // Free bytes where a folder is (a folder that does not exist yet counts as its parent); default QStorageInfo.
     std::function<qint64(const QString &)> freeSpace;
     // What a folder pack's copy prints and `cancelled` to stop it. May be null.

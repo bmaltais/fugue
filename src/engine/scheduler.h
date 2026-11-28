@@ -70,6 +70,7 @@
 #include <QList>
 #include <QMap>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <atomic>
@@ -167,6 +168,9 @@ struct RunOutcome {
     // The target a provider node was told to run on (its own pin, else the workflow's Run on for a helper's stage; "local" is this
     // machine), by path id: the nodes a person placed, which a run refuses before it starts when the target is gone (#405).
     QMap<QString, QString> pins;
+    // Under validate only: the provider nodes no provider could be chosen for, whatever the reason (the target did not answer, the
+    // describe failed with any code, it lacks the capability): their warnings are the reasons. A placed node among them refuses the run.
+    QSet<QString> unplaced;
     // Under validate only: what a kernel's own check() reported, errors naming their node (and input), kept apart from
     // `errors` (warnings) because a run would fail on each (10.3, #600).
     Errors checkErrors;
@@ -229,6 +233,8 @@ struct GraphCheck {
     QMap<QString, NodeRoute> routes;
     // The nodes that were placed on a target (RunOutcome::pins): placementRefusals() reads what stopped them from `warnings`.
     QMap<QString, QString> pins;
+    // The nodes no provider could be chosen for (RunOutcome::unplaced): placementRefusals() refuses the placed ones among them.
+    QSet<QString> unplaced;
     // Warnings only: frozen_result_missing, and what would stop a provider
     // node (model_missing and the other 8.5 codes), which a run that reaches
     // the node reports as errors.

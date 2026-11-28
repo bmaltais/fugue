@@ -852,6 +852,14 @@ const GroupDefinition *Document::group(const QString &id) const {
     return found == groups.constEnd() ? nullptr : &found.value();
 }
 
+bool Document::hasAutomaticPin(const QString &id) const {
+    const auto found = graph.nodes.constFind(id);
+    if (found == graph.nodes.constEnd() || found->provider.isEmpty())
+        return false;
+    const QJsonObject mark = layout.value(QStringLiteral("nodes")).toObject().value(id).toObject().value(QStringLiteral("host_pin")).toObject();
+    return !mark.isEmpty() && mark.value(QStringLiteral("host")).toString() == found->provider;
+}
+
 // The collectors behind load() and fromJson(): they gather every problem as they go.
 namespace {
 
@@ -1071,6 +1079,41 @@ QJsonArray Document::providerModels() const {
             if (!resource.isEmpty() && !name.isEmpty() && handle.value("hash").toString().isEmpty() && !seen.contains(key)) {
                 seen.insert(key);
                 list << QJsonObject{{"resource", resource}, {"name", name}};
+            }
+        } else if (value.kind() == InputValue::Kind::List) {
+            for (const InputValue &item : value.items())
+                self(item, self);
+        }
+    };
+    const auto addNodes = [&](const Nodes &nodes) {
+        for (const Node &node : nodes)
+            for (const InputValue &value : node.inputs)
+                add(value, add);
+    };
+    addNodes(graph.nodes);
+    for (const GroupDefinition &group : groups) {
+        addNodes(group.nodes);
+        for (const GroupInput &input : group.inputs)
+            if (input.defaultValue)
+                add(*input.defaultValue, add);
+    }
+    return list;
+}
+
+QJsonArray Document::unhashedFiles() const {
+    QJsonArray list;
+    QSet<QString> seen;
+    const auto add = [&](const InputValue &value, const auto &self) -> void {
+        if (value.kind() == InputValue::Kind::Resource) {
+            const QJsonObject handle = value.handle();
+            const QString resource = handle.value("resource").toString();
+            const QString name = handle.value("name").toString();
+            const QString key = resource + QLatin1Char('\n') + name;
+            const QJsonValue size = handle.value("size");
+            const QString sized = key + QLatin1Char('\n') + QString::number(size.toDouble(), 'f', 0);
+            if (!resource.isEmpty() && !name.isEmpty() && handle.value("hash").toString().isEmpty() && size.isDouble() && size.toDouble() > 0 && !seen.contains(sized)) {
+                seen.insert(sized);
+                list << QJsonObject{{"resource", resource}, {"name", name}, {"size", size}};
             }
         } else if (value.kind() == InputValue::Kind::List) {
             for (const InputValue &item : value.items())

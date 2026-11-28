@@ -62,6 +62,13 @@ QList<ProviderInstance> defaultProviderInstances(const OmarchyPaths &omarchy);
 QString pairedHostsProblem();
 QString pairedHostsProblem(const OmarchyPaths &omarchy);
 
+// The names an instance may not be given: "local" and "auto" are what Run on and `--on` read as This computer and Automatic, so an
+// instance of that name could never be chosen as a target (case ignored, so a name cannot read as one either).
+bool isReservedInstanceName(const QString &name);
+inline QString reservedInstanceNameMessage(const QString &name) {
+    return QStringLiteral("\"%1\" is a name Run on uses (This computer, Automatic): choose another name for the provider.").arg(name.trimmed());
+}
+
 // A `fugue-helper` instance with an address is a helper on a paired host (8.10), reached over
 // http: {"name": "gx10", "type": "fugue-helper", "address": "http://host:port", "key": "..."}.
 // Without an address it is the helper on this machine.

@@ -851,6 +851,7 @@ private:
                     warning.node = n.path;
                     m_outcome.errors.append(warning);
                 }
+                m_outcome.unplaced.insert(n.path);
                 return stale(n);
             }
             n.selection = selection.value();
@@ -934,6 +935,7 @@ private:
             warning.node = n.path;
             m_outcome.errors.append(warning);
         }
+        m_outcome.unplaced.insert(n.path); // the host is gone and no cached result stands in: a placed node's run is refused
         stale(n);
     }
 
@@ -2002,6 +2004,7 @@ GraphCheck checkGraph(const CompiledGraph &graph, const RunEnvironment &environm
     check.keys = scheduler.outcome().keys;
     check.routes = scheduler.outcome().routes;
     check.pins = scheduler.outcome().pins;
+    check.unplaced = scheduler.outcome().unplaced;
     check.warnings = scheduler.outcome().errors;
     check.checkErrors = scheduler.outcome().checkErrors;
     check.sizes = scheduler.outcome().sizes;

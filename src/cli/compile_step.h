@@ -53,6 +53,8 @@ QList<ProviderInstance> registeredInstances(const Registry &registry);
 // naming each service and what leaves, or none. The person's kept answers (remote-consent.json, pruned of instances that are
 // gone) and `allowedNow` (--allow-remote) count. Looks at the graph as a run would (checkGraph) only when some instance is
 // off-machine. `workflow` is as for validateDocument.
+// Before that, a node a person placed on another computer (a pin, or Run on) whose target cannot run it, or whose host's model list lacks
+// a model it needs, is refused with an error naming the node, the target and why (run_targets.h preRunRefusals), as the window's run is.
 Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow);
 
 // `--allow-remote` names as {"<name>": "<fingerprint>"} of the registered instances (what remoteConsentProblems and the worker

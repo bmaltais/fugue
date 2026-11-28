@@ -10,6 +10,7 @@
 #include "engine/json.h"
 #include "engine/paths.h"
 #include "engine/queue.h"
+#include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
 #include "omarchy_provider.h"
 #include "engine/provider_module.h"
@@ -448,6 +449,11 @@ bool sameModel(const QJsonObject &requested, const QJsonObject &offered) {
     return !name.isEmpty() && offered.value("name").toString() == name;
 }
 
+bool isReservedInstanceName(const QString &name) {
+    const QString lower = name.trimmed().toLower();
+    return lower == QLatin1String("local") || lower == QLatin1String("auto");
+}
+
 bool isPairedHelper(const ProviderInstance &instance) {
     // A RunPod pod that is up answers as a helper at its proxy address; one that is not has no address and is no host yet (8.7).
     if ((instance.type != QLatin1String("fugue-helper") && instance.type != QLatin1String("runpod")) || instance.address.isEmpty())
@@ -599,8 +605,8 @@ Result<Selection> selectProvider(const QList<Candidate> &all, const Requirement 
     QList<Candidate> thisMachine;
     if (requirement.runLocal) { // "Run on: This computer" (#405): no paired helper, no pod, however the files lie
         for (const Candidate &candidate : all)
-            if (!isPairedHelper(candidate.instance) && candidate.instance.type != QLatin1String("runpod"))
-                thisMachine.append(candidate);
+            if (placementOf(candidate.instance) == Placement::ThisMachine && !isPairedHelper(candidate.instance) && candidate.instance.type != QLatin1String("runpod"))
+                thisMachine.append(candidate); // an instance at a LAN or remote address is another computer, whatever it offers
     }
     const QList<Candidate> &candidates = requirement.runLocal ? thisMachine : all;
     const QString pin = requirement.nodePin.isEmpty() ? requirement.workflowPin : requirement.nodePin;

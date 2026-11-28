@@ -103,6 +103,23 @@ QString CanvasModel::scopeGroup() const {
     return chain ? chain->last() : QString();
 }
 
+QString CanvasModel::inheritedPin() const {
+    QString pin = m_root.graph.provider;
+    const Nodes *nodes = &m_root.graph.nodes;
+    for (const QString &id : m_scope) {
+        const auto it = nodes->constFind(id);
+        if (it == nodes->constEnd())
+            break;
+        if (!it->provider.isEmpty())
+            pin = it->provider;
+        const GroupDefinition *group = m_root.group(it->type);
+        if (!group)
+            break;
+        nodes = &group->nodes;
+    }
+    return pin;
+}
+
 QVariantList CanvasModel::breadcrumb() const {
     QVariantList crumbs;
     const Nodes *nodes = &m_root.graph.nodes;

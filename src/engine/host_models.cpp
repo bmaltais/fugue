@@ -351,12 +351,20 @@ HostHasFn HostModelCache::hasFunction() const {
         const auto found = std::find_if(paired.cbegin(), paired.cend(), [&host](const ProviderInstance &i) { return i.name == host; });
         if (found == paired.cend())
             return stopped.contains(host) ? HostHas::Unknown : HostHas::NotAHost;
-        if (hash.isEmpty())
+        const QString name = handle.value(QStringLiteral("name")).toString();
+        if (hash.isEmpty() && name.isEmpty())
             return HostHas::Unknown;
         const HostModelList list = cached(*found);
         if (!list.known() || !list.supported || !list.error.isEmpty() || list.fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) > kUsableSeconds)
             return HostHas::Unknown;
-        return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
+        if (!hash.isEmpty())
+            return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
+        // No hash (a file picked here, not hashed): the helper resolves it by name and size, so that is what is looked for.
+        const QJsonValue size = handle.value(QStringLiteral("size"));
+        const auto same = std::find_if(list.models.cbegin(), list.models.cend(), [&](const HostModel &model) {
+            return model.handleName() == name && (!size.isDouble() || size.toDouble() < 0 || model.size == qint64(size.toDouble()));
+        });
+        return same != list.models.cend() ? HostHas::Has : HostHas::Lacks;
     };
 }
 

@@ -137,6 +137,18 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Rules met: Floor (the chip and the dropdown 7u = 28px), Primary (none added: Run stays the one accent), Gaps (3u chunk gap in the bar as between its other chunks), Learned place (the bar's chunks keep their order; the menu is WidgetMenu: arrows, Enter, Escape), Keyboard (Tab reaches the dropdown; a card's menu by `node.run-on` from the menus, so the pointer-only chip has a key route), Words ("Run on", "Automatic", "This computer", "Follow the workflow"), Glyphs (`monitor`, `server`, `cloud` as PlaceBadge; `pin` is the same glyph as Pin in place, so the tooltip says "Pinned to ..."), Tokens (look.* only), Right-to-left (the menu is the shared one).
 - Deviations: the position pin and the provider pin share the `pin` glyph (the Lucide subset has no other); the card's mark sits above the header, not in it, so a Compact header keeps its room.
 
+### 2026-11-28 One mark for where a node runs: the chip, only for a node that differs (owner test; confidence medium-high)
+
+- Old: every node above the canvas had a caption "Runs on RunPod (a RunPod pod on NVIDIA R…" (`runsOnMark`, #404) under the Run on chip on the same corner: they collided, said the same thing twice, and the caption was cut off.
+- New: the caption is gone. The chip says it (a service off this machine is its text when nothing is pinned, the full "service (host)" and what is sent are in its tooltip). When the whole workflow runs on a target, the run bar already says "Run on: RunPod", so the chip shows only on a node that differs from it: its own pin, a pin it inherits from its group, a service off this machine, a node the workflow's target cannot run (it stays on Automatic), or when hovered or selected.
+- Decision (confirm): no per-node chip while a node simply follows the workflow's target.
+
+### 2026-11-28 Run on review fixes: the inherited pin on a card, a "Checking" row in the node menu (review of #750; confidence high)
+
+- Changed: (1) Inside an entered group, an inner node that inherits the instance's (or the workflow's) pin shows that target on its chip, with the plain mark (not the pin glyph: it is not the node's own pin); the tooltip says "Its group is pinned to X: this node runs there." (2) The node's Run on menu, opened before the services have answered, ends with a dim, disabled row "Checking the other places…" and is made again when the answers arrive, so a service that answers late is listed.
+- Rules met: Floor (no new control), Learned place (the chip and the menu are where they were), Gaps (one more row in the same list).
+- Deviations: none.
+
 ### 2026-11-28 RunPod setup: one linear flow that ends in Start; chosen GPUs green and numbered; defaults as values (owner report; decided by the UI agent, confidence medium-high, the owner's to overturn)
 
 - Owner (2026-11-28): "the selected GPU buttons should turn green"; "the fields should have the default values in them when one is used"; "the overall config and start of the runpod does not feel linear: you set some things down the page, then need to go up to start, instead of finding the start button at the end of the setup"; "make sure it is as easy and simple as possible for the user".
@@ -1552,9 +1564,9 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 
 ### 2026-11-25 Privacy question and the "Runs on" mark for services off this machine (#404, epic #409)
 
-- Control: `src/run/RemoteConsentQuestion.qml` (`remoteConsentAsk`, one `remoteConsentService` line per service, answers `remoteConsentNo` and `remoteConsentYes`), the node face's mark `runsOnMark` in `src/canvas/CanvasNode.qml`, and the App view's existing `appRunsOn` line.
+- Control: `src/run/RemoteConsentQuestion.qml` (`remoteConsentAsk`, one `remoteConsentService` line per service, answers `remoteConsentNo` and `remoteConsentYes`), the Run on chip's text and tooltip in `src/canvas/RunOnBadge.qml` (the separate `runsOnMark` caption was folded into it, 2026-11-28), and the App view's existing `appRunsOn` line.
 - Old: a run routed to any provider instance sent its inputs there without a word; the App view said "Runs on <host>" only for a paired helper.
-- New: before a run that would send pictures, masks, audio or prompts to a service off this machine, one `Question` names each service (name and host) and what leaves it, with **No, cancel the run** and **Yes, send it**; the yes is kept per service. A node routed there shows "Runs on <service> (<host>)" in the label color above its face, and the App view's line says the same.
+- New: before a run that would send pictures, masks, audio or prompts to a service off this machine, one `Question` names each service (name and host) and what leaves it, with **No, cancel the run** and **Yes, send it**; the yes is kept per service. A node routed there says it on its Run on chip (its tooltip: "Its inputs are sent to <service> (<host>)"), and the App view's line says the same.
 - Rules met: Primary (Yes the one accent fill, not the default: the question opens on No), Keys (Tab reaches Yes, Enter on it sends; Enter on No and Escape cancel the run wherever the focus is; the whole question works without a pointer), Destructive (nothing is removed; No only cancels the run), Gaps (3u between lines, 2u between answers, as every Question), Words ("Yes, send it" and "No, cancel the run" say what the answer does), Right-to-left (the content mirrors as every Question's), Floor (the mark uses `captionSize`, quiet, never over a chip: it sits above the card, the chips below).
 - Decision (changed after review, confirm): the focus opens on No, not on the primary Yes, because a stray Enter must never grant consent to send data off the machine; the primary stays visually Yes. Escape answers No instead of doing nothing, because the run is waiting on the answer and a closed question that left it waiting would hang the queue.
 - Not checked by a person: the question and the mark in a real window.

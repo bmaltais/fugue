@@ -6,6 +6,7 @@
 #include "engine/input_use.h"
 #include "engine/compile_for_run.h"
 #include "engine/remote_consent.h"
+#include "engine/run_targets.h"
 #include "engine/trust_store.h"
 
 namespace fugue::cli {
@@ -81,15 +82,21 @@ Result<QJsonObject> allowRemoteFingerprints(const QStringList &names, const Cont
 
 Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow) {
     const QList<ProviderInstance> instances = registeredInstances(context.registry);
-    if (!anyOffMachine(instances))
+    const bool offMachine = anyOffMachine(instances);
+    // A node a person placed on another computer (a pin, or the workflow's Run on) is checked too, as the window's run is (#405).
+    if (!offMachine && !placedElsewhere(graph, instances))
         return {};
-    RemoteConsent store;
-    store.prune(instances);
-    const QSet<QString> allowed = store.allowedNames(instances) + RemoteConsent::matching(allowedNow, instances);
     const Process process(context);
     RunOptions options;
     options.workflow = QFileInfo(workflow).absoluteFilePath();
     const GraphCheck check = checkGraph(graph, process.environment, options);
+    if (const Errors refused = preRunRefusals(graph, check, context.registry, instances); !refused.isEmpty())
+        return refused;
+    if (!offMachine)
+        return {};
+    RemoteConsent store;
+    store.prune(instances);
+    const QSet<QString> allowed = store.allowedNames(instances) + RemoteConsent::matching(allowedNow, instances);
     QSet<QString> runs;
     for (auto it = check.states.cbegin(); it != check.states.cend(); ++it)
         if (it.value() == NodeState::Stale)

@@ -63,9 +63,11 @@ public:
     // when all were pinned). A group card takes the pin as one node (its inner nodes inherit it), and only when every provider node inside
     // can run there.
     Q_INVOKABLE QVariantMap pinNodes(const QStringList &nodes, const QString &target);
-    // What a node's card says: {text, kind, state, pinned, placeable}. `capabilities` and `pin` are the node's roles; `revision` only makes a
+    // What a node's card says: {text, kind, state, pinned, inherited, placeable}. `capabilities` and `pin` are the node's roles; `revision` only makes a
     // binding that calls this read again when the choice or a state changes. `text` is empty for a node that goes where Automatic puts it.
-    Q_INVOKABLE QVariantMap badgeFor(const QStringList &capabilities, const QString &pin, int revision) const;
+    // `inherited`: the pin is not the node's own but the one its group (or the workflow) gives it: `inherited` is in the answer, and the node is
+    // not `pinned`.
+    Q_INVOKABLE QVariantMap badgeFor(const QStringList &capabilities, const QString &pin, int revision, bool inherited = false) const;
     // The note under a pinned badge: data goes between targets each run, when a neighbour of the node runs elsewhere; else empty.
     Q_INVOKABLE QString mixNote(const QString &node) const;
     // How a node's target reads in words ("This computer", "RunPod gx10").

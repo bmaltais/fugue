@@ -97,6 +97,9 @@ struct RunRequest {
     QString from;     // "run from here": the path id to start at (CompileOptions::from)
     QList<InputOverride> overrides; // values for single inputs of single group instances (CompileOptions::overrides)
     bool first = false; // ahead of the waiting runs ("run first")
+    // A live preview: it starts without the pre-run placement check (a placed target that is down fails its node with the reason), so a
+    // start never waits seconds on a host that does not answer.
+    bool live = false;
     // Path ids whose pictures this run does not make (#263): the canvas shows none for them.
     QSet<QString> noPictures;
 };

@@ -268,7 +268,8 @@ public:
     Consent askRemote(const QString &id, const RunRequest &request, const CompiledGraph &graph) {
         const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
         // A node a person placed (a pin, or the workflow's Run on) is checked too: a target that is gone refuses the run here, before it queues (#405).
-        if (!anyOffMachine(instances) && !hasPlacement(graph))
+        // A live preview never waits for it: a target that is down fails the run at its node, with the reason.
+        if (!anyOffMachine(instances) && (request.live || !placedElsewhere(graph, instances)))
             return Consent::Go;
         RemoteConsent consent(consentPath());
         consent.prune(instances);
@@ -282,6 +283,11 @@ public:
         m_checkAbort = &abort;
         m_checkingRun = id;
         const GraphCheck check = checkGraph(graph, environment, options, &abort);
+        // The models a placed node needs are looked up in its host's list, asked once when it is unknown: still part of the check, so
+        // a start that comes meanwhile waits for it as it does for checkGraph.
+        Errors refused;
+        if (!check.aborted && !m_quitting)
+            refused = request.live ? placementRefusals(check) : preRunRefusals(graph, check, m_compileRegistry, instances);
         m_checkingRun.clear();
         m_checkAbort = nullptr;
         m_checking = false;
@@ -300,7 +306,7 @@ public:
             m_parked.prepend({id, request});
             return Consent::Again;
         }
-        if (const Errors refused = placementRefusals(check); !refused.isEmpty()) {
+        if (!refused.isEmpty()) {
             emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)}, {"errors", toJson(refused)}});
             return Consent::Refused;
         }
