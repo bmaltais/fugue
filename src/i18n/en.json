@@ -2439,5 +2439,20 @@
   "Also here, by its name and size.": "Also here, by its name and size.",
   "%1 is busy hashing, try again in a moment.": "%1 is busy hashing, try again in a moment.",
   "Asking %1 to hash %2 so that the model is named by its content. Pick it again in a moment.": "Asking %1 to hash %2 so that the model is named by its content. Pick it again in a moment.",
-  "%1 does not have %2.": "%1 does not have %2."
+  "%1 does not have %2.": "%1 does not have %2.",
+  "%1 downloads it from %2 into its cache (%3 free there).": "%1 downloads it from %2 into its cache (%3 free there).",
+  "%1 downloads it from %2 into its cache.": "%1 downloads it from %2 into its cache.",
+  "Download here": "Download here",
+  "Get it on %1": "Get it on %1",
+  "The workflow's nodes run there.": "The workflow's nodes run there.",
+  "Where to get it: %1": "Where to get it: %1",
+  "hosts": "hosts",
+  "have %1 get %n models": {
+    "one": "have %1 get %n model",
+    "other": "have %1 get %n models"
+  },
+  "have %1 get %n models, %2": {
+    "one": "have %1 get %n model, %2",
+    "other": "have %1 get %n models, %2"
+  }
 }
