@@ -52,9 +52,9 @@ main has saved anything. Each main run saves one new entry per key, and older on
 
 ## Sizes
 
-Each job sets `CCACHE_MAXSIZE` (a ceiling, on-disk compressed): test 800 MB x86 and 800 MB aarch64, package 800 MB and 800 MB,
-helper aarch64 1.5 GB, helper Vulkan 800 MB, tarballs CUDA 1.5 GB, Vulkan 500 MB, CPU 500 MB, AppImage 800 MB. That is about
-8.8 GB of ccache, about 1.2 GB for Qt, CMake and libvips, and about 0.5 GB for the tool downloads (CMake about 50 MB each for
+Each job sets `CCACHE_MAXSIZE` (a ceiling, on-disk compressed): test 400 MB x86 and 400 MB aarch64 (run 46182480696 used 0.2 and 0.1 GB), package 1.5 GB and 1.5 GB (the x86 one was at 100.4% of 0.8 GB with 2947 cleanups),
+helper aarch64 1.5 GB, helper Vulkan 800 MB, tarballs CUDA 1.5 GB, Vulkan 500 MB, CPU 500 MB, AppImage 400 MB (run 46182480822 used 0.17 GB). That is about
+9 GB of ccache, about 1.2 GB for Qt, CMake and libvips, and about 0.5 GB for the tool downloads (CMake about 50 MB each for
 cuda and cpu, CMake plus the Vulkan SDK for vulkan), which is one generation at the ceilings and fits the 10 GB limit only
 because real entries are smaller and the prune keeps one entry per prefix. The CUDA ceilings are provisional (1.5 GB until
 measured). After the first main runs, read the "Cache saved" sizes in the logs (or `gh cache list`) and trim the ceilings.
