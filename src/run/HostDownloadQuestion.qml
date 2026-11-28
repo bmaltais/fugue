@@ -1,0 +1,169 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Fugue
+import "../canvas"
+import "../kit"
+
+// The question a run waits on when the computer it runs on (Run on, spec 8.3) lacks models (download on run): the models, each with its
+// size, where it downloads from and the host that gets it, then "Download and run" (the default: Enter) or "Cancel". The person's yes has
+// the host fetch each file itself, the way Get ready's "Get it on <host>" does, and the same dialog then shows how far they are, with
+// Cancel stopping them (no run is started). A model Fugue does not know a source for is listed as not downloadable and the run stays
+// refused: only Cancel is offered, with a hint. Reads App.runs.downloadQuestion; the answer is App.runs.answerDownload. It is asked after
+// the off-machine question (RemoteConsentQuestion) when there is one. Keys: Enter downloads (when it can), Escape cancels.
+Question {
+    id: ask
+    objectName: "hostDownloadAsk"
+    readonly property var info: App && App.runs ? App.runs.downloadQuestion : ({})
+    readonly property var models: info.models || []
+    readonly property bool canDownload: info.downloadable === true
+    readonly property bool downloading: info.downloading === true
+    readonly property real fraction: downloading && info.progress_total > 0 ? Math.min(1, info.progress_received / info.progress_total) : -1
+    // The hosts that get models, for the heading: "gx10" or "gx10 and Pod".
+    readonly property string hostsText: (info.hosts || []).join(", ")
+    visible: models.length > 0
+    closePolicy: Popup.NoAutoClose
+    function sizeText(bytes) {
+        if (!(bytes > 0))
+            return ""
+        const gb = bytes / 1e9
+        return gb >= 1 ? qsTr("%1 GB").arg(gb.toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
+    }
+    function answer(allow) {
+        App.runs.answerDownload(allow)
+    }
+    // Escape is Cancel (the Question's own cancel answer presses it); while the downloads run it stops them.
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 3 * App.theme.look.unit
+        LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            font.bold: true
+            textFormat: Text.PlainText
+            text: ask.downloading ? qsTr("Downloading to %1").arg(ask.hostsText)
+                : ask.canDownload ? qsTr("%1 does not have these models").arg(ask.hostsText)
+                : qsTr("This run cannot start: %1 does not have these models").arg(ask.hostsText)
+        }
+        Repeater {
+            model: ask.models
+            delegate: ColumnLayout {
+                id: line
+                required property var modelData
+                required property int index
+                readonly property var versions: modelData.variants || []
+                readonly property var chosen: versions.length > 1 ? versions[modelData.variant] : null
+                objectName: "hostDownloadModel"
+                Layout.fillWidth: true
+                spacing: 0
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    font.bold: true
+                    text: line.modelData.size > 0 ? qsTr("%1 (%2)").arg(line.modelData.model).arg(ask.sizeText(line.modelData.size)) : line.modelData.model
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: line.modelData.downloadable ? ask.look.label : ask.look.error
+                    text: line.modelData.downloadable ? qsTr("From %1, to %2").arg(line.modelData.source_host).arg(line.modelData.host)
+                                                      : qsTr("Not on %1, and Fugue doesn't know where to download it").arg(line.modelData.host)
+                    visible: line.modelData.downloadable || line.modelData.unknown_source === true
+                }
+                Label {
+                    // The person's own file stands in for the workflow's: the host gets the workflow's, this computer keeps its own.
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: ask.look.label
+                    visible: line.modelData.substitute !== undefined && line.modelData.substitute !== ""
+                    text: qsTr("The workflow's own file; this computer uses your %1.").arg(line.modelData.substitute)
+                }
+                // The version to get (the same model in another quantization, from a source Fugue knows): only when there is a choice.
+                KitSegmented {
+                    objectName: "hostDownloadVersion"
+                    visible: !ask.downloading && line.versions.length > 1
+                    Layout.topMargin: ask.look.unit
+                    look: ask.look
+                    options: line.versions.map(v => v.size > 0 ? qsTr("%1  %2").arg(v.label).arg(ask.sizeText(v.size)) : v.label)
+                    optionNames: line.versions.map((v, i) => "hostDownloadVersion-" + i)
+                    currentIndex: line.modelData.variant || 0
+                    text: qsTr("Version to download")
+                    onMoved: index => App.runs.chooseDownloadVariant(line.index, index)
+                }
+                Label {
+                    objectName: "hostDownloadVersionNote"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    visible: !ask.downloading && line.chosen !== null && (line.chosen.recommended || !line.chosen.fits)
+                    color: line.chosen && !line.chosen.fits ? ask.look.error : ask.look.label
+                    text: !line.chosen ? "" : !line.chosen.fits ? qsTr("Will not fit in the memory %1 has free.").arg(line.modelData.host)
+                                                              : qsTr("The largest that fits in the memory %1 has free.").arg(line.modelData.host)
+                }
+                Label {
+                    // Another reason a host cannot get it (no room, no cache, a source it does not allow): the plain words of the check.
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: ask.look.error
+                    text: qsTr("Not on %1: %2").arg(line.modelData.host).arg(line.modelData.why)
+                    visible: !line.modelData.downloadable && line.modelData.unknown_source !== true
+                }
+            }
+        }
+        Label {
+            visible: !ask.downloading
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: ask.canDownload ? qsTr("%1 downloads each file itself, and the run starts when they are all there.").arg(ask.hostsText)
+                                  : qsTr("Put the missing files in the host's model folder, or choose another place to run (Run on).")
+        }
+        ColumnLayout {
+            visible: ask.downloading
+            Layout.fillWidth: true
+            spacing: App.theme.look.unit
+            Label {
+                objectName: "hostDownloadStatus"
+                Layout.fillWidth: true
+                wrapMode: Text.WrapAnywhere
+                textFormat: Text.PlainText
+                text: ask.info.progress_stage === "hashing"
+                    ? qsTr("Checking %1 (%2 of %3)").arg(ask.info.progress_model).arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
+                    : qsTr("Downloading %1 (%2 of %3)").arg(ask.info.progress_model || "").arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
+            }
+            KitProgress {
+                objectName: "hostDownloadProgress"
+                look: App.theme.look
+                Layout.fillWidth: true
+                indeterminate: ask.fraction < 0
+                value: Math.max(0, ask.fraction)
+                text: qsTr("Download progress")
+            }
+        }
+        // Download and run is the default (Enter); a question that cannot download offers only Cancel.
+        KitDialogButtons {
+            ThemedButton {
+                id: cancelButton
+                objectName: "hostDownloadCancel"
+                dialogRole: "cancel"
+                text: qsTr("Cancel")
+                onClicked: ask.answer(false)
+            }
+            ThemedButton {
+                id: downloadButton
+                objectName: "hostDownloadYes"
+                visible: ask.canDownload && !ask.downloading
+                text: qsTr("Download and run")
+                highlighted: true
+                onClicked: ask.answer(true)
+            }
+        }
+    }
+}

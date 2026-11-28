@@ -1,4 +1,5 @@
 #include "engine/readiness.h"
+#include "engine/model_use.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -145,6 +146,7 @@ ReadinessRequest requestFor(const Document &document, const Registry &registry, 
     request.models = modelsToHave(document, registry); // not a model only a Switch's lazy side holds (#557)
     request.optionalModels = optionalModels(document, registry); // offered apart (#594)
     request.unhashedFiles = document.unhashedFiles();            // a host is asked for these by name and size (#405)
+    request.recordedModels = document.requirements.value(QStringLiteral("models")).toArray();
     request.runOn = document.graph.runOn; // "Run on" a host counts that host's models (#405)
     request.uses = usesOf(document, registry);                // and so does a node pinned to one
     request.usesKnown = true;
@@ -568,30 +570,49 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                     }
                     if (has == HostHas::Has)
                         continue;
-                    const QString name = handle.value(QStringLiteral("name")).toString();
-                    const qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;
+                    QString name = handle.value(QStringLiteral("name")).toString();
+                    qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;
+                    QString rowSource = source;
+                    QJsonObject rowEntry = entry;
+                    // A file the person swapped in has no source, but the workflow's own file it stands in for does: the host gets that one,
+                    // and a run placed on it reads it there (host_downloads.h).
+                    if (source.isEmpty())
+                        if (const std::optional<QJsonObject> original = originalOf(handle, request.recordedModels)) {
+                            QJsonObject theirs = *original;
+                            if (env.hostHas && env.hostHas(host, QJsonObject{{"resource", theirs.value(QStringLiteral("resource"))},
+                                                                              {"hash", theirs.value(QStringLiteral("hash"))},
+                                                                              {"name", theirs.value(QStringLiteral("name"))}}) == HostHas::Has)
+                                continue; // the host has the workflow's own file: nothing to get
+                            name = theirs.value(QStringLiteral("name")).toString();
+                            rowSource = theirs.value(QStringLiteral("source")).toString();
+                            size = theirs.value(QStringLiteral("size")).isDouble() ? qint64(theirs.value(QStringLiteral("size")).toDouble()) : -1;
+                            rowEntry = QJsonObject{{"resource", theirs.value(QStringLiteral("resource"))}, {"hash", theirs.value(QStringLiteral("hash"))},
+                                                   {"name", theirs.value(QStringLiteral("name"))}};
+                            if (theirs.value(QStringLiteral("size")).isDouble())
+                                rowEntry.insert(QStringLiteral("size"), theirs.value(QStringLiteral("size")));
+                        }
                     ReadinessModel row;
                     row.name = name;
                     row.resource = handle.value(QStringLiteral("resource")).toString();
                     row.size = size;
-                    row.entry = entry;
-                    row.sourceUrl = source;
+                    row.entry = rowEntry;
+                    row.sourceUrl = rowSource;
                     row.hostOnly = true;
                     if (const std::optional<PortType> type = PortType::parse(row.resource))
                         row.hostFolder = library.layoutFolderName(*type);
-                    if (!source.isEmpty() && env.hostFetch && !row.hostFolder.isEmpty())
-                        for (const HostFetchOffer &offer : env.hostFetch(QUrl(source), size))
+                    if (!rowSource.isEmpty() && env.hostFetch && !row.hostFolder.isEmpty())
+                        for (const HostFetchOffer &offer : env.hostFetch(QUrl(rowSource), size))
                             if (offer.host == host)
                                 row.fetchOffers.append(offer);
                     if (row.fetchOffers.isEmpty()) {
                         plan.problems << problem(QStringLiteral("model_missing"),
-                                                 source.isEmpty() ? QStringLiteral("%1 does not have %2, and it has no source to get it from.").arg(host, name)
+                                                 rowSource.isEmpty() ? QStringLiteral("%1 does not have %2, and it has no source to get it from.").arg(host, name)
                                                                   : QStringLiteral("%1 does not have %2 and cannot fetch it itself (its helper needs a cache, room and this source in its allow-list).").arg(host, name),
                                                  QStringLiteral("Put the file in %1's model folder, or run on this computer.").arg(host));
                         continue;
                     }
                     row.fetchOn = host;
-                    row.host = QUrl(source).host();
+                    row.host = QUrl(rowSource).host();
                     row.entry.insert(QStringLiteral("host_pin"), QJsonObject{{"host", host}, {"by", "run_on"}});
                     plan.models.append(row);
                 }

@@ -1,4 +1,5 @@
 #include "cli/runs.h"
+#include "engine/model_use.h"
 #include "cli/use_on_disk.h"
 
 #include <QCoreApplication>
@@ -255,8 +256,11 @@ Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonOb
 }
 
 Reply startRun(const Command &command, Context &context) {
-    if (command.has("sweep"))
+    if (command.has("sweep")) {
+        if (command.has("fetch-missing"))
+            return Reply::failure(makeError("usage", "--fetch-missing does not go with --sweep.", "Get the models onto the host first (`fugue model get <workflow> --on <host>`)."));
         return sweepRun(command, context);
+    }
     const QString file = command.positionals.at(0);
     const Plan plan = graphToRun(command, context);
     const Compilation &compilation = plan.compilation;
@@ -266,9 +270,28 @@ Reply startRun(const Command &command, Context &context) {
     const Result<QJsonObject> allowRemote = allowRemoteFingerprints(command.options.value("allow-remote"), context);
     if (!allowRemote)
         return Reply::failure(allowRemote.errors());
-    if (const Errors refused = remoteConsentProblems(*compilation, context, file, *allowRemote); !refused.isEmpty())
+    FetchMissing fetchMissing;
+    fetchMissing.offered = true;
+    fetchMissing.allowed = command.has("fetch-missing");
+    Uses replacements;
+    fetchMissing.replacements = &replacements;
+    fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records
+    if (const Errors refused = remoteConsentProblems(*compilation, context, file, *allowRemote, fetchMissing); !refused.isEmpty())
         return Reply::failure(refused);
-    const Result<RunFolder> folder = startCompiledRun(compilation, plan.document, file, command.has("first"), context, *allowRemote);
+    Compilation ran = compilation;
+    QJsonObject ranDocument = plan.document;
+    if (!replacements.isEmpty()) {
+        // A host gets the workflow's own file where this computer uses the person's: the run reads the workflow's (the file on disk is not changed).
+        Result<Document> swapped = Document::fromJson(plan.document);
+        if (!swapped)
+            return Reply::failure(swapped.errors());
+        const Document changed = withUses(*swapped, replacements);
+        ran = compileDocument(changed, context.registry, {command.value("to"), command.value("provider"), command.value("on")});
+        if (!ran.ok())
+            return Reply::failure(ran.errors());
+        ranDocument = changed.toJson();
+    }
+    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote);
     if (!folder)
         return Reply::failure(folder.errors());
 

@@ -131,6 +131,26 @@ QList<OnDiskUse> onDiskUses(const QList<MissingModel> &missing, const ModelLibra
     return out;
 }
 
+std::optional<QJsonObject> originalOf(const QJsonObject &handle, const QJsonArray &recorded) {
+    const QString hash = handle.value(QStringLiteral("hash")).toString();
+    const QString name = handle.value(QStringLiteral("name")).toString();
+    const QString resource = handle.value(QStringLiteral("resource")).toString();
+    if (hash.isEmpty() || name.isEmpty())
+        return std::nullopt;
+    for (const QJsonValue value : recorded)
+        if (value.toObject().value(QStringLiteral("hash")).toString() == hash)
+            return std::nullopt; // the workflow names this file itself
+    const QString stem = modelStem(name);
+    for (const QJsonValue value : recorded) {
+        const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("hash")).toString().isEmpty() || entry.value(QStringLiteral("source")).toString().isEmpty())
+            continue;
+        if (entry.value(QStringLiteral("resource")).toString() == resource && !stem.isEmpty() && modelStem(entry.value(QStringLiteral("name")).toString()) == stem)
+            return entry;
+    }
+    return std::nullopt;
+}
+
 QJsonObject useHandle(const OnDiskUse &use, const QString &hash) {
     return QJsonObject{{"resource", use.match.resource}, {"hash", hash}, {"name", use.match.name}};
 }

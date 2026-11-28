@@ -96,9 +96,17 @@ struct HostModelNeed {
 // The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads, through the links of its Resource ports; nodes placed
 // on "local" or nothing read none.
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
+// The hosts the readers of each model hash are placed on, by hash ("" is this computer: a node nobody placed, or placed on "local"). A reader is a
+// stage (a type with capabilities) at its pin, or a node with no capabilities that makes data (Fugue's own kernels) on this machine; through its
+// Resource links it reads the handles of the loaders upstream. Only
+// a model every reader of which is on one host may be replaced by another file for the run on that host (download on run, spec 8.3).
+QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
 // One error for each need whose host has a fresh, error-free list that lacks the model (`model_missing`, naming node, model and host).
 // A host that is not a paired helper or whose list is unknown or stale is not refused here: its name is added to `unknownHosts`.
 Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);
+// The needs whose host has a fresh, error-free list that lacks the model, in order, one for each node and model; what hostModelRefusals
+// refuses and what download on run (host_downloads.h) offers to fetch. Hosts whose list is not known are added to `unknownHosts`.
+QList<HostModelNeed> hostModelLacks(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);
 // Asks each paired helper of `hosts` for its model list, once, and waits (an event loop of its own, on the calling thread) until all
 // answered, `timeoutMs` passed, or `abort` was called (a Cancel or another Run). The calling thread talks to the host itself and keeps the
 // reply with `keepIn->record()`: it never touches the refresh state of HostModelCache, which belongs to the window's thread.
@@ -108,8 +116,11 @@ void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &h
 // The whole check a run makes before it queues, for the window and the CLI: placementRefusals(), then each placed node's models against
 // the host's list (asked once, by askHostsOnce, when it is unknown). Only a node that would run needs its models there: a cached result
 // sends nothing (`check.states`). `hostHas` and `make` are for tests (default: the kept lists, real providers).
+// With `lacking` the models a host lacks are not refused: they are given back there, for download on run to offer them (host_downloads.h),
+// and the errors are the placement refusals only.
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
-                      const HostHasFn &hostHas = {}, const HostModelCache::Make &make = {}, CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr);
+                      const HostHasFn &hostHas = {}, const HostModelCache::Make &make = {}, CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr,
+                      QList<HostModelNeed> *lacking = nullptr);
 
 // Whether the run needs the placement check before it queues: a node's pin or the workflow's Run on names a target that is another
 // computer (a paired helper, a RunPod instance, anything off this machine) or is no instance at all. A target on this machine (the local

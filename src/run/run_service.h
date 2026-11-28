@@ -54,6 +54,8 @@
 #include "engine/document.h"
 #include "engine/error.h"
 #include "engine/file_roots.h"
+#include "engine/host_availability.h"
+#include "engine/host_downloads.h"
 #include "engine/node_kernel.h"
 #include "engine/registry.h"
 
@@ -84,6 +86,13 @@ struct RunSetup {
     QString thumbnailDir; // default <cache>/thumbnails
     // The file roots of 13.6 the runs are held to; none: not limited (spec Appendix A, #19).
     std::optional<FileRoots> roots;
+    // Download on run (spec 8.3), for tests: what a placed node's host has (default the kept lists of its helpers), where a model's source is
+    // found (default defaultSourceLookup: the workflow, the catalogs, the templates) and how a host fetches a file (default fetchOnHost).
+    HostHasFn hostHas;
+    std::function<SourceLookup(const Registry *, const QJsonArray &documentModels)> sourceLookup;
+    FetchHostFn fetchOnHost;
+    // How long closing the window waits for fetches to stop (they ask their host to, and a host that does not answer is left behind).
+    int downloadStopWaitMs = 5000;
     // Run folders and the result store are collected (10.5) at most once an hour, as the
     // CLI worker does; off in tests, whose folders are temporary.
     bool collectGarbage = true;
@@ -119,6 +128,13 @@ public:
     // The person's answer to remoteConsentNeeded for a run: yes keeps it (per instance) and the run goes on, no cancels the run.
     // `revision` is the one remoteConsentNeeded gave: a yes for a question that has changed since starts nothing and asks again.
     void answerRemote(const QString &run, bool allow, int revision);
+    // The person's answer to hostDownloadsNeeded for a run: yes has the hosts fetch the models (progress comes as `run.downloading` events
+    // of each run of the question) and then starts the runs, no (or a cancel while they download) stops the fetches and ends the runs as
+    // cancelled. A yes for a question that is not the lead's, or that cannot be downloaded (a model with no source), does nothing.
+    void answerHostDownloads(const QString &run, bool allow, int revision);
+    // The version of model `item` (its place among the models of the question) the person chose in the question of `run`: the plan changes,
+    // and hostDownloadsNeeded says it again with a newer revision. Nothing started is changed.
+    void chooseHostDownloadVariant(const QString &run, int item, int variant);
     // The state of every node, answered by checked() with the same ticket. A newer request
     // replaces one not made yet.
     void check(const RunRequest &request, int ticket);
@@ -135,6 +151,8 @@ public:
     // The folder the run folders are in (RunSetup::runsRoot, else the user's): what History and the App view's takes read.
     QString runsRoot() const { return m_runsRoot; }
 
+    // Tests; blocks on the run thread. How many runs wait on the download question or on their downloads.
+    int downloadingRuns() const;
     // Tests; blocks on the run thread. How many runs wait on an off-machine question (the runs a yes or a no will answer).
     int askedRuns() const;
 
@@ -158,6 +176,10 @@ signals:
     // A run would send data off this machine to services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits (no folder, not queued) for answerRemote.
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
+    // A run is placed on a host that lacks models (spec 8.3, download on run): `plan` is HostDownloadPlan::toJson, `models` each with its
+    // host, size and source host, and `downloadable` false when some model has no known source (only Cancel is then offered). The run waits
+    // like it does for the off-machine question; answerHostDownloads answers.
+    void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
 
 private:
     QString m_runsRoot;
