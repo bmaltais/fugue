@@ -101,6 +101,14 @@ jobs:
       - name: Build
         run: su tester -c bin/build
 
+      - name: Stop a build that is still running
+        # A cancelled run kills only the docker client: the compile goes on in the container and would keep writing
+        # .ccache while the save tars it (tar exits 1 and the save is lost). Harmless when nothing is running.
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          pkill -KILL -u tester || true
+          sleep 2
+
       - name: Save the compiler cache
         # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
         # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
@@ -137,7 +145,7 @@ jobs:
           submodules: true # the bundled templates: bmaltais/fugue-workflows, a public repo
 
       - name: Restore the compiler cache
-        # Saved right after the build, as in the x86 job.
+        # Saved at the end of the job, after the files are given back to the runner.
         uses: actions/cache/restore@v6
         with:
           path: .ccache
@@ -182,13 +190,6 @@ jobs:
       - name: Build
         run: docker exec arch su tester -c bin/build
 
-      - name: Save the compiler cache
-        if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: .ccache
-          key: test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
-
       - name: Test
         if: github.event_name != 'push' || github.ref_type == 'tag'
         run: docker exec arch su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
@@ -197,7 +198,23 @@ jobs:
         if: always()
         run: docker exec arch su tester -c 'ccache -s' || true
 
+      - name: Stop a build that is still running
+        # A cancelled run kills only the docker client: the compile goes on in the container and would keep writing
+        # .ccache while the save tars it (tar exits 1 and the save is lost). Harmless when nothing is running.
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          docker exec arch pkill -KILL -u tester || true
+          sleep 2
+
       - name: Give the files back to the runner
         # So the cache step after this job can read the compiler cache, and the workspace can be cleaned.
         if: always()
         run: docker exec arch chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true
+
+      - name: Save the compiler cache
+        # Saved on main only, after the files are back in the runner's hands (as in the x86 job).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}

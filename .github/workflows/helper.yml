@@ -66,6 +66,14 @@ jobs:
       - name: Build
         run: bin/build-helper vulkan
 
+      - name: Stop a build that is still running
+        # A cancelled run kills only the docker client: the compile goes on in the container and would keep writing
+        # .ccache while the save tars it (tar exits 1 and the save is lost). Harmless when nothing is running.
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          pkill -KILL -x 'cmake|ninja|make|ccache|cc1plus|collect2|ld|g\+\+|c\+\+|glslc' || true
+          sleep 2
+
       - name: Save the compiler cache
         # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
         # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
@@ -84,3 +92,27 @@ jobs:
       - name: Compiler cache use
         if: always()
         run: ccache -s || true
+
+  prune-caches:
+    name: Drop the superseded compiler caches
+    needs: vulkan
+    # Main only: it is the one place that saves. Each main run saves a new entry per key, and the repo's 10 GB evicts
+    # the least recently used entry of any workflow, so the entries this run superseded are deleted (docs/ci.md).
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the newest entry of each cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VULKAN: ${{ needs.vulkan.result }}
+        run: |
+          prune() { # key prefix: delete every entry of main's but the newest
+            gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$1" --sort created_at --order desc \
+              --limit 100 --json id,key,createdAt --jq '.[1:][].id' |
+              while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+          }
+          if [[ $VULKAN == success ]]; then
+            prune helper-vulkan-
+          fi

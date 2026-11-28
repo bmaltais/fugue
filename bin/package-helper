@@ -12,8 +12,10 @@
 # Writes <outdir>/fugue-helper-<backend>-<arch>-linux.tar.zst (default outdir: ~/.cache/fugue-package-helper/dist) and adds its line to
 # <outdir>/SHA256SUMS, keeping the other lines. Upload both with `gh release upload <tag>`. helper/README.md
 # ("Portable tarballs") says what is inside and why. Environment: FUGUE_JOBS (compiles in parallel, default: all cores),
-# CCACHE_DIR (the compiler cache and the downloaded tools, default: ~/.cache/fugue-package-helper/ccache for every build,
-# native aarch64 too, outside the checkout so removing a worktree keeps them), FUGUE_CONTAINER_ENGINE (podman or docker).
+# CCACHE_DIR (the compiler cache, default: ~/.cache/fugue-package-helper/ccache for every build, native aarch64 too,
+# outside the checkout so removing a worktree keeps them), FUGUE_TOOLS_DIR (the pinned CMake and Vulkan SDK downloads,
+# default: ~/.cache/fugue-package-helper/tools; CI caches it apart from the compiler cache), FUGUE_CONTAINER_ENGINE
+# (podman or docker).
 # The output folder, its SHA256SUMS and the downloads are shared by every worktree: each is changed under a flock on a
 # file in that folder (.lock), so two runs at once wait for each other and neither loses a line. The build folder is
 # build-package-<backend>/ in the checkout, never the build-helper-<backend>/ of the native bin/build-helper.
@@ -56,6 +58,10 @@ out="$(realpath -m "${out:-$cache_home/dist}")"
 # Every mode, native aarch64 included, compiles with the same cache (bin/build-helper's ccache reads it). In the container
 # the host's run overrides it with the mounted /ccache.
 export CCACHE_DIR="${CCACHE_DIR:-$cache_home/ccache}"
+# The pinned tool downloads live apart from the compiler cache, so CI saves each under its own key (docs/ci.md). In the
+# container the host's run overrides it with the mounted /tools.
+FUGUE_TOOLS_DIR="$(realpath -m "${FUGUE_TOOLS_DIR:-$cache_home/tools}")"
+export FUGUE_TOOLS_DIR
 jobs="${FUGUE_JOBS:-$(nproc)}"
 name="fugue-helper-$backend-$arch-linux"
 
@@ -97,12 +103,12 @@ if ((container)); then
   [[ -n $engine ]] || die "--container needs podman or docker"
   if [[ $backend == cuda ]]; then image=$cuda_image; else image=$ubuntu_image; fi
   ccache_dir="$(realpath -m "${CCACHE_DIR:-$cache_home/ccache}")"
-  mkdir -p "$out" "$ccache_dir"
+  mkdir -p "$out" "$ccache_dir" "$FUGUE_TOOLS_DIR"
   # The checkout is mounted at /src and the output at /out, the same paths on every machine, so ccache hits
   # across runs (bin/build-helper sets CCACHE_BASEDIR from the checkout's parent). Under docker the container's
   # root writes the files: the inner run hands them back to the caller's user.
-  "$engine" run --rm -v "$root:/src" -v "$out:/out" -v "$ccache_dir:/ccache" -w /src \
-    -e FUGUE_PACKAGE_IN_CONTAINER=1 -e FUGUE_JOBS="$jobs" -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}" \
+  "$engine" run --rm -v "$root:/src" -v "$out:/out" -v "$ccache_dir:/ccache" -v "$FUGUE_TOOLS_DIR:/tools" -w /src \
+    -e FUGUE_PACKAGE_IN_CONTAINER=1 -e FUGUE_JOBS="$jobs" -e CCACHE_DIR=/ccache -e FUGUE_TOOLS_DIR=/tools -e CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}" \
     -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     "$image" /src/bin/package-helper "$backend" /out
   echo "$out/$name.tar.zst"
@@ -119,8 +125,8 @@ fetch_pinned() { # dir url sha256 file: under the downloads lock
   fi
 }
 
-download() { # url sha256 file: kept in the ccache folder, which CI caches; another run may be fetching the same file
-  local dir="${CCACHE_DIR:-/tmp}/downloads"
+download() { # url sha256 file: kept in the tools folder, which CI caches; another run may be fetching the same file
+  local dir="$FUGUE_TOOLS_DIR"
   locked "$dir/.lock" fetch_pinned "$dir" "$1" "$2" "$3"
   echo "$dir/$3"
 }
@@ -251,7 +257,7 @@ tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --use-compress-p
 locked "$out/.lock" publish "$staged"
 if [[ -n ${HOST_UID:-} && -n ${HOST_GID:-} && $(stat -c %u "$root") != 0 ]]; then
   # Docker: the container's root wrote these; give them back. (Rootless podman maps root to the caller.)
-  chown -R "$HOST_UID:$HOST_GID" "$out" "$FUGUE_HELPER_BUILD_DIR" "${CCACHE_DIR:-/ccache}" 2>/dev/null || true
+  chown -R "$HOST_UID:$HOST_GID" "$out" "$FUGUE_HELPER_BUILD_DIR" "${CCACHE_DIR:-/ccache}" "$FUGUE_TOOLS_DIR" 2>/dev/null || true
 fi
 echo "package-helper: $(du -h "$out/$name.tar.zst" | cut -f1) $out/$name.tar.zst"
 echo "$out/$name.tar.zst"
