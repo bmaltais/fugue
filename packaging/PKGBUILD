@@ -102,6 +102,8 @@ _helper() {
 build() {
   cd "$srcdir/$pkgbase"
   export FUGUE_SHARED_LIBS=OFF # the package is one self-contained binary; bin/build defaults to shared libraries for development
+  # A release only when the checkout is exactly a v* tag: the RunPod default image is then that tag, not :main (spec 8.12).
+  if git describe --exact-match --tags --match 'v*' >/dev/null 2>&1; then export FUGUE_RELEASE_BUILD=ON; fi
   ./bin/build fugue # the app only: the tests are built by check(), which a CI package build skips
   _helper vulkan
   [[ -n ${FUGUE_SKIP_CUDA:-} ]] || _helper cuda

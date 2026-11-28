@@ -147,6 +147,7 @@ public:
             const auto now = m_clock();
             if (m_state == State::Ending && now - m_endingSince >= m_config.endingTimeout) { // asked and answered 2xx, yet still here
                 m_state = State::Watching;
+                m_endIgnored = true; // a later accept does not clear this: the pod has shown it can ignore an accepted end
                 m_failed = std::string("RunPod accepted ") + m_acceptedAction + " but the pod is still running";
                 std::fprintf(stderr, "fugue-helper: %s; taking work again\n", m_failed.c_str());
                 m_last = now;
@@ -184,7 +185,8 @@ public:
                 m_state = State::Ending;
                 m_endingSince = m_clock();
                 m_acceptedAction = action;
-                m_failed.clear();
+                if (!m_endIgnored)
+                    m_failed.clear();
                 m_failedBatches = 0;
                 std::fprintf(stderr, "fugue-helper: RunPod accepted \"%s\" for pod %s (%s); no new work is taken, the pod ends soon\n", action, m_config.podId.c_str(), logSafe(why).c_str());
                 return Outcome::Accepted;
@@ -320,6 +322,7 @@ private:
     mutable std::mutex m_mutex;
     State m_state = State::Watching;
     std::string m_failed;
+    bool m_endIgnored = false; // an accepted end once did not take effect: m_failed stays set across later accepts
     uint64_t m_touches = 0;
     uint64_t m_failedBatches = 0;
     std::string m_acceptedAction;

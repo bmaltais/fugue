@@ -132,6 +132,10 @@ private:
 // judged own-network above) and leaves every other URL to the application's own proxy settings. Set it on a manager that talks to a
 // helper.
 void noProxyForClearText(QNetworkAccessManager &network);
+// The same rule for every manager of the process (a provider's own, a loopback http one): main and the command line call it once, right
+// after the application object exists. A manager that talks to a helper still sets its own (noProxyForClearText), so a test or a library
+// user without main gets the rule too. Every other URL follows the system's proxy configuration.
+void installClearTextRuleForApplication();
 // The proxy that would be used for `url` under that rule (for tests).
 QNetworkProxy proxyForUrlUnderClearTextRule(const QUrl &url);
 // The clock the gate reads (ms), for tests. Empty restores the system's.

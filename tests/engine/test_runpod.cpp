@@ -167,6 +167,13 @@ class TestRunPod : public QObject {
     }
 
 private slots:
+    void theDefaultImageIsTheReleaseTagInAReleaseBuildAndMainOtherwise() {
+        QCOMPARE(RunPodSettings::defaultImage(true, "0.2.0"), QString("ghcr.io/bmaltais/fugue-helper:v0.2.0"));
+        QCOMPARE(RunPodSettings::defaultImage(true, "0.2.0-test7"), QString("ghcr.io/bmaltais/fugue-helper:v0.2.0-test7"));
+        QCOMPARE(RunPodSettings::defaultImage(false, "0.2.0"), QString("ghcr.io/bmaltais/fugue-helper:main"));
+        QCOMPARE(RunPodSettings::defaultImage(true, ""), QString("ghcr.io/bmaltais/fugue-helper:main"));
+        QVERIFY(!RunPodSettings::defaultImage().endsWith(":latest"));
+    }
     void initTestCase() {
         qputenv("XDG_STATE_HOME", m_dir.filePath("state").toUtf8());
         qputenv("XDG_CONFIG_HOME", m_dir.filePath("config").toUtf8());

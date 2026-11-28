@@ -165,6 +165,17 @@ int main() {
     }
     {
         Fixture f;
+        f.now += minutes(16);
+        f.stop->step();
+        f.now += minutes(11);
+        f.stop->step(); // the accepted end did not take effect: back to watching, failed says why
+        const std::string why = f.stop->info().failed;
+        expect(!why.empty(), "an ignored end is reported");
+        f.now += minutes(16);
+        expect(f.stop->step() == IdleStop::Outcome::Accepted && f.stop->info().failed == why, "a later accept keeps that warning: the pod has shown it can ignore an end");
+    }
+    {
+        Fixture f;
         f.api.statuses = {500, 429, 204};
         f.now += minutes(16);
         expect(f.stop->step() == IdleStop::Outcome::Accepted && f.api.calls == 3 && f.sleeps == std::vector<long>({100, 200}), "5xx and 429 are retried with a growing wait until it works");

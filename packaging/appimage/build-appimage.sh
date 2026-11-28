@@ -96,8 +96,11 @@ rm -rf "$appdir" "$work/build"
 pkg-config --exists gio-2.0 || die "libglib2.0-dev (gio-2.0) is needed: libvips's headers use it"
 cxxflags="-include gio/gio.h $(pkg-config --cflags gio-2.0)"
 generator=(); command -v ninja >/dev/null && generator=(-G Ninja)
+# A release only when the checkout is exactly a v* tag (spec 8.12: the RunPod default image).
+release_build=OFF
+if git -C "$root" describe --exact-match --tags --match 'v*' >/dev/null 2>&1; then release_build=ON; fi
 cmake -S "$root" -B "$work/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_CXX_FLAGS="$cxxflags" \
-  -DCMAKE_INSTALL_PREFIX=/usr >/dev/null
+  -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" >/dev/null
 cmake --build "$work/build" --target fugue --parallel "$(nproc)"
 DESTDIR=$appdir cmake --install "$work/build" --prefix /usr
 [[ -d $appdir/usr/share/fugue/templates ]] || die "the templates are missing: run git submodule update --init"

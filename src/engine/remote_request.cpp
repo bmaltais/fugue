@@ -107,15 +107,25 @@ bool loopbackHost(const QString &host) {
 namespace {
 class ClearTextDirect : public QNetworkProxyFactory {
 public:
+    explicit ClearTextDirect(bool useSystem = QNetworkProxyFactory::usesSystemConfiguration()) : m_useSystem(useSystem) {}
     QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery &query) override {
         if (query.url().scheme() == QLatin1String("http") || query.protocolTag() == QLatin1String("http"))
             return {QNetworkProxy(QNetworkProxy::NoProxy)};
-        return QNetworkProxyFactory::proxyForQuery(query); // the application's, never this manager's own factory
+        // Everything else exactly as before this factory: the system configuration only if the application already used it,
+        // else the application proxy (none by default). proxyForQuery would ask this factory again.
+        if (m_useSystem)
+            return QNetworkProxyFactory::systemProxyForQuery(query);
+        return {QNetworkProxy::applicationProxy()};
     }
+
+private:
+    bool m_useSystem;
 };
 } // namespace
 
 void noProxyForClearText(QNetworkAccessManager &network) { network.setProxyFactory(new ClearTextDirect); }
+
+void installClearTextRuleForApplication() { QNetworkProxyFactory::setApplicationProxyFactory(new ClearTextDirect); }
 
 QNetworkProxy proxyForUrlUnderClearTextRule(const QUrl &url) {
     ClearTextDirect factory;

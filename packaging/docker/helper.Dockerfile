@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The Fugue helper (CUDA, x86_64) as a container image, for a rented GPU such as a RunPod pod (#735).
 #
 #   bin/build-helper-image        # builds it locally as fugue-helper:dev

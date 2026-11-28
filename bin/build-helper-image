@@ -7,7 +7,8 @@
 # --container cuda (about an hour on a cold compiler cache, see its header; its ccache is shared with every worktree) into helper-dist/, with
 # the .sha256 the Dockerfile checks. The build context is that folder and packaging/docker only (.dockerignore).
 # Environment: FUGUE_HELPER_TARBALL=<file> (use this tarball, and its .sha256 beside it or made here, instead of building one: a
-# release asset, or the output of an earlier run), FUGUE_CONTAINER_ENGINE (podman or docker), FUGUE_JOBS (compiles in parallel, default 4),
+# release asset, or the output of an earlier run; a .sha256 beside it is checked; without one the hash is taken from the file
+# itself, so the local path is unchecked: only the workflow checks SHA256SUMS and the attestation), FUGUE_CONTAINER_ENGINE (podman or docker), FUGUE_JOBS (compiles in parallel, default 4),
 # FUGUE_IMAGE_CPUS (a cpuset for the build such as 0-3; plain docker build only), FUGUE_IMAGE_BUILDER (the name of a buildx builder: the
 # build runs there and is loaded into docker, so removing that builder (`docker buildx rm <name>`) removes exactly this build's cache and no
 # other). Run the image with `docker run --gpus all` (helper/README.md, "Container image"). Nothing is pushed:
@@ -24,6 +25,11 @@ rm -rf "$dist"
 mkdir -p "$dist"
 trap 'rm -rf "$dist"' EXIT
 if [[ -n ${FUGUE_HELPER_TARBALL:-} ]]; then
+  if [[ -f $FUGUE_HELPER_TARBALL.sha256 ]]; then
+    [[ "$(awk '{print $1}' "$FUGUE_HELPER_TARBALL.sha256")" == "$(sha256sum -- "$FUGUE_HELPER_TARBALL" | awk '{print $1}')" ]] || { echo "bin/build-helper-image: $FUGUE_HELPER_TARBALL does not match its .sha256" >&2; exit 1; }
+  else
+    echo "bin/build-helper-image: no $FUGUE_HELPER_TARBALL.sha256: the tarball is used unchecked" >&2
+  fi
   cp -- "$FUGUE_HELPER_TARBALL" "$dist/$asset"
 else
   FUGUE_JOBS="${FUGUE_JOBS:-4}" "$root/bin/package-helper" --container cuda "$dist" >/dev/null
