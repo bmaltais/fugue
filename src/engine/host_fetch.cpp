@@ -99,16 +99,24 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
     };
 
     bool polling = false;
+    int stuck = 0; // polls, since a stop was asked, that found the last status request still unanswered
     int lost = 0; // status polls in a row that got no answer: a few are a hiccup of the line, not the end of the download
     QTimer poll;
     const auto ask = [&] {
-        if (finished || polling)
+        if (finished)
             return;
         // Asked on every poll until the host says it stopped: one cancel that did not arrive must not leave the download running.
         if (cancelled && cancelled()) {
             stopRequested = true;
-            remote->fetchCancel(job.name, [](const Result<QJsonObject> &) {});
+            if (!polling || stuck == 0)
+                remote->fetchCancel(job.name, [](const Result<QJsonObject> &) {});
+            // A status request that never answers (a host that went away) must not hold the stop for its own timeout: after a few polls the
+            // stop ends the wait. The provider and its pending requests go with this call; the host removes the part when it reads the cancel.
+            if (polling && ++stuck >= 3)
+                return end(Errors{makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped. %1 did not answer; it removes what it had of %2 when it can.").arg(instance.name, job.name))});
         }
+        if (polling)
+            return;
         polling = true;
         remote->fetchStatus(job.name, [&](const Result<QJsonObject> &answer) {
             polling = false;
@@ -136,6 +144,13 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
         });
     };
     QObject::connect(&poll, &QTimer::timeout, &loop, ask);
+    // Before the first poll (the fetch request itself has not answered) a stop is noticed too.
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, &loop, [&] {
+        if (!finished && !poll.isActive() && cancelled && cancelled())
+            end(Errors{makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped before %1 answered.").arg(instance.name))});
+    });
+    watch.start(pollMs);
 
     remote->fetchModel(QJsonObject{{"name", job.name}, {"sha256", hash}, {"size", double(job.size)}, {"source", job.source.toString(QUrl::FullyEncoded)}},
                        [&](const Result<QJsonObject> &answer) {
@@ -149,6 +164,7 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
     if (!finished)
         loop.exec();
     poll.stop();
+    watch.stop();
     return errors;
 }
 

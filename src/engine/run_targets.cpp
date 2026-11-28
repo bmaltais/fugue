@@ -233,6 +233,36 @@ void modelsOf(const CompiledGraph &graph, const Registry &registry, const QStrin
 
 } // namespace
 
+QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins) {
+    QMap<QString, QStringList> readers;
+    for (auto node = graph.nodes.cbegin(); node != graph.nodes.cend(); ++node) {
+        const NodeType *type = registry.nodeTypeFor(node->type, node->version.major);
+        if (!type)
+            continue;
+        const bool stage = type->capabilities.isArray() ? !type->capabilities.toArray().isEmpty() : !type->capabilities.toObject().isEmpty();
+        // A stage a provider runs reads the model where it is placed. A node with no capabilities that makes something other than a model
+        // (one of Fugue's own kernels: an upscaler) reads it here, on this machine. A loader (only Resource outputs) reads nothing: its handles
+        // reach the readers through their links.
+        bool makesData = false;
+        for (const OutputSpec &output : type->outputs)
+            makesData |= registry.portKind(output.type.type) != PortKind::Resource;
+        if (!stage && !makesData)
+            continue;
+        QSet<QString> seen;
+        QList<QJsonObject> handles;
+        modelsOf(graph, registry, node.key(), seen, handles);
+        QString host = stage ? pins.value(node.key()) : QString();
+        if (host == QLatin1String("local"))
+            host.clear();
+        for (const QJsonObject &handle : std::as_const(handles)) {
+            const QString hash = handle.value(QStringLiteral("hash")).toString();
+            if (!hash.isEmpty() && !readers[hash].contains(host))
+                readers[hash] << host;
+        }
+    }
+    return readers;
+}
+
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins) {
     QList<HostModelNeed> needs;
     for (auto pin = pins.cbegin(); pin != pins.cend(); ++pin) {
@@ -247,10 +277,10 @@ QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &
     return needs;
 }
 
-Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
-    Errors refused;
+QList<HostModelNeed> hostModelLacks(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
+    QList<HostModelNeed> lacking;
     if (!hostHas)
-        return refused;
+        return lacking;
     QSet<QString> named;
     for (const HostModelNeed &need : needs) {
         const HostHas has = hostHas(need.host, need.handle);
@@ -262,6 +292,14 @@ Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hos
         if (has != HostHas::Lacks || named.contains(need.node + QLatin1Char('\n') + need.model))
             continue;
         named.insert(need.node + QLatin1Char('\n') + need.model);
+        lacking.append(need);
+    }
+    return lacking;
+}
+
+Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
+    Errors refused;
+    for (const HostModelNeed &need : hostModelLacks(needs, hostHas, unknownHosts)) {
         Error error = makeError(QStringLiteral("model_missing"),
                                 QStringLiteral("Node %1 runs on %2, which does not have the model %3.").arg(need.node, need.host, need.model),
                                 QStringLiteral("Get the model onto %1 (Get ready), or choose another place for the node (Run on).").arg(need.host));
@@ -316,7 +354,8 @@ void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &h
 }
 
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
-                      const HostHasFn &hostHas, const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn) {
+                      const HostHasFn &hostHas, const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn,
+                      QList<HostModelNeed> *lacking) {
     Errors refused = placementRefusals(check);
     QSet<QString> refusedNodes;
     for (const Error &error : refused)
@@ -334,15 +373,19 @@ Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const
         return refused;
     const auto hasNow = [&] { return hostHas ? hostHas : HostModelCache::shared().hasFunction(); };
     QStringList unknown;
-    Errors lacking = hostModelRefusals(needs, hasNow(), &unknown);
+    QList<HostModelNeed> missing = hostModelLacks(needs, hasNow(), &unknown);
     if (!unknown.isEmpty()) {
         // The host's list is unknown or stale: ask it once (the models operation), then decide on the answer.
         askHostsOnce(instances, unknown, 8000, make, abort, keepIn);
         if (abort && abort->wasAborted())
             return refused; // cut short: the caller starts the run again, nothing is decided here
-        lacking = hostModelRefusals(needs, hasNow(), nullptr);
+        missing = hostModelLacks(needs, hasNow(), nullptr);
     }
-    refused += lacking;
+    if (lacking) {
+        *lacking = missing;
+        return refused;
+    }
+    refused += hostModelRefusals(missing, [](const QString &, const QJsonObject &) { return HostHas::Lacks; });
     return refused;
 }
 

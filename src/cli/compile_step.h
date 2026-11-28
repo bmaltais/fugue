@@ -11,7 +11,9 @@
 #include "cli/commands.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
+#include "engine/host_downloads.h"
 #include "engine/input_use.h"
+#include "engine/run_targets.h"
 
 namespace fugue::cli {
 
@@ -46,6 +48,27 @@ struct Validation {
 // that file's folder's (file_roots.h inputFilePath).
 Validation validateDocument(const Document &document, Context &context, const QString &workflow);
 
+// Download on run for the CLI (spec 8.3, 13.1): `--fetch-missing` and what a test replaces.
+struct FetchMissing {
+    bool offered = false;      // the command takes --fetch-missing (`fugue run`): the refusal names it
+    bool allowed = false;      // --fetch-missing: the hosts fetch what they lack
+    QJsonArray documentModels; // Document::models() of the workflow, for the sources it records
+    HostHasFn hostHas;         // tests: what a host has (default the kept lists)
+    std::function<SourceLookup(const Registry *, const QJsonArray &)> sourceLookup; // tests (default defaultSourceLookup)
+    FetchHostFn fetch;         // tests: how a host fetches a file (default fetchOnHost)
+    // Out: where the person's file stands in for the workflow's own and a host gets the workflow's, the hash of the first to the handle of
+    // the second (model_use.h Uses): the run reads that handle. Filled when the models are there or fetched; the caller applies it.
+    Uses *replacements = nullptr;
+    QMap<QString, QStringList> readers; // filled by remoteConsentProblems: the hosts that read each model hash (modelReaders)
+};
+
+// What a run does about the models its hosts lack: one `model_missing` error that lists them (name, size, where each comes from, the host that
+// gets it; or "not on <host>, and Fugue doesn't know where to download it"), its hint naming `--fetch-missing` when the models can be fetched
+// and what to do otherwise; with `fetchMissing.allowed` and every model fetchable, the hosts fetch them (a line of progress each, on the
+// context's log) and the result is empty. Models no source is known for are never fetched, whatever the flag: nothing is sent to a host then.
+Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<ProviderInstance> &instances, Context &context,
+                            const FetchMissing &fetchMissing);
+
 // The off-machine provider instances the registry holds (remote_consent.h).
 QList<ProviderInstance> registeredInstances(const Registry &registry);
 
@@ -55,7 +78,10 @@ QList<ProviderInstance> registeredInstances(const Registry &registry);
 // off-machine. `workflow` is as for validateDocument.
 // Before that, a node a person placed on another computer (a pin, or Run on) whose target cannot run it, or whose host's model list lacks
 // a model it needs, is refused with an error naming the node, the target and why (run_targets.h preRunRefusals), as the window's run is.
-Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow);
+// A node whose host lacks a model is not refused when Fugue can say where the model comes from: after the consent, `fugue run` lists the models
+// (hostDownloadProblems) and refuses, naming `--fetch-missing`, or with `--fetch-missing` has each host fetch its files and goes on.
+Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow,
+                             const FetchMissing &fetchMissing = {});
 
 // `--allow-remote` names as {"<name>": "<fingerprint>"} of the registered instances (what remoteConsentProblems and the worker
 // compare against), or unknown_provider for a name that is not one. The run folder keeps the fingerprints, not the names.

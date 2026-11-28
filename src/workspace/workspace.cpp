@@ -115,8 +115,8 @@ void Workspace::commit(const AreaTree &next) {
     emit changed();
     if (m_path.isEmpty())
         return;
-    if (isDefault(m_tree)) {
-        // The default window keeps no file: the next start reads nothing.
+    if (isDefault(m_tree) && m_queuePlace.isEmpty()) {
+        // The default window keeps no file (unless it keeps where the Queue was): the next start reads nothing.
         m_saveTimer.stop();
         if (QFile::exists(m_path) && !QFile::remove(m_path))
             qWarning().noquote() << "workspace: could not remove" << m_path;
@@ -127,7 +127,7 @@ void Workspace::commit(const AreaTree &next) {
 
 void Workspace::save() {
     m_saveTimer.stop();
-    if (m_path.isEmpty() || isDefault(m_tree))
+    if (m_path.isEmpty() || (isDefault(m_tree) && m_queuePlace.isEmpty()))
         return;
     AreaTree out = m_tree;
     out.setExtra(QStringLiteral("queuePlace"), m_queuePlace.isEmpty() ? QJsonValue() : QJsonValue(m_queuePlace));
@@ -206,6 +206,8 @@ bool Workspace::closeArea(int id) {
     const int taker = next.close(id);
     if (!taker)
         return false;
+    if (area->view == ViewRegistry::kQueue)
+        rememberQueue(id); // before the tree changes: any way of closing the Queue's area keeps its place
     commit(next);
     setActive(taker);
     return true;
@@ -227,8 +229,11 @@ bool Workspace::showView(int id, const QString &view) {
                 elsewhere = other;
     if (elsewhere)
         next.swap(id, elsewhere);
-    else
+    else {
+        if (m_tree.area(id)->view == ViewRegistry::kQueue)
+            rememberQueue(id); // the view menu hides the Queue too
         next.setView(id, view);
+    }
     commit(next);
     return true;
 }
@@ -341,7 +346,6 @@ bool Workspace::toggleQueue() {
     if (const int queue = queueArea()) {
         if (m_tree.count() < 2)
             return showView(queue, ViewRegistry::kGraph);
-        rememberQueue(queue);
         return closeArea(queue);
     }
     int placed = 0;

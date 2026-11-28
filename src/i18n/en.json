@@ -2651,5 +2651,21 @@
   "Waiting for RunPod to give the pod. Its first line comes after that.": "Waiting for RunPod to give the pod. Its first line comes after that.",
   "Waiting for the pod's first line. RunPod says nothing while it pulls the image, which can take minutes; that is normal.": "Waiting for the pod's first line. RunPod says nothing while it pulls the image, which can take minutes; that is normal.",
   "Watch the pod boot: what Fugue and RunPod say, live": "Watch the pod boot: what Fugue and RunPod say, live",
-  "What Fugue and RunPod say while the pod boots. It is read only while this is open.": "What Fugue and RunPod say while the pod boots. It is read only while this is open."
+  "What Fugue and RunPod say while the pod boots. It is read only while this is open.": "What Fugue and RunPod say while the pod boots. It is read only while this is open.",
+  "Downloading to %1": "Downloading to %1",
+  "%1 does not have these models": "%1 does not have these models",
+  "This run cannot start: %1 does not have these models": "This run cannot start: %1 does not have these models",
+  "From %1, to %2": "From %1, to %2",
+  "Not on %1, and Fugue doesn't know where to download it": "Not on %1, and Fugue doesn't know where to download it",
+  "Not on %1: %2": "Not on %1: %2",
+  "%1 downloads each file itself, and the run starts when they are all there.": "%1 downloads each file itself, and the run starts when they are all there.",
+  "Put the missing files in the host's model folder, or choose another place to run (Run on).": "Put the missing files in the host's model folder, or choose another place to run (Run on).",
+  "Checking %1 (%2 of %3)": "Checking %1 (%2 of %3)",
+  "Downloading %1 (%2 of %3)": "Downloading %1 (%2 of %3)",
+  "Download and run": "Download and run",
+  "The workflow's own file; this computer uses your %1.": "The workflow's own file; this computer uses your %1.",
+  "%1  %2": "%1  %2",
+  "Version to download": "Version to download",
+  "Will not fit in the memory %1 has free.": "Will not fit in the memory %1 has free.",
+  "The largest that fits in the memory %1 has free.": "The largest that fits in the memory %1 has free."
 }

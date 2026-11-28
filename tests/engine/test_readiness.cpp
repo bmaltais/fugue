@@ -233,6 +233,37 @@ private slots:
         QVERIFY(m_server->requests().isEmpty());
     }
 
+    // A file the person swapped in has no source; the workflow's own file it stands in for does: the host is offered that one, and nothing
+    // when the host has it already (host_downloads.h; the run reads the workflow's own file there).
+    void aSwappedInFileIsGetOnTheHostAsTheWorkflowsOwnFile() {
+        const QString own = QStringLiteral("sha256:") + QString(64, QLatin1Char('1'));
+        const QString original = QStringLiteral("sha256:") + QString(64, QLatin1Char('2'));
+        ReadinessRequest r;
+        r.runOn = QStringLiteral("gx10");
+        r.models = QJsonArray{QJsonObject{{"resource", "io.test.pack/lora"}, {"hash", own}, {"name", "a.safetensors"}}};
+        r.recordedModels = QJsonArray{QJsonObject{{"resource", "io.test.pack/lora"}, {"hash", original}, {"name", "a-fp8.safetensors"},
+                                                  {"source", "https://huggingface.co/x/y/resolve/0123456789abcdef0123456789abcdef01234567/a-fp8.safetensors"},
+                                                  {"size", 1000}}};
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}}; };
+        HostHas hasOriginal = HostHas::Lacks;
+        e.hostHas = [&](const QString &, const QJsonObject &handle) { return handle.value("hash").toString() == original ? hasOriginal : HostHas::Lacks; };
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QVERIFY2(!plan.models.isEmpty(), plan.problems.isEmpty() ? "no problem either" : qPrintable(plan.problems.first().message));
+        QCOMPARE(plan.models.first().name, QStringLiteral("a-fp8.safetensors"));
+        QCOMPARE(plan.models.first().fetchOn, QStringLiteral("gx10"));
+        QCOMPARE(plan.models.first().hostJob().sha256, original);
+        QVERIFY(plan.problems.isEmpty());
+        hasOriginal = HostHas::Has;
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty());
+        // A swapped-in file with no original behind it keeps the old answer: no source, a problem.
+        r.recordedModels = QJsonArray();
+        hasOriginal = HostHas::Lacks;
+        plan = buildReadinessPlan(r, e);
+        QVERIFY(plan.models.isEmpty());
+        QCOMPARE(plan.problems.first().code, QStringLiteral("model_missing"));
+    }
+
     // #405: with the workflow run on a host, that host's list counts, not this machine's files: a model that is here but not there is a
     // "Get it on <host>" row (nothing is downloaded here); one the host has is no row; "local" and "auto" read the files here.
     void runningOnAHostCountsTheHostsListAndOffersOnlyGetItThere() {
