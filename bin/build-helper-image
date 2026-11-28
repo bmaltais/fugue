@@ -1,0 +1,17 @@
+#!/bin/bash
+# Builds the helper's container image (packaging/docker/helper.Dockerfile) with podman or docker, whichever exists:
+#
+#   bin/build-helper-image [tag]            # default tag: fugue-helper:dev
+#
+# Environment: FUGUE_CONTAINER_ENGINE (podman or docker), FUGUE_JOBS (compiles in parallel, default 4), FUGUE_IMAGE_CPUS (a cpuset
+# for the build such as 0-3; docker build only). The CUDA compile takes a long time and needs no GPU; run the image with
+# `docker run --gpus all` (helper/README.md, "Container image"). Nothing is pushed: .github/workflows/helper-image.yml does that.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tag="${1:-fugue-helper:dev}"
+engine="${FUGUE_CONTAINER_ENGINE:-$(command -v docker || command -v podman || true)}"
+[[ -n $engine ]] || { echo "bin/build-helper-image: needs docker or podman" >&2; exit 2; }
+args=(build --build-arg "FUGUE_JOBS=${FUGUE_JOBS:-4}" -f "$root/packaging/docker/helper.Dockerfile" -t "$tag")
+[[ -n ${FUGUE_IMAGE_CPUS:-} ]] && args+=(--cpuset-cpus "$FUGUE_IMAGE_CPUS")
+exec "$engine" "${args[@]}" "$root"

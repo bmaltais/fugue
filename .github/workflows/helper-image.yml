@@ -1,0 +1,96 @@
+name: Helper image
+
+# The helper as a container image (packaging/docker/helper.Dockerfile, #735): ghcr.io/bmaltais/fugue-helper:<tag> and :latest,
+# CUDA x86_64, for a rented GPU such as a RunPod pod. Only on a v* tag (the release, the owner's action) or by hand; never on a
+# pull request or a push to main. A tag build pushes and writes the image digest into the release notes. A manual run
+# builds only, unless `push` is set and a `tag` given. The build compiles the CUDA helper from scratch (bin/package-helper's
+# recipe, no GPU needed), so it takes a long time; test.yml, helper.yml and the tarballs do not run it.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the image to ghcr.io (needs the tag below)
+        type: boolean
+        default: false
+      image:
+        description: Registry and repository to push to (default ghcr.io/bmaltais/fugue-helper; docker.io/<user>/fugue-helper needs the REGISTRY_USERNAME and REGISTRY_PASSWORD secrets)
+        type: string
+        default: ''
+      tag:
+        description: The image tag to push (for example v0.1.0)
+        type: string
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and push the helper image
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: write # the release notes
+      packages: write # ghcr.io
+    env:
+      # Repository variable HELPER_IMAGE or the manual input name another registry (RunPod documents Docker Hub).
+      IMAGE: ${{ inputs.image || vars.HELPER_IMAGE || 'ghcr.io/bmaltais/fugue-helper' }}
+      PUSH: ${{ github.event_name == 'push' || (inputs.push && inputs.tag != '') }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to ghcr.io
+        if: env.PUSH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ startsWith(env.IMAGE, 'ghcr.io/') && 'ghcr.io' || (startsWith(env.IMAGE, 'docker.io/') && 'docker.io' || '') }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+
+      - name: Build${{ env.PUSH == 'true' && ' and push' || '' }}
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: packaging/docker/helper.Dockerfile
+          platforms: linux/amd64
+          build-args: FUGUE_JOBS=4
+          push: ${{ env.PUSH == 'true' }}
+          tags: |
+            ${{ env.IMAGE }}:${{ env.TAG || 'dev' }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Put the digest in the release notes
+        if: env.PUSH == 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### Container image"
+            echo
+            echo "\`${IMAGE}:${TAG}\` (CUDA, x86_64), digest \`${DIGEST}\`:"
+            echo "\`docker pull ${IMAGE}@${DIGEST}\`"
+          } >"$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >>"$GITHUB_STEP_SUMMARY"
+          # package.yml creates the release; this run may be first, so wait for it.
+          for _ in $(seq 40); do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              { gh release view "$TAG" --json body --jq .body; echo; cat "$RUNNER_TEMP/notes.md"; } >"$RUNNER_TEMP/body.md"
+              gh release edit "$TAG" --notes-file "$RUNNER_TEMP/body.md"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::no release $TAG to write the digest into; it is in the job summary"

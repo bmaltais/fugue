@@ -96,6 +96,8 @@ private:
     void post(const QString &op, const QJsonObject &body, Answer answer, bool mayStart = false);
     void sendPost(const QString &op, const QJsonObject &body, Answer answer);
     QString address() const;
+    bool keyMayTravel() const;
+    Error clearKeyRefused() const;
     bool launched() const { return !m_options.program.isEmpty() && m_instance.address.isEmpty(); }
     using Ready = std::function<void(const QString &why)>;
     void whenUp(Ready ready);

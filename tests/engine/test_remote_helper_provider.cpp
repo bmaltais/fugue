@@ -181,6 +181,24 @@ private slots:
         QVERIFY2(described.errors().first().message.contains(QStringLiteral("key")), qPrintable(why(described)));
     }
 
+    void aKeyIsNeverSentInClearToAPublicAddress() {
+        ProviderInstance pod;
+        pod.name = QStringLiteral("pod");
+        pod.type = QStringLiteral("fugue-helper");
+        pod.key = QString::fromLatin1(kKey);
+        for (const char *address : {"http://203.0.113.5:8787", "http://pod-8765.proxy.runpod.net"}) {
+            pod.address = QString::fromLatin1(address);
+            const auto remote = createProvider(pod);
+            QVERIFY(remote.ok());
+            const Result<Description> described = await<Description>([&](Reply<Description> r) { remote.value()->describe(r); });
+            QVERIFY(!described.ok());
+            QCOMPARE(described.errors().first().code, QStringLiteral("insecure_address"));
+            QVERIFY2(described.errors().first().message.contains(QStringLiteral("https")) || described.errors().first().hint.contains(QStringLiteral("https")),
+                     qPrintable(why(described)));
+        }
+        // Without a key nothing secret travels, so the same address is only unreachable here (nothing answers).
+    }
+
     void aHostThatIsNotThereIsUnreachable() {
         Host host;
         const auto remote = provider(host);

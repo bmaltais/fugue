@@ -14,6 +14,7 @@
 #include <QUrl>
 
 #include "engine/helper_provider.h"
+#include "engine/remote_request.h"
 
 namespace fugue {
 
@@ -151,6 +152,15 @@ Error RemoteHelperProvider::unreachable(const QString &why) const {
                                                                                               : QStringLiteral("the provider")));
 }
 
+// A key goes in clear only to the person's own network (remote::keyMayGoInClear); a public address needs https.
+bool RemoteHelperProvider::keyMayTravel() const { return m_instance.key.isEmpty() || remote::keyMayGoInClear(QUrl(address())); }
+
+Error RemoteHelperProvider::clearKeyRefused() const {
+    return makeError(QStringLiteral("insecure_address"),
+                     QStringLiteral("%1 (%2): the key would go in clear text to a public address.").arg(m_instance.name, address()),
+                     QStringLiteral("Use an https:// address; http:// is only for this machine, a private network or a tailnet."));
+}
+
 QNetworkReply *RemoteHelperProvider::request(const QString &method, const QString &path, const QByteArray &body) {
     QNetworkRequest request(QUrl(address() + path));
     if (path.endsWith(QLatin1String("/describe")) && isPairedHelper(m_instance))
@@ -180,6 +190,8 @@ Result<QJsonObject> RemoteHelperProvider::parse(QNetworkReply *reply) const {
 }
 
 void RemoteHelperProvider::sendPost(const QString &op, const QJsonObject &body, Answer answer) {
+    if (!keyMayTravel())
+        return later(Reply<QJsonObject>(std::move(answer)), Result<QJsonObject>(clearKeyRefused()));
     QNetworkReply *reply = request(QStringLiteral("POST"), QStringLiteral("/fugue/v1/") + op,
                                    QJsonDocument(body).toJson(QJsonDocument::Compact));
     connect(reply, &QNetworkReply::finished, this, [this, reply, answer = std::move(answer)] {
@@ -418,6 +430,8 @@ void RemoteHelperProvider::fetch(const QString &id) {
             if (download.size < 0 || download.size > kMaxDownloadBytes)
                 return self->fail(id, makeError(QStringLiteral("node_failed"),
                                                 QStringLiteral("%2 gave no usable size for %1.").arg(download.name, self->m_options.where)));
+            if (!self->keyMayTravel())
+                return self->fail(id, self->clearKeyRefused());
             QNetworkReply *reply = self->request(QStringLiteral("GET"),
                                                  QStringLiteral("/fugue/v1/result/%1/%2").arg(QString::fromLatin1(QUrl::toPercentEncoding(id))).arg(download.file), {});
             const std::shared_ptr<std::function<void()>> next = again.lock();

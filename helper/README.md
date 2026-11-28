@@ -256,6 +256,23 @@ Tests: `helper/test/fetch_test.cpp` (no engine; `cmake --build build-helper-cpu 
 build-helper-cpu`) runs the program against a server on loopback through a seam of its own, and `smoke-http.sh` runs the endpoints and
 the startup refusals through the built helper.
 
+## Container image
+
+`packaging/docker/helper.Dockerfile` builds the CUDA helper (x86_64, the portable architectures of `bin/package-helper`: sm_75, 86, 89, 120 with PTX for the rest) into an image for a rented GPU such as a RunPod pod (#735). `bin/build-helper-image [tag]` builds it locally with docker or podman (`FUGUE_IMAGE_CPUS=0-3` limits a docker build's cores); `.github/workflows/helper-image.yml` publishes `ghcr.io/bmaltais/fugue-helper:<tag>` and `:latest` on a `v*` tag, with the digest in the release notes. The image holds the binary on `nvidia/cuda:12.9.1-runtime-ubuntu22.04` (pinned by digest), runs as the non-root user `fugue` (uid 10001), and has no GPU driver: the container runtime brings it.
+
+```sh
+docker run --rm --gpus all -p 8765:8765 \
+  -e FUGUE_HELPER_KEY="$(openssl rand -hex 24)" -v fugue-models:/workspace/models \
+  ghcr.io/bmaltais/fugue-helper:latest
+```
+
+- **Key:** `FUGUE_HELPER_KEY`, or `FUGUE_HELPER_KEY_FILE` naming a mounted secret (its first line, trimmed). The entrypoint refuses to start with no key or one under 32 bytes, copies it to a 0600 file for `--key-file` and removes it from the environment of the helper.
+- **Other settings:** `PORT` (8765), `FUGUE_MODELS` (`/workspace/models`, folders separated by `:`), `FUGUE_HELPER_ARGS` (extra helper options, split on spaces, such as `--cache /workspace/cache`).
+- **It listens on `0.0.0.0`.** Elsewhere the README says to bind the tailnet address; inside a container `0.0.0.0` is the container's own network, and the platform is the edge: publish the port only through something that terminates TLS (a RunPod pod's `https://<pod>-<port>.proxy.runpod.net`; a reverse proxy), and give the provider that `https://` address. Fugue sends the key in clear only to loopback, private, link-local and tailnet addresses (spec 8.8): a public `http://` address is refused.
+- **RunPod:** the proxy ends TLS and cuts a request that sends no bytes for about 100 s, and probably caps a request near 100 MB: a long generation is polled (`status`), as Fugue already does, and large inputs should be small. The entrypoint never prints its environment (RunPod puts `RUNPOD_API_KEY` there). The image is for linux/amd64 only. The registry is the workflow's `HELPER_IMAGE` variable or its `image` input (GHCR by default, `docker.io/<user>/fugue-helper` for Docker Hub).
+- **Health:** the image's `HEALTHCHECK` is a TCP connect to the port, because `describe` needs the key and the helper has no key-less route.
+- **Volume:** `/workspace` is the volume; the user `fugue` must be able to write it (a volume made by root needs `chown 10001`).
+
 ## Video (Wan)
 
 A context that makes video is run with the same operations and capabilities as an image model

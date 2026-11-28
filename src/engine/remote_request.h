@@ -89,6 +89,12 @@ QString originOf(const QUrl &url);
 bool loopbackHost(const QString &host);
 // Whether a key may be sent to this URL: https, or a loopback host (a fake in a test, a service on this machine).
 bool keyTransportOk(const QUrl &url);
+// The fugue-helper's wider rule (a helper on a paired host is reached over a tailnet or a LAN, #735): https, or http to
+// the person's own network: loopback, private (RFC 1918, fc00::/7, which holds Tailscale's IPv6 range), link-local and
+// tailnet (100.64/10) addresses, and the names that resolve only there (localhost, *.local, *.internal, *.ts.net, a
+// single-label name such as a MagicDNS short name). A public address or a dotted public name needs https.
+// keyTransportOk stays as it was for the other providers.
+bool keyMayGoInClear(const QUrl &url);
 
 } // namespace remote
 } // namespace fugue

@@ -101,5 +101,17 @@ bool loopbackHost(const QString &host) {
 
 bool keyTransportOk(const QUrl &url) { return url.scheme() == QLatin1String("https") || loopbackHost(url.host()); }
 
+bool keyMayGoInClear(const QUrl &url) {
+    if (url.scheme() == QLatin1String("https"))
+        return true;
+    const QString host = url.host();
+    if (url.scheme() != QLatin1String("http") || host.isEmpty())
+        return false;
+    QHostAddress address;
+    if (address.setAddress(host)) // the unspecified address is no place to send a key
+        return isLocalHost(host) && !address.isNull() && address != QHostAddress::Any && address != QHostAddress::AnyIPv4;
+    return isLocalHost(host) || host.endsWith(QLatin1String(".ts.net"), Qt::CaseInsensitive) || !host.contains(QLatin1Char('.'));
+}
+
 } // namespace remote
 } // namespace fugue

@@ -1,0 +1,5 @@
+*
+!bin/build-helper
+!bin/package-helper
+!helper
+!packaging/docker

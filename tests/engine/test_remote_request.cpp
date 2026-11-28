@@ -155,6 +155,22 @@ private slots:
             QVERIFY2(remote::keyTransportOk(QUrl(url)), url);
         QVERIFY(!remote::loopbackHost(QStringLiteral("localhost.example.com")));
     }
+    void theHelperMaySendItsKeyInClearOnlyOnTheOwnNetworkAndOtherProvidersKeepTheirRule() {
+        for (const char *url : {"https://abc-8765.proxy.runpod.net", "https://203.0.113.5", "http://localhost:8765", "http://127.0.0.1:1", "http://[::1]:9",
+                                "http://10.0.0.4:8765", "http://172.16.3.1", "http://192.168.1.5:8787", "http://100.84.169.13:8787", "http://100.64.0.1",
+                                "http://[fd7a:115c:a1e0::1]:8765", "http://[fd12::1]", "http://gx10-f5f4:8787", "http://gx10.tail1234.ts.net:8787",
+                                "http://spark.local", "http://box.internal"})
+            QVERIFY2(remote::keyMayGoInClear(QUrl(url)), url);
+        for (const char *url : {"http://203.0.113.5:8787", "http://8.8.8.8", "http://100.128.0.1", "http://172.32.0.1", "http://[2001:db8::1]",
+                                "http://pod-8765.proxy.runpod.net", "http://example.com", "http://0.0.0.0:8765", "ftp://10.0.0.4", "http://"})
+            QVERIFY2(!remote::keyMayGoInClear(QUrl(url)), url);
+        // The other providers' rule is unchanged: https or this machine, not a private network.
+        QVERIFY(!remote::keyTransportOk(QUrl("http://10.0.0.4")));
+        QVERIFY(!remote::keyTransportOk(QUrl("http://100.84.169.13")));
+        QVERIFY(!remote::keyTransportOk(QUrl("http://gx10-f5f4")));
+        QVERIFY(remote::keyTransportOk(QUrl("https://api.example.com")));
+        QVERIFY(remote::keyTransportOk(QUrl("http://127.0.0.1:9")));
+    }
     void aLinkAServiceNamesIsFetchedOnlyOverHttpAndNotFromAnotherMachinesNetwork() {
         QVERIFY(downloadUrlAllowed(QUrl("https://cdn.example.com/a.png"), "api.example.com"));
         QVERIFY(!downloadUrlAllowed(QUrl("file:///mnt/windows/models/huge.safetensors"), "api.example.com"));
