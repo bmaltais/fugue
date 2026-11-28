@@ -398,7 +398,24 @@ private slots:
         QVERIFY(disabled.first().hint.contains("--cache"));
     }
 
-    void aStopAsksTheHostToCancelAndKeepsItsPart() {
+    void aStatusPollThatGetsNoAnswerIsAskedAgain() {
+        const auto script = scriptFetch({"running:10", "done"}, QJsonArray{entry("vae/ae.safetensors", 4000, kHash)});
+        auto failures = std::make_shared<int>(0);
+        m_host.on("POST", "/fugue/v1/fetch_status", [script, failures](const HttpRequest &) {
+            if (++*failures <= 2) // two polls lost: a hiccup of the line
+                return HttpResponse{502, json({{"error", QJsonObject{{"code", "x"}, {"message", "bad gateway"}}}})};
+            const QString state = script->states.value(std::min<int>(script->polls++, int(script->states.size()) - 1));
+            return HttpResponse{200, json({{"name", script->fetchBody.value("name")}, {"state", state.section(':', 0, 0)}, {"size", 4000}, {"received", 10}})};
+        });
+        HostModelCache kept = cache();
+        QVERIFY(fetchOnHost(instance(), fetchJob(), {}, [] { return false; }, reach(), 20, &kept).isEmpty());
+        // Four lost polls in a row end it.
+        *failures = -100;
+        m_host.on("POST", "/fugue/v1/fetch_status", [](const HttpRequest &) { return HttpResponse{502, json({{"error", QJsonObject{{"code", "x"}, {"message", "bad gateway"}}}})}; });
+        QCOMPARE(fetchOnHost(instance(), fetchJob(), {}, [] { return false; }, reach(), 20, &kept).size(), 1);
+    }
+
+    void aStopAsksTheHostToCancel() {
         const auto script = scriptFetch({"running:100"});
         int calls = 0;
         const Errors errors = fetchOnHost(instance(), fetchJob(), {}, [&calls] { return ++calls > 2; }, reach(), 20);

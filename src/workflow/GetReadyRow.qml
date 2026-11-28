@@ -43,12 +43,14 @@ Rectangle {
     property bool choiceLocked: false
     signal choiceMoved(bool useDisk)
     // Get it on a paired host (#735 step 2): when a host can fetch the file itself, "Download here | Get it on <host>" as a second choice under the row.
-    // `hostName` is that host ("" when none can); `hostOn` the choice; `hostLine` says what it does (source, its free room). Nothing happens until the sheet's yes.
-    property string hostName
-    property bool hostOn: false
+    // `hostNames` are the hosts that can (all of them are offered, in the user's order), `hostChosen` the one picked ("" is here); `hostLine` says what
+    // it does (source, its free room) and `hostPinned` that the workflow's nodes run there (why it is the default). Nothing happens until the sheet's yes.
+    property var hostNames: []
+    property string hostChosen
     property string hostLine
+    property bool hostPinned: false
     property bool hostLocked: false
-    signal hostMoved(bool onHost)
+    signal hostMoved(string host)
     // A kept `.part` of this download (not while it runs): the row's trash button deletes it, with `deleteTip` as its tooltip and name.
     property bool canDeletePartial: false
     property string deleteTip
@@ -191,11 +193,11 @@ Rectangle {
         }
         Text {
             objectName: "getReadyHostLine"
-            visible: row.hostName !== "" && row.hostOn
+            visible: row.hostNames.length > 0 && row.hostChosen !== ""
             Layout.fillWidth: true
             Layout.leftMargin: 6 * row.u
             Layout.rightMargin: 5 * row.u
-            text: row.hostLine
+            text: row.hostLine + (row.hostPinned ? " " + qsTr("The workflow's nodes run there.") : "")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: row.look.label
@@ -204,17 +206,17 @@ Rectangle {
         KitSegmented {
             id: hostBox
             objectName: "getReadyHost-" + row.title
-            visible: row.hostName !== "" && row.choice !== "disk" && !row.running
+            visible: row.hostNames.length > 0 && row.choice !== "disk" && !row.running
             Layout.leftMargin: 6 * row.u
             Layout.topMargin: 0.5 * row.u
             look: row.look
-            options: [qsTr("Download here"), qsTr("Get it on %1").arg(row.hostName)]
-            optionNames: ["getReadyHostHere-" + row.title, "getReadyHostOn-" + row.title]
-            currentIndex: row.hostOn ? 1 : 0
+            options: [qsTr("Download here")].concat(row.hostNames.map(name => qsTr("Get it on %1").arg(name)))
+            optionNames: ["getReadyHostHere-" + row.title].concat(row.hostNames.map(name => "getReadyHostOn-" + name + "-" + row.title))
+            currentIndex: Math.max(0, row.hostNames.indexOf(row.hostChosen) + 1)
             enabled: !row.hostLocked
             keepsEnter: false
             text: qsTr("Where to get it: %1").arg(row.title)
-            onMoved: index => row.hostMoved(index === 1)
+            onMoved: index => row.hostMoved(index === 0 ? "" : row.hostNames[index - 1])
         }
         KitProgress {
             objectName: "getReadyProgress-" + row.title

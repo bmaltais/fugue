@@ -263,11 +263,12 @@ Popup {
                                 downloadText: modelData.sizeKnown ? qsTr("Download %1").arg(modelData.size) : qsTr("Download")
                                 choiceLocked: sheet.view.busy === true
                                 onChoiceMoved: useDisk => sheet.sheetModel.setChoice(modelData.hash, useDisk)
-                                hostName: hasHostOffer ? modelData.fetchOffers[0].host : ""
-                                hostOn: hasHostOffer && modelData.fetchOn !== ""
-                                hostLine: hasHostOffer ? modelData.fetchOffers[0].line : ""
+                                hostNames: hasHostOffer ? modelData.fetchOffers.map(offer => offer.host) : []
+                                hostChosen: hasHostOffer ? modelData.fetchOn : ""
+                                hostLine: hasHostOffer ? (modelData.fetchOffers.find(offer => offer.host === modelData.fetchOn) || modelData.fetchOffers[0]).line : ""
+                                hostPinned: hasHostOffer && modelData.fetchPinned === true
                                 hostLocked: sheet.view.busy === true || sheet.sheetModel.phase !== "review"
-                                onHostMoved: onHost => sheet.sheetModel.setFetchHost(modelData.hash, onHost && hasHostOffer ? modelData.fetchOffers[0].host : "")
+                                onHostMoved: host => sheet.sheetModel.setFetchHost(modelData.hash, host)
                                 canDeletePartial: modelData.partial === true && !running
                                 deleteTip: qsTr("Delete the partial download (%1)").arg(modelData.partialSize)
                                 onDeletePartialRequested: sheet.sheetModel.deletePartial(modelData.hash)

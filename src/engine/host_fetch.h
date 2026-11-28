@@ -43,7 +43,7 @@ struct HostFetchJob {
 };
 
 // Fetches on `instance`, blocking with its own event loop (call it from a thread that may block). `progress` hears received and total
-// (at most every `pollMs`); `cancelled` is polled, and a stop asks the host to cancel (its `.part` stays for a resume). On success the host's
+// (at most every `pollMs`); `cancelled` is polled, and a stop asks the host to cancel (asked again on each poll until it says it stopped; the host removes the part). A status poll that gets no answer is asked again up to 3 times. On success the host's
 // list is read again and kept (HostModelCache::record) so the file shows as there. Errors: download_failed with the host's words, cancelled,
 // provider_unreachable. `make`, `pollMs` and `keepIn` (the cache the new list goes to; default the shared one) are for tests.
 Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, const std::function<void(qint64 received, qint64 total)> &progress,

@@ -33,12 +33,15 @@
 #include <thread>
 #include <vector>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-#include "httplib.h"
+#include "http_get.h"
 #include "json.hpp"
 #include "sha256.h"
 
@@ -50,7 +53,10 @@ using nlohmann::json;
 // The parts of an https URL the allow-list looks at.
 struct SourceUrl {
     std::string scheme, host, path; // path from the first "/", without query
+    std::string query;              // a redirect's signed query (without "?"); a source has none
     int port = 0;                   // 0: the scheme's own
+    // What a request line carries: the path, and the query of a redirect.
+    std::string target() const { return query.empty() ? path : path + "?" + query; }
 };
 
 inline std::string lowerCase(std::string text) {
@@ -59,10 +65,22 @@ inline std::string lowerCase(std::string text) {
     return text;
 }
 
-// scheme://host[:port]/path, no user info, no query or fragment (a source needs none); false for anything else.
-inline bool parseSourceUrl(const std::string &text, SourceUrl &out) {
+// scheme://host[:port]/path, no user info, no fragment; a query only with `allowQuery` (a redirect's: Hugging Face's CDN links carry a
+// signed one; a source Fugue names has none); false for anything else. The checks for an encoded dot, slash or backslash are on the path alone.
+inline bool parseSourceUrl(const std::string &whole, SourceUrl &out, bool allowQuery = false) {
+    out = SourceUrl();
+    std::string text = whole;
+    if (const size_t mark = text.find('?'); mark != std::string::npos) {
+        if (!allowQuery)
+            return false;
+        out.query = text.substr(mark + 1);
+        text.erase(mark);
+        if (out.query.empty() || out.query.size() > 4096 || out.query.find_first_of(" \t\r\n\\#\"<>") != std::string::npos ||
+            std::any_of(out.query.begin(), out.query.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) == 0x7f; }))
+            return false;
+    }
     const size_t schemeEnd = text.find("://");
-    if (schemeEnd == std::string::npos || text.find_first_of(" \t\r\n\\?#") != std::string::npos)
+    if (schemeEnd == std::string::npos || text.find_first_of(" \t\r\n\\#") != std::string::npos)
         return false;
     out.scheme = lowerCase(text.substr(0, schemeEnd));
     const size_t pathStart = text.find('/', schemeEnd + 3);
@@ -109,23 +127,111 @@ struct FetchConfig {
     int retries = 3;                         // a break is resumed this many times
     int retryDelayMs = 2000;
     size_t queueMost = 8;
+    int64_t reserveBytes = -1;               // disk space never used by the cache; -1: the smaller of 20 GB and 10% of the disk
+    int graceSeconds = 120;                  // the deadline's fixed part
+    uint64_t minRate = 131072;               // bytes a second a download must average over its whole time (plus 2 minutes' grace); 0: no deadline
+    bool pinAddresses = true;                // resolve a source's host first and refuse a private, loopback or link-local address
 };
+
+// Whether an address is one a public source would never have: loopback, private, link-local, carrier-grade NAT (a tailnet), multicast, unspecified.
+inline bool privateAddress(const sockaddr *address) {
+    if (address->sa_family == AF_INET) {
+        const uint32_t ip = ntohl(reinterpret_cast<const sockaddr_in *>(address)->sin_addr.s_addr);
+        const auto in = [ip](uint32_t net, int bits) { return (ip >> (32 - bits)) == (net >> (32 - bits)); };
+        return in(0x00000000, 8) || in(0x0a000000, 8) || in(0x64400000, 10) || in(0x7f000000, 8) || in(0xa9fe0000, 16) || in(0xac100000, 12) ||
+               in(0xc0000000, 24) || in(0xc0a80000, 16) || in(0xc6120000, 15) || ip >= 0xe0000000;
+    }
+    if (address->sa_family == AF_INET6) {
+        const unsigned char *b = reinterpret_cast<const sockaddr_in6 *>(address)->sin6_addr.s6_addr;
+        bool zeros = true;
+        for (int i = 0; i < 15; ++i)
+            zeros = zeros && b[i] == 0;
+        if (zeros && (b[15] == 0 || b[15] == 1))
+            return true; // :: and ::1
+        if ((b[0] & 0xfe) == 0xfc || b[0] == 0xff || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80))
+            return true; // fc00::/7, multicast, fe80::/10
+        bool mapped = true;
+        for (int i = 0; i < 10; ++i)
+            mapped = mapped && b[i] == 0;
+        if (mapped && b[10] == 0xff && b[11] == 0xff) { // ::ffff:a.b.c.d
+            sockaddr_in v4 {};
+            v4.sin_family = AF_INET;
+            std::memcpy(&v4.sin_addr, b + 12, 4);
+            return privateAddress(reinterpret_cast<const sockaddr *>(&v4));
+        }
+        return false;
+    }
+    return true;
+}
+
+// The addresses `host` resolves to; empty `why` and one printable address when all are public, else why not.
+inline std::string publicAddressOf(const std::string &host, std::string &ip) {
+    addrinfo hints {};
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo *found = nullptr;
+    if (::getaddrinfo(host.c_str(), nullptr, &hints, &found) != 0 || !found)
+        return "cannot resolve " + host;
+    std::string why;
+    for (const addrinfo *each = found; each; each = each->ai_next) {
+        if (privateAddress(each->ai_addr)) {
+            why = host + " resolves to a private, loopback or link-local address";
+            break;
+        }
+        if (ip.empty()) {
+            char text[INET6_ADDRSTRLEN] = {};
+            const void *raw = each->ai_family == AF_INET ? static_cast<const void *>(&reinterpret_cast<const sockaddr_in *>(each->ai_addr)->sin_addr)
+                                                         : static_cast<const void *>(&reinterpret_cast<const sockaddr_in6 *>(each->ai_addr)->sin6_addr);
+            if (::inet_ntop(each->ai_family, raw, text, sizeof text))
+                ip = text;
+        }
+    }
+    ::freeaddrinfo(found);
+    return why;
+}
+
+// An --fetch-hosts entry: a lower-case DNS name with at least one dot; no IP literal, no port, no single label ("localhost", "nas").
+inline bool plausibleFetchHost(const std::string &host) {
+    if (host.size() < 4 || host.size() > 253 || host.find('.') == std::string::npos || host.front() == '.' || host.back() == '.')
+        return false;
+    if (host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != std::string::npos)
+        return false;
+    return std::any_of(host.begin(), host.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)); }); // 1.2.3.4 is a literal
+}
+
+// "" when `cache` neither equals, contains nor lies inside any of `roots` (an eviction there could remove the person's own files), else why.
+inline std::string cacheOverlap(const fs::path &cache, const std::vector<fs::path> &roots) {
+    std::error_code ec;
+    const fs::path c = fs::weakly_canonical(fs::absolute(cache), ec);
+    for (const fs::path &root : roots) {
+        const fs::path r = fs::weakly_canonical(fs::absolute(root), ec);
+        const fs::path down = c.lexically_relative(r), up = r.lexically_relative(c);
+        const bool inside = !down.empty() && *down.begin() != "..";
+        const bool contains = !up.empty() && *up.begin() != "..";
+        if (inside || contains)
+            return "the cache " + c.string() + " " + (c == r ? "is" : inside ? "is inside" : "contains") + " the models folder " + r.string() +
+                   ": use a folder of its own, since the cache removes its own files to make room";
+    }
+    return {};
+}
 
 class Fetcher {
 public:
     using Learned = std::function<void(const std::string &path, const std::string &sha)>;
-    using HaveHash = std::function<bool(const std::string &sha)>;
+    using HaveHash = std::function<bool(const std::string &name, const std::string &sha)>;
     using Busy = std::function<bool()>;
 
-    // `have`: a file of this content is under one of the helper's roots already. `learned`: a file was put in place. `busy`: a job
+    // `have`: a file of this content is under one of the helper's roots already, at that name (a file at another name is not "it"). `learned`: a file was put in place. `busy`: a job
     // is running or queued (its files are in use: nothing is evicted then).
     Fetcher(FetchConfig config, HaveHash have = {}, Learned learned = {}, Busy busy = {})
         : m_config(std::move(config)), m_have(std::move(have)), m_learned(std::move(learned)), m_busy(std::move(busy)) {
         if (!m_config.cache.empty()) {
             std::error_code ec;
             m_config.cache = fs::absolute(m_config.cache).lexically_normal();
-            fs::create_directories(m_config.cache, ec);
+            fs::create_directories(m_config.cache / ".parts", ec);
             m_canonCache = fs::weakly_canonical(m_config.cache, ec);
+            loadManifest();
+            m_used = walkBytes(); // once; kept up to date as bytes arrive and files go
+            sweepParts(true);
         }
     }
 
@@ -157,7 +263,7 @@ public:
             return out;
         out["tls"] = tlsBuilt();
         out["free_bytes"] = freeBytes();
-        out["used_bytes"] = usedBytes();
+        out["used_bytes"] = m_used.load();
         out["quota_bytes"] = m_config.maxBytes ? json(m_config.maxBytes) : json();
         out["hosts"] = allowedHosts();
         return out;
@@ -192,12 +298,14 @@ public:
         const auto known = m_fetches.find(name);
         if (known != m_fetches.end() && (known->second->state == "queued" || known->second->state == "running"))
             return known->second->toJson(); // joins the one in flight
-        if (m_have && m_have(sha)) {
+        if (m_have && m_have(name, sha)) {
             Fetch done;
             done.name = name;
             done.state = "done";
             done.size = done.received = size;
+            done.finishedAt = std::chrono::steady_clock::now();
             m_fetches[name] = std::make_shared<Fetch>(done);
+            trim();
             return m_fetches[name]->toJson();
         }
         size_t waiting = 0;
@@ -246,6 +354,7 @@ public:
         Fetch &fetch = *found->second;
         if (fetch.state == "queued") {
             fetch.state = "cancelled";
+            fetch.finishedAt = std::chrono::steady_clock::now();
             m_queue.erase(std::remove(m_queue.begin(), m_queue.end(), found->second), m_queue.end());
         } else if (fetch.state == "running") {
             fetch.cancel = true;
@@ -270,12 +379,20 @@ public:
         return hosts;
     }
 
+    // The file types a host will fetch: not the pickle formats (.pkl, .ckpt, .pt, .pt2, .pth, and .bin, which is torch's by default), whose
+    // loading can run code. Fugue offers a host fetch only for these too.
+    static bool fetchableExtension(const std::string &extension) {
+        const std::string ext = lowerCase(extension);
+        return ext == ".safetensors" || ext == ".gguf" || ext == ".sft" || ext == ".json";
+    }
+
     // ---- the checks, public for the tests ----
 
     // "" when `name` is a relative path of a model file under the cache, else why not. A link under the cache that leads out of it is out.
     std::string checkName(const std::string &name) const {
-        if (name.empty() || name.size() > 400 || name.front() == '/' || name.find('\\') != std::string::npos || name.find('\0') != std::string::npos)
-            return "the name \"" + name + "\" is not a relative path";
+        if (name.empty() || name.size() > 400 || name.front() == '/' || name.find('\\') != std::string::npos ||
+            std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) == 0x7f; }))
+            return "the name is not a relative path (a control character, a backslash or a leading slash)";
         const fs::path path(name);
         size_t parts = 0;
         for (const fs::path &part : path) {
@@ -286,10 +403,8 @@ public:
         }
         if (parts < 2)
             return "the name \"" + name + "\" must name the model's folder first (\"diffusion_models/file.gguf\")";
-        static const char *const known[] = {".safetensors", ".gguf", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".sft", ".pkl", ".json"};
-        const std::string ext = lowerCase(path.extension().string());
-        if (std::find_if(std::begin(known), std::end(known), [&ext](const char *each) { return ext == each; }) == std::end(known))
-            return "the name \"" + name + "\" is not a model file";
+        if (!fetchableExtension(path.extension().string()))
+            return "the name \"" + name + "\" is not a file type fetched (.safetensors, .gguf, .sft, and a tokenizer's .json; pickle formats such as .ckpt, .pt, .pth, .pkl and .bin can run code when loaded)";
         if (!m_config.cache.empty()) {
             std::error_code ec;
             const fs::path canonical = fs::weakly_canonical(m_config.cache / path, ec);
@@ -368,12 +483,13 @@ private:
         std::string name, source, sha, state = "queued", error, errorCode, phase;
         uint64_t size = 0;
         std::atomic<uint64_t> received{0};
+        std::chrono::steady_clock::time_point finishedAt{};
         fs::path path;
         bool cancel = false;
         Fetch() = default;
         Fetch(const Fetch &other)
             : name(other.name), source(other.source), sha(other.sha), state(other.state), error(other.error), errorCode(other.errorCode), phase(other.phase),
-              size(other.size), received(other.received.load()), path(other.path), cancel(other.cancel) {}
+              size(other.size), received(other.received.load()), finishedAt(other.finishedAt), path(other.path), cancel(other.cancel) {}
         json toJson() const {
             json out{{"name", name}, {"state", state}, {"received", received.load()}, {"size", size}};
             if (!phase.empty() && state == "running")
@@ -404,27 +520,57 @@ private:
                    : "only the test server is allowed";
     }
 
-    // Under m_mutex: only the newest 32 finished downloads are remembered.
+    // Under m_mutex: only the newest 32 finished downloads are remembered, the oldest finished going first.
     void trim() {
-        std::vector<std::string> finished;
+        std::vector<std::pair<std::chrono::steady_clock::time_point, std::string>> finished;
         for (const auto &[key, each] : m_fetches)
             if (each->state != "queued" && each->state != "running")
-                finished.push_back(key);
+                finished.emplace_back(each->finishedAt, key);
+        std::sort(finished.begin(), finished.end());
         for (size_t i = 0; i + 32 < finished.size(); ++i)
-            m_fetches.erase(finished[i]);
+            m_fetches.erase(finished[i].second);
     }
 
-    uint64_t freeBytes() const {
-        struct statvfs st {};
-        uint64_t disk = ::statvfs(m_config.cache.c_str(), &st) == 0 ? static_cast<uint64_t>(st.f_bavail) * st.f_frsize : 0;
-        if (!m_config.maxBytes)
-            return disk;
-        const uint64_t used = usedBytes();
-        return std::min(disk, m_config.maxBytes > used ? m_config.maxBytes - used : 0);
+    fs::path partPath(const std::string &sha) const { return m_config.cache / ".parts" / (sha + ".part"); }
+    fs::path manifestPath() const { return m_config.cache / ".fetched.json"; }
+
+    // The files this fetcher put in place, by name: {sha256, size}. Only these are ever evicted; whatever else sits in the folder is not ours.
+    void loadManifest() {
+        std::ifstream in(manifestPath());
+        const json doc = json::parse(in, nullptr, false);
+        if (doc.is_discarded() || !doc.is_object())
+            return;
+        std::lock_guard<std::mutex> lock(m_manifestMutex);
+        for (const auto &[name, entry] : doc.items())
+            if (entry.is_object() && entry.contains("sha256") && entry["sha256"].is_string() && entry.contains("size") && entry["size"].is_number_unsigned())
+                m_manifest[name] = {entry["sha256"].get<std::string>(), entry["size"].get<uint64_t>()};
+    }
+    // Under m_manifestMutex.
+    void saveManifest() const {
+        json doc = json::object();
+        for (const auto &[name, entry] : m_manifest)
+            doc[name] = {{"sha256", entry.first}, {"size", entry.second}};
+        const fs::path temp = manifestPath().string() + ".tmp";
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            out << doc.dump(1) << "\n";
+        }
+        std::error_code ec;
+        fs::rename(temp, manifestPath(), ec);
+    }
+    void remember(const std::string &name, const std::string &sha, uint64_t size) {
+        std::lock_guard<std::mutex> lock(m_manifestMutex);
+        m_manifest[name] = {sha, size};
+        saveManifest();
+    }
+    void forget(const std::string &name) {
+        std::lock_guard<std::mutex> lock(m_manifestMutex);
+        if (m_manifest.erase(name))
+            saveManifest();
     }
 
-    // The bytes of the cache's files, `.part` included.
-    uint64_t usedBytes() const {
+    // The bytes of the cache's files, walked once at start; then kept by the receiver and by removeFile.
+    uint64_t walkBytes() const {
         uint64_t total = 0;
         std::error_code ec;
         for (fs::recursive_directory_iterator it(m_config.cache, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
@@ -435,34 +581,95 @@ private:
         return total;
     }
 
-    // Makes `need` more bytes fit the quota and the disk by removing the least recently used cache files, unless a job runs. False if it cannot.
+    // Removes a regular file of the cache and takes its bytes off the count.
+    void removeFile(const fs::path &path) {
+        std::error_code ec;
+        if (fs::is_symlink(path, ec) || !fs::is_regular_file(path, ec))
+            return;
+        const uint64_t size = fs::file_size(path, ec);
+        if (fs::remove(path, ec))
+            m_used -= std::min<uint64_t>(m_used.load(), size);
+    }
+
+    // Parts of downloads nobody is making (older than a day, or `all` older than an hour at start), so a cache does not fill with them.
+    void sweepParts(bool atStart) {
+        std::set<std::string> active;
+        if (!atStart) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const auto &[key, each] : m_fetches)
+                if (each->state == "queued" || each->state == "running")
+                    active.insert(each->sha);
+        }
+        std::error_code ec;
+        const auto limit = std::chrono::hours(atStart ? 1 : 24);
+        for (fs::directory_iterator it(m_config.cache / ".parts", ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string stem = it->path().stem().string();
+            std::error_code e2;
+            const auto age = fs::file_time_type::clock::now() - it->last_write_time(e2);
+            if (it->path().extension() == ".part" && !active.count(stem) && !e2 && age > limit)
+                removeFile(it->path());
+        }
+    }
+
+    // Disk space kept free of the cache, however big the quota is.
+    uint64_t reserve() const {
+        if (m_config.reserveBytes >= 0)
+            return static_cast<uint64_t>(m_config.reserveBytes);
+        struct statvfs st {};
+        if (::statvfs(m_config.cache.c_str(), &st) != 0)
+            return 0;
+        return std::min<uint64_t>(20ull << 30, static_cast<uint64_t>(st.f_blocks) * st.f_frsize / 10);
+    }
+
+    // What the cache may still take: the quota's room and the disk's, less the reserve.
+    uint64_t freeBytes() const {
+        struct statvfs st {};
+        const uint64_t avail = ::statvfs(m_config.cache.c_str(), &st) == 0 ? static_cast<uint64_t>(st.f_bavail) * st.f_frsize : 0;
+        const uint64_t keep = reserve();
+        const uint64_t disk = avail > keep ? avail - keep : 0;
+        if (!m_config.maxBytes)
+            return disk;
+        const uint64_t used = m_used.load();
+        return std::min(disk, m_config.maxBytes > used ? m_config.maxBytes - used : 0);
+    }
+
+    // Makes `need` more bytes fit the quota and the disk by removing stale parts, then the files this fetcher fetched that were used longest ago.
+    // The busy check is made again before each removal; nothing else in the folder is ever touched. False if it cannot.
     bool makeRoom(uint64_t need, const fs::path &keep) {
         if (freeBytes() >= need)
             return true;
         if (m_busy && m_busy())
             return false;
+        sweepParts(false);
+        if (freeBytes() >= need)
+            return true;
         struct Candidate {
+            std::string name;
             fs::path path;
             int64_t atime;
-            uint64_t size;
         };
         std::vector<Candidate> candidates;
-        std::error_code ec;
-        for (fs::recursive_directory_iterator it(m_config.cache, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-            std::error_code e2;
-            if (!it->is_regular_file(e2) || it->is_symlink(e2) || it->path() == keep || it->path().extension() == ".part")
-                continue;
-            struct stat st {};
-            if (::stat(it->path().c_str(), &st) != 0)
-                continue;
-            candidates.push_back({it->path(), static_cast<int64_t>(st.st_atim.tv_sec) * 1000000000 + st.st_atim.tv_nsec, static_cast<uint64_t>(st.st_size)});
+        {
+            std::lock_guard<std::mutex> lock(m_manifestMutex);
+            for (const auto &[name, entry] : m_manifest) {
+                const fs::path path = m_config.cache / name;
+                std::error_code ec;
+                if (path == keep || fs::is_symlink(path, ec) || !fs::is_regular_file(path, ec) || fs::file_size(path, ec) != entry.second)
+                    continue; // not the file that was fetched any more: not ours to remove
+                struct stat st {};
+                if (::stat(path.c_str(), &st) == 0)
+                    candidates.push_back({name, path, static_cast<int64_t>(st.st_atim.tv_sec) * 1000000000 + st.st_atim.tv_nsec});
+            }
         }
         std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.atime < b.atime; });
         for (const Candidate &each : candidates) {
             if (freeBytes() >= need)
                 break;
+            if (m_busy && m_busy())
+                break; // a job started meanwhile: its files are in use
             std::fprintf(stderr, "fugue-helper: cache: removing %s to make room\n", each.path.c_str());
-            fs::remove(each.path, ec);
+            removeFile(each.path);
+            forget(each.name);
         }
         return freeBytes() >= need;
     }
@@ -489,6 +696,7 @@ private:
             }
             std::lock_guard<std::mutex> lock(m_mutex);
             fetch->phase.clear();
+            fetch->finishedAt = std::chrono::steady_clock::now();
             if (ok) {
                 fetch->state = "done";
             } else if (code == "cancelled") {
@@ -532,6 +740,16 @@ private:
         return left == 0;
     }
 
+    // A "kind: text" reason from the transfer, as a code and a message.
+    static void splitReason(const std::string &why, std::string &code, std::string &message) {
+        static const std::map<std::string, std::string> codes{{"size", "fetch_size_mismatch"}, {"quota", "fetch_quota"}, {"gated", "fetch_gated"},
+                                                              {"timeout", "fetch_timeout"}, {"refused", "fetch_refused"}};
+        const size_t colon = why.find(": ");
+        const auto found = colon == std::string::npos ? codes.end() : codes.find(why.substr(0, colon));
+        code = found == codes.end() ? "fetch_failed" : found->second;
+        message = found == codes.end() ? why : why.substr(colon + 2);
+    }
+
     bool download(Fetch &fetch, std::string &code, std::string &message) {
         const auto failWith = [&](const std::string &c, const std::string &m) {
             code = c;
@@ -540,10 +758,13 @@ private:
         };
         std::error_code ec;
         const fs::path target = fetch.path;
-        const fs::path part = fs::path(target.string() + ".part");
+        const fs::path part = partPath(fetch.sha);
         fs::create_directories(target.parent_path(), ec);
+        fs::create_directories(part.parent_path(), ec);
         if (const std::string why = checkName(fetch.name); !why.empty())
             return failWith("input_invalid", why);
+        const auto started = std::chrono::steady_clock::now();
+        const auto deadline = m_config.minRate ? started + std::chrono::seconds(m_config.graceSeconds + fetch.size / m_config.minRate) : std::chrono::steady_clock::time_point{};
 
         // A file by that name already: the right one is done, another is never overwritten.
         if (fs::is_regular_file(target, ec)) {
@@ -564,20 +785,23 @@ private:
 
         uint64_t have = fs::is_regular_file(part, ec) && !fs::is_symlink(part, ec) ? fs::file_size(part, ec) : 0;
         if (have > fetch.size) {
-            fs::remove(part, ec);
+            removeFile(part);
             have = 0;
         }
-        if (!makeRoom(fetch.size - have, target))
-            return failWith("fetch_quota", "there is no room for " + std::to_string(fetch.size) + " bytes in the cache (" + std::to_string(freeBytes()) + " free)" +
-                                               (m_busy && m_busy() ? ", and a job is running so no cached file is removed" : ""));
+        bool keepPart = false; // only a break of the connection keeps the part, for the next try
+        const auto fail = [&](const std::string &c, const std::string &m) {
+            if (!keepPart)
+                removeFile(part);
+            return failWith(c, m);
+        };
 
         Sha256 hash;
         if (have > 0) {
             phase(fetch, "verifying");
             if (!hashInto(part, have, hash, fetch)) {
                 if (stopped(fetch))
-                    return failWith("cancelled", "stopped");
-                fs::remove(part, ec);
+                    return fail("cancelled", "stopped");
+                removeFile(part);
                 hash = Sha256();
                 have = 0;
             }
@@ -586,36 +810,43 @@ private:
         fetch.received = have;
 
         int attempts = 0;
-        for (;;) {
+        while (have < fetch.size) { // a part that is whole needs no transfer
             std::string why;
-            const int result = transfer(fetch, part, have, hash, why);
+            const int result = transfer(fetch, target, part, have, hash, why, deadline);
             if (result == kDone)
                 break;
             if (result == kCancelled)
-                return failWith("cancelled", "stopped");
-            if (result == kFatal)
-                return failWith(why.compare(0, 4, "size") == 0 ? "fetch_size_mismatch" : "fetch_failed", why);
+                return fail("cancelled", "stopped");
+            if (result == kFatal) {
+                std::string c, m;
+                splitReason(why, c, m);
+                return fail(c, m);
+            }
             if (result == kRestart) { // the server does not do ranges: from the start
-                fs::remove(part, ec);
+                removeFile(part);
                 hash = Sha256();
                 have = 0;
                 fetch.received = 0;
             }
-            if (++attempts > m_config.retries)
-                return failWith("fetch_failed", why.empty() ? "the connection broke" : why);
+            if (++attempts > m_config.retries) {
+                keepPart = result != kRestart;
+                return fail("fetch_failed", why.empty() ? "the connection broke" : why);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(m_config.retryDelayMs));
         }
 
         phase(fetch, "verifying");
-        if (hash.hex() != fetch.sha) {
-            fs::remove(part, ec);
-            return failWith("fetch_hash_mismatch", "the downloaded file's sha256 is " + hash.hex() + ", not the " + fetch.sha + " asked for; it was discarded");
-        }
+        const std::string got = hash.hex(); // once
+        if (got != fetch.sha)
+            return fail("fetch_hash_mismatch", "the downloaded file's sha256 is " + got + ", not the " + fetch.sha + " asked for; it was discarded");
         if (fs::exists(target, ec))
-            return failWith("fetch_exists", "another file is at " + fetch.name + " already; it is not replaced");
+            return fail("fetch_exists", "another file is at " + fetch.name + " already; it is not replaced");
         fs::rename(part, target, ec);
         if (ec)
-            return failWith("fetch_failed", "cannot move the file into place: " + ec.message());
+            return fail("fetch_failed", "cannot move the file into place: " + ec.message());
+        struct timespec now[2] = {{0, UTIME_NOW}, {0, UTIME_NOW}}; // the newest in the eviction order
+        ::utimensat(AT_FDCWD, target.c_str(), now, 0);
+        remember(fetch.name, fetch.sha, fetch.size);
         if (m_learned)
             m_learned(target.string(), fetch.sha);
         return true;
@@ -624,47 +855,57 @@ private:
     enum Outcome { kDone, kRetry, kRestart, kFatal, kCancelled };
 
     // One pass of the transfer: from `have` bytes to the whole file, through the redirects. `have` and `hash` follow the part.
-    int transfer(Fetch &fetch, const fs::path &part, uint64_t &have, Sha256 &hash, std::string &why) {
+    int transfer(Fetch &fetch, const fs::path &target, const fs::path &part, uint64_t &have, Sha256 &hash, std::string &why,
+                 std::chrono::steady_clock::time_point deadline) {
         std::string current = fetch.source;
         for (int hop = 0; hop <= 5; ++hop) {
             SourceUrl url;
-            if (!parseSourceUrl(current, url)) {
+            if (!parseSourceUrl(current, url, hop > 0)) { // only a redirect may carry a (signed) query
                 why = "a redirect named an address that cannot be used";
                 return kFatal;
             }
             if (hop > 0) {
                 if (const std::string refused = checkRedirect(url); !refused.empty()) {
-                    why = refused;
+                    why = "refused: " + refused;
                     return kFatal;
                 }
             }
-            std::string base = url.scheme + "://" + url.host + (url.port ? ":" + std::to_string(url.port) : std::string());
-            std::unique_ptr<httplib::Client> client;
-            try {
-                client = std::make_unique<httplib::Client>(base);
-            } catch (const std::exception &e) {
-                why = e.what();
-                return kFatal;
+            const std::string base = url.scheme + "://" + url.host + (url.port ? ":" + std::to_string(url.port) : std::string());
+            std::fprintf(stderr, "fugue-helper: fetch %s: GET %s%s%s\n", fetch.name.c_str(), base.c_str(), url.path.substr(0, 60).c_str(), url.query.empty() ? "" : "?...");
+            HttpGetOptions request;
+            request.scheme = url.scheme;
+            request.host = url.host;
+            request.port = url.port;
+            request.target = url.target(); // byte for byte: a signed link must not be re-encoded
+            request.connectSeconds = m_config.connectSeconds;
+            request.readSeconds = m_config.readSeconds;
+            if (m_config.testBase.empty() && m_config.pinAddresses) {
+                // Resolved here and connected by address (the name stays the Host and the TLS name): a host that now points inside the
+                // network is refused, and the address checked is the one connected to.
+                std::string ip;
+                if (const std::string bad = publicAddressOf(url.host, ip); !bad.empty()) {
+                    why = "refused: " + bad;
+                    return kFatal;
+                }
+                request.address = ip;
             }
-            client->set_follow_location(false); // every hop is checked here
-            client->set_connection_timeout(m_config.connectSeconds, 0);
-            client->set_read_timeout(m_config.readSeconds, 0);
-            client->set_decompress(false);
-            client->enable_server_certificate_verification(true);
-            httplib::Headers headers{{"Accept-Encoding", "identity"}, {"User-Agent", "fugue-helper"}};
+            request.headers = {{"Accept-Encoding", "identity"}, {"User-Agent", "fugue-helper"}};
             if (have > 0)
-                headers.emplace("Range", "bytes=" + std::to_string(have) + "-");
+                request.headers["Range"] = "bytes=" + std::to_string(have) + "-";
 
             int outcome = kDone;
             bool redirected = false;
             std::string location;
             std::ofstream out;
             bool opened = false;
-            const auto handler = [&](const httplib::Response &response) {
-                const int status = response.status;
+            const auto handler = [&](int status, const HttpHeaders &headers) {
+                const auto header = [&headers](const char *name) {
+                    const auto found = headers.find(name);
+                    return found == headers.end() ? std::string() : found->second;
+                };
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     redirected = true;
-                    location = response.get_header_value("Location");
+                    location = header("location");
                     return false;
                 }
                 if (status == 416 && have > 0) {
@@ -672,9 +913,14 @@ private:
                     why = "the server refused the range";
                     return false;
                 }
+                if (status == 401 || status == 403) {
+                    outcome = kFatal;
+                    why = "gated: the source answered HTTP " + std::to_string(status) + ": the model is gated or private and needs a token, which a host does not use";
+                    return false;
+                }
                 if (status == 206) {
                     // Content-Range: bytes START-END/TOTAL
-                    const std::string range = response.get_header_value("Content-Range");
+                    const std::string range = header("content-range");
                     unsigned long long from = 0, to = 0, total = 0;
                     if (std::sscanf(range.c_str(), "bytes %llu-%llu/%llu", &from, &to, &total) != 3 || from != have || total != fetch.size) {
                         outcome = kFatal;
@@ -687,7 +933,7 @@ private:
                         why = "the server does not resume";
                         return false;
                     }
-                    const std::string length = response.get_header_value("Content-Length");
+                    const std::string length = header("content-length");
                     if (!length.empty() && length != std::to_string(fetch.size)) {
                         outcome = kFatal;
                         why = "size: the server sends " + length + " bytes, not the " + std::to_string(fetch.size) + " declared";
@@ -696,6 +942,13 @@ private:
                 } else {
                     outcome = status >= 500 || status == 429 ? kRetry : kFatal;
                     why = "the server answered HTTP " + std::to_string(status);
+                    return false;
+                }
+                // The server has confirmed the length: only now is room made (a cached file is never removed for a declared size alone).
+                if (!makeRoom(fetch.size - have, target)) {
+                    outcome = kFatal;
+                    why = "quota: there is no room for " + std::to_string(fetch.size - have) + 
+                          " more bytes in the cache (" + std::to_string(freeBytes()) + " free)" + (m_busy && m_busy() ? ", and a job is running so no cached file is removed" : "");
                     return false;
                 }
                 out.open(part, std::ios::binary | (have > 0 ? std::ios::app : std::ios::trunc));
@@ -712,6 +965,11 @@ private:
                     outcome = kCancelled;
                     return false;
                 }
+                if (deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > deadline) {
+                    outcome = kFatal;
+                    why = "timeout: the download is slower than " + std::to_string(m_config.minRate) + " bytes a second on average";
+                    return false;
+                }
                 if (have + size > fetch.size) {
                     outcome = kFatal;
                     why = "size: the server sends more than the " + std::to_string(fetch.size) + " bytes declared";
@@ -725,10 +983,13 @@ private:
                 }
                 hash.update(reinterpret_cast<const unsigned char *>(data), size);
                 have += size;
+                m_used += size;
                 fetch.received = have;
                 return true;
             };
-            const httplib::Result response = client->Get(url.path, headers, handler, receiver);
+            std::string failure;
+            bool stoppedByUs = false;
+            const bool ended = HttpGet::run(request, handler, receiver, failure, stoppedByUs);
             if (opened)
                 out.close();
             if (redirected) {
@@ -744,8 +1005,8 @@ private:
                 return outcome;
             if (outcome == kRetry)
                 return kRetry;
-            if (!response) {
-                why = std::string("the connection failed: ") + httplib::to_string(response.error());
+            if (!ended) {
+                why = "the connection failed: " + failure;
                 if (stopped(fetch))
                     return kCancelled;
                 return kRetry;
@@ -762,6 +1023,9 @@ private:
 
     FetchConfig m_config;
     fs::path m_canonCache;
+    std::atomic<uint64_t> m_used{0};
+    std::mutex m_manifestMutex;
+    std::map<std::string, std::pair<std::string, uint64_t>> m_manifest;
     HaveHash m_have;
     Learned m_learned;
     Busy m_busy;

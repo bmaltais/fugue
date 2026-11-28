@@ -1103,15 +1103,18 @@ public:
     // Called with the path a handle resolved to (the fetch cache marks it used, for its eviction order).
     void onResolved(std::function<void(const std::string &)> hook) { m_resolvedHook = std::move(hook); }
 
-    // Whether a file of this content is under a root, by the hashes remembered (none is computed here).
-    bool hasHash(const std::string &sha) {
+    // Whether a file of this content is under a root at this name, by the hashes remembered (none is computed here). A file of that content at
+    // another name is not the file that was asked for.
+    bool hasFileAt(const std::string &name, const std::string &sha) {
         std::lock_guard<std::mutex> lock(m_hashMutex);
-        for (const auto &[path, h] : m_hashes) {
-            if (h.hex != sha)
+        for (const fs::path &root : m_roots) {
+            const std::string path = (root / name).string();
+            const auto known = m_hashes.find(path);
+            if (known == m_hashes.end() || known->second.hex != sha)
                 continue;
             std::error_code ec;
-            if (fs::is_regular_file(path, ec) && fs::file_size(path, ec) == h.size &&
-                static_cast<int64_t>(fs::last_write_time(path, ec).time_since_epoch().count()) == h.mtime)
+            if (fs::is_regular_file(path, ec) && fs::file_size(path, ec) == known->second.size &&
+                static_cast<int64_t>(fs::last_write_time(path, ec).time_since_epoch().count()) == known->second.mtime)
                 return true;
         }
         return false;
@@ -2362,8 +2365,33 @@ int serveHttp(int argc, char **argv) {
         std::fprintf(stderr, "fugue-helper: --cache-max needs a --cache folder and a positive size in GB\n");
         return 2;
     }
-    if (!cache.empty()) // fetched models are listed and found like a root's (fetch.h): the cache is the last one
-        roots.emplace_back(cache);
+    if (!cache.empty()) {
+        // The cache removes its own files to make room: it must not be, hold or sit inside a folder of the person's models.
+        if (const std::string why = fugue_helper::cacheOverlap(cache, roots); !why.empty()) {
+            std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+            return 2;
+        }
+        for (size_t start = 0; start <= fetchHosts.size();) {
+            size_t end = fetchHosts.find(',', start);
+            if (end == std::string::npos)
+                end = fetchHosts.size();
+            const std::string host = fugue_helper::lowerCase(fetchHosts.substr(start, end - start));
+            if (end > start && !fugue_helper::plausibleFetchHost(host)) {
+                std::fprintf(stderr, "fugue-helper: --fetch-hosts \"%s\": a DNS name with a dot is needed (no IP address, port or single-label name)\n", host.c_str());
+                return 2;
+            }
+            start = end + 1;
+        }
+        if (!fetchTestBase.empty()) {
+            fugue_helper::SourceUrl base;
+            if (!fugue_helper::parseSourceUrl(fetchTestBase + "/", base) || base.scheme != "http" || (base.host != "127.0.0.1" && base.host != "localhost")) {
+                std::fprintf(stderr, "fugue-helper: --fetch-test-base must be http://127.0.0.1:PORT (a test option)\n");
+                return 2;
+            }
+            std::fprintf(stderr, "fugue-helper: WARNING: --fetch-test-base is a TEST option: fetch takes sources from %s over plain http, not from the allow-list\n", fetchTestBase.c_str());
+        }
+        roots.emplace_back(cache); // fetched models are listed and found like a root's (fetch.h): the cache is the last one
+    }
     // Work dirs live in one private folder of this process, removed on SIGINT and SIGTERM.
     std::error_code ec;
     std::string base = (fs::temp_directory_path(ec) / "fugue-helper-XXXXXX").string();
@@ -2406,7 +2434,7 @@ int serveHttp(int argc, char **argv) {
         }
     }
     fugue_helper::Fetcher fetcher(
-        fetchConfig, [&index](const std::string &sha) { return index.hasHash(sha); },
+        fetchConfig, [&index](const std::string &name, const std::string &sha) { return index.hasFileAt(name, sha); },
         [&index](const std::string &path, const std::string &sha) { index.remember(path, sha); }, [&server] { return server.busy(); });
     if (!cache.empty()) {
         index.onResolved([&fetcher](const std::string &path) { fetcher.touch(path); });

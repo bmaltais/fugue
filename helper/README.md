@@ -207,37 +207,54 @@ person's line. It is off unless the host's owner gives a cache folder:
 fugue-helper-cuda --serve-http ... --models ~/models --cache ~/fugue-cache --cache-max 200 [--fetch-hosts models.example.org]
 ```
 
-`--cache DIR` is a writable model root, listed by `models` and searched for handles like the `--models` roots (last). `--cache-max GB`
-caps the files in it (none: the disk's free space is the limit); room is made by removing the cached files used longest ago, never while
-a job is queued or running (`fetch_quota` then). `--fetch-hosts a,b` adds source hosts to the default, `huggingface.co`.
+`--cache DIR` is a writable model root, listed by `models` and searched for handles like the `--models` roots (last). It must be a folder
+of its own: the helper refuses to start when it is, holds or lies inside a `--models` folder, because the cache removes files to make room.
+`--cache-max GB` caps the files in it; with or without it a reserve of the smaller of 20 GB and 10% of the disk is never used. Room is made
+only after the source has answered 200 or 206 with the right length (never for a declared size alone), by removing stale parts and then the
+files **this fetcher fetched** (a manifest, `DIR/.fetched.json`, by name, size and hash, written when a file is renamed into place) that were
+used longest ago, never while a job is queued or running (checked again before each removal): a file the person put in the folder is not
+in the manifest and is never removed (`fetch_quota` otherwise). `--fetch-hosts a.example.org,b.example.org` adds source hosts to the
+default, `huggingface.co`: DNS names with a dot, not IP addresses, ports or single-label names.
 
 | Request | Reply |
 | --- | --- |
-| `POST /fugue/v1/fetch` `{"name", "sha256", "size", "source"}` | `{"name", "state": "queued" \| "done", "received", "size"}`, or an error. `name` is `<folder>/<file>` under the cache (`diffusion_models/z.gguf`, the folder as the host's layout names the type); `done` at once when a file of that content is under a root already |
-| `POST /fugue/v1/fetch_status` `{"name"?}` | one download: `{"name", "state": "queued" \| "running" \| "done" \| "failed" \| "cancelled", "phase"?, "received", "size", "error"?}`; with no name `{"cache": {...}, "fetches": [...]}` |
-| `POST /fugue/v1/fetch_cancel` `{"name"}` | the download's state; its `.part` is kept for a resume |
+| `POST /fugue/v1/fetch` `{"name", "sha256", "size", "source"}` | `{"name", "state": "queued" \| "done", "received", "size"}`, or an error. `name` is `<folder>/<file>` under the cache (`diffusion_models/z.gguf`, the folder as the host's layout names the type); `done` at once only when a file of that content is under a root **at that name** (a file of the same content at another name is fetched again) |
+| `POST /fugue/v1/fetch_status` `{"name"?}` | one download: `{"name", "state": "queued" \| "running" \| "done" \| "failed" \| "cancelled", "phase"?, "received", "size", "error"?}`; with no name `{"cache": {...}, "fetches": [...]}` (the last 32 finished, oldest dropped first) |
+| `POST /fugue/v1/fetch_cancel` `{"name"}` | the download's state; the part is removed |
 
 The same bearer key as every operation. `models` and `fetch_status` carry the cache: `{"enabled", "free_bytes", "used_bytes", "quota_bytes" or
 null, "hosts": [...]}`, and `describe`'s `operations` has `fetch` when it is on. Errors: `fetch_disabled` (no `--cache`, or built without
 TLS), `fetch_refused` (the source), `fetch_quota`, `fetch_busy` (8 waiting), `input_invalid` (the name or digest), HTTP 400; a download that
-fails later says why in `fetch_status`'s `error` (`fetch_hash_mismatch`, `fetch_size_mismatch`, `fetch_failed`, `fetch_exists`).
+fails later says why in `fetch_status`'s `error` (`fetch_hash_mismatch`, `fetch_size_mismatch`, `fetch_gated`, `fetch_timeout`,
+`fetch_failed`, `fetch_exists`).
 
 What it will and will not do:
 
 - **Sources:** https only, `https://huggingface.co/<owner>/<repo>/resolve/<40-hex commit>/<file>` (a branch name moves, so the hash would
-  not name what arrives) or any path on a `--fetch-hosts` host; no user info, no port but 443, no `..` or encoded slash. A redirect goes only
-  to those hosts and to Hugging Face's own CDN hosts (`cdn-lfs*.hf.co`, `cas-bridge.xethub.hf.co`, `transfer.xethub.hf.co`, `*.cdn.hf.co`),
-  at most 5 hops, never to http, file or another host. It sends no credential and never the key, so a gated model is not reachable.
-- **Names:** relative, with a folder first, a model file extension, no `..`, no hidden part, and no link under the cache that leaves it.
-- **Integrity:** the size must be the file's; the bytes are hashed as they arrive into `<name>.part`, which is renamed into place only
-  when the sha256 is the one asked for (else deleted). A break is resumed with a Range request, a kept part is hashed and resumed, a server
-  that cannot do ranges restarts the file. A file already at the name is verified, never replaced. One download runs at a time.
-- **TLS** is cpp-httplib over OpenSSL (`find_package(OpenSSL)`; the package needs `openssl` at run time), certificates verified against the
-  system's store. Built without OpenSSL the helper still serves and `fetch` answers `fetch_disabled`.
+  not name what arrives) or any path on a `--fetch-hosts` host; no query, no user info, no port but 443, no `..` or encoded slash. A redirect
+  goes only to those hosts and to Hugging Face's own CDN hosts (`cdn-lfs*.hf.co`, `cas-bridge.xethub.hf.co`, `transfer.xethub.hf.co`,
+  `*.cdn.hf.co`; a file really goes to `us.aws.cdn.hf.co`), at most 5 hops, never to http, file or another host. A redirect's signed query is
+  sent exactly as given, on that hop only. Before connecting, the host name is resolved and refused if any address is private, loopback,
+  link-local, carrier-grade NAT or multicast; the helper connects to the address it checked, with the name as the TLS name.
+- **Gated models:** the helper sends no credential and never the key, so a gated or private model answers 401 or 403 and the download fails
+  as `fetch_gated` ("needs a token, which a host does not use"). Fugue cannot tell a gated model beforehand, so it still offers it; the
+  failure comes back in the row.
+- **Names and types:** relative, with a folder first, no control character, no `..`, no hidden part, no link under the cache that leaves it;
+  only `.safetensors`, `.gguf`, `.sft` and a tokenizer's `.json`. The pickle formats (`.pkl`, `.ckpt`, `.pt`, `.pth`) and `.bin` (torch's by
+  default) are refused, since loading them can run code.
+- **Integrity:** the size must be the file's; the bytes are hashed as they arrive into `DIR/.parts/<sha256>.part`, which is renamed into place
+  only when the sha256 is the one asked for (else deleted). A break of the connection is resumed with a Range request (that part is kept; a
+  part that is whole is renamed with no request; a server that cannot do ranges restarts the file); a mismatch, a refusal, a cancel or a failure
+  removes the part, and a part nobody has touched for a day is removed. A file already at the name is verified, never replaced. A download
+  that averages under 128 KB a second (after 2 minutes' grace) fails as `fetch_timeout`. One download runs at a time.
+- **TLS:** a client of the helper's own (`src/http_get.h`) over OpenSSL (`find_package(OpenSSL)`; the package needs `openssl` at run time),
+  TLS 1.2 or later, the certificate always verified against the system's store and the host's name. It is not cpp-httplib's client because that
+  re-encodes a query and a signed link then fails. Built without OpenSSL the helper still serves and `fetch` answers `fetch_disabled`. The
+  SHA-256 is OpenSSL's when it is linked.
 
 Tests: `helper/test/fetch_test.cpp` (no engine; `cmake --build build-helper-cpu --target fugue-helper-fetch-test && ctest --test-dir
-build-helper-cpu`) runs the program against a server on loopback, which the test-only `--fetch-test-base http://127.0.0.1:PORT` option
-(and `FetchConfig::testBase`) allows as the one plain-http origin; `smoke-http.sh` runs the endpoints through the built helper.
+build-helper-cpu`) runs the program against a server on loopback through a seam of its own, and `smoke-http.sh` runs the endpoints and
+the startup refusals through the built helper.
 
 ## Video (Wan)
 

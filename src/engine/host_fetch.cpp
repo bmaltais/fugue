@@ -1,5 +1,7 @@
 #include "engine/host_fetch.h"
 
+#include <algorithm>
+
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QPointer>
@@ -22,6 +24,11 @@ QList<HostFetchOffer> hostFetchOffers(const QList<ProviderInstance> &instances, 
     if (size <= 0 || source.scheme() != QLatin1String("https") || source.port() >= 0 || !source.userInfo().isEmpty())
         return offers;
     const QString host = source.host().toLower();
+    // The file types a host fetches (its helper refuses the pickle formats, whose loading can run code).
+    static const QStringList fetchable{QStringLiteral(".safetensors"), QStringLiteral(".gguf"), QStringLiteral(".sft"), QStringLiteral(".json")};
+    const QString path = source.path().toLower();
+    if (std::none_of(fetchable.cbegin(), fetchable.cend(), [&path](const QString &ext) { return path.endsWith(ext); }))
+        return offers;
     if (host == QLatin1String("huggingface.co") && !isPinnedHubSource(source))
         return offers; // a moving branch: what the host would get is not what the workflow's hash names
     for (const ProviderInstance &instance : instances) {
@@ -92,11 +99,13 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
     };
 
     bool polling = false;
+    int lost = 0; // status polls in a row that got no answer: a few are a hiccup of the line, not the end of the download
     QTimer poll;
     const auto ask = [&] {
         if (finished || polling)
             return;
-        if (cancelled && cancelled() && !stopRequested) {
+        // Asked on every poll until the host says it stopped: one cancel that did not arrive must not leave the download running.
+        if (cancelled && cancelled()) {
             stopRequested = true;
             remote->fetchCancel(job.name, [](const Result<QJsonObject> &) {});
         }
@@ -105,8 +114,12 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
             polling = false;
             if (finished)
                 return;
-            if (!answer)
+            if (!answer) {
+                if (++lost < 4 && answer.error().code != QLatin1String("not_found") && !answer.error().code.startsWith(QLatin1String("fetch_")))
+                    return; // the next poll asks again
                 return end(failed(answer.error()));
+            }
+            lost = 0;
             const QString state = answer->value("state").toString();
             const qint64 got = qint64(answer->value("received").toDouble());
             const qint64 all = qint64(answer->value("size").toDouble());
@@ -115,7 +128,7 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
             if (state == QLatin1String("done"))
                 return refreshed();
             if (state == QLatin1String("cancelled"))
-                return end(Errors{makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped. %1 keeps what it had of %2.").arg(instance.name, job.name))});
+                return end(Errors{makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped. %1 removed what it had of %2.").arg(instance.name, job.name))});
             if (state == QLatin1String("failed")) {
                 const QJsonObject error = answer->value("error").toObject();
                 return end(failed(makeError(error.value("code").toString(), error.value("message").toString(QStringLiteral("the download failed")))));

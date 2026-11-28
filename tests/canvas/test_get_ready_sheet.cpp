@@ -87,8 +87,10 @@ QVariantMap hostView(bool onHost) {
                       {"folder", "~/.local/share/fugue/models/diffusion_models"}, {"typeFrom", ""}, {"state", ""}, {"detail", ""}, {"fraction", 0.0},
                       {"hash", hash}, {"use", QVariantMap()}, {"choice", ""}, {"sizeKnown", true}, {"error", ""}};
         if (offer) {
-            m["fetchOffers"] = QVariantList{QVariantMap{{"host", "gx10"}, {"line", "gx10 downloads it from huggingface.co into its cache (310 GB free there)."}}};
+            m["fetchOffers"] = QVariantList{QVariantMap{{"host", "gx10"}, {"line", "gx10 downloads it from huggingface.co into its cache (310 GB free there)."}},
+                                            QVariantMap{{"host", "spark"}, {"line", "spark downloads it from huggingface.co into its cache (80 GB free there)."}}};
             m["fetchOn"] = onHost ? "gx10" : "";
+            m["fetchPinned"] = onHost;
         }
         return m;
     };
@@ -248,18 +250,20 @@ private slots:
         QVERIFY(!find(app.window, "getReadyHost-ae.safetensors")); // no host can fetch that one
         QVERIFY(!find(app.window, "getReadyHostLine"));            // the line shows once the host is chosen
         QCOMPARE(where->property("currentIndex").toInt(), 0);
-        QVERIFY(find(app.window, "getReadyHostOn-Qwen3-8B-Q8_0.gguf"));
+        QVERIFY(find(app.window, "getReadyHostOn-gx10-Qwen3-8B-Q8_0.gguf"));
+        QVERIFY(find(app.window, "getReadyHostOn-spark-Qwen3-8B-Q8_0.gguf")); // every host that can fetch it is offered
         for (int i = 0; i < 8 && !where->hasActiveFocus(); ++i)
             QTest::keyClick(app.window, Qt::Key_Tab);
         QVERIFY(where->hasActiveFocus()); // one tab stop, as the other choice
         QTest::keyClick(app.window, Qt::Key_Right);
         QCOMPARE(fake.fetchChoices.size(), 1);
-        QCOMPARE(fake.fetchChoices.first(), (QPair<QString, QString>{"qwen", "gx10"}));
+        QCOMPARE(fake.fetchChoices.first(), (QPair<QString, QString>{"qwen", "gx10"})); // the first host after "Download here"
         fake.view = hostView(true); // the sheet answers with the choice made
         emit fake.changed();
         QTRY_VERIFY(find(app.window, "getReadyHostLine"));
         QCOMPARE(find(app.window, "getReadyHost-Qwen3-8B-Q8_0.gguf")->property("currentIndex").toInt(), 1);
         QVERIFY(find(app.window, "getReadyHostLine")->property("text").toString().contains("310 GB free"));
+        QVERIFY(find(app.window, "getReadyHostLine")->property("text").toString().contains("nodes run there")); // why it is the default
         const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR");
         if (!shots.isEmpty()) {
             QDir().mkpath(shots);

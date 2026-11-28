@@ -23,6 +23,7 @@
 #include "engine/file_hashes.h"
 #include "engine/host_fetch.h"
 #include "engine/host_models.h"
+#include "engine/model_catalog.h"
 #include "engine/model_download.h"
 #include "engine/model_folder_finder.h"
 #include "engine/place_policy.h"
@@ -365,6 +366,7 @@ Reply modelGetOnHost(const Command &command, Context &context, const ModelLibrar
     }
     if (!list.error.isEmpty() && !list.known())
         return Reply::failure(makeError("provider_unreachable", QStringLiteral("%1 did not answer: %2").arg(host.name, list.error)));
+    const ModelCatalog catalog = ModelCatalog::load();
     Errors errors;
     QJsonArray fetched;
     QStringList lines;
@@ -393,7 +395,14 @@ Reply modelGetOnHost(const Command &command, Context &context, const ModelLibrar
         job.sha256 = hash;
         job.size = model.size;
         job.source = QUrl(model.source);
-        context.log(QStringLiteral("%1 fetches %2 (%3) from %4").arg(host.name, name, sizeText(model.size), job.source.host()));
+        // The licence, as the sheet shows it before a download here (the person agreed to it by asking).
+        QString licence = QStringLiteral("licence not recorded");
+        for (const CatalogModel &entry : catalog.all())
+            if (!entry.license.isEmpty() && QStringLiteral("sha256:") + entry.sha256 == hash) {
+                licence = QStringLiteral("licence %1%2").arg(entry.license, entry.licenseUrl.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(entry.licenseUrl));
+                break;
+            }
+        context.log(QStringLiteral("%1 fetches %2 (%3) from %4, %5").arg(host.name, name, sizeText(model.size), job.source.host(), licence));
         int shown = 0;
         const Errors failed = fetchOnHost(host, job, [&](qint64 got, qint64 total) {
             const int tenth = total > 0 ? int(got * 10 / total) : 0;

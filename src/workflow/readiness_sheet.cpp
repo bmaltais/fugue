@@ -746,7 +746,8 @@ void ReadinessSheet::publish() {
                               {"error", m_rowErrors.value(hash)},
                               {"fraction", fraction},
                               // "Get it on <host>" (#735 step 2): the hosts that can fetch it, the one chosen, and the line that says what it does.
-                              {"fetchOffers", fetchOffers}, {"fetchOn", fetchOn}, {"fetchLocked", disk}};
+                              {"fetchOffers", fetchOffers}, {"fetchOn", fetchOn}, {"fetchLocked", disk},
+                              {"fetchPinned", !fetchOn.isEmpty() && m.entry.value(QStringLiteral("host_pin")).toObject().value(QStringLiteral("host")).toString() == fetchOn}};
     }
     view["models"] = models;
     for (const ReadinessModel &m : m_plan.optionalModels)

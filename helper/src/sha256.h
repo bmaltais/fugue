@@ -5,10 +5,15 @@
 #include <cstring>
 #include <string>
 
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+#include <memory>
+#include <openssl/evp.h>
+#endif
+
 namespace fugue_helper {
 
 // SHA-256 (FIPS 180-4), incremental. stable-diffusion.cpp has no reusable one.
-class Sha256 {
+class Sha256Soft {
 public:
     void update(const unsigned char *data, size_t size) {
         m_total += size;
@@ -25,7 +30,10 @@ public:
         }
     }
 
+    // The digest; computed once (a second call answers the same).
     std::string hex() {
+        if (!m_hex.empty())
+            return m_hex;
         const uint64_t bits = m_total * 8;
         const unsigned char one = 0x80;
         update(&one, 1);
@@ -41,6 +49,7 @@ public:
         for (const uint32_t word : m_state)
             for (int shift = 28; shift >= 0; shift -= 4)
                 out += digits[(word >> shift) & 15];
+        m_hex = out;
         return out;
     }
 
@@ -90,6 +99,36 @@ private:
     unsigned char m_block[64] = {};
     size_t m_used = 0;
     uint64_t m_total = 0;
+    std::string m_hex;
 };
+
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+// With OpenSSL linked (the helper's `fetch` needs it anyway) the digest is OpenSSL's, which is hardware accelerated: a 10 GB file hashes in
+// seconds, not a minute.
+class Sha256 {
+public:
+    Sha256() : m_ctx(EVP_MD_CTX_new(), &EVP_MD_CTX_free) { EVP_DigestInit_ex(m_ctx.get(), EVP_sha256(), nullptr); }
+    void update(const unsigned char *data, size_t size) { EVP_DigestUpdate(m_ctx.get(), data, size); }
+    std::string hex() {
+        if (m_hex.empty()) {
+            unsigned char digest[EVP_MAX_MD_SIZE];
+            unsigned int length = 0;
+            EVP_DigestFinal_ex(m_ctx.get(), digest, &length);
+            static const char digits[] = "0123456789abcdef";
+            for (unsigned int i = 0; i < length; ++i) {
+                m_hex += digits[digest[i] >> 4];
+                m_hex += digits[digest[i] & 15];
+            }
+        }
+        return m_hex;
+    }
+
+private:
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> m_ctx;
+    std::string m_hex;
+};
+#else
+using Sha256 = Sha256Soft;
+#endif
 
 } // namespace fugue_helper

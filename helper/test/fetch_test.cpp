@@ -10,6 +10,8 @@
 #include <string>
 #include <thread>
 
+#include "httplib.h"
+
 #include "fetch.h"
 
 using namespace fugue_helper;
@@ -102,6 +104,16 @@ int main() {
     server.Get("/to-evil", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("http://evil.example/good.gguf", 302); });
     server.Get("/to-file", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("file:///etc/passwd", 302); });
     server.Get("/to-https-elsewhere", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("https://example.org/good.gguf", 302); });
+    server.Get("/signed", [&](const httplib::Request &, httplib::Response &res) { res.set_redirect("/cdn/file?Signature=a-b_c~d%2Fe%3D&X-Amz-Signature=ab12&response-content-disposition=inline%3B+filename*%3DUTF-8%27%27x.safetensors&Expires=1", 302); });
+    server.Get("/cdn/file", [&](const httplib::Request &req, httplib::Response &res) {
+        // The target arrives as the redirect wrote it: not sorted, not decoded, not encoded again.
+        if (req.target != "/cdn/file?Signature=a-b_c~d%2Fe%3D&X-Amz-Signature=ab12&response-content-disposition=inline%3B+filename*%3DUTF-8%27%27x.safetensors&Expires=1") {
+            res.status = 403;
+            return;
+        }
+        res.set_content(good, "application/octet-stream");
+    });
+    server.Get("/gated", [](const httplib::Request &, httplib::Response &res) { res.status = 403; });
     server.Get("/to-good", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("/good.gguf", 302); });
     server.Get("/loop", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("/loop", 302); });
     const int port = server.bind_to_any_port("127.0.0.1");
@@ -112,11 +124,13 @@ int main() {
     config.cache = cache;
     config.testBase = base;
     config.retryDelayMs = 20;
+    config.reserveBytes = 0;
+    config.minRate = 0;
     std::set<std::string> learned;
     bool jobRunning = false;
     {
         Fetcher fetcher(
-            config, [&learned](const std::string &sha) { return learned.count("have:" + sha) > 0; },
+            config, [&learned](const std::string &name, const std::string &sha) { return learned.count("have:" + name + ":" + sha) > 0; },
             [&learned](const std::string &, const std::string &sha) { learned.insert(sha); }, [&jobRunning] { return jobRunning; });
         const auto submit = [&](const std::string &name, const std::string &source, const std::string &sha, uint64_t size) {
             return fetcher.submit({{"name", name}, {"source", source}, {"sha256", sha}, {"size", size}});
@@ -132,16 +146,23 @@ int main() {
         expect(learned.count(goodSha) == 1, "the hash is handed to the index");
 
         // The same file again, by hash elsewhere: done at once, with no request.
-        learned.insert("have:" + goodSha);
+        learned.insert("have:vae/copy.safetensors:" + goodSha);
         const int before = requests;
         answer = submit("vae/copy.safetensors", base + "/good.gguf", goodSha, good.size());
-        expect(answer.value("state", "") == "done" && requests == before, "a file present by hash is done at once");
-        learned.erase("have:" + goodSha);
+        expect(answer.value("state", "") == "done" && requests == before, "a file present at that name with that hash is done at once");
+        learned.erase("have:vae/copy.safetensors:" + goodSha);
+        // The same content at another name is not "it": the file is fetched at the name asked for.
+        learned.insert("have:vae/elsewhere.safetensors:" + goodSha);
+        answer = submit("vae/copy2.safetensors", base + "/good.gguf", goodSha, good.size());
+        state = settle(fetcher, "vae/copy2.safetensors");
+        expect(state.value("state", "") == "done" && requests > before && fs::exists(cache / "vae/copy2.safetensors"), "a file of that content at another name is not taken for it");
+        learned.erase("have:vae/elsewhere.safetensors:" + goodSha);
+        const int beforeAgain = requests;
 
         // The file at the name already, the right one: done, with a hash and no request.
         answer = submit("diffusion_models/good.gguf", base + "/good.gguf", goodSha, good.size());
         state = settle(fetcher, "diffusion_models/good.gguf");
-        expect(state.value("state", "") == "done" && requests == before, "the same file at its name is verified, not downloaded again");
+        expect(state.value("state", "") == "done" && requests == beforeAgain, "the same file at its name is verified, not downloaded again");
 
         // The wrong content: refused after the download, the part gone, nothing in place.
         answer = submit("diffusion_models/bad.gguf", base + "/other.gguf", goodSha, other.size());
@@ -174,7 +195,7 @@ int main() {
         expect(state.value("state", "") == "done", "a redirect to an allowed origin is followed");
 
         // Names that escape, or are not model files.
-        for (const char *name : {"../x.gguf", "diffusion_models/../../x.gguf", "/etc/x.gguf", "vae\\x.gguf", "x.gguf", "vae/.hidden.gguf", "vae/readme.txt", ""}) {
+        for (const char *name : {"../x.gguf", "diffusion_models/../../x.gguf", "/etc/x.gguf", "vae\\x.gguf", "x.gguf", "vae/.hidden.gguf", "vae/readme.txt", "vae/a\x01.gguf", "vae/model.pkl", "vae/model.bin", ""}) {
             answer = submit(name, base + "/good.gguf", goodSha, good.size());
             expect(answer.contains("error") && answer["error"].value("code", "") == "input_invalid", std::string("the name \"") + name + "\" is refused");
         }
@@ -194,8 +215,9 @@ int main() {
 
         // Resume: half of the file is in the part; only the rest is asked for.
         fs::create_directories(cache / "text_encoders");
+        fs::create_directories(cache / ".parts");
         {
-            std::ofstream part(cache / "text_encoders/resume.gguf.part", std::ios::binary);
+            std::ofstream part(cache / ".parts" / (goodSha + ".part"), std::ios::binary);
             part.write(good.data(), static_cast<std::streamsize>(good.size() / 2));
         }
         answer = submit("text_encoders/resume.gguf", base + "/good.gguf", goodSha, good.size());
@@ -209,12 +231,12 @@ int main() {
         expect(range == "bytes=" + std::to_string(good.size() / 2) + "-", "the resume asks for the rest by Range (" + range + ")");
         // A part that is wrong: the hash fails at the end and the part goes.
         {
-            std::ofstream part(cache / "text_encoders/badpart.gguf.part", std::ios::binary);
+            std::ofstream part(cache / ".parts" / (goodSha + ".part"), std::ios::binary);
             part.write(other.data(), 1000);
         }
         answer = submit("text_encoders/badpart.gguf", base + "/good.gguf", goodSha, good.size());
         state = settle(fetcher, "text_encoders/badpart.gguf");
-        expect(state.value("state", "") == "failed" && code(state) == "fetch_hash_mismatch" && !fs::exists(cache / "text_encoders/badpart.gguf.part"),
+        expect(state.value("state", "") == "failed" && code(state) == "fetch_hash_mismatch" && !fs::exists(cache / ".parts" / (goodSha + ".part")),
                "a part of other bytes is caught by the hash and removed");
 
         // A cancel stops a slow download and keeps its part.
@@ -226,6 +248,40 @@ int main() {
         state = settle(fetcher, "vae/slow.safetensors");
         expect(state.value("state", "") == "cancelled", "a cancel stops the download");
         expect(!fs::exists(cache / "vae/slow.safetensors"), "a cancelled download is not put in place");
+        expect(!fs::exists(cache / ".parts" / (goodSha + ".part")), "a cancelled download's part is removed");
+        // A whole part needs no transfer.
+        {
+            std::ofstream part(cache / ".parts" / (goodSha + ".part"), std::ios::binary);
+            part.write(good.data(), static_cast<std::streamsize>(good.size()));
+        }
+        slow = false;
+        const int beforeWhole = requests;
+        answer = submit("vae/whole.safetensors", base + "/good.gguf", goodSha, good.size());
+        state = settle(fetcher, "vae/whole.safetensors");
+        expect(state.value("state", "") == "done" && requests == beforeWhole && slurp(cache / "vae/whole.safetensors") == good, "a part that is already whole is renamed with no request");
+        // A redirect's signed query is kept on that hop and sent; the source itself may carry none.
+        answer = submit("vae/signed.safetensors", base + "/signed?x=1", goodSha, good.size());
+        expect(answer.contains("error") && answer["error"].value("code", "") == "fetch_refused", "a source with a query is refused");
+        answer = submit("vae/signed.safetensors", base + "/signed", goodSha, good.size());
+        state = settle(fetcher, "vae/signed.safetensors");
+        expect(state.value("state", "") == "done" && slurp(cache / "vae/signed.safetensors") == good, "a redirect with a signed query is followed with its query");
+        // 403 is a gated model.
+        answer = submit("vae/gated.safetensors", base + "/gated", goodSha, good.size());
+        state = settle(fetcher, "vae/gated.safetensors");
+        expect(state.value("state", "") == "failed" && code(state) == "fetch_gated", "HTTP 403 is said to be a gated or private model");
+        // A download slower than the deadline fails, and keeps no part.
+        {
+            FetchConfig impatient = config;
+            impatient.cache = root / "impatient";
+            impatient.graceSeconds = 0;
+            impatient.minRate = 1000000000ull;
+            Fetcher quick(impatient);
+            slow = true;
+            quick.submit({{"name", "vae/late.safetensors"}, {"source", base + "/slow.gguf"}, {"sha256", goodSha}, {"size", good.size()}});
+            const json late = settle(quick, "vae/late.safetensors");
+            slow = false;
+            expect(late.value("state", "") == "failed" && code(late) == "fetch_timeout", "a download under the minimum rate fails");
+        }
         slow = false;
     }
 
@@ -233,8 +289,14 @@ int main() {
     {
         FetchConfig small = config;
         small.cache = root / "quota";
-        small.maxBytes = good.size() * 2 + 1000;
+        small.maxBytes = good.size() * 3 + 1000;
         fs::create_directories(small.cache / "vae");
+        {
+            std::ofstream mine(small.cache / "vae/mine.safetensors", std::ios::binary); // the person's, not fetched: never removed
+            mine.write(good.data(), static_cast<std::streamsize>(good.size()));
+            std::ofstream manifest(small.cache / ".fetched.json");
+            manifest << json{{"vae/old.safetensors", {{"sha256", goodSha}, {"size", good.size()}}}, {"vae/newer.safetensors", {{"sha256", goodSha}, {"size", good.size()}}}}.dump();
+        }
         {
             std::ofstream old(small.cache / "vae/old.safetensors", std::ios::binary);
             old.write(good.data(), static_cast<std::streamsize>(good.size()));
@@ -244,7 +306,7 @@ int main() {
         struct timespec older[2] = {{1000, 0}, {UTIME_OMIT, 0}};
         ::utimensat(AT_FDCWD, (small.cache / "vae/old.safetensors").c_str(), older, 0);
         Fetcher fetcher(small, {}, {}, [&jobRunning] { return jobRunning; });
-        json answer = fetcher.submit({{"name", "vae/huge.safetensors"}, {"source", base + "/good.gguf"}, {"sha256", goodSha}, {"size", good.size() * 3}});
+        json answer = fetcher.submit({{"name", "vae/huge.safetensors"}, {"source", base + "/good.gguf"}, {"sha256", goodSha}, {"size", good.size() * 4}});
         expect(answer.contains("error") && answer["error"].value("code", "") == "fetch_quota", "a file larger than the quota is refused");
         jobRunning = true;
         answer = fetcher.submit({{"name", "vae/third.safetensors"}, {"source", base + "/good.gguf"}, {"sha256", goodSha}, {"size", good.size()}});
@@ -255,6 +317,7 @@ int main() {
         state = settle(fetcher, "vae/third.safetensors");
         expect(state.value("state", "") == "done", "with no job, room is made");
         expect(!fs::exists(small.cache / "vae/old.safetensors") && fs::exists(small.cache / "vae/newer.safetensors"), "the file used longest ago went, the newer stayed");
+        expect(fs::exists(small.cache / "vae/mine.safetensors"), "a file the fetcher did not fetch is never removed");
         const json info = fetcher.info();
         expect(info.value("quota_bytes", uint64_t(0)) == small.maxBytes && info.value("free_bytes", uint64_t(0)) <= small.maxBytes, "the quota shows in the cache's info");
     }
@@ -287,6 +350,39 @@ int main() {
             parseSourceUrl(redirect, cdn);
             expect(!fetcher.checkRedirect(cdn).empty(), std::string("a redirect to ") + redirect + " is refused");
         }
+    }
+
+    // Startup checks and address rules.
+    {
+        expect(!cacheOverlap(root / "cache", {root / "cache"}).empty(), "a cache equal to a models folder is refused");
+        expect(!cacheOverlap(root / "cache/sub", {root / "cache"}).empty(), "a cache inside a models folder is refused");
+        expect(!cacheOverlap(root, {root / "cache"}).empty(), "a cache holding a models folder is refused");
+        expect(cacheOverlap(root / "elsewhere", {root / "cache"}).empty(), "a cache of its own is accepted");
+        expect(plausibleFetchHost("models.example.org") && !plausibleFetchHost("1.2.3.4") && !plausibleFetchHost("localhost") && !plausibleFetchHost("nas") &&
+                   !plausibleFetchHost("host:8080") && !plausibleFetchHost("[::1]") && !plausibleFetchHost("a b.org"),
+               "--fetch-hosts takes DNS names with a dot, not IP literals or single labels");
+        const auto priv = [](const char *text, int family) {
+            sockaddr_storage storage {};
+            if (family == AF_INET)
+                inet_pton(AF_INET, text, &reinterpret_cast<sockaddr_in *>(&storage)->sin_addr);
+            else
+                inet_pton(AF_INET6, text, &reinterpret_cast<sockaddr_in6 *>(&storage)->sin6_addr);
+            storage.ss_family = static_cast<sa_family_t>(family);
+            return privateAddress(reinterpret_cast<sockaddr *>(&storage));
+        };
+        for (const char *ip : {"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0"})
+            expect(priv(ip, AF_INET), std::string(ip) + " is private");
+        for (const char *ip : {"::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "::"})
+            expect(priv(ip, AF_INET6), std::string(ip) + " is private");
+        expect(!priv("8.8.8.8", AF_INET) && !priv("2606:4700::1111", AF_INET6) && !priv("172.32.0.1", AF_INET), "public addresses are not");
+        SourceUrl signedUrl;
+        expect(parseSourceUrl("https://cdn.hf.co/a/b?X-Amz-Signature=ab&x=%2F", signedUrl, true) && signedUrl.query == "X-Amz-Signature=ab&x=%2F" && signedUrl.path == "/a/b",
+               "a redirect's signed query is kept apart from the path");
+        expect(!parseSourceUrl("https://cdn.hf.co/a/%2e%2e/b?x=1", signedUrl, true), "an encoded dot-dot in the path is still refused beside a query");
+        expect(!parseSourceUrl("https://cdn.hf.co/a?x=1", signedUrl, false), "a query is refused where none is allowed");
+        expect(!Fetcher::fetchableExtension(".pkl") && !Fetcher::fetchableExtension(".ckpt") && !Fetcher::fetchableExtension(".pt") && !Fetcher::fetchableExtension(".pth") &&
+                   !Fetcher::fetchableExtension(".bin") && Fetcher::fetchableExtension(".safetensors") && Fetcher::fetchableExtension(".GGUF"),
+               "pickle formats are not fetched");
     }
 
     server.stop();
