@@ -3,21 +3,38 @@
 #
 #   bin/build-helper-image [tag]            # default tag: fugue-helper:dev
 #
-# Environment: FUGUE_CONTAINER_ENGINE (podman or docker), FUGUE_JOBS (compiles in parallel, default 4), FUGUE_IMAGE_CPUS (a cpuset
-# for the build such as 0-3; plain docker build only), FUGUE_IMAGE_BUILDER (the name of a buildx builder: the build runs there and is
-# loaded into docker, so removing that builder (`docker buildx rm <name>`) removes exactly this build's cache and no other). The CUDA compile takes a long time and needs no GPU; run the image with
-# `docker run --gpus all` (helper/README.md, "Container image"). Nothing is pushed: .github/workflows/helper-image.yml does that.
+# The image unpacks the CUDA tarball and compiles nothing itself, so this makes the tarball first, the way the workflow does: bin/package-helper
+# --container cuda (about an hour on a cold compiler cache, see its header; its ccache is shared with every worktree) into helper-dist/, with
+# the .sha256 the Dockerfile checks. The build context is that folder and packaging/docker only (.dockerignore).
+# Environment: FUGUE_HELPER_TARBALL=<file> (use this tarball, and its .sha256 beside it or made here, instead of building one: a
+# release asset, or the output of an earlier run), FUGUE_CONTAINER_ENGINE (podman or docker), FUGUE_JOBS (compiles in parallel, default 4),
+# FUGUE_IMAGE_CPUS (a cpuset for the build such as 0-3; plain docker build only), FUGUE_IMAGE_BUILDER (the name of a buildx builder: the
+# build runs there and is loaded into docker, so removing that builder (`docker buildx rm <name>`) removes exactly this build's cache and no
+# other). Run the image with `docker run --gpus all` (helper/README.md, "Container image"). Nothing is pushed:
+# .github/workflows/helper-image.yml does that.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tag="${1:-fugue-helper:dev}"
 engine="${FUGUE_CONTAINER_ENGINE:-$(command -v docker || command -v podman || true)}"
 [[ -n $engine ]] || { echo "bin/build-helper-image: needs docker or podman" >&2; exit 2; }
-args=(build --build-arg "FUGUE_JOBS=${FUGUE_JOBS:-4}" -f "$root/packaging/docker/helper.Dockerfile" -t "$tag")
-# FUGUE_HELPER_FROM=release FUGUE_RELEASE_TAG=<tag>: the binary of a release's tarball instead of a compile (helper.Dockerfile).
-[[ -z ${FUGUE_HELPER_FROM:-} ]] || args+=(--build-arg "HELPER_FROM=$FUGUE_HELPER_FROM" --build-arg "RELEASE_TAG=${FUGUE_RELEASE_TAG:-}")
+asset=fugue-helper-cuda-x86_64-linux.tar.zst
+dist="$root/helper-dist"
+rm -rf "$dist"
+mkdir -p "$dist"
+trap 'rm -rf "$dist"' EXIT
+if [[ -n ${FUGUE_HELPER_TARBALL:-} ]]; then
+  cp -- "$FUGUE_HELPER_TARBALL" "$dist/$asset"
+else
+  FUGUE_JOBS="${FUGUE_JOBS:-4}" "$root/bin/package-helper" --container cuda "$dist" >/dev/null
+  rm -f "$dist/SHA256SUMS"
+fi
+(cd "$dist" && sha256sum "$asset" >"$asset.sha256")
+sha="$(awk '{print $1}' "$dist/$asset.sha256")"
+args=(build --build-arg "HELPER_SHA256=$sha" -f "$root/packaging/docker/helper.Dockerfile" -t "$tag")
 [[ -n ${FUGUE_IMAGE_CPUS:-} ]] && args+=(--cpuset-cpus "$FUGUE_IMAGE_CPUS")
 if [[ -n ${FUGUE_IMAGE_BUILDER:-} ]]; then
-  exec "$engine" buildx "${args[@]}" --builder "$FUGUE_IMAGE_BUILDER" --load "$root"
+  "$engine" buildx "${args[@]}" --builder "$FUGUE_IMAGE_BUILDER" --load "$root"
+else
+  "$engine" "${args[@]}" "$root"
 fi
-exec "$engine" "${args[@]}" "$root"

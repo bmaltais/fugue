@@ -6,6 +6,7 @@
 #include <QHostInfo>
 #include <QHttpMultiPart>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTimer>
@@ -101,6 +102,24 @@ bool loopbackHost(const QString &host) {
     QHostAddress address;
     return host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0 || host.endsWith(QLatin1String(".localhost"), Qt::CaseInsensitive) ||
            (address.setAddress(host) && address.isLoopback());
+}
+
+namespace {
+class ClearTextDirect : public QNetworkProxyFactory {
+public:
+    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery &query) override {
+        if (query.url().scheme() == QLatin1String("http") || query.protocolTag() == QLatin1String("http"))
+            return {QNetworkProxy(QNetworkProxy::NoProxy)};
+        return QNetworkProxyFactory::proxyForQuery(query); // the application's, never this manager's own factory
+    }
+};
+} // namespace
+
+void noProxyForClearText(QNetworkAccessManager &network) { network.setProxyFactory(new ClearTextDirect); }
+
+QNetworkProxy proxyForUrlUnderClearTextRule(const QUrl &url) {
+    ClearTextDirect factory;
+    return factory.queryProxy(QNetworkProxyQuery(url)).value(0);
 }
 
 bool keyTransportOk(const QUrl &url) { return url.scheme() == QLatin1String("https") || loopbackHost(url.host()); }

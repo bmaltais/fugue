@@ -249,6 +249,7 @@ private:
     bool m_busy = false;
     QTimer m_tick;
     QDateTime m_touched;
+    QString m_helperWarning; // what the pod's own helper says in describe about its idle stop failing (idle_stop.failed); empty when fine
     std::shared_ptr<std::function<void()>> m_waitStep; // the wait for a starting pod
 };
 

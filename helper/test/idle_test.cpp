@@ -116,7 +116,7 @@ int main() {
         expect(f.stop->step() == IdleStop::Outcome::Waiting, "a new pod is not idle");
         f.now += minutes(14);
         expect(f.stop->step() == IdleStop::Outcome::Waiting && f.api.calls == 0 && !f.stop->refusing(), "14 of 15 minutes: nothing is called");
-        f.stop->touch();
+        f.stop->admit("status");
         f.now += minutes(14);
         expect(f.stop->step() == IdleStop::Outcome::Waiting, "activity starts the 15 minutes again");
         f.busy = true;
@@ -130,8 +130,8 @@ int main() {
         expect(f.api.calls == 1 && f.stop->refusing() && f.stop->info().state == "ending", "one call; new work is refused from now on");
         expect(f.api.lastPath == "/v2/pods/podabc123/action" && f.api.lastAuth == "Bearer rp_pod_key" && f.api.lastBody == "{\"action\":\"terminate\"}",
                "path, bearer key (trimmed from its file) and body are right");
-        f.stop->touch();
-        f.now += minutes(60);
+        f.stop->admit("status");
+        f.now += minutes(5);
         expect(f.stop->step() == IdleStop::Outcome::Accepted && f.api.calls == 1 && f.stop->refusing(), "once accepted it neither exits nor asks again nor takes work back");
     }
     {
@@ -139,6 +139,29 @@ int main() {
         f.api.statuses = {404};
         f.now += minutes(16);
         expect(f.stop->step() == IdleStop::Outcome::Failed && f.api.calls == 4 && !f.stop->refusing(), "404 is not success: it is tried again, and the pod takes work after the last failure");
+        expect(f.stop->info().failed.find("404") != std::string::npos, "a 404 reaches describe at once (failed)");
+    }
+    {
+        Fixture f;
+        f.api.statuses = {409};
+        f.now += minutes(16);
+        f.stop->step();
+        expect(f.stop->info().failed.empty() && f.stop->info().state == "watching", "one failed batch is not yet a warning");
+        f.now += minutes(16);
+        f.stop->step();
+        expect(f.stop->info().failed.find("2 tries") != std::string::npos, "two failed batches say so in describe");
+    }
+    {
+        Fixture f;
+        f.now += minutes(16);
+        expect(f.stop->step() == IdleStop::Outcome::Accepted, "accepted");
+        f.now += minutes(9);
+        expect(f.stop->step() == IdleStop::Outcome::Accepted && f.stop->refusing() && f.stop->info().failed.empty(), "9 minutes after the accept it is still ending");
+        f.now += minutes(2);
+        expect(f.stop->step() == IdleStop::Outcome::Waiting && !f.stop->refusing() && f.stop->info().state == "watching" &&
+                   f.stop->info().failed == "RunPod accepted terminate but the pod is still running",
+               "10 minutes after the accept with the pod still here: it takes work again and says why");
+        expect(f.stop->admit("submit"), "work is taken again");
     }
     {
         Fixture f;
@@ -179,7 +202,7 @@ int main() {
         Fixture f;
         f.api.statuses = {500};
         f.now += minutes(16);
-        f.onSleep = [&f] { f.stop->touch(); }; // a request arrives while it waits
+        f.onSleep = [&f] { f.stop->admit("status"); }; // a request arrives while it waits
         expect(f.stop->step() == IdleStop::Outcome::Waiting && f.api.calls == 1 && !f.stop->refusing(), "a request between attempts stops the ending");
     }
     {

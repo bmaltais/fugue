@@ -2854,7 +2854,7 @@ helper is a long-lived server with a loaded model and jobs of minutes). The fact
 | Setting | Meaning |
 | --- | --- |
 | key | The RunPod API key. Kept in `runpod-secrets.json` (config folder, 0600) with each pod's helper key; **never in `providers.json`** (`providerInstancesJson` drops a `runpod` instance's `key` and `address`). Settings > Providers > Key and `RunPodSecrets` write it. |
-| `image` | Default `ghcr.io/bmaltais/fugue-helper:<this Fugue's version>`; a versioned tag, never `latest`. |
+| `image` | Default `ghcr.io/bmaltais/fugue-helper:main` (what a manual run of the image workflow from main publishes; a release tag may not exist for a development version); never `latest`; a `@sha256:` digest can be pasted to pin it. |
 | `gpus` | GPU type ids in order of preference (a list or text separated by commas). The window picks them from `GET /catalog/gpus` with VRAM and price per hour; the CLI lists them (`fugue runpod gpus`). |
 | `cloud` | `SECURE` (default; network volumes need it) or `COMMUNITY` (third-party hosts, no uptime guarantee). |
 | `volume_id`, `datacenter` | An optional network volume, mounted at `/workspace`, and its data center (the pod is placed there). "Make a network volume" takes a size (10 to 4096 GB) and the data center (`POST /network-volumes`) and writes both settings. |

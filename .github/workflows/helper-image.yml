@@ -8,9 +8,14 @@ name: Helper image
 # <image> is ghcr.io/bmaltais/fugue-helper, or the repository variable HELPER_IMAGE / the `image` input: ghcr.io/... (the
 # workflow's own token) or docker.io/... (the REGISTRY_USERNAME and REGISTRY_PASSWORD secrets, used for nothing else); any
 # other registry fails. The image has an SBOM and a provenance attestation.
-# A tag build does not compile the helper: it waits (up to 3 hours) for the release to have the x86_64 CUDA tarball and SHA256SUMS,
-# and the Dockerfile checks the tarball against both (HELPER_FROM=release). A manual run from main compiles it (HELPER_FROM=source,
-# bin/package-helper's recipe, no GPU needed, more than an hour) and is the only run that writes the layer cache.
+# The image never compiles the helper: it unpacks the x86_64 CUDA tarball, which reaches the build context in helper-dist/ (helper.Dockerfile):
+#   - a tag build waits (up to 3 hours) for the release to have the tarball and SHA256SUMS, downloads them, checks the tarball against
+#     SHA256SUMS and its own .sha256 and its build provenance (gh attestation verify: helper-tarballs.yml attests it; a tarball that is not
+#     attested fails here), and the Dockerfile checks the hash again;
+#   - a manual run from main builds the tarball on the runner, as helper-tarballs.yml's cuda job does, with the same compiler and tool caches
+#     (restored here, never saved: only helper-tarballs.yml writes them, docs/ci.md), so it takes minutes, not an hour. The manual run is
+#     the only one that writes the layer cache.
+# A tag build pulls the base images again and rebuilds the runtime stage's apt packages, so a release has fresh OS packages.
 on:
   push:
     tags: ['v*']
@@ -70,14 +75,12 @@ jobs:
           if [[ $EVENT == push ]]; then
             push=true
             helper_from=release
-            release_tag=$REF_NAME
             tags="$image:$REF_NAME"
             [[ $REF_NAME == *-* ]] || tags+=$'\n'"$image:latest"
           else
             [[ $REF == refs/heads/main ]] || { echo "::error::a manual run works from main only, not $REF"; exit 1; }
             push=$PUSH_INPUT
-            helper_from=source
-            release_tag=
+            helper_from=main
             tags="$image:main"$'\n'"$image:main-${SHA:0:7}"
           fi
           {
@@ -85,7 +88,6 @@ jobs:
             echo "registry=$registry"
             echo "push=$push"
             echo "helper_from=$helper_from"
-            echo "release_tag=$release_tag"
             echo "tags<<EOF"
             echo "$tags"
             echo "EOF"
@@ -102,24 +104,92 @@ jobs:
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tagged commit is not on main; nothing is pushed"; exit 1; }
 
-      - name: Wait for the release to have the helper tarball
+      - name: Wait for the release to have the helper tarball, download and verify it
+        id: release
         if: steps.plan.outputs.helper_from == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+          asset=fugue-helper-cuda-x86_64-linux.tar.zst
           need=(fugue-helper-cuda-x86_64-linux.tar.zst fugue-helper-cuda-x86_64-linux.tar.zst.sha256 SHA256SUMS)
           # The release is made by package.yml, the tarball added by helper-tarballs.yml, SHA256SUMS written last by release-sums.yml.
           for _ in $(seq 360); do # up to 3 hours
             assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
             missing=()
             for name in "${need[@]}"; do grep -qxF -- "$name" <<<"$assets" || missing+=("$name"); done
-            [[ ${#missing[@]} -eq 0 ]] && exit 0
+            [[ ${#missing[@]} -eq 0 ]] && break
             sleep 30
           done
-          echo "::error::release $TAG still lacks: ${missing[*]} (helper-tarballs.yml and release-sums.yml make them); run this workflow again once they have finished"
-          exit 1
+          if [[ ${#missing[@]} -ne 0 ]]; then
+            echo "::error::release $TAG still lacks: ${missing[*]} (helper-tarballs.yml and release-sums.yml make them); run this workflow again once they have finished"
+            exit 1
+          fi
+          mkdir helper-dist
+          gh release download "$TAG" --dir helper-dist --pattern "$asset" --pattern "$asset.sha256" --pattern SHA256SUMS
+          cd helper-dist
+          want="$(awk -v a="$asset" '$2 == a {print $1}' SHA256SUMS)"
+          own="$(awk '{print $1}' "$asset.sha256")"
+          have="$(sha256sum "$asset" | awk '{print $1}')"
+          if [[ -z $want || $want != "$have" || $own != "$have" ]]; then
+            echo "::error::the checksum of $asset does not match SHA256SUMS ($want) and $asset.sha256 ($own): got $have"
+            exit 1
+          fi
+          # Built by helper-tarballs.yml of this repository, from this tag: anything else (an asset swapped by hand) fails.
+          gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper-tarballs.yml" --source-ref "refs/tags/$TAG"
+          rm SHA256SUMS
+          echo "sha256=$have" >>"$GITHUB_OUTPUT"
+
+      - name: Free disk space (the CUDA build image is 16 GB unpacked)
+        if: steps.plan.outputs.helper_from == 'main'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      # The same keys as helper-tarballs.yml's cuda job, restored and never saved: only that workflow writes them (docs/ci.md).
+      - name: Restore the compiler cache
+        if: steps.plan.outputs.helper_from == 'main'
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: helper-tarball-cuda-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
+          restore-keys: |
+            helper-tarball-cuda-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-
+            helper-tarball-cuda-
+
+      - name: Key for the tool downloads
+        id: tools-key
+        if: steps.plan.outputs.helper_from == 'main'
+        # A block scalar: in a plain one, YAML reads " #" as the start of a comment and cuts the command at sed's pattern.
+        run: |
+          echo "pins=$(grep -E '^(cmake|vulkan_sdk)_(version|sha256)=' bin/package-helper | sed 's/ #.*//' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the tool downloads
+        if: steps.plan.outputs.helper_from == 'main'
+        uses: actions/cache/restore@v6
+        with:
+          path: .tools
+          key: helper-tools-cuda-${{ steps.tools-key.outputs.pins }}
+
+      - name: Build the tarball (bin/package-helper, as helper-tarballs.yml does)
+        id: tarball
+        if: steps.plan.outputs.helper_from == 'main'
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          FUGUE_TOOLS_DIR: ${{ github.workspace }}/.tools
+          CCACHE_MAXSIZE: 1500M
+          FUGUE_CONTAINER_ENGINE: docker
+          FUGUE_JOBS: 4
+        run: |
+          set -euo pipefail
+          asset=fugue-helper-cuda-x86_64-linux.tar.zst
+          bin/package-helper --container cuda helper-dist
+          rm -f helper-dist/SHA256SUMS
+          (cd helper-dist && sha256sum "$asset" | tee "$asset.sha256")
+          echo "sha256=$(awk '{print $1}' "helper-dist/$asset.sha256")" >>"$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -151,9 +221,10 @@ jobs:
           sbom: true
           provenance: mode=max
           build-args: |
-            FUGUE_JOBS=4
-            HELPER_FROM=${{ steps.plan.outputs.helper_from }}
-            RELEASE_TAG=${{ steps.plan.outputs.release_tag }}
+            HELPER_SHA256=${{ steps.release.outputs.sha256 || steps.tarball.outputs.sha256 }}
+          # A tag build starts from fresh base images and fresh apt packages; a build from main may reuse its layers.
+          pull: ${{ github.event_name == 'push' }}
+          no-cache-filters: ${{ github.event_name == 'push' && 'helper,runtime' || '' }}
           # The cache is built on main (a manual run) and only read by a tag build: main is trusted, a tag build needs no write.
           cache-from: type=gha,scope=helper-image
           cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=helper-image' || '' }}
@@ -202,7 +273,9 @@ jobs:
           # package.yml creates the release; this run may be first, so wait for it.
           for _ in $(seq 40); do
             if gh release view "$TAG" >/dev/null 2>&1; then
-              { gh release view "$TAG" --json body --jq .body; echo; cat "$RUNNER_TEMP/notes.md"; } >"$RUNNER_TEMP/body.md"
+              # A re-run replaces the block instead of adding it twice: the old one runs from its heading to the next heading or the end.
+              gh release view "$TAG" --json body --jq .body | awk '/^### Container image$/ {skip = 1; next} skip && /^### / {skip = 0} !skip' >"$RUNNER_TEMP/old.md"
+              { sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$RUNNER_TEMP/old.md"; echo; cat "$RUNNER_TEMP/notes.md"; } >"$RUNNER_TEMP/body.md"
               gh release edit "$TAG" --notes-file "$RUNNER_TEMP/body.md"
               exit 0
             fi
