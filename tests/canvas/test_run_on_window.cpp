@@ -1,5 +1,6 @@
-// Run on (#405) in the real window (Main.qml, offscreen): the run bar's choice for the whole workflow, a node's badge and its menu of the
-// targets that can run it, the Run on… command for a selection, and the pictures of each (FUGUE_SHOT_DIR, dark and light).
+// Run on (#405) in the real window (Main.qml, offscreen): the run bar's summary of where the workflow runs and its popover (the default, the
+// nodes not on it), a node's header mark and its menu of the targets that can run it, the Run on… command for a selection, and the pictures
+// of each (FUGUE_SHOT_DIR, dark and light).
 //
 // The model's logic (what is offered, the pins, the undo step) is test_run_on_model's and test_run_placement's; this proves the QML is wired
 // to it. Fake providers answer in place of hosts; nothing is contacted, and the providers.json of the test is its own scratch folder.
@@ -8,6 +9,8 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QAccessible>
+#include <QAccessibleObject>
 #include <QQuickItem>
 #include <QtTest>
 
@@ -35,6 +38,28 @@ const QByteArray graph = R"({
     "pic": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}}}},
   "layout": {"nodes": {"enh": {"pos": [40, 60]}, "smp": {"pos": [380, 60]}, "dec": {"pos": [720, 60]}, "res": {"pos": [1060, 60]}, "pic": {"pos": [40, 360]}},
              "view": {"center": [640, 300], "zoom": 0.8}}
+})";
+
+// A workflow that runs on RunPod by default, with the VAE Decode set to this computer: the pictures' graph, and the marks' tests.
+const QByteArray defaultOnPod = R"({
+  "fugue": 1,
+  "graph": {"run_on": "RunPod", "nodes": {
+    "smp": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {}},
+    "dec": {"type": "fugue/vae-decode", "version": "1.0.0", "inputs": {"samples": {"from": "smp.latent"}}, "provider": "Fugue helper"},
+    "res": {"type": "fugue/restore-image", "version": "1.0.0", "inputs": {"image": {"from": "dec.image"}}}}},
+  "layout": {"nodes": {"smp": {"pos": [130, 120]}, "dec": {"pos": [460, 120]}, "res": {"pos": [790, 120]}},
+             "view": {"center": [560, 300], "zoom": 1.0}}
+})";
+
+// The same, with no workflow default and no pins: a plain local graph.
+const QByteArray plainLocal = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "smp": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {}},
+    "dec": {"type": "fugue/vae-decode", "version": "1.0.0", "inputs": {"samples": {"from": "smp.latent"}}},
+    "res": {"type": "fugue/restore-image", "version": "1.0.0", "inputs": {}}}},
+  "layout": {"nodes": {"smp": {"pos": [130, 120]}, "dec": {"pos": [460, 120]}, "res": {"pos": [790, 120]}},
+             "view": {"center": [560, 300], "zoom": 1.0}}
 })";
 
 Description offering(const QStringList &capabilities, bool sharesFiles) {
@@ -122,7 +147,7 @@ struct Rig {
     std::unique_ptr<RunQueue> queue;
     std::unique_ptr<RunOnModel> runOn;
 
-    explicit Rig(const QString &theme = {}) : app(load(graph), {}, Look{theme, 12}) {
+    explicit Rig(const QString &theme = {}, const QByteArray &document = graph) : app(load(document), {}, Look{theme, 12}) {
         RunSetup setup;
         setup.addNodeTypes = [](Registry &registry) { nodes::addBuiltinNodeTypes(registry); };
         setup.addKernels = nodes::addBuiltinKernels;
@@ -163,7 +188,17 @@ struct Rig {
     }
     QObject *find(const QString &name) const { return app.window->findChild<QObject *>(name); }
     QQuickItem *itemNamed(const QString &name) const { return item(app.window->contentItem(), name); }
-    // Every badge in the window (they sit in the nodes' own loaders, which are visual children, not QObject children).
+    QList<QQuickItem *> itemsNamed(const QString &name) const {
+        QList<QQuickItem *> found, todo{app.window->contentItem()};
+        while (!todo.isEmpty()) {
+            QQuickItem *at = todo.takeFirst();
+            if (at->objectName() == name)
+                found << at;
+            todo << at->childItems();
+        }
+        return found;
+    }
+    // Every header mark in the window (they sit in the nodes' own loaders, which are visual children, not QObject children).
     QList<QQuickItem *> badges() const {
         QList<QQuickItem *> found, todo{app.window->contentItem()};
         while (!todo.isEmpty()) {
@@ -189,13 +224,19 @@ class TestRunOnWindow : public QObject {
     Q_OBJECT
 
 private slots:
-    void theRunBarChoiceSetsTheWorkflowTargetInOneUndoStep() {
+    void theRunBarSummaryOpensThePopoverWhoseChoiceSetsTheWorkflowDefaultInOneUndoStep() {
         Rig r;
         QVERIFY(r.app.open());
         QTRY_VERIFY(!r.runOn->asking());
+        QQuickItem *summary = nullptr;
+        QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
+        QCOMPARE(summary->property("summaryText").toString(), QStringLiteral("Automatic · 4 differ")); // this graph pins every node
+        QMetaObject::invokeMethod(summary, "show");
+        QObject *popover = nullptr;
+        QTRY_VERIFY((popover = r.find("runOnPopover")) && popover->property("opened").toBool());
         QQuickItem *choice = nullptr;
-        QTRY_VERIFY((choice = r.itemNamed("runToolbarRunOn")));
-        QCOMPARE(choice->property("text").toString(), QStringLiteral("Run on: Automatic"));
+        QTRY_VERIFY((choice = r.itemNamed("runOnChoice")));
+        QCOMPARE(choice->property("text").toString(), QStringLiteral("Automatic")); // the row beside it says "Default for AI nodes"
         QMetaObject::invokeMethod(choice, "tapped");
         QObject *menu = nullptr;
         QTRY_VERIFY((menu = r.find("runOnMenu")) && menu->property("opened").toBool());
@@ -205,13 +246,82 @@ private slots:
         QCOMPARE(values, (QStringList{"auto", "local", "gx10", "RunPod"}));
         QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 2));
         QTRY_COMPARE(r.app.model.document().graph.runOn, QStringLiteral("gx10"));
-        QTRY_COMPARE(choice->property("text").toString(), QStringLiteral("Run on: gx10"));
+        // The text node and the pinned ones count: the chip says how many nodes are not on the default.
+        QTRY_VERIFY(summary->property("summaryText").toString().startsWith("gx10 · "));
         r.app.model.undo();
-        QTRY_COMPARE(choice->property("text").toString(), QStringLiteral("Run on: Automatic"));
+        QTRY_COMPARE(summary->property("summaryText").toString(), QStringLiteral("Automatic · 4 differ"));
         QVERIFY(r.app.warnings.isEmpty() || !r.app.warnings.join('\n').contains("runOn"));
     }
 
-    void aNodesBadgeListsOnlyTheTargetsThatCanRunItAndPinsTheChoice() {
+    void thePopoverListsTheNodesThatDifferAndARowFramesThatNode() {
+        Rig r("", defaultOnPod);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(!r.runOn->asking());
+        QQuickItem *summary = nullptr;
+        QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
+        QCOMPARE(summary->property("summaryText").toString(), QStringLiteral("RunPod · 1 differs"));
+        QCOMPARE(summary->property("kind").toString(), QStringLiteral("cloud"));
+        QMetaObject::invokeMethod(summary, "show");
+        QTRY_VERIFY(r.find("runOnPopover") && r.find("runOnPopover")->property("opened").toBool());
+        QList<QQuickItem *> rows;
+        QTRY_VERIFY(!(rows = r.itemsNamed("runOnDifferingRow")).isEmpty());
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first()->property("modelData").toMap().value("node").toString(), QStringLiteral("dec"));
+        QVERIFY(summary->property("billed").toBool()); // RunPod bills while its pod is up
+        QMetaObject::invokeMethod(rows.first(), "choose");
+        QCOMPARE(r.app.model.selectedIds(), QStringList{"dec"});
+        QTRY_VERIFY(!r.find("runOnPopover")->property("opened").toBool());
+    }
+
+    void theMarkShowsOnlyOffThisMachineOrWhereTheNodeDiffersFromTheDefault() {
+        Rig r("", plainLocal);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(!r.runOn->asking());
+        QTest::qWait(50);
+        QVERIFY2(r.badges().isEmpty(), "a plain local graph shows no mark");
+        r.runOn->setWorkflow("RunPod"); // every node follows the pod: a quiet cloud glyph, no pill
+        QTRY_COMPARE(r.badges().size(), 3);
+        for (QQuickItem *mark : r.badges()) {
+            QCOMPARE(mark->property("glyph").toString(), QStringLiteral("cloud"));
+            QVERIFY(!mark->property("differs").toBool());
+        }
+        r.runOn->pinNodes({"dec"}, "Fugue helper"); // this computer: a pill with the monitor
+        QTRY_VERIFY(r.badgeOf("dec") && r.badgeOf("dec")->property("differs").toBool());
+        QCOMPARE(r.badgeOf("dec")->property("glyph").toString(), QStringLiteral("monitor"));
+        QVERIFY(!r.badgeOf("smp")->property("differs").toBool());
+        // Never the `pin` glyph, and it is a named button the keyboard reaches.
+        QCOMPARE(r.badgeOf("dec")->property("activeFocusOnTab").toBool(), true);
+        QAccessibleInterface *access = QAccessible::queryAccessibleInterface(r.badgeOf("dec"));
+        QVERIFY(access);
+        QCOMPARE(access->role(), QAccessible::Button);
+        QCOMPARE(access->text(QAccessible::Name), QStringLiteral("Runs on Fugue helper, pinned"));
+        QCOMPARE(QAccessible::queryAccessibleInterface(r.badgeOf("smp"))->text(QAccessible::Name), QStringLiteral("Runs on RunPod, the workflow default"));
+        r.runOn->pinNodes({"dec"}, "auto");
+        QTRY_VERIFY(!r.badgeOf("dec") || !r.badgeOf("dec")->property("differs").toBool());
+    }
+
+    void theMarkOpensTheMenuOnAClickAndOnEnterOrSpace() {
+        Rig r("", defaultOnPod);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(r.badgeOf("dec"));
+        QQuickItem *mark = r.badgeOf("dec");
+        QObject *menu = nullptr;
+        // A press at the middle of a 24 px hit area, which is larger than the mark itself.
+        const QPointF centre = mark->mapToScene(QPointF(mark->width() / 2, mark->height() / 2));
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, (centre + QPointF(0, 8)).toPoint());
+        QTRY_VERIFY((menu = r.find("runOnNodeMenu")) && menu->property("opened").toBool());
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("opened").toBool());
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Space}) {
+            mark->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(r.app.window, key);
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("opened").toBool());
+        }
+    }
+
+    void theMarksMenuListsTheTargetsThatCanRunTheNodeAndPinsTheChoice() {
         Rig r;
         QVERIFY(r.app.open());
         QTRY_VERIFY(!r.badges().isEmpty()); // every node here is pinned: its badge shows
@@ -222,14 +332,16 @@ private slots:
         QVERIFY2(r.badges().size() >= 4, qPrintable(QString::number(r.badges().size())));
         QQuickItem *restoreBadge = r.badgeOf("res");
         QVERIFY(restoreBadge);
-        QCOMPARE(restoreBadge->property("glyph").toString(), QStringLiteral("pin"));
+        QCOMPARE(restoreBadge->property("glyph").toString(), QStringLiteral("monitor")); // never the `pin` glyph
+        QVERIFY(restoreBadge->property("differs").toBool());
         QMetaObject::invokeMethod(restoreBadge, "tapped");
         QObject *menu = nullptr;
         QTRY_VERIFY((menu = r.find("runOnNodeMenu")) && menu->property("opened").toBool());
         QStringList values;
         for (const QVariant &entry : menu->property("entries").toList())
             values << entry.toMap().value("value").toString();
-        QCOMPARE(values, (QStringList{"auto", "Fugue helper", "gx10", "RunPod"}));
+        // Pinned to the helper: the menu ends with "Make Fugue helper the workflow default" after a hairline.
+        QCOMPARE(values, (QStringList{"auto", "Fugue helper", "gx10", "RunPod", "", "default:Fugue helper"}));
         QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 2));
         QTRY_COMPARE(r.pinOf("res"), QStringLiteral("gx10"));
         r.app.model.undo();
@@ -247,14 +359,14 @@ private slots:
         QStringList values;
         for (const QVariant &entry : menu->property("entries").toList())
             values << entry.toMap().value("value").toString();
-        QCOMPARE(values, (QStringList{"auto", "Spark"})); // a text node: the model server, not the helper hosts
+        QCOMPARE(values, (QStringList{"auto", "Spark", "", "default:Spark"})); // a text node: the model server, not the helper hosts
         QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 0)); // follow the workflow
         QTRY_VERIFY(r.pinOf("enh").isEmpty());
         r.app.model.select({"pic"}, "replace"); // Load Image: no provider serves it
         QVERIFY(!r.app.commands.isEnabled("node.run-on"));
     }
 
-    void theBadgeNeedsNoItemsOnANodeThatIsNeitherPinnedNorUnderThePointer() {
+    void theMarkNeedsNoItemsOnANodeNoProviderServes() {
         Rig r;
         QVERIFY(r.app.open());
         r.app.model.select({"pic"}, "replace");
@@ -262,12 +374,13 @@ private slots:
         QVERIFY(!r.badgeOf("pic"));
     }
 
-    // FUGUE_SHOT_DIR=<dir>: the run bar's menu open, a node's menu open, the mixed graph, and Get ready with "Get it on RunPod".
+    // FUGUE_SHOT_DIR=<dir>: (a) the run bar and three nodes of a workflow that defaults to RunPod with one node on this computer, (b) the popover
+    // open, (c) the mark's menu open, and Get ready with "Get it on RunPod".
     void pictures_data() {
         QTest::addColumn<QString>("theme");
         QTest::addColumn<QString>("name");
         QTest::newRow("dark") << QStringLiteral("tokyo-night") << "dark";
-        QTest::newRow("light") << QStringLiteral("flexoki-light") << "light";
+        QTest::newRow("light") << QStringLiteral("catppuccin-latte") << "light";
     }
     void pictures() {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
@@ -278,33 +391,31 @@ private slots:
         if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
             QSKIP("Omarchy's themes are not installed here");
         QDir().mkpath(out);
-        Rig r(theme);
+        Rig r(theme, defaultOnPod);
         QVERIFY(r.app.open());
-        r.app.window->resize(1400, 760);
+        r.app.window->resize(1100, 520);
         QTRY_VERIFY(!r.runOn->asking());
+        QTest::mouseMove(r.app.window, QPoint(1000, 500)); // off the controls, so no tooltip is in the picture
         QTest::qWait(300);
         const auto shot = [&](const QString &what) { QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/run-on-%2-%3.png").arg(out, what, name))); };
-        shot("mixed-graph");
-        QQuickItem *choice = r.itemNamed("runToolbarRunOn");
-        QVERIFY(choice);
-        QMetaObject::invokeMethod(choice, "tapped");
-        QObject *menu = nullptr;
-        QTRY_VERIFY((menu = r.find("runOnMenu")) && menu->property("opened").toBool());
-        QTest::qWait(200);
-        shot("run-bar-menu");
-        QMetaObject::invokeMethod(menu, "close");
+        shot("a-header-marks");
+        QQuickItem *summary = r.itemNamed("runToolbarRunOn");
+        QVERIFY(summary);
+        QMetaObject::invokeMethod(summary, "show");
+        QTRY_VERIFY(r.find("runOnPopover") && r.find("runOnPopover")->property("opened").toBool());
+        QTest::qWait(250);
+        shot("b-popover");
+        QMetaObject::invokeMethod(r.find("runOnPopover"), "close");
         QTest::qWait(100);
-        r.app.model.select({"res"}, "replace");
-        QTest::qWait(50);
-        QQuickItem *restoreBadge = r.badgeOf("res");
-        QVERIFY(restoreBadge);
-        QMetaObject::invokeMethod(restoreBadge, "tapped");
+        QQuickItem *mark = r.badgeOf("dec");
+        QVERIFY(mark);
+        QMetaObject::invokeMethod(mark, "tapped");
+        QObject *menu = nullptr;
         QTRY_VERIFY((menu = r.find("runOnNodeMenu")) && menu->property("opened").toBool());
-        QTest::qWait(200);
-        shot("node-menu");
+        QTest::mouseMove(r.app.window, QPoint(1000, 500));
+        QTest::qWait(400);
+        shot("c-mark-menu");
         QMetaObject::invokeMethod(menu, "close");
-        r.app.model.undo(); // nothing was picked; the Get ready sheet reads the workflow run on RunPod
-        r.runOn->setWorkflow("RunPod");
         r.app.workflows.readiness()->show();
         QObject *sheet = nullptr;
         QTRY_VERIFY((sheet = r.app.window->findChild<QObject *>("getReadySheet")));

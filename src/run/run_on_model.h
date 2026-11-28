@@ -37,6 +37,14 @@ class RunOnModel : public QObject {
     // Changes with everything a badge reads (the choice, the targets' states): a binding that calls badgeFor() passes it.
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(bool asking READ asking NOTIFY changed) // the instances are being asked
+    // The run bar's summary of where the workflow runs (changes with every edit, as a pin does): "Automatic", "RunPod", or "RunPod · 1 differs".
+    Q_PROPERTY(QString summaryText READ summaryText NOTIFY summaryChanged)
+    // The glyph kind of the default ("local", "host", "cloud"), empty for Automatic.
+    Q_PROPERTY(QString summaryKind READ summaryKind NOTIFY summaryChanged)
+    // The top-level nodes that do not run on the default: [{node, title, text, kind}].
+    Q_PROPERTY(QVariantList differing READ differing NOTIFY summaryChanged)
+    // The default or any node resolves to a RunPod instance (the pod bills while it is up).
+    Q_PROPERTY(bool billed READ billed NOTIFY summaryChanged)
 
 public:
     using InstancesFn = std::function<QList<ProviderInstance>()>;
@@ -50,25 +58,37 @@ public:
     QVariantList workflowEntries() const;
     int revision() const { return m_revision; }
     bool asking() const { return m_asking; }
+    QString summaryText() const;
+    QString summaryKind() const;
+    QVariantList differing() const;
+    bool billed() const;
 
     // Describes the instances (not when it was done in the last 30 s, unless `force`); `changed` follows.
     Q_INVOKABLE void refresh(bool force = false);
     // The workflow's choice, as one undo step ("auto" and "" are Automatic). A target nothing offers is still set: it is the person's, and the
     // run says why it cannot go there.
     Q_INVOKABLE void setWorkflow(const QString &target);
+    // "Make X the workflow default" from a node's menu: the workflow's choice becomes `target`, and the nodes of `nodes` (this level's ids)
+    // that were pinned to it follow it instead, as one undo step.
+    Q_INVOKABLE void makeDefault(const QStringList &nodes, const QString &target);
 
-    // The menu rows for placing `nodes` (a node's, the selection's, a group's): "Follow the workflow", then each target that can run at least
+    // The menu rows for placing `nodes` (a node's, the selection's, a group's): "Workflow default (X)", then each target that can run at least
     // one of them (the detail says "3 of 5 nodes" when not all, else its state), checked when every node is pinned there.
     Q_INVOKABLE QVariantList nodeEntries(const QStringList &nodes) const;
     // Pins the nodes the target can run ("auto" clears), in one undo step; {pinned, refused, text} (`text` is what to tell the person, empty
     // when all were pinned). A group card takes the pin as one node (its inner nodes inherit it), and only when every provider node inside
     // can run there.
     Q_INVOKABLE QVariantMap pinNodes(const QStringList &nodes, const QString &target);
-    // What a node's card says: {text, kind, state, pinned, inherited, placeable}. `capabilities` and `pin` are the node's roles; `revision` only makes a
+    // What a node's header mark says: {text, kind, state, pinned, inherited, placeable, differs, source, billed}.
+    // `differs`: the node runs somewhere other than the workflow's default and the person (or a limit) put it there: its own pin, or a node
+    // the default cannot run. `source`: "pin" (its own), "group" (inherited), "model" (a pin a model pick made, `model` true) or "default".
+    // `billed`: it runs on a RunPod instance. `capabilities` and `pin` are the node's roles; `revision` only makes a
     // binding that calls this read again when the choice or a state changes. `text` is empty for a node that goes where Automatic puts it.
     // `inherited`: the pin is not the node's own but the one its group (or the workflow) gives it: `inherited` is in the answer, and the node is
     // not `pinned`.
-    Q_INVOKABLE QVariantMap badgeFor(const QStringList &capabilities, const QString &pin, int revision, bool inherited = false) const;
+    Q_INVOKABLE QVariantMap badgeFor(const QStringList &capabilities, const QString &pin, int revision, bool inherited = false, bool model = false) const;
+    // True when the node's pin is one a model pick made on its own (the layout's host_pin marker) and still stands (no workflow default).
+    Q_INVOKABLE bool modelPick(const QString &node, int revision) const;
     // The note under a pinned badge: data goes between targets each run, when a neighbour of the node runs elsewhere; else empty.
     Q_INVOKABLE QString mixNote(const QString &node) const;
     // The pin a node's card shows as its own: `pin` (the node's provider), unless it is one a model pick made on its own and the workflow runs
@@ -81,6 +101,8 @@ signals:
     void changed();
     // The workflow's choice changed (a pick, an undo, another tab): Get ready counts the models by it.
     void workflowChanged();
+    // Anything the summary reads changed (the default, a pin, a group's, an undo).
+    void summaryChanged();
     // What to tell the person (a pin that left nodes out).
     void message(const QString &text);
 
@@ -90,6 +112,13 @@ private:
     void forgetCandidates() { m_candidatesValid = false; }
     QString stateOf(const Candidate &candidate) const;
     QString effective(const QStringList &capabilities, const QString &pin) const;
+    QString kindOfTarget(const QString &target) const; // "local", "host" or "cloud"
+    bool isPod(const QString &target) const;
+    struct Placed {
+        QString node, target, source;
+        bool differs = false;
+    };
+    QList<Placed> placed() const; // every top-level node a provider can serve, where it goes and whether that differs from the default
     void syncWorkflow();
     void syncAutomatic();
 

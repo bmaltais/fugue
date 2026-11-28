@@ -130,7 +130,7 @@ _This section and 5 to 9 describe the Flat face. The Compact face (the default, 
 | Padding | 3u left, 2.5u right; 1.5u between parts |
 | Kind mark | 8 px: the shape and color of the node's first output type (a sink: its first input); a group shows the layers glyph instead |
 | Title | elides at the right; the display title from layout when set |
-| Meta (right) | caption text, then 14 px glyphs 1u apart: warnings, pin, state (section 9) |
+| Meta (right) | caption text, then 14 px glyphs 1u apart: where it runs (16.1b, only off this machine or off the workflow default), warnings, pin, state (section 9) |
 | Progress | while running: 2 px bar along the header's bottom edge, `accent` on `hairline` |
 
 ### 4.3 Rows
@@ -705,6 +705,8 @@ One component, `src/canvas/FugueScrollBar.qml`, attached as `ScrollBar.vertical`
 ### 16.1b Place badges
 
 `src/canvas/PlaceBadge.qml` (#164): where a model is available from, one 16px Lucide glyph in `label`, `monitor` for this machine, `server` for a paired host and `cloud` for a service off this machine, with a tooltip in words ("On this machine", "Shared by gx10", "Host offline: gx10", "Runs on fal.ai", "Runs on fal.ai or Replicate"; an offline host's badge is 55% opaque). The glyph is never the only signal, and the badge takes no press (informational), so it has no hit-area floor. A Templates card shows its badges on a pill (`body` fill, `hairline-strong` edge, 1u inset from the preview's lower left corner) so the card keeps its height and the badge reads on any preview, light or dark; a model menu row shows its badge left of the row's detail text. The `cloud` kind is decided by the engine, never by a guess: the model is offered by an enabled provider instance whose `placementOf` (`engine/remote_consent.h`) is `OffMachine` (`ListedModel::cloud`, set in `listOfferedModels`, read by `placesOf`, `templates()[].clouds`); the tooltip lists those instances' names. No network call is made, and a model no configured instance offers has no badge (the card's readiness says what is missing). App cards, Templates cards and model menu rows draw it the same way.
+
+The same three glyphs are the **Run on mark** (`src/canvas/RunOnBadge.qml`, #405, 2026-11-28), in the header's meta row, right after the caption: 14 px, `monitor` for this computer, `server` for a paired host or another machine's model server, `cloud` for a RunPod pod or a service, never `pin` (that is Pin in place). Only a node that runs off this machine, or somewhere other than the workflow's default, has one, so a plain local graph shows nothing. A node that follows the default has the quiet glyph in `label`; a node set to run elsewhere (its own pin, or a node the default cannot run) has the same glyph in `text` on a pill (`selectedRow` fill, 1px `hairlineStrong` edge, the `current` of a chip); a pod that is not well reads in `error`. An inner node of a group is a follower ("From the group: RunPod"). It is a button with a 24 px hit area, Tab focus and Enter or Space, named in words ("Runs on RunPod, pinned"), and counted in the meta row's `otherWidth` so the title elides before it. The tooltip says where the node runs and what a press does.
 
 ### 16.2 Tooltips
 

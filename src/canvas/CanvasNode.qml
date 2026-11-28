@@ -753,15 +753,15 @@ Item {
                     && (node.updateAvailable !== "" || node.newerMajor !== ""
                         || node.inputs.some(p => p.headerTop !== undefined || p.exposedAs !== undefined)
                         || node.outputs.some(p => p.exposedAs !== undefined))
-                // Where the node runs (#405): its chip is made for a node a provider serves that is pinned, follows a workflow target, or is
-                // under the pointer or selected, so a plain graph pays nothing for it.
-                // Only a node that differs from the workflow shows it (the run bar already says where the workflow runs): a pin, an inherited
-                // pin, a service off this machine (8.2, #404; the chip says it), a node the workflow's target cannot run, or the pointer.
+                // Where the node runs (#405): its mark in the header's meta row is made only for a node that runs off this machine or somewhere
+                // other than the workflow's default (a plain local graph shows nothing, so pays no items).
                 // The node's own pin as the compiler resolves it: a pin a model pick made on its own gives way to the workflow's Run on.
                 readonly property string ownPin: App.runOn !== null ? App.runOn.ownPin(node.nodeId, node.nodePin, App.runOn.revision) : node.nodePin
-                readonly property bool runOnShown: node.runCapabilities.length > 0 && face.full && !node.collapsed && App.runOn !== null
-                    && (decor.ownPin !== "" || node.canvasModel.inheritedPin !== "" || node.runsOn !== "" || node.hovered || node.selected
-                        || (App.runOn.workflow !== "" && App.runOn.badgeFor(node.runCapabilities, "", App.runOn.revision).target !== App.runOn.workflow))
+                readonly property var runOnInfo: App.runOn !== null && node.runCapabilities.length > 0 && face.full && !node.collapsed
+                    ? App.runOn.badgeFor(node.runCapabilities, decor.ownPin !== "" ? decor.ownPin : node.canvasModel.inheritedPin, App.runOn.revision,
+                                         decor.ownPin === "" && node.canvasModel.inheritedPin !== "", decor.ownPin !== "" && App.runOn.modelPick(node.nodeId, App.runOn.revision))
+                    : ({})
+                readonly property bool runOnShown: runOnInfo.placeable === true && (runOnInfo.differs === true || runOnInfo.kind !== "local" || node.runsOn !== "")
                 anchors.fill: parent
                 // The width its meta text takes from the title, set by the item while it is there.
                 property real metaWidth: 0
@@ -925,22 +925,6 @@ Item {
                         }
                     }
 
-                    // Where it runs (#405): the chip is also the control that chooses. It sits left of the update chip when both show.
-                    Loader {
-                        active: decor.runOnShown
-                        readonly property Item chip: item as Item
-                        x: node.width - (chip ? chip.width : 0) - (updateChip.visible ? updateChip.width + face.u : 0)
-                        y: -(chip ? chip.height : 0) - Math.round(face.u)
-                        sourceComponent: RunOnBadge {
-                            id: runOnChip
-                            look: node.look
-                            nodeId: node.nodeId
-                            routedTo: node.runsOn
-                            info: App.runOn.badgeFor(node.runCapabilities, decor.ownPin !== "" ? decor.ownPin : node.canvasModel.inheritedPin, App.runOn.revision, decor.ownPin === "" && node.canvasModel.inheritedPin !== "")
-                            onTapped: node.canvasView.openRunOn(node.selected ? node.canvasModel.selectedIds() : [node.nodeId], runOnChip)
-                        }
-                    }
-
                     // Collapsed: every input meets at the header's left end and every output at its
                     // right (docs/canvas-look.md 5), one mark a side in the first port's shape and color.
                     Repeater {
@@ -1016,7 +1000,8 @@ Item {
                         // A size known before a run gives way to the title: it shows only when the title in full, the size and the
                         // other meta (warnings, pin, state glyph, each with the row's spacing) fit the header. Their real implicit
                         // widths, none of which depends on this row's width, so it does not loop with the title's elision.
-                        readonly property real otherWidth: (warningsLoader.active ? warningsLoader.width + face.u : 0)
+                        readonly property real otherWidth: (runOnLoader.active ? runOnLoader.width + face.u : 0)
+                            + (warningsLoader.active ? warningsLoader.width + face.u : 0)
                             + (node.pinned ? pinMark.implicitWidth + face.u : 0)
                             + (face.stateGlyph !== "" ? stateMark.implicitWidth + face.u : 0)
                         readonly property bool sizeFits: titleText.implicitWidth + captionText.implicitWidth + otherWidth + 4 * face.u
@@ -1031,6 +1016,22 @@ Item {
                             // A size known before the run, not measured: the label color, in italics (docs/canvas-look.md section 9).
                             font.italic: node.predictedSize !== "" && face.caption === node.predictedSize
                             font.features: { "tnum": 1 }
+                        }
+                        // Where it runs (#405): a kind glyph, quiet when it follows the workflow's default, a pill when it differs. Also the control
+                        // that chooses (FugueCanvas.openRunOn); counted in otherWidth so the title elides before it.
+                        Loader {
+                            id: runOnLoader
+                            active: decor.runOnShown
+                            visible: active
+                            anchors.verticalCenter: parent.verticalCenter
+                            sourceComponent: RunOnBadge {
+                                id: runOnChip
+                                look: node.look
+                                nodeId: node.nodeId
+                                routedTo: node.runsOn
+                                info: decor.runOnInfo
+                                onTapped: node.canvasView.openRunOn(node.selected ? node.canvasModel.selectedIds() : [node.nodeId], runOnChip)
+                            }
                         }
                         // Warnings: a count and the triangle, in the label color. Hovered, they
                         // show the warnings; a click keeps them up (#72; the canvas's one card).

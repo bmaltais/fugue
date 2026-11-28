@@ -1843,10 +1843,13 @@ A provider instance is a configured use of a provider module, stored in
     (`consent_needed`).
 - **Run on, per node (#405).** The window sets a node's own pin (`Node.provider`, any provider kind: a
   model server such as omarchy for text nodes, a paired helper, a RunPod instance, a service such as
-  fal for the nodes it offers). A node's menu lists Automatic ("Follow the workflow") and only the
+  fal for the nodes it offers). A node's menu lists "Workflow default (X)" (the node follows `graph.run_on` again) and only the
   instances that offer the capability of its type (`NodeType.capabilities`, any of them), the
   same test `selectProvider` makes; a selection pins every node the chosen target can run in one undo
-  step and says how many could not. A group instance takes one pin that its inner nodes inherit, and only
+  step and says how many could not. When the nodes are all pinned to one target other than the default, the menu ends with
+  "Make X the workflow default" (Houdini's "Set As Default Scheduler"): `graph.run_on` becomes X and those nodes follow it, one
+  undo step. The window says it so: the run bar shows a summary of the default and how many nodes are not on it ("RunPod · 1 differs"),
+  its popover lists them, and each node's header carries a mark of where it runs (only off this machine or off the default). A group instance takes one pin that its inner nodes inherit, and only
   when every provider node inside can run there. The person's pin carries no `host_pin` marker, so
   nothing removes it later. Before a run is queued, a node that was placed (a pin, or the workflow's
   Run on) whose target is down, whose describe failed with any code, or cannot run it refuses the whole run naming

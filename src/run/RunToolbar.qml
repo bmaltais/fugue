@@ -13,7 +13,8 @@ import "../canvas"
 //            its parent and is pulled lightly to the edges and the middle)
 //   chunk 2: batch count, Run and its menu: `batch` runs are made by each Run, so a seed set to
 //            increment gives each its own number
-//   chunk 3: Run on (#405): where the workflow runs, a dropdown shown when the caller gives `runOnEntries`
+//   chunk 3: where the workflow runs (#405), a summary chip with a popover (the default, and the nodes not on it), shown when the caller
+//            gives `runOnEntries`
 //   chunk 4: Cancel (destructive: its own chunk, 3u before it as between the others)
 //   chunk 5: the queue: a toggle for the panel, with the number of runs going and waiting
 //
@@ -38,12 +39,17 @@ Item {
     property var runOnEntries: []
     property string runOnText: ""
     property string runOnState: "unknown"
+    property string runOnSummary: ""   // "RunPod · 1 differs": the default and how many nodes are not on it
+    property string runOnKind: ""      // the default's kind: "local", "host", "cloud", or "" for Automatic
+    property var runOnNodes: []        // [{node, title, text, kind}]: the nodes not on the default
+    property bool runOnBilled: false
     readonly property real u: look.unit
 
     signal menuAboutToOpen
     signal runRequested
     signal runOnOpening
     signal runOnPicked(string value)
+    signal runOnNodeChosen(string node)
     signal cancelRequested
     signal batchRequested(int value)
     signal queueToggled
@@ -187,15 +193,20 @@ Item {
             }
 
             // Chunk 3: Run on.
-            RunOnChoice {
+            RunOnSummary {
                 objectName: "runToolbarRunOn"
                 visible: bar.runOnEntries.length > 0
                 look: bar.look
                 entries: bar.runOnEntries
                 valueText: bar.runOnText
                 targetState: bar.runOnState
+                summaryText: bar.runOnSummary !== "" ? bar.runOnSummary : bar.runOnText
+                kind: bar.runOnKind
+                differing: bar.runOnNodes
+                billed: bar.runOnBilled
                 onAboutToOpen: bar.runOnOpening()
                 onPicked: value => bar.runOnPicked(value)
+                onNodeChosen: node => bar.runOnNodeChosen(node)
             }
 
             // Chunk 4: Cancel.
