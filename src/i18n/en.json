@@ -2620,5 +2620,21 @@
   "No price": "No price",
   "%1. %2": "%1. %2",
   "%1. %2 %3 GB": "%1. %2 %3 GB",
-  "%1 · %2 per hour": "%1 · %2 per hour"
+  "%1 · %2 per hour": "%1 · %2 per hour",
+  "Back to the end": "Back to the end",
+  "Connecting to the pod's log…": "Connecting to the pod's log…",
+  "Container": "Container",
+  "Copy all": "Copy all",
+  "Log": "Log",
+  "Pod log": "Pod log",
+  "Put every line on the clipboard as plain text": "Put every line on the clipboard as plain text",
+  "Reading the pod's log live.": "Reading the pod's log live.",
+  "RunPod": "RunPod",
+  "The pod has ended, and no line came.": "The pod has ended, and no line came.",
+  "The pod has ended; this is what was read.": "The pod has ended; this is what was read.",
+  "Waiting for RunPod to create the pod…": "Waiting for RunPod to create the pod…",
+  "Waiting for RunPod to give the pod. Its first line comes after that.": "Waiting for RunPod to give the pod. Its first line comes after that.",
+  "Waiting for the pod's first line. RunPod says nothing while it pulls the image, which can take minutes; that is normal.": "Waiting for the pod's first line. RunPod says nothing while it pulls the image, which can take minutes; that is normal.",
+  "Watch the pod boot: what Fugue and RunPod say, live": "Watch the pod boot: what Fugue and RunPod say, live",
+  "What Fugue and RunPod say while the pod boots. It is read only while this is open.": "What Fugue and RunPod say while the pod boots. It is read only while this is open."
 }

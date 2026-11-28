@@ -572,6 +572,7 @@ ColumnLayout {
                             const cloud = row.modelData.fields.find(f => f.name === "cloud")
                             gpuPicker.openFor(row.modelData.name, cloud && cloud.value !== "" ? cloud.value : "SECURE")
                         }
+                        onShowLog: podLog.openFor(row.modelData.name)
                         onAdvancedToggled: page.advancedOpen = page.flip(page.advancedOpen, row.modelData.name)
                         onEdited: (field, text) => page.edit(() => page.model.setProviderField(row.index, field, text),
                                                              field === "name" ? {from: row.modelData.name, to: text.trim()} : undefined)
@@ -758,6 +759,12 @@ ColumnLayout {
             if (at >= 0)
                 page.edit(() => page.model.setProviderField(at, "gpus", gpus))
         }
+    }
+
+    // The RunPod pod's log: one for the page, opened by a RunPod row's Log chip.
+    PodLogDialog {
+        id: podLog
+        runpod: page.model.runpod
     }
 
     Question {

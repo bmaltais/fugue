@@ -2883,8 +2883,8 @@ The `runpod` provider (epic #735) rents one GPU pod on RunPod that runs the `fug
 behaves as a paired `fugue-helper` ([8.10](#810-gpu-memory-and-the-helper)) at the pod's https address. It is a pod, not serverless (the
 helper is a long-lived server with a loaded model and jobs of minutes). The facts it rests on are in the workbench note `fugue/runpod/research.md`
 (REST v2 at `https://api.runpod.io/v2`, Bearer key, no idle stop or budget in the API, a proxy with a 100 s limit, amd64 only). Code:
-`engine/runpod.{h,cpp}` (the manager), `engine/runpod_provider.{h,cpp}` (the provider), `settings/runpod_model.{h,cpp}` and
-`settings/RunPodRows.qml` (the window), `cli/runpod.cpp`.
+`engine/runpod.{h,cpp}` (the manager), `engine/runpod_provider.{h,cpp}` (the provider), `engine/runpod_log.{h,cpp}` (the pod's log stream),
+`settings/runpod_model.{h,cpp}`, `settings/RunPodRows.qml` and `settings/PodLogDialog.qml` (the window), `cli/runpod.cpp`.
 
 **The instance.** `{"name": "RunPod", "type": "runpod", "gpus": "NVIDIA GeForce RTX 4090,NVIDIA A100 80GB PCIe", "volume_id": "…", "datacenter": "EU-RO-1"}`.
 
@@ -2906,6 +2906,14 @@ picker with search, VRAM and price filters, a sortable table and the ordered cho
 image follows the build), Advanced (cloud, image, container disk, name), then Start with one line of what it starts. Start's question
 opens in that place, the focus on Cancel; while a pod starts or runs the same place shows it and Stop. The window has no Terminate (it
 was Stop under another name); the key, the name, the GPUs and Remove are dimmed while a pod is recorded.
+
+**The pod's log (2026-11-29, docs/ui-ergonomics.md).** While a pod starts or runs, the Log chip beside Stop opens its log: `GET /v2/pods/{id}/logs`
+(Server-Sent Events, `text/event-stream`, never closes by itself, same Bearer key; query `tail` 0 to 5000, `source`, `since`; `Last-Event-ID` resumes; each event is
+`id: <time>/<counter>` and `data: {"ts", "source": "container"|"system", "line"}`; 401, 403, 404 and 429 with `Retry-After`; nothing is sent until the pod has a line).
+Fugue reads it only while the view is open, with `tail=500` first, reconnects after a drop with `Last-Event-ID` and a backoff of 1 s doubling to 30 s, waits `Retry-After` on
+a 429, and stops with a plain message on 401, 403 and 404 (`RunPodLog`; the transport is a seam like `RunPodHttp`, `RunPodSseTransport`). Lines are cleaned (escape
+sequences and control characters removed, 4000 characters at most) and shown as plain text, 5000 kept. The view merges them with Fugue's own progress lines of the current
+start. There is no CLI command for it yet.
 
 **Lifecycle (revised 2026-11-28 after review; coordinator decisions, overturnable).**
 - **No automatic start (v1).** A pod starts only by Start in the window or `fugue runpod start` on a terminal, after a question that lists every candidate GPU in order with its price per hour (from the catalog at that moment; a GPU with no price refuses the start), the

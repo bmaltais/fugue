@@ -2,6 +2,7 @@
 // and keys applies live and is in the file, so a model built from that file has it. The
 // files live in a temporary XDG_CONFIG_HOME, never the owner's.
 
+#include <QClipboard>
 #include <QFile>
 #include <QQmlProperty>
 #include <QTemporaryDir>
@@ -24,6 +25,29 @@
 using namespace canvas_test;
 
 namespace {
+
+// A pod's log stream the test drives by hand: what the model opened (its url) and the callbacks to feed.
+struct LogWire {
+    QUrl url;
+    QByteArray lastEventId;
+    fugue::RunPodSseTransport::Callbacks calls;
+    bool cancelled = false;
+    bool opened = false;
+};
+class LogTransport : public fugue::RunPodSseTransport {
+public:
+    explicit LogTransport(std::shared_ptr<LogWire> wire) : m_wire(std::move(wire)) {}
+    void open(const QUrl &url, const QByteArray &, const QByteArray &lastEventId, Callbacks callbacks) override {
+        m_wire->url = url;
+        m_wire->lastEventId = lastEventId;
+        m_wire->calls = std::move(callbacks);
+        m_wire->opened = true;
+    }
+    void cancel() override { m_wire->cancelled = true; }
+
+private:
+    std::shared_ptr<LogWire> m_wire;
+};
 
 const QByteArray emptyDoc = R"({"fugue": 1, "graph": {"nodes": {}}})";
 
@@ -960,6 +984,132 @@ private slots:
         QVERIFY(!app.settings.setProviderField(row, "key", "rpa_another").isEmpty());
         QVERIFY(!app.settings.removeProvider(row).isEmpty());
         QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
+    }
+
+    // The Log chip of a pod that is up opens the pod's log: Fugue's progress lines of the start with the pod's stream, in time order, nothing
+    // read before it opens or after it closes. With FUGUE_SETTINGS_SHOTS the log is saved as a picture (empty, then with lines).
+    void runpodLogView() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); QVERIFY(fugue::RunPodSecrets().setApiKey("").isEmpty()); } // no key stays for another test
+        } clean;
+        fugue::test::FakeHttpServer runpod; // the catalog the rows ask for as soon as there is a key: never the real RunPod
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
+            return fugue::test::HttpResponse{200, realisticCatalog()};
+        });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const int row = app.settings.providers().size() - 1;
+        const QString name = app.settings.providers().at(row).toMap().value("name").toString();
+        QCOMPARE(app.settings.setProviderField(row, "key", "rpa_NOTAREALKEY123"), QString());
+        std::vector<std::shared_ptr<LogWire>> wires;
+        fugue::RunPodModel *model = app.settings.runpod();
+        model->setLogTransport([&wires] {
+            wires.push_back(std::make_shared<LogWire>());
+            return std::make_unique<LogTransport>(wires.back());
+        }, 0.001);
+        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark"));
+        const auto shot = [&](const QString &shotName) {
+            if (out.isEmpty())
+                return;
+            QDir().mkpath(out);
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/runpod-log-%2-%3.png").arg(out, shotName, tag)));
+        };
+        app.window->resize(1300, 1000);
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(app.window));
+        click(app, NEED("settingsPage-providers"));
+        const QString rowName = QStringLiteral("providerRow-%1").arg(row);
+        click(app, NEED(rowName));
+        QTRY_VERIFY(openAndGrown(app.window, rowName));
+        QVERIFY(!find(app.window, "runpodLog")); // no pod, no chip
+
+        // Fugue's own lines of the start are kept before anyone looks.
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        model->progressed(name, "Asking RunPod for NVIDIA GeForce RTX 4090 (1 of 1).");
+        fugue::RunPodState up;
+        up.state = "starting";
+        up.podId = "pod123";
+        up.gpuId = "NVIDIA GeForce RTX 4090";
+        up.gpuName = "RTX 4090";
+        up.pricePerHour = 0.69;
+        up.startedAt = now.addSecs(-30);
+        up.budgetUsd = 2;
+        up.idleMinutes = 10;
+        QJsonObject all;
+        all.insert(name, up.toJson());
+        QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+        QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), all).isEmpty());
+        QTRY_VERIFY(find(app.window, "runpodLog"));
+        QVERIFY(wires.empty()); // the chip is there, and nothing is read yet
+
+        click(app, NEED("runpodLog"));
+        QQuickItem *card = NEED("podLogCard");
+        QTRY_VERIFY(model->logOpen());
+        QTRY_COMPARE(wires.size(), size_t(1));
+        QCOMPARE(wires[0]->url.path(), QString("/v2/pods/pod123/logs"));
+        QCOMPARE(wires[0]->url.query(), QString("tail=500"));
+        QCOMPARE(model->logLines()->rowCount(), 1);
+        QVERIFY(NEED("podLogState")->property("text").toString().contains("first line")); // a quiet stream says why, not a blank pane
+        QTRY_VERIFY(!find(app.window, "podLogEmpty")); // Fugue's own line is there
+        QVERIFY(NEED("podLogList")->hasActiveFocus());
+        shot("1-waiting");
+
+        // The pod's lines arrive in pieces and are merged by time with Fugue's; a pod's markup is text.
+        wires[0]->calls.head(200, {});
+        QByteArray feed;
+        for (int i = 1; i <= 120; ++i)
+            feed += QStringLiteral("id: 2999-01-01T00:%3:%1Z/%2\ndata: {\"ts\":\"2999-01-01T00:%3:%4Z\",\"source\":\"%5\",\"line\":\"%6\"}\n\n")
+                        .arg(i % 60, 2, 10, QLatin1Char('0')).arg(i, 12, 10, QLatin1Char('0')).arg(i / 60, 2, 10, QLatin1Char('0')).arg(i % 60, 2, 10, QLatin1Char('0'))
+                        .arg(i % 3 == 0 ? "system" : "container", i == 2 ? QString("<b>Pulling</b> layer %1").arg(i) : QString("step %1 of the container start-up: loading models").arg(i)).toUtf8();
+        wires[0]->calls.data(feed.left(100));
+        wires[0]->calls.data(feed.mid(100));
+        QTRY_COMPARE(model->logLines()->rowCount(), 121);
+        QCOMPARE(model->logLines()->index(0, 0).data(fugue::RunPodLogModel::SourceRole).toString(), QString("fugue")); // the earliest first
+        QCOMPARE(model->logLines()->index(2, 0).data(fugue::RunPodLogModel::TextRole).toString(), QString("<b>Pulling</b> layer 2"));
+        QCOMPARE(model->logState(), QString("streaming"));
+        QQuickItem *list = NEED("podLogList");
+        QTRY_VERIFY(list->property("atYEnd").toBool()); // it follows the end
+        QVERIFY(!find(app.window, "podLogToEnd"));
+        shot("2-lines");
+        // Scrolled up, it stays where it is, and says how to get back.
+        list->setProperty("contentY", 0);
+        QTest::keyClick(app.window, Qt::Key_PageDown);
+        QTest::keyClick(app.window, Qt::Key_Home);
+        QTRY_VERIFY(find(app.window, "podLogToEnd"));
+        wires[0]->calls.data(QByteArray("id: 3000-01-01T00:00:00Z/1\ndata: {\"ts\":\"3000-01-01T00:00:00Z\",\"source\":\"container\",\"line\":\"later\"}\n\n"));
+        QTRY_COMPARE(model->logLines()->rowCount(), 122);
+        QVERIFY(!list->property("atYEnd").toBool());
+        shot("3-scrolled-up");
+        QTest::keyClick(app.window, Qt::Key_End);
+        QTRY_VERIFY(!find(app.window, "podLogToEnd"));
+
+        // Copy all: every line as text.
+        click(app, NEED("podLogCopy"));
+        const QString copied = QGuiApplication::clipboard()->text();
+        QVERIFY(copied.contains("<b>Pulling</b> layer 2"));
+        QVERIFY(copied.contains("fugue Asking RunPod"));
+        QCOMPARE(copied.count(QLatin1Char('\n')), 122);
+
+        // Escape closes it and ends the stream.
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "podLogCard"));
+        QVERIFY(!model->logOpen());
+        QVERIFY(wires[0]->cancelled);
+        QVERIFY(panelOpen(app.window)); // Escape closed the log, not the panel
+        QCOMPARE(wires.size(), size_t(1));
+        Q_UNUSED(card);
+
+        // The list is bounded: the oldest lines go first.
+        for (int i = 0; i < 5100; ++i)
+            model->logLines()->add(QDateTime(QDate(3001, 1, 1), QTime(0, 0), QTimeZone::UTC).addSecs(i), "container", QString::number(i));
+        QCOMPARE(model->logLines()->rowCount(), 5000);
+        QCOMPARE(model->logLines()->index(4999, 0).data(fugue::RunPodLogModel::TextRole).toString(), QString("5099"));
     }
 
     // The quit question knows about a pod that is billing: Stop it (the default, focused, Enter) or Keep it running; Escape cancels the quit.

@@ -16,6 +16,7 @@ RunPodModel::RunPodModel(std::function<QList<ProviderInstance>()> instances, QOb
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, [this] {
         ++m_tick;
+        logSync();
         QSet<QString> up;
         for (const auto &entry : m_pods)
             if (loadRunPodState(entry.first).active())
@@ -44,7 +45,10 @@ void RunPodModel::refresh() {
             pod->setInstance(instance);
         } else {
             pod = std::make_unique<RunPod>(instance, m_http, m_options);
-            connect(pod.get(), &RunPod::progress, this, [this](const QString &line) { say(line); });
+            connect(pod.get(), &RunPod::progress, this, [this, name = instance.name](const QString &line) {
+                say(line);
+                progressed(name, line);
+            });
             connect(pod.get(), &RunPod::changed, this, &RunPodModel::stateChanged);
             pod->startReaping(); // a pod a restart found is looked after too: idle and budget end it
         }
@@ -210,6 +214,7 @@ void RunPodModel::start(const QString &name) {
     if (!shown)
         return;
     if (RunPod *pod = manager(name); pod && !pod->busy()) {
+        m_fugueLines[name].clear(); // the log shows this start's lines
         say(tr("Starting the pod."));
         pod->start([this](const Result<QJsonObject> &result) { finished(result); }, shown);
     }
@@ -301,6 +306,75 @@ void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &d
         if (result)
             emit volumeCreated(name, result->value("volume_id").toString(), result->value("data_center").toString());
     });
+}
+
+// --- the log view ---------------------------------------------------------------------
+
+void RunPodModel::progressed(const QString &name, const QString &line) {
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    m_fugueLines[name].append({now, line});
+    if (m_logName == name)
+        m_logLines.add(now, QStringLiteral("fugue"), line);
+}
+
+QString RunPodModel::logState() const {
+    if (m_logName.isEmpty())
+        return {};
+    const RunPodState state = loadRunPodState(m_logName, m_options.statePath);
+    if (!state.active())
+        return QStringLiteral("ended");
+    if (state.podId.isEmpty())
+        return QStringLiteral("pending");
+    return m_log && m_log->state() != QString() ? m_log->state() : QStringLiteral("connecting");
+}
+
+QString RunPodModel::logProblem() const { return m_log ? m_log->problem() : QString(); }
+
+void RunPodModel::openLog(const QString &name) {
+    if (!manager(name))
+        return;
+    closeLog();
+    m_logName = name;
+    m_logLines.clear();
+    for (const auto &line : m_fugueLines[name])
+        m_logLines.add(line.first, QStringLiteral("fugue"), line.second);
+    RunPodLog::Options options;
+    options.apiBase = RunPod::apiBase();
+    options.secretsPath = m_options.secretsPath;
+    options.timeScale = m_logScale;
+    m_log = std::make_unique<RunPodLog>(options, m_logFactory);
+    connect(m_log.get(), &RunPodLog::line, this, [this](const RunPodLogLine &line) { m_logLines.add(line.time, line.source, line.text); });
+    connect(m_log.get(), &RunPodLog::stateChanged, this, &RunPodModel::logChanged);
+    emit logChanged();
+    logSync();
+}
+
+void RunPodModel::closeLog() {
+    if (m_logName.isEmpty())
+        return;
+    m_log.reset(); // its destructor ends the connection
+    m_logName.clear();
+    m_logPod.clear();
+    emit logChanged();
+}
+
+// Starts the stream once the pod has an id, ends it when the pod is gone; the one-second tick calls it.
+void RunPodModel::logSync() {
+    if (m_logName.isEmpty() || !m_log)
+        return;
+    const QString before = logState();
+    const RunPodState state = loadRunPodState(m_logName, m_options.statePath);
+    const bool wanted = state.active() && !state.podId.isEmpty();
+    if (!wanted) {
+        if (m_log->running())
+            m_log->stop();
+        m_logPod.clear();
+    } else if (state.podId != m_logPod) {
+        m_logPod = state.podId;
+        m_log->start(state.podId);
+    }
+    if (logState() != before)
+        emit logChanged();
 }
 
 } // namespace fugue

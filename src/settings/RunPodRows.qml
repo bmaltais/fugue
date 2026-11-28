@@ -25,6 +25,7 @@ Column {
     signal storageToggled()
     signal advancedToggled()
     signal pickGpus() // Change…: the page opens the picker for this instance
+    signal showLog() // Log: the page opens the pod's log (PodLogDialog.qml)
 
     readonly property string podName: provider.name
     readonly property var podStatus: readStatus()
@@ -385,6 +386,15 @@ Column {
         label: rows.podStatus.state === "ready" ? qsTr("Pod running") : qsTr("Starting the pod")
         hint: rows.up ? (rows.podStatus.line ?? "") : rows.runpod.message
         hintLines: 3
+        KitChip {
+            objectName: "runpodLog"
+            look: rows.look
+            visible: rows.up
+            bordered: true
+            text: qsTr("Log")
+            tip: qsTr("Watch the pod boot: what Fugue and RunPod say, live")
+            onTapped: rows.showLog()
+        }
         KitChip {
             objectName: "runpodStop"
             look: rows.look
