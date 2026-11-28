@@ -1,6 +1,6 @@
 #pragma once
 
-// What the Providers page needs of the RunPod provider (spec 8.7 "The `runpod` provider"): the pod's state and cost for a row, the
+// What the Providers page needs of the RunPod provider (spec 8.12): the pod's state and cost for a row, the
 // GPU list with prices, and Start, Stop, Terminate and "create a volume". The work is engine/runpod.h's; this holds one RunPod per
 // instance, ticks the display each second, and has each of them end an idle pod or one over its budget (every 30 s).
 

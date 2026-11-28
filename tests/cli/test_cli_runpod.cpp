@@ -1,0 +1,167 @@
+// `fugue runpod status|gpus|start|stop` (spec 8.12, 13.6) as the real binary against a fake RunPod on loopback, over XDG folders of the
+// test's own. The pod manager's rules are in tests/engine/test_runpod.cpp; here: the options, the JSON replies, the confirmation that
+// a terminal gives and a pipe cannot, and that no pod is ever made without it.
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "../engine/fake_http.h"
+#include "../test_paths.h"
+#include "engine/json.h"
+#include "engine/runpod.h"
+
+using namespace fugue;
+using namespace fugue::test;
+
+namespace {
+struct Outcome {
+    int exitCode = -1;
+    QByteArray out;
+    QJsonObject json() const { return QJsonDocument::fromJson(out).object(); }
+    QJsonObject data() const { return json().value("data").toObject(); }
+    QString firstCode() const { return json().value("errors").toArray().at(0).toObject().value("code").toString(); }
+    QString firstMessage() const { return json().value("errors").toArray().at(0).toObject().value("message").toString(); }
+    QString firstHint() const { return json().value("errors").toArray().at(0).toObject().value("hint").toString(); }
+};
+} // namespace
+
+class TestCliRunPod : public QObject {
+    Q_OBJECT
+    QTemporaryDir m_dir;
+    FakeHttpServer m_runpod;
+
+    QString config() const { return m_dir.filePath("config/fugue"); }
+    QString state() const { return m_dir.filePath("state/fugue"); }
+
+    // The child runs while this process answers its requests, so the event loop must keep going: no waitForFinished.
+    Outcome fugue(const QStringList &args) {
+        QProcess process;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove("QT_QPA_PLATFORM");
+        env.insert("XDG_DATA_HOME", m_dir.filePath("data"));
+        env.insert("XDG_STATE_HOME", m_dir.filePath("state"));
+        env.insert("XDG_CACHE_HOME", m_dir.filePath("cache"));
+        env.insert("XDG_CONFIG_HOME", m_dir.filePath("config"));
+        env.insert("HOME", m_dir.filePath("home"));
+        env.insert("FUGUE_RUNPOD_API", QString::fromUtf8(m_runpod.origin()) + "/v2");
+        process.setProcessEnvironment(env);
+        process.start(fugueBinary(), QStringList(args) << "--json");
+        process.closeWriteChannel(); // no terminal: stdin is nothing
+        Outcome outcome;
+        if (!QTest::qWaitFor([&] { return process.state() == QProcess::NotRunning; }, 30000)) {
+            process.kill();
+            process.waitForFinished();
+            return outcome;
+        }
+        outcome.exitCode = process.exitCode();
+        outcome.out = process.readAllStandardOutput();
+        return outcome;
+    }
+
+    void writeProviders(const QJsonObject &runpod) {
+        QDir().mkpath(config());
+        QVERIFY(writeJsonFile(config() + "/providers.json", QJsonObject{{"providers", QJsonArray{runpod}}}).isEmpty());
+    }
+
+    void writePod(const QDateTime &lastActivity) {
+        RunPodState pod;
+        pod.state = "ready";
+        pod.podId = "pod1";
+        pod.gpuId = "NVIDIA GeForce RTX 4090";
+        pod.gpuName = "RTX 4090";
+        pod.pricePerHour = 0.5;
+        pod.startedAt = QDateTime::currentDateTimeUtc().addSecs(-3600);
+        pod.lastActivity = lastActivity;
+        pod.idleMinutes = 10;
+        QDir().mkpath(state());
+        QVERIFY(writeJsonFile(state() + "/runpod.json", QJsonObject{{"RunPod", pod.toJson()}}).isEmpty());
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(m_runpod.listen());
+        m_runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const HttpRequest &) {
+            return HttpResponse{200, R"({"gpus":[{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"}]})"};
+        });
+        m_runpod.on("GET", "/v2/pods/pod1", [](const HttpRequest &) { return HttpResponse{200, R"({"id":"pod1","status":"RUNNING"})"}; });
+        m_runpod.on("POST", "/v2/pods/pod1/action", [](const HttpRequest &) { return HttpResponse{204, {}}; });
+    }
+
+    void init() {
+        m_runpod.clearRequests();
+        QDir(m_dir.filePath("state")).removeRecursively();
+        QDir(m_dir.filePath("config")).removeRecursively();
+        QDir().mkpath(config());
+        QVERIFY(RunPodSecrets(config() + "/runpod-secrets.json").setApiKey("rpa_CLITESTKEY").isEmpty());
+        writeProviders(QJsonObject{{"name", "RunPod"}, {"type", "runpod"}, {"gpus", "NVIDIA GeForce RTX 4090"}});
+    }
+
+    void noRunPodInstanceIsAUsageError() {
+        QFile::remove(config() + "/providers.json");
+        writeProviders(QJsonObject{{"name", "Other"}, {"type", "omarchy"}});
+        const Outcome outcome = fugue({"runpod", "status"});
+        QCOMPARE(outcome.exitCode, 1);
+        QCOMPARE(outcome.firstCode(), QString("usage"));
+        QVERIFY(m_runpod.requests().isEmpty());
+    }
+
+    void startNeedsAPersonAndSpendsNothingWithout() {
+        const Outcome outcome = fugue({"runpod", "start"});
+        QCOMPARE(outcome.exitCode, 1);
+        QCOMPARE(outcome.firstCode(), QString("needs_confirmation"));
+        // The price and the rule are in the refusal, so the person who runs it in a terminal has read them.
+        QVERIFY(outcome.firstHint().contains("$0.69"));
+        QVERIFY(outcome.firstHint().contains("per second"));
+        QVERIFY(outcome.firstHint().contains("an hour of credit"));
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
+    }
+
+    void gpusListsTheCatalog() {
+        const Outcome outcome = fugue({"runpod", "gpus"});
+        QCOMPARE(outcome.exitCode, 0);
+        const QJsonObject gpu = outcome.data().value("gpus").toArray().at(0).toObject();
+        QCOMPARE(gpu.value("id").toString(), QString("NVIDIA GeForce RTX 4090"));
+        QCOMPARE(gpu.value("memory_gb").toInt(), 24);
+        QCOMPARE(gpu.value("price_per_hour").toDouble(), 0.69);
+    }
+
+    void statusSaysWhatIsRunningAndCostsSoFar() {
+        writePod(QDateTime::currentDateTimeUtc().addSecs(-60));
+        const Outcome outcome = fugue({"runpod", "status"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("state").toString(), QString("ready"));
+        QCOMPARE(outcome.data().value("pod_id").toString(), QString("pod1"));
+        QVERIFY(qAbs(outcome.data().value("cost_usd").toDouble() - 0.5) < 0.02); // an hour at $0.5
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods/pod1/action").isEmpty());   // not idle: left running
+    }
+
+    // Whoever looks keeps the rules: an idle pod is ended by `status`.
+    void statusEndsAPodThatHasBeenIdleTooLong() {
+        writePod(QDateTime::currentDateTimeUtc().addSecs(-30 * 60));
+        const Outcome outcome = fugue({"runpod", "status"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("state").toString(), QString("stopped"));
+        QCOMPARE(outcome.data().value("end_reason").toString(), QString("idle"));
+        QCOMPARE(m_runpod.requestsTo("POST", "/v2/pods/pod1/action").size(), 1);
+    }
+
+    void stopEndsThePodWithoutAskingAndTerminateToo() {
+        writePod(QDateTime::currentDateTimeUtc());
+        Outcome outcome = fugue({"runpod", "stop"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("end_reason").toString(), QString("stopped"));
+        writePod(QDateTime::currentDateTimeUtc());
+        outcome = fugue({"runpod", "terminate"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("end_reason").toString(), QString("terminated"));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCliRunPod)
+#include "test_cli_runpod.moc"

@@ -1,6 +1,6 @@
 #pragma once
 
-// The RunPod provider's pod manager (spec 8.7, "The `runpod` provider", epic #735): it rents one GPU pod that runs the
+// The RunPod provider's pod manager (spec 8.12, epic #735): it rents one GPU pod that runs the
 // fugue-helper image, waits until the helper answers through RunPod's https proxy, and ends the pod again. The jobs then go to
 // that pod as to any paired fugue-helper (remote_helper_provider.h).
 //

@@ -4,7 +4,7 @@ import Fugue
 import "../kit"
 import "../canvas"
 
-// The RunPod rows of a provider card (spec 8.7, The `runpod` provider): the pod's state and what it costs so far with Start, Stop and
+// The RunPod rows of a provider card (spec 8.12): the pod's state and what it costs so far with Start, Stop and
 // Terminate; the GPU types with their VRAM and price, tapped in the order they are to be tried; and a network volume to make. The key and
 // the plain settings are the card's own rows. Start asks first, with the price and what RunPod needs, because it spends money.
 Column {
@@ -23,6 +23,7 @@ Column {
     readonly property bool needsKey: !provider.keySet
     readonly property bool needsGpu: chosen.length === 0
     readonly property real u: look.unit
+    readonly property string dataCenterText: fieldValue("datacenter") !== "" ? fieldValue("datacenter") : qsTr("the data center above")
     width: parent ? parent.width : implicitWidth
 
     function readStatus() {
@@ -152,8 +153,7 @@ Column {
     KitRow {
         look: rows.look
         label: qsTr("Make a network volume")
-        hint: qsTr("Keeps your models between pods, in %1. About $0.07 per GB each month, whether or not a pod runs.")
-                  .arg(rows.fieldValue("datacenter") !== "" ? rows.fieldValue("datacenter") : qsTr("the data center above"))
+        hint: qsTr("Keeps your models between pods, in %1. About $0.07 per GB each month, whether or not a pod runs.").arg(rows.dataCenterText)
         hintLines: 2
         SettingsParts.Field {
             objectName: "runpodVolumeSize"

@@ -557,7 +557,7 @@ private slots:
             QVERIFY2(!ids.contains(p.id), qPrintable(p.id));
             ids.insert(p.id);
             QVERIFY(!p.name.isEmpty() && !p.description.isEmpty());
-            QVERIFY(QStringList({"omarchy", "http", "fugue-helper", "fal", "gemini", "replicate", "cloudflare"}).contains(p.type));
+            QVERIFY(QStringList({"omarchy", "http", "fugue-helper", "fal", "gemini", "replicate", "cloudflare", "runpod"}).contains(p.type));
             QVERIFY(QStringList({"cloud", "own"}).contains(p.group));
             if (p.group == QLatin1String("cloud")) {
                 QVERIFY2(p.address.isEmpty() || p.address.startsWith("https://"), qPrintable(p.id));
@@ -565,7 +565,7 @@ private slots:
             } else {
                 QVERIFY(p.privacy.isEmpty() && p.keyUrl.isEmpty());
             }
-            QVERIFY(p.needsAddress == p.address.isEmpty() || p.type == "fal" || p.type == "gemini" || p.type == "replicate" || p.type == "cloudflare");
+            QVERIFY(p.needsAddress == p.address.isEmpty() || p.type == "fal" || p.type == "gemini" || p.type == "replicate" || p.type == "cloudflare" || p.type == "runpod");
         }
         QVERIFY(ids.contains("fal"));
         QVERIFY(ids.contains("gemini"));

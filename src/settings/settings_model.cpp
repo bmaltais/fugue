@@ -108,16 +108,15 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         fields.append({QStringLiteral("timeout_s"), false, QCoreApplication::translate("fugue::SettingsModel", "Timeout (seconds)"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 120"), true, false});
     }
     if (instance.type == QLatin1String("runpod")) {
-        // The RunPod provider's settings (spec 8.7, The `runpod` provider). The GPU list has its own picker; the key is the row's Key.
-        const auto say = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
-        fields.append({QStringLiteral("volume_id"), false, say("Network volume"), say("Keeps your models between pods; empty for none"), false, false});
-        fields.append({QStringLiteral("datacenter"), false, say("Volume data center"), say("Where the volume is, such as EU-RO-1"), false, false});
-        fields.append({QStringLiteral("idle_minutes"), false, say("Stop after idle minutes"), say("Empty is 10"), false, false});
-        fields.append({QStringLiteral("budget_usd"), false, say("Budget per session (USD)"), say("The pod is ended when it has cost this; empty is no limit"), false, false});
-        fields.append({QStringLiteral("gpus"), false, say("GPU types"), say("Ids in order of preference, separated by commas"), true, false});
-        fields.append({QStringLiteral("cloud"), false, say("Cloud"), say("SECURE (the default; network volumes need it) or COMMUNITY"), true, false});
-        fields.append({QStringLiteral("image"), false, say("Image"), say("Empty is this Fugue's helper image"), true, false});
-        fields.append({QStringLiteral("container_disk_gb"), false, say("Container disk (GB)"), say("Empty is 40"), true, false});
+        // The RunPod provider's settings (spec 8.12). The GPU list has its own picker; the key is the row's Key.
+        fields.append({QStringLiteral("volume_id"), false, QCoreApplication::translate("fugue::SettingsModel", "Network volume"), QCoreApplication::translate("fugue::SettingsModel", "Keeps your models between pods; empty for none"), false, false});
+        fields.append({QStringLiteral("datacenter"), false, QCoreApplication::translate("fugue::SettingsModel", "Volume data center"), QCoreApplication::translate("fugue::SettingsModel", "Where the volume is, such as EU-RO-1"), false, false});
+        fields.append({QStringLiteral("idle_minutes"), false, QCoreApplication::translate("fugue::SettingsModel", "Stop after idle minutes"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 10"), false, false});
+        fields.append({QStringLiteral("budget_usd"), false, QCoreApplication::translate("fugue::SettingsModel", "Budget per session (USD)"), QCoreApplication::translate("fugue::SettingsModel", "The pod is ended when it has cost this; empty is no limit"), false, false});
+        fields.append({QStringLiteral("gpus"), false, QCoreApplication::translate("fugue::SettingsModel", "GPU types"), QCoreApplication::translate("fugue::SettingsModel", "Ids in order of preference, separated by commas"), true, false});
+        fields.append({QStringLiteral("cloud"), false, QCoreApplication::translate("fugue::SettingsModel", "Cloud"), QCoreApplication::translate("fugue::SettingsModel", "SECURE (the default; network volumes need it) or COMMUNITY"), true, false});
+        fields.append({QStringLiteral("image"), false, QCoreApplication::translate("fugue::SettingsModel", "Image"), QCoreApplication::translate("fugue::SettingsModel", "Empty is this Fugue's helper image"), true, false});
+        fields.append({QStringLiteral("container_disk_gb"), false, QCoreApplication::translate("fugue::SettingsModel", "Container disk (GB)"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 40"), true, false});
     }
     if (instance.type == QLatin1String("http"))
         for (const char *name : {"api", "image_models", "text_models", "timeout_s"})

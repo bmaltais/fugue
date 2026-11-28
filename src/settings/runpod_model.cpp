@@ -5,7 +5,6 @@
 namespace fugue {
 
 namespace {
-QString tr(const char *text) { return QCoreApplication::translate("fugue::RunPodModel", text); }
 QString duration(qint64 seconds) {
     return seconds >= 3600 ? QStringLiteral("%1 h %2 min").arg(seconds / 3600).arg(seconds % 3600 / 60) : QStringLiteral("%1 min").arg(seconds / 60);
 }

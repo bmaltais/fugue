@@ -1,4 +1,4 @@
-// The RunPod pod manager and provider (spec 8.7 "The `runpod` provider", epic #735) against a fake RunPod on a loopback server. No
+// The RunPod pod manager and provider (spec 8.12, epic #735) against a fake RunPod on a loopback server. No
 // network: FUGUE_RUNPOD_API and FUGUE_RUNPOD_PROXY point at the server (honoured at loopback hosts only), and no real key is used.
 
 #include <QDir>

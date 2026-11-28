@@ -1,4 +1,4 @@
-// `fugue runpod status|start|stop|terminate|gpus` (spec 13.1, 8.7 "The `runpod` provider", epic #735): the pod a `runpod` provider
+// `fugue runpod status|start|stop|terminate|gpus` (spec 13.1, 8.12, epic #735): the pod a `runpod` provider
 // instance rents, from the command line. The work is engine/runpod.h's; this reads the options, asks before it spends money, and prints.
 
 #include <QEventLoop>

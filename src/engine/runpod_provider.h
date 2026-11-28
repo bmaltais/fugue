@@ -1,6 +1,6 @@
 #pragma once
 
-// The `runpod` provider (spec 8.7, epic #735): a pod on RunPod that runs the fugue-helper image (engine/runpod.h), used as a paired
+// The `runpod` provider (spec 8.12, epic #735): a pod on RunPod that runs the fugue-helper image (engine/runpod.h), used as a paired
 // fugue-helper at its https proxy address.
 //
 // Two classes, by whether the pod is up when the provider is made:
