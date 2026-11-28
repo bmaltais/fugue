@@ -138,6 +138,9 @@ ApplicationWindow {
     // The question a run waits on before it sends data off this machine (#404).
     RemoteConsentQuestion {}
 
+    // The models the host lacks, to download before the run starts (spec 8.3).
+    HostDownloadQuestion {}
+
     // The Get ready sheet, made the first time it opens, and kept: the window keeps few items (#5).
     property var getReadySheet: null
     Component {

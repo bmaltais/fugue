@@ -13,6 +13,8 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <QPointer>
+
 #include <atomic>
 #include <memory>
 #include <utility>
@@ -23,6 +25,7 @@
 #include "engine/compiler.h"
 #include "engine/trust_store.h"
 #include "engine/file_hashes.h"
+#include "engine/model_use.h"
 #include "engine/paths.h"
 #include "engine/cache_manager.h"
 #include "engine/queue.h"
@@ -120,6 +123,12 @@ bool isImage(const QJsonValue &value) {
 class RunThread : public QObject {
     Q_OBJECT
 
+    struct Parked {
+        QString id;
+        RunRequest request;
+        bool consented = false; // the person said yes to what it sends (answerRemote) while a check was under way
+    };
+
 public:
     explicit RunThread(RunSetup setup) : m_setup(std::move(setup)) {}
 
@@ -159,6 +168,16 @@ public:
             for (const Parked &run : asking.runs)
                 emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
         m_askings.clear();
+        for (Downloading &down : m_downloads) {
+            for (const Parked &run : std::as_const(down.runs))
+                emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+            down.runs.clear();
+            down.stop->store(true);
+        }
+        for (const Downloading &down : std::as_const(m_downloads))
+            if (down.worker) // the fetch asks its host to stop and ends within a poll
+                down.worker->wait(10000);
+        m_downloads.clear();
         for (const Parked &parked : std::as_const(m_parked))
             emit event(parked.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
         m_parked.clear();
@@ -286,8 +305,10 @@ public:
         // The models a placed node needs are looked up in its host's list, asked once when it is unknown: still part of the check, so
         // a start that comes meanwhile waits for it as it does for checkGraph.
         Errors refused;
+        QList<HostModelNeed> lacking; // models the hosts lack: offered for download, not refused (spec 8.3)
         if (!check.aborted && !m_quitting)
-            refused = request.live ? placementRefusals(check) : preRunRefusals(graph, check, m_compileRegistry, instances, {}, {}, &abort);
+            refused = request.live ? placementRefusals(check)
+                                   : preRunRefusals(graph, check, m_compileRegistry, instances, m_setup.hostHas, {}, &abort, nullptr, &lacking);
         const bool abortedMeanwhile = abort.wasAborted(); // a Cancel or another Run ended the check, or the wait for a host's list
         m_checkingRun.clear();
         m_checkAbort = nullptr;
@@ -316,8 +337,23 @@ public:
             if (it.value() == NodeState::Stale)
                 runs.insert(it.key());
         const QList<RemoteUse> uses = notAllowed(remoteUses(check.routes, runs, instances), consent.allowedNames(instances));
-        if (uses.isEmpty())
-            return Consent::Go;
+        // The models the hosts lack and where they come from: asked after the consent question, if there is one (a yes there leads to it).
+        HostDownloadPlan downloads;
+        if (!lacking.isEmpty()) {
+            const SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.models())
+                                                             : defaultSourceLookup(&m_compileRegistry, request.document.models());
+            downloads = planHostDownloads(lacking, lookup);
+        }
+        if (uses.isEmpty()) {
+            if (downloads.isEmpty())
+                return Consent::Go;
+            if (!downloads.needsDownload()) { // the hosts have the workflow's own files already: the run only reads them there
+                start(id, rewritten(request, downloads), true);
+                return Consent::Asked;
+            }
+            askDownloads({{id, request}}, downloads, instances);
+            return Consent::Asked;
+        }
         QStringList names;
         QJsonObject fingerprints;
         QJsonArray services;
@@ -330,6 +366,12 @@ public:
         for (Asking &asking : m_askings) {
             if (asking.fingerprints == fingerprints) { // the same question is up: this run is covered by its answer
                 asking.runs.append({id, request});
+                for (const HostDownload &item : downloads.items) { // what this run needs on a host joins the list its yes leads to
+                    const QString mine = item.key();
+                    if (std::none_of(asking.downloads.items.cbegin(), asking.downloads.items.cend(),
+                                     [&](const HostDownload &have) { return have.key() == mine; }))
+                        asking.downloads.items.append(item);
+                }
                 if (unionOfSends(asking.services, services)) { // it may send kinds of data the first run's words do not list
                     asking.revision++; // an answer to the question as it was shown is no answer to this one
                     emit remoteConsentNeeded(asking.runs.first().id, asking.services, asking.revision); // the open question says them now
@@ -337,7 +379,7 @@ public:
                 return Consent::Asked;
             }
         }
-        m_askings.append(Asking{{{id, request}}, fingerprints, services});
+        m_askings.append(Asking{{{id, request}}, fingerprints, services, 1, downloads, instances});
         emit remoteConsentNeeded(id, services, m_askings.last().revision);
         return Consent::Asked;
     }
@@ -419,8 +461,147 @@ public:
         // cut short joins after the ones that arrived meanwhile.
         QList<Parked> runs = asking.runs;
         std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
+        if (asking.downloads.needsDownload()) { // the hosts lack models too: the second question, then the runs
+            askDownloads(runs, asking.downloads, asking.instances);
+            return;
+        }
         for (const Parked &run : std::as_const(runs))
-            start(run.id, run.request, true);
+            start(run.id, rewritten(run.request, asking.downloads), true);
+    }
+
+    // The request as it runs on the hosts: where the person's file stands in for the workflow's own, which a host gets by its hash, the run
+    // reads the workflow's own. The workflow on screen and the runs on this machine keep the person's file (spec 8.3).
+    static RunRequest rewritten(RunRequest request, const HostDownloadPlan &plan) {
+        const Uses uses = plan.uses();
+        if (!uses.isEmpty())
+            request.document = withUses(request.document, uses);
+        return request;
+    }
+
+    // The question about the models a host lacks (spec 8.3, download on run): the runs of one batch with the same list share it. Nothing is
+    // sent to a host before the yes; a plan with a model that has no source is only shown, and its run ends when it is cancelled.
+    void askDownloads(const QList<Parked> &runs, const HostDownloadPlan &plan, const QList<ProviderInstance> &instances) {
+        for (Downloading &down : m_downloads)
+            if (down.plan.key() == plan.key() && !down.stop->load()) {
+                down.runs += runs;
+                return;
+            }
+        Downloading down;
+        down.serial = ++m_downloadSerial;
+        down.runs = runs;
+        down.plan = plan;
+        down.instances = instances;
+        down.stop = std::make_shared<std::atomic<bool>>(false);
+        m_downloads.append(down);
+        emit hostDownloadsNeeded(runs.first().id, plan.toJson(), down.revision);
+    }
+
+    int downloadingRuns() const {
+        int count = 0;
+        for (const Downloading &down : m_downloads)
+            count += int(down.runs.size());
+        return count;
+    }
+
+    // No ends the runs of the question (and stops the fetches under way, which leaves the hosts' parts removed); yes starts the fetches on
+    // a thread of their own, so the run thread stays free for Cancel and for other runs.
+    void answerHostDownloads(const QString &id, bool allow, int) {
+        int found = -1;
+        for (int i = 0; i < m_downloads.size() && found < 0; ++i)
+            for (const Parked &run : m_downloads.at(i).runs)
+                if (run.id == id)
+                    found = i;
+        if (found < 0)
+            return;
+        Downloading &down = m_downloads[found];
+        if (!allow) {
+            for (const Parked &run : std::as_const(down.runs))
+                emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+            down.runs.clear();
+            down.stop->store(true);
+            if (!down.worker) // nothing started: nothing to wait for
+                m_downloads.removeAt(found);
+            return;
+        }
+        if (down.started || !down.plan.allDownloadable())
+            return;
+        down.started = true;
+        const int serial = down.serial;
+        const HostDownloadPlan plan = down.plan;
+        const QList<ProviderInstance> instances = down.instances;
+        const std::shared_ptr<std::atomic<bool>> stop = down.stop;
+        QList<QString> runIds;
+        for (const Parked &run : std::as_const(down.runs))
+            runIds << run.id;
+        const HostDownload first = plan.toFetch().first();
+        emit event(down.runs.first().id, {{"event", "run.downloading"}, {"index", 0}, {"count", int(plan.toFetch().size())}, {"stage", "fetching"},
+                                          {"model", first.model}, {"host", first.host}, {"received", 0}, {"total", double(first.size)}});
+        QThread *thread = QThread::create([this, serial, plan, instances, stop] {
+            QElapsedTimer sinceTold;
+            QString lastStage;
+            int lastIndex = -1;
+            const auto progress = [&](const DownloadProgress &p) {
+                // Every step of the list is told; the bytes of a file at most ten times a second.
+                if (p.index == lastIndex && p.stage == lastStage && sinceTold.isValid() && sinceTold.elapsed() < 100)
+                    return;
+                lastIndex = p.index;
+                lastStage = p.stage;
+                sinceTold.start();
+                QMetaObject::invokeMethod(this, [this, serial, p] { onDownloadProgress(serial, p); }, Qt::QueuedConnection);
+            };
+            const Errors errors = runHostDownloads(plan, instances, m_process->hashes, progress, [stop] { return stop->load(); }, m_setup.fetchOnHost);
+            QMetaObject::invokeMethod(this, [this, serial, errors] { downloadsDone(serial, errors); }, Qt::QueuedConnection);
+        });
+        connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        down.worker = thread;
+        thread->start();
+    }
+
+    void chooseHostDownloadVariant(const QString &id, int item, int variant) {
+        for (Downloading &down : m_downloads)
+            for (const Parked &run : down.runs)
+                if (run.id == id) {
+                    if (down.started || !down.plan.choose(item, variant))
+                        return;
+                    ++down.revision;
+                    emit hostDownloadsNeeded(down.runs.first().id, down.plan.toJson(), down.revision);
+                    return;
+                }
+    }
+
+    void onDownloadProgress(int serial, const DownloadProgress &p) {
+        for (const Downloading &down : std::as_const(m_downloads))
+            if (down.serial == serial)
+                for (const Parked &run : down.runs)
+                    emit event(run.id, {{"event", "run.downloading"}, {"index", p.index}, {"count", p.count}, {"stage", p.stage}, {"model", p.model},
+                                        {"host", p.host}, {"received", double(p.received)}, {"total", double(p.total)}});
+    }
+
+    // The fetches ended: every file is on its host (the runs start, in the order they were clicked), or one failed or was stopped.
+    void downloadsDone(int serial, const Errors &errors) {
+        for (int i = 0; i < m_downloads.size(); ++i) {
+            if (m_downloads.at(i).serial != serial)
+                continue;
+            const Downloading down = m_downloads.takeAt(i);
+            if (m_quitting)
+                return;
+            const bool stopped = down.stop->load();
+            if (down.runs.isEmpty() || stopped) { // cancelled: the runs have ended already
+                for (const Parked &run : down.runs)
+                    emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                return;
+            }
+            if (hasErrors(errors)) {
+                for (const Parked &run : down.runs)
+                    emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)}, {"errors", toJson(errors)}});
+                return;
+            }
+            QList<Parked> runs = down.runs;
+            std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
+            for (const Parked &run : std::as_const(runs))
+                start(run.id, rewritten(run.request, down.plan), true);
+            return;
+        }
     }
 
     void cancel(const QString &id) {
@@ -429,6 +610,24 @@ public:
             if (m_checkAbort)
                 m_checkAbort->abort();
             return;
+        }
+        for (int i = 0; i < m_downloads.size(); ++i) {
+            Downloading &down = m_downloads[i];
+            for (int j = 0; j < down.runs.size(); ++j) {
+                if (down.runs.at(j).id != id)
+                    continue;
+                const bool lead = j == 0;
+                down.runs.removeAt(j);
+                emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                if (down.runs.isEmpty()) { // the last one out stops the fetches
+                    down.stop->store(true);
+                    if (!down.worker)
+                        m_downloads.removeAt(i);
+                } else if (lead && !down.started) { // the question is the next run's now
+                    emit hostDownloadsNeeded(down.runs.first().id, down.plan.toJson(), down.revision);
+                }
+                return;
+            }
         }
         for (int i = 0; i < m_askings.size(); ++i) {
             Asking &asking = m_askings[i];
@@ -531,6 +730,7 @@ signals:
     // A run would send data to off-machine services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits for answerRemote.
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
+    void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
 
 private:
     struct Waiting {
@@ -844,11 +1044,6 @@ private:
     std::optional<RunFolder> m_activeFolder;
     QSet<QString> m_activeNoPictures; // of the run in progress
     bool m_cancelAsked = false;
-    struct Parked {
-        QString id;
-        RunRequest request;
-        bool consented = false; // the person said yes to what it sends (answerRemote) while a check was under way
-    };
     QList<Parked> m_parked; // started while a check was under way
     // The off-machine question (#404) and the runs of one batch that wait for its answer, oldest first; the first is its lead.
     struct Asking {
@@ -856,8 +1051,23 @@ private:
         QJsonObject fingerprints; // instance name -> consentFingerprint, as shown
         QJsonArray services;
         int revision = 1; // bumped when a joined run adds data to the question's words
+        HostDownloadPlan downloads;       // the models the hosts lack: asked once the consent is given
+        QList<ProviderInstance> instances; // the instances as they were when the question was made
     };
     QList<Asking> m_askings;
+    // The download question (spec 8.3): the runs of one batch that wait for it, and then for their fetches, which run on a thread of their own.
+    struct Downloading {
+        int serial = 0;
+        QList<Parked> runs;
+        HostDownloadPlan plan;
+        QList<ProviderInstance> instances;
+        int revision = 1;
+        bool started = false;
+        std::shared_ptr<std::atomic<bool>> stop;
+        QPointer<QThread> worker;
+    };
+    QList<Downloading> m_downloads;
+    int m_downloadSerial = 0;
     bool m_checking = false;
     CheckAbort *m_checkAbort = nullptr; // the check under way's, while m_checking
     QString m_checkingRun;              // the run askRemote's check is for, while it is under way
@@ -878,6 +1088,7 @@ RunService::RunService(RunSetup setup, QObject *parent)
     connect(m_worker, &RunThread::checked, this, &RunService::checked);
     connect(m_worker, &RunThread::filePreviewed, this, &RunService::filePreviewed);
     connect(m_worker, &RunThread::remoteConsentNeeded, this, &RunService::remoteConsentNeeded);
+    connect(m_worker, &RunThread::hostDownloadsNeeded, this, &RunService::hostDownloadsNeeded);
     m_thread->start();
     QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->init(); }, Qt::BlockingQueuedConnection);
 }
@@ -905,6 +1116,14 @@ void RunService::answerRemote(const QString &run, bool allow, int revision) {
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerRemote(run, allow, revision); }, Qt::QueuedConnection);
 }
 
+void RunService::answerHostDownloads(const QString &run, bool allow, int revision) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerHostDownloads(run, allow, revision); }, Qt::QueuedConnection);
+}
+
+void RunService::chooseHostDownloadVariant(const QString &run, int item, int variant) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, item, variant] { w->chooseHostDownloadVariant(run, item, variant); }, Qt::QueuedConnection);
+}
+
 void RunService::check(const RunRequest &request, int ticket) {
     QMetaObject::invokeMethod(m_worker, [w = m_worker, request, ticket] { w->check(request, ticket); },
                               Qt::QueuedConnection);
@@ -921,6 +1140,12 @@ void RunService::replay(const QString &run) {
 
 void RunService::reloadNodeTypes() {
     m_worker->reloadNodeTypes(); // thread-safe: see RunThread::reloadNodeTypes
+}
+
+int RunService::downloadingRuns() const {
+    int count = 0;
+    QMetaObject::invokeMethod(m_worker, [this, &count] { count = m_worker->downloadingRuns(); }, Qt::BlockingQueuedConnection);
+    return count;
 }
 
 int RunService::askedRuns() const {

@@ -64,6 +64,9 @@ struct ReadinessRequest {
     // Models only a Switch's lazy side holds (#594): they block nothing, so the plan lists them apart (`optionalModels`), unless the
     // person chose one (its hash is in `optionalChosen`): then it is a row of the plan like the others, marked `optional`.
     QJsonArray optionalModels;
+    // The workflow's `requires.models` (hash, name, source, size): where the file a person's own file stands in for comes from, so a host that
+    // lacks the person's file is offered the workflow's own (originalOf, model_use.h).
+    QJsonArray recordedModels;
     // Files picked here and not hashed (Document::unhashedFiles): not a download, but under Run on a host the host must have each by name and size.
     QJsonArray unhashedFiles;
     QSet<QString> optionalChosen;

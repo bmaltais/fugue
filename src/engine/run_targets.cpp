@@ -247,10 +247,10 @@ QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &
     return needs;
 }
 
-Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
-    Errors refused;
+QList<HostModelNeed> hostModelLacks(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
+    QList<HostModelNeed> lacking;
     if (!hostHas)
-        return refused;
+        return lacking;
     QSet<QString> named;
     for (const HostModelNeed &need : needs) {
         const HostHas has = hostHas(need.host, need.handle);
@@ -262,6 +262,14 @@ Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hos
         if (has != HostHas::Lacks || named.contains(need.node + QLatin1Char('\n') + need.model))
             continue;
         named.insert(need.node + QLatin1Char('\n') + need.model);
+        lacking.append(need);
+    }
+    return lacking;
+}
+
+Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts) {
+    Errors refused;
+    for (const HostModelNeed &need : hostModelLacks(needs, hostHas, unknownHosts)) {
         Error error = makeError(QStringLiteral("model_missing"),
                                 QStringLiteral("Node %1 runs on %2, which does not have the model %3.").arg(need.node, need.host, need.model),
                                 QStringLiteral("Get the model onto %1 (Get ready), or choose another place for the node (Run on).").arg(need.host));
@@ -316,7 +324,8 @@ void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &h
 }
 
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
-                      const HostHasFn &hostHas, const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn) {
+                      const HostHasFn &hostHas, const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn,
+                      QList<HostModelNeed> *lacking) {
     Errors refused = placementRefusals(check);
     QSet<QString> refusedNodes;
     for (const Error &error : refused)
@@ -334,15 +343,19 @@ Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const
         return refused;
     const auto hasNow = [&] { return hostHas ? hostHas : HostModelCache::shared().hasFunction(); };
     QStringList unknown;
-    Errors lacking = hostModelRefusals(needs, hasNow(), &unknown);
+    QList<HostModelNeed> missing = hostModelLacks(needs, hasNow(), &unknown);
     if (!unknown.isEmpty()) {
         // The host's list is unknown or stale: ask it once (the models operation), then decide on the answer.
         askHostsOnce(instances, unknown, 8000, make, abort, keepIn);
         if (abort && abort->wasAborted())
             return refused; // cut short: the caller starts the run again, nothing is decided here
-        lacking = hostModelRefusals(needs, hasNow(), nullptr);
+        missing = hostModelLacks(needs, hasNow(), nullptr);
     }
-    refused += lacking;
+    if (lacking) {
+        *lacking = missing;
+        return refused;
+    }
+    refused += hostModelRefusals(missing, [](const QString &, const QJsonObject &) { return HostHas::Lacks; });
     return refused;
 }
 

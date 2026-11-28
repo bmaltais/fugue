@@ -1,0 +1,506 @@
+#include "engine/host_downloads.h"
+
+#include <QFileInfo>
+#include <QJsonValue>
+#include <QSet>
+
+#include <algorithm>
+
+#include "engine/hash.h"
+#include "engine/model_catalog.h"
+#include "engine/model_download.h"
+#include "engine/model_family.h"
+#include "engine/model_recommend.h"
+#include "engine/model_weights.h"
+#include "engine/providers.h"
+#include "engine/model_library.h"
+#include "engine/port_type.h"
+#include "engine/registry.h"
+#include "engine/templates.h"
+
+namespace fugue {
+
+namespace {
+
+QString withPrefix(const QString &hash) {
+    if (hash.isEmpty() || hash.startsWith(QLatin1String("sha256:")))
+        return hash;
+    return QStringLiteral("sha256:") + hash;
+}
+
+qint64 sizeOf(const QJsonValue &value) { return value.isDouble() && value.toDouble() > 0 ? qint64(value.toDouble()) : -1; }
+
+QString baseName(const QString &name) { return name.section(QLatin1Char('/'), -1); }
+
+// A source that names the file by hash, else by name and size (the name in full, or its file name; a size that is unknown matches nothing).
+const KnownSource *matching(const QList<KnownSource> &known, const QString &hash, const QString &name, qint64 size, const QString &resource) {
+    if (!hash.isEmpty())
+        for (const KnownSource &entry : known)
+            if (!entry.sha256.isEmpty() && entry.sha256 == hash)
+                return &entry;
+    if (size <= 0)
+        return nullptr;
+    const KnownSource *byBase = nullptr;
+    for (const KnownSource &entry : known) {
+        if (entry.size != size || (!entry.resource.isEmpty() && !resource.isEmpty() && entry.resource != resource))
+            continue;
+        if (entry.name == name)
+            return &entry;
+        if (!byBase && baseName(entry.name).compare(baseName(name), Qt::CaseInsensitive) == 0)
+            byBase = &entry;
+    }
+    return byBase;
+}
+
+} // namespace
+
+const QList<KnownSource> &SourceLookup::knownSources() const {
+    if (!known)
+        known = loadKnown ? loadKnown() : QList<KnownSource>();
+    return *known;
+}
+
+QList<KnownSource> knownModelSources(const Registry *registry) {
+    QList<KnownSource> list;
+    const ModelCatalog catalog = ModelCatalog::load();
+    for (const CatalogModel &model : catalog.all())
+        list.append({model.file, model.resource, model.size, QUrl(model.url), withPrefix(model.sha256), QStringLiteral("catalog")});
+    if (registry) {
+        const TemplateLibrary templates(TemplateLibrary::standardRoots(), registry);
+        for (const Template &entry : templates.list())
+            for (const QJsonValue value : entry.models) {
+                const QJsonObject model = value.toObject();
+                if (model.value(QStringLiteral("source")).toString().isEmpty())
+                    continue;
+                list.append({model.value(QStringLiteral("name")).toString(), model.value(QStringLiteral("resource")).toString(),
+                             sizeOf(model.value(QStringLiteral("size"))), QUrl(model.value(QStringLiteral("source")).toString()),
+                             withPrefix(model.value(QStringLiteral("hash")).toString()), QStringLiteral("template %1").arg(entry.title)});
+            }
+    }
+    return list;
+}
+
+std::optional<FoundSource> findModelSource(const QJsonObject &handle, const SourceLookup &lookup) {
+    const QString name = handle.value(QStringLiteral("name")).toString();
+    const QString resource = handle.value(QStringLiteral("resource")).toString();
+    const QString hash = withPrefix(handle.value(QStringLiteral("hash")).toString());
+    qint64 size = sizeOf(handle.value(QStringLiteral("size")));
+    std::optional<LocalModel> here;
+    bool looked = false;
+    const auto local = [&]() -> const std::optional<LocalModel> & {
+        if (!looked) {
+            looked = true;
+            if (lookup.local)
+                here = lookup.local(handle);
+        }
+        return here;
+    };
+    if (size <= 0 && local() && local()->size > 0)
+        size = local()->size;
+
+    // 1. The handle's own source, or what the workflow's `requires` says of its hash.
+    QString own = handle.value(QStringLiteral("source")).toString();
+    qint64 ownSize = size;
+    if (own.isEmpty() && !hash.isEmpty())
+        for (const QJsonValue value : lookup.documentModels) {
+            const QJsonObject entry = value.toObject();
+            if (withPrefix(entry.value(QStringLiteral("hash")).toString()) == hash && !entry.value(QStringLiteral("source")).toString().isEmpty()) {
+                own = entry.value(QStringLiteral("source")).toString();
+                if (ownSize <= 0)
+                    ownSize = sizeOf(entry.value(QStringLiteral("size")));
+                break;
+            }
+        }
+    if (!own.isEmpty())
+        return FoundSource{QUrl(own), hash, ownSize, QStringLiteral("workflow"), std::nullopt};
+
+    // 2. A known source by hash, else by name and size.
+    const KnownSource *found = matching(lookup.knownSources(), hash, name, size, resource);
+    if (!found) {
+        // 3. The workflow's own file that this one stands in for.
+        if (const std::optional<QJsonObject> original = originalOf(handle, lookup.documentModels))
+            return FoundSource{QUrl(original->value(QStringLiteral("source")).toString()), withPrefix(original->value(QStringLiteral("hash")).toString()),
+                               sizeOf(original->value(QStringLiteral("size"))), QStringLiteral("original"), original};
+        return std::nullopt;
+    }
+    return FoundSource{found->url, hash.isEmpty() ? found->sha256 : hash, found->size > 0 ? found->size : size, found->from, std::nullopt};
+}
+
+namespace {
+
+// The versions of one model: the item's own file first, then the other files with a source and a hash that are the same model (a family the
+// table names, the same stem), best quality first, each with whether it fits the host's memory.
+void fillVariants(HostDownload &item, const SourceLookup &lookup) {
+    DownloadVariant own;
+    own.name = item.model;
+    own.size = item.size;
+    own.source = item.source;
+    own.sha256 = item.sha256;
+    own.from = item.via.isEmpty() ? QStringLiteral("workflow") : item.via;
+    item.variants = {own};
+    item.variant = 0;
+    const QString family = modelFamily(item.resource, item.model);
+    const QString stem = modelStem(item.model);
+    if (!item.baseHash.isEmpty() && !family.isEmpty() && !stem.isEmpty() && !item.sha256.isEmpty()) {
+        QList<DownloadVariant> others;
+        QSet<QString> seen{item.sha256};
+        for (const KnownSource &entry : lookup.knownSources()) {
+            if (entry.sha256.isEmpty() || entry.size <= 0 || seen.contains(entry.sha256) || entry.url.scheme() != QLatin1String("https"))
+                continue;
+            if ((!entry.resource.isEmpty() && entry.resource != item.resource) || modelFamily(item.resource, entry.name) != family || modelStem(entry.name) != stem)
+                continue;
+            seen.insert(entry.sha256);
+            DownloadVariant variant;
+            variant.name = entry.name;
+            variant.size = entry.size;
+            variant.source = entry.url;
+            variant.sha256 = entry.sha256;
+            variant.from = entry.from;
+            others.append(variant);
+        }
+        std::stable_sort(others.begin(), others.end(), [](const DownloadVariant &a, const DownloadVariant &b) {
+            const QualityTier ta = qualityTier(a.name), tb = qualityTier(b.name);
+            return ta != tb ? ta > tb : a.size > b.size;
+        });
+        item.variants += others;
+    }
+    // A label per file: its quantization, and where it comes from when two files read alike.
+    for (DownloadVariant &variant : item.variants)
+        variant.label = quantLabel(variant.name);
+    for (DownloadVariant &variant : item.variants) {
+        const int same = int(std::count_if(item.variants.cbegin(), item.variants.cend(), [&](const DownloadVariant &v) { return v.label == variant.label; }));
+        if (same > 1)
+            variant.label += QStringLiteral(" (%1%2)").arg(variant.source.host(), variant.source.path().section(QLatin1Char('/'), 1, 1).isEmpty()
+                                                                                    ? QString() : QStringLiteral("/") + variant.source.path().section(QLatin1Char('/'), 1, 1));
+    }
+    if (item.memoryMb > 0) {
+        qint64 best = -1;
+        int recommended = -1;
+        for (int i = 0; i < item.variants.size(); ++i) {
+            DownloadVariant &variant = item.variants[i];
+            variant.fits = fitsMemory(variant.size, 0, item.memoryMb);
+            if (variant.fits && variant.size > best) {
+                best = variant.size;
+                recommended = i;
+            }
+        }
+        if (recommended >= 0 && item.variants.size() > 1)
+            item.variants[recommended].recommended = true;
+    }
+}
+
+} // namespace
+
+bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
+    int seen = 0;
+    for (HostDownload &item : items) {
+        if (item.present)
+            continue;
+        if (seen++ != itemIndex)
+            continue;
+        if (variantIndex < 0 || variantIndex >= item.variants.size())
+            return false;
+        const DownloadVariant &variant = item.variants.at(variantIndex);
+        item.variant = variantIndex;
+        item.model = variant.name;
+        item.size = variant.size;
+        item.source = variant.source;
+        item.sha256 = variant.sha256;
+        item.via = variant.from;
+        const QString folder = item.hostName.section(QLatin1Char('/'), 0, 0);
+        item.hostName = folder.isEmpty() || !item.hostName.contains(QLatin1Char('/')) ? QString() : folder + QLatin1Char('/') + variant.name;
+        // What the nodes hold is replaced by the version for this run; the first version is the file the nodes name (or its original).
+        if (variantIndex == 0 && item.substitute.isEmpty()) {
+            item.replaces.clear();
+            item.replacement = {};
+        } else {
+            if (item.replaces.isEmpty())
+                item.replaces = item.baseHash;
+            item.replacement = QJsonObject{{"resource", item.resource}, {"hash", variant.sha256}, {"name", variant.name}};
+        }
+        if (!item.unknownSource) {
+            item.why.clear();
+            if (offers) {
+                const QList<HostFetchOffer> found = offers(item.source, item.size);
+                if (std::none_of(found.cbegin(), found.cend(), [&](const HostFetchOffer &offer) { return offer.host == item.host; }))
+                    item.why = QStringLiteral("%1 cannot fetch it itself (its helper needs a cache, room and this source in its allow-list).").arg(item.host);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+QString HostDownload::key() const { return QStringLiteral("%1\n%2\n%3\n%4").arg(host, resource, model, QString::number(size)); }
+
+QJsonObject HostDownload::toJson() const {
+    QJsonArray versions;
+    for (const DownloadVariant &each : variants)
+        versions.append(QJsonObject{{"label", each.label}, {"name", each.name}, {"size", double(each.size)}, {"fits", each.fits},
+                                    {"recommended", each.recommended}, {"source_host", each.source.host()}});
+    return QJsonObject{{"host", host},
+                       {"model", model},
+                       {"resource", resource},
+                       {"nodes", nodes},
+                       {"size", size > 0 ? QJsonValue(double(size)) : QJsonValue()},
+                       {"source", source.toString()},
+                       {"source_host", sourceHost()},
+                       {"downloadable", downloadable()},
+                       {"why", why},
+                       {"unknown_source", unknownSource},
+                       {"via", via},
+                       {"substitute", substitute},
+                       {"variants", variants.size() > 1 ? versions : QJsonArray()},
+                       {"variant", variant},
+                       {"memory_mb", memoryMb >= 0 ? QJsonValue(double(memoryMb)) : QJsonValue()}};
+}
+
+bool HostDownloadPlan::allDownloadable() const {
+    return std::all_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return item.downloadable(); });
+}
+
+bool HostDownloadPlan::needsDownload() const {
+    return std::any_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return !item.present; });
+}
+
+QList<HostDownload> HostDownloadPlan::toFetch() const {
+    QList<HostDownload> list;
+    for (const HostDownload &item : items)
+        if (!item.present)
+            list.append(item);
+    return list;
+}
+
+Uses HostDownloadPlan::uses() const {
+    Uses uses;
+    for (const HostDownload &item : items)
+        if (!item.replaces.isEmpty())
+            uses.insert(item.replaces, item.replacement);
+    return uses;
+}
+
+qint64 HostDownloadPlan::totalBytes() const {
+    qint64 total = 0;
+    for (const HostDownload &item : toFetch())
+        total += std::max<qint64>(0, item.size);
+    return total;
+}
+
+QStringList HostDownloadPlan::hosts() const {
+    QStringList hosts;
+    for (const HostDownload &item : items)
+        if (!hosts.contains(item.host))
+            hosts << item.host;
+    return hosts;
+}
+
+QString HostDownloadPlan::key() const {
+    QStringList parts;
+    for (const HostDownload &item : items)
+        parts << item.key();
+    parts.sort();
+    return parts.join(QLatin1Char('\n'));
+}
+
+QJsonObject HostDownloadPlan::toJson() const {
+    QJsonArray list;
+    for (const HostDownload &item : toFetch())
+        list.append(item.toJson());
+    return QJsonObject{{"models", list}, {"hosts", QJsonArray::fromStringList(hosts())}, {"bytes", double(totalBytes())},
+                       {"downloadable", allDownloadable()}};
+}
+
+Errors HostDownloadPlan::refusal() const {
+    Errors refused;
+    for (const HostDownload &item : items) {
+        if (item.downloadable() || item.present)
+            continue;
+        Error error = makeError(QStringLiteral("model_missing"),
+                                QStringLiteral("Node %1 runs on %2, which does not have the model %3, and %4").arg(item.nodes, item.host, item.model, item.why),
+                                QStringLiteral("Put the file in %1's model folder, or choose another place for the node (Run on).").arg(item.host));
+        error.node = item.nodes.section(QLatin1String(", "), 0, 0);
+        refused.append(error);
+    }
+    return refused;
+}
+
+QStringList HostDownloadPlan::lines() const {
+    QStringList lines;
+    for (const HostDownload &item : toFetch()) {
+        const QString size = item.size > 0 ? QStringLiteral(" (%1)").arg(sizeText(item.size)) : QString();
+        lines << (item.downloadable() ? QStringLiteral("%1%2: %3 gets it from %4.").arg(item.model, size, item.host, item.sourceHost())
+                                      : QStringLiteral("%1%2: not on %3, and %4").arg(item.model, size, item.host, item.why));
+    }
+    return lines;
+}
+
+HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const SourceLookup &lookup) {
+    HostDownloadPlan plan;
+    plan.offers = lookup.offers;
+    QHash<QString, qsizetype> index; // host + file -> item
+    for (const HostModelNeed &need : lacking) {
+        const QString resource = need.handle.value(QStringLiteral("resource")).toString();
+        const std::optional<FoundSource> found = findModelSource(need.handle, lookup);
+        std::optional<LocalModel> here = lookup.local ? lookup.local(need.handle) : std::nullopt;
+        qint64 size = sizeOf(need.handle.value(QStringLiteral("size")));
+        if (found && found->size > 0)
+            size = found->size;
+        else if (size <= 0 && here && here->size > 0)
+            size = here->size;
+        const QString dedupe = QStringLiteral("%1\n%2\n%3\n%4").arg(need.host, resource, need.model, QString::number(size));
+        if (const auto seen = index.constFind(dedupe); seen != index.constEnd()) {
+            HostDownload &item = plan.items[*seen];
+            if (!item.nodes.split(QLatin1String(", ")).contains(need.node))
+                item.nodes += QStringLiteral(", ") + need.node;
+            continue;
+        }
+        HostDownload item;
+        item.host = need.host;
+        item.model = need.model;
+        item.resource = resource;
+        item.nodes = need.node;
+        item.handle = need.handle;
+        item.size = size;
+        const QString folder = lookup.hostFolder ? lookup.hostFolder(resource) : QStringLiteral("models");
+        item.hostName = folder.isEmpty() ? QString() : folder + QLatin1Char('/') + need.model;
+        if (here)
+            item.localPath = here->path;
+        if (!found) {
+            item.why = QStringLiteral("Fugue doesn't know where to download it.");
+            item.unknownSource = true;
+        } else {
+            item.source = found->url;
+            item.sha256 = found->sha256;
+            item.via = found->via;
+            if (found->original) { // the host gets the workflow's own file, and the run reads it there
+                const QJsonObject &original = *found->original;
+                item.substitute = need.model;
+                item.replaces = withPrefix(need.handle.value(QStringLiteral("hash")).toString());
+                item.model = original.value(QStringLiteral("name")).toString();
+                item.size = found->size;
+                item.localPath.clear();
+                item.replacement = QJsonObject{{"resource", resource}, {"hash", item.sha256}, {"name", item.model}};
+                item.hostName = !lookup.hostFolder || lookup.hostFolder(resource).isEmpty() ? QString() : lookup.hostFolder(resource) + QLatin1Char('/') + item.model;
+                if (lookup.hostHas && lookup.hostHas(need.host, item.replacement) == HostHas::Has)
+                    item.present = true;
+            }
+            if (!item.present) {
+                if (item.sha256.isEmpty() && item.localPath.isEmpty())
+                    item.why = QStringLiteral("it names no hash and is not on this computer to take one from.");
+                else if (item.size <= 0)
+                    item.why = QStringLiteral("its size is not known.");
+                else if (item.hostName.isEmpty())
+                    item.why = QStringLiteral("its type has no folder on the host.");
+                else if (lookup.offers) {
+                    const QList<HostFetchOffer> offers = lookup.offers(item.source, item.size);
+                    if (std::none_of(offers.cbegin(), offers.cend(), [&](const HostFetchOffer &offer) { return offer.host == item.host; }))
+                        item.why = QStringLiteral("%1 cannot fetch it itself (its helper needs a cache, room and this source in its allow-list).").arg(item.host);
+                }
+            }
+        }
+        item.baseHash = withPrefix(need.handle.value(QStringLiteral("hash")).toString());
+        if (lookup.hostMemoryMb)
+            if (const std::optional<qint64> memory = lookup.hostMemoryMb(item.host))
+                item.memoryMb = *memory;
+        if (found && !item.present && !item.sha256.isEmpty())
+            fillVariants(item, lookup);
+        index.insert(dedupe, plan.items.size());
+        plan.items.append(item);
+    }
+    return plan;
+}
+
+Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstance> &instances, FileHashes &hashes,
+                        const std::function<void(const DownloadProgress &)> &progress, const std::function<bool()> &cancelled, const FetchHostFn &fetch) {
+    const auto stopped = [&] { return cancelled && cancelled(); };
+    const auto cancelledError = [] { return Errors{makeError(QStringLiteral("cancelled"), QStringLiteral("The downloads were stopped."))}; };
+    const QList<HostDownload> items = plan.toFetch();
+    const int count = int(items.size());
+    for (int at = 0; at < count; ++at) {
+        const HostDownload &item = items.at(at);
+        if (stopped())
+            return cancelledError();
+        const auto host = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == item.host; });
+        if (host == instances.cend())
+            return Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("%1 is not a provider instance.").arg(item.host))};
+        DownloadProgress now;
+        now.index = at;
+        now.count = count;
+        now.model = item.model;
+        now.host = item.host;
+        QString sha256 = item.sha256;
+        if (sha256.isEmpty()) {
+            // The host checks the download against the hash of the file the workflow reads: hashed here once, remembered by path, size and time.
+            now.stage = QStringLiteral("hashing");
+            now.total = item.size;
+            if (progress)
+                progress(now);
+            sha256 = hashes.hash(item.localPath, [&](qint64 done, qint64 total) {
+                now.received = done;
+                now.total = total;
+                if (progress)
+                    progress(now);
+                return !stopped();
+            });
+            if (sha256.isEmpty())
+                return stopped() ? cancelledError()
+                                 : Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("%1 could not be read to check the download.").arg(item.localPath))};
+            hashes.save();
+        }
+        HostFetchJob job;
+        job.name = item.hostName;
+        job.sha256 = sha256;
+        job.size = item.size;
+        job.source = item.source;
+        now.stage = QStringLiteral("fetching");
+        now.received = 0;
+        now.total = item.size;
+        if (progress)
+            progress(now);
+        const auto onBytes = [&](qint64 received, qint64 total) {
+            now.received = received;
+            now.total = total > 0 ? total : item.size;
+            if (progress)
+                progress(now);
+        };
+        const Errors failed = fetch ? fetch(*host, job, onBytes, cancelled) : fetchOnHost(*host, job, onBytes, cancelled);
+        if (!failed.isEmpty())
+            return failed;
+    }
+    return {};
+}
+
+SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels) {
+    SourceLookup lookup;
+    lookup.loadKnown = [registry] { return knownModelSources(registry); };
+    lookup.documentModels = documentModels;
+    const auto library = std::make_shared<ModelLibrary>(ModelLibrary::current(registry));
+    lookup.local = [library](const QJsonObject &handle) -> std::optional<LocalModel> {
+        const std::optional<PortType> type = PortType::parse(handle.value(QStringLiteral("resource")).toString());
+        if (!type)
+            return std::nullopt;
+        const QString name = handle.value(QStringLiteral("name")).toString();
+        for (const ModelFile &file : library->list(*type))
+            if (file.name == name)
+                return LocalModel{file.path, file.size};
+        return std::nullopt;
+    };
+    lookup.hostFolder = [library](const QString &resource) {
+        const std::optional<PortType> type = PortType::parse(resource);
+        return type ? library->layoutFolderName(*type) : QString();
+    };
+    lookup.offers = hostFetchFunction(HostModelCache::shared());
+    lookup.hostHas = HostModelCache::shared().hasFunction();
+    // What a paired host (a RunPod pod too) last said it has free (describe): the memory its model has to fit.
+    lookup.hostMemoryMb = [](const QString &host) -> std::optional<qint64> {
+        if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+            for (const ProviderInstance &instance : loaded.value())
+                if (instance.name == host && isPairedHelper(instance))
+                    if (const std::optional<Description> said = rememberedPairedHelper(instance); said && said->freeMemoryBytes && *said->freeMemoryBytes > 0)
+                        return *said->freeMemoryBytes / 1000000;
+        return std::nullopt;
+    };
+    return lookup;
+}
+
+} // namespace fugue

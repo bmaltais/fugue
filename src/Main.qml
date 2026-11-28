@@ -255,6 +255,7 @@ ApplicationWindow {
         WorkflowDialogs { anchors.fill: parent; canvasView: fugueCanvas; graphHidden: win.graphHidden; noticeInset: win.stripWidth }
         GroupDialogs { anchors.fill: parent }
         RemoteConsentQuestion {}
+        HostDownloadQuestion {}
         AppBuilderDialog { anchors.fill: parent }
         LayoutColorPicker {}
         ImageSaveDialog {}

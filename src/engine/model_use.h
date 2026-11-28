@@ -25,6 +25,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 
 #include "engine/model_library.h"
 #include "engine/model_recommend.h"
@@ -67,6 +68,12 @@ QList<OnDiskUse> onDiskUses(const QList<MissingModel> &missing, const ModelLibra
 
 // The handle a use stores: the file's name and `hash` (FileHashes::hash of its path).
 QJsonObject useHandle(const OnDiskUse &use, const QString &hash);
+
+// The workflow's own file that `handle` stands in for: after a swap (withUses, "Opened with your file") the node holds the person's file, and
+// `recorded` (the workflow's `requires.models`: hash, name, source, size) still lists the file it named. That entry is the one with a
+// source whose type and stem (modelStem) are the handle's, under another hash; none when the handle is the workflow's own, or nothing there
+// stands behind it. A host that lacks the person's file may fetch this one, from its source, for a run placed on it.
+std::optional<QJsonObject> originalOf(const QJsonObject &handle, const QJsonArray &recorded);
 
 // What replaces each missing model, by the wanted handle's hash.
 using Uses = QMap<QString, QJsonObject>;

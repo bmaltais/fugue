@@ -130,6 +130,34 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
         if (m_remoteAsks.size() == 1)
             emit remoteQuestionChanged();
     });
+    connect(m_service, &RunService::hostDownloadsNeeded, this, [this](const QString &run, const QJsonObject &plan, int revision) {
+        for (auto &ask : m_downloadAsks)
+            if (ask.run == run) { // asked again: the lead run changed hands, or the list did
+                ask.plan = plan;
+                ask.revision = revision;
+                if (&ask == &m_downloadAsks.first())
+                    emit downloadQuestionChanged();
+                return;
+            }
+        m_downloadAsks.append({run, plan, revision, false, {}});
+        if (m_downloadAsks.size() == 1)
+            emit downloadQuestionChanged();
+    });
+    connect(m_service, &RunService::event, this, [this](const QString &run, const QJsonObject &event) {
+        const auto ask = std::find_if(m_downloadAsks.begin(), m_downloadAsks.end(), [&](const DownloadAsk &each) { return each.run == run; });
+        if (ask == m_downloadAsks.end())
+            return;
+        const QString kind = event.value("event").toString();
+        if (kind == QLatin1String("run.downloading")) {
+            ask->downloading = true;
+            ask->progress = event;
+        } else if (kind != QLatin1String("run.done") && kind != QLatin1String("run.queued") && kind != QLatin1String("run.started")) {
+            return;
+        } else {
+            m_downloadAsks.erase(ask); // ended, or on its way: the question is over
+        }
+        emit downloadQuestionChanged();
+    });
     // A run that ended without an answer (cancelled while it waited) takes its question away.
     connect(m_service, &RunService::event, this, [this](const QString &run, const QJsonObject &event) {
         if (event.value("event").toString() != QLatin1String("run.done"))
@@ -1206,6 +1234,43 @@ QVariantMap CanvasRuns::remoteQuestion() const {
     if (m_remoteAsks.isEmpty())
         return {};
     return {{"run", m_remoteAsks.first().run}, {"services", m_remoteAsks.first().services.toVariantList()}};
+}
+
+QVariantMap CanvasRuns::downloadQuestion() const {
+    if (m_downloadAsks.isEmpty())
+        return {};
+    const DownloadAsk &ask = m_downloadAsks.first();
+    QVariantMap question = ask.plan.toVariantMap();
+    question.insert("run", ask.run);
+    question.insert("downloading", ask.downloading);
+    if (ask.downloading)
+        for (const QString key : {"index", "count", "stage", "model", "host", "received", "total"})
+            question.insert(QLatin1String("progress_") + key, ask.progress.value(key).toVariant());
+    return question;
+}
+
+void CanvasRuns::chooseDownloadVariant(int item, int variant) {
+    if (m_downloadAsks.isEmpty() || m_downloadAsks.first().downloading)
+        return;
+    m_service->chooseHostDownloadVariant(m_downloadAsks.first().run, item, variant);
+}
+
+void CanvasRuns::answerDownload(bool allow) {
+    if (m_downloadAsks.isEmpty())
+        return;
+    DownloadAsk &ask = m_downloadAsks.first();
+    if (allow && (ask.downloading || !ask.plan.value("downloadable").toBool()))
+        return;
+    const QString run = ask.run;
+    const int revision = ask.revision;
+    if (allow) {
+        ask.downloading = true; // shows the bar at once; the run thread's first progress event follows
+        emit downloadQuestionChanged();
+    } else {
+        m_downloadAsks.removeFirst(); // the run's own run.done comes from the run thread
+        emit downloadQuestionChanged();
+    }
+    m_service->answerHostDownloads(run, allow, revision);
 }
 
 void CanvasRuns::answerRemote(bool allow) {
