@@ -1616,7 +1616,7 @@ FocusScope {
         }
         function onFrameRenameRequested(frame) { canvas.renamingFrame = frame }
     }
-    // Where nodes run (#405): the menu of the targets that can run the nodes it is opened for (a badge's press, or the node.run-on command from
+    // Where nodes run (#405): the menu of the targets that can run the nodes it is opened for (the header mark's press, or the node.run-on command from
     // the node menu or the Node menu), one choice pinning every node the target can run in one undo step.
     function openRunOn(ids, anchor) {
         if (!App.runOn || ids.length === 0)
@@ -1646,7 +1646,10 @@ FocusScope {
         parent: Overlay.overlay
         property var forNodes: []
         onPicked: v => {
-            App.runOn.pinNodes(forNodes, v)
+            if (typeof v === "string" && v.startsWith("default:"))
+                App.runOn.makeDefault(forNodes, v.substring(8)) // "Make X the workflow default"
+            else
+                App.runOn.pinNodes(forNodes, v)
             canvas.forceActiveFocus()
         }
     }

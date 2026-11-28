@@ -262,6 +262,86 @@ private slots:
         QCOMPARE(m_runOn->pinNodes(cards, "gx10").value("pinned").toInt(), 1);
         QCOMPARE(pinOf(cards.first()), QStringLiteral("gx10")); // one pin for the instance; its inner nodes inherit it
     }
+
+    // The run bar's summary: the default, and how many nodes are not on it; the list names them (docs/ui-ergonomics.md, 2026-11-28).
+    void theSummaryNamesTheDefaultAndCountsTheNodesNotOnIt() {
+        build();
+        QSignalSpy summary(m_runOn.get(), &RunOnModel::summaryChanged);
+        QCOMPARE(m_runOn->summaryText(), QStringLiteral("Automatic")); // quiet: nothing differs from Automatic
+        QCOMPARE(m_runOn->summaryKind(), QString());
+        QVERIFY(m_runOn->differing().isEmpty());
+        QVERIFY(!m_runOn->billed());
+        m_runOn->setWorkflow("gx10"); // the text node cannot run there: it stays on this computer
+        QCOMPARE(m_runOn->summaryText(), QStringLiteral("gx10 · 1 differs"));
+        QCOMPARE(m_runOn->summaryKind(), QStringLiteral("host"));
+        QCOMPARE(m_runOn->differing().size(), 1);
+        QCOMPARE(m_runOn->differing().first().toMap().value("node").toString(), QStringLiteral("enh"));
+        QCOMPARE(m_runOn->differing().first().toMap().value("text").toString(), QStringLiteral("This computer"));
+        m_runOn->pinNodes({"res"}, "Fugue helper"); // a pin to a local helper is another place than the host
+        QCOMPARE(m_runOn->summaryText(), QStringLiteral("gx10 · 2 differ"));
+        m_runOn->pinNodes({"res"}, "gx10"); // a pin to the default itself differs from nothing
+        QCOMPARE(m_runOn->summaryText(), QStringLiteral("gx10 · 1 differs"));
+        m_canvas->undo();
+        QCOMPARE(m_runOn->summaryText(), QStringLiteral("gx10 · 2 differ")); // an undo is a change of the summary too
+        QVERIFY(summary.count() >= 4);
+    }
+
+    void aBadgeSaysWhetherItDiffersWhereItComesFromAndWhetherItBills() {
+        build();
+        m_runOn->setWorkflow("gx10");
+        const int revision = m_runOn->revision();
+        const QVariantMap follows = m_runOn->badgeFor({"image.restore"}, QString(), revision);
+        QVERIFY(!follows.value("differs").toBool());
+        QCOMPARE(follows.value("source").toString(), QStringLiteral("default"));
+        QVERIFY(!follows.value("billed").toBool());
+        const QVariantMap cannot = m_runOn->badgeFor({"text.generate"}, QString(), revision); // gx10 does not offer it: it stays here
+        QVERIFY(cannot.value("differs").toBool());
+        QCOMPARE(cannot.value("source").toString(), QStringLiteral("default"));
+        QCOMPARE(cannot.value("kind").toString(), QStringLiteral("local"));
+        const QVariantMap own = m_runOn->badgeFor({"image.restore"}, "Fugue helper", revision);
+        QVERIFY(own.value("differs").toBool());
+        QCOMPARE(own.value("source").toString(), QStringLiteral("pin"));
+        QVERIFY(!m_runOn->badgeFor({"image.restore"}, "gx10", revision).value("differs").toBool()); // pinned to the default itself
+        const QVariantMap group = m_runOn->badgeFor({"image.restore"}, "Fugue helper", revision, true);
+        QCOMPARE(group.value("source").toString(), QStringLiteral("group"));
+        QVERIFY(!group.value("differs").toBool()); // a group's inner node is a follower
+        const QVariantMap model = m_runOn->badgeFor({"image.restore"}, "Fugue helper", revision, false, true);
+        QCOMPARE(model.value("source").toString(), QStringLiteral("model"));
+        QVERIFY(!model.value("differs").toBool());
+        const QVariantMap pod = m_runOn->badgeFor({"image.restore"}, "Pod", revision);
+        QVERIFY(pod.value("billed").toBool());
+        QCOMPARE(pod.value("kind").toString(), QStringLiteral("cloud"));
+        m_runOn->setWorkflow("Pod");
+        QVERIFY(m_runOn->billed());
+        QCOMPARE(m_runOn->summaryKind(), QStringLiteral("cloud"));
+    }
+
+    void theNodeMenuStartsWithTheDefaultAndEndsWithMakeItTheDefault() {
+        build();
+        QCOMPARE(m_runOn->nodeEntries({"res"}).first().toMap().value("text").toString(), QStringLiteral("Workflow default (Automatic)"));
+        QVERIFY(!values(m_runOn->nodeEntries({"res"})).last().startsWith("default:")); // it follows: nothing to make
+        m_runOn->pinNodes({"res"}, "gx10");
+        const QVariantList entries = m_runOn->nodeEntries({"res"});
+        QCOMPARE(entries.last().toMap().value("value").toString(), QStringLiteral("default:gx10"));
+        QCOMPARE(entries.last().toMap().value("text").toString(), QStringLiteral("Make gx10 the workflow default"));
+        m_runOn->setWorkflow("gx10");
+        QVERIFY(!values(m_runOn->nodeEntries({"res"})).last().startsWith("default:")); // already the default
+    }
+
+    void makingATargetTheDefaultIsOneUndoStepAndTheNodeFollowsIt() {
+        build();
+        m_runOn->pinNodes({"res"}, "gx10");
+        m_runOn->pinNodes({"dec"}, "Fugue helper");
+        const int before = m_canvas->undoStack()->count();
+        m_runOn->makeDefault({"res"}, "gx10");
+        QCOMPARE(m_canvas->undoStack()->count(), before + 1);
+        QCOMPARE(m_runOn->workflow(), QStringLiteral("gx10"));
+        QCOMPARE(pinOf("res"), QString());                              // it follows the default now
+        QCOMPARE(pinOf("dec"), QStringLiteral("Fugue helper")); // another node's pin is left alone
+        m_canvas->undo();
+        QCOMPARE(m_runOn->workflow(), QString());
+        QCOMPARE(pinOf("res"), QStringLiteral("gx10"));
+    }
 };
 
 QTEST_MAIN(TestRunOnModel)

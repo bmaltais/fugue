@@ -35,6 +35,11 @@ QString placeOf(const QString &kind) {
     return QStringLiteral("local");
 }
 
+// The header mark's kind: as placeOf, but a model server on another machine of the network is a `server`, not this computer.
+QString markOf(const QString &kind) {
+    return kind == QLatin1String("server") ? QStringLiteral("host") : placeOf(kind);
+}
+
 } // namespace
 
 RunOnModel::RunOnModel(CanvasModel *canvas, InstancesFn instances, MakeProvider make, QObject *parent)
@@ -117,12 +122,15 @@ QString RunOnModel::ownPin(const QString &node, const QString &pin, int) const {
 void RunOnModel::syncWorkflow() {
     syncAutomatic();
     const QString now = m_canvas->document().graph.runOn;
-    if (now == m_workflow)
-        return;
-    m_workflow = now;
-    ++m_revision;
-    emit changed();
-    emit workflowChanged();
+    const bool moved = now != m_workflow;
+    if (moved) {
+        m_workflow = now;
+        ++m_revision;
+        emit changed();
+    }
+    emit summaryChanged(); // a pin, a group's pin or an undo changes the count the run bar shows (after the choice is read)
+    if (moved)
+        emit workflowChanged();
 }
 
 void RunOnModel::refresh(bool force) {
@@ -143,6 +151,7 @@ void RunOnModel::refresh(bool force) {
         m_askedAt = QDateTime::currentMSecsSinceEpoch();
         ++m_revision;
         emit changed();
+        emit summaryChanged();
     }, m_make);
 }
 
@@ -196,6 +205,25 @@ void RunOnModel::setWorkflow(const QString &target) {
     syncWorkflow();
 }
 
+void RunOnModel::makeDefault(const QStringList &nodes, const QString &target) {
+    const QString wanted = target == QLatin1String("auto") ? QString() : target;
+    Document whole = m_canvas->document();
+    bool changed = whole.graph.runOn != wanted;
+    whole.graph.runOn = wanted;
+    if (!m_canvas->inGroup()) // the nodes that were pinned to it now follow it
+        for (const QString &id : nodes) {
+            const auto it = whole.graph.nodes.find(id);
+            if (it != whole.graph.nodes.end() && !wanted.isEmpty() && it->provider == wanted) {
+                it->provider.clear();
+                changed = true;
+            }
+        }
+    if (!changed)
+        return;
+    m_canvas->commitWhole(whole, tr("Run on"));
+    syncWorkflow();
+}
+
 QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
     QVariantList entries;
     const Document level = m_canvas->scopeDocument();
@@ -208,7 +236,7 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
             return level.graph.nodes.value(id).provider == target;
         });
     };
-    entries.append(QVariantMap{{"text", tr("Follow the workflow")}, {"value", QStringLiteral("auto")}, {"detail", workflowText()},
+    entries.append(QVariantMap{{"text", tr("Workflow default (%1)").arg(workflowText())}, {"value", QStringLiteral("auto")},
                                {"checked", pinnedAll(QString())}});
     for (const Candidate &candidate : candidates()) {
         int can = 0;
@@ -227,6 +255,15 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
         if (!local)
             entry.insert("placeHost", candidate.instance.name);
         entries.append(entry);
+    }
+    // Houdini's "Set As Default Scheduler": when the nodes are all pinned to one target other than the default, offer to make it the default.
+    if (!m_canvas->inGroup() && !placeable.isEmpty()) {
+        const QString first = level.graph.nodes.value(placeable.first()).provider;
+        if (!first.isEmpty() && first != m_workflow && pinnedAll(first)) {
+            entries.append(QVariantMap{{"separator", true}, {"enabled", false}});
+            entries.append(QVariantMap{{"text", tr("Make %1 the workflow default").arg(targetText(first))},
+                                       {"value", QStringLiteral("default:") + first}});
+        }
     }
     if (m_asking) // the instances that have not answered yet are not listed: say so, and the rows are made again when they answer
         entries.append(QVariantMap{{"text", tr("Checking the other places…")}, {"value", QString()}, {"enabled", false}, {"dim", true}});
@@ -257,6 +294,7 @@ QVariantMap RunOnModel::pinNodes(const QStringList &nodes, const QString &target
         emit message(text);
     ++m_revision;
     emit this->changed();
+    emit summaryChanged();
     return QVariantMap{{"pinned", int(outcome.pinned.size())}, {"refused", int(outcome.refused.size())}, {"text", text}};
 }
 
@@ -273,7 +311,38 @@ QString RunOnModel::effective(const QStringList &capabilities, const QString &pi
     return {};
 }
 
-QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString &pin, int, bool inherited) const {
+QString RunOnModel::kindOfTarget(const QString &target) const {
+    if (target.isEmpty() || target == QLatin1String("local"))
+        return QStringLiteral("local");
+    for (const Candidate &candidate : candidates())
+        if (candidate.instance.name == target)
+            return markOf(targetKind(candidate.instance));
+    return QStringLiteral("host");
+}
+
+bool RunOnModel::isPod(const QString &target) const {
+    if (target.isEmpty())
+        return false;
+    for (const Candidate &candidate : candidates())
+        if (candidate.instance.name == target)
+            return candidate.instance.type == QLatin1String("runpod");
+    return false;
+}
+
+bool RunOnModel::modelPick(const QString &node, int) const {
+    return m_workflow.isEmpty() && !m_canvas->inGroup() && m_automatic.contains(node);
+}
+
+namespace {
+// Whether a node on `target` is somewhere other than the workflow's default `workflow`, kinds aside: "local" and a local instance are one place.
+bool samePlace(const QString &target, const QString &workflow, const QString &targetKind) {
+    if (target == workflow)
+        return true;
+    return workflow == QLatin1String("local") && targetKind == QLatin1String("local");
+}
+} // namespace
+
+QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString &pin, int, bool inherited, bool model) const {
     if (capabilities.isEmpty())
         return {{"placeable", false}};
     const QString target = effective(capabilities, pin);
@@ -287,8 +356,63 @@ QVariantMap RunOnModel::badgeFor(const QStringList &capabilities, const QString 
                 state = stateOf(candidate);
             }
     }
+    const QString place = markOf(kind);
+    const QString source = pin.isEmpty() ? QStringLiteral("default") : inherited ? QStringLiteral("group") : model ? QStringLiteral("model") : QStringLiteral("pin");
+    bool differs = false;
+    if (source == QLatin1String("pin"))
+        differs = !samePlace(target, m_workflow, place);
+    else if (source == QLatin1String("default"))
+        differs = !m_workflow.isEmpty() && !samePlace(target, m_workflow, place) && !(m_workflow == QLatin1String("local") && target.isEmpty());
     return {{"placeable", true}, {"text", target.isEmpty() ? QString() : tr("Runs on %1").arg(targetText(target))},
-            {"target", target}, {"kind", placeOf(kind)}, {"state", state}, {"pinned", !pin.isEmpty() && !inherited}, {"inherited", !pin.isEmpty() && inherited}};
+            {"target", target}, {"kind", place}, {"state", state}, {"pinned", !pin.isEmpty() && !inherited}, {"inherited", !pin.isEmpty() && inherited},
+            {"differs", differs}, {"source", source}, {"billed", isPod(target)}};
+}
+
+QList<RunOnModel::Placed> RunOnModel::placed() const {
+    QList<Placed> out;
+    const Document whole = m_canvas->document();
+    for (auto it = whole.graph.nodes.cbegin(); it != whole.graph.nodes.cend(); ++it) {
+        QStringList capabilities;
+        for (const QStringList &each : m_canvas->needsOf(it.key()))
+            capabilities << each;
+        if (capabilities.isEmpty())
+            continue;
+        const bool automatic = m_automatic.contains(it.key());
+        const QString pin = automatic && !m_workflow.isEmpty() ? QString() : it->provider;
+        const QVariantMap info = badgeFor(capabilities, pin, 0, false, automatic && !pin.isEmpty());
+        out.append({it.key(), info.value("target").toString(), info.value("source").toString(), info.value("differs").toBool()});
+    }
+    return out;
+}
+
+QString RunOnModel::summaryKind() const { return m_workflow.isEmpty() ? QString() : kindOfTarget(m_workflow); }
+
+QVariantList RunOnModel::differing() const {
+    QVariantList list;
+    for (const Placed &each : placed())
+        if (each.differs)
+            list.append(QVariantMap{{"node", each.node}, {"title", m_canvas->nodeName(each.node)},
+                                    {"text", each.target.isEmpty() ? targetText(QStringLiteral("local")) : targetText(each.target)},
+                                    {"kind", kindOfTarget(each.target)}});
+    return list;
+}
+
+QString RunOnModel::summaryText() const {
+    int count = 0;
+    for (const Placed &each : placed())
+        count += each.differs ? 1 : 0;
+    if (count == 0)
+        return workflowText();
+    return tr("%1 · %2").arg(workflowText(), count == 1 ? tr("1 differs") : tr("%1 differ").arg(count));
+}
+
+bool RunOnModel::billed() const {
+    if (isPod(m_workflow))
+        return true;
+    for (const Placed &each : placed())
+        if (isPod(each.target))
+            return true;
+    return false;
 }
 
 QString RunOnModel::mixNote(const QString &node) const {
