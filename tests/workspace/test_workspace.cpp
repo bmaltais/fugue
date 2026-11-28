@@ -309,6 +309,31 @@ private slots:
         QVERIFY(!readFile(file()).isEmpty());
     }
 
+    // Hiding the Queue back to the default window (one Graph) used to delete the layout file and its place; a Queue hidden
+    // through its area's view menu or close button remembered nothing.
+    void theQueuePlaceSurvivesADefaultWindowAndEveryWayOfHidingTheQueue() {
+        QString before;
+        {
+            Workspace w(file());
+            w.setBodySize(QSizeF(1000, 800));
+            QVERIFY(w.toggleQueue());
+            w.resizeBorder({}, 0, -160, 800);
+            before = shape(w);
+            QVERIFY(w.toggleQueue()); // the window is the default again
+            w.flush();
+            QVERIFY(w.toggleQueue());
+            QCOMPARE(shape(w), before);
+            QVERIFY(w.showView(w.queueArea(), "canvas")); // the view menu hides it
+            QCOMPARE(w.queueArea(), 0);
+            QVERIFY(w.closeArea(2) || w.count() == 1);
+        }
+        Workspace again(file());
+        again.setBodySize(QSizeF(1000, 800));
+        again.restore();
+        QVERIFY(again.toggleQueue());
+        QCOMPARE(shape(again), before);
+    }
+
     void panelQueueSaysSoWhenTheAreaIsTooSmallToSplit() {
         Workspace w;
         QSignalSpy message(&w, &Workspace::message);
