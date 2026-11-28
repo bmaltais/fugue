@@ -1618,12 +1618,12 @@ FocusScope {
     }
     // Where nodes run (#405): the menu of the targets that can run the nodes it is opened for (a badge's press, or the node.run-on command from
     // the node menu or the Node menu), one choice pinning every node the target can run in one undo step.
-    function openRunOn(nodes, anchor) {
-        if (!App.runOn || nodes.length === 0)
+    function openRunOn(ids, anchor) {
+        if (!App.runOn || ids.length === 0)
             return
         App.runOn.refresh()
-        runOnMenu.nodes = nodes
-        runOnMenu.entries = App.runOn.nodeEntries(nodes)
+        runOnMenu.forNodes = ids
+        runOnMenu.entries = App.runOn.nodeEntries(ids)
         const at = anchor.mapToItem(Overlay.overlay, 0, anchor.height)
         runOnMenu.wantX = at.x
         runOnMenu.wantY = at.y
@@ -1636,18 +1636,18 @@ FocusScope {
         objectName: "runOnNodeMenu"
         look: canvas.look
         parent: Overlay.overlay
-        property var nodes: []
+        property var forNodes: []
         onPicked: v => {
-            App.runOn.pinNodes(nodes, v)
+            App.runOn.pinNodes(forNodes, v)
             canvas.forceActiveFocus()
         }
     }
     Connections {
         target: canvas.model
-        function onRunOnAsked(nodes) {
-            const rect = canvas.model.nodeRect(nodes[0])
+        function onRunOnAsked(ids) {
+            const rect = canvas.model.nodeRect(ids[0])
             const at = world.mapToItem(canvas, rect.x, rect.y + rect.height)
-            canvas.openRunOn(nodes, anchorProbe.at(at.x, at.y))
+            canvas.openRunOn(ids, anchorProbe.at(at.x, at.y))
         }
     }
     // A point as an item, for a menu opened from a key (it is placed under the node's card).
