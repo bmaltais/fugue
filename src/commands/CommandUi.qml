@@ -131,6 +131,8 @@ Item {
         objectName: "quitAsk"
         // Read when the question opens (the pod's state is a file, so a bound property would be a second old)
         property bool pod: false
+        readonly property string stopError: App.settings ? App.settings.runpod.stopError : ""
+        readonly property bool stopping: App.settings ? App.settings.runpod.stopping : false
         property string podText: ""
         onAboutToShow: {
             pod = App.settings !== null && App.settings.runpod.podRunning
@@ -153,9 +155,9 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
-                visible: quitAsk.pod && App.settings.runpod.stopError !== ""
+                visible: quitAsk.pod && quitAsk.stopError !== ""
                 wrapMode: Text.Wrap
-                text: App.settings.runpod.stopError
+                text: quitAsk.stopError
                 color: root.look.dangerSolid
             }
             KitDialogButtons {
@@ -179,8 +181,8 @@ Item {
                     objectName: "quitStopPod"
                     visible: quitAsk.pod
                     dialogRole: "accept"
-                    text: App.settings.runpod.stopping ? qsTr("Stopping…") : qsTr("Stop it and quit")
-                    enabled: !App.settings.runpod.stopping
+                    text: quitAsk.stopping ? qsTr("Stopping…") : qsTr("Stop it and quit")
+                    enabled: !quitAsk.stopping
                     highlighted: true
                     onClicked: App.settings.runpod.stopAll()
                 }
