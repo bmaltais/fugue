@@ -137,7 +137,7 @@ QVariantList graph() {
                  command("node.save-image"), separator(), command("frame.make"), command("group.make"),
                  command("group.ungroup"), command("group.enter"), command("group.leave"), command("group.make-unique"),
                  command("group.interface"), command("group.save-to-library"), command("group.update"),
-                 command("node.move-version")}),
+                 command("node.move-version"), command("node.run-on")}),
     };
 }
 
@@ -225,7 +225,7 @@ QVariantList node() {
             command("edit.clone"), separator(), command("frame.make"), command("group.make"),
             ifOn("group.ungroup"), ifOn("group.enter"), ifOn("group.interface"), ifOn("group.make-unique"),
             ifOn("group.save-to-library"), ifOn("group.update"), ifOn("node.move-version"), separator(),
-            command("run.to-here"), command("run.from-here"), separator(),
+            ifOn("node.run-on"), command("run.to-here"), command("run.from-here"), separator(),
             command("edit.delete")};
 }
 

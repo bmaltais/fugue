@@ -98,6 +98,15 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case GroupSize: return row.groupSize;
     case NewerMajor: return m_canvas->newerMajor(row.id);
     case Stack: return m_canvas->m_stack.value(row.id, 0);
+    case NodePin: return m_canvas->m_document.graph.nodes.value(row.id).provider;
+    case RunCapabilities: {
+        QStringList all;
+        for (const QStringList &each : m_canvas->needsOf(row.id))
+            for (const QString &capability : each)
+                if (!all.contains(capability))
+                    all << capability;
+        return all;
+    }
     default: break;
     }
     const CanvasModel::RunInfo run = m_canvas->m_run.value(row.id);
@@ -135,7 +144,8 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {ThumbnailInfo, "thumbnailInfo"}, {PredictedSize, "predictedSize"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"},
             {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
-            {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"}};
+            {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
+            {NodePin, "nodePin"}, {RunCapabilities, "runCapabilities"}};
 }
 
 LinkList::LinkList(CanvasModel *canvas) : QAbstractListModel(canvas), m_canvas(canvas) {}

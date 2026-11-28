@@ -1,7 +1,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Shapes
 import Fugue
+import "widgets"
 
 // The canvas (spec 12): nodes as items and wires as one Shape each, under one item that is
 // moved and scaled to pan and zoom (12.2, spike 05). The model is a CanvasModel
@@ -1613,6 +1615,51 @@ FocusScope {
                 canvas.openText(node, "")
         }
         function onFrameRenameRequested(frame) { canvas.renamingFrame = frame }
+    }
+    // Where nodes run (#405): the menu of the targets that can run the nodes it is opened for (a badge's press, or the node.run-on command from
+    // the node menu or the Node menu), one choice pinning every node the target can run in one undo step.
+    function openRunOn(ids, anchor) {
+        if (!App.runOn || ids.length === 0)
+            return
+        App.runOn.refresh()
+        runOnMenu.forNodes = ids
+        runOnMenu.entries = App.runOn.nodeEntries(ids)
+        const at = anchor.mapToItem(Overlay.overlay, 0, anchor.height)
+        runOnMenu.wantX = at.x
+        runOnMenu.wantY = at.y
+        runOnMenu.anchorHeight = anchor.height
+        runOnMenu.anchorWidth = anchor.width
+        runOnMenu.open()
+    }
+    WidgetMenu {
+        id: runOnMenu
+        objectName: "runOnNodeMenu"
+        look: canvas.look
+        parent: Overlay.overlay
+        property var forNodes: []
+        onPicked: v => {
+            App.runOn.pinNodes(forNodes, v)
+            canvas.forceActiveFocus()
+        }
+    }
+    Connections {
+        target: canvas.model
+        function onRunOnAsked(ids) {
+            const rect = canvas.model.nodeRect(ids[0])
+            const at = world.mapToItem(canvas, rect.x, rect.y + rect.height)
+            canvas.openRunOn(ids, anchorProbe.at(at.x, at.y))
+        }
+    }
+    // A point as an item, for a menu opened from a key (it is placed under the node's card).
+    Item {
+        id: anchorProbe
+        width: 1
+        height: 1
+        function at(x, y) {
+            anchorProbe.x = x
+            anchorProbe.y = y
+            return anchorProbe
+        }
     }
     // A node's warnings (docs/canvas-look.md 9, #72): one card for the canvas, shown while a
     // node's warning count is hovered, kept up by a click until a click elsewhere, Esc or a change

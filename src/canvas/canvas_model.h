@@ -149,6 +149,8 @@ public:
         ErrorPack,       // a node of a pack that is not installed: {id, name, text, installable}, else empty (the chip's Install button)
         Stack,           // its place in the stacking order, session only: a node that was selected or moved last is the highest (the node's z)
         RunsOn,          // a node routed to a service off this machine: "<instance> (<host>)" (8.2, #404), else empty
+        NodePin,         // the node's own provider pin (Node.provider, #405), else empty
+        RunCapabilities, // the capabilities its type asks a provider for (a group's: every inner node's), empty for a node no provider serves: the nodes "Run on" can place
     };
 
     explicit NodeList(CanvasModel *canvas);
@@ -333,6 +335,11 @@ public:
     Q_INVOKABLE bool moveToNewerMajor(const QString &node);
     // The node.move-version command: nodeMoveAsked(majorMove(selected)) for the window to show.
     Q_INVOKABLE void requestMajorMove();
+    // What a node asks a provider for (#405), one list per provider node, any of whose capabilities serves it (a group instance has one
+    // for each provider node inside it, groups within groups too); empty for a node no provider serves.
+    QList<QStringList> needsOf(const QString &node) const;
+    // The node.run-on command: runOnAsked(the nodes it acts on) for the window to show the menu of targets.
+    void requestRunOn(const QString &node);
     QVariantList frames() const;
     QVariantList comments() const;
     QVariantList reroutes() const;
@@ -702,6 +709,7 @@ signals:
     // The level shown changed: a group was entered or left (the rows were reset just before).
     void scopeChanged();
     void nodeMoveAsked(const QString &node, const QVariantMap &changes);
+    void runOnAsked(const QStringList &nodes);
     // The group.interface command: the window opens the interface editor of the group shown.
     void interfaceEditorRequested();
     // The frame.rename command: the window asks for the title.

@@ -142,6 +142,8 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Update group…"), {}, "group-selected", "added"},
         {"node.move-version", QT_TRANSLATE_NOOP("Command", "Move the selected node to the newer major version of its type"),
          QT_TRANSLATE_NOOP("Command", "Move to newer version…"), {}, "canvas", "added"},
+        {"node.run-on", QT_TRANSLATE_NOOP("Command", "Choose where the selected nodes run: this computer, a host, a RunPod pod, a model server or a service"),
+         QT_TRANSLATE_NOOP("Command", "Run on…"), {}, "canvas", "added"},
         {"group.expose", QT_TRANSLATE_NOOP("Command", "Expose the port on the group's face"),
          QT_TRANSLATE_NOOP("Command", "Expose on the group"), {}, "group", "same"},
         {"group.unexpose", QT_TRANSLATE_NOOP("Command", "Stop exposing the port on the group's face"),
@@ -324,6 +326,11 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("node.move-version", [model] {
         const QStringList ids = model->selectedIds();
         return ids.size() == 1 && !model->newerMajor(ids.first()).isEmpty();
+    });
+    registry.setEnabledWhen("node.run-on", [model, &registry] {
+        const QString node = registry.target().value("node").toString();
+        const QStringList ids = node.isEmpty() || model->selectedIds().contains(node) ? model->selectedIds() : QStringList{node};
+        return std::any_of(ids.cbegin(), ids.cend(), [model](const QString &id) { return !model->needsOf(id).isEmpty(); });
     });
     registry.setEnabledWhen("group.update", [model] {
         const QStringList ids = model->selectedIds();

@@ -52,7 +52,7 @@ jobs:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
-      CCACHE_MAXSIZE: 800M
+      CCACHE_MAXSIZE: 400M
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:

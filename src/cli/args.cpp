@@ -19,7 +19,7 @@ struct Spec {
     Handler handler = nullptr; // null: a later milestone, parsed but not run
 };
 
-const Spec runSpec{1, 1, {"to", "provider", "set", "sweep", "allow-remote"}, {"wait", "first", "use-on-disk", "no-use-on-disk"}, startRun};
+const Spec runSpec{1, 1, {"to", "provider", "on", "set", "sweep", "allow-remote"}, {"wait", "first", "use-on-disk", "no-use-on-disk"}, startRun};
 const Spec validateSpec{1, 1, {}, {"use-on-disk", "no-use-on-disk"}, validateWorkflow};
 const Spec compileSpec{1, 1, {}, {}, compileWorkflow};
 
@@ -33,7 +33,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
         {"workflow",
          {{"new", {1, 1, {"template"}, {}, workflowNew}},
           {"describe", {1, 1, {}, {}, workflowDescribe}},
-          {"prepare", {1, 1, {}, {}, workflowPrepare}},
+          {"prepare", {1, 1, {"on"}, {}, workflowPrepare}},
           {"export", {1, 1, {"out"}, {"share", "no-prompts", "no-layout"}, workflowExport}},
           {"run", runSpec},
           {"validate", validateSpec},
@@ -61,7 +61,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"secret", {1, 3, {"origin"}, {}, packSecret}}}},
         {"provider", {{"list", {0, 0, {}, {}, nullptr}}}},
         {"model", {{"list", {0, 0, {"type", "family", "host"}, {"hash", "refresh"}, modelList}}, {"get", {1, 1, {"into", "on"}, {}, modelGet}}, {"find-folders", {0, 0, {"only"}, {}, modelFindFolders}}}},
-        {"template", {{"list", {0, 0, {}, {}, templateList}}, {"update", {0, 0, {}, {}, templateUpdate}}, {"prepare", {1, 1, {}, {}, templatePrepare}}}},
+        {"template", {{"list", {0, 0, {}, {}, templateList}}, {"update", {0, 0, {}, {}, templateUpdate}}, {"prepare", {1, 1, {"on"}, {}, templatePrepare}}}},
         {"app",
          {{"list", {0, 0, {}, {}, appList}},
           {"info", {1, 1, {}, {}, appInfo}},

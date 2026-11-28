@@ -1287,6 +1287,16 @@ folder, a `.fuguepack` or `.fugueapp`, a run folder or a log:
 
 ### 6.6 Installing
 
+- **Run on a host (#405).** When the workflow's `graph.run_on` names a host (or `--on <name>` is given to
+  `fugue template prepare` / `fugue workflow prepare`), Get ready counts that host's model list, not this
+  machine's files: every hashed model the host lacks is a row "Get it on <host>" (`host_only`, `fetch_on`),
+  even when the file is here, and "Download here" is not offered; a host that cannot fetch it (no cache, no
+  room, source not allowed, no source) or whose list is unknown is a problem row. `local` and `auto` read the
+  files here as before. A node pinned to a host counts that host's list for the models it takes (the
+  Resource links back from the node, groups' inner nodes included), a node pinned to this machine's helper
+  or a model server reads the file here, and a model that nodes on two targets take is needed on both:
+  a row for each host, and the local check for the nodes that stay.
+
 - Copy a folder into the packs folder, or `fugue pack add <folder|git-url>`. A folder is copied;
   a git address (`https://`, `ssh://`, `git://`, `file://` or `user@host:path`) is cloned and
   must be pinned with `--ref <tag|commit>`. Also `fugue pack list`, `remove`, `update`, `trust`.
@@ -1792,6 +1802,28 @@ A provider instance is a configured use of a provider module, stored in
 - A node can pin an instance by name, and a workflow can pin one for all its nodes (`provider`
   and `graph.provider` in [4.2](#42-graph)). `fugue run --provider <name>` pins one for a single
   run. A pin is a name only; a pinned name that is not configured is the error `unknown_provider`.
+- **Run on (#405).** A workflow may also choose where its stage nodes run: `graph.run_on`, `auto`
+  (absent, today's placement), `local`, or a provider instance's name (a paired `fugue-helper`
+  host or a `runpod` instance). It applies to the nodes a helper can run (`text.encode`,
+  `latent.sample`, `latent.decode`, `latent.encode`, `image.upscale`, `image.restore`) and a
+  node's own pin (or `graph.provider`) wins over it. With a host, those nodes go there whatever
+  files are on this machine, and a host that is down refuses the run with the reason
+  (`provider_unreachable`: "<host> is not answering, and this workflow runs on it", or "Start the
+  RunPod pod first"): there is no fallback to this machine. `local` never uses a paired host or a
+  pod. `fugue run <file> --on <name|local|auto>` replaces it for one run. Readiness follows it
+  ([6.6](#66-installing)). Only the nodes the target can run follow it (the target is a configured,
+  enabled instance that is not known to lack the node's capability): the others stay on Automatic.
+- **Run on, per node (#405).** The window sets a node's own pin (`Node.provider`, any provider kind: a
+  model server such as omarchy for text nodes, a paired helper, a RunPod instance, a service such as
+  fal for the nodes it offers). A node's menu lists Automatic ("Follow the workflow") and only the
+  instances that offer the capability of its type (`NodeType.capabilities`, any of them), the
+  same test `selectProvider` makes; a selection pins every node the chosen target can run in one undo
+  step and says how many could not. A group instance takes one pin that its inner nodes inherit, and only
+  when every provider node inside can run there. The person's pin carries no `host_pin` marker, so
+  nothing removes it later. Before a run is queued, a node that was placed (a pin, or the workflow's
+  Run on) whose target is down or cannot run it refuses the whole run naming the node and the target
+  (the check the window runs when anything is placed); a cached result a host made earlier does not count.
+  Data passes between targets by upload and download on every run.
 - The engine and model actually used are reported as values used and are part of the cache key
   ([10.1](#101-keys)). The instance name is not: the same engine and model at another address
   give the same key.
@@ -4493,7 +4525,7 @@ Each command works with no display, never opens a dialog, and takes `--json`. Fo
 
 | Command | Does |
 | --- | --- |
-| `fugue run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--set <node>.<input>=<value>]` | Start a run. Prints a run id and returns; `--wait` streams events and exits when it ends; `--first` queues it ahead of waiting runs. Short for `fugue workflow run`. |
+| `fugue run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--on <name|local|auto>] [--set <node>.<input>=<value>]` | Start a run. `--on` replaces the workflow's "Run on" (8.3) for this run. Prints a run id and returns; `--wait` streams events and exits when it ends; `--first` queues it ahead of waiting runs. Short for `fugue workflow run`. |
 | `fugue run <file> --sweep <node>.<input>=<v1>,<v2>... [--sweep <node>.<input>=...] --to <node> --wait [--set ...] [--provider <name>] [--allow-remote <name>]` | Parameter sweep (#552): the workflow run once per value of one or two inputs, the pictures of node `--to` laid out as one labelled sheet. `engine/sweep.h`: `planSweep` binds each cell (an ordinary copy of the document with the values written as `--set` does; the file is never changed) and gives the labels or refuses before anything runs, `composeDocument` makes the sheet's own workflow (Load Image per cell picture, `fugue/image-grid`, Save Image `sweep-{date}-{time}` in the output folder). Values are split at commas outside quotes, brackets and braces and each is read as a `--set` value (JSON when it parses, else text; not trimmed, as `--set` does not trim). A label shows a value on one line (breaks become spaces, over 40 characters cut with `…`), a path as its file name with as many parent folders as tell the axis's paths apart, and `node.input` instead of `input` when both axes name an input alike. The first axis runs along a row (the columns), the second down (the rows); one axis wraps into a near-square sheet (`ceil(sqrt(n))` columns) with `input=value` under each picture, two axes label the columns and rows. `--to` must make a picture (an output of type image, or a Preview), else `usage`; only image handles count as a cell's picture. Cells run one after the other, each an ordinary queued run (`startBoundRun`, `waitForRun`; the cache reuses the work cells share), progress on stderr, then the sheet's run. Needs `--wait` and `--to` (`usage`; `--first` and `--use-on-disk` are not taken). Refused with nothing run: `usage` (not one or two axes, an axis twice, a node the workflow lacks with `valid`, an empty value), `unknown_node_type`, `unknown_input`, `type_mismatch` (a list input, a picture input, a value of the wrong type), `value_out_of_range`, `value_not_in_choices` (the input's own checks, per value) and over 64 cells (`value_out_of_range`). After every cell the largest picture so far is checked against the sheet (`checkSheetSize`: the Image Grid's 16384 px a side, gap 8, a safe allowance for the label bands; a size that cannot be read is warned of) and a sheet that cannot be made stops the sweep with `value_out_of_range` (the answer still lists `cells`) before the other cells spend their time. A cell that fails (its run, or `--to` made no picture) is a plain gray tile the size of the first picture made (a Solid Mask in the sheet's own graph; no file is written), labelled `failed`, and the sheet is still made: the answer carries a warning `node_failed` and each cell's `status`, and the exit is 1 (as `canvas batch`). Ctrl+C cancels the cell under way and the rest, makes no sheet and ends with `cancelled`. Every cell failing is that first cell's error. Prints the sheet's path (`--json`: `{grid, run, columns, failed, cells: [{label, status, run, file?, code?, error?}]}`); the sheet's run may read the cells' picture files wherever the output folder is (its `roots.json` lists exactly those files besides the usual read roots, `startCompiledRun`'s `alsoRead`; no other run gets more), and is recorded under the swept file like the cells, its own `workflow.json` being the sheet's graph. Window menu, A1111's extras (prompt search and replace, ranges, a Z axis) and parallel cells are not built. |
 | `fugue validate <file>` | Compile and report errors and warnings; execute nothing. Short for `fugue workflow validate`. |
 | `fugue compile <file>` | Print the compiled graph. Short for `fugue workflow compile`. |

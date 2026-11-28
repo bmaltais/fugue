@@ -101,6 +101,25 @@ private slots:
         QCOMPARE(list.toJson(), QJsonValue(QJsonArray{QJsonObject{{"from", "gen.image"}}, 2}));
     }
 
+    // #405: graph.run_on is a name ("local" or an instance), "auto" reads as none, and it is written back only when set.
+    void graphRunOnRoundTrips() {
+        const auto make = [](const QJsonValue &runOn) {
+            QJsonObject graph{{"nodes", QJsonObject()}};
+            if (!runOn.isUndefined())
+                graph.insert("run_on", runOn);
+            return Document::fromJson(QJsonObject{{"fugue", 1}, {"graph", graph}});
+        };
+        const auto host = make(QStringLiteral("gx10"));
+        QVERIFY(host);
+        QCOMPARE(host->graph.runOn, QStringLiteral("gx10"));
+        QCOMPARE(host->toJson().value("graph").toObject().value("run_on").toString(), QStringLiteral("gx10"));
+        QVERIFY(make(QStringLiteral("auto"))->graph.runOn.isEmpty());
+        QVERIFY(!make(QStringLiteral("auto"))->toJson().value("graph").toObject().contains("run_on"));
+        QVERIFY(!make(QJsonValue(QJsonValue::Undefined))->toJson().value("graph").toObject().contains("run_on"));
+        QVERIFY(!make(QStringLiteral("")));
+        QVERIFY(!make(5));
+    }
+
     void specExampleLoads() {
         const std::optional<Document> document = load(fixture("full.fugue"));
         QVERIFY(document);

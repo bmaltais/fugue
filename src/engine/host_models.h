@@ -98,6 +98,8 @@ public:
     // The same over the providers.json of now, for ModelLibrary::setHostHaving and ReadinessEnv; empty (asks nothing) when no paired helper
     // is configured.
     HostAvailabilityFn availabilityFunction() const;
+    // Whether one named host (paired helper or running pod) has a file, over the providers.json of now; empty when none is configured.
+    HostHasFn hasFunction() const;
 
     static constexpr int kTtlSeconds = 300;
     static constexpr int kUsableSeconds = 600; // a list older than this does not make a model available

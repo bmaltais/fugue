@@ -18,8 +18,11 @@ QJsonArray notUsedJson(const QList<UnusedInput> &unused) {
 }
 
 Compilation compileDocument(const Document &document, Registry &registry, const CompileSettings &settings) {
-    return compileForRun(document, registry, {settings.target, settings.provider, {}, {}, {}},
-                         runCompileSetup(registerProviders, TrustStore()));
+    RunCompileRequest request;
+    request.target = settings.target;
+    request.provider = settings.provider;
+    request.runOn = settings.runOn;
+    return compileForRun(document, registry, request, runCompileSetup(registerProviders, TrustStore()));
 }
 
 Validation validateDocument(const Document &document, Context &context, const QString &workflow) {

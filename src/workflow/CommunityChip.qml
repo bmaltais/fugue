@@ -1,5 +1,4 @@
 import QtQuick
-import "../canvas"
 import "../kit"
 
 // "Community · by <author>" (spec 11.10): the mark of a template a user submitted to fugue-workflows, a frosted kit chip over a card's

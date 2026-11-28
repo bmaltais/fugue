@@ -63,7 +63,7 @@ QString humanError(const Error &error) {
 
 const char *helpText =
     "usage: fugue <command> [--json]\n"
-    "  run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--set <node>.<input>=<value>]\n"
+    "  run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--on <name|local|auto>] [--set <node>.<input>=<value>]\n"
     "  validate <file> | compile <file>\n"
     "  workflow new <file> [--template <id>] | workflow describe|export|run|validate|compile <file>\n"
     "  runs list | runs status|events|result|cancel <run-id>\n"

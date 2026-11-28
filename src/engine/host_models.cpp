@@ -332,6 +332,34 @@ HostAvailabilityFn HostModelCache::availabilityFunction() const {
     return [this, paired](const QList<QJsonObject> &missing, const QList<QJsonObject> &local) { return availability(paired, missing, local); };
 }
 
+HostHasFn HostModelCache::hasFunction() const {
+    QList<ProviderInstance> paired;
+    QStringList stopped; // RunPod instances with no pod up: hosts whose list is not known
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        for (const ProviderInstance &instance : loaded.value()) {
+            if (!instance.enabled)
+                continue;
+            if (isPairedHelper(instance))
+                paired.append(instance);
+            else if (instance.type == QLatin1String("runpod"))
+                stopped << instance.name;
+        }
+    if (paired.isEmpty() && stopped.isEmpty())
+        return {};
+    return [this, paired, stopped](const QString &host, const QJsonObject &handle) {
+        const QString hash = handle.value(QStringLiteral("hash")).toString();
+        const auto found = std::find_if(paired.cbegin(), paired.cend(), [&host](const ProviderInstance &i) { return i.name == host; });
+        if (found == paired.cend())
+            return stopped.contains(host) ? HostHas::Unknown : HostHas::NotAHost;
+        if (hash.isEmpty())
+            return HostHas::Unknown;
+        const HostModelList list = cached(*found);
+        if (!list.known() || !list.supported || !list.error.isEmpty() || list.fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) > kUsableSeconds)
+            return HostHas::Unknown;
+        return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
+    };
+}
+
 void HostModelCache::refreshStale(const QList<ProviderInstance> &instances, int ttlSeconds, const Done &changed, const Make &make) {
     for (const ProviderInstance &instance : instances)
         if (instance.enabled && isPairedHelper(instance) && stale(cached(instance), ttlSeconds))

@@ -1339,6 +1339,7 @@ CompiledGraph Compiler::shape() {
         node.inputs = flat.inputs;
         node.sink = flat.spec().sink && !quiet(flat);
         node.provider = flat.provider;
+        node.runOn = m_options.runOn.isEmpty() ? m_doc.graph.runOn : (m_options.runOn == QLatin1String("auto") ? QString() : m_options.runOn);
         node.frozen = flat.frozen;
         node.lazyDropped = flat.lazyDropped;
         node.overridden = flat.overridden;
@@ -1492,6 +1493,8 @@ QJsonObject CompiledGraph::toJson() const {
             node["sink"] = true;
         if (!it->provider.isEmpty())
             node["provider"] = it->provider;
+        if (!it->runOn.isEmpty())
+            node["run_on"] = it->runOn;
         if (!it->frozen.isEmpty())
             node["frozen"] = it->frozen;
         if (!it->lazyDropped.isEmpty()) {
@@ -1584,6 +1587,7 @@ std::optional<CompiledGraph> readCompiled(const QJsonObject &json, Errors &error
             fail(QStringLiteral("Node %1: \"sink\" must be true or false.").arg(path), path);
         node.sink = o.value("sink").toBool();
         node.provider = o.value("provider").toString();
+        node.runOn = o.value("run_on").toString();
         node.frozen = o.value("frozen").toString();
         if (!o.value("lazy_dropped").isUndefined() && !o.value("lazy_dropped").isObject())
             fail(QStringLiteral("Node %1: \"lazy_dropped\" must be an object.").arg(path), path);

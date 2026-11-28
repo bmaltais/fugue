@@ -70,6 +70,9 @@ struct CompiledNode {
     QMap<QString, InputValue> inputs;
     bool sink = false;
     QString provider; // the pinned provider instance, or empty for auto (8.3)
+    // The workflow's "Run on" choice (Graph::runOn, or `fugue run --on`): empty for auto, "local", or an instance name. The scheduler
+    // applies it to the stage nodes a helper can run, after the node's own pin (#405).
+    QString runOn;
     QString frozen;   // a result-cache key, or empty (10.4)
     // Lazy inputs (3.2) that lost their value because what feeds them is muted or came out empty, by name, with the
     // reason: upstream_muted or upstream_empty. They are left out of `inputs`. The node is skipped with that reason when
@@ -156,6 +159,8 @@ struct CompileOptions {
     // `fugue run --provider <name>`: replaces the workflow's pin (graph.provider)
     // for this compile.
     QString provider;
+    // `fugue run --on <name|local|auto>`: replaces the workflow's `graph.run_on` for this compile ("auto" clears it).
+    QString runOn;
     // The configured provider instance names (providers.json). When set,
     // every pin must be one of them (unknown_provider); when not, pins are
     // not checked.

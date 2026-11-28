@@ -13,8 +13,9 @@ import "../canvas"
 //            its parent and is pulled lightly to the edges and the middle)
 //   chunk 2: batch count, Run and its menu: `batch` runs are made by each Run, so a seed set to
 //            increment gives each its own number
-//   chunk 3: Cancel (destructive: its own chunk, 3u before it as between the others)
-//   chunk 4: the queue: a toggle for the panel, with the number of runs going and waiting
+//   chunk 3: Run on (#405): where the workflow runs, a dropdown shown when the caller gives `runOnEntries`
+//   chunk 4: Cancel (destructive: its own chunk, 3u before it as between the others)
+//   chunk 5: the queue: a toggle for the panel, with the number of runs going and waiting
 //
 // A 2px bar under it shows the progress of the run going.
 Item {
@@ -33,10 +34,16 @@ Item {
     // The default, centered at the top, is {0.5, 0}.
     property point place: Qt.point(0.5, 0)
     property var menuItems: []      // the split menu's rows (CommandMenu `items`)
+    // Run on (#405): the rows of its menu (WidgetMenu entries), the chosen target in words, and its state; none: no such chunk.
+    property var runOnEntries: []
+    property string runOnText: ""
+    property string runOnState: "unknown"
     readonly property real u: look.unit
 
     signal menuAboutToOpen
     signal runRequested
+    signal runOnOpening
+    signal runOnPicked(string value)
     signal cancelRequested
     signal batchRequested(int value)
     signal queueToggled
@@ -179,7 +186,19 @@ Item {
                 }
             }
 
-            // Chunk 3: Cancel.
+            // Chunk 3: Run on.
+            RunOnChoice {
+                objectName: "runToolbarRunOn"
+                visible: bar.runOnEntries.length > 0
+                look: bar.look
+                entries: bar.runOnEntries
+                valueText: bar.runOnText
+                targetState: bar.runOnState
+                onAboutToOpen: bar.runOnOpening()
+                onPicked: value => bar.runOnPicked(value)
+            }
+
+            // Chunk 4: Cancel.
             ViewButton {
                 objectName: "runCancelButton"
                 look: bar.look
@@ -191,7 +210,7 @@ Item {
                 onTapped: bar.cancelRequested()
             }
 
-            // Chunk 4: the queue.
+            // Chunk 5: the queue.
             ViewButton {
                 objectName: "runQueueButton"
                 look: bar.look

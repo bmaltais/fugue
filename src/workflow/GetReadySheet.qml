@@ -7,6 +7,7 @@ import "../menu"
 import "../canvas"
 import "../canvas/widgets"
 import "../kit"
+import "../run"
 
 // The "Get ready" sheet (spec 6.6, 8.9, 11.10; #379, #464): what the shown workflow needs (packs to install and trust, their
 // environments, the missing models) as one list and one yes, then a row of progress each. The list, the checks and the work
@@ -159,6 +160,26 @@ Popup {
                     y: 0
                     width: list.width - 8 * sheet.look.unit - (list.ScrollBar.vertical as FugueScrollBar).breadth
 
+                    // Where the workflow runs (#405): the models are counted by it, each on the targets its nodes go to.
+                    KitGroup {
+                        look: sheet.look
+                        visible: App.runOn !== null && sheet.phase === "review"
+                        KitRow {
+                            objectName: "getReadyRunOn"
+                            look: sheet.look
+                            label: qsTr("Run on")
+                            hint: qsTr("Each model is needed on every target its nodes run on.")
+                            RunOnChoice {
+                                look: sheet.look
+                                entries: App.runOn ? App.runOn.workflowEntries : []
+                                valueText: App.runOn ? App.runOn.workflowText : ""
+                                targetState: App.runOn ? App.runOn.workflowState : "unknown"
+                                onAboutToOpen: App.runOn.refresh()
+                                onPicked: value => App.runOn.setWorkflow(value)
+                            }
+                        }
+                    }
+
                     KitSection {
                         look: sheet.look
                         visible: sheet.view.packs.length > 0
@@ -267,6 +288,7 @@ Popup {
                                 hostChosen: hasHostOffer ? modelData.fetchOn : ""
                                 hostLine: hasHostOffer ? (modelData.fetchOffers.find(offer => offer.host === modelData.fetchOn) || modelData.fetchOffers[0]).line : ""
                                 hostPinned: hasHostOffer && modelData.fetchPinned === true
+                                hostRequired: hasHostOffer && modelData.hostOnly === true
                                 hostLocked: sheet.view.busy === true || sheet.sheetModel.phase !== "review"
                                 onHostMoved: host => sheet.sheetModel.setFetchHost(modelData.hash, host)
                                 canDeletePartial: modelData.partial === true && !running
