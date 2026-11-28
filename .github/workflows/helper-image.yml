@@ -138,7 +138,7 @@ jobs:
             exit 1
           fi
           # Built by helper-tarballs.yml of this repository, from this tag: anything else (an asset swapped by hand) fails.
-          gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper-tarballs.yml" --source-ref "refs/tags/$TAG"
+          gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/helper-tarballs.yml@refs/tags/$TAG" --source-ref "refs/tags/$TAG"
           rm SHA256SUMS
           echo "sha256=$have" >>"$GITHUB_OUTPUT"
 
@@ -152,7 +152,7 @@ jobs:
       # The same keys as helper-tarballs.yml's cuda job, restored and never saved: only that workflow writes them (docs/ci.md).
       - name: Restore the compiler cache
         if: steps.plan.outputs.helper_from == 'main'
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: helper-tarball-cuda-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
@@ -169,7 +169,7 @@ jobs:
 
       - name: Restore the tool downloads
         if: steps.plan.outputs.helper_from == 'main'
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .tools
           key: helper-tools-cuda-${{ steps.tools-key.outputs.pins }}

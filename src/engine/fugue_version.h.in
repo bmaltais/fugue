@@ -8,6 +8,9 @@
 #define FUGUE_VERSION_SUFFIX "@FUGUE_VERSION_SUFFIX@"
 #define FUGUE_VERSION FUGUE_VERSION_CORE FUGUE_VERSION_SUFFIX
 
+// 1 in a release build (CMake option FUGUE_RELEASE_BUILD, set by packaging), 0 in a development build.
+#define FUGUE_RELEASE_BUILD_FLAG @FUGUE_RELEASE_BUILD_FLAG@
+
 // "<asset file name>=<sha256>;..." for the helper assets of this version, empty when the build does not carry them: then
 // `fugue pair` cannot install from a release and builds on the host instead.
 #define FUGUE_HELPER_ASSET_SHA256 "@FUGUE_HELPER_ASSET_SHA256@"

@@ -72,7 +72,10 @@ struct RunPodSettings {
     QString problem() const;
 
     static RunPodSettings fromInstance(const ProviderInstance &instance);
+    // A release build: ghcr.io/bmaltais/fugue-helper:v<version> (the tag the image workflow pushes for a release tag); a development build: :main.
+    // Never :latest. `release` and `version` are given for tests; the no-argument form reads this build's.
     static QString defaultImage();
+    static QString defaultImage(bool release, const QString &version);
 };
 
 struct RunPodGpu {

@@ -1,5 +1,7 @@
 #include "engine/runpod.h"
 
+#include "fugue_version.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -187,10 +189,10 @@ QString moneyText(double usd) { return QStringLiteral("$") + QString::number(usd
 
 // --- settings and secrets ------------------------------------------------------------
 
-QString RunPodSettings::defaultImage() {
-    const QString version = QCoreApplication::applicationVersion();
-    Q_UNUSED(version); // a release tag may not exist for this version: the owner's workflow publishes :main (never :latest); a digest can be pasted
-    return QStringLiteral("ghcr.io/bmaltais/fugue-helper:main");
+QString RunPodSettings::defaultImage() { return defaultImage(FUGUE_RELEASE_BUILD_FLAG != 0, QStringLiteral(FUGUE_VERSION)); }
+
+QString RunPodSettings::defaultImage(bool release, const QString &version) {
+    return QStringLiteral("ghcr.io/bmaltais/fugue-helper:") + (release && !version.isEmpty() ? QStringLiteral("v") + version : QStringLiteral("main"));
 }
 
 QString RunPodSettings::problem() const {

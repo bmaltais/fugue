@@ -4,7 +4,12 @@ project(fugue VERSION 0.1.0 LANGUAGES CXX)
 # The pre-release part of a tagged build's version (tag v0.1.0-test7: -test7) and the sha256 of its helper assets, filled in by the packaging
 # (docs/spec.md 8.7, `fugue pair`); both empty in a development build.
 set(FUGUE_VERSION_SUFFIX "" CACHE STRING "Pre-release part of the version, from the tag")
+option(FUGUE_RELEASE_BUILD "A release build (packaging sets it): the RunPod default image is the release tag, not :main" OFF)
 set(FUGUE_HELPER_ASSET_SHA256 "" CACHE STRING "name=sha256;... of the helper release assets of this version")
+set(FUGUE_RELEASE_BUILD_FLAG 0)
+if(FUGUE_RELEASE_BUILD)
+  set(FUGUE_RELEASE_BUILD_FLAG 1)
+endif()
 configure_file(src/engine/fugue_version.h.in ${CMAKE_BINARY_DIR}/generated/fugue_version.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 17)

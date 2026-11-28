@@ -13,6 +13,7 @@
 #include "engine/sandbox.h"
 #include "engine/queue.h"
 #include "engine/json.h"
+#include "engine/remote_request.h"
 #include "engine/run_folder.h"
 
 namespace fugue::cli {
@@ -133,6 +134,7 @@ QByteArray usageFor(const QString &topic) {
 int run(int argc, char **argv, const Hooks &hooks) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName("fugue");
+    remote::installClearTextRuleForApplication(); // an http:// request never goes through a proxy (spec 8.7)
     QCoreApplication::setApplicationVersion(QStringLiteral(FUGUE_VERSION));
 
     const QStringList args = app.arguments().mid(1);

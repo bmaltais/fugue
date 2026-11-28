@@ -290,8 +290,20 @@ private slots:
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("proxy.example"), 3128));
         QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("http://100.64.0.2:8765")).type(), QNetworkProxy::NoProxy);
         QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("http://spark.ts.net")).type(), QNetworkProxy::NoProxy);
-        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("https://pod-8765.proxy.runpod.net")).hostName(), QStringLiteral("proxy.example")); // https keeps the person's choice
+        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("https://pod-8765.proxy.runpod.net")),
+                 QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(QUrl("https://pod-8765.proxy.runpod.net"))).value(0)); // https follows the system's configuration
         QNetworkProxy::setApplicationProxy(before);
+    }
+    // main installs the rule once for the process: a manager that never called noProxyForClearText still goes direct for http://.
+    void theApplicationWideRuleKeepsAnyManagerOffAProxyForHttp() {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1)); // nothing listens: any use fails
+        remote::installClearTextRuleForApplication();
+        QCOMPARE(QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(QUrl("http://127.0.0.1:8765"))).value(0).type(), QNetworkProxy::NoProxy);
+        QNetworkAccessManager plain; // as OmarchyProvider's and HttpProvider's managers are made
+        m_own.on("GET", "/direct", [](const HttpRequest &) { return HttpResponse{200, {}}; });
+        QCOMPARE(remote::statusOf(Sent(plain, {}, at(m_own, "/direct"), {}).reply), 200);
+        QNetworkProxyFactory::setApplicationProxyFactory(nullptr);
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     }
     void originsIgnoreCaseAndMakeDefaultPortsExplicit() {
         QCOMPARE(remote::originOf(QUrl("HTTPS://API.Example.com/x")), QStringLiteral("https://api.example.com:443"));

@@ -48,7 +48,7 @@ jobs:
       CCACHE_MAXSIZE: ${{ matrix.backend == 'cuda' && '1500M' || '500M' }}
       FUGUE_CONTAINER_ENGINE: docker
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Free disk space (the CUDA image is 16 GB unpacked)
         if: matrix.backend == 'cuda'
@@ -58,7 +58,7 @@ jobs:
           df -h /
 
       - name: Restore the compiler cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: helper-tarball-${{ matrix.backend }}-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
@@ -75,7 +75,7 @@ jobs:
 
       - name: Restore the tool downloads
         id: tools
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .tools
           key: helper-tools-${{ matrix.backend }}-${{ steps.tools-key.outputs.pins }}
@@ -99,7 +99,7 @@ jobs:
         # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
         # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
         if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: helper-tarball-${{ matrix.backend }}-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
@@ -107,7 +107,7 @@ jobs:
       - name: Save the tool downloads
         # Main only, and only when they were not restored (the key is the pinned versions, so one entry per backend).
         if: always() && steps.tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .tools
           key: helper-tools-${{ matrix.backend }}-${{ steps.tools-key.outputs.pins }}
@@ -129,7 +129,7 @@ jobs:
             tar --zstd --strip-components=1 -xf dist/fugue-helper-${{ matrix.backend }}-x86_64-linux.tar.zst -C /root/.local/share/fugue/helper
             helper/smoke-http.sh /root/.local/share/fugue/helper/fugue-helper-${{ matrix.backend }}'
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref_type == 'tag')
         with:
           name: helper-${{ matrix.backend }}
@@ -146,7 +146,7 @@ jobs:
       id-token: write # the build provenance of each tarball (this job only)
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: helper-*
           path: parts

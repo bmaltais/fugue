@@ -33,6 +33,7 @@
 #include "menu/menu_commands.h"
 #include "engine/pack_loader.h"
 #include "engine/paths.h"
+#include "engine/remote_request.h"
 #include "engine/registry.h"
 #include "engine/template_feed.h"
 #include "engine/template_feed_driver.h"
@@ -89,6 +90,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
+    fugue::remote::installClearTextRuleForApplication(); // an http:// request never goes through a proxy (spec 8.7)
     app.setApplicationVersion(QStringLiteral(FUGUE_VERSION));
     // Qt Multimedia's FFmpeg backend prints ffmpeg's whole stream dump to stderr for every file a
     // player opens (the player on a video or song node, #116), which drowns the real messages.
