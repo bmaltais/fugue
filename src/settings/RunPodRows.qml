@@ -15,6 +15,8 @@ Column {
     property bool locked: false
     property int volumeGb: 100
     property bool confirming: false
+    property bool confirmVolume: false
+    readonly property string volumeMonthly: "$" + (volumeGb * 0.07).toFixed(2)
     signal edited(string field, string value)
 
     readonly property string podName: provider.name
@@ -57,7 +59,10 @@ Column {
             dimmed: rows.locked || rows.needsKey || rows.needsGpu || rows.podStatus.busy === true
             tip: rows.needsKey ? qsTr("Paste your RunPod key first") : rows.needsGpu ? qsTr("Choose a GPU first")
                  : qsTr("Rent the GPU and start the helper on it")
-            onTapped: if (!dimmed) rows.confirming = true
+            onTapped: if (!dimmed) {
+                rows.confirming = true
+                rows.runpod.prepareStart(rows.podName)
+            }
         }
         KitChip {
             objectName: "runpodStop"
@@ -82,21 +87,25 @@ Column {
         look: rows.look
         visible: rows.confirming && !rows.podStatus.up
         label: qsTr("Start the pod?")
-        hint: rows.runpod.startNotice(rows.podName)
-        hintLines: 4
+        hint: rows.runpod.startState === "loading" ? qsTr("Asking RunPod for the prices…") : rows.runpod.startQuestion
+        hintLines: 8
         KitChip {
             objectName: "runpodConfirmCancel"
             look: rows.look
             bordered: true
             text: qsTr("Cancel")
-            onTapped: rows.confirming = false
+            onTapped: {
+                rows.confirming = false
+                rows.runpod.cancelStart()
+            }
         }
         KitChip {
             objectName: "runpodConfirmStart"
             look: rows.look
             primary: true
             text: qsTr("Start")
-            onTapped: {
+            dimmed: rows.runpod.startState !== "ready"
+            onTapped: if (!dimmed) {
                 rows.confirming = false
                 rows.runpod.start(rows.podName)
             }
@@ -165,11 +174,20 @@ Column {
         KitChip {
             objectName: "runpodVolumeCreate"
             look: rows.look
-            text: qsTr("Create")
-            dimmed: rows.needsKey || rows.fieldValue("datacenter") === "" || rows.fieldValue("volume_id") !== ""
+            text: rows.confirmVolume ? qsTr("Yes, create for %1 a month").arg(rows.volumeMonthly) : qsTr("Create")
+            dimmed: rows.needsKey || rows.fieldValue("datacenter") === "" || rows.fieldValue("volume_id") !== "" || rows.runpod.volumeBusy
             tip: rows.needsKey ? qsTr("Paste your RunPod key first") : rows.fieldValue("datacenter") === "" ? qsTr("Fill in the volume's data center first")
                  : rows.fieldValue("volume_id") !== "" ? qsTr("A volume is set already") : qsTr("Make the volume at RunPod")
-            onTapped: if (!dimmed) rows.runpod.createVolume(rows.podName, rows.volumeGb, rows.fieldValue("datacenter"))
+            onTapped: {
+                if (dimmed)
+                    return
+                if (!rows.confirmVolume) {
+                    rows.confirmVolume = true // the first tap names the price; the second makes the volume
+                    return
+                }
+                rows.confirmVolume = false
+                rows.runpod.createVolume(rows.podName, rows.volumeGb, rows.fieldValue("datacenter"))
+            }
         }
     }
 }

@@ -645,6 +645,14 @@ QString SettingsModel::saveProviders(const QList<ProviderInstance> &instances) {
     return {};
 }
 
+// A pod that is recorded must be stopped before its instance is renamed or removed, or its key changed: the pod would be left billing
+// with nothing here that names it.
+static QString podBlock(const ProviderInstance &instance) {
+    if (instance.type == QLatin1String("runpod") && loadRunPodState(instance.name).recorded())
+        return QCoreApplication::translate("fugue::SettingsModel", "A RunPod pod is running for %1. Stop it first.").arg(instance.name);
+    return {};
+}
+
 QString SettingsModel::setProviderField(int row, const QString &field, const QVariant &value) {
     if (!m_providersProblem.isEmpty())
         return saveProviders({});
@@ -659,6 +667,9 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         for (int i = 0; i < instances.size(); ++i)
             if (i != row && instances[i].name == name)
                 return tr("Another provider is named %1.").arg(name);
+        if (name != instance.name)
+            if (const QString blocked = podBlock(instance); !blocked.isEmpty())
+                return blocked;
         instance.name = name;
     } else if (field == QLatin1String("address")) {
         const QString address = value.toString().trimmed();
@@ -670,7 +681,9 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
             return tr("enabled is on or off.");
         instance.enabled = value.toBool();
     } else if (field == QLatin1String("key") && instance.type == QLatin1String("runpod")) {
-        // RunPod's key is kept in runpod-secrets.json (0600), never in providers.json.
+        // RunPod's key is kept in runpod-secrets.json (0600), never in providers.json. A pod made with the old key could not be ended.
+        if (const QString blocked = podBlock(instance); !blocked.isEmpty())
+            return blocked;
         if (const Errors saved = RunPodSecrets().setApiKey(value.toString()); !saved.isEmpty())
             return saved.first().message;
         emit providersChanged();
@@ -762,6 +775,8 @@ QString SettingsModel::removeProvider(int row) {
         return saveProviders({});
     if (row < 0 || row >= m_instances.size())
         return tr("There is no provider %1.").arg(row + 1);
+    if (const QString blocked = podBlock(m_instances.at(row)); !blocked.isEmpty())
+        return blocked;
     QList<ProviderInstance> instances = m_instances;
     instances.removeAt(row);
     return saveProviders(instances);

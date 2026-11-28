@@ -75,7 +75,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"gpus", {0, 0, {"provider"}, {}, runpodGpus}},
           {"start", {0, 0, {"provider"}, {}, runpodStart}},
           {"stop", {0, 0, {"provider"}, {}, runpodStop}},
-          {"terminate", {0, 0, {"provider"}, {}, runpodStop}}}},
+          {"terminate", {0, 0, {"provider", "pod"}, {}, runpodStop}}}},
         {"project",
          {{"list", {0, 0, {}, {}, projectList}},
           {"show", {0, 1, {}, {}, projectShow}},

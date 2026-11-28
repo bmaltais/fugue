@@ -67,6 +67,9 @@ struct RunPodSettings {
     int idleMinutes = 10;
     double budgetUsd = 0;   // per session; 0 is none
 
+    // Why these settings cannot start a pod (a volume on the COMMUNITY cloud, a volume with no data center); empty when they can.
+    QString problem() const;
+
     static RunPodSettings fromInstance(const ProviderInstance &instance);
     static QString defaultImage();
 };
@@ -94,9 +97,19 @@ private:
     QString m_path;
 };
 
+// The GPUs a start would try, in order, each with the catalog's price per hour; what the person is asked about and says yes to.
+struct RunPodQuote {
+    QList<RunPodGpu> gpus;
+    double highest = 0;
+    QString text; // the whole question
+};
+// Refuses (usage) a GPU the catalog has no price for, none chosen, or a budget under six minutes of the dearest GPU.
+Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<RunPodGpu> &catalog);
+
 // What is kept of a pod, by instance name, in <state folder>/runpod.json.
 struct RunPodState {
     QString state; // "" (never started), "starting", "ready", "stopped"
+    QString nonce;           // the intent of a start: the pod is named after it, so a pod the answer never reached can be found
     QString podId;
     QString gpuId;
     QString gpuName;
@@ -113,6 +126,7 @@ struct RunPodState {
 
     QJsonObject toJson() const;
     static RunPodState fromJson(const QJsonObject &object);
+    bool recorded() const { return active() || state == QLatin1String("creating"); } // a pod, or a start that may have made one
     bool active() const { return state == QLatin1String("starting") || state == QLatin1String("ready"); }
 };
 
@@ -156,6 +170,14 @@ public:
     // Rents the pod and waits until its helper answers. Starts nothing when one is already there (it is adopted). Progress is a line
     // per step (progress()). `done` gets status().
     void start(Done done);
+    // The question before a start, from the catalog as it is now.
+    void quote(std::function<void(const Result<RunPodQuote> &)> done);
+    // The fugue-helper-* pods on the account that this Fugue does not record: {"pods": [{id, name, status}]}.
+    void strays(Done done);
+    // Ends a pod by id (one `strays` listed).
+    void terminateId(const QString &podId, Done done);
+    // Why runpod.json cannot be written (it does not read): empty when it can. A copy of it is kept beside it.
+    QString stateProblem() const;
     // Ends the pod (RunPod's terminate), keeping the volume. `reason`: "stopped", "idle", "budget", "terminated".
     void stop(Done done, const QString &reason = QStringLiteral("stopped"));
     // The same, for a pod this Fugue does not remember too: asks RunPod to end the pod the state names and forgets it, and a pod
@@ -197,7 +219,9 @@ private:
     Result<QJsonObject> failure(const QString &code, const QString &message, const QString &hint = {}) const;
     Result<QJsonObject> keyMissing() const;
     RunPodState state() const;
-    void save(const RunPodState &state);
+    bool save(const RunPodState &state);
+    void giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why);
+    void findPod(std::shared_ptr<Attempt> attempt, int tries, const QString &why);
     QDateTime now() const;
     double costOf(const RunPodState &state) const;
     void create(std::shared_ptr<Attempt> attempt);

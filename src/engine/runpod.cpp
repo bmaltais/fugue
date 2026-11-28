@@ -10,6 +10,8 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QLockFile>
+#include <QRegularExpression>
 #include <QUrlQuery>
 
 #include <algorithm>
@@ -36,7 +38,8 @@ QString trimmedSlash(QString text) {
 // An address from the environment, for a test: only at a loopback host, so a stray variable never sends a key anywhere.
 QString loopbackEnv(const char *name) {
     const QString value = trimmedSlash(qEnvironmentVariable(name));
-    return !value.isEmpty() && remote::loopbackHost(QUrl(value).host()) ? value : QString();
+    const QString host = QUrl(value).host();
+    return !value.isEmpty() && (host == QLatin1String("127.0.0.1") || host == QLatin1String("::1") || host == QLatin1String("localhost")) ? value : QString();
 }
 
 double numberOf(const QJsonValue &value, double fallback) {
@@ -72,6 +75,24 @@ QJsonObject readAll(const QString &path) {
     return read ? read.value() : QJsonObject();
 }
 
+// Why runpod.json cannot be trusted: it is there and does not read. The first time, it is copied aside (never overwritten).
+QString fileProblem(const QString &path) {
+    if (!QFileInfo::exists(path))
+        return {};
+    const Result<QJsonObject> read = readJsonObject(path);
+    if (read)
+        return {};
+    const QString backup = path + QStringLiteral(".corrupt");
+    if (!QFileInfo::exists(backup))
+        QFile::copy(path, backup);
+    return QStringLiteral("%1 does not read (%2); a copy is in %3. Fix or remove it.").arg(path, read.errors().first().message, backup);
+}
+
+bool validPodId(const QString &id) {
+    static const QRegularExpression pattern(QStringLiteral("^[a-z0-9]{6,32}$"));
+    return pattern.match(id).hasMatch();
+}
+
 QString textOf(const QDateTime &time) { return time.isValid() ? isoTime(time) : QString(); }
 QDateTime timeOf(const QString &text) { return QDateTime::fromString(text, Qt::ISODateWithMs).toUTC(); }
 
@@ -99,7 +120,7 @@ public:
             return;
         }
         QNetworkRequest request(url);
-        request.setTransferTimeout(kRequestTimeoutMs);
+        request.setTransferTimeout(method == "POST" ? 120000 : kRequestTimeoutMs); // a create is slow, and a wrong 'no' costs a pod
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         if (!bearer.isEmpty())
             request.setRawHeader("Authorization", "Bearer " + bearer);
@@ -130,7 +151,16 @@ QString moneyText(double usd) { return QStringLiteral("$") + QString::number(usd
 
 QString RunPodSettings::defaultImage() {
     const QString version = QCoreApplication::applicationVersion();
-    return QStringLiteral("ghcr.io/bmaltais/fugue-helper:") + (version.isEmpty() ? QStringLiteral("latest") : version);
+    Q_UNUSED(version); // a release tag may not exist for this version: the owner's workflow publishes :main (never :latest); a digest can be pasted
+    return QStringLiteral("ghcr.io/bmaltais/fugue-helper:main");
+}
+
+QString RunPodSettings::problem() const {
+    if (!volumeId.isEmpty() && cloud != QLatin1String("SECURE"))
+        return QStringLiteral("A network volume needs the SECURE cloud.");
+    if (!volumeId.isEmpty() && dataCenter.isEmpty())
+        return QStringLiteral("A network volume needs its data center (the pod must be placed there).");
+    return {};
 }
 
 RunPodSettings RunPodSettings::fromInstance(const ProviderInstance &instance) {
@@ -182,7 +212,7 @@ QString runPodStatePath() { return stateDir() + QStringLiteral("/runpod.json"); 
 QJsonObject RunPodState::toJson() const {
     QJsonObject o{{"state", state}, {"pod_id", podId}, {"gpu_id", gpuId}, {"gpu", gpuName}, {"price_per_hour", pricePerHour},
                   {"started_at", textOf(startedAt)}, {"last_activity", textOf(lastActivity)}, {"ended_at", textOf(endedAt)},
-                  {"budget_usd", budgetUsd}, {"idle_minutes", idleMinutes}, {"volume_id", volumeId}, {"end_reason", endReason},
+                  {"nonce", nonce}, {"budget_usd", budgetUsd}, {"idle_minutes", idleMinutes}, {"volume_id", volumeId}, {"end_reason", endReason},
                   {"last_cost_usd", lastCostUsd}};
     if (!describe.isEmpty())
         o.insert("describe", describe);
@@ -199,12 +229,18 @@ RunPodState RunPodState::fromJson(const QJsonObject &o) {
     s.startedAt = timeOf(o.value("started_at").toString());
     s.lastActivity = timeOf(o.value("last_activity").toString());
     s.endedAt = timeOf(o.value("ended_at").toString());
+    s.nonce = o.value("nonce").toString();
     s.budgetUsd = o.value("budget_usd").toDouble();
     s.idleMinutes = o.value("idle_minutes").toInt(10);
     s.volumeId = o.value("volume_id").toString();
     s.endReason = o.value("end_reason").toString();
     s.lastCostUsd = o.value("last_cost_usd").toDouble();
     s.describe = o.value("describe").toObject();
+    if (!s.podId.isEmpty() && !validPodId(s.podId)) { // never trust an id from a file to build a URL
+        s.podId.clear();
+        if (s.state == QLatin1String("starting") || s.state == QLatin1String("ready"))
+            s.state = QStringLiteral("stopped");
+    }
     return s;
 }
 
@@ -264,13 +300,22 @@ QDateTime RunPod::now() const { return utcNow(m_options.clock); }
 
 RunPodState RunPod::state() const { return loadRunPodState(m_instance.name, m_options.statePath); }
 
-void RunPod::save(const RunPodState &state) {
+bool RunPod::save(const RunPodState &state) {
+    QDir().mkpath(QFileInfo(m_options.statePath).path());
+    QLockFile lock(m_options.statePath + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10000);
+    if (!lock.tryLock(5000) || !fileProblem(m_options.statePath).isEmpty())
+        return false;
     QJsonObject all = readAll(m_options.statePath);
     all.insert(m_instance.name, state.toJson());
-    QDir().mkpath(QFileInfo(m_options.statePath).path());
-    writeJsonFile(m_options.statePath, all);
-    emit changed();
+    const bool ok = writeJsonFile(m_options.statePath, all).isEmpty();
+    lock.unlock();
+    if (ok)
+        emit changed();
+    return ok;
 }
+
+QString RunPod::stateProblem() const { return fileProblem(m_options.statePath); }
 
 double RunPod::costOf(const RunPodState &state) const {
     if (!state.active() || !state.startedAt.isValid())
@@ -324,7 +369,8 @@ QJsonObject RunPod::status() const {
                        {"volume_id", s.active() ? s.volumeId : m_settings.volumeId},
                        {"image", m_settings.image},
                        {"end_reason", s.endReason},
-                       {"last_cost_usd", s.lastCostUsd}};
+                       {"last_cost_usd", s.lastCostUsd},
+                       {"state_problem", stateProblem()}};
 }
 
 void RunPod::touch() {
@@ -392,33 +438,98 @@ void RunPod::createVolume(int sizeGb, const QString &dataCenter, Done done) {
 
 struct RunPod::Attempt {
     QStringList candidates;
+    QMap<QString, double> prices; // the catalog's price per hour of each candidate: what the person was shown and said yes to
     int index = 0;
     QString podKey;
+    QString nonce;
     QString name;
     QStringList refused; // why each GPU was not given
     Done done;
 };
 
-void RunPod::start(Done done) {
-    if (m_busy)
-        return QTimer::singleShot(0, this, [this, done] { done(failure(QStringLiteral("usage"), QStringLiteral("RunPod is already starting or stopping."))); });
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
-        return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
+Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<RunPodGpu> &catalog) {
+    RunPodQuote quote;
+    QStringList unknown;
+    for (const QString &id : settings.gpus) {
+        const auto found = std::find_if(catalog.cbegin(), catalog.cend(), [&](const RunPodGpu &gpu) { return gpu.id == id; });
+        if (found == catalog.cend() || found->pricePerHour <= 0) {
+            unknown << id;
+            continue;
+        }
+        quote.gpus << *found;
+        quote.highest = std::max(quote.highest, found->pricePerHour);
+    }
+    if (!unknown.isEmpty())
+        return Result<RunPodQuote>(makeError(QStringLiteral("usage"), QStringLiteral("RunPod lists no price in the %1 cloud for: %2. Nothing is started without a price.").arg(settings.cloud.toLower(), unknown.join(QStringLiteral(", "))),
+                                             QStringLiteral("Remove them from the GPU list, or pick GPUs from the catalog.")));
+    if (quote.gpus.isEmpty())
+        return Result<RunPodQuote>(makeError(QStringLiteral("usage"), QStringLiteral("No GPU is chosen."), QStringLiteral("Choose at least one GPU type.")));
+    if (settings.budgetUsd > 0 && settings.budgetUsd < quote.highest * 0.1)
+        return Result<RunPodQuote>(makeError(QStringLiteral("usage"), QStringLiteral("The budget (%1) is under six minutes of the dearest GPU (%2 per hour): the pod would be ended before it is ready.").arg(moneyText(settings.budgetUsd), moneyText(quote.highest))));
+    QStringList lines;
+    for (int i = 0; i < quote.gpus.size(); ++i)
+        lines << QStringLiteral("%1. %2 (%3 GB), %4 per hour").arg(i + 1).arg(quote.gpus.at(i).id).arg(quote.gpus.at(i).memoryGb).arg(moneyText(quote.gpus.at(i).pricePerHour));
+    quote.text = QStringLiteral("Your prompts and pictures go to RunPod. GPUs, tried in this order until one is free: %1. ").arg(lines.join(QStringLiteral("; ")));
+    if (settings.cloud == QLatin1String("COMMUNITY"))
+        quote.text += QStringLiteral("Community hosts are third parties. ");
+    quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
+    quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
+    quote.text += QStringLiteral("Only an open Fugue window (or `fugue runpod status`) ends an idle pod; until the helper's own idle stop exists, stop it yourself when you are done.");
+    return Result<RunPodQuote>(quote);
+}
+
+void RunPod::quote(std::function<void(const Result<RunPodQuote> &)> done) {
     m_settings = RunPodSettings::fromInstance(m_instance);
+    gpus([this, done](const Result<QList<RunPodGpu>> &catalog) {
+        if (!catalog)
+            return done(Result<RunPodQuote>(catalog.errors()));
+        done(makeRunPodQuote(m_settings, catalog.value()));
+    });
+}
+
+void RunPod::start(Done done) {
+    const auto refuse = [this, done](const Result<QJsonObject> &why) { QTimer::singleShot(0, this, [done, why] { done(why); }); };
+    if (m_busy)
+        return refuse(failure(QStringLiteral("usage"), QStringLiteral("RunPod is already starting or stopping.")));
+    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+        return refuse(keyMissing());
+    if (const QString bad = stateProblem(); !bad.isEmpty())
+        return refuse(failure(QStringLiteral("invalid_document"), bad));
+    m_settings = RunPodSettings::fromInstance(m_instance);
+    if (const QString bad = m_settings.problem(); !bad.isEmpty())
+        return refuse(failure(QStringLiteral("usage"), bad));
     const RunPodState existing = state();
     if (!existing.active() && m_settings.gpus.isEmpty())
-        return QTimer::singleShot(0, this, [this, done] {
-            done(failure(QStringLiteral("usage"), QStringLiteral("%1 has no GPU chosen.").arg(m_instance.name), QStringLiteral("Choose at least one GPU type in Settings > Providers.")));
-        });
+        return refuse(failure(QStringLiteral("usage"), QStringLiteral("%1 has no GPU chosen.").arg(m_instance.name), QStringLiteral("Choose at least one GPU type in Settings > Providers.")));
     m_busy = true;
     if (existing.active())
         return adopt(existing, std::move(done));
-    auto attempt = std::make_shared<Attempt>();
-    attempt->candidates = m_settings.gpus;
-    attempt->podKey = hexKey();
-    attempt->name = QStringLiteral("fugue-helper-") + hexKey().left(8);
-    attempt->done = std::move(done);
-    create(attempt);
+    quote([this, done](const Result<RunPodQuote> &priced) {
+        if (!priced)
+            return finish(done, Result<QJsonObject>(priced.errors()));
+        auto attempt = std::make_shared<Attempt>();
+        for (const RunPodGpu &gpu : priced->gpus) {
+            attempt->candidates << gpu.id;
+            attempt->prices.insert(gpu.id, gpu.pricePerHour);
+        }
+        attempt->podKey = hexKey();
+        attempt->nonce = hexKey().left(12);
+        QString slug;
+        for (const QChar c : m_instance.name.toLower())
+            if (c.unicode() < 128 && c.isLetterOrNumber())
+                slug += c;
+        attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(slug.left(16), attempt->nonce);
+        attempt->done = done;
+        // The intent first: a crash between the request and its answer leaves a record that names the pod it may have made.
+        RunPodState intent = state();
+        intent.state = QStringLiteral("creating");
+        intent.podId.clear();
+        intent.nonce = attempt->nonce;
+        intent.startedAt = now();
+        if (!save(intent))
+            return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
+        create(attempt);
+    });
 }
 
 void RunPod::adopt(const RunPodState &existing, Done done) {
@@ -441,22 +552,29 @@ void RunPod::adopt(const RunPodState &existing, Done done) {
     });
 }
 
+void RunPod::giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why) {
+    RunPodState s = state();
+    s.state = QStringLiteral("stopped");
+    s.nonce.clear();
+    save(s);
+    m_busy = false;
+    attempt->done(why);
+}
+
 void RunPod::create(std::shared_ptr<Attempt> attempt) {
-    if (attempt->index >= attempt->candidates.size()) {
-        m_busy = false;
-        return attempt->done(failure(QStringLiteral("provider_unreachable"),
-                                     QStringLiteral("RunPod has none of the GPUs you chose right now (%1).").arg(attempt->refused.join(QStringLiteral("; "))),
-                                     QStringLiteral("Add another GPU type, try the other cloud, or try again later.")));
-    }
+    if (attempt->index >= attempt->candidates.size())
+        return giveUp(attempt, failure(QStringLiteral("provider_unreachable"),
+                                       QStringLiteral("RunPod has none of the GPUs you agreed to right now (%1).").arg(attempt->refused.join(QStringLiteral("; "))),
+                                       QStringLiteral("Add another GPU type, try the other cloud, or try again later.")));
     const QString gpu = attempt->candidates.at(attempt->index);
     emit progress(QStringLiteral("Asking RunPod for %1 (%2 of %3).").arg(gpu).arg(attempt->index + 1).arg(attempt->candidates.size()));
     QJsonObject body{{"name", attempt->name},
                      {"image", m_settings.image},
-                     {"gpu", QJsonObject{{"id", gpu}, {"count", 1}}},
+                     {"gpu", QJsonObject{{"id", gpu}, {"count", 1}, {"minCudaVersion", "12.9"}}}, // the image is built on CUDA 12.9.1
                      {"cloud", m_settings.cloud},
                      {"disk", m_settings.containerDiskGb},
                      {"ports", QJsonArray{QStringLiteral("%1/http").arg(kRunPodHelperPort)}},
-                     {"env", QJsonObject{{"FUGUE_HELPER_KEY", attempt->podKey}, {"FUGUE_HELPER_PORT", QString::number(kRunPodHelperPort)}}}};
+                     {"env", QJsonObject{{"FUGUE_HELPER_KEY", attempt->podKey}, {"PORT", QString::number(kRunPodHelperPort)}}}};
     if (!m_settings.volumeId.isEmpty())
         body.insert("mounts", QJsonObject{{"network", QJsonArray{QJsonObject{{"volumeId", m_settings.volumeId}, {"path", "/workspace"}}}}});
     if (!m_settings.dataCenter.isEmpty())
@@ -466,55 +584,66 @@ void RunPod::create(std::shared_ptr<Attempt> attempt) {
         if ((reply.status == 200 || reply.status == 201) && !pod.value("id").toString().isEmpty())
             return created(attempt, pod);
         const QString why = detailOf(reply);
-        if (reply.status == 0) {
-            // A create is not idempotent: it may have gone through. Look for our pod by name before anything else.
-            return api("GET", QStringLiteral("/pods"), {}, [this, attempt, why](const RunPodReply &list) {
-                const QJsonDocument document = QJsonDocument::fromJson(list.body);
-                const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
-                for (const QJsonValue &item : pods)
-                    if (item.toObject().value("name").toString() == attempt->name)
-                        return created(attempt, item.toObject());
-                m_busy = false;
-                attempt->done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not answer (%1). No pod was started.").arg(why)));
-            });
-        }
+        if (reply.status == 0 || reply.status >= 500) // it may have gone through (a create is not idempotent): look by name
+            return findPod(attempt, 3, why);
         if (reply.status == 400 || reply.status == 403 || reply.status == 409) { // no capacity, or the pool is not open to this account: the next GPU
             attempt->refused << QStringLiteral("%1: %2").arg(gpu, why.isEmpty() ? QStringLiteral("HTTP %1").arg(reply.status) : why);
             ++attempt->index;
             return create(attempt);
         }
-        m_busy = false;
         const QString hint = reply.status == 401 ? QStringLiteral("RunPod refused the API key. Set a new one in Settings > Providers.")
                              : reply.status == 402 ? QStringLiteral("Add credit to the RunPod account: it must hold at least an hour of the pod's price.")
                              : reply.status == 429 ? QStringLiteral("RunPod asked to slow down. Try again in a minute.") : QString();
-        attempt->done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not start the pod (HTTP %1: %2).").arg(reply.status).arg(why), hint));
+        giveUp(attempt, failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not start the pod (HTTP %1: %2).").arg(reply.status).arg(why), hint));
+    });
+}
+
+void RunPod::findPod(std::shared_ptr<Attempt> attempt, int tries, const QString &why) {
+    api("GET", QStringLiteral("/pods"), {}, [this, attempt, tries, why](const RunPodReply &list) {
+        const QJsonDocument document = QJsonDocument::fromJson(list.body);
+        const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
+        for (const QJsonValue &item : pods)
+            if (item.toObject().value("name").toString() == attempt->name)
+                return created(attempt, item.toObject());
+        if (tries > 1)
+            return void(QTimer::singleShot(m_options.pollMs * 2, this, [this, attempt, tries, why] { findPod(attempt, tries - 1, why); }));
+        giveUp(attempt, failure(QStringLiteral("provider_unreachable"),
+                                QStringLiteral("RunPod did not answer the request (%1). No pod named %2 showed in 3 checks.").arg(why, attempt->name),
+                                QStringLiteral("It may still appear: `fugue runpod status` lists stray fugue-helper pods and ends them.")));
     });
 }
 
 void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     RunPodSecrets secrets(m_options.secretsPath);
     const QString podId = pod.value("id").toString();
+    const auto terminateAndFail = [this, attempt, podId](const Result<QJsonObject> &why) {
+        api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, attempt, why](const RunPodReply &) {
+            giveUp(attempt, why);
+        });
+    };
+    if (!validPodId(podId))
+        return giveUp(attempt, failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod gave a pod id this Fugue does not accept (%1), so it was not used. Check the RunPod console for a pod named %2.").arg(podId.left(40), attempt->name)));
     if (const Errors saved = secrets.setPodKey(podId, attempt->podKey); !saved.isEmpty()) {
         // The key cannot be kept, so the pod could never be reached again: do not leave it running.
-        api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, attempt, saved](const RunPodReply &) {
-            m_busy = false;
-            attempt->done(Result<QJsonObject>(saved));
-        });
-        return;
+        return terminateAndFail(Result<QJsonObject>(saved));
     }
     RunPodState s;
     s.state = QStringLiteral("starting");
     s.podId = podId;
     s.gpuId = attempt->candidates.value(attempt->index);
     s.gpuName = pod.value("gpu").toObject().value("name").toString(s.gpuId);
-    s.pricePerHour = pod.value("cost").toDouble();
-    s.startedAt = now();
+    s.pricePerHour = attempt->prices.value(s.gpuId); // the catalog's price of the GPU actually given, the one the person saw
+    s.startedAt = now(); // elapsed time is wall time from here, also after a restart (RunPod's own uptime is not read)
     s.lastActivity = s.startedAt;
+    s.nonce = attempt->nonce;
     s.budgetUsd = m_settings.budgetUsd;
     s.idleMinutes = m_settings.idleMinutes;
     s.volumeId = m_settings.volumeId;
     s.describe = state().describe;
-    save(s);
+    if (!save(s)) {
+        secrets.clearPodKey(podId);
+        return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's state could not be saved, so the pod was ended."), stateProblem()));
+    }
     emit progress(QStringLiteral("RunPod gave pod %1 (%2, %3 per hour). Waiting for it.").arg(podId, s.gpuId, moneyText(s.pricePerHour)));
     waitUntilReady(podId, attempt->podKey, attempt->done);
 }
@@ -537,7 +666,9 @@ void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done do
             return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
         if (clock->elapsed() > m_options.readyTimeoutMs) {
             emit progress(QStringLiteral("The pod did not answer in time; ending it so it does not bill for nothing."));
-            return stop([this, done](const Result<QJsonObject> &) {
+            return stop([this, done](const Result<QJsonObject> &ended) {
+                if (!ended)
+                    return finish(done, ended); // it could not be ended: say that, not that it was
                 finish(done, failure(QStringLiteral("provider_unreachable"),
                                      QStringLiteral("The pod did not become ready in %1 minutes, so it was ended.").arg(m_options.readyTimeoutMs / 60000),
                                      QStringLiteral("The image may still be downloading on that machine, or the helper failed to start. Try again, or another GPU.")));
@@ -549,16 +680,21 @@ void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done do
                     (*next)();
             });
         };
-        api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, podKey, done, again, weak](const RunPodReply &reply) {
+        api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, podKey, done, again](const RunPodReply &reply) {
             if (reply.status == 404) {
                 ended(state(), QStringLiteral("lost"));
                 return finish(done, failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod no longer has pod %1.").arg(podId)));
             }
             const QString podStatus = QJsonDocument::fromJson(reply.body).object().value("status").toString();
             if (reply.status == 200 && (podStatus == QLatin1String("ERROR") || podStatus == QLatin1String("TERMINATED") || podStatus == QLatin1String("EXITED"))) {
-                ended(state(), QStringLiteral("lost"));
-                return finish(done, failure(QStringLiteral("provider_unreachable"), QStringLiteral("The pod stopped (RunPod says %1) before it was ready.").arg(podStatus),
-                                            QStringLiteral("The image may not start on that GPU (CUDA version). Try another GPU.")));
+                const Result<QJsonObject> why = failure(QStringLiteral("provider_unreachable"), QStringLiteral("The pod stopped (RunPod says %1) before it was ready.").arg(podStatus),
+                                                        QStringLiteral("The image may not start on that GPU (CUDA version). Try another GPU."));
+                if (podStatus == QLatin1String("TERMINATED")) {
+                    ended(state(), QStringLiteral("lost"));
+                    return finish(done, why);
+                }
+                // An ERROR or EXITED pod still exists (and may bill): end it, never just forget it.
+                return stop([this, done, why](const Result<QJsonObject> &ended) { finish(done, ended ? why : ended); }, QStringLiteral("lost"));
             }
             if (reply.status != 200 || podStatus != QLatin1String("RUNNING")) {
                 emit progress(reply.status == 200 ? QStringLiteral("RunPod says the pod is %1.").arg(podStatus.toLower()) : QStringLiteral("Waiting for RunPod."));
@@ -594,6 +730,7 @@ void RunPod::ended(const RunPodState &old, const QString &reason) {
     RunPodSecrets(m_options.secretsPath).clearPodKey(old.podId);
     s.state = QStringLiteral("stopped");
     s.podId.clear();
+    s.nonce.clear();
     s.endedAt = now();
     s.endReason = reason;
     s.lastCostUsd = cost;
@@ -602,37 +739,84 @@ void RunPod::ended(const RunPodState &old, const QString &reason) {
 
 void RunPod::stop(Done done, const QString &reason) {
     const RunPodState s = state();
-    if (s.podId.isEmpty() || !s.active()) {
+    if (s.podId.isEmpty() || !s.active())
         return QTimer::singleShot(0, this, [this, done] { done(Result<QJsonObject>(status())); });
-    }
     if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
     const bool wasBusy = m_busy;
     m_busy = true;
     emit progress(QStringLiteral("Ending pod %1 (the volume is kept).").arg(s.podId));
-    api("POST", QStringLiteral("/pods/") + s.podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, s, done, reason, wasBusy](const RunPodReply &reply) {
-        m_busy = wasBusy;
-        // 404: RunPod no longer has it. 409: not a state it can be ended from (it is gone already).
-        if (reply.status == 200 || reply.status == 202 || reply.status == 204 || reply.status == 404 || reply.status == 409) {
+    const auto notEnded = [this, s](const QString &why) {
+        return failure(QStringLiteral("provider_unreachable"), QStringLiteral("Pod %1 was NOT ended (%2). It may still be billing; it stays recorded here.").arg(s.podId, why),
+                       QStringLiteral("Try again, or end it in the RunPod console (runpod.io/console/pods)."));
+    };
+    api("POST", QStringLiteral("/pods/") + s.podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, s, done, reason, wasBusy, notEnded](const RunPodReply &reply) {
+        const auto detail = [&reply] { return reply.status ? QStringLiteral("HTTP %1: %2").arg(reply.status).arg(detailOf(reply)) : detailOf(reply); };
+        // 404 on the key that made the pod: it is gone. 409: not a state it can be ended from; look before believing it.
+        if (reply.status == 200 || reply.status == 202 || reply.status == 204 || reply.status == 404) {
+            m_busy = wasBusy;
             ended(s, reason);
             return done(Result<QJsonObject>(status()));
         }
-        done(failure(QStringLiteral("provider_unreachable"),
-                     QStringLiteral("RunPod did not end pod %1 (%2). It may still be billing.").arg(s.podId, reply.status ? QStringLiteral("HTTP %1: %2").arg(reply.status).arg(detailOf(reply)) : detailOf(reply)),
-                     QStringLiteral("Try `fugue runpod terminate`, or end it in the RunPod console (runpod.io/console/pods).")));
+        if (reply.status == 409) {
+            return api("GET", QStringLiteral("/pods/") + s.podId, {}, [this, s, done, reason, wasBusy, notEnded](const RunPodReply &look) {
+                m_busy = wasBusy;
+                const QString podStatus = QJsonDocument::fromJson(look.body).object().value("status").toString();
+                if (look.status == 404 || (look.status == 200 && podStatus == QLatin1String("TERMINATED"))) {
+                    ended(s, reason);
+                    return done(Result<QJsonObject>(status()));
+                }
+                done(notEnded(QStringLiteral("RunPod says %1 and will not end it from there").arg(podStatus.isEmpty() ? QStringLiteral("HTTP %1").arg(look.status) : podStatus)));
+            });
+        }
+        m_busy = wasBusy;
+        done(notEnded(detail()));
     });
 }
 
 void RunPod::terminate(Done done) { stop(std::move(done), QStringLiteral("terminated")); }
+
+void RunPod::terminateId(const QString &podId, Done done) {
+    if (!validPodId(podId))
+        return QTimer::singleShot(0, this, [this, done] { done(failure(QStringLiteral("usage"), QStringLiteral("That is not a pod id."))); });
+    if (state().podId == podId)
+        return terminate(std::move(done));
+    api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, podId, done](const RunPodReply &reply) {
+        if (reply.status == 200 || reply.status == 202 || reply.status == 204 || reply.status == 404)
+            return done(Result<QJsonObject>(QJsonObject{{"pod_id", podId}, {"ended", true}}));
+        done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("Pod %1 was NOT ended (HTTP %2: %3).").arg(podId).arg(reply.status).arg(detailOf(reply))));
+    });
+}
+
+void RunPod::strays(Done done) {
+    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+        return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
+    api("GET", QStringLiteral("/pods"), {}, [this, done](const RunPodReply &list) {
+        if (list.status != 200)
+            return done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not list the pods (%1).").arg(list.status ? QStringLiteral("HTTP %1").arg(list.status) : detailOf(list))));
+        const QJsonDocument document = QJsonDocument::fromJson(list.body);
+        const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
+        const QString mine = state().podId;
+        QJsonArray found;
+        for (const QJsonValue &item : pods) {
+            const QJsonObject pod = item.toObject();
+            if (pod.value("name").toString().startsWith(QLatin1String("fugue-helper-")) && pod.value("id").toString() != mine && pod.value("status").toString() != QLatin1String("TERMINATED"))
+                found.append(QJsonObject{{"id", pod.value("id")}, {"name", pod.value("name")}, {"status", pod.value("status")}});
+        }
+        done(Result<QJsonObject>(QJsonObject{{"pods", found}}));
+    });
+}
 
 void RunPod::refresh(Done done) {
     const RunPodState s = state();
     if (!s.active() || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(Result<QJsonObject>(status())); });
     api("GET", QStringLiteral("/pods/") + s.podId, {}, [this, s, done](const RunPodReply &reply) {
-        const QString status = QJsonDocument::fromJson(reply.body).object().value("status").toString();
-        if (reply.status == 404 || (reply.status == 200 && (status == QLatin1String("EXITED") || status == QLatin1String("TERMINATED") || status == QLatin1String("ERROR"))))
+        const QString podStatus = QJsonDocument::fromJson(reply.body).object().value("status").toString();
+        if (reply.status == 404 || (reply.status == 200 && podStatus == QLatin1String("TERMINATED")))
             ended(s, QStringLiteral("lost"));
+        else if (reply.status == 200 && (podStatus == QLatin1String("EXITED") || podStatus == QLatin1String("ERROR")))
+            return stop([done](const Result<QJsonObject> &result) { done(result); }, QStringLiteral("lost")); // it still exists: end it, never forget it
         done(Result<QJsonObject>(this->status()));
     });
 }
@@ -644,11 +828,13 @@ void RunPod::reap(std::function<void(const QString &)> done) {
     QString reason;
     if (s.budgetUsd > 0 && costOf(s) >= s.budgetUsd)
         reason = QStringLiteral("budget");
-    else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60)
+    else if (s.state == QLatin1String("starting") && s.startedAt.isValid() && s.startedAt.msecsTo(now()) > m_options.readyTimeoutMs && !m_busy)
+        reason = QStringLiteral("timeout"); // a start nobody is waiting for any more (its process is gone) is ended like a ready one
+    else if (s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60 && (s.state == QLatin1String("ready") || !m_busy))
         reason = QStringLiteral("idle");
     if (reason.isEmpty())
         return QTimer::singleShot(0, this, [done] { done({}); });
-    emit progress(reason == QLatin1String("budget") ? QStringLiteral("The session budget is spent; ending the pod.") : QStringLiteral("No job for %1 minutes; ending the pod.").arg(s.idleMinutes));
+    emit progress(reason == QLatin1String("budget") ? QStringLiteral("The session budget is spent; ending the pod.") : QStringLiteral("The pod is idle or never came up; ending it."));
     stop([done, reason](const Result<QJsonObject> &result) { done(result.ok() ? reason : QString()); }, reason);
 }
 

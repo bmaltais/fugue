@@ -96,7 +96,18 @@ Reply runpodStatus(const Command &command, Context &context) {
     loop.exec();
     if (!reaped.isEmpty())
         context.log(QStringLiteral("The pod was ended (%1).").arg(reaped));
-    return Reply::success(pod.status(), statusText(pod.status()));
+    QJsonObject status = pod.status();
+    QString text = statusText(status);
+    if (!status.value("state_problem").toString().isEmpty())
+        text += QStringLiteral("\n") + status.value("state_problem").toString();
+    // Pods on the account that nothing here records (a start that was cut short): listed, to end with `terminate --pod <id>`.
+    const Result<QJsonObject> strays = wait([&](RunPod::Done done) { pod.strays(done); });
+    if (strays) {
+        status.insert("strays", strays->value("pods"));
+        for (const QJsonValue &item : strays->value("pods").toArray())
+            text += QStringLiteral("\nStray pod %1 (%2, %3): `fugue runpod terminate --pod %1` ends it.").arg(item.toObject().value("id").toString(), item.toObject().value("name").toString(), item.toObject().value("status").toString());
+    }
+    return Reply::success(status, text);
 }
 
 Reply runpodGpus(const Command &command, Context &) {
@@ -130,29 +141,20 @@ Reply runpodStart(const Command &command, Context &context) {
     RunPod pod(instance.value());
     if (const QString state = pod.status().value("state").toString(); state == QLatin1String("ready") || state == QLatin1String("starting"))
         return Reply::success(pod.status(), statusText(pod.status())); // one is there: nothing is spent by asking again
-    // Starting costs money: what it costs, and then a person's yes. No flag answers for the person (13.6).
-    const RunPodSettings settings = RunPodSettings::fromInstance(instance.value());
-    double price = 0;
+    // Starting costs money: every GPU it may use in order with its price from the catalog as it is now, the credit rule and the budget,
+    // then a person's yes. No flag answers for the person (13.6), and nothing remembers the yes.
     QEventLoop loop;
-    std::optional<Result<QList<RunPodGpu>>> catalog;
-    pod.gpus([&](const Result<QList<RunPodGpu>> &list) {
-        catalog = list;
+    std::optional<Result<RunPodQuote>> quoted;
+    pod.quote([&](const Result<RunPodQuote> &quote) {
+        quoted = quote;
         loop.quit();
     });
-    if (!catalog)
+    if (!quoted)
         loop.exec();
-    if (!*catalog)
-        return Reply::failure(catalog->errors());
-    QString where;
-    for (const RunPodGpu &gpu : catalog->value())
-        if (!settings.gpus.isEmpty() && gpu.id == settings.gpus.first()) {
-            price = gpu.pricePerHour;
-            where = QStringLiteral("%1 (%2 GB)").arg(gpu.id).arg(gpu.memoryGb);
-        }
-    if (where.isEmpty())
-        where = settings.gpus.value(0, QStringLiteral("a GPU"));
-    const QString notice = QStringLiteral("%1 on %2. Your prompts and pictures go to RunPod. %3")
-                               .arg(instance->name, where, pod.costNotice(price));
+    if (!*quoted)
+        return Reply::failure(quoted->errors());
+    const RunPodSettings settings = RunPodSettings::fromInstance(instance.value());
+    const QString notice = QStringLiteral("%1: %2").arg(instance->name, (*quoted)->text);
     if (!onTerminal()) {
         Error error = makeError(QStringLiteral("needs_confirmation"), QStringLiteral("Starting a RunPod pod costs money and needs a person to agree, and there is no terminal to ask on."),
                                 QStringLiteral("%1 Run the same command in a terminal; no flag answers for the person.").arg(notice));
@@ -167,7 +169,7 @@ Reply runpodStart(const Command &command, Context &context) {
     QObject::connect(&pod, &RunPod::progress, [&context](const QString &text) { context.log(text); });
     const Result<QJsonObject> started = wait([&](RunPod::Done done) { pod.start(done); });
     if (started)
-        context.log(QStringLiteral("It ends by itself after %1 idle minutes while a Fugue window or a `fugue runpod` command is open; the helper's own idle stop is not built yet, so end it here when you are done.").arg(settings.idleMinutes));
+        context.log(QStringLiteral("The pod bills until it is stopped. Only an open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes; the helper's own idle stop is not built yet. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
     return answer(started);
 }
 
@@ -177,6 +179,8 @@ Reply runpodStop(const Command &command, Context &context) {
         return Reply::failure(instance.errors());
     RunPod pod(instance.value());
     QObject::connect(&pod, &RunPod::progress, [&context](const QString &text) { context.log(text); });
+    if (command.has("pod"))
+        return answer(wait([&](RunPod::Done done) { pod.terminateId(command.value("pod"), done); }));
     return answer(wait([&](RunPod::Done done) { command.name == QLatin1String("runpod.terminate") ? pod.terminate(done) : pod.stop(done); }));
 }
 

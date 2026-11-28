@@ -90,21 +90,24 @@ QVariantMap RunPodModel::status(const QString &name) const {
     return QVariantMap{{"state", state}, {"busy", pod->busy()}, {"up", up}, {"line", line}, {"cost", s.value("cost_usd").toDouble()}};
 }
 
-QString RunPodModel::startNotice(const QString &name) const {
+void RunPodModel::prepareStart(const QString &name) {
     RunPod *pod = manager(name);
     if (!pod)
-        return {};
-    const RunPodSettings settings = RunPodSettings::fromInstance(pod->instance());
-    double price = 0;
-    QString gpu = settings.gpus.value(0, tr("a GPU"));
-    for (const QVariant &item : m_gpus) {
-        const QVariantMap known = item.toMap();
-        if (known.value("id").toString() == settings.gpus.value(0)) {
-            price = known.value("price").toDouble();
-            gpu = tr("%1 (%2 GB)").arg(known.value("id").toString()).arg(known.value("memoryGb").toInt());
-        }
-    }
-    return tr("Your prompts and pictures go to RunPod, to a pod on %1. %2").arg(gpu, pod->costNotice(price));
+        return;
+    m_questionState = QStringLiteral("loading");
+    m_question.clear();
+    emit questionChanged();
+    pod->quote([this](const Result<RunPodQuote> &quote) {
+        m_questionState = quote ? QStringLiteral("ready") : QStringLiteral("failed");
+        m_question = quote ? quote->text : quote.errors().first().message;
+        emit questionChanged();
+    });
+}
+
+void RunPodModel::cancelStart() {
+    m_questionState.clear();
+    m_question.clear();
+    emit questionChanged();
 }
 
 void RunPodModel::loadGpus(const QString &name) {
@@ -139,6 +142,7 @@ void RunPodModel::finished(const Result<QJsonObject> &result) {
 }
 
 void RunPodModel::start(const QString &name) {
+    cancelStart();
     if (RunPod *pod = manager(name); pod && !pod->busy()) {
         say(tr("Starting the pod."));
         pod->start([this](const Result<QJsonObject> &result) { finished(result); });
@@ -159,8 +163,14 @@ void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &d
     RunPod *pod = manager(name);
     if (!pod)
         return;
+    if (m_volumeBusy)
+        return;
+    m_volumeBusy = true;
+    emit questionChanged();
     say(tr("Making the volume."));
     pod->createVolume(sizeGb, dataCenter, [this, name](const Result<QJsonObject> &result) {
+        m_volumeBusy = false;
+        emit questionChanged();
         finished(result);
         if (result)
             emit volumeCreated(name, result->value("volume_id").toString(), result->value("data_center").toString());

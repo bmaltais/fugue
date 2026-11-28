@@ -1,11 +1,27 @@
 #include "engine/runpod_provider.h"
 
+#include <QFileInfo>
+
 namespace fugue {
 
 RunPodHelper::RunPodHelper(const ProviderInstance &instance, int pollMs, QObject *parent)
     : RemoteHelperProvider(instance, pollMs, parent), m_pod(instance) {}
 
 void RunPodHelper::submit(const JobRequest &request, Reply<QString> reply) {
+    // RunPod's proxy takes about 100 MB a request: a bigger body fails there with a confusing 413, so say it here, before sending.
+    qint64 bytes = 0;
+    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
+        const auto sizeOf = [&bytes](const QJsonValue &value) { bytes += QFileInfo(value.toObject().value("path").toString()).size(); };
+        if (it.value().isArray())
+            for (const QJsonValue &item : it.value().toArray())
+                sizeOf(item);
+        else
+            sizeOf(it.value());
+    }
+    if (bytes > (90LL << 20))
+        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("input_invalid"),
+                                                                 QStringLiteral("This job's files are %1 MB, more than the 90 MB RunPod's proxy takes in one request.").arg(bytes >> 20),
+                                                                 QStringLiteral("Use smaller pictures, or a host on your own network."))));
     m_pod.touch();
     m_pod.startReaping(); // a pod that was left idle by this process is ended by it
     RemoteHelperProvider::submit(request, std::move(reply));
@@ -16,67 +32,17 @@ void RunPodHelper::status(const QString &job, Reply<JobStatus> reply) {
     RemoteHelperProvider::status(job, std::move(reply));
 }
 
-RunPodIdleProvider::RunPodIdleProvider(const ProviderInstance &instance, QObject *parent)
-    : Provider(parent), m_instance(instance), m_pod(instance) {}
+RunPodIdleProvider::RunPodIdleProvider(const ProviderInstance &instance, QObject *parent) : Provider(parent), m_instance(instance) {}
 
-void RunPodIdleProvider::describe(Reply<Description> reply) {
-    const RunPodState state = loadRunPodState(m_instance.name);
-    if (state.describe.isEmpty())
-        return later(std::move(reply),
-                     Result<Description>(makeError(QStringLiteral("provider_unreachable"),
-                                                   QStringLiteral("%1 has no pod running, and has not run one yet.").arg(m_instance.name),
-                                                   QStringLiteral("Start it once in Settings > Providers or with `fugue runpod start`; after that a job placed there starts it."))));
-    later(std::move(reply), Result<Description>(parseDescription(state.describe, QStringLiteral("sdcpp"), QStringLiteral("Model files on the paired host"))));
+Error RunPodIdleProvider::notRunning() const {
+    return makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 has no pod running.").arg(m_instance.name),
+                     QStringLiteral("Start the RunPod pod first: Settings > Providers or `fugue runpod start`. A run never starts one, and --allow-remote does not either."));
 }
 
-void RunPodIdleProvider::submit(const JobRequest &request, Reply<QString> reply) {
-    // A pod ended since the last job is a dead address: that job fails as unreachable, and the next one starts the pod again.
-    if (m_inner)
-        return m_inner->submit(request, std::move(reply));
-    m_waiting.append({[this, request, reply] { m_inner->submit(request, reply); }, reply});
-    if (m_starting)
-        return;
-    m_starting = true;
-    m_pod.start([this](const Result<QJsonObject> &started) {
-        m_starting = false;
-        const QList<Waiting> waiting = std::exchange(m_waiting, {});
-        Errors failed;
-        if (!started) {
-            failed = started.errors();
-        } else {
-            const QList<ProviderInstance> resolved = resolveRunPodInstances({m_instance});
-            if (resolved.first().address.isEmpty())
-                failed = {makeError(QStringLiteral("provider_unreachable"), QStringLiteral("The RunPod pod is not ready."))};
-            else {
-                m_inner = std::make_unique<RunPodHelper>(resolved.first());
-                connect(m_inner.get(), &Provider::statusChanged, this, &Provider::statusChanged);
-            }
-        }
-        for (const Waiting &entry : waiting) {
-            if (failed.isEmpty())
-                entry.send();
-            else
-                entry.reply(Result<QString>(failed));
-        }
-    });
-}
-
-void RunPodIdleProvider::status(const QString &job, Reply<JobStatus> reply) {
-    if (!m_inner)
-        return later(std::move(reply), Result<JobStatus>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
-    m_inner->status(job, std::move(reply));
-}
-
-void RunPodIdleProvider::cancel(const QString &job, Reply<QString> reply) {
-    if (!m_inner)
-        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
-    m_inner->cancel(job, std::move(reply));
-}
-
-void RunPodIdleProvider::result(const QString &job, Reply<JobResult> reply) {
-    if (!m_inner)
-        return later(std::move(reply), Result<JobResult>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
-    m_inner->result(job, std::move(reply));
-}
+void RunPodIdleProvider::describe(Reply<Description> reply) { later(std::move(reply), Result<Description>(notRunning())); }
+void RunPodIdleProvider::submit(const JobRequest &, Reply<QString> reply) { later(std::move(reply), Result<QString>(notRunning())); }
+void RunPodIdleProvider::status(const QString &, Reply<JobStatus> reply) { later(std::move(reply), Result<JobStatus>(notRunning())); }
+void RunPodIdleProvider::cancel(const QString &, Reply<QString> reply) { later(std::move(reply), Result<QString>(notRunning())); }
+void RunPodIdleProvider::result(const QString &, Reply<JobResult> reply) { later(std::move(reply), Result<JobResult>(notRunning())); }
 
 } // namespace fugue

@@ -116,8 +116,8 @@ fail with `permission_denied`.
 | `fugue cache clear` | Clear a cache, results unless `--kind results\|thumbnails\|runs\|all`; `--workflow`, `--node`, `--older-than 30d`, `--dry-run` first. Saved outputs, frozen results and a run going or queued are never removed |
 | `fugue runpod status [--provider <name>]` | The RunPod pod a `runpod` provider rents: `state` (`stopped`, `starting`, `ready`), pod_id, `gpu`, price_per_hour, elapsed_s, cost_usd, budget_usd, idle_in_s, end_reason; it also ends a pod that is idle or over its budget |
 | `fugue runpod gpus [--provider <name>]` | The GPU types RunPod offers in the provider's cloud: `id`, `name`, memory_gb, price_per_hour, `availability` |
-| `fugue runpod start [--provider <name>]` | Rent the pod and wait until its helper answers. It costs money: a person confirms on a terminal (`needs_confirmation` without one, no flag answers) |
-| `fugue runpod stop [--provider <name>]`, `fugue runpod terminate [--provider <name>]` | End the pod (RunPod's terminate; the network volume stays) so it stops billing; no confirmation, as it saves money |
+| `fugue runpod start [--provider <name>]` | Rent the pod and wait until its helper answers. It costs money: a person confirms on a terminal, after every GPU with its catalog price (`needs_confirmation` without one, no flag answers) |
+| `fugue runpod stop [--provider <name>]`, `fugue runpod terminate [--provider <name>] [--pod <id>]` | End the pod (`--pod` a stray one `status` listed) (RunPod's terminate; the network volume stays) so it stops billing; no confirmation, as it saves money |
 | `fugue project list` | The registered projects (folder isolation, spec 1.4.2): name, folder, state, what each inherits; the current one is marked |
 | `fugue project show` | One project (no name: the one this session is in); `--project <name or path>` anywhere on the line runs a command inside one, `FUGUE_PROJECT` likewise, never together with `--home` |
 | `fugue project new <name>` | Make and register a project (`--in <dir>`, `--inherits models,packs,preferences`) |

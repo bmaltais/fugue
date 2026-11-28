@@ -72,7 +72,7 @@ class TestCliRunPod : public QObject {
     void writePod(const QDateTime &lastActivity) {
         RunPodState pod;
         pod.state = "ready";
-        pod.podId = "pod1";
+        pod.podId = "pod123";
         pod.gpuId = "NVIDIA GeForce RTX 4090";
         pod.gpuName = "RTX 4090";
         pod.pricePerHour = 0.5;
@@ -89,8 +89,8 @@ private slots:
         m_runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const HttpRequest &) {
             return HttpResponse{200, R"({"gpus":[{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"}]})"};
         });
-        m_runpod.on("GET", "/v2/pods/pod1", [](const HttpRequest &) { return HttpResponse{200, R"({"id":"pod1","status":"RUNNING"})"}; });
-        m_runpod.on("POST", "/v2/pods/pod1/action", [](const HttpRequest &) { return HttpResponse{204, {}}; });
+        m_runpod.on("GET", "/v2/pods/pod123", [](const HttpRequest &) { return HttpResponse{200, R"({"id":"pod123","status":"RUNNING"})"}; });
+        m_runpod.on("POST", "/v2/pods/pod123/action", [](const HttpRequest &) { return HttpResponse{204, {}}; });
     }
 
     void init() {
@@ -118,6 +118,7 @@ private slots:
         // The price and the rule are in the refusal, so the person who runs it in a terminal has read them.
         QVERIFY(outcome.firstHint().contains("$0.69"));
         QVERIFY(outcome.firstHint().contains("per second"));
+        QVERIFY(outcome.firstHint().contains("1. NVIDIA GeForce RTX 4090"));
         QVERIFY(outcome.firstHint().contains("an hour of credit"));
         QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
     }
@@ -136,9 +137,9 @@ private slots:
         const Outcome outcome = fugue({"runpod", "status"});
         QCOMPARE(outcome.exitCode, 0);
         QCOMPARE(outcome.data().value("state").toString(), QString("ready"));
-        QCOMPARE(outcome.data().value("pod_id").toString(), QString("pod1"));
+        QCOMPARE(outcome.data().value("pod_id").toString(), QString("pod123"));
         QVERIFY(qAbs(outcome.data().value("cost_usd").toDouble() - 0.5) < 0.02); // an hour at $0.5
-        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods/pod1/action").isEmpty());   // not idle: left running
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods/pod123/action").isEmpty());   // not idle: left running
     }
 
     // Whoever looks keeps the rules: an idle pod is ended by `status`.
@@ -148,7 +149,7 @@ private slots:
         QCOMPARE(outcome.exitCode, 0);
         QCOMPARE(outcome.data().value("state").toString(), QString("stopped"));
         QCOMPARE(outcome.data().value("end_reason").toString(), QString("idle"));
-        QCOMPARE(m_runpod.requestsTo("POST", "/v2/pods/pod1/action").size(), 1);
+        QCOMPARE(m_runpod.requestsTo("POST", "/v2/pods/pod123/action").size(), 1);
     }
 
     void stopEndsThePodWithoutAskingAndTerminateToo() {

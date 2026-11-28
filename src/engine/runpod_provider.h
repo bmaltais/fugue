@@ -7,9 +7,7 @@
 //   - RunPodHelper: the pod is ready (the instance carries its address and key, resolveRunPodInstances). It is a RemoteHelperProvider, so
 //     placement, the models list and the Get ready check treat it as any paired helper; it tells the manager that a job is going, so
 //     the idle time counts from the last one.
-//   - RunPodIdleProvider: no pod is up. describe answers what the helper said the last time (a pod that has been up once), so a node
-//     can be placed there; the first submit starts the pod (the person agreed when the run asked about RunPod, 8.2) and the job goes to
-//     it once it answers.
+//   - RunPodIdleProvider: no pod is up. describe and submit fail with "Start the RunPod pod first": no job ever starts a pod.
 
 #include <QPointer>
 
@@ -32,6 +30,7 @@ private:
     RunPod m_pod;
 };
 
+// No pod is up: nothing starts one from here (a pod costs money, and only a person's Start does, 8.12). describe and submit say so.
 class RunPodIdleProvider : public Provider {
     Q_OBJECT
 
@@ -44,15 +43,8 @@ public:
     void result(const QString &job, Reply<JobResult> reply) override;
 
 private:
+    Error notRunning() const;
     ProviderInstance m_instance;
-    RunPod m_pod;
-    std::unique_ptr<RunPodHelper> m_inner;
-    struct Waiting {
-        std::function<void()> send;
-        Reply<QString> reply;
-    };
-    QList<Waiting> m_waiting; // submits that wait for the pod
-    bool m_starting = false;
 };
 
 } // namespace fugue

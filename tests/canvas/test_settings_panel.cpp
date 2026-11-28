@@ -826,9 +826,9 @@ private slots:
 
         click(app, NEED("runpodStart"));
         QQuickItem *ask = NEED("runpodConfirm");
-        QVERIFY(ask->property("hint").toString().contains("per second"));
+        QTRY_VERIFY(ask->property("hint").toString().contains("per second")); // after the catalog answered
         QVERIFY(ask->property("hint").toString().contains("RunPod"));
-        QVERIFY(ask->property("hint").toString().contains("$0.69"));
+        QVERIFY(ask->property("hint").toString().contains("1. NVIDIA GeForce RTX 4090 (24 GB), $0.69 per hour"));
         shot("3-confirm");
         click(app, NEED("runpodConfirmCancel"));
         QTRY_VERIFY(!find(app.window, "runpodConfirm"));
@@ -845,7 +845,7 @@ private slots:
         // A pod that is up (as a restart finds it): the row says so, with its cost and Stop and Terminate.
         fugue::RunPodState up;
         up.state = "ready";
-        up.podId = "pod1";
+        up.podId = "pod123";
         up.gpuId = "NVIDIA GeForce RTX 4090";
         up.gpuName = "RTX 4090";
         up.pricePerHour = 0.69;
@@ -862,6 +862,11 @@ private slots:
         QVERIFY(!find(app.window, "runpodStart"));
         QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
         shot("4-running");
+        // A recorded pod holds its instance: no rename, no removal, no new key until it is stopped.
+        QVERIFY(!app.settings.setProviderField(row, "name", "Other name").isEmpty());
+        QVERIFY(!app.settings.setProviderField(row, "key", "rpa_another").isEmpty());
+        QVERIFY(!app.settings.removeProvider(row).isEmpty());
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
     }
 
     // FUGUE_SETTINGS_SHOTS=<dir> (as screenshots()): the Providers page as a person meets it: the collapsed list (the default install and a fal.ai

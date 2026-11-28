@@ -94,7 +94,9 @@ QString hostOf(const ProviderInstance &instance) {
     // The question names RunPod and the GPU the pod would run on (8.2, 8.7): "RunPod (RunPod, NVIDIA GeForce RTX 4090) gets ...".
     if (instance.type == QLatin1String("runpod")) {
         const QStringList gpus = RunPodSettings::fromInstance(instance).gpus;
-        return QStringLiteral("a RunPod pod on %1").arg(gpus.isEmpty() ? QStringLiteral("a GPU of your choice") : gpus.first());
+        const bool community = RunPodSettings::fromInstance(instance).cloud == QLatin1String("COMMUNITY");
+        return QStringLiteral("a RunPod pod on %1%2; RunPod's proxy and Cloudflare terminate the TLS and see the traffic")
+            .arg(gpus.isEmpty() ? QStringLiteral("a GPU of your choice") : gpus.first(), community ? QStringLiteral(", on third-party Community hosts") : QString());
     }
     const QString address = effectiveAddress(instance).trimmed();
     return address.isEmpty() ? QString() : urlOf(address).host();
@@ -135,7 +137,7 @@ QString consentFingerprint(const ProviderInstance &instance) {
     // For RunPod what was agreed to is the cloud and the first GPU: another one asks again.
     if (instance.type == QLatin1String("runpod")) {
         const RunPodSettings settings = RunPodSettings::fromInstance(instance);
-        address += QLatin1Char('|') + settings.cloud.toLower() + QLatin1Char('|') + settings.gpus.value(0).toLower();
+        address += QLatin1Char('|') + settings.cloud.toLower() + QLatin1Char('|') + settings.gpus.value(0).toLower() + QLatin1Char('|') + settings.image.toLower(); // another image is another program
     }
     // The storage host of a fal instance is part of what was agreed to.
     if (instance.type == QLatin1String("fal"))
