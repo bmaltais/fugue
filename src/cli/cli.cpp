@@ -90,6 +90,8 @@ const char *helpText =
     "  app export <id|file> <file.fugueapp>   (the app as a bundle: its packs and sample files in it, models as references)\n"
     "  cache status | cache clear [--kind results|thumbnails|runs|all] [--workflow <file>] [--node <id>]\n"
     "      [--older-than <age, 30d>] [--dry-run]\n"
+    "  pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release | --build] [--listen <address>] [--name <name>]   (set up a paired host's helper over ssh; asks once)\n"
+    "  pair <ssh-host> --remove [--forget-key] [--name <name>]   (stop and remove it, and the provider here)\n"
     "  provider, command (later releases)\n"
     "With no command, fugue opens the window.\n"
     "  --home <dir> (anywhere), or FUGUE_HOME: keep everything fugue writes in one folder (spec 1.4.1)\n"

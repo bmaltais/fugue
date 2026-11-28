@@ -139,6 +139,9 @@ Reply canvasResize(const Command &command, Context &context);
 Reply canvasUndo(const Command &command, Context &context);
 Reply canvasRedo(const Command &command, Context &context);
 
+// pair.cpp: `pair <ssh-host>`, a paired host's helper set up over ssh (#735, 8.7).
+Reply pairHost(const Command &command, Context &context);
+
 // skill.cpp: `skill install` and `skill uninstall` (13.5).
 Reply skillInstall(const Command &command, Context &context);
 Reply skillUninstall(const Command &command, Context &context);
