@@ -116,6 +116,15 @@ PinOutcome pinNodes(Document &document, const QStringList &nodes, const QString 
     return outcome;
 }
 
+bool followsRunOn(const QList<Candidate> &candidates, const QString &target, const QString &capability) {
+    if (target == QLatin1String("local"))
+        return true;
+    for (const Candidate &candidate : candidates)
+        if (candidate.instance.name == target)
+            return !candidate.instance.enabled || known(candidate) == nullptr || canRunCapability(candidate, capability);
+    return true;
+}
+
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make) {
     struct Pending {
         int left = 0;

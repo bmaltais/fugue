@@ -129,6 +129,21 @@ private slots:
         QCOMPARE(run.outcome().routes.value("r").instance, QStringLiteral("This machine"));
     }
 
+    void aWorkflowTargetThatCannotRunANodeLeavesItOnAutomatic() {
+        Mixed m;
+        // gx10 offers sampling and decoding, not restoring: with the workflow on gx10 the restore node stays where Automatic puts it.
+        const CompiledGraph graph = m.world.graph(QJsonObject{{"r", node("fugue/image-restore", {{"prompt", "x"}})},
+                                                             {"o", node("fugue/save", {{"value", from("r.text")}})}},
+                                                  "gx10");
+        const GraphCheck check = checkGraph(graph, m.world.environment());
+        QVERIFY(!check.pins.contains("r"));
+        QCOMPARE(check.routes.value("r").instance, QStringLiteral("This machine"));
+        const CompiledGraph sampled = m.world.graph(QJsonObject{{"s", node("fugue/latent-sample", {{"prompt", "x"}})},
+                                                               {"o", node("fugue/save", {{"value", from("s.text")}})}},
+                                                    "gx10");
+        QCOMPARE(checkGraph(sampled, m.world.environment()).routes.value("s").instance, QStringLiteral("gx10"));
+    }
+
     void theCheckNamesEachPlacedNode() {
         Mixed m;
         const GraphCheck check = checkGraph(m.graph(), m.world.environment());
@@ -271,7 +286,7 @@ private slots:
         const Result<Document> document = Document::fromJson(QJsonObject{
             {"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{{"a", stage(onHost, "gx10")}, {"b", stage(both, "gx10")}, {"c", stage(both, QString())},
                                                                       {"d", stage(followed, QString())}}}}}});
-        QVERIFY2(document.ok(), qPrintable(document.errors().first().message));
+        QVERIFY2(document.ok(), document.ok() ? "" : qPrintable(document.errors().first().message));
         const ReadinessRequest request = requestFor(*document, world.registry);
         QCOMPARE(request.uses.value("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").pins, QStringList{"gx10"});
         QVERIFY(!request.uses.value("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unpinned);

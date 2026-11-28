@@ -68,6 +68,11 @@ struct PinOutcome {
 PinOutcome pinNodes(Document &document, const QStringList &nodes, const QString &target, const QList<Candidate> &candidates,
                     const CapabilitiesOf &capabilitiesOf);
 
+// Whether a node that asks for `capability` follows the workflow's Run on `target` ("local" or an instance name): it does unless the target is
+// a configured, enabled instance that is known not to offer the capability. Only the nodes the target can run follow it; the others stay
+// on Automatic. An unknown name follows (the run says there is no such provider).
+bool followsRunOn(const QList<Candidate> &candidates, const QString &target, const QString &capability);
+
 // Describes every enabled instance (not a RunPod that has no pod up: that one is not asked), in parallel, and gives the candidates in the
 // user's order, each with its answer or its error; `done` is called once, from the event loop. A paired helper that does not answer
 // carries what it last said. `make` makes a provider (createProvider); a test gives fakes.

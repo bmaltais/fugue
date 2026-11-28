@@ -575,6 +575,11 @@ ApplicationWindow {
             maxBatch: 99
             place: App.runBar.place
             queueOpen: App.workspace !== null && App.workspace.queueArea > 0
+            runOnEntries: App.runOn ? App.runOn.workflowEntries : []
+            runOnText: App.runOn ? App.runOn.workflowText : ""
+            runOnState: App.runOn ? App.runOn.workflowState : "unknown"
+            onRunOnOpening: App.runOn.refresh()
+            onRunOnPicked: value => App.runOn.setWorkflow(value)
             onMenuAboutToOpen: menuItems = App.commands.menu("run")
             onRunRequested: App.commands.trigger("run.start")
             onCancelRequested: App.commands.trigger("run.cancel")

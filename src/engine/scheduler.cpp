@@ -27,6 +27,7 @@
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/ids.h"
+#include "engine/run_targets.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
 
@@ -805,7 +806,8 @@ private:
             requirement.workflowPin.clear();
             // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
             const QString runOn = n.node->runOn;
-            const bool runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability);
+            const bool runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability)
+                                    && followsRunOn(m_candidates, runOn, requirement.capability); // a target that cannot run the node leaves it on Automatic
             if (runOnStage) {
                 if (runOn == QLatin1String("local"))
                     requirement.runLocal = true;

@@ -40,6 +40,8 @@ Item {
     required property var warnings
     required property string notice // why it cannot run now, and the fix (8.5), from a check
     required property string runsOn // "<service> (<host>)" for a node routed to a service off this machine (8.2, #404), else empty
+    required property string nodePin // the node's own provider pin (Run on, #405), else empty
+    required property var runCapabilities // what its type asks a provider for; empty for a node no provider serves (nothing to place)
     required property string thumbnail
     required property string thumbnailInfo
     required property string predictedSize // the size this node will make, known before a run (#601); "" when unknown or measured
@@ -741,7 +743,7 @@ Item {
             Loader {
                 id: decor
                 active: face.stateGlyph !== "" || face.caption !== "" || node.warnings.length > 0 || node.pinned
-                        || face.dashed || node.collapsed || extrasNeeded || node.groupSize > 0 || face.renaming
+                        || face.dashed || node.collapsed || extrasNeeded || node.groupSize > 0 || face.renaming || runOnShown
                 // What only some nodes have, made here too so a big graph pays nothing for it
                 // (test_canvas_window counts items): section headers (6.1, 5.4; the Advanced one
                 // opens and folds with a click, which FugueCanvas takes), the names an entered
@@ -751,6 +753,10 @@ Item {
                     && (node.updateAvailable !== "" || node.newerMajor !== ""
                         || node.inputs.some(p => p.headerTop !== undefined || p.exposedAs !== undefined)
                         || node.outputs.some(p => p.exposedAs !== undefined))
+                // Where the node runs (#405): its chip is made for a node a provider serves that is pinned, follows a workflow target, or is
+                // under the pointer or selected, so a plain graph pays nothing for it.
+                readonly property bool runOnShown: node.runCapabilities.length > 0 && face.full && !node.collapsed && App.runOn !== null
+                    && (node.nodePin !== "" || App.runOn.workflow !== "" || node.hovered || node.selected)
                 anchors.fill: parent
                 // The width its meta text takes from the title, set by the item while it is there.
                 property real metaWidth: 0
@@ -882,6 +888,7 @@ Item {
                         }
                     }
                     Rectangle {
+                        id: updateChip
                         objectName: "updateChip"
                         visible: decor.extrasNeeded && (node.updateAvailable !== "" || node.newerMajor !== "")
                         x: node.width - width
@@ -910,6 +917,20 @@ Item {
                                 else
                                     node.canvasModel.requestMajorMove()
                             }
+                        }
+                    }
+
+                    // Where it runs (#405): the chip is also the control that chooses. It sits left of the update chip when both show.
+                    Loader {
+                        active: decor.runOnShown
+                        x: node.width - (item ? item.width : 0) - (updateChip.visible ? updateChip.width + face.u : 0)
+                        y: -(item ? item.height : 0) - Math.round(face.u)
+                        sourceComponent: RunOnBadge {
+                            id: runOnChip
+                            look: node.look
+                            nodeId: node.nodeId
+                            info: App.runOn.badgeFor(node.runCapabilities, node.nodePin, App.runOn.revision)
+                            onTapped: node.canvasView.openRunOn(node.selected ? node.canvasModel.selectedIds() : [node.nodeId], runOnChip)
                         }
                     }
 
