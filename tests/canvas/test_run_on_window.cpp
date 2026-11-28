@@ -426,6 +426,46 @@ private slots:
         QTest::qWait(400);
         shot("get-ready");
     }
+
+    // FUGUE_SHOT_DIR=<dir>: the shared tooltips in the popup card's look (canvas/PopupCard.qml), as the warning card has: the warning card, the
+    // Run on mark's tooltip and the Settings tab's tooltip, each with the pointer resting on its control.
+    void tooltipPictures_data() { pictures_data(); }
+    void tooltipPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(QString, name);
+        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
+            QSKIP("Omarchy's themes are not installed here");
+        QDir().mkpath(out);
+        Rig r(theme, defaultOnPod);
+        QVERIFY(r.app.open());
+        r.app.window->resize(1100, 520);
+        r.app.workflows.dismissPendingTrust();
+        r.app.workflows.dismissNotice();
+        QTRY_VERIFY(!r.runOn->asking());
+        r.app.model.setRunState("dec", {{"state", "cached"}, {"warnings", QStringList{"The seed was too large and was wrapped.", "Steps were held to 50."}}});
+        const auto shot = [&](const QString &what, QQuickItem *on) {
+            QTest::mouseMove(r.app.window, QPoint(1000, 500));
+            QTest::qWait(200);
+            const QPoint at = on->mapToScene(QPointF(on->width() / 2, on->height() / 2)).toPoint();
+            QTest::mouseMove(r.app.window, at - QPoint(6, 0));
+            QTest::mouseMove(r.app.window, at);
+            QTest::qWait(1300); // past the delay and the fade in
+            QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/%2-%3.png").arg(out, what, name)));
+        };
+        QQuickItem *badge = nullptr;
+        QTRY_VERIFY((badge = r.itemNamed("warningsBadge")) && badge->isVisible());
+        QTest::qWait(150);
+        shot("tooltip-warning", badge);
+        QQuickItem *mark = r.badgeOf("dec");
+        QVERIFY(mark);
+        shot("tooltip-run-on", mark);
+        QQuickItem *settings = r.itemNamed("sideTab-settings");
+        QVERIFY(settings);
+        shot("tooltip-settings", settings);
+    }
 };
 
 QTEST_MAIN(TestRunOnWindow)

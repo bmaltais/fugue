@@ -710,7 +710,7 @@ The same three glyphs are the **Run on mark** (`src/canvas/RunOnBadge.qml`, #405
 
 ### 16.2 Tooltips
 
-One look, `src/canvas/ToolTipStyle.qml`, for every tooltip: Material's dark tooltip (the style's own colors), wrapped at 80u wide (320px at the default text size, about 45 characters) and never wider than the window less its 12px margins, 8px padding, shown 1u below its control with the left edges aligned (the popup keeps itself inside the window), after `look.tooltipDelay` (700ms), no fade out. Sites set `ToolTip.delay: App.theme.look.tooltipDelay`.
+One look, `src/canvas/ToolTipStyle.qml`, for every tooltip: the warning card's (`src/canvas/PopupCard.qml`, shared by `warningsTip` and the tooltip so they cannot drift: `popup` fill, 1px `hairlineStrong` edge, popup corner at most 6px, level-3 shadow; text `text` at `labelSize`, in the light and the dark looks alike, never Material's grey square), set once on the shared popup by `ToolTipStyle` (Main.qml and AppWindow.qml) and bound to `look`, wrapped at 80u wide (320px at the default text size, about 45 characters) and never wider than the window less its 12px margins, padding 1.75u by 1.25u, drawn at screen size at any canvas zoom (it lives in the window's overlay), shown 1u below its control with the left edges aligned (the popup keeps itself inside the window), after `look.tooltipDelay` (700ms), no fade out. Sites set `ToolTip.delay: App.theme.look.tooltipDelay`.
 
 ## 17. What step 2 changes
 

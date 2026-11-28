@@ -547,6 +547,51 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A plain attached tooltip wears the warning card's look (canvas/PopupCard.qml: the look's popup fill and edge, label text
+    // on `text`), not Material's grey square, in a dark and a light look.
+    void aPlainTooltipWearsThePopupCardLook() {
+        for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
+            App app(load(small), {}, Look{theme, 12});
+            QVERIFY(app.open());
+            app.commands.run("panel.nodes");
+            QTRY_VERIFY(named(app, "nodeLibraryList"));
+            QQuickItem *list = named(app, "nodeLibraryList");
+            app.nodeLibrary.setQuery("sampler");
+            QTRY_VERIFY(!rowsOf(app).isEmpty());
+            QQuickItem *row = nullptr;
+            for (int i = 0; i < rowsOf(app).size() && !row; ++i)
+                if (!rowsOf(app)[i].toMap().value("category").toBool() && !rowsOf(app)[i].toMap().value("description").toString().isEmpty())
+                    row = rowItem(list, i);
+            QVERIFY2(row, qPrintable(theme));
+            QTest::mouseMove(app.window, center(row) + QPoint(-10, 0));
+            QTest::mouseMove(app.window, center(row));
+            QObject *tip = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT(
+                [&] {
+                    for (QObject *o : app.engine.findChildren<QObject *>())
+                        if (QByteArray(o->metaObject()->className()).contains("ToolTip") && o->property("contentItem").isValid() && o->property("visible").toBool())
+                            return (tip = o) != nullptr;
+                    return false;
+                }(),
+                3000);
+            const QObject *look = app.theme.look();
+            const auto *background = tip->property("background").value<QQuickItem *>();
+            QVERIFY2(background, qPrintable(theme));
+            // The card's rectangle: the popup fill and the strong hairline edge, as the warning card has.
+            const QQuickItem *box = nullptr;
+            for (const QQuickItem *child : background->childItems())
+                if (QByteArray(child->metaObject()->className()).contains("Rectangle"))
+                    box = child;
+            QVERIFY2(box, qPrintable(theme));
+            QCOMPARE(box->property("color").value<QColor>(), look->property("popup").value<QColor>());
+            QCOMPARE(box->property("border").value<QObject *>()->property("color").value<QColor>(), look->property("hairlineStrong").value<QColor>());
+            const auto *text = tip->property("contentItem").value<QQuickItem *>();
+            QCOMPARE(text->property("color").value<QColor>(), look->property("text").value<QColor>());
+            QVERIFY2(text->isVisible() && text->width() > 0, qPrintable(theme)); // the text is on screen, not under a hidden parent
+            QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        }
+    }
+
     // With the bar showing, no row's text lies under it and nothing sits under the panel's grip, on
     // either dock; and a library group's trash can (library row) is clear of the bar too.
     void theLibraryKeepsItsRowsClearOfTheScrollBarOnBothDocks() {

@@ -18,7 +18,8 @@
 # #616 (UI design 2026-11-26): the workflow notice holds a Loader for Undo (a template opened with the person's files), made only while that line shows: one item more.
 # 2026-11-27 (notices): the workflow and keymap notices are KitNotice, whose card, buttons and lines are made only while it shows (a hidden notice is two items): 23 items fewer, and their dismiss buttons are not there while hidden.
 # 2026-11-27, group editor: the group notice's dismiss is the kit's ViewButton in place of a stock ToolButton with a Glyph, as #509 did for the other notices: three items more.
-items 261
+# 2026-11-28 (themed tooltips): the shared tooltip wears the warning card: its Text contentItem is made in place of Material's Label, an item more (the card is made too, outside the scene walk).
+items 262
 ApplicationWindow 1
 ApplicationWindowContentControl 1
 appViewSwitch 1
