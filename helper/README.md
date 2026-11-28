@@ -94,7 +94,7 @@ Vulkan helper into `fugue` and the CUDA one into `fugue-helper-cuda` (`packaging
 `bin/package-helper --container cuda|vulkan|cpu` builds `fugue-helper-<backend>-x86_64-linux.tar.zst` in an Ubuntu 22.04
 container (the CUDA one in NVIDIA's `12.9.1-devel-ubuntu22.04` image) with the portable settings, bundles the CUDA runtime
 libraries, and checks the glibc floor and the links; `.github/workflows/helper-tarballs.yml` runs it for a `v*` tag. What is inside, the
-GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md).
+GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). The host needs OpenSSL 3 (`libssl.so.3`, `libcrypto.so.3`) for `fetch`: they are not bundled, so that the certificate paths are the host's.
 
 ### aarch64 CUDA asset (a DGX Spark)
 
@@ -258,7 +258,7 @@ the startup refusals through the built helper.
 
 ## Container image
 
-`packaging/docker/helper.Dockerfile` builds the CUDA helper (x86_64, the portable architectures of `bin/package-helper`: sm_75, 86, 89, 120 with PTX for the rest) into an image for a rented GPU such as a RunPod pod (#735). `bin/build-helper-image [tag]` builds it locally with docker or podman (`FUGUE_IMAGE_CPUS=0-3` limits a docker build's cores); `.github/workflows/helper-image.yml` publishes `ghcr.io/bmaltais/fugue-helper:<tag>` and `:latest` on a `v*` tag, with the digest in the release notes. The image holds the binary on `nvidia/cuda:12.9.1-runtime-ubuntu22.04` (pinned by digest), runs as the non-root user `fugue` (uid 10001), and has no GPU driver: the container runtime brings it.
+`packaging/docker/helper.Dockerfile` builds the CUDA helper (x86_64, the portable architectures of `bin/package-helper`: sm_75, 86, 89, 120 with PTX for the rest) into an image for a rented GPU such as a RunPod pod (#735). `bin/build-helper-image [tag]` builds it locally with docker or podman (`FUGUE_IMAGE_CPUS=0-3` limits a docker build's cores); `.github/workflows/helper-image.yml` publishes `ghcr.io/bmaltais/fugue-helper:<tag>` and `:latest` on a `v*` tag, with the digest in the release notes. A tag build does not compile the helper: it waits for the release to have `fugue-helper-cuda-x86_64-linux.tar.zst`, its `.sha256` and `SHA256SUMS`, checks the tarball against both, and puts its binary on the runtime image (`--build-arg HELPER_FROM=release --build-arg RELEASE_TAG=<tag>`; `HELPER_FROM=source`, the default, compiles it, which a manual run from main does). The layer cache (GitHub's, scope `helper-image`) is written only by a manual run from main and read by every build, so a tag build never writes a cache. The image holds the binary on `nvidia/cuda:12.9.1-runtime-ubuntu22.04` (pinned by digest), runs as the non-root user `fugue` (uid 10001), and has no GPU driver: the container runtime brings it.
 
 ```sh
 docker run --rm --gpus all -p 8765:8765 \

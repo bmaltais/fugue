@@ -28,6 +28,7 @@ depends=(
   'hicolor-icon-theme'
   'libarchive'
   'libvips'
+  'openssl' # the helper's fetch by source (helper/CMakeLists.txt)
   'qt6-base'
   'qt6-declarative'
   'qt6-imageformats' # the WebP reader: the templates' preview.webp pictures

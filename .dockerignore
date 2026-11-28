@@ -2,4 +2,5 @@
 !bin/build-helper
 !bin/package-helper
 !helper
+helper/README.md
 !packaging/docker

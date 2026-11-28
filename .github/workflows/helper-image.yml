@@ -7,8 +7,10 @@ name: Helper image
 #   - workflow_dispatch works from main only (any other ref fails) and, with `push`, pushes :main and :main-<shortsha>, never :latest.
 # <image> is ghcr.io/bmaltais/fugue-helper, or the repository variable HELPER_IMAGE / the `image` input: ghcr.io/... (the
 # workflow's own token) or docker.io/... (the REGISTRY_USERNAME and REGISTRY_PASSWORD secrets, used for nothing else); any
-# other registry fails. The image has an SBOM and a provenance attestation. The build compiles the CUDA helper from scratch
-# (bin/package-helper's recipe, no GPU needed), so it takes more than an hour; a tag build uses no cache.
+# other registry fails. The image has an SBOM and a provenance attestation.
+# A tag build does not compile the helper: it waits (up to 3 hours) for the release to have the x86_64 CUDA tarball and SHA256SUMS,
+# and the Dockerfile checks the tarball against both (HELPER_FROM=release). A manual run from main compiles it (HELPER_FROM=source,
+# bin/package-helper's recipe, no GPU needed, more than an hour) and is the only run that writes the layer cache.
 on:
   push:
     tags: ['v*']
@@ -67,17 +69,23 @@ jobs:
           esac
           if [[ $EVENT == push ]]; then
             push=true
+            helper_from=release
+            release_tag=$REF_NAME
             tags="$image:$REF_NAME"
             [[ $REF_NAME == *-* ]] || tags+=$'\n'"$image:latest"
           else
             [[ $REF == refs/heads/main ]] || { echo "::error::a manual run works from main only, not $REF"; exit 1; }
             push=$PUSH_INPUT
+            helper_from=source
+            release_tag=
             tags="$image:main"$'\n'"$image:main-${SHA:0:7}"
           fi
           {
             echo "image=$image"
             echo "registry=$registry"
             echo "push=$push"
+            echo "helper_from=$helper_from"
+            echo "release_tag=$release_tag"
             echo "tags<<EOF"
             echo "$tags"
             echo "EOF"
@@ -93,6 +101,25 @@ jobs:
         run: |
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tagged commit is not on main; nothing is pushed"; exit 1; }
+
+      - name: Wait for the release to have the helper tarball
+        if: steps.plan.outputs.helper_from == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          need=(fugue-helper-cuda-x86_64-linux.tar.zst fugue-helper-cuda-x86_64-linux.tar.zst.sha256 SHA256SUMS)
+          # The release is made by package.yml, the tarball added by helper-tarballs.yml, SHA256SUMS written last by release-sums.yml.
+          for _ in $(seq 360); do # up to 3 hours
+            assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            missing=()
+            for name in "${need[@]}"; do grep -qxF -- "$name" <<<"$assets" || missing+=("$name"); done
+            [[ ${#missing[@]} -eq 0 ]] && exit 0
+            sleep 30
+          done
+          echo "::error::release $TAG still lacks: ${missing[*]} (helper-tarballs.yml and release-sums.yml make them); run this workflow again once they have finished"
+          exit 1
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -119,14 +146,17 @@ jobs:
           context: .
           file: packaging/docker/helper.Dockerfile
           platforms: linux/amd64
-          build-args: FUGUE_JOBS=4
           push: ${{ steps.plan.outputs.push == 'true' }}
           tags: ${{ steps.plan.outputs.tags }}
           sbom: true
           provenance: mode=max
-          no-cache: ${{ github.event_name == 'push' }}
-          cache-from: ${{ github.event_name != 'push' && 'type=gha,scope=helper-image-main' || '' }}
-          cache-to: ${{ github.event_name != 'push' && 'type=gha,mode=max,scope=helper-image-main' || '' }}
+          build-args: |
+            FUGUE_JOBS=4
+            HELPER_FROM=${{ steps.plan.outputs.helper_from }}
+            RELEASE_TAG=${{ steps.plan.outputs.release_tag }}
+          # The cache is built on main (a manual run) and only read by a tag build: main is trusted, a tag build needs no write.
+          cache-from: type=gha,scope=helper-image
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && 'type=gha,mode=max,scope=helper-image' || '' }}
 
       - name: Attest the provenance in the registry
         if: steps.plan.outputs.push == 'true'
