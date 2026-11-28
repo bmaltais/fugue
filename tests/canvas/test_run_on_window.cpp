@@ -148,7 +148,7 @@ struct Rig {
             return Result<std::shared_ptr<Provider>>(std::make_shared<FakeProvider>(offering(capabilities, instance.name == "Fugue helper")));
         });
         runOn->refresh(true);
-        QTest::qWaitFor([this] { return !runOn->asking(); }, 5000);
+        QVERIFY(QTest::qWaitFor([this] { return !runOn->asking(); }, 5000));
         app.runs = runs.get();
         app.runBar = bar.get();
         app.runQueue = queue.get();
