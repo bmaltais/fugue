@@ -40,6 +40,7 @@ ApplicationWindow {
 
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit
+    ToolTipStyle { look: win.look; windowWidth: win.width } // the same tooltip as the full window
 
     readonly property bool roundedCard: GraphicsInfo.api !== GraphicsInfo.Software && look.params.areaLayout !== "panes"
     readonly property real cardRadius: roundedCard ? Math.min(look.params.cornerCard * u, 0.25 * Math.min(width, height)) : 0

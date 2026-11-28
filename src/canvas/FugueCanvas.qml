@@ -1742,18 +1742,10 @@ FocusScope {
         }
         width: Math.max(Math.min(warningsText.implicitWidth, 360), offerItem ? offerItem.implicitWidth : 0) + 3.5 * canvas.look.unit + 14 + 2
         height: warningsText.height + (offerItem ? offerItem.height + canvas.look.unit : 0) + 2.5 * canvas.look.unit + 2
-        Shadow {
-            target: warningsBox
-            level: 3
-            look: canvas.look
-        }
-        Rectangle {
+        PopupCard {
             id: warningsBox
             anchors.fill: parent
-            radius: Math.min(canvas.look.popupCorner, 6)
-            color: canvas.look.popup
-            border.width: 1
-            border.color: canvas.look.hairlineStrong
+            look: canvas.look
             Glyph {
                 x: 1.75 * canvas.look.unit
                 y: 1.25 * canvas.look.unit + 1

@@ -10,7 +10,7 @@ import Fugue
 // control it names with its left edge on the control's, and only after `look.tooltipDelay` of resting there (every site sets `ToolTip.delay` to it: the
 // attached `ToolTip.delay` is the control's own, the shared popup does not know it).
 Item {
-    id: style
+    id: tipStyle
     required property CanvasLook look // App.theme.look
     // The window's width: the tooltip never exceeds it.
     required property real windowWidth
@@ -25,17 +25,39 @@ Item {
 
     // No fade out: a tooltip fading for half a second under a pointer that keeps scrolling took
     // the next wheel events (it lay where the scrolled row had been). It goes at once.
-    Component.onCompleted: tip.exit = null
+    // The look of the warning card (PopupCard, the same text tokens), not Material's grey square. The background and text are made
+    // once and bound to `look`, so a theme change follows live.
+    Component.onCompleted: {
+        tip.exit = null
+        // No visual parent: the popup takes them into its own item (a parent that is hidden, like this item, would hide them);
+        // the properties keep them from being collected before that.
+        card = cardComponent.createObject(null, {look: Qt.binding(() => tipStyle.look)})
+        label = textComponent.createObject(null, {
+            text: Qt.binding(() => tipStyle.tip.text),
+            color: Qt.binding(() => tipStyle.look.text)
+        })
+        label.font.pixelSize = Qt.binding(() => tipStyle.look.labelSize)
+        tip.background = card
+        tip.contentItem = label
+    }
+    property Item card: null
+    property Text label: null
+    Component { id: cardComponent; PopupCard {} }
+    Component { id: textComponent; Text { wrapMode: Text.Wrap } }
+    Binding { target: tipStyle.tip; property: "leftPadding"; value: 1.75 * tipStyle.look.unit }
+    Binding { target: tipStyle.tip; property: "rightPadding"; value: 1.75 * tipStyle.look.unit }
+    Binding { target: tipStyle.tip; property: "topPadding"; value: 1.25 * tipStyle.look.unit }
+    Binding { target: tipStyle.tip; property: "bottomPadding"; value: 1.25 * tipStyle.look.unit }
 
     Binding {
-        target: style.tip
+        target: tipStyle.tip
         property: "implicitWidth"
-        value: Math.min(style.tip.implicitContentWidth + style.tip.leftPadding + style.tip.rightPadding, style.maxWidth)
+        value: Math.min(tipStyle.tip.implicitContentWidth + tipStyle.tip.leftPadding + tipStyle.tip.rightPadding, tipStyle.maxWidth)
     }
-    Binding { target: style.tip; property: "x"; value: 0 }
+    Binding { target: tipStyle.tip; property: "x"; value: 0 }
     Binding {
-        target: style.tip
+        target: tipStyle.tip
         property: "y"
-        value: style.tip.parent ? style.tip.parent.height + style.gap : 0
+        value: tipStyle.tip.parent ? tipStyle.tip.parent.height + tipStyle.gap : 0
     }
 }
