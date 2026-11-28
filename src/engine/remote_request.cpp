@@ -1,10 +1,13 @@
 #include "engine/remote_request.h"
 
+#include <QCoreApplication>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QHttpMultiPart>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -101,16 +104,52 @@ bool loopbackHost(const QString &host) {
 
 bool keyTransportOk(const QUrl &url) { return url.scheme() == QLatin1String("https") || loopbackHost(url.host()); }
 
-bool keyMayGoInClear(const QUrl &url) {
+namespace {
+Resolver &testResolver() {
+    static Resolver resolver;
+    return resolver;
+}
+} // namespace
+
+void setResolverForTest(Resolver resolver) { testResolver() = std::move(resolver); }
+
+bool ownNetworkAddress(const QHostAddress &given) {
+    QHostAddress address = given;
+    bool mapped = false;
+    if (address.protocol() == QAbstractSocket::IPv6Protocol && address.isInSubnet(QHostAddress(QStringLiteral("::ffff:0:0")), 96)) {
+        address = QHostAddress(address.toIPv4Address(&mapped));
+        if (!mapped)
+            return false;
+    }
+    if (address.isNull() || address == QHostAddress::Any || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6)
+        return false;
+    return address.isLoopback() || address.isLinkLocal() || address.isPrivateUse() ||
+           address.isInSubnet(QHostAddress(QStringLiteral("fc00::")), 7) || address.isInSubnet(QHostAddress(QStringLiteral("100.64.0.0")), 10);
+}
+
+std::optional<bool> keyMayGoInClearWithoutLookup(const QUrl &url) {
     if (url.scheme() == QLatin1String("https"))
         return true;
-    const QString host = url.host();
-    if (url.scheme() != QLatin1String("http") || host.isEmpty())
+    if (url.scheme() != QLatin1String("http") || url.host().isEmpty())
         return false;
     QHostAddress address;
-    if (address.setAddress(host)) // the unspecified address is no place to send a key
-        return isLocalHost(host) && !address.isNull() && address != QHostAddress::Any && address != QHostAddress::AnyIPv4;
-    return isLocalHost(host) || host.endsWith(QLatin1String(".ts.net"), Qt::CaseInsensitive) || !host.contains(QLatin1Char('.'));
+    if (address.setAddress(url.host()))
+        return ownNetworkAddress(address);
+    return std::nullopt;
+}
+
+void checkKeyMayGoInClear(const QUrl &url, std::function<void(bool)> done) {
+    const std::optional<bool> known = keyMayGoInClearWithoutLookup(url);
+    if (known) {
+        QTimer::singleShot(0, [done = std::move(done), verdict = *known] { done(verdict); });
+        return;
+    }
+    const auto answer = [done = std::move(done)](const QList<QHostAddress> &addresses) {
+        done(!addresses.isEmpty() && std::all_of(addresses.begin(), addresses.end(), ownNetworkAddress));
+    };
+    if (testResolver())
+        return testResolver()(url.host(), [answer](const QList<QHostAddress> &addresses) { QTimer::singleShot(0, [answer, addresses] { answer(addresses); }); });
+    QHostInfo::lookupHost(url.host(), QCoreApplication::instance(), [answer](const QHostInfo &info) { answer(info.error() == QHostInfo::NoError ? info.addresses() : QList<QHostAddress>()); });
 }
 
 } // namespace remote

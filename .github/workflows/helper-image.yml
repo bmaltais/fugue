@@ -1,30 +1,30 @@
 name: Helper image
 
-# The helper as a container image (packaging/docker/helper.Dockerfile, #735): ghcr.io/bmaltais/fugue-helper:<tag> and :latest,
-# CUDA x86_64, for a rented GPU such as a RunPod pod. Only on a v* tag (the release, the owner's action) or by hand; never on a
-# pull request or a push to main. A tag build pushes and writes the image digest into the release notes. A manual run
-# builds only, unless `push` is set and a `tag` given. The build compiles the CUDA helper from scratch (bin/package-helper's
-# recipe, no GPU needed), so it takes a long time; test.yml, helper.yml and the tarballs do not run it.
+# The helper as a container image (packaging/docker/helper.Dockerfile, #735), CUDA x86_64, for a rented GPU such as a RunPod pod.
+# Only on a v* tag (the release, the owner's action) or by hand from main; never on a pull request or a push to main.
+#   - a v* tag builds and pushes <image>:<tag>, and :latest unless the tag has a pre-release suffix (a "-" in it); the digest goes
+#     into the release notes;
+#   - workflow_dispatch works from main only (any other ref fails) and, with `push`, pushes :main and :main-<shortsha>, never :latest.
+# <image> is ghcr.io/bmaltais/fugue-helper, or the repository variable HELPER_IMAGE / the `image` input: ghcr.io/... (the
+# workflow's own token) or docker.io/... (the REGISTRY_USERNAME and REGISTRY_PASSWORD secrets, used for nothing else); any
+# other registry fails. The image has an SBOM and a provenance attestation. The build compiles the CUDA helper from scratch
+# (bin/package-helper's recipe, no GPU needed), so it takes more than an hour; a tag build uses no cache.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       push:
-        description: Push the image to ghcr.io (needs the tag below)
+        description: Push :main and :main-<shortsha> (main only)
         type: boolean
         default: false
       image:
-        description: Registry and repository to push to (default ghcr.io/bmaltais/fugue-helper; docker.io/<user>/fugue-helper needs the REGISTRY_USERNAME and REGISTRY_PASSWORD secrets)
-        type: string
-        default: ''
-      tag:
-        description: The image tag to push (for example v0.1.0)
+        description: Registry and repository (default ghcr.io/bmaltais/fugue-helper, or docker.io/<user>/fugue-helper)
         type: string
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -34,29 +34,76 @@ jobs:
   image:
     name: Build and push the helper image
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     permissions:
-      contents: write # the release notes
+      contents: read
       packages: write # ghcr.io
-    env:
-      # Repository variable HELPER_IMAGE or the manual input name another registry (RunPod documents Docker Hub).
-      IMAGE: ${{ inputs.image || vars.HELPER_IMAGE || 'ghcr.io/bmaltais/fugue-helper' }}
-      PUSH: ${{ github.event_name == 'push' || (inputs.push && inputs.tag != '') }}
-      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      id-token: write # the provenance attestation
+      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image: ${{ steps.plan.outputs.image }}
+      pushed: ${{ steps.plan.outputs.push }}
     steps:
+      - name: Decide what is built and where it goes
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          PUSH_INPUT: ${{ inputs.push }}
+          IMAGE_INPUT: ${{ inputs.image }}
+          IMAGE_VAR: ${{ vars.HELPER_IMAGE }}
+        run: |
+          set -euo pipefail
+          image="${IMAGE_INPUT:-${IMAGE_VAR:-ghcr.io/bmaltais/fugue-helper}}"
+          case $image in
+            ghcr.io/*) registry=ghcr.io ;;
+            docker.io/*) registry=docker.io ;;
+            *) echo "::error::the registry of $image is not one this workflow logs in to (ghcr.io or docker.io)"; exit 1 ;;
+          esac
+          if [[ $EVENT == push ]]; then
+            push=true
+            tags="$image:$REF_NAME"
+            [[ $REF_NAME == *-* ]] || tags+=$'\n'"$image:latest"
+          else
+            [[ $REF == refs/heads/main ]] || { echo "::error::a manual run works from main only, not $REF"; exit 1; }
+            push=$PUSH_INPUT
+            tags="$image:main"$'\n'"$image:main-${SHA:0:7}"
+          fi
+          {
+            echo "image=$image"
+            echo "registry=$registry"
+            echo "push=$push"
+            echo "tags<<EOF"
+            echo "$tags"
+            echo "EOF"
+          } >>"$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Log in to ghcr.io
-        if: env.PUSH == 'true'
+      - name: Log in to ghcr.io (the workflow's own token)
+        if: steps.plan.outputs.push == 'true' && steps.plan.outputs.registry == 'ghcr.io'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
-          registry: ${{ startsWith(env.IMAGE, 'ghcr.io/') && 'ghcr.io' || (startsWith(env.IMAGE, 'docker.io/') && 'docker.io' || '') }}
-          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
-          password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build${{ env.PUSH == 'true' && ' and push' || '' }}
+      - name: Log in to Docker Hub (its own secrets)
+        if: steps.plan.outputs.push == 'true' && steps.plan.outputs.registry == 'docker.io'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Build
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -64,26 +111,55 @@ jobs:
           file: packaging/docker/helper.Dockerfile
           platforms: linux/amd64
           build-args: FUGUE_JOBS=4
-          push: ${{ env.PUSH == 'true' }}
-          tags: |
-            ${{ env.IMAGE }}:${{ env.TAG || 'dev' }}
-            ${{ env.IMAGE }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          push: ${{ steps.plan.outputs.push == 'true' }}
+          tags: ${{ steps.plan.outputs.tags }}
+          sbom: true
+          provenance: mode=max
+          no-cache: ${{ github.event_name == 'push' }}
+          cache-from: ${{ github.event_name != 'push' && 'type=gha,scope=helper-image-main' || '' }}
+          cache-to: ${{ github.event_name != 'push' && 'type=gha,mode=max,scope=helper-image-main' || '' }}
 
-      - name: Put the digest in the release notes
-        if: env.PUSH == 'true' && github.event_name == 'push'
+      - name: Attest the provenance in the registry
+        if: steps.plan.outputs.push == 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ${{ steps.plan.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Print the digest
+        if: steps.plan.outputs.push == 'true'
+        env:
+          IMAGE: ${{ steps.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "$IMAGE@$DIGEST"
+          echo "Image: \`$IMAGE@$DIGEST\`" >>"$GITHUB_STEP_SUMMARY"
+
+  notes:
+    name: Put the digest in the release notes
+    needs: image
+    if: github.event_name == 'push' && needs.image.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # the release notes, nothing else
+    steps:
+      - name: Add the digest to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
           {
             echo "### Container image"
             echo
-            echo "\`${IMAGE}:${TAG}\` (CUDA, x86_64), digest \`${DIGEST}\`:"
-            echo "\`docker pull ${IMAGE}@${DIGEST}\`"
+            echo "CUDA, x86_64. Pin a RunPod template or a deployment by digest, not by tag:"
+            echo
+            echo "\`$IMAGE@$DIGEST\`"
           } >"$RUNNER_TEMP/notes.md"
-          cat "$RUNNER_TEMP/notes.md" >>"$GITHUB_STEP_SUMMARY"
           # package.yml creates the release; this run may be first, so wait for it.
           for _ in $(seq 40); do
             if gh release view "$TAG" >/dev/null 2>&1; then
@@ -93,4 +169,4 @@ jobs:
             fi
             sleep 30
           done
-          echo "::warning::no release $TAG to write the digest into; it is in the job summary"
+          echo "::warning::no release $TAG to write the digest into; the digest is in the image job's summary"

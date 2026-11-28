@@ -13,6 +13,7 @@
 
 #include "engine/providers.h"
 #include "engine/remote_helper_provider.h"
+#include "engine/remote_request.h"
 #include "fake_http.h"
 #include "provider_support.h"
 
@@ -186,7 +187,8 @@ private slots:
         pod.name = QStringLiteral("pod");
         pod.type = QStringLiteral("fugue-helper");
         pod.key = QString::fromLatin1(kKey);
-        for (const char *address : {"http://203.0.113.5:8787", "http://pod-8765.proxy.runpod.net"}) {
+        remote::setResolverForTest([](const QString &, std::function<void(const QList<QHostAddress> &)> done) { done({QHostAddress(QStringLiteral("203.0.113.5"))}); });
+        for (const char *address : {"http://203.0.113.5:8787", "http://pod-8765.proxy.runpod.net", "http://spark.ts.net"}) {
             pod.address = QString::fromLatin1(address);
             const auto remote = createProvider(pod);
             QVERIFY(remote.ok());
@@ -196,7 +198,16 @@ private slots:
             QVERIFY2(described.errors().first().message.contains(QStringLiteral("https")) || described.errors().first().hint.contains(QStringLiteral("https")),
                      qPrintable(why(described)));
         }
-        // Without a key nothing secret travels, so the same address is only unreachable here (nothing answers).
+        remote::setResolverForTest({});
+    }
+
+    void aRedirectIsAnErrorAndNeverFollowed() {
+        Host host;
+        host.op("describe", [](const QJsonObject &) { return HttpResponse{302, QByteArray()}; });
+        const auto remote = provider(host);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { remote->describe(r); });
+        QVERIFY(!described.ok());
+        QVERIFY2(described.errors().first().message.contains(QStringLiteral("redirect")), qPrintable(why(described)));
     }
 
     void aHostThatIsNotThereIsUnreachable() {

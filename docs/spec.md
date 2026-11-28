@@ -1838,7 +1838,7 @@ Servers drop finished jobs (the Omarchy image server after 600 seconds).
 | `gemini` | Google's Gemini image models (Nano Banana), from a key alone: `image.generate` and `image.edit` with pictures ([the `gemini` provider](#87-shipped-providers), #407). | M6 |
 | `replicate` | Replicate's official image models, from a token alone: `image.generate`, `image.edit` and inpainting with a mask ([the `replicate` provider](#87-shipped-providers), #407). | M6 |
 | `cloudflare` | Cloudflare Workers AI's image models, from an API token and an account id: `image.generate` and `image.edit` ([the `cloudflare` provider](#87-shipped-providers), #407). | M6 |
-| `fugue-helper` | Fugue's own out-of-process generation helper and a Fugue-managed server, started on demand, or one on a paired host or a rented GPU, at an `http://` (own network) or `https://` address ([8.10](#810-gpu-memory-and-the-helper); its container image is `helper/README.md`, "Container image"). | M5 |
+| `fugue-helper` | Fugue's own out-of-process generation helper and a Fugue-managed server, started on demand, or one on a paired host or a rented GPU, at an `https://` address, or an `http://` one on the own network (8.7 below, "A helper on a paired host") ([8.10](#810-gpu-memory-and-the-helper); its container image is `helper/README.md`, "Container image"). | M5 |
 | `comfyui` | Optional, off by default. Talks HTTP and websocket to a ComfyUI server the user installs and runs. Fugue bundles none of its code or node schemas and never starts it. | after v0.1 |
 
 The shipped providers are not special: they sit behind the same interface and registry as a
@@ -2243,10 +2243,12 @@ and speaks the protocol of 8.8 to it over `stdio`:
 `{"name": "gx10", "type": "fugue-helper", "address": "http://<tailnet address>:<port>", "key": "…"}`
 in providers.json (the key stays there, like every key). The address may be `https://` (Qt's TLS, the certificate verified, no
 error ignored: a rented GPU behind a platform's proxy, such as `https://<pod>-<port>.proxy.runpod.net`, #735). The key goes in clear
-over `http://` only to the person's own network: loopback, private (RFC 1918, `fc00::/7`), link-local and tailnet (`100.64.0.0/10`,
-Tailscale's IPv6 range) addresses and the names that resolve only there (`localhost`, `*.local`, `*.internal`, `*.ts.net`, a name
-without a dot); any other `http://` address is refused before a request is made, with `insecure_address` ("use an https:// address").
-The other providers keep `remote::keyTransportOk` (https, or this machine). It speaks the protocol of 8.8 over `http` or `https`
+over `http://` only to the person's own network, judged by addresses, never by the look of a name: an address literal must be loopback,
+private (RFC 1918), link-local, unique local (`fc00::/7`, which holds Tailscale's IPv6 range) or tailnet (`100.64.0.0/10`; an
+IPv4-mapped address by its IPv4 part; not `0.0.0.0`, not NAT64); a name is resolved just before the first keyed request, and every
+address it gives must be one of those (numeric forms such as `2130706433` or `0x7f.1` are judged by what they resolve to). Anything
+else, or a name that does not resolve, is refused before a request is made, with `insecure_address` ("use an https:// address").
+A redirect from the host is an error, never followed. The other providers keep `remote::keyTransportOk` (https, or this machine). It speaks the protocol of 8.8 over `http` or `https`
 to `fugue-helper --serve-http` ([8.10](#810-gpu-memory-and-the-helper)), which the host's owner
 runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or stops it, and
 `idle_timeout_s` means nothing for it.

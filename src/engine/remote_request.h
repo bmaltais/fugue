@@ -14,10 +14,14 @@
 // different question from loopbackHost() (the key's transport) and stays a separate function.
 
 #include <QByteArray>
+#include <QHostAddress>
 #include <QList>
 #include <QPair>
 #include <QString>
 #include <QUrl>
+
+#include <functional>
+#include <optional>
 
 class QHttpMultiPart;
 class QNetworkAccessManager;
@@ -89,12 +93,22 @@ QString originOf(const QUrl &url);
 bool loopbackHost(const QString &host);
 // Whether a key may be sent to this URL: https, or a loopback host (a fake in a test, a service on this machine).
 bool keyTransportOk(const QUrl &url);
-// The fugue-helper's wider rule (a helper on a paired host is reached over a tailnet or a LAN, #735): https, or http to
-// the person's own network: loopback, private (RFC 1918, fc00::/7, which holds Tailscale's IPv6 range), link-local and
-// tailnet (100.64/10) addresses, and the names that resolve only there (localhost, *.local, *.internal, *.ts.net, a
-// single-label name such as a MagicDNS short name). A public address or a dotted public name needs https.
+// The fugue-helper's wider rule (a helper on a paired host is reached over a tailnet or a LAN, #735): a key may go in clear
+// over http only to the person's own network. A name is never trusted by its shape: it is resolved just before the first
+// keyed request, and every address it gives must be own-network (below). https always passes.
 // keyTransportOk stays as it was for the other providers.
-bool keyMayGoInClear(const QUrl &url);
+//
+// An own-network address: loopback, private (RFC 1918), link-local, unique local (fc00::/7, which holds Tailscale's IPv6
+// range) or 100.64.0.0/10 (the tailnet); an IPv4-mapped IPv6 address by its IPv4 part. Not 0.0.0.0, not NAT64 (64:ff9b::/96).
+bool ownNetworkAddress(const QHostAddress &address);
+// Calls done(true) when the key may be sent to `url` (always from the event loop, never inside this call). Resolves
+// a host that is not an address literal; any address or a failed lookup that is not own-network gives false.
+void checkKeyMayGoInClear(const QUrl &url, std::function<void(bool)> done);
+// Whether the verdict needs no lookup, and what it is: https, or an http address literal.
+std::optional<bool> keyMayGoInClearWithoutLookup(const QUrl &url);
+// A resolver of host names, for tests: calls back with the addresses (empty: not found). Empty restores QHostInfo's.
+using Resolver = std::function<void(const QString &host, std::function<void(const QList<QHostAddress> &)>)>;
+void setResolverForTest(Resolver resolver);
 
 } // namespace remote
 } // namespace fugue
