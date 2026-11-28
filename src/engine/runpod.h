@@ -220,6 +220,8 @@ signals:
 
 private:
     struct Attempt;
+    void listPods(std::function<void(const QString &error, const QJsonArray &pods)> done);
+    void listPodsPage(const QString &cursor, const QJsonArray &sofar, int page, std::function<void(const QString &, const QJsonArray &)> done);
     void api(const QByteArray &method, const QString &path, const QByteArray &body, RunPodHttp::Done done);
     void finish(Done done, const Result<QJsonObject> &result);
     Result<QJsonObject> failure(const QString &code, const QString &message, const QString &hint = {}) const;
