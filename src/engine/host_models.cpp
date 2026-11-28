@@ -332,6 +332,26 @@ HostAvailabilityFn HostModelCache::availabilityFunction() const {
     return [this, paired](const QList<QJsonObject> &missing, const QList<QJsonObject> &local) { return availability(paired, missing, local); };
 }
 
+HostHasFn HostModelCache::hasFunction() const {
+    QList<ProviderInstance> paired;
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        for (const ProviderInstance &instance : loaded.value())
+            if (instance.enabled && isPairedHelper(instance))
+                paired.append(instance);
+    if (paired.isEmpty())
+        return {};
+    return [this, paired](const QString &host, const QJsonObject &handle) {
+        const QString hash = handle.value(QStringLiteral("hash")).toString();
+        const auto found = std::find_if(paired.cbegin(), paired.cend(), [&host](const ProviderInstance &i) { return i.name == host; });
+        if (hash.isEmpty() || found == paired.cend())
+            return HostHas::Unknown;
+        const HostModelList list = cached(*found);
+        if (!list.known() || !list.supported || !list.error.isEmpty() || list.fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) > kUsableSeconds)
+            return HostHas::Unknown;
+        return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
+    };
+}
+
 void HostModelCache::refreshStale(const QList<ProviderInstance> &instances, int ttlSeconds, const Done &changed, const Make &make) {
     for (const ProviderInstance &instance : instances)
         if (instance.enabled && isPairedHelper(instance) && stale(cached(instance), ttlSeconds))

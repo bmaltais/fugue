@@ -314,6 +314,24 @@ private slots:
                  QString("unknown_provider"));
     }
 
+    // #405: `--on` is a value option of run and of both prepare commands (a template that is not there is the error, not the option).
+    void onIsAnOptionOfRunAndPrepare() {
+        const Outcome prepare = fugue({"template", "prepare", "no-such-template", "--on", "gx10", "--json"});
+        QCOMPARE(prepare.firstCode(), QString("usage"));
+        QVERIFY(prepare.json().value("errors").toArray().first().toObject().value("message").toString().contains("no-such-template"));
+        const Outcome workflow = fugue({"workflow", "prepare", m_dir.filePath("missing.fugue"), "--on", "local", "--json"});
+        QVERIFY(!workflow.json().value("errors").toArray().first().toObject().value("message").toString().contains("--on"));
+        // A compiled graph has nothing to act on, so --on is refused there as --provider is.
+        const Outcome compiled = fugue({"compile", m_dir.filePath("good.fugue"), "--json"});
+        QFile out(m_dir.filePath("good.compiled.json"));
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(QJsonDocument(compiled.json().value("data").toObject()).toJson());
+        out.close();
+        const Outcome refused = fugue({"run", m_dir.filePath("good.compiled.json"), "--on", "gx10", "--json"});
+        QCOMPARE(refused.firstCode(), QString("usage"));
+        QVERIFY(refused.json().value("errors").toArray().first().toObject().value("message").toString().contains("--on"));
+    }
+
     void workflowDescribeReportsSinksAndWhatIsMissing() {
         Outcome o = fugue({"workflow", "describe", m_dir.filePath("good.fugue"), "--json"});
         QCOMPARE(o.exitCode, 0);

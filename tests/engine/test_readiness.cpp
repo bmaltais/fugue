@@ -233,6 +233,69 @@ private slots:
         QVERIFY(m_server->requests().isEmpty());
     }
 
+    // #405: with the workflow run on a host, that host's list counts, not this machine's files: a model that is here but not there is a
+    // "Get it on <host>" row (nothing is downloaded here); one the host has is no row; "local" and "auto" read the files here.
+    void runningOnAHostCountsTheHostsListAndOffersOnlyGetItThere() {
+        QVERIFY(QDir().mkpath(models() + "/loras"));
+        QFile local(models() + "/loras/a.safetensors");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.write(m_bytes);
+        local.close();
+        const QJsonObject here = model("a.safetensors", m_bytes, "/a.safetensors", m_bytes.size());
+        ReadinessRequest r;
+        r.models = QJsonArray{here};
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) {
+            return QList<HostFetchOffer>{{QStringLiteral("spark"), qint64(50) << 30}, {QStringLiteral("gx10"), qint64(50) << 30}};
+        };
+        HostHas answer = HostHas::Lacks;
+        e.hostHas = [&](const QString &host, const QJsonObject &) { return host == QLatin1String("gx10") ? answer : HostHas::Unknown; };
+
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty()); // auto: it is here
+        r.runOn = QStringLiteral("local");
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty());
+
+        r.runOn = QStringLiteral("gx10");
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 1); // here, but gx10 lacks it
+        const ReadinessModel &row = plan.models.first();
+        QVERIFY(row.hostOnly);
+        QCOMPARE(row.fetchOn, QStringLiteral("gx10"));
+        QCOMPARE(row.fetchOffers.size(), 1); // only the host the workflow runs on
+        QCOMPARE(row.hostFolder, QStringLiteral("loras"));
+        QCOMPARE(plan.downloadBytes, qint64(0));
+        QCOMPARE(row.entry.value("host_pin").toObject().value("host").toString(), QStringLiteral("gx10"));
+        QVERIFY(plan.headline().contains("have the host get 1 model"));
+        QVERIFY(plan.problems.isEmpty());
+
+        answer = HostHas::Has; // the host has it: nothing to get
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty());
+
+        answer = HostHas::Unknown; // its list is not known: a problem, no guess
+        plan = buildReadinessPlan(r, e);
+        QVERIFY(plan.models.isEmpty());
+        QCOMPARE(plan.problems.first().code, QStringLiteral("provider_unreachable"));
+
+        answer = HostHas::Lacks; // it cannot fetch: a problem naming it
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{}; };
+        plan = buildReadinessPlan(r, e);
+        QVERIFY(plan.models.isEmpty());
+        QVERIFY(plan.problems.first().message.contains("gx10 does not have"));
+
+        // The run fetches on the host though no file is planned here.
+        answer = HostHas::Lacks;
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}}; };
+        plan = buildReadinessPlan(r, e);
+        ReadinessRun run{packs(), m_trust.get(), m_hashes.get()};
+        QString onHost;
+        run.hostFetch = [&](const ReadinessModel &model, const std::function<void(qint64, qint64)> &, const std::function<bool()> &) {
+            onHost = model.fetchOn;
+            return Errors{};
+        };
+        QVERIFY(runReadinessPlan(plan, run).ok);
+        QCOMPARE(onHost, QStringLiteral("gx10"));
+    }
+
     // #594: a model only another branch of a Switch holds is a non-blocking row apart: not in the models, the totals, the headline
     // or empty(); a missing one with no source is no problem; chosen by the person it is a row like the others, marked optional.
     void anOptionalModelIsListedApartAndCostsNothingUntilChosen() {

@@ -267,6 +267,7 @@ struct ReadinessStores {
         env.catalog = &catalog;
         env.hostHaving = HostModelCache::shared().availabilityFunction(); // a paired host's models are not downloads (#735)
         env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
+        env.hostHas = HostModelCache::shared().hasFunction();             // "Run on" a host counts that host's list (#405)
         return env;
     }
 };
@@ -362,14 +363,20 @@ Reply templatePrepare(const Command &command, Context &context) {
     const Result<Document> document = Document::loadFile(chosen->workflow);
     if (!document)
         return Reply::failure(document.errors());
-    return prepare(requestFor(*document, context.registry, chosen->carriedPacks, chosen->folder), context, chosen->title);
+    ReadinessRequest request = requestFor(*document, context.registry, chosen->carriedPacks, chosen->folder);
+    if (command.has("on"))
+        request.runOn = command.value("on") == QLatin1String("auto") ? QString() : command.value("on");
+    return prepare(request, context, chosen->title);
 }
 
 Reply workflowPrepare(const Command &command, Context &context) {
     const Result<Document> document = Document::loadFile(command.positionals.at(0));
     if (!document)
         return Reply::failure(document.errors());
-    return prepare(requestFor(*document, context.registry, {}, QFileInfo(command.positionals.at(0)).absolutePath()), context, QFileInfo(command.positionals.at(0)).fileName());
+    ReadinessRequest request = requestFor(*document, context.registry, {}, QFileInfo(command.positionals.at(0)).absolutePath());
+    if (command.has("on"))
+        request.runOn = command.value("on") == QLatin1String("auto") ? QString() : command.value("on");
+    return prepare(request, context, QFileInfo(command.positionals.at(0)).fileName());
 }
 
 Reply packRemove(const Command &command, Context &context) {

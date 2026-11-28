@@ -25,6 +25,9 @@ public:
     explicit RunPodHelper(const ProviderInstance &instance, int pollMs = 500, QObject *parent = nullptr);
     void submit(const JobRequest &request, Reply<QString> reply) override;
     void status(const QString &job, Reply<JobStatus> reply) override;
+    // A model fetch onto the pod is activity as a job is: the idle stop never ends the pod under a long download (#405).
+    void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) override;
+    void fetchStatus(const QString &name, Reply<QJsonObject> reply) override;
 
 private:
     RunPod m_pod;

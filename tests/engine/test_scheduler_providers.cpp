@@ -126,6 +126,58 @@ void addStagedType(World &world) {
     world.kernels.add("fugue/staged", std::make_shared<StagedKernel>());
 }
 
+
+// "Run on" (#405): a node of a capability a helper can run, which any instance here offers.
+class RunOnKernel : public FakeGenerateKernel {
+public:
+    Requirement requirement(const NodeType &type, const Values &inputs) const override {
+        Requirement requirement = FakeGenerateKernel::requirement(type, inputs);
+        requirement.capability = QStringLiteral("text.encode");
+        requirement.model = {};
+        return requirement;
+    }
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> request = FakeGenerateKernel::request(context, selection);
+        request->capability = QStringLiteral("text.encode");
+        return request;
+    }
+};
+
+Description stageDescription(bool sharesFiles) {
+    Description description = imageDescription({"any"});
+    description.capabilities.first().capability = QStringLiteral("text.encode");
+    description.sharesFilesystem = sharesFiles;
+    return description;
+}
+
+// This machine and gx10 (a paired helper), both offering the stage; the graph's one node has `runOn` and `pin`.
+struct RunOnWorld {
+    World world;
+    std::shared_ptr<FakeProvider> local;
+    std::shared_ptr<FakeProvider> host;
+    RunOnWorld() {
+        world.type("fugue/stage",
+                   "'inputs': [{'name': 'prompt', 'type': 'text'}],"
+                   "'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]",
+                   nullptr);
+        world.kernels.add("fugue/stage", std::make_shared<RunOnKernel>());
+        local = world.provider("This machine", {"any"});
+        local->setDescription(stageDescription(true));
+        host = pairedHelper(world, "gx10");
+        host->setDescription([] {
+            Description description = stageDescription(false);
+            description.engine = QStringLiteral("fake@gx10");
+            return description;
+        }());
+    }
+    CompiledGraph graph(const QString &runOn, const QString &pin = {}) {
+        QJsonObject g = node("fugue/stage", {{"prompt", "a cat"}});
+        if (!pin.isEmpty())
+            g.insert("provider", pin);
+        return world.graph(QJsonObject{{"g", g}, {"s", node("fugue/save", {{"value", from("g.text")}})}}, runOn);
+    }
+};
+
 // A provider whose one job reports a preview frame and then finishes.
 class PreviewingProvider : public Provider {
 public:
@@ -949,6 +1001,94 @@ private slots:
         check = checkGraph(world.graph(nodes), world.environment());
         QCOMPARE(check.warnings.size(), 1);
         QCOMPARE(check.warnings.first().code, QStringLiteral("model_missing"));
+    }
+
+    // --- the workflow's "Run on" (#405) ---
+
+    void runOnAHostSendsAStageThereWhateverIsLocal() {
+        RunOnWorld w;
+        Run run(w.graph("gx10"), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_COMPARE(w.host->jobs().size(), 1);
+        QCOMPARE(w.local->jobs().size(), 0);
+        w.host->finish(w.host->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+    }
+
+    void runOnLocalKeepsAStageHereEvenWhenTheHostHasTheFiles() {
+        RunOnWorld w;
+        Run run(w.graph("local"), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_COMPARE(w.local->jobs().size(), 1);
+        QCOMPARE(w.host->jobs().size(), 0);
+        w.local->finish(w.local->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+    }
+
+    void runOnLocalNeverUsesAHostEvenWhenThisMachineCannotServe() {
+        RunOnWorld w;
+        w.local->setDescribeErrors({makeError("provider_unreachable", "down.")});
+        Run run(w.graph("local"), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Failed);
+        QCOMPARE(w.host->jobs().size(), 0);
+    }
+
+    void withoutARunOnTheOrderStaysAsItWas() {
+        RunOnWorld w;
+        Run run(w.graph({}), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_COMPARE(w.local->jobs().size(), 1);
+        QCOMPARE(w.host->jobs().size(), 0);
+        w.local->finish(w.local->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+    }
+
+    void aNodePinBeatsRunOn() {
+        RunOnWorld w;
+        Run run(w.graph("gx10", "This machine"), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_COMPARE(w.local->jobs().size(), 1);
+        QCOMPARE(w.host->jobs().size(), 0);
+        w.local->finish(w.local->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+    }
+
+    void runOnAHostThatIsDownRefusesTheRunWithTheReasonAndStartsNothing() {
+        RunOnWorld w;
+        w.host->setDescribeErrors({makeError("provider_unreachable", "gx10 (http://gx10.example.ts.net:8787): timed out.")});
+        Run run(w.graph("gx10"), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Failed);
+        QCOMPARE(w.local->jobs().size(), 0); // no silent fallback
+        const Errors errors = run.outcome().errors;
+        QVERIFY(!errors.isEmpty());
+        QCOMPARE(errors.first().code, QStringLiteral("provider_unreachable"));
+        QVERIFY2(errors.first().message.contains("gx10 is not answering"), qPrintable(errors.first().message));
+    }
+
+    void runOnAnUnknownNameIsUnknownProvider() {
+        RunOnWorld w;
+        Run run(w.graph("nowhere"), w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().errors.first().code, QStringLiteral("unknown_provider"));
+        QCOMPARE(w.local->jobs().size(), 0);
+    }
+
+    void aNonStageNodeIgnoresRunOn() {
+        World world;
+        const auto local = world.provider("This machine", {"flux"});
+        const auto host = pairedHelper(world, "gx10");
+        Run run(world.graph(generateGraph("a cat"), "gx10"), world.folder(), world.environment());
+        run.start();
+        QTRY_COMPARE(local->jobs().size(), 1); // image.generate is not a stage a helper runs
+        QCOMPARE(host->jobs().size(), 0);
+        local->finish(local->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
     }
 
     // --- model files that are not on this machine (#395) ---

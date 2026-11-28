@@ -51,6 +51,7 @@ struct RunCompileRequest {
     QString entered;  // the group instance the canvas shows (CompileOptions::entered)
     QString from;     // "run from here": a path id (CompileOptions::from)
     QList<InputOverride> overrides; // CompileOptions::overrides
+    QString runOn;    // `--on`: replaces the workflow's "Run on" (graph.run_on) for this compile; "auto" clears it
 };
 
 // `registry` gets the providers (Registry::setProviders), so pass one a run does not use at

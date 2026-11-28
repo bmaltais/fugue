@@ -267,6 +267,7 @@ Popup {
                                 hostChosen: hasHostOffer ? modelData.fetchOn : ""
                                 hostLine: hasHostOffer ? (modelData.fetchOffers.find(offer => offer.host === modelData.fetchOn) || modelData.fetchOffers[0]).line : ""
                                 hostPinned: hasHostOffer && modelData.fetchPinned === true
+                                hostRequired: hasHostOffer && modelData.hostOnly === true
                                 hostLocked: sheet.view.busy === true || sheet.sheetModel.phase !== "review"
                                 onHostMoved: host => sheet.sheetModel.setFetchHost(modelData.hash, host)
                                 canDeletePartial: modelData.partial === true && !running

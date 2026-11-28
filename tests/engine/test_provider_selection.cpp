@@ -528,6 +528,15 @@ private slots:
         QCOMPARE(selectProvider(candidates, requirement)->instance, QStringLiteral("gx10"));
     }
 
+    void runLocalNeverChoosesAPairedHostEvenWhenThisMachineIsFirstDown() {
+        QList<Candidate> candidates = localAndHost(true);
+        Requirement requirement = wants("image.generate");
+        requirement.runLocal = true;
+        QCOMPARE(selectProvider(candidates, requirement)->instance, QStringLiteral("This machine"));
+        candidates[0].description = Result<Description>(makeError("provider_unreachable", "down."));
+        QVERIFY(!selectProvider(candidates, requirement)); // no silent move to gx10
+    }
+
     void modelFilesHereKeepTheOrderEvenWithAPairedHelper() {
         const auto chosen = selectProvider(localAndHost(true), wants("image.generate"));
         QVERIFY(chosen);

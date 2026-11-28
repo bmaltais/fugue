@@ -595,7 +595,14 @@ SilentHelpers silentPairedHelpers(const QList<Candidate> &candidates, const QStr
     return silent;
 }
 
-Result<Selection> selectProvider(const QList<Candidate> &candidates, const Requirement &requirement) {
+Result<Selection> selectProvider(const QList<Candidate> &all, const Requirement &requirement) {
+    QList<Candidate> thisMachine;
+    if (requirement.runLocal) { // "Run on: This computer" (#405): no paired helper, no pod, however the files lie
+        for (const Candidate &candidate : all)
+            if (!isPairedHelper(candidate.instance) && candidate.instance.type != QLatin1String("runpod"))
+                thisMachine.append(candidate);
+    }
+    const QList<Candidate> &candidates = requirement.runLocal ? thisMachine : all;
     const QString pin = requirement.nodePin.isEmpty() ? requirement.workflowPin : requirement.nodePin;
     if (!pin.isEmpty()) {
         const Candidate *pinned = nullptr;

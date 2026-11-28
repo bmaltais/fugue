@@ -128,6 +128,7 @@ ReadinessPlan ReadinessSheet::buildPlan(bool withChoices) const {
     env.catalog = &catalog;
     env.hostHaving = HostModelCache::shared().availabilityFunction(); // a paired host's models are not downloads (#735)
     env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
+    env.hostHas = HostModelCache::shared().hasFunction();             // "Run on" a host counts that host's list (#405)
     {
         // Lists older than a few minutes are asked again without waiting; the plan is read again when they answer.
         QList<ProviderInstance> helpers;
@@ -188,8 +189,8 @@ void ReadinessSheet::rebuild() {
     // The files of the same weights: each model that has one starts on "Use my file" (the sheet is the explicit yes; nothing happens before it).
     m_offers.clear();
     for (const ReadinessModel &m : m_plan.models) {
-        if (m.optional)
-            continue; // the person asked for the download: no second question
+        if (m.optional || m.hostOnly)
+            continue; // the person asked for the download: no second question; a host-only row has no file to use here
         const QString hash = m.entry.value(QStringLiteral("hash")).toString();
         const QVariantMap offer = m_useSource && !hash.isEmpty() ? m_useSource(hash) : QVariantMap();
         if (offer.isEmpty())
@@ -232,6 +233,8 @@ void ReadinessSheet::setFetchHost(const QString &hash, const QString &host) {
         return;
     if (!host.isEmpty() && std::none_of(row->fetchOffers.cbegin(), row->fetchOffers.cend(), [&host](const HostFetchOffer &offer) { return offer.host == host; }))
         return;
+    if (host.isEmpty() && row->hostOnly)
+        return; // the workflow runs on that host: there is no "download here"
     if (host.isEmpty())
         m_fetchOn.remove(hash);
     else
@@ -746,7 +749,7 @@ void ReadinessSheet::publish() {
                               {"error", m_rowErrors.value(hash)},
                               {"fraction", fraction},
                               // "Get it on <host>" (#735 step 2): the hosts that can fetch it, the one chosen, and the line that says what it does.
-                              {"fetchOffers", fetchOffers}, {"fetchOn", fetchOn}, {"fetchLocked", disk},
+                              {"fetchOffers", fetchOffers}, {"fetchOn", fetchOn}, {"fetchLocked", disk}, {"hostOnly", m.hostOnly},
                               {"fetchPinned", !fetchOn.isEmpty() && m.entry.value(QStringLiteral("host_pin")).toObject().value(QStringLiteral("host")).toString() == fetchOn}};
     }
     view["models"] = models;

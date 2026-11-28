@@ -617,6 +617,8 @@ QJsonObject graphJson(const Graph &graph) {
     o.insert("nodes", nodesJson(graph.nodes));
     if (!graph.provider.isEmpty())
         o.insert("provider", graph.provider);
+    if (!graph.runOn.isEmpty())
+        o.insert("run_on", graph.runOn);
     return o;
 }
 
@@ -905,8 +907,13 @@ std::optional<Document> documentFromJson(const QJsonObject &json, Errors &errors
             c.fail(QStringLiteral("\"graph.provider\" must be the name of a provider instance, not %1.")
                        .arg(shown(provider)));
         document.graph.provider = provider.toString();
+        const QJsonValue runOn = g.value("run_on");
+        if (!runOn.isUndefined() && (!runOn.isString() || runOn.toString().isEmpty()))
+            c.fail(QStringLiteral("\"graph.run_on\" must be \"auto\", \"local\" or the name of a provider instance, not %1.")
+                       .arg(shown(runOn)));
+        document.graph.runOn = runOn.toString() == QLatin1String("auto") ? QString() : runOn.toString();
         for (auto it = g.begin(); it != g.end(); ++it)
-            if (it.key() != "nodes" && it.key() != "provider")
+            if (it.key() != "nodes" && it.key() != "provider" && it.key() != "run_on")
                 document.graph.extra.insert(it.key(), it.value());
     }
 

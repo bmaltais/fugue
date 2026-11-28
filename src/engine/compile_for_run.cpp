@@ -26,6 +26,7 @@ Compilation compileForRun(const Document &document, Registry &registry, const Ru
     options.target = request.target;
     options.from = request.from;
     options.provider = request.provider;
+    options.runOn = request.runOn;
     options.entered = request.entered;
     options.overrides = request.overrides;
     if (setup.registerProviders)

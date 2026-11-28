@@ -61,6 +61,10 @@ struct ReadinessRequest {
     // person chose one (its hash is in `optionalChosen`): then it is a row of the plan like the others, marked `optional`.
     QJsonArray optionalModels;
     QSet<QString> optionalChosen;
+    // The workflow's "Run on" (#405): a host's name. The models the helper-run nodes read are then counted by that host's list, not by this
+    // machine's files, and each it lacks is a row to get on it (`hostOnly`). Empty, "auto" and "local": the plan is as it was.
+    QString runOn;
+    bool runsOnHost() const { return !runOn.isEmpty() && runOn != QLatin1String("auto") && runOn != QLatin1String("local"); }
 };
 
 // The packs a document uses (TrustStore::packsUsed), each with where to get it: the carried pack's
@@ -113,6 +117,9 @@ struct ReadinessModel {
     // nothing is downloaded here.
     QList<HostFetchOffer> fetchOffers;
     QString fetchOn;
+    // The workflow runs on `fetchOn`'s host ("Run on", #405): the file is wanted there whatever is on this machine, so the only way to
+    // get it is "Get it on <host>"; "Download here" is not offered. Nothing is written here.
+    bool hostOnly = false;
     QString sourceUrl;      // where the file comes from, as the workflow records it
     QString hostFolder;     // the host's folder for its type ("diffusion_models"); empty when not known (deferred)
     // The host's name for the file ("diffusion_models/z.gguf"), and what a host is asked to fetch.
@@ -188,6 +195,8 @@ struct ReadinessEnv {
     // The paired hosts that can fetch a source themselves (engine/host_fetch.h): a missing model with a source is offered "Get it on <host>".
     // Null: none is offered. Reads kept lists only.
     HostFetchFn hostFetch;
+    // The named host's own list (HostModelCache::hasFunction), for a request that runs on a host (ReadinessRequest::runOn).
+    HostHasFn hostHas;
     // Free bytes where a folder is (a folder that does not exist yet counts as its parent); default QStorageInfo.
     std::function<qint64(const QString &)> freeSpace;
     // What a folder pack's copy prints and `cancelled` to stop it. May be null.
