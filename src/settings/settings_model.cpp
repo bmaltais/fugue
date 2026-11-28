@@ -24,6 +24,7 @@
 #include "engine/paths.h"
 #include "engine/project.h"
 #include "engine/providers_file.h"
+#include "engine/runpod.h"
 #include "engine/template_feed.h"
 #include "engine/template_search.h"
 #include "settings/provider_presets.h"
@@ -106,6 +107,18 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         fields.append({QStringLiteral("image_models"), false, QCoreApplication::translate("fugue::SettingsModel", "More models"), QCoreApplication::translate("fugue::SettingsModel", "Extra @cf/ model ids, separated by commas"), true, false});
         fields.append({QStringLiteral("timeout_s"), false, QCoreApplication::translate("fugue::SettingsModel", "Timeout (seconds)"), QCoreApplication::translate("fugue::SettingsModel", "Empty is 120"), true, false});
     }
+    if (instance.type == QLatin1String("runpod")) {
+        // The RunPod provider's settings (spec 8.7, The `runpod` provider). The GPU list has its own picker; the key is the row's Key.
+        const auto say = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
+        fields.append({QStringLiteral("volume_id"), false, say("Network volume"), say("Keeps your models between pods; empty for none"), false, false});
+        fields.append({QStringLiteral("datacenter"), false, say("Volume data center"), say("Where the volume is, such as EU-RO-1"), false, false});
+        fields.append({QStringLiteral("idle_minutes"), false, say("Stop after idle minutes"), say("Empty is 10"), false, false});
+        fields.append({QStringLiteral("budget_usd"), false, say("Budget per session (USD)"), say("The pod is ended when it has cost this; empty is no limit"), false, false});
+        fields.append({QStringLiteral("gpus"), false, say("GPU types"), say("Ids in order of preference, separated by commas"), true, false});
+        fields.append({QStringLiteral("cloud"), false, say("Cloud"), say("SECURE (the default; network volumes need it) or COMMUNITY"), true, false});
+        fields.append({QStringLiteral("image"), false, say("Image"), say("Empty is this Fugue's helper image"), true, false});
+        fields.append({QStringLiteral("container_disk_gb"), false, say("Container disk (GB)"), say("Empty is 40"), true, false});
+    }
     if (instance.type == QLatin1String("http"))
         for (const char *name : {"api", "image_models", "text_models", "timeout_s"})
             fields.append({QLatin1String(name), false});
@@ -134,6 +147,16 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     connect(this, &SettingsModel::changed, &m_packs, &PacksModel::refresh);
     loadSettings();
     loadProviders();
+    // A pod that comes up or goes changes its row's status; a new volume is written into the instance's settings.
+    connect(&m_runpod, &RunPodModel::upChanged, this, &SettingsModel::providersChanged);
+    connect(&m_runpod, &RunPodModel::volumeCreated, this, [this](const QString &name, const QString &id, const QString &dataCenter) {
+        for (int row = 0; row < m_instances.size(); ++row)
+            if (m_instances.at(row).name == name) {
+                setProviderField(row, QStringLiteral("volume_id"), id);
+                setProviderField(row, QStringLiteral("datacenter"), dataCenter);
+                break;
+            }
+    });
 }
 
 void SettingsModel::attach(Translator *translator, CanvasModel *canvas, const Registry *registry, Theme *theme) {
@@ -238,6 +261,7 @@ void SettingsModel::loadProviders() {
     const Result<QList<ProviderInstance>> loaded = loadProviderInstances(m_providersPath);
     if (loaded) {
         m_instances = loaded.value();
+        m_runpod.refresh();
         return;
     }
     QStringList lines;
@@ -535,7 +559,7 @@ QVariantList SettingsModel::providers() const {
         QStringList keywords;
         bool freeTier = false;
         for (const ProviderPreset &preset : knownProviderPresets())
-            if (preset.type == instance.type && preset.address == instance.address && (!preset.keyUrl.isEmpty() || !preset.privacy.isEmpty())) {
+            if (preset.type == instance.type && (preset.address == instance.address || instance.type == QLatin1String("runpod")) && (!preset.keyUrl.isEmpty() || !preset.privacy.isEmpty())) {
                 keyUrl = preset.keyUrl;
                 privacy = preset.privacy;
                 presetId = preset.id;
@@ -550,16 +574,21 @@ QVariantList SettingsModel::providers() const {
         const QString placement = where == Placement::ThisMachine ? QStringLiteral("machine")
                                   : where == Placement::OwnHost ? QStringLiteral("network") : QStringLiteral("cloud");
         // A key is needed by every off-machine service and by a Fugue helper on another machine (the built-in one has no address); else optional.
+        const bool isRunPod = instance.type == QLatin1String("runpod");
+        const bool keySet = isRunPod ? !RunPodSecrets().apiKey().isEmpty() : !instance.key.isEmpty(); // RunPod's key is in runpod-secrets.json
+        const bool podUp = isRunPod && loadRunPodState(instance.name).active();
         const bool keyRequired = placement == QLatin1String("cloud") || (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty());
         // What the row says: Off beats everything; else what blocks it (it is "strong"), else Ready.
         QString status = QStringLiteral("ready");
         if (!instance.enabled)
             status = QStringLiteral("off");
-        else if (keyRequired && instance.key.isEmpty())
+        else if (keyRequired && !keySet)
             status = QStringLiteral("needsKey");
+        else if (podUp)
+            status = QStringLiteral("podUp");
         else if (!missingRequired.isEmpty())
             status = QStringLiteral("needsAccount");
-        const QString statusText = status == QLatin1String("off") ? tr("Off") : status == QLatin1String("needsKey") ? tr("Needs a key")
+        const QString statusText = status == QLatin1String("off") ? tr("Off") : status == QLatin1String("needsKey") ? tr("Needs a key") : status == QLatin1String("podUp") ? tr("Pod running")
                                    : status == QLatin1String("needsAccount") ? tr("Needs the account id") : tr("Ready");
         list.append(QVariantMap{{"name", instance.name},
                                 {"type", instance.type},
@@ -577,10 +606,11 @@ QVariantList SettingsModel::providers() const {
                                 {"keyRequired", keyRequired},
                                 {"status", status},
                                 {"statusText", statusText},
-                                {"statusStrong", status != QLatin1String("ready") && status != QLatin1String("off")},
+                                {"statusStrong", status != QLatin1String("ready") && status != QLatin1String("off")}, // a running pod bills: it stands out
                                 {"address", instance.address},
                                 {"enabled", instance.enabled},
-                                {"keySet", !instance.key.isEmpty()},
+                                {"keySet", keySet},
+                                {"runpod", isRunPod},
                                 {"saved", m_providersSaved},
                                 {"fields", fields}});
     }
@@ -640,6 +670,12 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         if (value.typeId() != QMetaType::Bool)
             return tr("enabled is on or off.");
         instance.enabled = value.toBool();
+    } else if (field == QLatin1String("key") && instance.type == QLatin1String("runpod")) {
+        // RunPod's key is kept in runpod-secrets.json (0600), never in providers.json.
+        if (const Errors saved = RunPodSecrets().setApiKey(value.toString()); !saved.isEmpty())
+            return saved.first().message;
+        emit providersChanged();
+        return {};
     } else if (field == QLatin1String("key")) {
         instance.key = value.toString().trimmed();
     } else if (field == QLatin1String("type")) {

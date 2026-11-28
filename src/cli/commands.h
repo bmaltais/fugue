@@ -102,6 +102,12 @@ ReadinessPlan readinessPlanFor(const ReadinessRequest &request, Context &context
 Reply cacheStatus(const Command &command, Context &context);
 Reply cacheClear(const Command &command, Context &context);
 
+// runpod.cpp: `runpod status|gpus|start|stop|terminate` (13.1, 8.7): the pod a runpod provider instance rents. Start asks a person first.
+Reply runpodStatus(const Command &command, Context &context);
+Reply runpodGpus(const Command &command, Context &context);
+Reply runpodStart(const Command &command, Context &context);
+Reply runpodStop(const Command &command, Context &context);
+
 // settings.cpp: `settings list`, each setting in effect with where its value comes from (1.4.2).
 Reply settingsList(const Command &command, Context &context);
 

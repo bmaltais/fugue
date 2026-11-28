@@ -5,6 +5,7 @@
 #include "engine/fal_provider.h"
 #include "engine/gemini_provider.h"
 #include "engine/replicate_provider.h"
+#include "engine/runpod_provider.h"
 #include "engine/http_provider.h"
 #include "engine/json.h"
 #include "engine/paths.h"
@@ -255,8 +256,13 @@ Result<QList<ProviderInstance>> loadProviderInstances(const QString &path) {
 
 Result<QList<ProviderInstance>> loadProviderInstances(const QString &path, const OmarchyPaths &omarchy) {
     const Result<QJsonObject> document = readJsonObject(path);
-    if (document)
-        return parseProviderInstances(document.value());
+    if (document) {
+        Result<QList<ProviderInstance>> parsed = parseProviderInstances(document.value());
+        if (!parsed)
+            return parsed;
+        // A RunPod instance with a ready pod carries its helper's address and key (never written back: providerInstancesJson).
+        return Result<QList<ProviderInstance>>(resolveRunPodInstances(parsed.value()), parsed.warnings());
+    }
     if (document.error().code == QLatin1String("file_not_found") && !QFileInfo::exists(path))
         return Result<QList<ProviderInstance>>(defaultProviderInstances(omarchy));
     // Unreadable or corrupt is never taken for missing: the user's instances and keys
@@ -395,6 +401,11 @@ Result<std::shared_ptr<Provider>> createProvider(const ProviderInstance &instanc
         return Result<std::shared_ptr<Provider>>(std::make_shared<ReplicateProvider>(instance));
     if (instance.type == QLatin1String("cloudflare"))
         return Result<std::shared_ptr<Provider>>(std::make_shared<CloudflareProvider>(instance));
+    if (instance.type == QLatin1String("runpod")) {
+        if (!instance.address.isEmpty())
+            return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodHelper>(instance));
+        return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodIdleProvider>(instance));
+    }
     if (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty())
         return Result<std::shared_ptr<Provider>>(std::make_shared<RemoteHelperProvider>(instance));
     if (instance.type == QLatin1String("fugue-helper")) {
@@ -438,7 +449,8 @@ bool sameModel(const QJsonObject &requested, const QJsonObject &offered) {
 }
 
 bool isPairedHelper(const ProviderInstance &instance) {
-    if (instance.type != QLatin1String("fugue-helper") || instance.address.isEmpty())
+    // A RunPod pod that is up answers as a helper at its proxy address; one that is not has no address and is no host yet (8.7).
+    if ((instance.type != QLatin1String("fugue-helper") && instance.type != QLatin1String("runpod")) || instance.address.isEmpty())
         return false;
     const QString host = QUrl(instance.address).host();
     return !(host == QLatin1String("localhost") || host == QLatin1String("::1") || host.startsWith(QLatin1String("127.")));

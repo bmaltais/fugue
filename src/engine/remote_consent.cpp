@@ -6,6 +6,7 @@
 #include "engine/fal_provider.h"
 #include "engine/gemini_provider.h"
 #include "engine/replicate_provider.h"
+#include "engine/runpod.h"
 #include "engine/remote_request.h"
 #include "engine/json.h"
 #include "engine/node_type.h"
@@ -74,6 +75,9 @@ QString effectiveAddress(const ProviderInstance &instance) {
     // Cloudflare's API is the default of a `cloudflare` instance, for the same reason.
     if (instance.type == QLatin1String("cloudflare"))
         return cloudflareAddress(instance);
+    // A RunPod pod's proxy address is made up when it starts, but it is RunPod's whether or not a pod is up: always off-machine.
+    if (instance.type == QLatin1String("runpod"))
+        return QStringLiteral("https://api.runpod.io");
     static const QStringList builtin{QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper")};
     if (builtin.contains(instance.type))
         return {};
@@ -87,6 +91,11 @@ QString effectiveAddress(const ProviderInstance &instance) {
 }
 
 QString hostOf(const ProviderInstance &instance) {
+    // The question names RunPod and the GPU the pod would run on (8.2, 8.7): "RunPod (RunPod, NVIDIA GeForce RTX 4090) gets ...".
+    if (instance.type == QLatin1String("runpod")) {
+        const QStringList gpus = RunPodSettings::fromInstance(instance).gpus;
+        return QStringLiteral("a RunPod pod on %1").arg(gpus.isEmpty() ? QStringLiteral("a GPU of your choice") : gpus.first());
+    }
     const QString address = effectiveAddress(instance).trimmed();
     return address.isEmpty() ? QString() : urlOf(address).host();
 }
@@ -96,6 +105,8 @@ Placement placementOfHost(const ProviderInstance &instance, const QString &host)
 }
 
 Placement placementOf(const ProviderInstance &instance) {
+    if (instance.type == QLatin1String("runpod"))
+        return Placement::OffMachine; // a rented pod at RunPod, up or not
     const Placement placement = placementOfHost(instance, hostOf(instance));
     // A fal instance's key and pictures also go to its storage host: the more remote of the two decides.
     if (instance.type == QLatin1String("fal"))
@@ -121,6 +132,11 @@ QString consentFingerprint(const ProviderInstance &instance) {
     QString address = effectiveAddress(instance).trimmed().toLower();
     while (address.endsWith(QLatin1Char('/')))
         address.chop(1);
+    // For RunPod what was agreed to is the cloud and the first GPU: another one asks again.
+    if (instance.type == QLatin1String("runpod")) {
+        const RunPodSettings settings = RunPodSettings::fromInstance(instance);
+        address += QLatin1Char('|') + settings.cloud.toLower() + QLatin1Char('|') + settings.gpus.value(0).toLower();
+    }
     // The storage host of a fal instance is part of what was agreed to.
     if (instance.type == QLatin1String("fal"))
         address += QLatin1Char('|') + falRestAddress(instance).toLower();

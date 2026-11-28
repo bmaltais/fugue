@@ -48,6 +48,10 @@ QList<ProviderPreset> knownProviderPresets() {
           QStringLiteral("https://dash.cloudflare.com/profile/api-tokens"), QCoreApplication::translate("fugue::ProviderPresets", "FLUX image models on Cloudflare, with a free daily allowance"),
           {QStringLiteral("flux")});
     rows.last().freeTier = true;
+    // RunPod rents a GPU pod that runs the Fugue helper (the `runpod` type, spec 8.7): its address is the pod's, made up while it is up.
+    cloud(QStringLiteral("runpod"), QStringLiteral("RunPod"), QStringLiteral("runpod"), {},
+          QStringLiteral("https://console.runpod.io/user/settings"), QCoreApplication::translate("fugue::ProviderPresets", "Rent a GPU by the second, running Fugue's helper"),
+          {QStringLiteral("gpu"), QStringLiteral("pod"), QStringLiteral("rent")});
     cloud(QStringLiteral("openai"), QStringLiteral("OpenAI"), QStringLiteral("http"), QStringLiteral("https://api.openai.com/v1"),
           QStringLiteral("https://platform.openai.com/settings/organization/api-keys"), QCoreApplication::translate("fugue::ProviderPresets", "GPT image and text models"),
           {QStringLiteral("gpt-image")});
