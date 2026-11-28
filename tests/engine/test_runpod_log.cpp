@@ -145,6 +145,24 @@ private slots:
         QCOMPARE(m_retries, (QList<int>{1000, 2000}));
     }
 
+    // A stream that opens and closes without a line keeps backing off (no reconnect every second against the shared
+    // rate limit); a line resets the wait.
+    void anEmptyStreamKeepsBackingOffAndALineResetsIt() {
+        make();
+        m_log->start("pod123");
+        m_wires[0]->calls.head(200, {});
+        m_wires[0]->calls.finished({});
+        QTRY_COMPARE(m_wires.size(), 2);
+        m_wires[1]->calls.head(200, {});
+        m_wires[1]->calls.finished({});
+        QTRY_COMPARE(m_wires.size(), 3);
+        m_wires[2]->calls.head(200, {});
+        m_wires[2]->calls.data(sse("2026-06-01T12:02:03Z/000000000001", "container", "up"));
+        m_wires[2]->calls.finished({});
+        QTRY_COMPARE(m_wires.size(), 4);
+        QCOMPARE(m_retries, (QList<int>{1000, 2000, 1000}));
+    }
+
     void tooManyRequestsWaitsForRetryAfter() {
         make();
         m_log->start("pod123");

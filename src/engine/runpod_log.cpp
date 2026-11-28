@@ -206,8 +206,7 @@ void RunPodLog::connectNow() {
         if (generation != m_generation)
             return;
         if (status == 200) {
-            m_got200 = true;
-            m_attempt = 0;
+            m_got200 = true; // the wait resets only when a line comes: a stream that opens and closes empty keeps backing off
             setState(QStringLiteral("streaming"));
             return;
         }
@@ -237,6 +236,7 @@ void RunPodLog::connectNow() {
                 continue;
             if (!event.id.isEmpty())
                 m_lastId = event.id;
+            m_attempt = 0;
             emit line(lineOf(event.data));
         }
     };
