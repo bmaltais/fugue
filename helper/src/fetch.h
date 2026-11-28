@@ -358,6 +358,15 @@ public:
     }
 
     // One download by "name", or (no name) the cache and every download this run knows.
+    // A download is queued or running (the idle stop of the pod does not end the pod under it, runpod_idle.h).
+    bool working() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &entry : m_fetches)
+            if (entry.second->state == "queued" || entry.second->state == "running")
+                return true;
+        return false;
+    }
+
     json status(const json &body) const {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (body.contains("name") && body["name"].is_string()) {

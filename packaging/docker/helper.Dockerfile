@@ -25,7 +25,7 @@ RUN FUGUE_PACKAGE_IN_CONTAINER=1 FUGUE_JOBS="${FUGUE_JOBS}" CCACHE_DIR=/ccache b
 
 FROM docker.io/nvidia/cuda:12.9.1-runtime-ubuntu22.04@sha256:d90541b92124899904e0860a4ac1955606b3bc45ad6cc9dab16567fd1111e326
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends libgomp1 libssl3 ca-certificates \
+ && apt-get install -y -qq --no-install-recommends libgomp1 libssl3 ca-certificates util-linux \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 --shell /usr/sbin/nologin fugue \
  && mkdir -p /workspace/models /workspace/cache \
@@ -39,7 +39,7 @@ RUN ! env -u LD_LIBRARY_PATH ldd /usr/local/bin/fugue-helper-cuda | grep 'not fo
 LABEL org.opencontainers.image.source="https://github.com/bmaltais/fugue" \
       org.opencontainers.image.description="fugue-helper (CUDA): Fugue's generation helper, serving over HTTP" \
       org.opencontainers.image.licenses="MIT"
-USER fugue
+# Root at start: the entrypoint makes the volume folders for uid 10001, then drops to it with no capabilities (setpriv) before the helper runs.
 ENV FUGUE_MODELS=/workspace/models PORT=8765
 EXPOSE 8765
 VOLUME /workspace

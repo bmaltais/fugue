@@ -131,6 +131,7 @@
 #include "engine_error.h"
 #include "fetch.h"
 #include "restore.h"
+#include "runpod_idle.h"
 #include "sha256.h"
 #include "strength_args.h"
 
@@ -1662,6 +1663,8 @@ public:
 
     // Over HTTP: the downloads by source (`fetch`, fetch.h); null: the helper fetches nothing.
     void setFetcher(fugue_helper::Fetcher *fetcher) { m_fetcher = fetcher; }
+    // Over HTTP on a RunPod pod: the idle stop (runpod_idle.h) is told of each request that counts as activity.
+    void setIdleStop(fugue_helper::IdleStop *idle) { m_idle = idle; }
     // A job is queued or running: the files it may use are not removed from the fetch cache.
     bool busy() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -1721,7 +1724,9 @@ public:
             reply(res, {{"error", errorJson("helper_failed", "the helper failed on this request")}});
         });
         auto post = [&](const char *name, std::function<json(const json &)> call) {
-            http.Post(std::string("/fugue/v1/") + name, [call](const httplib::Request &req, httplib::Response &res) {
+            http.Post(std::string("/fugue/v1/") + name, [this, name, call](const httplib::Request &req, httplib::Response &res) {
+                if (m_idle && fugue_helper::countsAsActivity(name))
+                    m_idle->touch();
                 json body = json::object();
                 if (!req.body.empty()) {
                     body = json::parse(req.body, nullptr, false);
@@ -1765,6 +1770,8 @@ public:
             });
         post("shutdown", [](const json &) { return json::object(); }); // the host runs the server
         http.Get(R"(/fugue/v1/result/([^/]+)/(\d+))", [this](const httplib::Request &req, httplib::Response &res) {
+            if (m_idle)
+                m_idle->touch();
             const std::string file = fileOf(req.matches[1], std::stoul(req.matches[2]));
             std::ifstream in(file, std::ios::binary);
             if (file.empty() || !in)
@@ -1796,6 +1803,8 @@ private:
         json error;
         bool cancel = false;
     };
+
+    fugue_helper::IdleStop *m_idle = nullptr;
 
     static json fetchOff() { return {{"error", errorJson("fetch_disabled", "this helper has no --cache folder, so it fetches nothing")}}; }
 
@@ -2294,6 +2303,7 @@ void logToStderr(enum sd_log_level_t level, const char *text, void *) {
 // --serve-http: reads the key and the model roots, then serves until killed.
 int serveHttp(int argc, char **argv) {
     std::string address, keyFile, models, cache, fetchHosts, fetchTestBase;
+    fugue_helper::IdleConfig idleConfig;
     double cacheMaxGb = 0;
     int port = 0;
     for (int i = 2; i < argc; ++i) {
@@ -2319,6 +2329,14 @@ int serveHttp(int argc, char **argv) {
             fetchHosts = value;
         else if (flag == "--fetch-test-base")
             fetchTestBase = value;
+        else if (flag == "--idle-terminate-minutes")
+            idleConfig.idleMinutes = std::atoi(value.c_str());
+        else if (flag == "--runpod-key-file")
+            idleConfig.keyFile = value;
+        else if (flag == "--runpod-pod-id")
+            idleConfig.podId = value;
+        else if (flag == "--runpod-api-base")
+            idleConfig.apiBase = value; // a test option: IdleStop::check allows only a loopback one
         else {
             std::fprintf(stderr, "fugue-helper: unknown option %s\n", flag.c_str());
             return 2;
@@ -2442,6 +2460,13 @@ int serveHttp(int argc, char **argv) {
         if (!fetcher.enabled())
             std::fprintf(stderr, "fugue-helper: this build has no TLS, so --cache fetches nothing\n");
         server.setFetcher(&fetcher);
+    }
+    std::unique_ptr<fugue_helper::IdleStop> idle;
+    if (idleConfig.idleMinutes > 0) {
+        idle = std::make_unique<fugue_helper::IdleStop>(idleConfig, [&server, &fetcher] { return server.busy() || fetcher.working(); });
+        server.setIdleStop(idle.get());
+        idle->start();
+        std::fprintf(stderr, "fugue-helper: this pod is ended after %d idle minutes (pod %s)\n", idleConfig.idleMinutes, idleConfig.podId.c_str());
     }
     return server.serveHttp(address, port, key);
 }
