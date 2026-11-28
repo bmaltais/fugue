@@ -46,6 +46,8 @@ struct FakeRunPod {
     int actionStatus = 204;
     int actionCalls = 0;
     QString podStatusOverride;
+    int extraPages = 0;      // the list is cursor-paginated: this many more pages follow the first (each with a pod that is a stray)
+    bool endlessPages = false; // every page says there is another
 
     bool start() {
         if (!server.listen())
@@ -78,15 +80,30 @@ struct FakeRunPod {
         });
         server.on("POST", "/proxy/pod123/fugue/v1/submit", [](const HttpRequest &) { return HttpResponse{200, R"({"job":"j1"})"}; });
         server.on("POST", "/v2/pods/pod123/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{actionStatus, {}}; });
-        server.on("GET", "/v2/pods", [this](const HttpRequest &) {
-            QJsonArray pods{QJsonObject{{"id", "stray1abc"}, {"name", "fugue-helper-" + runPodSlug("RunPod") + "-aaaa"}, {"status", "RUNNING"}},
-                            QJsonObject{{"id", "other1abc"}, {"name", "someone-elses"}, {"status", "RUNNING"}},
-                            QJsonObject{{"id", "mate1abc"}, {"name", "fugue-helper-" + runPodSlug("Other") + "-bbbb"}, {"status", "RUNNING"}}};
-            if (createMakes)
-                pods.append(QJsonObject{{"id", "pod123"}, {"name", lastName}, {"status", "RUNNING"}});
-            return HttpResponse{200, QJsonDocument(pods).toJson()};
-        });
+        const auto page = [this](int n) {
+            return [this, n](const HttpRequest &) {
+                QJsonArray pods;
+                if (n == 0) {
+                    pods = QJsonArray{QJsonObject{{"id", "stray1abc"}, {"name", "fugue-helper-" + runPodSlug("RunPod") + "-aaaa"}, {"status", "RUNNING"}},
+                                      QJsonObject{{"id", "other1abc"}, {"name", "someone-elses"}, {"status", "RUNNING"}},
+                                      QJsonObject{{"id", "mate1abc"}, {"name", "fugue-helper-" + runPodSlug("Other") + "-bbbb"}, {"status", "RUNNING"}}};
+                } else {
+                    pods.append(QJsonObject{{"id", QString("stray%1abc").arg(n + 1)}, {"name", "fugue-helper-" + runPodSlug("RunPod") + "-p" + QString::number(n)}, {"status", "RUNNING"}});
+                }
+                if (createMakes && n == extraPages)
+                    pods.append(QJsonObject{{"id", "pod123"}, {"name", lastName}, {"status", "RUNNING"}});
+                if (extraPages == 0 && !endlessPages)
+                    return HttpResponse{200, QJsonDocument(pods).toJson()}; // a bare list
+                const bool more = endlessPages || n < extraPages;
+                return HttpResponse{200, QJsonDocument(QJsonObject{{"pods", pods}, {"pagination", QJsonObject{{"nextCursor", more ? QJsonValue(QString("c+%1/=").arg(n + 1)) : QJsonValue()}, {"hasNextPage", more}}}}).toJson()};
+            };
+        };
+        server.on("GET", "/v2/pods", page(0));
+        for (int n = 1; n <= 25; ++n)
+            server.on("GET", "/v2/pods?cursor=" + QUrl::toPercentEncoding(QString("c+%1/=").arg(n)), page(n));
         server.on("POST", "/v2/pods/ab12/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{500, "no", "text/plain"}; });
+        for (int n = 2; n <= 4; ++n)
+            server.on("POST", QString("/v2/pods/stray%1abc/action").arg(n).toUtf8(), [this](const HttpRequest &) { ++actionCalls; return HttpResponse{204, {}}; });
         server.on("POST", "/v2/pods/stray1abc/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{204, {}}; });
         server.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const HttpRequest &) {
             return HttpResponse{200, R"({"gpus":[
@@ -660,6 +677,37 @@ private slots:
         QVERIFY(ended.ok());
         QCOMPARE(m_fake.posts("/v2/pods/stray1abc/action"), 1);
         QVERIFY(!run([&](RunPod::Done done) { pod->terminateId("../x", done); }).ok());
+    }
+
+    void podListsAreFollowedAcrossPages() {
+        m_fake.extraPages = 2; // three pages: strays on each
+        auto pod = make();
+        const Result<QJsonObject> found = run([&](RunPod::Done done) { pod->strays(done); });
+        QVERIFY(found.ok());
+        QCOMPARE(found->value("pods").toArray().size(), 3);
+        QCOMPARE(m_fake.server.requestsTo("GET", "/v2/pods").size(), 1);
+        QCOMPARE(m_fake.server.requestsTo("GET", "/v2/pods?cursor=c%2B2%2F%3D").size(), 1); // the cursor goes back verbatim, percent-encoded
+    }
+
+    void theSweepFindsAPodOnALaterPage() {
+        m_fake.createStatus = 500;
+        m_fake.extraPages = 1;
+        auto pod = make();
+        QVERIFY(!start(*pod).ok());
+        QVERIFY(pod->status().value("pending_cleanup").toBool());
+        m_fake.createMakes = true; // the pod is on the second page
+        m_fake.actionCalls = 0;
+        pod->reap([](const QString &) {});
+        QTRY_COMPARE(m_fake.actionCalls, 1);
+        QTRY_VERIFY(!pod->status().value("pending_cleanup").toBool());
+    }
+
+    void aListThatNeverEndsIsAnErrorNotAPartialList() {
+        m_fake.endlessPages = true;
+        auto pod = make();
+        const Result<QJsonObject> found = run([&](RunPod::Done done) { pod->strays(done); });
+        QVERIFY(!found.ok());
+        QVERIFY(found.errors().first().message.contains("20 pages"));
     }
 
     void theCatalogListsGpusWithVramAndPriceCheapestFirst() {

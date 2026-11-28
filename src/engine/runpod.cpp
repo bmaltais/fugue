@@ -29,6 +29,7 @@ namespace fugue {
 namespace {
 
 constexpr int kRequestTimeoutMs = 30000;
+constexpr int kRunPodMaxPages = 20; // pages of GET /pods followed before giving up
 const QString kApiDefault = QStringLiteral("https://api.runpod.io/v2");
 const QString kSecretGroup = QStringLiteral("runpod");
 
@@ -406,6 +407,32 @@ void RunPod::api(const QByteArray &method, const QString &path, const QByteArray
     m_http->send(method, QUrl(apiBase() + path), body, RunPodSecrets(m_options.secretsPath).apiKey().toUtf8(), std::move(done));
 }
 
+// GET /v2/pods is cursor-paginated: follow pagination.nextCursor while pagination.hasNextPage, to the end. A list cut short would miss a pod
+// (and leave it billing), so a page cap or a bad page is an error, never a partial list.
+void RunPod::listPods(std::function<void(const QString &error, const QJsonArray &pods)> done) {
+    listPodsPage({}, QJsonArray(), 1, std::move(done));
+}
+
+void RunPod::listPodsPage(const QString &cursor, const QJsonArray &sofar, int page, std::function<void(const QString &, const QJsonArray &)> done) {
+    const QString path = cursor.isEmpty() ? QStringLiteral("/pods") : QStringLiteral("/pods?cursor=") + QString::fromLatin1(QUrl::toPercentEncoding(cursor));
+    api("GET", path, {}, [this, sofar, page, done](const RunPodReply &reply) {
+        if (reply.status != 200)
+            return done(reply.status ? QStringLiteral("HTTP %1").arg(reply.status) : detailOf(reply), {});
+        const QJsonDocument document = QJsonDocument::fromJson(reply.body);
+        const QJsonObject object = document.object();
+        QJsonArray pods = sofar;
+        for (const QJsonValue &item : document.isArray() ? document.array() : object.value("pods").toArray())
+            pods.append(item);
+        const QJsonObject pagination = object.value("pagination").toObject();
+        const QString next = pagination.value("nextCursor").toString();
+        if (!pagination.value("hasNextPage").toBool() || next.isEmpty())
+            return done(QString(), pods);
+        if (page >= kRunPodMaxPages)
+            return done(QStringLiteral("the pod list has more than %1 pages, so it was not read to the end").arg(kRunPodMaxPages), {});
+        listPodsPage(next, pods, page + 1, done);
+    });
+}
+
 QString RunPod::costNotice(double pricePerHour) const {
     return QStringLiteral("RunPod rents the GPU at %1 per hour, billed per second until the pod is stopped. RunPod needs at least an hour of credit (%1) on the account before it starts a pod.")
         .arg(moneyText(pricePerHour));
@@ -692,16 +719,14 @@ void RunPod::create(std::shared_ptr<Attempt> attempt) {
 }
 
 void RunPod::findPod(std::shared_ptr<Attempt> attempt, int tries, const QString &why) {
-    api("GET", QStringLiteral("/pods"), {}, [this, attempt, tries, why](const RunPodReply &list) {
-        const QJsonDocument document = QJsonDocument::fromJson(list.body);
-        const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
+    listPods([this, attempt, tries, why](const QString &error, const QJsonArray &pods) { // a failed list counts as "not there yet" and is tried again
         for (const QJsonValue &item : pods)
             if (item.toObject().value("name").toString() == attempt->name)
                 return created(attempt, item.toObject());
         if (tries > 1)
             return void(QTimer::singleShot(m_options.pollMs * 2, this, [this, attempt, tries, why] { findPod(attempt, tries - 1, why); }));
         giveUp(attempt, failure(QStringLiteral("provider_unreachable"),
-                                QStringLiteral("RunPod did not answer the request (%1). No pod named %2 showed in 3 checks.").arg(why, attempt->name),
+                                QStringLiteral("RunPod did not answer the request (%1). No pod named %2 showed in 3 checks%3.").arg(why, attempt->name, error.isEmpty() ? QString() : QStringLiteral(" (the last list failed: %1)").arg(error)),
                                 QStringLiteral("If it appears later it is ended by the next check (the window, or `fugue runpod status`).")), true);
     });
 }
@@ -897,11 +922,9 @@ void RunPod::terminateId(const QString &podId, Done done) {
 void RunPod::strays(Done done) {
     if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
-    api("GET", QStringLiteral("/pods"), {}, [this, done](const RunPodReply &list) {
-        if (list.status != 200)
-            return done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not list the pods (%1).").arg(list.status ? QStringLiteral("HTTP %1").arg(list.status) : detailOf(list))));
-        const QJsonDocument document = QJsonDocument::fromJson(list.body);
-        const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
+    listPods([this, done](const QString &error, const QJsonArray &pods) {
+        if (!error.isEmpty())
+            return done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not list the pods (%1).").arg(error)));
         const QString prefix = QStringLiteral("fugue-helper-%1-").arg(runPodSlug(m_instance.name));
         QSet<QString> recorded; // a pod any instance records is not a stray
         const QJsonObject all = readAll(m_options.statePath);
@@ -966,11 +989,9 @@ void RunPod::sweep(const QString &keepId, std::function<void(bool)> done) {
     if (nonce.isEmpty() || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
         return QTimer::singleShot(0, this, [done] { done(true); });
     const QString name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), nonce);
-    api("GET", QStringLiteral("/pods"), {}, [this, name, nonce, keepId, done](const RunPodReply &list) {
-        if (list.status != 200)
+    listPods([this, name, nonce, keepId, done](const QString &error, const QJsonArray &pods) {
+        if (!error.isEmpty())
             return done(false);
-        const QJsonDocument document = QJsonDocument::fromJson(list.body);
-        const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
         QStringList kill;
         for (const QJsonValue &item : pods) {
             const QJsonObject pod = item.toObject();
