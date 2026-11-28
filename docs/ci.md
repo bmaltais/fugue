@@ -26,7 +26,7 @@ every scope, so a cache saved by a pull request is read by that branch alone and
   `.ccache` while the save tars it (tar exits 1, the save is lost). Before each save an `if: always()` step kills the build
   user's processes in the container (`pkill -u tester` or `-u builder`; the root-run builds in `helper.yml` and `appimage.yml`
   kill the compiler processes by name; `helper-tarballs.yml` runs `docker stop` on the build container).
-- **Eviction.** Each main run saves a new `<prefix>-<sha>` entry. A `prune-caches` job in each of those workflows (`actions: write`,
+- **Eviction.** Each main run saves a new `<prefix>-<sha>` entry. A `prune-caches` job in each of those workflows (for Test: the separate `prune-test-caches.yml`, run after a Test run on main, because ci.yml calls test.yml with `contents: read` only) (`actions: write`,
   main only, after the build jobs succeeded) lists main's entries of each ccache prefix with `gh cache list --key <prefix>` and
   deletes all but the newest, so the entries of one workflow do not push the Qt, CMake and libvips caches out by LRU.
 - **Concurrency.** A newer push to main cancels the older warm run (group `<workflow>-main`). Tag, schedule and manual runs
