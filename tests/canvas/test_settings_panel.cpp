@@ -775,9 +775,10 @@ private slots:
         }
     }
 
-    // The RunPod rows (spec 8.12): Start waits for a key and a GPU, picking GPUs from the catalog lists them with their price, Start asks first
-    // with what it costs and Cancel starts nothing, and the key is in the secrets file, not providers.json. A fake RunPod on loopback; no
-    // pod is ever made. With FUGUE_SETTINGS_SHOTS the open row, then the confirmation, then a pod that is up are saved as pictures.
+    // The RunPod rows (spec 8.12; one setup that ends in Start): with no key Start waits and says why; with a key the catalog loads by
+    // itself, the cheapest GPU with 24 GB is chosen and marked, the budget and idle fields show their defaults, and Start is ready. Enter
+    // on Start asks first, right there, with the focus on Cancel; Escape takes it back and nothing starts. A fake RunPod on loopback; no
+    // pod is ever made. With FUGUE_SETTINGS_SHOTS the empty setup, the ready one, the question and a running pod are saved as pictures.
     void runpodRowsAskBeforeStarting() {
         struct Clean { // the pod this test records must not outlive it: a quit in another test would ask about it
             Clean() { QFile::remove(fugue::runPodStatePath()); }
@@ -787,6 +788,7 @@ private slots:
         QVERIFY(runpod.listen());
         runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
             return fugue::test::HttpResponse{200, R"({"gpus":[
+                {"id":"NVIDIA RTX A4000","name":"RTX A4000","memory":16,"secure":true,"price":{"secure":0.25},"availability":"HIGH"},
                 {"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"},
                 {"id":"NVIDIA A100 80GB PCIe","name":"A100","memory":80,"secure":true,"price":{"secure":1.64},"availability":"LOW"}]})"};
         });
@@ -799,9 +801,11 @@ private slots:
         QCOMPARE(app.settings.providers().at(row).toMap().value("status").toString(), QString("needsKey"));
         const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
         const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark"));
-        const auto shot = [&](const QString &name) {
+        const auto shot = [&](const QString &name, QQuickItem *show = nullptr) {
             if (out.isEmpty())
                 return;
+            if (show)
+                scrollIntoView(show);
             QDir().mkpath(out);
             QTest::qWait(500);
             QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/runpod-%2-%3.png").arg(out, name, tag)));
@@ -813,30 +817,52 @@ private slots:
         const QString rowName = QStringLiteral("providerRow-%1").arg(row);
         click(app, NEED(rowName));
         QTRY_VERIFY(openAndGrown(app.window, rowName));
-        QVERIFY(NEED("runpodStart")->property("dimmed").toBool()); // no key
-        shot("1-open");
+        QVERIFY(NEED("runpodStart")->property("dimmed").toBool()); // no key, and the row says so
+        QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("key"));
+        QCOMPARE(NEED("runpodBudget")->property("value").toString(), QString("2")); // the defaults are values, not hints
+        QCOMPARE(NEED("runpodIdle")->property("value").toString(), QString("10"));
+        QVERIFY(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").isEmpty()); // nothing asked without a key
+        shot("1-empty");
+        shot("1-empty-end", NEED("runpodStart")); // the end of the setup: Start, and what it waits for
 
+        // The key is all a person types: the catalog comes by itself and the cheapest GPU with 24 GB is chosen, first.
         QCOMPARE(app.settings.setProviderField(row, "key", "rpa_NOTAREALKEY123"), QString());
         QTRY_COMPARE(app.settings.providers().at(row).toMap().value("keySet").toBool(), true);
-        QVERIFY(NEED("runpodStart")->property("dimmed").toBool()); // no GPU yet
-        click(app, NEED("runpodGpusLoad"));
-        QQuickItem *gpu = NEED("runpodGpu-0");
+        QQuickItem *gpu = NEED("runpodGpu-1");
         QVERIFY(gpu->property("text").toString().contains("RTX 4090"));
         QVERIFY(gpu->property("text").toString().contains("24 GB"));
         QVERIFY(gpu->property("text").toString().contains("$0.69"));
-        click(app, gpu);
+        QTRY_VERIFY(NEED("runpodGpu-1")->property("success").toBool());
+        QCOMPARE(NEED("runpodGpu-1")->property("mark").toString(), QString("1"));
+        QVERIFY(!NEED("runpodGpu-0")->property("success").toBool()); // 16 GB: cheaper, but too small for the default
         QTRY_VERIFY(!NEED("runpodStart")->property("dimmed").toBool());
-        shot("2-gpus");
+        QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("RTX 4090 at $0.69 per hour"));
+        QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("$2.00"));
+        // A second GPU is tried after the first: green too, numbered 2.
+        click(app, NEED("runpodGpu-2"));
+        QTRY_COMPARE(NEED("runpodGpu-2")->property("mark").toString(), QString("2"));
+        shot("2-ready", NEED("runpodStart"));
 
-        click(app, NEED("runpodStart"));
+        // Enter on Start asks, with the focus on Cancel; Escape takes the question back.
+        NEED("runpodStart")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(app.window, Qt::Key_Return);
         QQuickItem *ask = NEED("runpodConfirm");
+        QTRY_VERIFY(NEED("runpodConfirmCancel")->hasActiveFocus());
         QTRY_VERIFY(ask->property("hint").toString().contains("per second")); // after the catalog answered
         QVERIFY(ask->property("hint").toString().contains("RunPod"));
         QVERIFY(ask->property("hint").toString().contains("1. NVIDIA GeForce RTX 4090 (24 GB), $0.69 per hour"));
-        shot("3-confirm");
+        QVERIFY(ask->property("hint").toString().contains("2. NVIDIA A100 80GB PCIe (80 GB), $1.64 per hour"));
+        QVERIFY(ask->property("hint").toString().contains("ended when it has cost $2.00"));
+        QVERIFY(NEED("runpodGpu-1")->property("dimmed").toBool()); // the list it names stays as shown
+        shot("3-confirm", ask);
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "runpodConfirm"));
+        QVERIFY(panelOpen(app.window)); // Escape answered the question, not the panel
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty()); // asked, and nothing was started
+        click(app, NEED("runpodStart"));
         click(app, NEED("runpodConfirmCancel"));
         QTRY_VERIFY(!find(app.window, "runpodConfirm"));
-        QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty()); // asked, and nothing was started
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty());
 
         // The key is in the secrets file; providers.json has neither it nor an address.
         QFile saved(app.settings.providersPath());
@@ -862,10 +888,11 @@ private slots:
         QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
         QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), all).isEmpty());
         QTRY_VERIFY(find(app.window, "runpodStop"));
-        QVERIFY(find(app.window, "runpodTerminate"));
         QVERIFY(!find(app.window, "runpodStart"));
         QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
-        shot("4-running");
+        QTRY_VERIFY(!NEED(QStringLiteral("providerKey-%1").arg(row))->isEnabled()); // the key waits until the pod is stopped
+        QVERIFY(NEED(QStringLiteral("providerRemove-%1").arg(row))->property("dimmed").toBool());
+        shot("4-running", NEED("runpodProgress"));
         // A recorded pod holds its instance: no rename, no removal, no new key until it is stopped.
         QVERIFY(!app.settings.setProviderField(row, "name", "Other name").isEmpty());
         QVERIFY(!app.settings.setProviderField(row, "key", "rpa_another").isEmpty());

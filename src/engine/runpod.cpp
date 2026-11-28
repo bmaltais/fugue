@@ -215,9 +215,10 @@ RunPodSettings RunPodSettings::fromInstance(const ProviderInstance &instance) {
         settings.cloud = cloud;
     settings.volumeId = o.value("volume_id").toString().trimmed();
     settings.dataCenter = o.value("datacenter").toString().trimmed();
-    settings.containerDiskGb = std::clamp(int(numberOf(o.value("container_disk_gb"), 40)), 5, 500);
-    settings.idleMinutes = std::clamp(int(numberOf(o.value("idle_minutes"), 10)), 1, 24 * 60);
-    settings.budgetUsd = std::max(0.0, numberOf(o.value("budget_usd"), 0));
+    const RunPodSettings defaults;
+    settings.containerDiskGb = std::clamp(int(numberOf(o.value("container_disk_gb"), defaults.containerDiskGb)), 5, 500);
+    settings.idleMinutes = std::clamp(int(numberOf(o.value("idle_minutes"), defaults.idleMinutes)), 1, 24 * 60);
+    settings.budgetUsd = std::max(0.0, numberOf(o.value("budget_usd"), defaults.budgetUsd));
     return settings;
 }
 
@@ -563,6 +564,19 @@ struct RunPod::Attempt {
     Done done;
 };
 
+QString defaultRunPodGpu(const QList<RunPodGpu> &catalog) {
+    const RunPodGpu *best = nullptr, *roomy = nullptr;
+    for (const RunPodGpu &gpu : catalog) {
+        if (gpu.pricePerHour <= 0)
+            continue;
+        if (!best || gpu.pricePerHour < best->pricePerHour)
+            best = &gpu;
+        if (gpu.memoryGb >= 24 && gpu.availability != QLatin1String("NONE") && (!roomy || gpu.pricePerHour < roomy->pricePerHour))
+            roomy = &gpu;
+    }
+    return roomy ? roomy->id : best ? best->id : QString();
+}
+
 Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<RunPodGpu> &catalog) {
     RunPodQuote quote;
     QStringList unknown;
@@ -590,7 +604,7 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
         quote.text += QStringLiteral("Community hosts are third parties. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
     quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
-    quote.text += QStringLiteral("Only an open Fugue window (or `fugue runpod status`) ends an idle pod; until the helper's own idle stop exists, stop it yourself when you are done.");
+    quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by the helper on the pod itself after 15 idle minutes; stop it yourself when you are done.");
     return Result<RunPodQuote>(quote);
 }
 

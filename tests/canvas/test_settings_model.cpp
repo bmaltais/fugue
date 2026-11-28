@@ -395,6 +395,37 @@ private slots:
         QCOMPARE(saved.settings.value("image_models").toString(), QStringLiteral("gpt-image-1, dall-e-3"));
     }
 
+    // A RunPod setting with a default shows it as its value (spec 8.12): typing the default stores nothing, so it follows the build (the
+    // image); "$5" is 5, 0 is kept (no budget), and a word is refused.
+    void runpodDefaultsAreValuesAndAreNotStored() {
+        SettingsModel model;
+        QCOMPARE(model.addPreset("runpod"), QString());
+        const int added = model.providers().size() - 1;
+        const auto field = [&](const QString &name) {
+            for (const QVariant &f : model.providers().at(added).toMap().value("fields").toList())
+                if (f.toMap().value("name").toString() == name)
+                    return f.toMap();
+            return QVariantMap();
+        };
+        QCOMPARE(field("budget_usd").value("defaultValue").toString(), QString("2"));
+        QCOMPARE(field("idle_minutes").value("defaultValue").toString(), QString("10"));
+        QVERIFY(field("image").value("defaultValue").toString().startsWith("ghcr.io/bmaltais/fugue-helper:"));
+        QCOMPARE(model.setProviderField(added, "image", field("image").value("defaultValue")), QString());
+        QCOMPARE(model.setProviderField(added, "budget_usd", "2.00"), QString());
+        QCOMPARE(model.setProviderField(added, "idle_minutes", "15"), QString());
+        ProviderInstance saved = loadProviderInstances(providersFile()).value().last();
+        QVERIFY(!saved.settings.contains("image"));
+        QVERIFY(!saved.settings.contains("budget_usd"));
+        QCOMPARE(saved.settings.value("idle_minutes").toString(), QString("15"));
+        QCOMPARE(model.setProviderField(added, "budget_usd", "$5"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().last().settings.value("budget_usd").toString(), QString("5"));
+        QCOMPARE(model.setProviderField(added, "budget_usd", "0"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().last().settings.value("budget_usd").toString(), QString("0"));
+        QVERIFY(!model.setProviderField(added, "budget_usd", "lots").isEmpty());
+        QCOMPARE(model.setProviderField(added, "cloud", "community"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().last().settings.value("cloud").toString(), QString("COMMUNITY"));
+    }
+
     void aHelperProviderCanBeAddedWithItsIdleTimeout() {
         SettingsModel model;
         QVERIFY(model.providerTypes().contains("fugue-helper"));

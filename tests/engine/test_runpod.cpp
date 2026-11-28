@@ -174,6 +174,23 @@ private slots:
         QCOMPARE(RunPodSettings::defaultImage(true, ""), QString("ghcr.io/bmaltais/fugue-helper:main"));
         QVERIFY(!RunPodSettings::defaultImage().endsWith(":latest"));
     }
+    // A new instance's first GPU: the cheapest priced one with 24 GB that is not gone, else the cheapest priced one.
+    void theFirstGpuIsTheCheapestWith24GbThatIsThere() {
+        const QList<RunPodGpu> catalog{{"small", "A4000", 16, 0.25, "HIGH"}, {"gone", "3090", 24, 0.30, "NONE"}, {"free", "4090", 24, 0.69, "LOW"},
+                                       {"unpriced", "L4", 24, 0, "HIGH"}, {"big", "A100", 80, 1.64, "HIGH"}};
+        QCOMPARE(defaultRunPodGpu(catalog), QString("free"));
+        QCOMPARE(defaultRunPodGpu({{"small", "A4000", 16, 0.25, "HIGH"}, {"tiny", "T4", 12, 0.20, ""}}), QString("tiny"));
+        QCOMPARE(defaultRunPodGpu({{"unpriced", "L4", 24, 0, "HIGH"}}), QString());
+    }
+    // The settings' defaults: the budget is $2 unless one is set (0 is none), idle 10 minutes.
+    void anUnsetBudgetIsTwoDollarsAndZeroIsNone() {
+        ProviderInstance instance;
+        instance.type = "runpod";
+        QCOMPARE(RunPodSettings::fromInstance(instance).budgetUsd, 2.0);
+        QCOMPARE(RunPodSettings::fromInstance(instance).idleMinutes, 10);
+        instance.settings.insert("budget_usd", "0");
+        QCOMPARE(RunPodSettings::fromInstance(instance).budgetUsd, 0.0);
+    }
     void initTestCase() {
         qputenv("XDG_STATE_HOME", m_dir.filePath("state").toUtf8());
         qputenv("XDG_CONFIG_HOME", m_dir.filePath("config").toUtf8());
