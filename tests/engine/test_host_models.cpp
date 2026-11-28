@@ -286,6 +286,10 @@ private slots:
         stop = true;
         QVERIFY(runThread->wait(10000));
         delete runThread;
+        // An ask that gave up waiting still has its request out: let the last ones land here, not in the next test's count.
+        for (qsizetype seen = -1, now = m_host.requestsTo("POST", "/fugue/v1/models").size(); seen != now;
+             seen = now, now = m_host.requestsTo("POST", "/fugue/v1/models").size())
+            QTest::qWait(300);
         QVERIFY(kept.cached(instance()).known());
         QCOMPARE(kept.cached(instance()).models.size(), 1);
     }
