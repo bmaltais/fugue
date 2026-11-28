@@ -2833,6 +2833,55 @@ interface.
 - `engine` from `describe` is the engine id used in cache keys and recorded in results. For
   `omarchy` it is the server kind (`sdcpp` for images and video).
 
+### 8.12 RunPod
+
+The `runpod` provider (epic #735) rents one GPU pod on RunPod that runs the `fugue-helper` image, waits until the helper answers, and then
+behaves as a paired `fugue-helper` ([8.10](#810-gpu-memory-and-the-helper)) at the pod's https address. It is a pod, not serverless (the
+helper is a long-lived server with a loaded model and jobs of minutes). The facts it rests on are in the workbench note `fugue/runpod/research.md`
+(REST v2 at `https://api.runpod.io/v2`, Bearer key, no idle stop or budget in the API, a proxy with a 100 s limit, amd64 only). Code:
+`engine/runpod.{h,cpp}` (the manager), `engine/runpod_provider.{h,cpp}` (the provider), `settings/runpod_model.{h,cpp}` and
+`settings/RunPodRows.qml` (the window), `cli/runpod.cpp`.
+
+**The instance.** `{"name": "RunPod", "type": "runpod", "gpus": "NVIDIA GeForce RTX 4090,NVIDIA A100 80GB PCIe", "volume_id": "…", "datacenter": "EU-RO-1"}`.
+
+| Setting | Meaning |
+| --- | --- |
+| key | The RunPod API key. Kept in `runpod-secrets.json` (config folder, 0600) with each pod's helper key; **never in `providers.json`** (`providerInstancesJson` drops a `runpod` instance's `key` and `address`). Settings > Providers > Key and `RunPodSecrets` write it. |
+| `image` | Default `ghcr.io/bmaltais/fugue-helper:<this Fugue's version>`; a versioned tag, never `latest`. |
+| `gpus` | GPU type ids in order of preference (a list or text separated by commas). The window picks them from `GET /catalog/gpus` with VRAM and price per hour; the CLI lists them (`fugue runpod gpus`). |
+| `cloud` | `SECURE` (default; network volumes need it) or `COMMUNITY` (third-party hosts, no uptime guarantee). |
+| `volume_id`, `datacenter` | An optional network volume, mounted at `/workspace`, and its data center (the pod is placed there). "Make a network volume" takes a size (10 to 4096 GB) and the data center (`POST /network-volumes`) and writes both settings. |
+| `idle_minutes` | No job for this long ends the pod (default 10). |
+| `budget_usd` | Optional spend per session: the pod is ended when it has cost this (0 or empty: none). |
+| `container_disk_gb` | Default 40. |
+
+**Lifecycle (revised 2026-11-28 after review; coordinator decisions, overturnable).**
+- **No automatic start (v1).** A pod starts only by Start in the window or `fugue runpod start` on a terminal, after a question that lists every candidate GPU in order with its price per hour (from the catalog at that moment; a GPU with no price refuses the start), the
+  hour-of-credit rule, the budget, "Community hosts are third parties" for COMMUNITY, and that only an open window (or `fugue runpod status`) ends an idle pod. Nothing remembers the yes. A job placed on a `runpod` instance with no ready pod fails with "Start the RunPod pod first: Settings >
+  Providers or `fugue runpod start`" (`RunPodIdleProvider`); `--allow-remote` never starts a pod. Fallback is only through the listed, priced GPUs; a budget under six minutes of the dearest listed GPU refuses the start.
+- **Start.** The intent (a nonce) is saved first; the pod is named `fugue-helper-<instance>-<nonce>`; `POST /pods` with the image, `FUGUE_HELPER_KEY` (48 hex characters, in `runpod-secrets.json`), `PORT=8765`, `ports ["8765/http"]`, `gpu.minCudaVersion 12.9` (the image is built on CUDA 12.9.1), the volume at `/workspace` and the
+  container disk; 120 s for the create. 400, 403 and 409 go to the next GPU; 401, 402, 429 stop with a hint. After a timeout or a 5xx (524 included) the pod list is searched by name three times before "no pod" is said. The pod id must match `^[a-z0-9]{6,32}$` (at creation and when loaded). A volume needs the SECURE cloud and its data center. The default image is
+  `ghcr.io/bmaltais/fugue-helper:main` (never `latest`; paste a digest to pin). A state that cannot be saved ends the pod at once.
+- **Wait.** `GET /pods/{id}` until `RUNNING`, then `POST <proxy>/fugue/v1/describe` with the pod's key. `ERROR` and `EXITED` pods are terminated (not forgotten); a pod not answering in 20 minutes is ended; a failed end keeps the state and says so ("NOT ended").
+- **Ready.** The instance carries `https://<podId>-8765.proxy.runpod.net` and the pod's key (made up at load, never written), so `isPairedHelper` is true and placement, the models list and Get ready treat it as a paired helper. A job over 70 MB of raw bytes (files or inline data; they go as base64 and the proxy takes about 100 MB) fails before sending.
+- **Stop is terminate (decision).** A stopped pod can lose its GPU; Stop, idle and budget end the pod with `POST /pods/{id}/action {"action": "terminate"}` and keep the volume. 404 is ended; 409 is verified with a GET and is not "ended" while the pod runs. `fugue runpod terminate --pod <id>` ends a stray.
+- **Nothing lost, round 2.** The create body is sent through a non-seekable device with `DoNotBufferUploadDataAttribute`, so Qt cannot send it a second time. The nonce is kept until settled: at ready time, on every reap tick and in Clean up, the pod list is searched for pods named `fugue-helper-<slug>-<nonce>` (slug = the instance's letters and a short hash) other than the adopted one, and each is terminated; a `creating` state older than three minutes (its process died) is swept and freed. The window's Start question is bound to the quote shown: a fresh quote that differs refuses the start, an edit of the instance withdraws the question, and the GPU chips are off while it is open. The API key cannot change while any RunPod instance records a pod. Quitting the window with a pod up asks "A RunPod pod is running ($X per hour, $Y so far)": Stop it and quit (default, Enter), Keep it running and quit, Escape cancels the quit (`CommandRegistry::setQuitBlocker`).
+- **Idle, budget, restart.** `RunPod::reap` ends a ready pod idle for `idle_minutes` or past the budget, and a `starting` pod nobody waits for; the window runs it every 30 s, `fugue runpod status` once. **Between Fugue processes nothing runs**: a pod left by `fugue runpod start` with no window open bills until the next window or `fugue runpod`
+  command. The helper's own `--idle-stop` is the next step (a helper change in another branch). `runpod.json` (state folder, behind a lock file) keeps the pod across a restart; a `runpod.json` that does not read is copied to `runpod.json.corrupt`, never overwritten, and refuses a start.
+  `fugue runpod status` lists `fugue-helper-*` pods on the account that nothing here records (strays). The instance cannot be renamed or removed, nor the API key changed or cleared, while a pod is recorded: stop it first.
+
+**Cost (#403).** Before a start: the GPU's price per hour (the catalog), "billed per second until the pod is stopped" and that RunPod needs at least an hour of credit on the account. While it runs: elapsed time and cost so far
+(the catalog's price per hour of the GPU actually rented × wall-clock seconds since the pod was created; a restart keeps counting from the saved start time, RunPod's own uptime is not read) in the row, `fugue runpod status` and the answer's `cost_usd`, with the budget beside it. After it ends the session's cost stays (`last_cost_usd`). There is no shared cost display to hook into
+yet, so this readout is the provider's own.
+
+**Consent (#404).** A `runpod` instance is always off-machine ([8.2](#82-provider-instances)), a pod up or not. The question names RunPod and the GPU, says Community hosts are third parties when that cloud is chosen, and that RunPod's proxy and Cloudflare terminate the TLS. A yes is kept for the instance with its cloud, first GPU and image, so changing any asks again; the idle time and budget do not.
+
+**CLI.** `fugue runpod status|gpus|start|stop|terminate [--provider <name>]` (the first enabled `runpod` instance without it; JSON replies as 13.2, the pod's fields above, and `strays`). `start` shows the question above and asks on a terminal;
+with none it is `needs_confirmation`, and no flag answers for the person (13.6). `stop` and `terminate` ask nothing: they save money. Errors are `usage` (no key, no GPU, no RunPod instance), `provider_unreachable` (RunPod said no, with its
+reason and a hint) and `cancelled`.
+
+**Tests** use no network: `FUGUE_RUNPOD_API` and `FUGUE_RUNPOD_PROXY` point the manager at a loopback server and are ignored for any host but 127.0.0.1, ::1 and localhost, so a stray variable never sends a key anywhere (`tests/engine/test_runpod.cpp`).
+
 ---
 
 ## 9. Execution

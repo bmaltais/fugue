@@ -14,9 +14,12 @@ QJsonArray providerInstancesJson(const QList<ProviderInstance> &instances) {
         QJsonObject entry = instance.settings;
         entry.insert("name", instance.name);
         entry.insert("type", instance.type);
-        if (!instance.address.isEmpty())
+        // A RunPod instance's address and key are its pod's, made up while the pod is ready (resolveRunPodInstances): the address is
+        // not a setting, and the keys are in runpod-secrets.json, never here.
+        const bool runpod = instance.type == QLatin1String("runpod");
+        if (!instance.address.isEmpty() && !runpod)
             entry.insert("address", instance.address);
-        if (!instance.key.isEmpty())
+        if (!instance.key.isEmpty() && !runpod)
             entry.insert("key", instance.key);
         if (!instance.enabled)
             entry.insert("enabled", false);

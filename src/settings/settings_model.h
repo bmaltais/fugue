@@ -25,6 +25,7 @@
 #include "settings/cache_model.h"
 #include "settings/model_setup.h"
 #include "settings/packs_model.h"
+#include "settings/runpod_model.h"
 #include "engine/settings.h"
 
 class CanvasModel;
@@ -115,6 +116,7 @@ class SettingsModel : public QObject {
     // The Packs page: install, trust and remove (#25).
     Q_PROPERTY(fugue::PacksModel *packs READ packs CONSTANT)
     // The Cache page: sizes, Clear and the automatic cleaning (#141).
+    Q_PROPERTY(fugue::RunPodModel *runpod READ runpod CONSTANT)
     Q_PROPERTY(fugue::CacheModel *cache READ cache CONSTANT)
     // The first-run model folder setup, and Settings > Folders > Find model folders… (spec 8.9, #619).
     Q_PROPERTY(fugue::ModelSetup *modelSetup READ modelSetup CONSTANT)
@@ -189,6 +191,7 @@ public:
     QString providersProblem() const { return m_providersProblem; }
     QStringList providerTypes() const;
     PacksModel *packs() { return &m_packs; }
+    RunPodModel *runpod() { return &m_runpod; }
     CacheModel *cache() { return &m_cache; }
     ModelSetup *modelSetup() { return &m_modelSetup; }
     const Registry *types() const { return m_types; }
@@ -267,6 +270,7 @@ private:
     SettingsFile m_base;            // the Default project's file, read only when the project inherits a class
     EffectiveSettings m_effective;  // m_file layered over m_base (spec 1.4.2)
     QList<ProviderInstance> m_instances;
+    RunPodModel m_runpod{[this] { return m_instances; }, this}; // after m_instances: it reads them
     bool m_providersSaved = false;
     // What m_instances was read from (providersSnapshot()), to tell an edit made outside
     // the panel since.

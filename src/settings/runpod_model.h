@@ -1,0 +1,113 @@
+#pragma once
+
+// What the Providers page needs of the RunPod provider (spec 8.12): the pod's state and cost for a row, the
+// GPU list with prices, and Start, Stop, Terminate and "create a volume". The work is engine/runpod.h's; this holds one RunPod per
+// instance, ticks the display each second, and has each of them end an idle pod or one over its budget (every 30 s).
+
+#include <QJsonObject>
+#include <QObject>
+#include <QSet>
+#include <QTimer>
+#include <QVariantList>
+#include <QtQmlIntegration/qqmlintegration.h>
+#include <QVariantMap>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+
+#include "engine/runpod.h"
+
+namespace fugue {
+
+class RunPodModel : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("made in C++, read through the settings")
+    Q_PROPERTY(int tick READ tick NOTIFY ticked)             // changes every second while a pod is up, so a binding re-reads status()
+    Q_PROPERTY(QVariantList gpus READ gpus NOTIFY gpusChanged) // {id, name, memoryGb, price, priceText, availability}
+    Q_PROPERTY(QString gpusState READ gpusState NOTIFY gpusChanged) // "", "loading", "failed"
+    Q_PROPERTY(QString startQuestion READ startQuestion NOTIFY questionChanged) // the question before a start, from the catalog as it is now
+    Q_PROPERTY(QString startState READ startState NOTIFY questionChanged)       // "", "loading", "ready", "failed"
+    Q_PROPERTY(bool podRunning READ podRunning NOTIFY upChanged)           // any RunPod instance has a pod up: the window's quit asks first
+    Q_PROPERTY(bool stopping READ stopping NOTIFY stoppingChanged)
+    Q_PROPERTY(QString stopError READ stopError NOTIFY stoppingChanged)
+    Q_PROPERTY(QString podRunningText READ podRunningText NOTIFY upChanged) // "A RunPod pod is running ($0.69/h, $0.14 so far)"
+    Q_PROPERTY(bool volumeBusy READ volumeBusy NOTIFY questionChanged)
+    Q_PROPERTY(QString message READ message NOTIFY messageChanged)  // the last line of progress or the last failure, for the row
+
+public:
+    // `instances` gives the providers as the page holds them; `http` and `options` are for a test.
+    explicit RunPodModel(std::function<QList<ProviderInstance>()> instances, QObject *parent = nullptr);
+    void setHttp(RunPodHttp *http) { m_http = http; }
+    void setOptions(const RunPod::Options &options) { m_options = options; }
+
+    int tick() const { return m_tick; }
+    QVariantList gpus() const { return m_gpus; }
+    QString gpusState() const { return m_gpusState; }
+    QString message() const { return m_message; }
+    QString startQuestion() const { return m_question; }
+    QString startState() const { return m_questionState; }
+    bool podRunning() const;
+    bool stopping() const { return m_stopping; }
+    QString stopError() const { return m_stopError; }
+    QString podRunningText() const;
+    bool volumeBusy() const { return m_volumeBusy; }
+
+    // The instances changed: a RunPod is made for each runpod instance (and the ones that are gone dropped), and each begins its checks.
+    void refresh();
+    // {state, busy, line, cost, canStart, canStop}: what the row shows for the pod of instance `name`.
+    Q_INVOKABLE QVariantMap status(const QString &name) const;
+    // Asks the catalog for the prices and makes the question (every GPU in order with its price, the credit rule, the budget): startQuestion.
+    Q_INVOKABLE void prepareStart(const QString &name);
+    Q_INVOKABLE void cancelStart();
+    // Ends every pod that is up (the quit question's Stop); allStopped says whether all were.
+    Q_INVOKABLE void stopAll();
+    // Ends the pods of a start that died or was uncertain.
+    Q_INVOKABLE void cleanUp(const QString &name);
+    Q_INVOKABLE void loadGpus(const QString &name);
+    Q_INVOKABLE void start(const QString &name);
+    Q_INVOKABLE void stop(const QString &name);
+    Q_INVOKABLE void terminate(const QString &name);
+    Q_INVOKABLE void createVolume(const QString &name, int sizeGb, const QString &dataCenter);
+
+signals:
+    void ticked();
+    void gpusChanged();
+    void messageChanged();
+    // A volume was made for `name`: the page writes it into the instance's settings.
+    void volumeCreated(const QString &name, const QString &volumeId, const QString &dataCenter);
+    void questionChanged();
+    void stateChanged(); // a start, stop or end finished
+    void upChanged();
+    void allStopped(bool ok);
+    void stoppingChanged();    // a pod came up or went (a row's status changes)
+
+private:
+    RunPod *manager(const QString &name) const;
+    void say(const QString &text);
+    void finished(const Result<QJsonObject> &result);
+
+    std::function<QList<ProviderInstance>()> m_instances;
+    RunPodHttp *m_http = nullptr;
+    RunPod::Options m_options;
+    std::map<QString, std::unique_ptr<RunPod>> m_pods;
+    QTimer m_timer;
+    int m_tick = 0;
+    QSet<QString> m_up;
+    QVariantList m_gpus;
+    QString m_gpusState;
+    QString m_message;
+    QString m_question;
+    QString m_questionState;
+    QString m_questionFor;
+    std::optional<RunPodQuote> m_quote;
+    QJsonObject m_questionSettings; // the instance's settings when it was asked: an edit makes the question stale
+    bool m_volumeBusy = false;
+    bool m_stopping = false;
+    QString m_stopError;
+    void settleThenStop(RunPod *pod, int waitedMs, std::function<void(const Result<QJsonObject> &)> done);
+};
+
+} // namespace fugue

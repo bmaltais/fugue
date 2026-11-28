@@ -13,6 +13,8 @@
 #include "engine/json.h"
 #include "engine/paths.h"
 #include "engine/providers.h"
+#include "engine/runpod.h"
+#include "../engine/fake_http.h"
 
 #include <QJsonDocument>
 #include "../test_shard.h"
@@ -771,6 +773,147 @@ private slots:
                 }
             }
         }
+    }
+
+    // The RunPod rows (spec 8.12): Start waits for a key and a GPU, picking GPUs from the catalog lists them with their price, Start asks first
+    // with what it costs and Cancel starts nothing, and the key is in the secrets file, not providers.json. A fake RunPod on loopback; no
+    // pod is ever made. With FUGUE_SETTINGS_SHOTS the open row, then the confirmation, then a pod that is up are saved as pictures.
+    void runpodRowsAskBeforeStarting() {
+        struct Clean { // the pod this test records must not outlive it: a quit in another test would ask about it
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
+            return fugue::test::HttpResponse{200, R"({"gpus":[
+                {"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"},
+                {"id":"NVIDIA A100 80GB PCIe","name":"A100","memory":80,"secure":true,"price":{"secure":1.64},"availability":"LOW"}]})"};
+        });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const int row = app.settings.providers().size() - 1;
+        QCOMPARE(app.settings.providers().at(row).toMap().value("type").toString(), QString("runpod"));
+        QCOMPARE(app.settings.providers().at(row).toMap().value("status").toString(), QString("needsKey"));
+        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark"));
+        const auto shot = [&](const QString &name) {
+            if (out.isEmpty())
+                return;
+            QDir().mkpath(out);
+            QTest::qWait(500);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/runpod-%2-%3.png").arg(out, name, tag)));
+        };
+        app.window->resize(1300, 1000);
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(app.window));
+        click(app, NEED("settingsPage-providers"));
+        const QString rowName = QStringLiteral("providerRow-%1").arg(row);
+        click(app, NEED(rowName));
+        QTRY_VERIFY(openAndGrown(app.window, rowName));
+        QVERIFY(NEED("runpodStart")->property("dimmed").toBool()); // no key
+        shot("1-open");
+
+        QCOMPARE(app.settings.setProviderField(row, "key", "rpa_NOTAREALKEY123"), QString());
+        QTRY_COMPARE(app.settings.providers().at(row).toMap().value("keySet").toBool(), true);
+        QVERIFY(NEED("runpodStart")->property("dimmed").toBool()); // no GPU yet
+        click(app, NEED("runpodGpusLoad"));
+        QQuickItem *gpu = NEED("runpodGpu-0");
+        QVERIFY(gpu->property("text").toString().contains("RTX 4090"));
+        QVERIFY(gpu->property("text").toString().contains("24 GB"));
+        QVERIFY(gpu->property("text").toString().contains("$0.69"));
+        click(app, gpu);
+        QTRY_VERIFY(!NEED("runpodStart")->property("dimmed").toBool());
+        shot("2-gpus");
+
+        click(app, NEED("runpodStart"));
+        QQuickItem *ask = NEED("runpodConfirm");
+        QTRY_VERIFY(ask->property("hint").toString().contains("per second")); // after the catalog answered
+        QVERIFY(ask->property("hint").toString().contains("RunPod"));
+        QVERIFY(ask->property("hint").toString().contains("1. NVIDIA GeForce RTX 4090 (24 GB), $0.69 per hour"));
+        shot("3-confirm");
+        click(app, NEED("runpodConfirmCancel"));
+        QTRY_VERIFY(!find(app.window, "runpodConfirm"));
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty()); // asked, and nothing was started
+
+        // The key is in the secrets file; providers.json has neither it nor an address.
+        QFile saved(app.settings.providersPath());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QByteArray text = saved.readAll();
+        QVERIFY(!text.contains("NOTAREALKEY"));
+        QVERIFY(text.contains("RTX 4090"));
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
+
+        // A pod that is up (as a restart finds it): the row says so, with its cost and Stop and Terminate.
+        fugue::RunPodState up;
+        up.state = "ready";
+        up.podId = "pod123";
+        up.gpuId = "NVIDIA GeForce RTX 4090";
+        up.gpuName = "RTX 4090";
+        up.pricePerHour = 0.69;
+        up.startedAt = QDateTime::currentDateTimeUtc().addSecs(-12 * 60);
+        up.lastActivity = QDateTime::currentDateTimeUtc().addSecs(-3 * 60);
+        up.budgetUsd = 2;
+        up.idleMinutes = 10;
+        QJsonObject all;
+        all.insert(app.settings.providers().at(row).toMap().value("name").toString(), up.toJson());
+        QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+        QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), all).isEmpty());
+        QTRY_VERIFY(find(app.window, "runpodStop"));
+        QVERIFY(find(app.window, "runpodTerminate"));
+        QVERIFY(!find(app.window, "runpodStart"));
+        QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
+        shot("4-running");
+        // A recorded pod holds its instance: no rename, no removal, no new key until it is stopped.
+        QVERIFY(!app.settings.setProviderField(row, "name", "Other name").isEmpty());
+        QVERIFY(!app.settings.setProviderField(row, "key", "rpa_another").isEmpty());
+        QVERIFY(!app.settings.removeProvider(row).isEmpty());
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
+    }
+
+    // The quit question knows about a pod that is billing: Stop it (the default, focused, Enter) or Keep it running; Escape cancels the quit.
+    // With FUGUE_SETTINGS_SHOTS the question is saved as a picture.
+    void quitAsksAboutARunningPod() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const QString name = app.settings.providers().last().toMap().value("name").toString();
+        app.window->resize(900, 560);
+        fugue::RunPodState up;
+        up.state = "ready";
+        up.podId = "pod123";
+        up.gpuName = "RTX 4090";
+        up.pricePerHour = 0.69;
+        up.startedAt = QDateTime::currentDateTimeUtc().addSecs(-12 * 60);
+        up.lastActivity = QDateTime::currentDateTimeUtc();
+        QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+        QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), QJsonObject{{name, up.toJson()}}).isEmpty());
+        QVERIFY(app.settings.runpod()->podRunning());
+        QVERIFY(app.settings.runpod()->podRunningText().contains("$0.69 per hour"));
+        QVERIFY(!app.commands.mayCloseWindow()); // the window keeps itself and asks
+        auto *ask = app.window->findChild<QObject *>("quitAsk");
+        QVERIFY(ask);
+        QTRY_VERIFY(ask->property("opened").toBool());
+        QQuickItem *stop = NEED("quitStopPod");
+        QTRY_VERIFY(stop->property("activeFocus").toBool()); // Enter is Stop
+        QVERIFY(!NEED("quitKeep")->property("primary").toBool()); // Keep working is neutral here: the accent is Stop it and quit
+        QVERIFY(NEED("quitStopPod")->property("primary").toBool());
+        QVERIFY(NEED("quitAnyway")->property("text").toString().contains("Keep it running"));
+        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
+        if (!out.isEmpty()) {
+            QDir().mkpath(out);
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/runpod-5-quit-%2.png").arg(out, qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark")))));
+        }
+        QTest::keyClick(app.window, Qt::Key_Escape); // cancels the quit
+        QTRY_VERIFY(!ask->property("visible").toBool());
+        QVERIFY(app.settings.runpod()->podRunning()); // nothing was stopped
     }
 
     // FUGUE_SETTINGS_SHOTS=<dir> (as screenshots()): the Providers page as a person meets it: the collapsed list (the default install and a fal.ai

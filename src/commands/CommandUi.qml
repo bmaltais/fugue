@@ -129,7 +129,20 @@ Item {
     Question {
         id: quitAsk
         objectName: "quitAsk"
-        onOpened: quitKeep.forceActiveFocus()
+        // Read when the question opens (the pod's state is a file, so a bound property would be a second old)
+        property bool pod: false
+        readonly property string stopError: App.settings ? App.settings.runpod.stopError : ""
+        readonly property bool stopping: App.settings ? App.settings.runpod.stopping : false
+        property string podText: ""
+        onAboutToShow: {
+            pod = App.settings !== null && App.settings.runpod.podRunning
+            podText = pod ? App.settings.runpod.podRunningText : ""
+        }
+        onOpened: (pod ? quitStop : quitKeep).forceActiveFocus()
+        Connections {
+            target: App.settings ? App.settings.runpod : null
+            function onAllStopped(ok) { if (ok) App.commands.quitNow() }
+        }
         ColumnLayout {
             anchors.fill: parent
             spacing: 4 * root.u
@@ -137,8 +150,15 @@ Item {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("There is unsaved work. Quit anyway?")
+                text: quitAsk.pod ? qsTr("%1 Stop it before you quit, or keep it running?").arg(quitAsk.podText) : qsTr("There is unsaved work. Quit anyway?")
                 color: root.look.text
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: quitAsk.pod && quitAsk.stopError !== ""
+                wrapMode: Text.Wrap
+                text: quitAsk.stopError
+                color: root.look.dangerSolid
             }
             KitDialogButtons {
                 ThemedButton {
@@ -146,15 +166,25 @@ Item {
                     objectName: "quitKeep"
                     dialogRole: "cancel"
                     text: qsTr("Keep working")
-                    highlighted: true
+                    highlighted: !quitAsk.pod // beside a pod question the accent is the one default action, Stop it and quit
                     onClicked: quitAsk.close()
                 }
                 ThemedButton {
                     objectName: "quitAnyway"
-                    dialogRole: "destructive"
-                    text: qsTr("Quit")
-                    danger: true
+                    dialogRole: quitAsk.pod ? "extra" : "destructive"
+                    text: quitAsk.pod ? qsTr("Keep it running and quit") : qsTr("Quit")
+                    danger: !quitAsk.pod
                     onClicked: App.commands.quitNow()
+                }
+                ThemedButton {
+                    id: quitStop
+                    objectName: "quitStopPod"
+                    visible: quitAsk.pod
+                    dialogRole: "accept"
+                    text: quitAsk.stopping ? qsTr("Stopping…") : qsTr("Stop it and quit")
+                    enabled: !quitAsk.stopping
+                    highlighted: true
+                    onClicked: App.settings.runpod.stopAll()
                 }
             }
         }

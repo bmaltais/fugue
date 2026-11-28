@@ -539,6 +539,17 @@ ColumnLayout {
                         onTapped: Qt.openUrlExternally(row.keyUrl)
                     }
                 }
+                // RunPod: the pod's state, cost and Start/Stop/Terminate, and the GPU and volume pickers (RunPodRows.qml).
+                Repeater {
+                    model: row.modelData.runpod === true ? 1 : 0
+                    delegate: RunPodRows {
+                        provider: row.modelData
+                        runpod: page.model.runpod
+                        look: page.look
+                        locked: page.locked
+                        onEdited: (field, text) => page.edit(() => page.model.setProviderField(row.index, field, text))
+                    }
+                }
                 // The module's own settings; the rare ones, and a cloud service's name and address, sit under Advanced.
                 Repeater { model: row.plainFields; delegate: fieldRow }
                 KitRow {

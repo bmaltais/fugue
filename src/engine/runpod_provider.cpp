@@ -1,0 +1,52 @@
+#include "engine/runpod_provider.h"
+
+#include <QFileInfo>
+
+namespace fugue {
+
+RunPodHelper::RunPodHelper(const ProviderInstance &instance, int pollMs, QObject *parent)
+    : RemoteHelperProvider(instance, pollMs, parent), m_pod(instance) {}
+
+void RunPodHelper::submit(const JobRequest &request, Reply<QString> reply) {
+    // RunPod's proxy takes about 100 MB a request, and files go as base64 (a third larger): over 70 MB of raw bytes, files or data already inline,
+    // fails here with a clear error, before sending, instead of a confusing 413 there.
+    qint64 bytes = 0;
+    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
+        const auto sizeOf = [&bytes](const QJsonValue &value) {
+            const QJsonObject o = value.toObject();
+            bytes += o.contains("data") ? o.value("data").toString().size() * 3 / 4 : QFileInfo(o.value("path").toString()).size();
+        };
+        if (it.value().isArray())
+            for (const QJsonValue &item : it.value().toArray())
+                sizeOf(item);
+        else
+            sizeOf(it.value());
+    }
+    if (bytes > (70LL << 20))
+        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("input_invalid"),
+                                                                 QStringLiteral("This job's files are %1 MB, more than the 70 MB RunPod's proxy takes in one request (they go as base64).").arg(bytes >> 20),
+                                                                 QStringLiteral("Use smaller pictures, or a host on your own network."))));
+    m_pod.touch();
+    m_pod.startReaping(); // a pod that was left idle by this process is ended by it
+    RemoteHelperProvider::submit(request, std::move(reply));
+}
+
+void RunPodHelper::status(const QString &job, Reply<JobStatus> reply) {
+    m_pod.touch(); // a job that is going is not idle
+    RemoteHelperProvider::status(job, std::move(reply));
+}
+
+RunPodIdleProvider::RunPodIdleProvider(const ProviderInstance &instance, QObject *parent) : Provider(parent), m_instance(instance) {}
+
+Error RunPodIdleProvider::notRunning() const {
+    return makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 has no pod running.").arg(m_instance.name),
+                     QStringLiteral("Start the RunPod pod first: Settings > Providers or `fugue runpod start`. A run never starts one, and --allow-remote does not either."));
+}
+
+void RunPodIdleProvider::describe(Reply<Description> reply) { later(std::move(reply), Result<Description>(notRunning())); }
+void RunPodIdleProvider::submit(const JobRequest &, Reply<QString> reply) { later(std::move(reply), Result<QString>(notRunning())); }
+void RunPodIdleProvider::status(const QString &, Reply<JobStatus> reply) { later(std::move(reply), Result<JobStatus>(notRunning())); }
+void RunPodIdleProvider::cancel(const QString &, Reply<QString> reply) { later(std::move(reply), Result<QString>(notRunning())); }
+void RunPodIdleProvider::result(const QString &, Reply<JobResult> reply) { later(std::move(reply), Result<JobResult>(notRunning())); }
+
+} // namespace fugue

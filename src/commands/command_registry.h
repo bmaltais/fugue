@@ -181,6 +181,9 @@ public:
     // quit said yet it asks the quit question instead (quitConfirmationRequested) and keeps the window.
     Q_INVOKABLE bool mayCloseWindow();
     void requestClose();
+    // Something besides unsaved work that makes quitting worth a question (a rented RunPod pod that is still billing): asked each time quit or
+    // a window close is said.
+    void setQuitBlocker(std::function<bool()> blocker) { m_quitBlocker = std::move(blocker); }
 
 signals:
     void changed();
@@ -223,6 +226,7 @@ private:
     int m_openMenus = 0;
     bool m_textFieldFocus = false;
     bool m_unsavedWork = false;
+    std::function<bool()> m_quitBlocker;
     bool m_quitting = false; // quitNow() ran: Qt closes the windows next, and none asks again
     bool m_workflowOpen = false;
 };
