@@ -26,6 +26,7 @@
 #include <functional>
 
 #include "engine/providers.h"
+#include "engine/remote_request.h"
 
 class QNetworkReply;
 
