@@ -405,6 +405,27 @@ private slots:
         QVERIFY(request.uses.value("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc").pins.isEmpty());
     }
 
+    // A node whose result is cached sends nothing, so it needs nothing on the host.
+    void aCachedNodeNeedsNothingOnItsHost() {
+        Mixed m;
+        m.world.type("fugue/with-model",
+                     "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                     "'outputs': [{'name': 'text', 'type': 'text'}]",
+                     nullptr);
+        m.world.kernels.add("fugue/with-model", std::make_shared<CapKernel>("latent.sample"));
+        const QJsonObject handle{{"resource", "fugue/lora"}, {"hash", "sha256:" + QString(64, 'a')}, {"name", "a.safetensors"}};
+        const CompiledGraph graph = m.world.graph(QJsonObject{{"s", node("fugue/with-model", {{"model", handle}}, "gx10")},
+                                                              {"o", node("fugue/save", {{"value", from("s.text")}})}});
+        GraphCheck check = checkGraph(graph, m.world.environment());
+        QList<ProviderInstance> instances;
+        for (const ProviderEntry &entry : m.world.providers)
+            instances << entry.instance;
+        const HostHasFn lacks = [](const QString &, const QJsonObject &) { return HostHas::Lacks; };
+        QCOMPARE(preRunRefusals(graph, check, m.world.registry, instances, lacks).size(), 1);
+        check.states.insert("s", NodeState::Cached);
+        QVERIFY(preRunRefusals(graph, check, m.world.registry, instances, lacks).isEmpty());
+    }
+
     // A file picked here has no hash: the run on a pod resolves it by name and size, so the check asks that, and the run is refused before it starts.
     void anUnhashedFileTheHostLacksRefusesTheRun() {
         Mixed m;
@@ -462,10 +483,12 @@ private slots:
         };
         const Result<Document> document = Document::fromJson(QJsonObject{
             {"fugue", 1},
-            {"groups", QJsonObject{{"local/inner", group(QJsonObject{{"k", stage('c', {})}})},
+            {"groups", QJsonObject{{"local/solo", group(QJsonObject{{"q", stage('e', {})}})},
+                                   {"local/inner", group(QJsonObject{{"k", stage('c', {})}})},
                                    {"local/outer", group(QJsonObject{{"i", stage('a', "Pod")}, {"j", stage('b', {})}, {"n", instance("local/inner", {})}})}}},
-            {"graph", QJsonObject{{"nodes", QJsonObject{{"g", instance("local/outer", "gx10")}, {"m", stage('d', "gx10")}}}}},
-            {"layout", QJsonObject{{"nodes", QJsonObject{{"m", QJsonObject{{"host_pin", QJsonObject{{"host", "gx10"}, {"by", "q.model"}}}}}}}}}});
+            {"graph", QJsonObject{{"nodes", QJsonObject{{"g", instance("local/outer", "gx10")}, {"m", stage('d', "gx10")}, {"gs", instance("local/solo", "gx10")}}}}},
+            {"layout", QJsonObject{{"nodes", QJsonObject{{"m", QJsonObject{{"host_pin", QJsonObject{{"host", "gx10"}, {"by", "q.model"}}}}},
+                                                          {"gs", QJsonObject{{"host_pin", QJsonObject{{"host", "gx10"}, {"by", "q.model"}}}}}}}}}});
         QVERIFY2(document.ok(), document.ok() ? "" : qPrintable(document.errors().first().message));
         const ReadinessRequest request = requestFor(*document, world.registry);
         const auto use = [&](QChar c) { return request.uses.value("sha256:" + QString(64, c)); };
@@ -475,6 +498,9 @@ private slots:
         QVERIFY(!use('c').unpinned);
         QVERIFY(use('d').pins.isEmpty());             // the model pick's own pin gives way to Run on
         QCOMPARE(use('d').autoPins, QStringList{"gx10"});
+        QVERIFY(use('e').pins.isEmpty()); // a group instance's automatic pin gives way too, for what inherits it
+        QCOMPARE(use('e').autoPins, QStringList{"gx10"});
+        QVERIFY(request.usesKnown);
     }
 
     void describeCandidatesAsksEveryEnabledInstanceAndNotAStoppedPod() {

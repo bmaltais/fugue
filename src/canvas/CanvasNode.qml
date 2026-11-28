@@ -757,8 +757,10 @@ Item {
                 // under the pointer or selected, so a plain graph pays nothing for it.
                 // Only a node that differs from the workflow shows it (the run bar already says where the workflow runs): a pin, an inherited
                 // pin, a service off this machine (8.2, #404; the chip says it), a node the workflow's target cannot run, or the pointer.
+                // The node's own pin as the compiler resolves it: a pin a model pick made on its own gives way to the workflow's Run on.
+                readonly property string ownPin: App.runOn !== null ? App.runOn.ownPin(node.nodeId, node.nodePin, App.runOn.revision) : node.nodePin
                 readonly property bool runOnShown: node.runCapabilities.length > 0 && face.full && !node.collapsed && App.runOn !== null
-                    && (node.nodePin !== "" || node.canvasModel.inheritedPin !== "" || node.runsOn !== "" || node.hovered || node.selected
+                    && (decor.ownPin !== "" || node.canvasModel.inheritedPin !== "" || node.runsOn !== "" || node.hovered || node.selected
                         || (App.runOn.workflow !== "" && App.runOn.badgeFor(node.runCapabilities, "", App.runOn.revision).target !== App.runOn.workflow))
                 anchors.fill: parent
                 // The width its meta text takes from the title, set by the item while it is there.
@@ -934,7 +936,7 @@ Item {
                             look: node.look
                             nodeId: node.nodeId
                             routedTo: node.runsOn
-                            info: App.runOn.badgeFor(node.runCapabilities, node.nodePin !== "" ? node.nodePin : node.canvasModel.inheritedPin, App.runOn.revision, node.nodePin === "" && node.canvasModel.inheritedPin !== "")
+                            info: App.runOn.badgeFor(node.runCapabilities, decor.ownPin !== "" ? decor.ownPin : node.canvasModel.inheritedPin, App.runOn.revision, decor.ownPin === "" && node.canvasModel.inheritedPin !== "")
                             onTapped: node.canvasView.openRunOn(node.selected ? node.canvasModel.selectedIds() : [node.nodeId], runOnChip)
                         }
                     }

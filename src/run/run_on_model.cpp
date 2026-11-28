@@ -38,6 +38,7 @@ RunOnModel::RunOnModel(CanvasModel *canvas, InstancesFn instances, MakeProvider 
     connect(canvas, &CanvasModel::edited, this, &RunOnModel::syncWorkflow);
     connect(canvas, &CanvasModel::documentReset, this, &RunOnModel::syncWorkflow);
     m_workflow = canvas->document().graph.runOn;
+    syncAutomatic();
 }
 
 QList<ProviderInstance> RunOnModel::instances() const {
@@ -55,6 +56,8 @@ QString RunOnModel::stateOf(const Candidate &candidate) const {
 
 // The candidates of now: the instances as providers.json has them, each with what it last answered (by name and address).
 QList<Candidate> RunOnModel::candidates() const {
+    if (m_candidatesValid)
+        return m_candidatesMade;
     QList<Candidate> now;
     for (const ProviderInstance &instance : instances()) {
         Candidate candidate;
@@ -69,10 +72,32 @@ QList<Candidate> RunOnModel::candidates() const {
             candidate.remembered = rememberedPairedHelper(instance);
         now.append(candidate);
     }
+    m_candidatesMade = now;
+    m_candidatesValid = true;
     return now;
 }
 
+void RunOnModel::syncAutomatic() {
+    QSet<QString> automatic;
+    const Document whole = m_canvas->document();
+    for (auto it = whole.graph.nodes.cbegin(); it != whole.graph.nodes.cend(); ++it)
+        if (whole.hasAutomaticPin(it.key()))
+            automatic.insert(it.key());
+    if (automatic != m_automatic) {
+        m_automatic = automatic;
+        ++m_revision;
+        emit changed();
+    }
+}
+
+QString RunOnModel::ownPin(const QString &node, const QString &pin, int) const {
+    if (pin.isEmpty() || m_workflow.isEmpty() || m_canvas->inGroup() || !m_automatic.contains(node))
+        return pin;
+    return {};
+}
+
 void RunOnModel::syncWorkflow() {
+    syncAutomatic();
     const QString now = m_canvas->document().graph.runOn;
     if (now == m_workflow)
         return;
@@ -84,6 +109,7 @@ void RunOnModel::syncWorkflow() {
 
 void RunOnModel::refresh(bool force) {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    forgetCandidates(); // providers.json may have changed since the menu last opened
     if (m_asking || (!force && m_asked && now - m_askedAt < 30000))
         return;
     m_asking = true;
@@ -93,6 +119,7 @@ void RunOnModel::refresh(bool force) {
         if (ticket != m_ticket)
             return;
         m_candidates = answered;
+        forgetCandidates();
         m_asked = true;
         m_asking = false;
         m_askedAt = QDateTime::currentMSecsSinceEpoch();

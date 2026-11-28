@@ -16,6 +16,7 @@
 #include "engine/document.h"
 #include "engine/error.h"
 #include "engine/host_models.h"
+#include "engine/model_library.h"
 #include "engine/providers.h"
 #include "engine/scheduler.h"
 
@@ -98,17 +99,25 @@ QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &
 // One error for each need whose host has a fresh, error-free list that lacks the model (`model_missing`, naming node, model and host).
 // A host that is not a paired helper or whose list is unknown or stale is not refused here: its name is added to `unknownHosts`.
 Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);
-// Asks each paired helper of `hosts` for its model list, once, and waits (an event loop of its own) until all answered or `timeoutMs`.
-void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs = 8000, const HostModelCache::Make &make = {});
+// Asks each paired helper of `hosts` for its model list, once, and waits (an event loop of its own, on the calling thread) until all
+// answered, `timeoutMs` passed, or `abort` was called (a Cancel or another Run). The calling thread talks to the host itself and keeps the
+// reply with `keepIn->record()`: it never touches the refresh state of HostModelCache, which belongs to the window's thread.
+// `make` and `keepIn` (default the shared cache) are for tests.
+void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs = 8000, const HostModelCache::Make &make = {},
+                  CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr);
 // The whole check a run makes before it queues, for the window and the CLI: placementRefusals(), then each placed node's models against
-// the host's list (asked once, by askHostsOnce, when it is unknown). `hostHas` and `make` are for tests (default: the kept lists, real providers).
+// the host's list (asked once, by askHostsOnce, when it is unknown). Only a node that would run needs its models there: a cached result
+// sends nothing (`check.states`). `hostHas` and `make` are for tests (default: the kept lists, real providers).
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
-                      const HostHasFn &hostHas = {}, const HostModelCache::Make &make = {});
+                      const HostHasFn &hostHas = {}, const HostModelCache::Make &make = {}, CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr);
 
 // Whether the run needs the placement check before it queues: a node's pin or the workflow's Run on names a target that is another
 // computer (a paired helper, a RunPod instance, anything off this machine) or is no instance at all. A target on this machine (the local
 // helper, a model server here) is not asked: an old workflow that pins its local helper starts without a check.
 bool placedElsewhere(const CompiledGraph &graph, const QList<ProviderInstance> &instances);
+
+// The folder of a resource type on a host, for HostModelCache::hasFunction: what `library` names it (a lora is not a checkpoint of the same name).
+HostFolderOf hostFolderOf(const ModelLibrary &library);
 
 // `followsRunOn` for ReadinessEnv: over the providers.json of now, with what each paired helper last said (nothing is asked).
 std::function<bool(const QString &host, const QString &capability)> followsRunOnFunction();

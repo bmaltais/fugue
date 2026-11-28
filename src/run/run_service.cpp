@@ -287,7 +287,8 @@ public:
         // a start that comes meanwhile waits for it as it does for checkGraph.
         Errors refused;
         if (!check.aborted && !m_quitting)
-            refused = request.live ? placementRefusals(check) : preRunRefusals(graph, check, m_compileRegistry, instances);
+            refused = request.live ? placementRefusals(check) : preRunRefusals(graph, check, m_compileRegistry, instances, {}, {}, &abort);
+        const bool abortedMeanwhile = abort.wasAborted(); // a Cancel or another Run ended the check, or the wait for a host's list
         m_checkingRun.clear();
         m_checkAbort = nullptr;
         m_checking = false;
@@ -302,7 +303,7 @@ public:
         }
         // What arrived during the check starts after this run, one by one from the event loop, never nested in this call.
         QTimer::singleShot(0, this, [this] { settleAfterCheck(); });
-        if (check.aborted) {
+        if (check.aborted || abortedMeanwhile) {
             m_parked.prepend({id, request});
             return Consent::Again;
         }

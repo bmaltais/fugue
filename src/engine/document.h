@@ -220,8 +220,9 @@ struct Document {
     // The models a provider serves that the document names: every resource handle in a literal with a name and no hash (2.5: a
     // handle without a hash names a provider's model, such as fal-ai/flux/schnell), once per resource and name, in order.
     QJsonArray providerModels() const;
-    // The handles a file picked on this machine and not hashed yet leaves: a resource handle with a name and a size and no hash, once per
-    // resource, name and size ({resource, name, size}). A host's helper resolves it by name and size (Run on a host checks the same).
+    // The handles a file picked on this machine and not hashed yet leaves: a resource handle with no hash whose name is a model file
+    // (host_availability.h isHostFile), once per resource, name and size ({resource, name, size?}). A host's helper finds it by name, and
+    // by size when it has one (Run on a host checks the same).
     QJsonArray unhashedFiles() const;
 
     // Whether the top-level node's pin is one a model pick made on its own (#735: the layout's `host_pin` marker names that host), not the

@@ -10,6 +10,7 @@
 // nothing is asked at start, and a RunPod instance with no pod up is never asked (nothing here starts a pod).
 
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
@@ -70,6 +71,9 @@ public:
     Q_INVOKABLE QVariantMap badgeFor(const QStringList &capabilities, const QString &pin, int revision, bool inherited = false) const;
     // The note under a pinned badge: data goes between targets each run, when a neighbour of the node runs elsewhere; else empty.
     Q_INVOKABLE QString mixNote(const QString &node) const;
+    // The pin a node's card shows as its own: `pin` (the node's provider), unless it is one a model pick made on its own and the workflow runs
+    // somewhere (Run on): that pin gives way, as the compiler resolves it, so the card names where the node really goes. `revision` as above.
+    Q_INVOKABLE QString ownPin(const QString &node, const QString &pin, int revision) const;
     // How a node's target reads in words ("This computer", "RunPod gx10").
     Q_INVOKABLE QString targetText(const QString &target) const;
 
@@ -82,16 +86,21 @@ signals:
 
 private:
     QList<ProviderInstance> instances() const;
-    QList<Candidate> candidates() const;
+    QList<Candidate> candidates() const; // made once per change (instances, answers): the cards ask for them for every node
+    void forgetCandidates() { m_candidatesValid = false; }
     QString stateOf(const Candidate &candidate) const;
     QString effective(const QStringList &capabilities, const QString &pin) const;
     void syncWorkflow();
+    void syncAutomatic();
 
     CanvasModel *m_canvas;
     InstancesFn m_instances;
     MakeProvider m_make;
     QList<Candidate> m_candidates; // the last answers, for the instances as they were then
     QString m_workflow;
+    QSet<QString> m_automatic; // top-level nodes whose pin is a model pick's own (the layout's host_pin marker)
+    mutable QList<Candidate> m_candidatesMade;
+    mutable bool m_candidatesValid = false;
     bool m_asked = false;
     bool m_asking = false;
     qint64 m_askedAt = 0;

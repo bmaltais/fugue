@@ -255,6 +255,10 @@ struct GraphCheck {
 class CheckAbort {
 public:
     void abort();
+    // Whether abort() was called, in the check or in a wait that came after it (the pre-run check's ask of a host).
+    bool wasAborted() const { return m_aborted; }
+    // Makes abort() end a wait of the caller's own (`quit` runs at once when already aborted); disarmed with an empty function.
+    void whileWaiting(std::function<void()> quit);
 
 private:
     friend GraphCheck checkGraph(const CompiledGraph &, const RunEnvironment &, const RunOptions &, CheckAbort *);

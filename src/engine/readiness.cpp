@@ -103,14 +103,16 @@ void collectUses(const Registry &registry, const Nodes &nodes, const QString &id
 
 // Every provider node of `nodes` and, through a group instance, of its definition (nested too), each under the pin the compiler gives it:
 // its own, else the instance's, else the workflow's (compiler.cpp pinOf).
-void collectScope(const Document &document, const Registry &registry, const Nodes &nodes, const QString &outer, bool top, int depth,
+void collectScope(const Document &document, const Registry &registry, const Nodes &nodes, const QString &outer, bool outerAutomatic, bool top, int depth,
                   QMap<QString, ReadinessRequest::ModelUse> &uses) {
     for (auto it = nodes.cbegin(); it != nodes.cend(); ++it) {
-        const bool automatic = top && document.hasAutomaticPin(it.key());
-        const QString pin = it->provider.isEmpty() ? outer : it->provider;
+        // A pin a model pick made on its own (top level only) gives way to Run on; so does what inherits it, inside a group instance too.
+        const bool own = !it->provider.isEmpty();
+        const bool automatic = own ? top && document.hasAutomaticPin(it.key()) : outerAutomatic;
+        const QString pin = own ? it->provider : outer;
         if (const GroupDefinition *group = document.group(it->type)) {
             if (depth < 8)
-                collectScope(document, registry, group->nodes, pin, false, depth + 1, uses);
+                collectScope(document, registry, group->nodes, pin, automatic, false, depth + 1, uses);
             continue;
         }
         const NodeType *type = registry.nodeTypeFor(it->type, it->version.major);
@@ -123,7 +125,7 @@ void collectScope(const Document &document, const Registry &registry, const Node
 
 QMap<QString, ReadinessRequest::ModelUse> usesOf(const Document &document, const Registry &registry) {
     QMap<QString, ReadinessRequest::ModelUse> uses;
-    collectScope(document, registry, document.graph.nodes, document.graph.provider, true, 0, uses);
+    collectScope(document, registry, document.graph.nodes, document.graph.provider, false, true, 0, uses);
     return uses;
 }
 
@@ -145,6 +147,7 @@ ReadinessRequest requestFor(const Document &document, const Registry &registry, 
     request.unhashedFiles = document.unhashedFiles();            // a host is asked for these by name and size (#405)
     request.runOn = document.graph.runOn; // "Run on" a host counts that host's models (#405)
     request.uses = usesOf(document, registry);                // and so does a node pinned to one
+    request.usesKnown = true;
     const QStringList needed = packsNeeded(document, registry);
     const QJsonObject recorded = document.requirements.value(QStringLiteral("packs")).toObject();
     for (const PackUse &use : TrustStore::packsUsed(document, registry)) {
@@ -513,6 +516,8 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                 if (hash.isEmpty()) // neither a hash nor a name: nothing to look for
                     continue;
                 ReadinessRequest::ModelUse use = request.uses.value(hash, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
+                if (request.usesKnown && !request.uses.contains(hash))
+                    use = ReadinessRequest::ModelUse{}; // read by Fugue's own kernels only: they run here, whatever Run on says
                 const bool runOnChosen = !request.runOn.isEmpty() && request.runOn != QLatin1String("auto");
                 for (qsizetype i = 0; i < use.autoPins.size(); ++i) { // a model pick's own pin gives way to the workflow's Run on
                     if (runOnChosen) {

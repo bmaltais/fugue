@@ -11,6 +11,7 @@
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/remote_consent.h"
+#include "engine/remote_helper_provider.h"
 
 namespace fugue {
 
@@ -200,9 +201,8 @@ void handlesIn(const QJsonValue &value, QList<QJsonObject> &out) {
         return;
     }
     const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("resource")) && (object.contains(QStringLiteral("hash")) || object.contains(QStringLiteral("name")))) {
-        // A file picked here and not hashed yet has no hash: its host knows it by name and size (the helper's own way).
-        if (!object.value(QStringLiteral("hash")).toString().isEmpty() || !object.value(QStringLiteral("name")).toString().isEmpty())
+    if (object.contains(QStringLiteral("resource"))) {
+        if (isHostFile(object)) // a hash, or a file's name (one definition with Get ready: host_availability.h); a provider's model name is no file
             out.append(object);
         return;
     }
@@ -271,50 +271,83 @@ Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hos
     return refused;
 }
 
-void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs, const HostModelCache::Make &make) {
+void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs, const HostModelCache::Make &make, CheckAbort *abort,
+                  HostModelCache *keepIn) {
+    HostModelCache &cache = keepIn ? *keepIn : HostModelCache::shared();
     struct Waiting {
         int left = 0;
+        bool over = false;
     };
+    std::vector<std::shared_ptr<Provider>> providers;
     const auto waiting = std::make_shared<Waiting>();
     QEventLoop loop;
     for (const ProviderInstance &instance : instances) {
         if (!hosts.contains(instance.name) || !instance.enabled || !isPairedHelper(instance))
             continue;
+        const Result<std::shared_ptr<Provider>> made = make ? make(instance) : createProvider(instance);
+        auto *remote = made ? dynamic_cast<RemoteHelperProvider *>(made.value().get()) : nullptr;
+        if (!remote)
+            continue;
+        providers.push_back(made.value());
         ++waiting->left;
-        HostModelCache::shared().refresh(instance, false, {}, [waiting, &loop](const HostModelList &) {
+        remote->listModels(false, {}, [waiting, &loop, &cache, instance](const Result<QJsonObject> &answer) {
+            if (waiting->over) // after the wait ended: the loop is gone
+                return;
+            if (answer)
+                cache.record(instance, answer.value());
             if (--waiting->left == 0)
                 QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
-        }, make);
+        });
     }
     if (waiting->left == 0)
         return;
-    // A host that never answers ends the wait; its late answer finds nothing to quit (the loop is gone: `done` only touches it while waiting).
+    // A host that never answers ends the wait; a Cancel or a second Run (abort) ends it at once.
     QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
-    loop.exec();
-    waiting->left = 1 << 20; // a late answer must not reach the loop
+    if (abort)
+        abort->whileWaiting([&loop] { loop.quit(); });
+    if (!(abort && abort->wasAborted()))
+        loop.exec();
+    if (abort)
+        abort->whileWaiting({});
+    waiting->over = true;
+    // A host that has not answered still has its request out: its provider lives on a while (until the reply, or this long), as a refresh's does.
+    if (waiting->left > 0)
+        QTimer::singleShot(15000, [providers] {});
+}
+
+HostFolderOf hostFolderOf(const ModelLibrary &library) {
+    return [library](const QString &resource) {
+        const std::optional<PortType> type = PortType::parse(resource);
+        return type ? library.layoutFolderName(*type) : QString();
+    };
 }
 
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
-                      const HostHasFn &hostHas, const HostModelCache::Make &make) {
+                      const HostHasFn &hostHas, const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn) {
     Errors refused = placementRefusals(check);
     QSet<QString> refusedNodes;
     for (const Error &error : refused)
         refusedNodes.insert(error.node);
-    // A node whose target is down is refused already; the others are looked at for the models the host must have.
+    // A node whose target is down is refused already; one whose result is cached sends nothing, so needs nothing on the host.
     QMap<QString, QString> pins = check.pins;
     for (const QString &node : std::as_const(refusedNodes))
         pins.remove(node);
+    for (auto it = pins.begin(); it != pins.end();) {
+        const NodeState state = check.states.value(it.key(), NodeState::Stale);
+        it = (state == NodeState::Stale || state == NodeState::Error) ? std::next(it) : pins.erase(it);
+    }
     const QList<HostModelNeed> needs = hostModelNeeds(graph, registry, pins);
     if (needs.isEmpty())
         return refused;
-    HostHasFn has = hostHas ? hostHas : HostModelCache::shared().hasFunction();
+    const auto hasNow = [&] { return hostHas ? hostHas : HostModelCache::shared().hasFunction(hostFolderOf(ModelLibrary::current(&registry))); };
     QStringList unknown;
-    Errors lacking = hostModelRefusals(needs, has, &unknown);
+    Errors lacking = hostModelRefusals(needs, hasNow(), &unknown);
     if (!unknown.isEmpty()) {
         // The host's list is unknown or stale: ask it once (the models operation), then decide on the answer.
-        askHostsOnce(instances, unknown, 8000, make);
-        has = hostHas ? hostHas : HostModelCache::shared().hasFunction();
-        lacking = hostModelRefusals(needs, has, nullptr);
+        askHostsOnce(instances, unknown, 8000, make, abort, keepIn);
+        if (abort && abort->wasAborted())
+            return refused; // cut short: the caller starts the run again, nothing is decided here
+        lacking = hostModelRefusals(needs, hasNow(), nullptr);
     }
     refused += lacking;
     return refused;

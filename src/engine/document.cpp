@@ -1,6 +1,7 @@
 #include "document.h"
 
 #include "engine/registry.h"
+#include "engine/host_availability.h"
 
 #include "engine/canonical.h"
 #include "engine/hash.h"
@@ -1110,10 +1111,13 @@ QJsonArray Document::unhashedFiles() const {
             const QString name = handle.value("name").toString();
             const QString key = resource + QLatin1Char('\n') + name;
             const QJsonValue size = handle.value("size");
-            const QString sized = key + QLatin1Char('\n') + QString::number(size.toDouble(), 'f', 0);
-            if (!resource.isEmpty() && !name.isEmpty() && handle.value("hash").toString().isEmpty() && size.isDouble() && size.toDouble() > 0 && !seen.contains(sized)) {
+            const QString sized = key + QLatin1Char('\n') + (size.isDouble() ? QString::number(size.toDouble(), 'f', 0) : QString());
+            if (handle.value("hash").toString().isEmpty() && isHostFile(handle) && !seen.contains(sized)) {
                 seen.insert(sized);
-                list << QJsonObject{{"resource", resource}, {"name", name}, {"size", size}};
+                QJsonObject file{{"resource", resource}, {"name", name}};
+                if (size.isDouble() && size.toDouble() > 0)
+                    file.insert("size", size);
+                list << file;
             }
         } else if (value.kind() == InputValue::Kind::List) {
             for (const InputValue &item : value.items())

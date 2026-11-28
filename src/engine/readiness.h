@@ -85,6 +85,9 @@ struct ReadinessRequest {
         QList<QStringList> autoNeeds;
     };
     QMap<QString, ModelUse> uses;
+    // `uses` was made from the document (requestFor): a model it does not list is read by no provider node, only by Fugue's own kernels, which
+    // run here. Else (a request made by hand) a model not in `uses` follows the workflow's Run on.
+    bool usesKnown = false;
     bool runsOnHost() const { return !runOn.isEmpty() && runOn != QLatin1String("auto") && runOn != QLatin1String("local"); }
 };
 

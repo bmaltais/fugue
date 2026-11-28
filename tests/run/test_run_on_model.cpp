@@ -155,6 +155,41 @@ private slots:
         QVERIFY(m_runOn->nodeEntries({"res"}).last().toMap().value("enabled", true).toBool());
     }
 
+    // A pin a model pick made on its own gives way to the workflow's Run on, and the card names where the node really goes.
+    void anAutomaticPinGivesWayOnTheCardWhenTheWorkflowRunsSomewhere() {
+        build();
+        Document picked = m_canvas->document();
+        picked.graph.nodes["smp"].provider = QStringLiteral("gx10");
+        picked.layout.insert("nodes", QJsonObject{{"smp", QJsonObject{{"pos", QJsonArray{300, 0}}, {"host_pin", QJsonObject{{"host", "gx10"}, {"by", "a.model"}}}}},
+                                                  {"res", QJsonObject{{"pos", QJsonArray{900, 0}}}}});
+        picked.graph.nodes["res"].provider = QStringLiteral("gx10"); // the person's own
+        m_canvas->commitWhole(picked, "pick");
+        QCOMPARE(m_runOn->ownPin("smp", "gx10", 0), QStringLiteral("gx10")); // the workflow follows Automatic: the pin stands
+        m_runOn->setWorkflow("Pod");
+        QCOMPARE(m_runOn->ownPin("smp", "gx10", 0), QString());              // gives way
+        QCOMPARE(m_runOn->ownPin("res", "gx10", 0), QStringLiteral("gx10")); // the person's own pin wins
+    }
+
+    // The cards ask for the candidates once per change, not once per node: providers.json is read once for many badges.
+    void theCandidatesAreMadeOncePerChangeNotPerBadge() {
+        build();
+        int reads = 0;
+        RunOnModel counted(m_canvas.get(), [&] { ++reads; return m_instances; }, [](const ProviderInstance &) {
+            return Result<std::shared_ptr<Provider>>(std::make_shared<FakeProvider>(offering({"latent.sample"})));
+        });
+        counted.setWorkflow("gx10"); // the cards read the candidates to say whether the workflow's target runs them
+        reads = 0;
+        for (int i = 0; i < 30; ++i)
+            counted.badgeFor({"image.restore"}, QString(), counted.revision());
+        QVERIFY(reads <= 1); // at most once for thirty cards
+        counted.refresh(true); // a menu opening asks again, and providers.json is read again
+        QTRY_VERIFY(!counted.asking());
+        const int afterAsk = reads;
+        for (int i = 0; i < 30; ++i)
+            counted.badgeFor({"latent.sample"}, QString(), counted.revision());
+        QVERIFY(reads <= afterAsk + 1);
+    }
+
     void theMixedGraphIsPlacedNodeByNodeEachPinTheirOwn() {
         build();
         QCOMPARE(m_runOn->pinNodes({"enh"}, "Spark").value("pinned").toInt(), 1);

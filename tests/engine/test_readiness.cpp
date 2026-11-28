@@ -296,6 +296,22 @@ private slots:
         QCOMPARE(onHost, QStringLiteral("gx10"));
     }
 
+    // A model only Fugue's own kernels read runs here whatever Run on says: it is not sent to the host, its local row stays.
+    void aModelNoProviderNodeReadsStaysALocalRowUnderRunOn() {
+        QVERIFY(QDir().mkpath(models() + "/loras"));
+        const QJsonObject missing = model("a.safetensors", m_bytes, "/a.safetensors", m_bytes.size()); // not on this machine
+        ReadinessRequest r;
+        r.models = QJsonArray{missing};
+        r.runOn = QStringLiteral("gx10");
+        r.usesKnown = true; // made from a document: no provider node names this model
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}}; };
+        e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Has; }; // the host has it, the kernel does not run there
+        const ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 1);
+        QVERIFY(!plan.models.first().hostOnly);
+    }
+
     // #405: under a host only the nodes it can run follow it (the others read the file here), and a file picked here (no hash) is asked of the host by name and size.
     void nodesTheHostCannotRunStayHereAndAnUnhashedFileIsAskedOfTheHost() {
         QVERIFY(QDir().mkpath(models() + "/loras"));

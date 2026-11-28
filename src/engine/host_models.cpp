@@ -9,11 +9,13 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QMutexLocker>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
 
+#include "engine/model_library.h"
 #include "engine/paths.h"
 #include "engine/remote_helper_provider.h"
 
@@ -180,7 +182,19 @@ bool HostModelCache::stale(const HostModelList &list, int ttlSeconds, const QDat
     return !last.isValid() || last.secsTo(now) >= ttlSeconds;
 }
 
+bool isHostFile(const QJsonObject &handle) {
+    if (!handle.value(QStringLiteral("hash")).toString().isEmpty())
+        return true;
+    if (handle.value(QStringLiteral("resource")).toString().isEmpty())
+        return false;
+    const QString name = handle.value(QStringLiteral("name")).toString();
+    return std::any_of(ModelLibrary::defaultModelExtensions().cbegin(), ModelLibrary::defaultModelExtensions().cend(),
+                       [&name](const QString &extension) { return name.endsWith(extension, Qt::CaseInsensitive); });
+}
+
 void HostModelCache::keep(const ProviderInstance &instance, const HostModelList &list) const {
+    static QMutex writing; // record() comes from the run thread too: one writer of the kept files at a time
+    QMutexLocker writer(&writing);
     const QString path = pathOf(instance);
     {
         QMutexLocker lock(&m_parsedMutex);
@@ -332,37 +346,45 @@ HostAvailabilityFn HostModelCache::availabilityFunction() const {
     return [this, paired](const QList<QJsonObject> &missing, const QList<QJsonObject> &local) { return availability(paired, missing, local); };
 }
 
-HostHasFn HostModelCache::hasFunction() const {
+HostHasFn HostModelCache::hasFunction(const HostFolderOf &folderOf) const {
+    QList<ProviderInstance> instances;
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        instances = loaded.value();
+    return hasFunction(instances, folderOf);
+}
+
+HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances, const HostFolderOf &folderOf) const {
     QList<ProviderInstance> paired;
     QStringList stopped; // RunPod instances with no pod up: hosts whose list is not known
-    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
-        for (const ProviderInstance &instance : loaded.value()) {
-            if (!instance.enabled)
-                continue;
-            if (isPairedHelper(instance))
-                paired.append(instance);
-            else if (instance.type == QLatin1String("runpod"))
-                stopped << instance.name;
-        }
+    for (const ProviderInstance &instance : instances) {
+        if (!instance.enabled)
+            continue;
+        if (isPairedHelper(instance))
+            paired.append(instance);
+        else if (instance.type == QLatin1String("runpod"))
+            stopped << instance.name;
+    }
     if (paired.isEmpty() && stopped.isEmpty())
         return {};
-    return [this, paired, stopped](const QString &host, const QJsonObject &handle) {
+    return [this, paired, stopped, folderOf](const QString &host, const QJsonObject &handle) {
         const QString hash = handle.value(QStringLiteral("hash")).toString();
         const auto found = std::find_if(paired.cbegin(), paired.cend(), [&host](const ProviderInstance &i) { return i.name == host; });
         if (found == paired.cend())
             return stopped.contains(host) ? HostHas::Unknown : HostHas::NotAHost;
-        const QString name = handle.value(QStringLiteral("name")).toString();
-        if (hash.isEmpty() && name.isEmpty())
-            return HostHas::Unknown;
+        if (!isHostFile(handle))
+            return HostHas::NotAHost; // a name a provider serves, not a file: nothing to look for on the host
         const HostModelList list = cached(*found);
         if (!list.known() || !list.supported || !list.error.isEmpty() || list.fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) > kUsableSeconds)
             return HostHas::Unknown;
         if (!hash.isEmpty())
             return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
-        // No hash (a file picked here, not hashed): the helper resolves it by name and size, so that is what is looked for.
+        // No hash (a file picked here, not hashed): the helper finds it by name, and by size when the handle has one. In its type's folder.
+        const QString name = handle.value(QStringLiteral("name")).toString();
+        const QString folder = folderOf ? folderOf(handle.value(QStringLiteral("resource")).toString()) : QString();
         const QJsonValue size = handle.value(QStringLiteral("size"));
         const auto same = std::find_if(list.models.cbegin(), list.models.cend(), [&](const HostModel &model) {
-            return model.handleName() == name && (!size.isDouble() || size.toDouble() < 0 || model.size == qint64(size.toDouble()));
+            return model.handleName() == name && (folder.isEmpty() || model.folder == folder)
+                   && (!size.isDouble() || size.toDouble() <= 0 || model.size == qint64(size.toDouble()));
         });
         return same != list.models.cend() ? HostHas::Has : HostHas::Lacks;
     };

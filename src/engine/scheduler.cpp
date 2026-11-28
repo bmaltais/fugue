@@ -1926,6 +1926,12 @@ void CheckAbort::abort() {
         m_quit();
 }
 
+void CheckAbort::whileWaiting(std::function<void()> quit) {
+    m_quit = std::move(quit);
+    if (m_aborted && m_quit)
+        m_quit();
+}
+
 namespace {
 
 // What the kernels of the nodes no output needs say of their own values (#600): a run never reaches them, but the person who

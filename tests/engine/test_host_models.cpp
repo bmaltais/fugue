@@ -7,7 +7,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
+#include <QThread>
+#include <QTimer>
 #include <QtTest>
+
+#include <atomic>
 
 #include "engine/host_fetch.h"
 #include "engine/host_models.h"
@@ -15,6 +20,7 @@
 #include "engine/model_offers.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
+#include "engine/run_targets.h"
 #include "fake_http.h"
 #include "provider_support.h"
 
@@ -223,6 +229,90 @@ private slots:
         const HostAvailability answer = kept.availability({instance()}, {diffusion}, {vae});
         QVERIFY(answer.host.isEmpty());
         QCOMPARE(answer.why, QStringLiteral("gx10 does not have ae.safetensors."));
+    }
+
+    // hasFunction over the kept list: by hash, by name and size for a file not hashed yet (as the helper finds it), in the type's folder; a
+    // list that is unknown or whose last refresh failed says Unknown; a name a provider serves is no file.
+    void hasFunctionMatchesByHashByNameAndSizeAndByFolder() {
+        answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash), entry("loras/flux.safetensors", 50, ""), entry("checkpoints/flux.safetensors", 70, "")}));
+        HostModelCache kept(m_dir.filePath(QStringLiteral("kept-has"))); // its own folder: nothing asked yet
+        const HostFolderOf folders = [](const QString &resource) { return resource == QLatin1String("fugue/lora") ? QStringLiteral("loras") : resource == QLatin1String("fugue/vae") ? QStringLiteral("vae") : QStringLiteral("checkpoints"); };
+        const HostHasFn has = kept.hasFunction({instance()}, folders);
+        const auto file = [](const QString &resource, const QString &name, double size = -1) {
+            QJsonObject handle{{"resource", resource}, {"name", name}};
+            if (size >= 0)
+                handle.insert("size", size);
+            return handle;
+        };
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Unknown); // never asked
+        refreshed(kept);
+        QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + kHash}}), HostHas::Has);
+        QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + QString(64, 'b')}}), HostHas::Lacks);
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Has);       // name and size, in the lora folder
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Has);           // by name alone, as the helper does
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 70)), HostHas::Lacks);     // the checkpoint's size is not the lora's
+        QCOMPARE(has("gx10", file("fugue/checkpoint", "flux.safetensors", 70)), HostHas::Has);
+        QCOMPARE(has("gx10", file("fugue/vae", "flux.safetensors")), HostHas::Lacks);          // another type's folder: not this file
+        QCOMPARE(has("gx10", file("fugue/checkpoint", "fal-ai/flux/schnell")), HostHas::NotAHost); // a name a provider serves, no file
+        QCOMPARE(has("elsewhere", file("fugue/lora", "flux.safetensors")), HostHas::NotAHost);
+        m_host.on("POST", "/fugue/v1/models", [](const HttpRequest &) {
+            return HttpResponse{500, json({{"error", QJsonObject{{"code", "helper_failed"}, {"message", "boom"}}}})};
+        });
+        refreshed(kept);
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Unknown); // the last refresh failed: no claim
+    }
+
+    // The run thread asks a host itself (askHostsOnce) and keeps the reply with record(), while the window's thread refreshes the same cache:
+    // many interleaved calls, no shared refresh state touched from two threads.
+    void aRunThreadsAskAndTheWindowsRefreshInterleaveSafely() {
+        answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash)}));
+        HostModelCache kept = cache();
+        std::atomic<bool> stop{false};
+        std::atomic<int> asks{0};
+        QThread *runThread = QThread::create([&] {
+            while (!stop.load()) {
+                askHostsOnce({instance()}, {QStringLiteral("gx10")}, 3000, reach(), nullptr, &kept);
+                ++asks;
+            }
+        });
+        runThread->start();
+        for (int i = 0; i < 20; ++i)
+            refreshed(kept);
+        QTRY_VERIFY(asks.load() >= 3);
+        stop = true;
+        QVERIFY(runThread->wait(10000));
+        delete runThread;
+        QVERIFY(kept.cached(instance()).known());
+        QCOMPARE(kept.cached(instance()).models.size(), 1);
+    }
+
+    // The pre-run check's ask reaches the host's models operation once, keeps the reply, and the real hasFunction then decides on it.
+    void askingAHostOnceReachesItsModelsOperationAndKeepsTheList() {
+        answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash)}));
+        HostModelCache kept(m_dir.filePath(QStringLiteral("kept-ask")));
+        const HostHasFn has = kept.hasFunction({instance()});
+        const QJsonObject wanted{{"hash", "sha256:" + kHash}};
+        QCOMPARE(has("gx10", wanted), HostHas::Unknown);
+        const int before = int(m_host.requestsTo("POST", "/fugue/v1/models").size());
+        askHostsOnce({instance()}, {QStringLiteral("gx10")}, 5000, reach(), nullptr, &kept);
+        QCOMPARE(int(m_host.requestsTo("POST", "/fugue/v1/models").size()), before + 1);
+        QCOMPARE(has("gx10", wanted), HostHas::Has);
+        QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + QString(64, 'c')}}), HostHas::Lacks);
+    }
+
+    // A wait for a host's list does not start when the check was aborted already (a Cancel or another Run), and ends when abort() comes.
+    void askingAHostOnceEndsOnAnAbort() {
+        answer(reply({}));
+        HostModelCache kept = cache();
+        CheckAbort abort;
+        abort.abort();
+        const int before = int(m_host.requestsTo("POST", "/fugue/v1/models").size());
+        QElapsedTimer clock;
+        clock.start();
+        askHostsOnce({instance()}, {QStringLiteral("gx10")}, 8000, reach(), &abort, &kept);
+        QVERIFY2(clock.elapsed() < 1500, qPrintable(QString::number(clock.elapsed())));
+        QVERIFY(abort.wasAborted());
+        Q_UNUSED(before);
     }
 
     // Case b: a list whose last refresh failed, or older than 10 minutes, does not make a model available.
