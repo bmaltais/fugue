@@ -3,7 +3,9 @@ name: Test
 # The full suite runs locally before every merge, so a hosted run proves something only when it tests what the local
 # run cannot: a change to this workflow or to the package's dependency list, aarch64, or a release. So it runs on a
 # v* tag, on a pull request that changes this file or the PKGBUILD, once a week on main (aarch64 drift, and it keeps
-# the compiler cache warm for the tag), and by hand (workflow_dispatch). Owner, 2026-11-26.
+# the compiler cache warm for the tag), on a push to main that changes what the cache holds (a warm run: it builds and
+# saves the compiler cache, and skips the tests), and by hand (workflow_dispatch). Owner, 2026-11-26.
+# Caches are saved on main only (docs/ci.md).
 on:
   pull_request:
     paths: [.github/workflows/test.yml, packaging/PKGBUILD]
@@ -19,13 +21,17 @@ on:
     - cron: '17 6 * * 1'
   push:
     tags: ['v*']
+    branches: [main]
+    # Only for the branch push: a path filter is not evaluated for a tag.
+    paths: ['helper/**', '!helper/**/*.md', CMakeLists.txt, 'bin/build*', packaging/PKGBUILD, .github/workflows/test.yml]
 
-# A new push to a pull request cancels that pull request's older run. Tags, the weekly runs and manual runs each get
-# their own group (run_id), so a release is never cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
+# A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
+# (one group, 'main'). Tags, the weekly runs and manual runs each get their own group (run_id), so a release is never
+# cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 # When ci.yml calls this file, github.workflow is the caller's name, so the group gets a "fast-" prefix: it must differ
 # from the caller's own group, or the called run would cancel itself.
 concurrency:
-  group: test-${{ github.workflow != 'Test' && 'fast-' || '' }}${{ github.head_ref && github.ref || github.run_id }}
+  group: test-${{ github.workflow != 'Test' && 'fast-' || '' }}${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -72,11 +78,15 @@ jobs:
         # It is saved right after the build (below), not at the end of the job: a run that is cancelled or whose
         # tests fail still keeps what it compiled. (With actions/cache's own end-of-job save, cancelled runs saved
         # nothing, so every run compiled from scratch.)
+        # The key is the inputs that matter (the PKGBUILD's dependencies, the helper's pin) and the commit, so every
+        # main run saves a new entry; a run restores the newest main entry with the same inputs, else the newest one.
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: test-ccache-${{ github.sha }}
-          restore-keys: test-ccache-
+          key: test-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            test-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-
+            test-ccache-
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
@@ -92,14 +102,16 @@ jobs:
         run: su tester -c bin/build
 
       - name: Save the compiler cache
-        # Main, weekly, tag and manual runs save. A pull request (a fork's included) only restores.
-        if: always() && github.event_name != 'pull_request'
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: test-ccache-${{ github.sha }}
+          key: test-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Test
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
 
       - name: Compiler cache use
@@ -129,8 +141,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: test-aarch64-ccache-${{ github.sha }}
-          restore-keys: test-aarch64-ccache-
+          key: test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-
+            test-aarch64-ccache-
 
       - name: Make the Arch Linux ARM container
         run: |
@@ -169,13 +183,14 @@ jobs:
         run: docker exec arch su tester -c bin/build
 
       - name: Save the compiler cache
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: test-aarch64-ccache-${{ github.sha }}
+          key: test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
 
       - name: Test
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         run: docker exec arch su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
 
       - name: Compiler cache use

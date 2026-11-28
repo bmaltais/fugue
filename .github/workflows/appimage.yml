@@ -6,10 +6,15 @@ name: AppImage
 # gets its own CI run before it is merged. The build is on Ubuntu 22.04, the oldest glibc Qt 6.12 supports, so the
 # file runs on anything newer; Qt 6.12 (the app's minimum) is not in any distribution that old, so it comes from
 # aqtinstall, version pinned. The AppImage is then started in clean Ubuntu and Fedora containers.
-# A tag (the release), a pull request that changes how the AppImage is built, or by hand. Not every merge to main.
+# A tag (the release), a pull request that changes how the AppImage is built, or by hand. A merge to main that changes
+# what the caches hold (the Qt or libvips version in this file, the build scripts, CMakeLists.txt) is a warm run: it
+# builds and saves the caches (docs/ci.md), and skips the smoke jobs and the upload.
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    # Only for the branch push: a path filter is not evaluated for a tag.
+    paths: ['packaging/appimage/**', '!packaging/appimage/**/*.md', CMakeLists.txt, 'bin/build*', .github/workflows/appimage.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps them warm for the release.
   schedule:
     - cron: '57 6 * * 1'
@@ -17,10 +22,11 @@ on:
     paths: ['packaging/appimage/**', '!packaging/appimage/**/*.md', .github/workflows/appimage.yml]
   workflow_dispatch:
 
-# A new push to a pull request cancels that pull request's older run. Tags, the weekly runs and manual runs each get
-# their own group (run_id), so a release is never cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
+# A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
+# (one group, 'main'). Tags, the weekly runs and manual runs each get their own group (run_id), so a release is never
+# cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -74,7 +80,7 @@ jobs:
 
       - name: Cache CMake
         id: cmake-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: cmake-dist
           key: cmake-${{ env.CMAKE_VERSION }}-linux-x86_64
@@ -86,6 +92,14 @@ jobs:
           echo "$CMAKE_SHA256  cmake.tar.gz" | sha256sum -c -
           mkdir cmake-dist && tar -xzf cmake.tar.gz -C cmake-dist --strip-components=1
 
+      - name: Save CMake
+        # Main only, and only when it was not restored (the key is the version).
+        if: steps.cmake-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: cmake-dist
+          key: cmake-${{ env.CMAKE_VERSION }}-linux-x86_64
+
       - name: Put it first on PATH
         run: |
           echo "$GITHUB_WORKSPACE/cmake-dist/bin" >> "$GITHUB_PATH"
@@ -93,7 +107,7 @@ jobs:
 
       - name: Cache Qt
         id: qt-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: qt
           key: qt-${{ env.QT_VERSION }}-aqt-${{ env.AQTINSTALL_VERSION }}-linux-x64
@@ -105,9 +119,16 @@ jobs:
           pip3 install "aqtinstall==$AQTINSTALL_VERSION"
           python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtmultimedia qtimageformats qtshadertools --outputdir qt
 
+      - name: Save Qt
+        if: steps.qt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: qt
+          key: qt-${{ env.QT_VERSION }}-aqt-${{ env.AQTINSTALL_VERSION }}-linux-x64
+
       - name: Cache libvips
         id: vips-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: vips-prefix
           key: libvips-${{ env.LIBVIPS_VERSION }}-ubuntu22.04-v1
@@ -127,17 +148,26 @@ jobs:
             -Dzlib=enabled -Dnsgif=true -Dppm=true -Danalyze=false -Dradiance=false
           ninja -C vips-build install
 
+      - name: Save libvips
+        if: steps.vips-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: vips-prefix
+          key: libvips-${{ env.LIBVIPS_VERSION }}-ubuntu22.04-v1
+
       # In a container job `github.workspace` is the host's path (/home/runner/work/...), not where the
       # checkout is mounted (/__w/...), so ccache would write outside the folder the cache step saves.
       - name: Point ccache at the cached folder
         run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
 
       - name: Restore the compiler cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: appimage-ccache-${{ github.sha }}
-          restore-keys: appimage-ccache-
+          key: appimage-ccache-${{ env.QT_VERSION }}-${{ github.sha }}
+          restore-keys: |
+            appimage-ccache-${{ env.QT_VERSION }}-
+            appimage-ccache-
 
       - name: Check the AppRun and the QML import list (no Qt needed)
         run: |
@@ -163,11 +193,21 @@ jobs:
           cp packaging/appimage/smoke-test.sh dist/ # the smoke jobs have no checkout
           ls -l dist
 
+      - name: Save the compiler cache
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: appimage-ccache-${{ env.QT_VERSION }}-${{ github.sha }}
+
       - name: Compiler cache use
         if: always()
         run: ccache -s || true
 
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'push' || github.ref_type == 'tag'
         with:
           name: appimage
           path: dist/*
@@ -175,6 +215,7 @@ jobs:
   smoke:
     name: Start it on ${{ matrix.image }}
     needs: build
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     defaults:

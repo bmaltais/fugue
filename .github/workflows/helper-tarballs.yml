@@ -6,10 +6,14 @@ name: Helper tarballs
 # A v* tag adds the three files and their checksum files to the release package.yml makes; release-sums.yml then writes
 # the SHA256SUMS that install.sh reads;
 # a pull request that changes the script or this file builds them without uploading; by hand (workflow_dispatch)
-# builds them and keeps them as workflow artifacts.
+# builds them and keeps them as workflow artifacts. A push to main that changes what the cache holds is a warm run: it
+# builds and saves the compiler cache (docs/ci.md), and skips the start check and the uploads.
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    # Only for the branch push: a path filter is not evaluated for a tag.
+    paths: ['helper/**', '!helper/**/*.md', bin/package-helper, .github/workflows/helper-tarballs.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps the CUDA build warm.
   schedule:
     - cron: '7 7 * * 1'
@@ -17,10 +21,11 @@ on:
     paths: [bin/package-helper, helper/fugue-helper.service, .github/workflows/helper-tarballs.yml]
   workflow_dispatch:
 
-# A new push to a pull request cancels that pull request's older run. Tags, the weekly runs and manual runs each get
-# their own group (run_id), so a release is never cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
+# A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
+# (one group, 'main'). Tags, the weekly runs and manual runs each get their own group (run_id), so a release is never
+# cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -37,7 +42,7 @@ jobs:
         backend: [cuda, vulkan, cpu]
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1500M
+      CCACHE_MAXSIZE: ${{ matrix.backend == 'cuda' && '1000M' || '500M' }}
       FUGUE_CONTAINER_ENGINE: docker
     steps:
       - uses: actions/checkout@v7
@@ -50,14 +55,25 @@ jobs:
           df -h /
 
       - name: Restore the compiler cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: helper-tarball-${{ matrix.backend }}-${{ github.sha }}
-          restore-keys: helper-tarball-${{ matrix.backend }}-
+          key: helper-tarball-${{ matrix.backend }}-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
+          restore-keys: |
+            helper-tarball-${{ matrix.backend }}-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-
+            helper-tarball-${{ matrix.backend }}-
 
       - name: Build the tarball
         run: bin/package-helper --container ${{ matrix.backend }} dist
+
+      - name: Save the compiler cache
+        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
+        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: helper-tarball-${{ matrix.backend }}-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
 
       - name: What is inside
         run: |
@@ -67,7 +83,7 @@ jobs:
 
       - name: "Start it in a clean Ubuntu 22.04 (no GPU: the helper's own HTTP checks, which need no model)"
         # The CUDA helper needs the host's driver (libcuda.so.1) to start; its link check is in bin/package-helper.
-        if: matrix.backend != 'cuda'
+        if: matrix.backend != 'cuda' && (github.event_name != 'push' || github.ref_type == 'tag')
         run: |
           docker run --rm -v "$PWD:/w" -w /w ubuntu:22.04 bash -c '
             set -euo pipefail
@@ -77,7 +93,7 @@ jobs:
             helper/smoke-http.sh /root/.local/share/fugue/helper/fugue-helper-${{ matrix.backend }}'
 
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref_type == 'tag')
         with:
           name: helper-${{ matrix.backend }}
           path: dist/*
