@@ -7,6 +7,7 @@
 #include "engine/hash.h"
 #include "engine/ids.h"
 #include "engine/json.h"
+#include "engine/model_use.h"
 #include "engine/port_type.h"
 
 #include <QFile>
@@ -16,6 +17,8 @@
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QSet>
+
+#include <algorithm>
 
 #include <cmath>
 
@@ -1068,6 +1071,35 @@ QJsonArray Document::models() const {
     return list;
 }
 
+QJsonArray Document::standInOriginals(const QJsonArray &current) const {
+    QJsonArray kept;
+    for (const QJsonValue value : requirements.value("models").toArray()) {
+        const QJsonObject entry = value.toObject();
+        const QString hash = entry.value("hash").toString();
+        if (hash.isEmpty() || entry.value("source").toString().isEmpty())
+            continue;
+        bool inUse = false;
+        for (const QJsonValue use : current)
+            if (use.toObject().value("hash").toString() == hash)
+                inUse = true;
+        if (inUse)
+            continue;
+        for (const QJsonValue use : current)
+            if (originalOf(use.toObject(), QJsonArray{entry})) {
+                kept << entry;
+                break;
+            }
+    }
+    return kept;
+}
+
+QJsonArray Document::recordedModels() const {
+    QJsonArray list = models();
+    for (const QJsonValue entry : standInOriginals(list))
+        list << entry;
+    return list;
+}
+
 QJsonArray Document::providerModels() const {
     QJsonArray list;
     QSet<QString> seen;
@@ -1163,7 +1195,17 @@ void Document::refreshRequirements(const QString &appVersion, const Registry *re
                 packVersionUsed[pack] = type->packVersion;
         }
     }
-    const QJsonArray modelList = models();
+    QJsonArray modelList = models();
+    // A recorded model a current handle stands in for (a file swapped in for it) stays: it says where the workflow's own file comes from.
+    QList<QJsonObject> all;
+    for (const QJsonValue entry : modelList)
+        all.append(entry.toObject());
+    for (const QJsonValue entry : standInOriginals(modelList))
+        all.append(entry.toObject());
+    std::stable_sort(all.begin(), all.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("hash").toString() < b.value("hash").toString(); });
+    modelList = {};
+    for (const QJsonObject &entry : all)
+        modelList << entry;
 
     QJsonObject packs;
     const QJsonObject oldPacks = requirements.value("packs").toObject();

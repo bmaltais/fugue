@@ -14,7 +14,9 @@
 
 #include <cstring>
 
+#include "../test_paths.h"
 #include "engine/document.h"
+#include "engine/host_downloads.h"
 #include "engine/model_library.h"
 #include "engine/model_recommend.h"
 #include "engine/model_use.h"
@@ -230,9 +232,16 @@ private slots:
         Document saved = withUses(*loaded, Uses{{kWanted, useHandle(use, replacement)}});
         saved.refreshRequirements(QStringLiteral("1.0.0"));
         const QJsonArray listed = saved.toJson().value("requires").toObject().value("models").toArray();
-        QCOMPARE(listed.size(), 1);
-        QCOMPARE(listed.first().toObject().value("hash").toString(), replacement);
-        QVERIFY(!listed.first().toObject().contains("source")); // the old model's source is not the file's
+        // The file in use (no source of its own), and the workflow's own it stands in for, which still says where it comes from.
+        QCOMPARE(listed.size(), 2);
+        QJsonObject inUse;
+        QJsonObject original;
+        for (const QJsonValue entry : listed)
+            (entry.toObject().value("hash").toString() == replacement ? inUse : original) = entry.toObject();
+        QVERIFY(!inUse.isEmpty());
+        QVERIFY(!inUse.contains("source")); // the old model's source is not the file's
+        QCOMPARE(original.value("hash").toString(), kWanted);
+        QCOMPARE(original.value("source").toString(), QStringLiteral("https://example.com/z.safetensors"));
     }
 
     // An app field (or an action's) whose default is the missing model takes the file too, or a run would bind the missing one back.
@@ -250,6 +259,99 @@ private slots:
         const Document swapped = withUses(*loaded, Uses{{kWanted, useHandle(use, replacement)}});
         const QJsonObject field = swapped.extra.value("app").toObject().value("inputs").toArray().first().toObject();
         QCOMPARE(field.value("default").toObject().value("hash").toString(), replacement);
+    }
+
+
+    // The owner's pairs: the workflow's own names and the files swapped in for them are one model each.
+    void theOwnersSwappedFilesAreTheSameModelAsTheTemplatesOwn() {
+        QCOMPARE(modelStem("Qwen3-4B-Q8_0.gguf"), modelStem("qwen3/Qwen3-4B-Q8_0.gguf"));
+        QVERIFY(!modelStem("Qwen3-4B-Q8_0.gguf").isEmpty());
+        QCOMPARE(modelStem("flux-2-klein-4b.safetensors"), modelStem("flux-2-klein-4b-fp8.safetensors"));
+        QVERIFY(!modelStem("flux-2-klein-4b.safetensors").isEmpty());
+        const QJsonArray recorded{QJsonObject{{"resource", "fugue/text-encoder"}, {"hash", "sha256:1"}, {"name", "qwen3/Qwen3-4B-Q8_0.gguf"}, {"source", "https://h/q.gguf"}},
+                                  QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", "sha256:2"}, {"name", "flux-2-klein-4b-fp8.safetensors"}, {"source", "https://h/f.safetensors"}}};
+        const auto qwen = originalOf({{"resource", "fugue/text-encoder"}, {"hash", "sha256:3"}, {"name", "Qwen3-4B-Q8_0.gguf"}}, recorded);
+        QVERIFY(qwen);
+        QCOMPARE(qwen->value("hash").toString(), QStringLiteral("sha256:1"));
+        const auto flux = originalOf({{"resource", "fugue/diffusion-model"}, {"hash", "sha256:4"}, {"name", "flux-2-klein-4b.safetensors"}}, recorded);
+        QVERIFY(flux);
+        QCOMPARE(flux->value("hash").toString(), QStringLiteral("sha256:2"));
+        // The workflow's own file stands in for nothing; another model has no original.
+        QVERIFY(!originalOf(recorded.at(0).toObject(), recorded));
+        QVERIFY(!originalOf({{"resource", "fugue/diffusion-model"}, {"hash", "sha256:5"}, {"name", "flux-2-klein-9b.safetensors"}}, recorded));
+    }
+
+    // The template's own handles with the owner's two files swapped in, as the open flow does (withUses).
+    static Document swappedTemplate() {
+        QFile file(fugue_test::sourceDir() + QStringLiteral("/templates/flux2-klein-4b/workflow.fugue"));
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        const Result<Document> loaded = Document::load(file.readAll());
+        if (!loaded)
+            return {};
+        Uses uses;
+        for (const QJsonValue value : loaded->models()) {
+            const QJsonObject handle = value.toObject();
+            const QString name = handle.value("name").toString();
+            if (name == QLatin1String("qwen3/Qwen3-4B-Q8_0.gguf"))
+                uses.insert(handle.value("hash").toString(), {{"resource", handle.value("resource")}, {"hash", "sha256:" + QString(64, 'a')}, {"name", "Qwen3-4B-Q8_0.gguf"}});
+            else if (name == QLatin1String("flux-2-klein-4b-fp8.safetensors"))
+                uses.insert(handle.value("hash").toString(), {{"resource", handle.value("resource")}, {"hash", "sha256:" + QString(64, 'b')}, {"name", "flux-2-klein-4b.safetensors"}});
+        }
+        return withUses(*loaded, uses);
+    }
+
+    // Plans the three models of `document` on a host that has nothing; every one must be downloadable, the swapped two as the workflow's own.
+    static void expectAllDownloadable(const Document &document) {
+        QList<HostModelNeed> lacking;
+        for (const QJsonValue value : document.models())
+            lacking.append({"n", "pod", value.toObject().value("name").toString(), value.toObject()});
+        QCOMPARE(lacking.size(), 3);
+        SourceLookup lookup;
+        lookup.known = QList<KnownSource>{};
+        lookup.documentModels = document.recordedModels();
+        lookup.hostFolder = [](const QString &) { return QStringLiteral("models"); };
+        const HostDownloadPlan plan = planHostDownloads(lacking, lookup);
+        QVERIFY2(plan.allDownloadable(), qPrintable(plan.lines().join('\n')));
+        QCOMPARE(plan.items.size(), 3);
+        int originals = 0;
+        for (const HostDownload &item : plan.items)
+            if (item.via == QLatin1String("original"))
+                ++originals;
+        QCOMPARE(originals, 2);
+    }
+
+    void aSwappedTemplateStillDownloadsItsOwnFiles() {
+        const Document swapped = swappedTemplate();
+        QCOMPARE(swapped.models().size(), 3);
+        expectAllDownloadable(swapped);
+    }
+
+    void theOriginalsSurviveASaveRoundTrip() {
+        Document swapped = swappedTemplate();
+        swapped.refreshRequirements(QStringLiteral("1.0.0"));
+        QCOMPARE(swapped.requirements.value("models").toArray().size(), 5);
+        const Result<Document> again = Document::load(QJsonDocument(swapped.toJson()).toJson());
+        QVERIFY(again);
+        expectAllDownloadable(*again);
+        // And a second save keeps them.
+        Document twice = *again;
+        twice.refreshRequirements(QStringLiteral("1.0.0"));
+        QCOMPARE(twice.requirements.value("models").toArray().size(), 5);
+    }
+
+    void aRecordedModelNothingStandsInForIsDropped() {
+        const QByteArray text = R"({"fugue": 1, "graph": {"nodes": {
+            "models": {"type": "fugue/load-models", "version": "1.0.0",
+                       "inputs": {"diffusion_model": {"resource": "fugue/diffusion-model", "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "z_image_turbo_int8_convrot.safetensors"}}}}},
+            "requires": {"models": [{"resource": "fugue/diffusion-model", "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "unrelated-model.safetensors", "source": "https://example.com/u.safetensors"}]}})";
+        Result<Document> loaded = Document::load(text);
+        QVERIFY(loaded);
+        QCOMPARE(loaded->recordedModels().size(), 1);
+        loaded->refreshRequirements(QStringLiteral("1.0.0"));
+        const QJsonArray listed = loaded->requirements.value("models").toArray();
+        QCOMPARE(listed.size(), 1);
+        QCOMPARE(listed.first().toObject().value("hash").toString(), kWanted);
     }
 
     void quantizationReadsAsPeopleSayIt() {

@@ -137,9 +137,11 @@ std::optional<QJsonObject> originalOf(const QJsonObject &handle, const QJsonArra
     const QString resource = handle.value(QStringLiteral("resource")).toString();
     if (hash.isEmpty() || name.isEmpty())
         return std::nullopt;
+    // The workflow names this file itself when an entry with its hash says where to get it. An entry without a source is no such record: it is
+    // what Document::models() and a save make of a swapped-in file.
     for (const QJsonValue value : recorded)
-        if (value.toObject().value(QStringLiteral("hash")).toString() == hash)
-            return std::nullopt; // the workflow names this file itself
+        if (value.toObject().value(QStringLiteral("hash")).toString() == hash && !value.toObject().value(QStringLiteral("source")).toString().isEmpty())
+            return std::nullopt;
     const QString stem = modelStem(name);
     for (const QJsonValue value : recorded) {
         const QJsonObject entry = value.toObject();

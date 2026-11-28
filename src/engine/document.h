@@ -217,6 +217,11 @@ struct Document {
     // The `models` refreshRequirements() writes: every resource handle with a hash in a literal,
     // once per hash, sorted by hash, with the `source` and `size` `requires` records for that hash.
     QJsonArray models() const;
+    // models() plus the recorded `requires.models` entries a current handle stands in for (originalOf): the list a source lookup
+    // reads, so a file swapped in for the workflow's own still finds where the original comes from.
+    QJsonArray recordedModels() const;
+    // The recorded entries (with a hash and a source) no current handle uses but one in `current` stands in for.
+    QJsonArray standInOriginals(const QJsonArray &current) const;
     // The models a provider serves that the document names: every resource handle in a literal with a name and no hash (2.5: a
     // handle without a hash names a provider's model, such as fal-ai/flux/schnell), once per resource and name, in order.
     QJsonArray providerModels() const;
