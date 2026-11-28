@@ -129,7 +129,9 @@
 #include "json.hpp"
 #include "stable-diffusion.h"
 #include "engine_error.h"
+#include "fetch.h"
 #include "restore.h"
+#include "sha256.h"
 #include "strength_args.h"
 
 // stb and json.hpp come from stable-diffusion.cpp's thirdparty/, a system include folder here
@@ -145,6 +147,7 @@
 #endif
 
 using nlohmann::json;
+using fugue_helper::Sha256;
 
 namespace {
 
@@ -1036,93 +1039,8 @@ json attempt(const std::function<json()> &call) {
         return {{"error", errorJson("input_invalid", e.what())}};
     }
 }
-
 namespace fs = std::filesystem;
 
-// SHA-256 (FIPS 180-4) of a file, read in 8 MB chunks. stable-diffusion.cpp has no reusable one.
-class Sha256 {
-public:
-    void update(const unsigned char *data, size_t size) {
-        m_total += size;
-        while (size > 0) {
-            const size_t take = std::min(size, sizeof m_block - m_used);
-            std::memcpy(m_block + m_used, data, take);
-            m_used += take;
-            data += take;
-            size -= take;
-            if (m_used == sizeof m_block) {
-                compress(m_block);
-                m_used = 0;
-            }
-        }
-    }
-
-    std::string hex() {
-        const uint64_t bits = m_total * 8;
-        const unsigned char one = 0x80;
-        update(&one, 1);
-        const unsigned char zero = 0;
-        while (m_used != 56)
-            update(&zero, 1);
-        unsigned char length[8];
-        for (int i = 0; i < 8; ++i)
-            length[i] = static_cast<unsigned char>(bits >> (56 - 8 * i));
-        update(length, 8);
-        static const char digits[] = "0123456789abcdef";
-        std::string out;
-        for (const uint32_t word : m_state)
-            for (int shift = 28; shift >= 0; shift -= 4)
-                out += digits[(word >> shift) & 15];
-        return out;
-    }
-
-private:
-    static uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
-
-    void compress(const unsigned char *block) {
-        static const uint32_t k[64] = {
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
-            0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
-            0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
-            0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
-            0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
-            0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-        uint32_t w[64];
-        for (int i = 0; i < 16; ++i)
-            w[i] = (uint32_t(block[4 * i]) << 24) | (uint32_t(block[4 * i + 1]) << 16) | (uint32_t(block[4 * i + 2]) << 8) | block[4 * i + 3];
-        for (int i = 16; i < 64; ++i) {
-            const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-        uint32_t a = m_state[0], b = m_state[1], c = m_state[2], d = m_state[3], e = m_state[4], f = m_state[5], g = m_state[6], h = m_state[7];
-        for (int i = 0; i < 64; ++i) {
-            const uint32_t t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
-            const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-            h = g;
-            g = f;
-            f = e;
-            e = d + t1;
-            d = c;
-            c = b;
-            b = a;
-            a = t1 + t2;
-        }
-        m_state[0] += a;
-        m_state[1] += b;
-        m_state[2] += c;
-        m_state[3] += d;
-        m_state[4] += e;
-        m_state[5] += f;
-        m_state[6] += g;
-        m_state[7] += h;
-    }
-
-    uint32_t m_state[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    unsigned char m_block[64] = {};
-    size_t m_used = 0;
-    uint64_t m_total = 0;
-};
 
 // Held while a job runs and while the worker asks the engine about a header: the engine is not called from two threads at once.
 std::mutex g_engineMutex;
@@ -1182,6 +1100,40 @@ public:
 
     const std::vector<fs::path> &roots() const { return m_roots; }
 
+    // Called with the path a handle resolved to (the fetch cache marks it used, for its eviction order).
+    void onResolved(std::function<void(const std::string &)> hook) { m_resolvedHook = std::move(hook); }
+
+    // Whether a file of this content is under a root at this name, by the hashes remembered (none is computed here). A file of that content at
+    // another name is not the file that was asked for.
+    bool hasFileAt(const std::string &name, const std::string &sha) {
+        std::lock_guard<std::mutex> lock(m_hashMutex);
+        for (const fs::path &root : m_roots) {
+            const std::string path = (root / name).string();
+            const auto known = m_hashes.find(path);
+            if (known == m_hashes.end() || known->second.hex != sha)
+                continue;
+            std::error_code ec;
+            if (fs::is_regular_file(path, ec) && fs::file_size(path, ec) == known->second.size &&
+                static_cast<int64_t>(fs::last_write_time(path, ec).time_since_epoch().count()) == known->second.mtime)
+                return true;
+        }
+        return false;
+    }
+
+    // A file the helper put in place and verified: its hash is known, and the next listing sees it.
+    void remember(const std::string &path, const std::string &sha) {
+        std::error_code ec;
+        const uintmax_t size = fs::file_size(path, ec);
+        const int64_t mtime = static_cast<int64_t>(fs::last_write_time(path, ec).time_since_epoch().count());
+        {
+            std::lock_guard<std::mutex> lock(m_hashMutex);
+            m_hashes[path] = {size, mtime, sha};
+            saveHashes();
+        }
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_scannedAt = {};
+    }
+
     // A path given as a string is used only inside a root: no other host file is read. Symlinks are
     // resolved first (a link under a root that points out of it is outside); a path that does not exist
     // yet is checked through its closest existing parent.
@@ -1229,6 +1181,13 @@ public:
     }
 
     std::string resolve(const std::string &key, const json &handle, const std::function<bool()> &cancelled = {}) {
+        const std::string path = resolveFile(key, handle, cancelled);
+        if (m_resolvedHook)
+            m_resolvedHook(path);
+        return path;
+    }
+
+    std::string resolveFile(const std::string &key, const json &handle, const std::function<bool()> &cancelled) {
         const Wanted want = parse(key, handle);
         const std::string &name = want.name;
         const std::optional<uintmax_t> &size = want.size;
@@ -1607,6 +1566,7 @@ private:
             walk(root, "", 0);
     }
 
+    std::function<void(const std::string &)> m_resolvedHook;
     std::vector<fs::path> m_roots;
     std::vector<fs::path> m_canonRoots; // m_roots with symlinks resolved
     std::vector<Entry> m_files;
@@ -1700,6 +1660,17 @@ public:
     // Over HTTP: `models` names the model files, `base` holds the jobs' work dirs.
     Server(Models *models, fs::path base) : m_models(models), m_base(std::move(base)) {}
 
+    // Over HTTP: the downloads by source (`fetch`, fetch.h); null: the helper fetches nothing.
+    void setFetcher(fugue_helper::Fetcher *fetcher) { m_fetcher = fetcher; }
+    // A job is queued or running: the files it may use are not removed from the fetch cache.
+    bool busy() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[id, job] : m_jobs)
+            if (job.finishedSeq == 0)
+                return true;
+        return false;
+    }
+
     int serve() {
         sd_set_progress_callback(&Server::progressed, this);
         std::thread worker([this] { work(); });
@@ -1766,7 +1737,7 @@ public:
                         {"shares_filesystem", false},
                         {"backend", FUGUE_BACKEND},
                         {"capabilities", {"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore"}},
-                        {"operations", {"models"}},
+                        {"operations", m_fetcher && m_fetcher->enabled() ? json::array({"models", "fetch"}) : json::array({"models"})},
                         {"free_memory_bytes", availableMemory()},
                         {"host", hostName()}};
         });
@@ -1776,8 +1747,15 @@ public:
                 for (const json &name : body["names"])
                     if (name.is_string())
                         only.push_back(name.get<std::string>());
-            return m_models->list(body.value("hash", false), only, body.value("rescan", false));
+            json listed = m_models->list(body.value("hash", false), only, body.value("rescan", false));
+            if (m_fetcher)
+                listed["fetch"] = m_fetcher->info(); // so the client knows, from the list it keeps, where a model may be fetched
+            return listed;
         });
+        // Fetching a model by source into --cache (fetch.h): the answers are the fetch's own, {"name","state",...} or an error.
+        post("fetch", [this](const json &body) { return m_fetcher ? m_fetcher->submit(body) : fetchOff(); });
+        post("fetch_status", [this](const json &body) { return m_fetcher ? m_fetcher->status(body) : fetchOff(); });
+        post("fetch_cancel", [this](const json &body) { return m_fetcher ? m_fetcher->cancel(body) : fetchOff(); });
         post("submit", [this](const json &body) { return submitHttp(body); });
         for (const char *op : {"status", "cancel", "result"})
             post(op, [this, op](const json &body) {
@@ -1819,6 +1797,8 @@ private:
         bool cancel = false;
     };
 
+    static json fetchOff() { return {{"error", errorJson("fetch_disabled", "this helper has no --cache folder, so it fetches nothing")}}; }
+
     // A reply as JSON; an error's HTTP status follows its code.
     static void reply(httplib::Response &res, const json &body, int status = 0) {
         if (status == 0) {
@@ -1827,8 +1807,8 @@ private:
                 const std::string code = body["error"].value("code", "");
                 const std::string message = body["error"].value("message", "");
                 status = code == "unauthorized" ? 401
-                         : code == "input_invalid" && message.compare(0, 6, "no job") == 0 ? 404
-                         : code == "input_invalid" || code == "model_missing" ? 400
+                         : code == "input_invalid" && (message.compare(0, 6, "no job") == 0 || message.compare(0, 11, "no download") == 0) ? 404
+                         : code == "input_invalid" || code == "model_missing" || code.compare(0, 6, "fetch_") == 0 ? 400
                                                                                 : 500;
             }
         }
@@ -2300,6 +2280,7 @@ private:
     int m_count = 0;
     uint64_t m_finished = 0;
     Models *m_models = nullptr; // set over HTTP
+    fugue_helper::Fetcher *m_fetcher = nullptr;
     fs::path m_base;
 };
 
@@ -2312,7 +2293,8 @@ void logToStderr(enum sd_log_level_t level, const char *text, void *) {
 
 // --serve-http: reads the key and the model roots, then serves until killed.
 int serveHttp(int argc, char **argv) {
-    std::string address, keyFile, models;
+    std::string address, keyFile, models, cache, fetchHosts, fetchTestBase;
+    double cacheMaxGb = 0;
     int port = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string flag = argv[i];
@@ -2329,13 +2311,21 @@ int serveHttp(int argc, char **argv) {
             keyFile = value;
         else if (flag == "--models")
             models = value;
+        else if (flag == "--cache")
+            cache = value;
+        else if (flag == "--cache-max")
+            cacheMaxGb = std::atof(value.c_str());
+        else if (flag == "--fetch-hosts")
+            fetchHosts = value;
+        else if (flag == "--fetch-test-base")
+            fetchTestBase = value;
         else {
             std::fprintf(stderr, "fugue-helper: unknown option %s\n", flag.c_str());
             return 2;
         }
     }
     if (address.empty() || port <= 0 || port > 65535 || keyFile.empty() || models.empty()) {
-        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...]\n");
+        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]\n");
         return 2;
     }
     struct stat info {};
@@ -2371,6 +2361,38 @@ int serveHttp(int argc, char **argv) {
         std::fprintf(stderr, "fugue-helper: --models names no folder\n");
         return 2;
     }
+    if (cacheMaxGb < 0 || (cacheMaxGb > 0 && cache.empty())) {
+        std::fprintf(stderr, "fugue-helper: --cache-max needs a --cache folder and a positive size in GB\n");
+        return 2;
+    }
+    if (!cache.empty()) {
+        // The cache removes its own files to make room: it must not be, hold or sit inside a folder of the person's models.
+        if (const std::string why = fugue_helper::cacheOverlap(cache, roots); !why.empty()) {
+            std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+            return 2;
+        }
+        for (size_t start = 0; start <= fetchHosts.size();) {
+            size_t end = fetchHosts.find(',', start);
+            if (end == std::string::npos)
+                end = fetchHosts.size();
+            const std::string host = fugue_helper::lowerCase(fetchHosts.substr(start, end - start));
+            if (end > start && !fugue_helper::plausibleFetchHost(host)) {
+                std::fprintf(stderr, "fugue-helper: --fetch-hosts \"%s\": a DNS name with a dot is needed (no IP address, port or single-label name)\n", host.c_str());
+                return 2;
+            }
+            start = end + 1;
+        }
+        if (!fetchTestBase.empty()) {
+            fugue_helper::SourceUrl base;
+            if (!fugue_helper::parseSourceUrl(fetchTestBase + "/", base) || base.scheme != "http" || (base.host != "127.0.0.1" && base.host != "localhost")) {
+                std::fprintf(stderr, "fugue-helper: --fetch-test-base must be http://127.0.0.1:PORT (a test option)\n");
+                return 2;
+            }
+            std::fprintf(stderr, "fugue-helper: WARNING: --fetch-test-base is a TEST option: fetch takes sources from %s over plain http, not from the allow-list\n", fetchTestBase.c_str());
+        }
+        roots.emplace_back(cache); // fetched models are listed and found like a root's (fetch.h): the cache is the last one
+    }
+    std::signal(SIGPIPE, SIG_IGN); // a client or a source that hangs up mid-write is an error return, never a signal
     // Work dirs live in one private folder of this process, removed on SIGINT and SIGTERM.
     std::error_code ec;
     std::string base = (fs::temp_directory_path(ec) / "fugue-helper-XXXXXX").string();
@@ -2398,6 +2420,29 @@ int serveHttp(int argc, char **argv) {
         state = fs::path(home) / ".local" / "state";
     Models index(roots, state.empty() ? fs::path() : state / "fugue" / "model-hashes.json");
     Server server(&index, base);
+    fugue_helper::FetchConfig fetchConfig;
+    if (!cache.empty()) {
+        fetchConfig.cache = cache;
+        fetchConfig.maxBytes = static_cast<uint64_t>(cacheMaxGb * 1e9);
+        fetchConfig.testBase = fetchTestBase;
+        for (size_t start = 0; start <= fetchHosts.size();) {
+            size_t end = fetchHosts.find(',', start);
+            if (end == std::string::npos)
+                end = fetchHosts.size();
+            if (end > start)
+                fetchConfig.extraHosts.push_back(fugue_helper::lowerCase(fetchHosts.substr(start, end - start)));
+            start = end + 1;
+        }
+    }
+    fugue_helper::Fetcher fetcher(
+        fetchConfig, [&index](const std::string &name, const std::string &sha) { return index.hasFileAt(name, sha); },
+        [&index](const std::string &path, const std::string &sha) { index.remember(path, sha); }, [&server] { return server.busy(); });
+    if (!cache.empty()) {
+        index.onResolved([&fetcher](const std::string &path) { fetcher.touch(path); });
+        if (!fetcher.enabled())
+            std::fprintf(stderr, "fugue-helper: this build has no TLS, so --cache fetches nothing\n");
+        server.setFetcher(&fetcher);
+    }
     return server.serveHttp(address, port, key);
 }
 
@@ -2428,7 +2473,7 @@ int main(int argc, char **argv) {
         return serveHttp(argc, argv);
     }
     if (argc != 2) {
-        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...]\n");
+        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]\n");
         return 2;
     }
     sd_set_log_callback(logToStderr, nullptr);

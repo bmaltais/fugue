@@ -38,7 +38,8 @@ Error hostError(const QJsonObject &error) {
                          QStringLiteral("Put qwen3.5_tokenizer.json in the tokenizers folder of the paired host (Get ready here downloads it to this machine only)."));
     // These keep their codes (8.5, 8.8, 9.5); everything else the host says is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
-        code == QLatin1String("model_missing") || code == QLatin1String("not_found")) // not_found: a host too old for an operation
+        code == QLatin1String("model_missing") || code == QLatin1String("not_found") || // not_found: a host too old for an operation
+        code.startsWith(QLatin1String("fetch_"))) // the host's own refusals to fetch a model by source (its --cache, allow-list, quota)
         return makeError(code, message);
     return makeError(QStringLiteral("node_failed"), message);
 }
@@ -195,6 +196,18 @@ void RemoteHelperProvider::listModels(bool hash, const QStringList &names, Reply
     if (!names.isEmpty())
         body.insert("names", QJsonArray::fromStringList(names));
     post(QStringLiteral("models"), body, [reply = std::move(reply)](const Result<QJsonObject> &answer) { reply(answer); });
+}
+
+void RemoteHelperProvider::fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) {
+    post(QStringLiteral("fetch"), body, [reply = std::move(reply)](const Result<QJsonObject> &answer) { reply(answer); });
+}
+
+void RemoteHelperProvider::fetchStatus(const QString &name, Reply<QJsonObject> reply) {
+    post(QStringLiteral("fetch_status"), QJsonObject{{"name", name}}, [reply = std::move(reply)](const Result<QJsonObject> &answer) { reply(answer); });
+}
+
+void RemoteHelperProvider::fetchCancel(const QString &name, Reply<QJsonObject> reply) {
+    post(QStringLiteral("fetch_cancel"), QJsonObject{{"name", name}}, [reply = std::move(reply)](const Result<QJsonObject> &answer) { reply(answer); });
 }
 
 void RemoteHelperProvider::describe(Reply<Description> reply) {

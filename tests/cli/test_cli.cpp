@@ -812,6 +812,47 @@ private slots:
                  QJsonArray{"fugue/test-lora"});
     }
 
+    // #735 step 2: `model get --on HOST` has a paired host fetch what is not here. The host named must be paired; a model its kept list has is left
+    // (no request is needed for it); one that cannot be fetched (no size recorded) is said, not guessed. The fetch itself is the engine's
+    // (test_host_models); a paired host is never on loopback, so no fake can stand in for it here.
+    void modelGetOnAHostLeavesWhatItHasAndSaysWhatItCannotFetch() {
+        const QString address = QStringLiteral("http://gx10.invalid:8787");
+        const auto cleanUp = qScopeGuard([this] {
+            QFile::remove(m_dir.filePath("config/fugue/providers.json"));
+            QDir(m_dir.filePath("state/fugue/host_models")).removeRecursively();
+        });
+        const QString path = m_dir.filePath("needs-model.fugue");
+        const QByteArray bytes = "the model's bytes";
+        write(path, workflowNamingModel(sha256(bytes), "https://huggingface.co/o/r/resolve/" + QString(40, 'a') + "/m.safetensors"));
+        // No paired host at all, and one that is not named: usage, listing the paired ones.
+        Outcome o = fugue({"model", "get", path, "--on", "gx10", "--json"});
+        QCOMPARE(o.exitCode, 1);
+        QCOMPARE(o.firstCode(), QString("usage"));
+        write(m_dir.filePath("config/fugue/providers.json"),
+              QJsonDocument(QJsonObject{{"providers", QJsonArray{QJsonObject{{"name", "gx10"}, {"type", "fugue-helper"}, {"address", address}, {"key", "k"}}}}})
+                  .toJson());
+        o = fugue({"model", "get", path, "--on", "nope", "--json"});
+        QCOMPARE(o.firstCode(), QString("usage"));
+        QVERIFY2(o.out.contains("gx10"), o.out.constData()); // the paired host that exists, as `valid`
+        // The host's kept list has the file: nothing to do, and nothing is downloaded here.
+        const QString file = QString::fromLatin1(QCryptographicHash::hash(("gx10\n" + address).toUtf8(), QCryptographicHash::Sha256).toHex().left(24));
+        write(m_dir.filePath("state/fugue/host_models/" + file + ".json"),
+              QJsonDocument(QJsonObject{{"host", "gx10"}, {"supported", true}, {"fetched_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                                        {"models", QJsonArray{QJsonObject{{"name", "loras/m.safetensors"}, {"size", 17}, {"sha256", sha256(bytes).mid(7)}, {"folder", "loras"}}}}})
+                  .toJson());
+        o = fugue({"model", "get", path, "--on", "gx10", "--json"});
+        QVERIFY2(o.exitCode == 0, o.out.constData());
+        QCOMPARE(o.json().value("data").toObject().value("on_host").toInt(), 1);
+        QCOMPARE(o.json().value("data").toObject().value("fetched").toArray().size(), 0);
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("data/fugue/models/loras/m.safetensors")));
+        // Another file: the workflow records no size, so the host cannot be asked to check one.
+        write(path, workflowNamingModel(sha256("not this"), "https://huggingface.co/o/r/resolve/" + QString(40, 'a') + "/m.safetensors"));
+        o = fugue({"model", "get", path, "--on", "gx10", "--json"});
+        QCOMPARE(o.exitCode, 1);
+        QCOMPARE(o.firstCode(), QString("download_failed"));
+        QVERIFY2(o.out.contains("records no size"), o.out.constData());
+    }
+
     // #735: a paired helper's kept list is in `model list`: its models as `source: host`, and `hosts` says when each list was fetched.
     // Nothing is asked of the host (the address names no machine); `--host` narrows to one helper and refuses a name that is none.
     void modelListShowsThePairedHostsKeptModels() {

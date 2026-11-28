@@ -171,6 +171,68 @@ private slots:
         QCOMPARE(buildReadinessPlan(r, env()).problems.size(), 1);
     }
 
+    // #735 step 2: a missing model with a source that a paired host can fetch itself is offered "Get it on <host>" beside the download; the
+    // choice (`fetchOn`) makes the row run on the host, and nothing is downloaded or written here.
+    void aHostThatCanFetchItIsOfferedAndRunsTheRow() {
+        ReadinessRequest r;
+        r.models = QJsonArray{model("a.safetensors", m_bytes, "/a.safetensors", m_bytes.size())};
+        ReadinessEnv e = env();
+        QUrl asked;
+        qint64 askedSize = 0;
+        e.hostFetch = [&](const QUrl &source, qint64 size) {
+            asked = source;
+            askedSize = size;
+            return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}};
+        };
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 1);
+        QCOMPARE(plan.models.first().fetchOffers.size(), 1);
+        QCOMPARE(plan.models.first().fetchOffers.first().host, QStringLiteral("gx10"));
+        QCOMPARE(asked.toString(), plan.models.first().sourceUrl);
+        QCOMPARE(askedSize, qint64(m_bytes.size()));
+        QCOMPARE(plan.models.first().hostFolder, QStringLiteral("loras"));
+        QVERIFY(plan.lines().join('\n').contains("gx10 can fetch it itself"));
+        QCOMPARE(plan.toJson().value("models").toArray().first().toObject().value("fetch_hosts").toArray().first().toString(), QStringLiteral("gx10"));
+        // Nothing is offered when no host is asked (or none can).
+        QVERIFY(buildReadinessPlan(r, env()).models.first().fetchOffers.isEmpty());
+
+        // The choice: the run asks the host and downloads nothing.
+        plan.models[0].fetchOn = QStringLiteral("gx10");
+        HostFetchJob seen = plan.models.first().hostJob();
+        QCOMPARE(seen.name, QStringLiteral("loras/a.safetensors"));
+        QCOMPARE(seen.sha256, sha256(m_bytes));
+        QCOMPARE(seen.size, qint64(m_bytes.size()));
+        ReadinessRun run{packs(), m_trust.get(), m_hashes.get()};
+        QList<RowState> states(plan.rowCount(), RowState::Waiting);
+        QList<qint64> bytes;
+        run.onRow = [&](int row, RowState state, const QString &) { states[row] = state; };
+        run.onProgress = [&](int, qint64 got, qint64) { bytes << got; };
+        QString onHost;
+        run.hostFetch = [&](const ReadinessModel &model, const std::function<void(qint64, qint64)> &progress, const std::function<bool()> &) {
+            onHost = model.fetchOn;
+            progress(10, 100);
+            progress(100, 100);
+            return Errors{};
+        };
+        ReadinessOutcome outcome = runReadinessPlan(plan, run);
+        QVERIFY(outcome.ok);
+        QCOMPARE(onHost, QStringLiteral("gx10"));
+        QCOMPARE(states.first(), RowState::Done);
+        QVERIFY(bytes.contains(100));
+        QVERIFY(m_server->requests().isEmpty());                          // nothing was downloaded here
+        QVERIFY(!QFileInfo::exists(models() + "/loras/a.safetensors"));   // nor written here
+
+        // The host's refusal stops the row like a failed download, and says what it said.
+        run.hostFetch = [](const ReadinessModel &, const std::function<void(qint64, qint64)> &, const std::function<bool()> &) {
+            return Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("gx10 could not get a: no room"))};
+        };
+        outcome = runReadinessPlan(plan, run);
+        QVERIFY(!outcome.ok);
+        QCOMPARE(outcome.failedRow, 0);
+        QVERIFY(outcome.errors.first().message.contains("no room"));
+        QVERIFY(m_server->requests().isEmpty());
+    }
+
     // #594: a model only another branch of a Switch holds is a non-blocking row apart: not in the models, the totals, the headline
     // or empty(); a missing one with no source is no problem; chosen by the person it is a row like the others, marked optional.
     void anOptionalModelIsListedApartAndCostsNothingUntilChosen() {

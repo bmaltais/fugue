@@ -266,6 +266,7 @@ struct ReadinessStores {
         env.packsDir = packsDir();
         env.catalog = &catalog;
         env.hostHaving = HostModelCache::shared().availabilityFunction(); // a paired host's models are not downloads (#735)
+        env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
         return env;
     }
 };

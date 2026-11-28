@@ -74,8 +74,17 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/restore.h)
+add_executable(fugue-helper src/main.cpp src/restore.h src/fetch.h src/sha256.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
+# TLS for `fetch` (src/fetch.h, spec 8.7): cpp-httplib's client over OpenSSL, certificates verified against the system's store. Without
+# OpenSSL the helper still builds and serves, and says in `describe` that it fetches nothing (a package should depend on openssl).
+find_package(OpenSSL)
+if(OpenSSL_FOUND)
+  target_compile_definitions(fugue-helper PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+  target_link_libraries(fugue-helper PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+else()
+  message(WARNING "OpenSSL not found: this fugue-helper cannot fetch models by source (--cache)")
+endif()
 # cpp-httplib (--serve-http) is in stable-diffusion.cpp's thirdparty/ too.
 target_include_directories(fugue-helper SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_compile_definitions(fugue-helper PRIVATE FUGUE_BACKEND="${FUGUE_HELPER_BACKEND}")
@@ -92,3 +101,16 @@ target_link_libraries(fugue-helper-restore-test PRIVATE stable-diffusion)
 target_include_directories(fugue-helper-restore-test PRIVATE src)
 target_compile_options(fugue-helper-restore-test PRIVATE -Wall -Wextra)
 add_test(NAME restore-program COMMAND fugue-helper-restore-test)
+
+# The fetch operation against a server on loopback (no engine, no network): not built by default.
+find_package(Threads REQUIRED)
+add_executable(fugue-helper-fetch-test EXCLUDE_FROM_ALL test/fetch_test.cpp src/fetch.h src/sha256.h)
+target_include_directories(fugue-helper-fetch-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-fetch-test PRIVATE src)
+target_link_libraries(fugue-helper-fetch-test PRIVATE Threads::Threads)
+if(OpenSSL_FOUND)
+  target_compile_definitions(fugue-helper-fetch-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+  target_link_libraries(fugue-helper-fetch-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+target_compile_options(fugue-helper-fetch-test PRIVATE -Wall -Wextra)
+add_test(NAME fetch COMMAND fugue-helper-fetch-test)

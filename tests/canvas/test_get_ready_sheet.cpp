@@ -36,6 +36,7 @@ public:
     int started = 0;
     int cancelled = 0;
     QList<QPair<QString, bool>> choices; // setChoice(hash, useDisk), as the sheet asked
+    QList<QPair<QString, QString>> fetchChoices; // setFetchHost(hash, host)
 
     Q_INVOKABLE void start() { ++started; }
     Q_INVOKABLE void cancel() {
@@ -44,6 +45,7 @@ public:
         emit changed();
     }
     Q_INVOKABLE void setChoice(const QString &hash, bool useDisk) { choices.append({hash, useDisk}); }
+    Q_INVOKABLE void setFetchHost(const QString &hash, const QString &host) { fetchChoices.append({hash, host}); }
     Q_INVOKABLE void close() {}
     Q_INVOKABLE void show() {}
     Q_INVOKABLE void changeDestination(const QString &) {}
@@ -76,6 +78,27 @@ QVariantMap bigView() {
             {"hasModels", true}, {"optionalModels", QVariantList{}}, {"hasDownloads", true}, {"busy", false}, {"primary", "Install"}, {"usesCount", 0}, {"freeText", "343.2 GB free"},
             {"sizeText", "19.7 GB"}, {"lowSpace", false}, {"problems", QStringList{}},
             {"question", QVariantMap{}}, {"message", ""}, {"ok", false}, {"retry", QStringList{}}, {"empty", false}};
+}
+
+// #735 step 2: a model the paired host gx10 can fetch itself. `onHost` is the choice: "Get it on gx10" (the row says "on gx10") or "Download here".
+QVariantMap hostView(bool onHost) {
+    const auto row = [onHost](const QString &name, const QString &size, const QString &hash, bool offer) {
+        QVariantMap m{{"name", name}, {"size", size}, {"host", "huggingface.co"}, {"license", "Apache-2.0"}, {"licenseUrl", ""},
+                      {"folder", "~/.local/share/fugue/models/diffusion_models"}, {"typeFrom", ""}, {"state", ""}, {"detail", ""}, {"fraction", 0.0},
+                      {"hash", hash}, {"use", QVariantMap()}, {"choice", ""}, {"sizeKnown", true}, {"error", ""}};
+        if (offer) {
+            m["fetchOffers"] = QVariantList{QVariantMap{{"host", "gx10"}, {"line", "gx10 downloads it from huggingface.co into its cache (310 GB free there)."}},
+                                            QVariantMap{{"host", "spark"}, {"line", "spark downloads it from huggingface.co into its cache (80 GB free there)."}}};
+            m["fetchOn"] = onHost ? "gx10" : "";
+            m["fetchPinned"] = onHost;
+        }
+        return m;
+    };
+    return {{"headline", onHost ? "Fugue will have gx10 get 1 model, 8.7 GB, and download 1 model, 335 MB." : "Fugue will download 2 models, 9.0 GB."},
+            {"packs", QVariantList{}}, {"models", QVariantList{row("Qwen3-8B-Q8_0.gguf", "8.7 GB", "qwen", true), row("ae.safetensors", "335 MB", "ae", false)}},
+            {"destination", "/models"}, {"destinationTitle", "Fugue's models folder"}, {"destinations", QVariantList{}}, {"hasModels", true}, {"optionalModels", QVariantList{}},
+            {"hasDownloads", true}, {"busy", false}, {"primary", "Install"}, {"usesCount", 0}, {"freeText", "300 GB free"}, {"sizeText", onHost ? "335 MB" : "9.0 GB"},
+            {"lowSpace", false}, {"problems", QStringList{}}, {"question", QVariantMap{}}, {"message", ""}, {"ok", false}, {"retry", QStringList{}}, {"empty", false}};
 }
 
 QVariantMap fakeView() {
@@ -208,6 +231,46 @@ private slots:
         QCOMPARE(fake.started, 2);
         QTest::keyClick(app.window, Qt::Key_Escape);
         QCOMPARE(fake.cancelled, 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join("\n")));
+    }
+
+    // #735 step 2: a model a paired host can fetch itself has a second choice, "Download here | Get it on gx10", only for that row; picking it tells
+    // the sheet (nothing is fetched before the yes). FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=..] also writes the picture.
+    void aModelAHostCanFetchOffersGetItOnTheHost() {
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("getReadySheet")));
+        FakeSheet fake;
+        fake.view = hostView(false);
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
+        QQuickItem *where = nullptr;
+        QTRY_VERIFY((where = find(app.window, "getReadyHost-Qwen3-8B-Q8_0.gguf")));
+        QVERIFY(!find(app.window, "getReadyHost-ae.safetensors")); // no host can fetch that one
+        QVERIFY(!find(app.window, "getReadyHostLine"));            // the line shows once the host is chosen
+        QCOMPARE(where->property("currentIndex").toInt(), 0);
+        QVERIFY(find(app.window, "getReadyHostOn-gx10-Qwen3-8B-Q8_0.gguf"));
+        QVERIFY(find(app.window, "getReadyHostOn-spark-Qwen3-8B-Q8_0.gguf")); // every host that can fetch it is offered
+        for (int i = 0; i < 8 && !where->hasActiveFocus(); ++i)
+            QTest::keyClick(app.window, Qt::Key_Tab);
+        QVERIFY(where->hasActiveFocus()); // one tab stop, as the other choice
+        QTest::keyClick(app.window, Qt::Key_Right);
+        QCOMPARE(fake.fetchChoices.size(), 1);
+        QCOMPARE(fake.fetchChoices.first(), (QPair<QString, QString>{"qwen", "gx10"})); // the first host after "Download here"
+        fake.view = hostView(true); // the sheet answers with the choice made
+        emit fake.changed();
+        QTRY_VERIFY(find(app.window, "getReadyHostLine"));
+        QCOMPARE(find(app.window, "getReadyHost-Qwen3-8B-Q8_0.gguf")->property("currentIndex").toInt(), 1);
+        QVERIFY(find(app.window, "getReadyHostLine")->property("text").toString().contains("310 GB free"));
+        QVERIFY(find(app.window, "getReadyHostLine")->property("text").toString().contains("nodes run there")); // why it is the default
+        const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (!shots.isEmpty()) {
+            QDir().mkpath(shots);
+            app.window->resize(900, 560);
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/get-ready-host-fetch-%2.png").arg(shots, qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")))));
+        }
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join("\n")));
     }
 

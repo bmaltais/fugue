@@ -19,6 +19,8 @@
 #include "engine/lazy_reach.h"
 #include "engine/model_catalog.h"
 #include "engine/pack_loader.h"
+#include "engine/paths.h"
+#include "engine/providers.h"
 #include "engine/registry.h"
 
 namespace fugue {
@@ -171,6 +173,12 @@ QStringList ReadinessPlan::lines() const {
     for (const ReadinessModel &m : models) {
         out << QStringLiteral("  Download model: %1 (%2) from %3%4").arg(m.name, m.size >= 0 ? sizeText(m.size) : QStringLiteral("size not recorded"), m.host,
                                                                           m.license.isEmpty() ? QString() : QStringLiteral(", licence %1").arg(m.license));
+        if (!m.fetchOffers.isEmpty()) {
+            QStringList hostNames;
+            for (const HostFetchOffer &offer : m.fetchOffers)
+                hostNames << offer.host;
+            out << QStringLiteral("    Or on:     %1 can fetch it itself (`fugue model get --on %2 <workflow>`)").arg(hostNames.join(QStringLiteral(", ")), hostNames.first());
+        }
         if (m.deferred)
             out << QStringLiteral("    Into:      its %1 folder under %2, once the pack is in (type from %3)")
                        .arg(m.resource, destination, m.typeFrom.isEmpty() ? QStringLiteral("a pack in this list") : m.typeFrom);
@@ -192,6 +200,24 @@ QStringList ReadinessPlan::lines() const {
     return out;
 }
 
+namespace {
+QJsonArray fetchHostNames(const ReadinessModel &model) {
+    QJsonArray names;
+    for (const HostFetchOffer &offer : model.fetchOffers)
+        names.append(offer.host);
+    return names;
+}
+} // namespace
+
+HostFetchJob ReadinessModel::hostJob() const {
+    HostFetchJob job;
+    job.name = hostFolder.isEmpty() ? name : hostFolder + QLatin1Char('/') + name;
+    job.sha256 = entry.value(QStringLiteral("hash")).toString();
+    job.size = size;
+    job.source = QUrl(sourceUrl);
+    return job;
+}
+
 QJsonObject ReadinessPlan::toJson() const {
     QJsonArray packRows, modelRows;
     for (const ReadinessPack &row : packs) {
@@ -209,7 +235,7 @@ QJsonObject ReadinessPlan::toJson() const {
     for (const ReadinessModel &m : models)
         modelRows.append(QJsonObject{{"name", m.name}, {"resource", m.resource}, {"license", m.license}, {"host", m.host},
                                      {"size", m.size >= 0 ? QJsonValue(double(m.size)) : QJsonValue()}, {"folder", m.folder}, {"path", m.target.path},
-                                     {"type_from", m.typeFrom}, {"deferred", m.deferred}});
+                                     {"type_from", m.typeFrom}, {"deferred", m.deferred}, {"fetch_hosts", fetchHostNames(m)}});
     QJsonObject json{{"headline", headline()}, {"packs", packRows}, {"models", modelRows}, {"destination", destination},
                      {"download_bytes", double(downloadBytes)}, {"unknown_sizes", unknownSizes},
                      {"environment_bytes", double(environmentBytes)}, {"free_bytes", double(freeBytes)},
@@ -416,9 +442,13 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
             row.entry = entryOf(entries, model);
             row.optional = optional;
             row.hostNote = onHosts.why;
+            row.sourceUrl = model.source;
+            if (env.hostFetch && !optional)
+                row.fetchOffers = env.hostFetch(QUrl(model.source), model.size);
             // Its type is declared by a pack this plan installs: nothing to plan until that pack is in (#418).
             if (const std::optional<QString> from = typeFromPack(plan, row.resource, library)) {
                 row.deferred = true;
+                row.fetchOffers.clear(); // its folder is known only once its pack is in
                 row.typeFrom = *from;
                 row.host = QUrl(model.source).host();
             } else {
@@ -434,6 +464,10 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                     continue;
                 }
                 row.host = target->source.host();
+                if (const std::optional<PortType> type = PortType::parse(row.resource))
+                    row.hostFolder = library.layoutFolderName(*type);
+                if (row.hostFolder.isEmpty())
+                    row.fetchOffers.clear(); // a type with no folder name of the host's layout cannot be named to it
                 row.target = *target;
                 row.folder = QFileInfo(target->path).absolutePath();
             }
@@ -719,6 +753,38 @@ ReadinessOutcome runReadinessPlan(const ReadinessPlan &plan, ReadinessRun &run) 
                 ++outcome.done;
                 finish(row, RowState::Done);
                 continue;
+            }
+            // The host chosen for it fetches it itself: nothing is written here.
+            if (!model.fetchOn.isEmpty()) {
+                states[row] = RowState::Running;
+                report.row(row, RowState::Running);
+                QElapsedTimer toldHost;
+                const std::function<void(qint64, qint64)> onBytes = [&](qint64 got, qint64 all) {
+                    if (run.onProgress && (!toldHost.isValid() || toldHost.elapsed() >= kProgressMs || got == all)) {
+                        toldHost.start();
+                        run.onProgress(row, got, all);
+                    }
+                };
+                const std::function<bool()> stop = [&] { return report.stopped(); };
+                Errors hostErrors;
+                if (run.hostFetch) {
+                    hostErrors = run.hostFetch(model, onBytes, stop);
+                } else {
+                    const Result<QList<ProviderInstance>> instances = loadProviderInstances(providersPath());
+                    const auto found = instances ? std::find_if(instances->cbegin(), instances->cend(), [&model](const ProviderInstance &each) { return each.name == model.fetchOn; })
+                                                 : QList<ProviderInstance>::const_iterator();
+                    if (!instances || found == instances->cend())
+                        hostErrors = Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("There is no paired host named %1.").arg(model.fetchOn))};
+                    else
+                        hostErrors = fetchOnHost(*found, model.hostJob(), onBytes, stop);
+                }
+                if (hostErrors.isEmpty()) {
+                    ++outcome.done;
+                    finish(row, RowState::Done);
+                    continue;
+                }
+                stopAt(row, hostErrors, report.stopped() || hostErrors.first().code == QLatin1String("cancelled"));
+                break;
             }
             // Free space is checked before each file, not only when the list was shown.
             const qint64 free = run.freeSpace ? run.freeSpace(model.folder) : freeAt(model.folder);

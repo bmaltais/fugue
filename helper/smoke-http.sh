@@ -173,4 +173,55 @@ check "... and the hash shows in the next listing" "$want" "$got"
 check "... while the other file stays unhashed" None "$(curl -s "${auth[@]}" -X POST -d '{}' "$url/models" | python3 -c 'import json,sys; print([m for m in json.load(sys.stdin)["models"] if m["name"]=="diffusion_models/n.safetensors"][0]["sha256"])')"
 check "models with a body that is not an object: 400" 400 "$(code "${auth[@]}" -X POST -d '[1]' "$url/models")"
 
+# `fetch` (README, "Fetching models"): a helper with no --cache fetches nothing; with one it takes a model from a source into the
+# cache, checks size and sha256, lists it, and refuses a name outside the cache or a source that is not allowed. The source is a
+# server on this machine, named with the test-only --fetch-test-base (a real helper takes https from an allow-list).
+check "no --cache: fetch is disabled (400)" 400 "$(code "${auth[@]}" -X POST -d '{}' "$url/fetch")"
+check "no --cache: the code" fetch_disabled "$(curl -s "${auth[@]}" -X POST -d '{}' "$url/fetch" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
+check "no --cache: models says so" False "$(curl -s "${auth[@]}" -X POST -d '{}' "$url/models" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("fetch", {"enabled": False})["enabled"])')"
+mkdir -p "$work/srv"
+head -c 200000 /dev/urandom > "$work/srv/fetched.safetensors"
+fsha="$(sha256sum "$work/srv/fetched.safetensors" | cut -d' ' -f1)"
+fport=$((40000 + RANDOM % 10000))
+(cd "$work/srv" && exec python3 -m http.server "$fport" --bind 127.0.0.1 >/dev/null 2>&1) &
+srvpid=$!
+cport=$((20000 + RANDOM % 20000))
+curl_url="http://127.0.0.1:$cport/fugue/v1"
+"$helper" --serve-http --listen 127.0.0.1 --port "$cport" --key-file "$work/key" --models "$work/models" --cache "$work/cache" \
+  --fetch-test-base "http://127.0.0.1:$fport" 2>"$work/log2" &
+cpid=$!
+for _ in $(seq 50); do curl -s -o /dev/null "$curl_url/describe" && break; sleep 0.1; done
+check "--cache: describe lists fetch" "models fetch" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
+check "--cache: models says it can fetch" True "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["fetch"]["enabled"])')"
+check "fetch without the key: 401" 401 "$(code -X POST -d '{}' "$curl_url/fetch")"
+fetchbody() { echo "{\"name\":\"$1\",\"source\":\"$2\",\"sha256\":\"$3\",\"size\":$4}"; }
+fsrc="http://127.0.0.1:$fport/fetched.safetensors"
+check "a name with ..: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody ../x.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
+check "an absolute name: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody /tmp/x.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
+check "a source that is not allowed: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/x.safetensors http://example.org/x.safetensors "$fsha" 200000)" "$curl_url/fetch")"
+check "a file:// source: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/x.safetensors file:///etc/passwd "$fsha" 200000)" "$curl_url/fetch")"
+check "a status of no download: 404" 404 "$(code "${auth[@]}" -X POST -d '{"name":"vae/none.safetensors"}' "$curl_url/fetch_status")"
+fstate() { curl -s "${auth[@]}" -X POST -d "{\"name\":\"$1\"}" "$curl_url/fetch_status" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("state") or d["error"]["code"], d.get("error", {}).get("code", ""))'; }
+fwait() { local st=""; for _ in $(seq 100); do st="$(fstate "$1")"; case $st in queued*|running*) sleep 0.1;; *) break;; esac; done; echo "$st"; }
+check "a fetch with the wrong hash is queued" 200 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/wrong.safetensors "$fsrc" "$(printf '%064d' 0)" 200000)" "$curl_url/fetch")"
+check "... and fails on the hash, leaving nothing" "failed fetch_hash_mismatch none" "$(fwait vae/wrong.safetensors) $(ls "$work/cache/vae" 2>/dev/null | grep -c . | sed 's/^0$/none/')"
+check "a good fetch is queued" 200 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/fetched.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
+check "... and arrives" "done " "$(fwait vae/fetched.safetensors)"
+check "... byte for byte" yes "$(cmp -s "$work/srv/fetched.safetensors" "$work/cache/vae/fetched.safetensors" && echo yes || echo no)"
+check "... and is listed with its hash" "$fsha" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print([m for m in json.load(sys.stdin)["models"] if m["name"]=="vae/fetched.safetensors"][0]["sha256"])')"
+check "the same file at its name again is done at once" done "$(curl -s "${auth[@]}" -X POST -d "$(fetchbody vae/fetched.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+check "a pickle file is refused: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/m.pt "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
+check "a name with a control character: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody 'vae/a\u0001.safetensors' "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
+check "a fetched model is in the manifest only" yes "$(python3 -c 'import json,sys; print("yes" if list(json.load(open(sys.argv[1]))) == ["vae/fetched.safetensors"] else "no")' "$work/cache/.fetched.json")"
+# Startup refusals: a cache that is or holds a models folder (its eviction could remove the person's files), a test base that is not
+# loopback, a --fetch-hosts that is an IP address or a single label.
+refused() { if "$helper" --serve-http --listen 127.0.0.1 --port $((20000 + RANDOM % 20000)) --key-file "$work/key" "$@" 2>/dev/null; then echo started; else echo refused; fi; }
+check "a cache equal to a models folder is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work/models'")"
+check "a cache holding a models folder is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work'")"
+check "a test base that is not loopback is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work/c2' --fetch-test-base http://example.org:80")"
+check "--fetch-hosts with an IP address is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work/c2' --fetch-hosts 10.0.0.1")"
+check "--fetch-hosts with a single label is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work/c2' --fetch-hosts nas")"
+check "the status lists the cache" yes "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/fetch_status" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("yes" if d["cache"]["enabled"] and d["fetches"] else "no")')"
+kill "$cpid" "$srvpid" 2>/dev/null || true
+
 ((failures == 0)) && echo "all passed" || { echo "$failures failed"; exit 1; }

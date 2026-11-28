@@ -31,6 +31,7 @@
 #include "engine/error.h"
 #include "engine/model_download.h"
 #include "engine/host_availability.h"
+#include "engine/host_fetch.h"
 #include "engine/model_library.h"
 #include "engine/pack_manager.h"
 #include "engine/templates.h"
@@ -107,6 +108,15 @@ struct ReadinessModel {
     QString typeFrom;   // deferred: the pack that gives its type (its name), or empty when the list cannot tell
     QString hostNote;   // a paired host has it but that does not count, and why ("gx10 has it, but ..."): shown with the row (#735)
     bool optional = false; // only a Switch's lazy side needs it (#594): in `models` only because the person chose to download it
+    // Paired hosts that can fetch this file themselves from its source (their cache, an allowed source, room for it): "Get it on gx10"
+    // beside "Download here". `fetchOn` is the host chosen (set after the plan, by the sheet or the CLI): the row then runs there, and
+    // nothing is downloaded here.
+    QList<HostFetchOffer> fetchOffers;
+    QString fetchOn;
+    QString sourceUrl;      // where the file comes from, as the workflow records it
+    QString hostFolder;     // the host's folder for its type ("diffusion_models"); empty when not known (deferred)
+    // The host's name for the file ("diffusion_models/z.gguf"), and what a host is asked to fetch.
+    HostFetchJob hostJob() const;
 };
 
 // A model that is not on this machine but is on a paired host that lists it (#735): it needs no download and no Get ready row, and
@@ -175,6 +185,9 @@ struct ReadinessEnv {
     // The paired host whose model list has the file this handle names (by its hash), or empty: the model is then available
     // there (ReadinessPlan::hosted) and is not a download. Null: no host is asked. Reads kept lists only (HostModelCache).
     HostAvailabilityFn hostHaving;
+    // The paired hosts that can fetch a source themselves (engine/host_fetch.h): a missing model with a source is offered "Get it on <host>".
+    // Null: none is offered. Reads kept lists only.
+    HostFetchFn hostFetch;
     // Free bytes where a folder is (a folder that does not exist yet counts as its parent); default QStorageInfo.
     std::function<qint64(const QString &)> freeSpace;
     // What a folder pack's copy prints and `cancelled` to stop it. May be null.
@@ -208,6 +221,9 @@ struct ReadinessRun {
     std::function<bool(const PackSummary &pack, const QStringList &permissions)> allowMore;
     // Free bytes where a folder is; default QStorageInfo. Checked before each download.
     std::function<qint64(const QString &)> freeSpace;
+    // A model row with `fetchOn` set: the host fetches it. Hears the bytes as they arrive and polls `cancelled`. Null: engine/host_fetch.h's
+    // fetchOnHost() on the paired helper of that name in providers.json (tests give a fake).
+    std::function<Errors(const ReadinessModel &, const std::function<void(qint64, qint64)> &, const std::function<bool()> &)> hostFetch;
 };
 
 struct ReadinessOutcome {

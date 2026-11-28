@@ -1726,3 +1726,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - A Preview's text excerpt has its whole text for the text window: the run records the key it shows (`textKey`), and the window's label is that input's.
 - Alt+T from a focused inline text field needs no selection (the command's enabled check accepts a focused text field).
 - Checked by `test_canvas_widgets` and `test_app_window` (one test each for the above). Not checked by a person: the editor's line positions on a real display.
+
+### 2026-11-28 Get ready: "Download here | Get it on <host>" (#735 step 2; confidence medium-high)
+
+- Control: Get ready's model row (`GetReadyRow.qml`, `GetReadySheet.qml`): a second `KitSegmented` under a model a paired host can fetch itself, and a quiet line saying what the host does.
+- Old: a model that was not here and not on the host could only be downloaded here.
+- New: "Download here | Get it on gx10" under the row (the same segmented control as "Use my file | Download", one tab stop, Left and Right choose, Enter goes to the sheet's primary, hidden while the row runs or when Use my file is chosen); with the host chosen the row's glyph is the server, its size says "on gx10", and a line under it reads "gx10 downloads it from huggingface.co into its cache (310 GB free there)." The default is the host the workflow pins the model to, else here. Nothing happens before the sheet's one yes.
+- Convention: it is the existing choice control and the existing line style of the row; no new pattern. Refs: Steam's "install on another drive" and Syncthing's per-folder device choice put the target where the file is listed.
+- Rules met: Floor (the control is the existing 7u segmented), Keyboard (as above), Words (the host named, the free room stated), Primary (still the one Install), Right-to-left (the row mirrors as the others).
+- Checked by `test_get_ready_sheet` (the control, the line, the key, the call to the sheet; pictures dark and light with `FUGUE_SHOT_DIR`).

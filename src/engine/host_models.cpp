@@ -92,7 +92,11 @@ QJsonObject HostModelList::toJson() const {
                        {"busy", busy},
                        {"hash_started", hashStarted},
                        {"unhashed", unhashed},
-                       {"hashing", hashing}};
+                       {"hashing", hashing},
+                       {"fetch", QJsonObject{{"enabled", fetchEnabled},
+                                             {"free_bytes", double(fetchFreeBytes)},
+                                             {"quota_bytes", fetchQuotaBytes < 0 ? QJsonValue() : QJsonValue(double(fetchQuotaBytes))},
+                                             {"hosts", QJsonArray::fromStringList(fetchHosts)}}}};
 }
 
 HostModelList HostModelList::fromJson(const QJsonObject &object) {
@@ -115,6 +119,13 @@ HostModelList HostModelList::fromJson(const QJsonObject &object) {
     list.hashStarted = object.value("hash_started").toInt();
     list.unhashed = object.value("unhashed").toInt();
     list.hashing = object.value("hashing").toInt();
+    const QJsonObject fetch = object.value("fetch").toObject();
+    list.fetchEnabled = fetch.value("enabled").toBool();
+    list.fetchFreeBytes = fetch.value("free_bytes").isDouble() ? qint64(fetch.value("free_bytes").toDouble()) : -1;
+    list.fetchQuotaBytes = fetch.value("quota_bytes").isDouble() ? qint64(fetch.value("quota_bytes").toDouble()) : -1;
+    for (const QJsonValue &host : fetch.value("hosts").toArray())
+        if (host.isString() && plain(host.toString(), 100) == host.toString().toLower() && !host.toString().isEmpty())
+            list.fetchHosts << host.toString();
     return list;
 }
 
@@ -126,6 +137,11 @@ HostModelList parseHostModels(const QString &host, const QJsonObject &reply, con
     list.attemptedAt = now;
     list.error.clear();
     return list;
+}
+
+void HostModelCache::record(const ProviderInstance &instance, const QJsonObject &reply) const {
+    HostModelList list = parseHostModels(instance.name, reply, QDateTime::currentDateTimeUtc());
+    keep(instance, list);
 }
 
 HostModelCache::HostModelCache(QString folder) : m_folder(std::move(folder)) {}
