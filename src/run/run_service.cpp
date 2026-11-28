@@ -30,6 +30,7 @@
 #include "cli/compile_step.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
+#include "engine/run_targets.h"
 #include "engine/scheduler.h"
 
 namespace fugue {
@@ -257,7 +258,7 @@ public:
         poll();
     }
 
-    enum class Consent { Go, Asked, Again };
+    enum class Consent { Go, Asked, Again, Refused };
 
     // Before a run is queued: when some instance is off-machine, looks at the graph as the run would (a check) and, when it
     // would send data to one the person has not allowed, keeps the request and asks (remoteConsentNeeded). Asked: the run waits
@@ -266,7 +267,8 @@ public:
     // the front of the parked ones and is checked again; it is never queued unasked.
     Consent askRemote(const QString &id, const RunRequest &request, const CompiledGraph &graph) {
         const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
-        if (!anyOffMachine(instances))
+        // A node a person placed (a pin, or the workflow's Run on) is checked too: a target that is gone refuses the run here, before it queues (#405).
+        if (!anyOffMachine(instances) && !hasPlacement(graph))
             return Consent::Go;
         RemoteConsent consent(consentPath());
         consent.prune(instances);
@@ -297,6 +299,10 @@ public:
         if (check.aborted) {
             m_parked.prepend({id, request});
             return Consent::Again;
+        }
+        if (const Errors refused = placementRefusals(check); !refused.isEmpty()) {
+            emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)}, {"errors", toJson(refused)}});
+            return Consent::Refused;
         }
         QSet<QString> runs;
         for (auto it = check.states.cbegin(); it != check.states.cend(); ++it)

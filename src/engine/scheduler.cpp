@@ -812,6 +812,10 @@ private:
                 else
                     requirement.nodePin = runOn;
             }
+            if (runOnStage)
+                m_outcome.pins.insert(n.path, runOn);
+            else if (!requirement.nodePin.isEmpty())
+                m_outcome.pins.insert(n.path, requirement.nodePin);
             // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
             QStringList missingHashes;
             if (!runOnStage && requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {
@@ -1995,6 +1999,7 @@ GraphCheck checkGraph(const CompiledGraph &graph, const RunEnvironment &environm
     check.states = scheduler.outcome().states;
     check.keys = scheduler.outcome().keys;
     check.routes = scheduler.outcome().routes;
+    check.pins = scheduler.outcome().pins;
     check.warnings = scheduler.outcome().errors;
     check.checkErrors = scheduler.outcome().checkErrors;
     check.sizes = scheduler.outcome().sizes;
