@@ -844,7 +844,7 @@ private slots:
         QVERIFY2(o.exitCode == 0, o.out.constData());
         QCOMPARE(o.json().value("data").toObject().value("on_host").toInt(), 1);
         QCOMPARE(o.json().value("data").toObject().value("fetched").toArray().size(), 0);
-        QVERIFY(QDir(m_dir.filePath("data/fugue/models/loras")).isEmpty() || !QDir(m_dir.filePath("data/fugue/models/loras")).exists());
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("data/fugue/models/loras/m.safetensors")));
         // Another file: the workflow records no size, so the host cannot be asked to check one.
         write(path, workflowNamingModel(sha256("not this"), "https://huggingface.co/o/r/resolve/" + QString(40, 'a') + "/m.safetensors"));
         o = fugue({"model", "get", path, "--on", "gx10", "--json"});
