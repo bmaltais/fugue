@@ -779,6 +779,10 @@ private slots:
     // with what it costs and Cancel starts nothing, and the key is in the secrets file, not providers.json. A fake RunPod on loopback; no
     // pod is ever made. With FUGUE_SETTINGS_SHOTS the open row, then the confirmation, then a pod that is up are saved as pictures.
     void runpodRowsAskBeforeStarting() {
+        struct Clean { // the pod this test records must not outlive it: a quit in another test would ask about it
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
         fugue::test::FakeHttpServer runpod;
         QVERIFY(runpod.listen());
         runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
@@ -867,6 +871,47 @@ private slots:
         QVERIFY(!app.settings.setProviderField(row, "key", "rpa_another").isEmpty());
         QVERIFY(!app.settings.removeProvider(row).isEmpty());
         QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
+    }
+
+    // The quit question knows about a pod that is billing: Stop it (the default, focused, Enter) or Keep it running; Escape cancels the quit.
+    // With FUGUE_SETTINGS_SHOTS the question is saved as a picture.
+    void quitAsksAboutARunningPod() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const QString name = app.settings.providers().last().toMap().value("name").toString();
+        app.window->resize(900, 560);
+        fugue::RunPodState up;
+        up.state = "ready";
+        up.podId = "pod123";
+        up.gpuName = "RTX 4090";
+        up.pricePerHour = 0.69;
+        up.startedAt = QDateTime::currentDateTimeUtc().addSecs(-12 * 60);
+        up.lastActivity = QDateTime::currentDateTimeUtc();
+        QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+        QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), QJsonObject{{name, up.toJson()}}).isEmpty());
+        QVERIFY(app.settings.runpod()->podRunning());
+        QVERIFY(app.settings.runpod()->podRunningText().contains("$0.69 per hour"));
+        QVERIFY(!app.commands.mayCloseWindow()); // the window keeps itself and asks
+        auto *ask = app.window->findChild<QObject *>("quitAsk");
+        QVERIFY(ask);
+        QTRY_VERIFY(ask->property("opened").toBool());
+        QQuickItem *stop = NEED("quitStopPod");
+        QTRY_VERIFY(stop->property("activeFocus").toBool()); // Enter is Stop
+        QVERIFY(NEED("quitAnyway")->property("text").toString().contains("Keep it running"));
+        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
+        if (!out.isEmpty()) {
+            QDir().mkpath(out);
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/runpod-5-quit-%2.png").arg(out, qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark")))));
+        }
+        QTest::keyClick(app.window, Qt::Key_Escape); // cancels the quit
+        QTRY_VERIFY(!ask->property("visible").toBool());
+        QVERIFY(app.settings.runpod()->podRunning()); // nothing was stopped
     }
 
     // FUGUE_SETTINGS_SHOTS=<dir> (as screenshots()): the Providers page as a person meets it: the collapsed list (the default install and a fal.ai

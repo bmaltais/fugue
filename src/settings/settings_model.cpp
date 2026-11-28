@@ -24,6 +24,7 @@
 #include "engine/paths.h"
 #include "engine/project.h"
 #include "engine/providers_file.h"
+#include <QPointer>
 #include "engine/runpod.h"
 #include "engine/template_feed.h"
 #include "engine/template_search.h"
@@ -169,6 +170,7 @@ void SettingsModel::attach(Translator *translator, CanvasModel *canvas, const Re
 
 void SettingsModel::registerCommands(CommandRegistry &registry, std::function<void(const QUrl &)> openUrl) {
     m_registry = &registry;
+    registry.setQuitBlocker([self = QPointer<SettingsModel>(this)] { return self && self->m_runpod.podRunning(); }); // a pod that bills is worth a question before the window goes
     m_openUrl = std::move(openUrl);
     registry.setHandler(QStringLiteral("app.settings"),
                         [&registry] { emit registry.windowRequested(QStringLiteral("app.settings")); });
@@ -682,8 +684,9 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         instance.enabled = value.toBool();
     } else if (field == QLatin1String("key") && instance.type == QLatin1String("runpod")) {
         // RunPod's key is kept in runpod-secrets.json (0600), never in providers.json. A pod made with the old key could not be ended.
-        if (const QString blocked = podBlock(instance); !blocked.isEmpty())
-            return blocked;
+        for (const ProviderInstance &each : m_instances) // the key is one for every RunPod instance
+            if (const QString blocked = podBlock(each); !blocked.isEmpty())
+                return blocked;
         if (const Errors saved = RunPodSecrets().setApiKey(value.toString()); !saved.isEmpty())
             return saved.first().message;
         emit providersChanged();

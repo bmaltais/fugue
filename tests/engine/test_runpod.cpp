@@ -8,6 +8,8 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTimeZone>
 #include <QtTest>
 
@@ -77,12 +79,14 @@ struct FakeRunPod {
         server.on("POST", "/proxy/pod123/fugue/v1/submit", [](const HttpRequest &) { return HttpResponse{200, R"({"job":"j1"})"}; });
         server.on("POST", "/v2/pods/pod123/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{actionStatus, {}}; });
         server.on("GET", "/v2/pods", [this](const HttpRequest &) {
-            QJsonArray pods{QJsonObject{{"id", "stray1abc"}, {"name", "fugue-helper-runpod-aaaa"}, {"status", "RUNNING"}},
-                            QJsonObject{{"id", "other1abc"}, {"name", "someone-elses"}, {"status", "RUNNING"}}};
+            QJsonArray pods{QJsonObject{{"id", "stray1abc"}, {"name", "fugue-helper-" + runPodSlug("RunPod") + "-aaaa"}, {"status", "RUNNING"}},
+                            QJsonObject{{"id", "other1abc"}, {"name", "someone-elses"}, {"status", "RUNNING"}},
+                            QJsonObject{{"id", "mate1abc"}, {"name", "fugue-helper-" + runPodSlug("Other") + "-bbbb"}, {"status", "RUNNING"}}};
             if (createMakes)
                 pods.append(QJsonObject{{"id", "pod123"}, {"name", lastName}, {"status", "RUNNING"}});
             return HttpResponse{200, QJsonDocument(pods).toJson()};
         });
+        server.on("POST", "/v2/pods/ab12/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{500, "no", "text/plain"}; });
         server.on("POST", "/v2/pods/stray1abc/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{204, {}}; });
         server.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const HttpRequest &) {
             return HttpResponse{200, R"({"gpus":[
@@ -201,7 +205,9 @@ private slots:
         QCOMPARE(body.value("env").toObject().value("PORT").toString(), QString("8765"));
         QCOMPARE(body.value("gpu").toObject().value("minCudaVersion").toString(), QString("12.9"));
         QVERIFY(body.value("image").toString() == "ghcr.io/bmaltais/fugue-helper:main"); // never :latest
-        QCOMPARE(body.value("name").toString(), "fugue-helper-runpod-" + loadRunPodState("RunPod", statePath()).nonce); // the nonce was recorded first
+        QVERIFY(body.value("name").toString().startsWith("fugue-helper-" + runPodSlug("RunPod") + "-")); // named after the instance and the nonce
+        QCOMPARE(body.value("name").toString().size(), QString("fugue-helper-" + runPodSlug("RunPod") + "-").size() + 12);
+        QVERIFY(loadRunPodState("RunPod", statePath()).nonce.isEmpty()); // settled: the sweep at ready time found no extra pod
         QCOMPARE(creates.at(1).headers.value("authorization"), "Bearer " + kApiKey);
 
         // The helper was asked with the pod's key (not the account's), and more than once: it answered 502 first.
@@ -419,7 +425,7 @@ private slots:
         request.outputDir = m_dir.path();
         const Result<QString> job = await<QString>([&](Reply<QString> reply) { made.value()->submit(request, reply); });
         QVERIFY(!job.ok());
-        QVERIFY(job.errors().first().message.contains("90 MB"));
+        QVERIFY(job.errors().first().message.contains("70 MB"));
     }
 
     void aStartWithAnUnpricedGpuOrBadSettingsIsRefusedBeforeAnyPod() {
@@ -465,7 +471,7 @@ private slots:
         QVERIFY2(started.ok(), qPrintable(started.errors().value(0).message));
         QCOMPARE(started->value("pod_id").toString(), QString("pod123"));
         QVERIFY(m_fake.posts("/v2/pods") <= 2); // (the fake closes the connection on the error, and Qt may send the same body once more: same name, one pod)
-        QCOMPARE(m_fake.server.requestsTo("GET", "/v2/pods").size(), 1); // it was looked for by name once, and found
+        QCOMPARE(m_fake.server.requestsTo("GET", "/v2/pods").size(), 2); // looked for by name and found, then the sweep at ready time
     }
 
     void aCreateThatNeverShowsIsSaidPlainlyAndLeavesNoRecord() {
@@ -543,6 +549,104 @@ private slots:
         QCOMPARE(fileText(statePath()), QByteArray("{not json"));
         QVERIFY(QFileInfo::exists(statePath() + ".corrupt"));
         QCOMPARE(m_fake.posts("/v2/pods"), 0);
+    }
+
+    // A create sent over a connection that is cut before the answer is sent once, never again (Qt could not rewind the body): the server
+    // sees one POST, and the start says so plainly.
+    void aCreateCutBeforeTheAnswerIsSentOnlyOnce() {
+        QTcpServer cutter;
+        QVERIFY(cutter.listen(QHostAddress::LocalHost, 0));
+        int posts = 0;
+        connect(&cutter, &QTcpServer::newConnection, &cutter, [&] {
+            while (QTcpSocket *socket = cutter.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [&posts, socket] {
+                    if (socket->peek(5).startsWith("POST "))
+                        ++posts;
+                    socket->readAll();
+                    socket->abort(); // closed before any answer
+                });
+            }
+        });
+        qputenv("FUGUE_RUNPOD_API", "http://127.0.0.1:" + QByteArray::number(cutter.serverPort()) + "/v2");
+        // the catalog also goes there: give the quote by hand through a fake that answers it
+        FakeHttpServer catalog;
+        QVERIFY(catalog.listen());
+        qputenv("FUGUE_RUNPOD_API", catalog.origin() + "/v2");
+        catalog.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const HttpRequest &) {
+            return HttpResponse{200, R"({"gpus":[{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69}}]})"};
+        });
+        class Split : public RunPodHttp {
+        public:
+            RunPodHttp *inner;
+            quint16 cutPort;
+            void send(const QByteArray &m, const QUrl &u, const QByteArray &b, const QByteArray &k, Done d) override {
+                QUrl to = u;
+                if (m == "POST" && u.path() == "/v2/pods")
+                    to.setPort(cutPort);
+                inner->send(m, to, b, k, d);
+            }
+        } split;
+        auto real = makeRunPodHttp();
+        split.inner = real.get();
+        split.cutPort = cutter.serverPort();
+        RunPod::Options options;
+        options.pollMs = 10;
+        options.statePath = statePath();
+        options.secretsPath = secretsPath();
+        options.clock = [this] { return m_time; };
+        RunPod pod(instance({{"gpus", "NVIDIA GeForce RTX 4090"}}), &split, options);
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY(!started.ok());
+        QCOMPARE(posts, 1);
+        QCOMPARE(pod.status().value("pending_cleanup").toBool(), true); // the intent is kept: a pod it may have made is looked for
+        qputenv("FUGUE_RUNPOD_API", m_fake.server.origin() + "/v2");
+    }
+
+    // The intent is kept after an uncertain create; the next check lists pods by that name and ends them.
+    void theSweepEndsAPodAnUncertainCreateLeft() {
+        m_fake.createStatus = 500; // never shows by name in the three checks
+        auto pod = make();
+        QVERIFY(!start(*pod).ok());
+        QVERIFY(pod->status().value("pending_cleanup").toBool());
+        m_fake.createMakes = true; // ... and now it does
+        m_fake.actionCalls = 0;
+        QString reason = "unset";
+        pod->reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(m_fake.actionCalls, 1);
+        QTRY_VERIFY(!pod->status().value("pending_cleanup").toBool());
+    }
+
+    // A start that died while creating no longer holds the instance: the sweep (or Clean up) frees it.
+    void aCrashedCreatingStateIsCleanedUp() {
+        RunPodState crashed;
+        crashed.state = "creating";
+        crashed.nonce = "abcdef123456";
+        crashed.startedAt = m_time.addSecs(-10 * 60);
+        QDir().mkpath(QFileInfo(statePath()).path());
+        QVERIFY(writeJsonFile(statePath(), QJsonObject{{"RunPod", crashed.toJson()}}).isEmpty());
+        auto pod = make();
+        QVERIFY(loadRunPodState("RunPod", statePath()).recorded());
+        const Result<QJsonObject> cleaned = run([&](RunPod::Done done) { pod->cleanUp(done); });
+        QVERIFY(cleaned.ok());
+        QVERIFY(!loadRunPodState("RunPod", statePath()).recorded());
+    }
+
+    void theYesIsForTheQuoteThatWasShown() {
+        auto pod = make();
+        RunPodQuote other;
+        other.text = "another question";
+        const Result<QJsonObject> started = run([&](RunPod::Done done) { pod->start(done, other); });
+        QVERIFY(!started.ok());
+        QVERIFY(started.errors().first().message.contains("changed"));
+        QCOMPARE(m_fake.posts("/v2/pods"), 0);
+    }
+
+    void anIdThatIsPlausibleButShortIsEndedByIdAndAFailureIsSaidTruthfully() {
+        m_fake.idOverride = "ab12";
+        auto pod = make();
+        const Result<QJsonObject> started = start(*pod);
+        QVERIFY(!started.ok());
+        QVERIFY(started.errors().first().message.contains("could NOT be ended"));
     }
 
     void strayPodsAreListedAndEndedById() {

@@ -8,19 +8,23 @@ RunPodHelper::RunPodHelper(const ProviderInstance &instance, int pollMs, QObject
     : RemoteHelperProvider(instance, pollMs, parent), m_pod(instance) {}
 
 void RunPodHelper::submit(const JobRequest &request, Reply<QString> reply) {
-    // RunPod's proxy takes about 100 MB a request: a bigger body fails there with a confusing 413, so say it here, before sending.
+    // RunPod's proxy takes about 100 MB a request, and files go as base64 (a third larger): over 70 MB of raw bytes, files or data already inline,
+    // fails here with a clear error, before sending, instead of a confusing 413 there.
     qint64 bytes = 0;
     for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
-        const auto sizeOf = [&bytes](const QJsonValue &value) { bytes += QFileInfo(value.toObject().value("path").toString()).size(); };
+        const auto sizeOf = [&bytes](const QJsonValue &value) {
+            const QJsonObject o = value.toObject();
+            bytes += o.contains("data") ? o.value("data").toString().size() * 3 / 4 : QFileInfo(o.value("path").toString()).size();
+        };
         if (it.value().isArray())
             for (const QJsonValue &item : it.value().toArray())
                 sizeOf(item);
         else
             sizeOf(it.value());
     }
-    if (bytes > (90LL << 20))
+    if (bytes > (70LL << 20))
         return later(std::move(reply), Result<QString>(makeError(QStringLiteral("input_invalid"),
-                                                                 QStringLiteral("This job's files are %1 MB, more than the 90 MB RunPod's proxy takes in one request.").arg(bytes >> 20),
+                                                                 QStringLiteral("This job's files are %1 MB, more than the 70 MB RunPod's proxy takes in one request (they go as base64).").arg(bytes >> 20),
                                                                  QStringLiteral("Use smaller pictures, or a host on your own network."))));
     m_pod.touch();
     m_pod.startReaping(); // a pod that was left idle by this process is ended by it

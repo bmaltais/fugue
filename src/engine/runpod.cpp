@@ -10,8 +10,11 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QCryptographicHash>
+#include <QIODevice>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QSet>
 #include <QUrlQuery>
 
 #include <algorithm>
@@ -112,6 +115,30 @@ QString hexKey() {
     return QString::fromLatin1(bytes.toHex());
 }
 
+// A request body Qt can read once and cannot rewind: with it (and no buffering) Qt cannot send a create a second time when the
+// connection breaks, which would make a second pod (a create is not idempotent).
+class OneShotBody : public QIODevice {
+public:
+    explicit OneShotBody(QByteArray bytes, QObject *parent) : QIODevice(parent), m_bytes(std::move(bytes)) { open(QIODevice::ReadOnly); }
+    bool isSequential() const override { return true; }
+    qint64 bytesAvailable() const override { return m_bytes.size() - m_at + QIODevice::bytesAvailable(); }
+
+protected:
+    qint64 readData(char *data, qint64 max) override {
+        const qint64 n = std::min<qint64>(max, m_bytes.size() - m_at);
+        if (n <= 0)
+            return -1;
+        memcpy(data, m_bytes.constData() + m_at, size_t(n));
+        m_at += n;
+        return n;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    QByteArray m_bytes;
+    qint64 m_at = 0;
+};
+
 class QtRunPodHttp : public QObject, public RunPodHttp {
 public:
     void send(const QByteArray &method, const QUrl &url, const QByteArray &body, const QByteArray &bearer, Done done) override {
@@ -126,7 +153,16 @@ public:
             request.setRawHeader("Authorization", "Bearer " + bearer);
         if (!body.isEmpty())
             request.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
-        QNetworkReply *reply = m_network.sendCustomRequest(request, method, body);
+        QNetworkReply *reply = nullptr;
+        if (method == "POST" && !body.isEmpty()) {
+            request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
+            request.setHeader(QNetworkRequest::ContentLengthHeader, body.size());
+            auto *device = new OneShotBody(body, this);
+            reply = m_network.sendCustomRequest(request, method, device);
+            device->setParent(reply);
+        } else {
+            reply = m_network.sendCustomRequest(request, method, body);
+        }
         QObject::connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)] {
             RunPodReply answer;
             answer.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -191,6 +227,10 @@ QString RunPodSecrets::apiKey() const {
 }
 
 Errors RunPodSecrets::setApiKey(const QString &key) {
+    QDir().mkpath(QFileInfo(m_path).path());
+    QLockFile lock(m_path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10000);
+    lock.tryLock(5000);
     PackSecretStore store(m_path);
     return key.trimmed().isEmpty() ? store.clear(kSecretGroup, QStringLiteral("api_key")) : store.set(kSecretGroup, QStringLiteral("api_key"), key.trimmed());
 }
@@ -201,9 +241,21 @@ QString RunPodSecrets::podKey(const QString &podId) const {
     return values ? values.value().value(name).value : QString();
 }
 
-Errors RunPodSecrets::setPodKey(const QString &podId, const QString &key) { return PackSecretStore(m_path).set(kSecretGroup, secretName(podId), key); }
+Errors RunPodSecrets::setPodKey(const QString &podId, const QString &key) {
+    QDir().mkpath(QFileInfo(m_path).path());
+    QLockFile lock(m_path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10000);
+    lock.tryLock(5000);
+    return PackSecretStore(m_path).set(kSecretGroup, secretName(podId), key);
+}
 
-Errors RunPodSecrets::clearPodKey(const QString &podId) { return PackSecretStore(m_path).clear(kSecretGroup, secretName(podId)); }
+Errors RunPodSecrets::clearPodKey(const QString &podId) {
+    QDir().mkpath(QFileInfo(m_path).path());
+    QLockFile lock(m_path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10000);
+    lock.tryLock(5000);
+    return PackSecretStore(m_path).clear(kSecretGroup, secretName(podId));
+}
 
 // --- state ---------------------------------------------------------------------------
 
@@ -284,6 +336,15 @@ void RunPod::setInstance(const ProviderInstance &instance) {
     m_instance = instance;
     if (!m_busy)
         m_settings = RunPodSettings::fromInstance(instance);
+}
+
+QString runPodSlug(const QString &instanceName) {
+    QString slug;
+    for (const QChar c : instanceName.toLower())
+        if (c.unicode() < 128 && c.isLetterOrNumber())
+            slug += c;
+    // The hash tells apart two instances that squash to the same letters ("Run Pod", "RunPod").
+    return slug.left(12) + QLatin1Char('-') + QString::fromLatin1(QCryptographicHash::hash(instanceName.toUtf8(), QCryptographicHash::Sha1).toHex().left(6));
 }
 
 QString RunPod::apiBase() {
@@ -370,7 +431,8 @@ QJsonObject RunPod::status() const {
                        {"image", m_settings.image},
                        {"end_reason", s.endReason},
                        {"last_cost_usd", s.lastCostUsd},
-                       {"state_problem", stateProblem()}};
+                       {"state_problem", stateProblem()},
+                       {"pending_cleanup", !s.nonce.isEmpty() && !s.active()}};
 }
 
 void RunPod::touch() {
@@ -378,11 +440,31 @@ void RunPod::touch() {
     if (m_touched.isValid() && m_touched <= time && m_touched.secsTo(time) < 5)
         return;
     m_touched = time;
-    RunPodState s = state();
-    if (s.state != QLatin1String("ready"))
-        return;
-    s.lastActivity = time;
-    save(s);
+    update([time](RunPodState &s) {
+        if (s.state != QLatin1String("ready"))
+            return false;
+        s.lastActivity = time;
+        return true;
+    });
+}
+
+// Read after the lock is taken, changed, written: two Fugue processes never undo each other's change.
+bool RunPod::update(const std::function<bool(RunPodState &)> &change) {
+    QDir().mkpath(QFileInfo(m_options.statePath).path());
+    QLockFile lock(m_options.statePath + QStringLiteral(".lock"));
+    lock.setStaleLockTime(10000);
+    if (!lock.tryLock(5000) || !fileProblem(m_options.statePath).isEmpty())
+        return false;
+    QJsonObject all = readAll(m_options.statePath);
+    RunPodState s = RunPodState::fromJson(all.value(m_instance.name).toObject());
+    if (!change(s))
+        return false;
+    all.insert(m_instance.name, s.toJson());
+    const bool ok = writeJsonFile(m_options.statePath, all).isEmpty();
+    lock.unlock();
+    if (ok)
+        emit changed();
+    return ok;
 }
 
 // --- GPUs and volumes -----------------------------------------------------------------
@@ -487,7 +569,7 @@ void RunPod::quote(std::function<void(const Result<RunPodQuote> &)> done) {
     });
 }
 
-void RunPod::start(Done done) {
+void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
     const auto refuse = [this, done](const Result<QJsonObject> &why) { QTimer::singleShot(0, this, [done, why] { done(why); }); };
     if (m_busy)
         return refuse(failure(QStringLiteral("usage"), QStringLiteral("RunPod is already starting or stopping.")));
@@ -504,9 +586,20 @@ void RunPod::start(Done done) {
     m_busy = true;
     if (existing.active())
         return adopt(existing, std::move(done));
-    quote([this, done](const Result<RunPodQuote> &priced) {
+    quote([this, done, shown](const Result<RunPodQuote> &priced) {
         if (!priced)
             return finish(done, Result<QJsonObject>(priced.errors()));
+        // The yes was for the list and prices that were shown: a different one needs asking again.
+        if (shown && shown->text != priced->text)
+            return finish(done, failure(QStringLiteral("usage"), QStringLiteral("RunPod's prices or your GPU list changed since you were asked."), QStringLiteral("Start again to see the new question.")));
+        if (!state().nonce.isEmpty()) { // an earlier start was never settled: clean up after it first, so its pod is not lost
+            return sweep(QString(), [this, done, priced](bool ok) {
+                if (!ok)
+                    return finish(done, failure(QStringLiteral("provider_unreachable"), QStringLiteral("An earlier start left a pod that could not be ended yet. Try again.")));
+                m_busy = false;
+                start(done, priced.value());
+            });
+        }
         auto attempt = std::make_shared<Attempt>();
         for (const RunPodGpu &gpu : priced->gpus) {
             attempt->candidates << gpu.id;
@@ -514,11 +607,7 @@ void RunPod::start(Done done) {
         }
         attempt->podKey = hexKey();
         attempt->nonce = hexKey().left(12);
-        QString slug;
-        for (const QChar c : m_instance.name.toLower())
-            if (c.unicode() < 128 && c.isLetterOrNumber())
-                slug += c;
-        attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(slug.left(16), attempt->nonce);
+        attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), attempt->nonce);
         attempt->done = done;
         // The intent first: a crash between the request and its answer leaves a record that names the pod it may have made.
         RunPodState intent = state();
@@ -552,10 +641,11 @@ void RunPod::adopt(const RunPodState &existing, Done done) {
     });
 }
 
-void RunPod::giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why) {
+void RunPod::giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why, bool keepNonce) {
     RunPodState s = state();
     s.state = QStringLiteral("stopped");
-    s.nonce.clear();
+    if (!keepNonce)
+        s.nonce.clear(); // else the sweep (reap) still looks for a pod this start may have made
     save(s);
     m_busy = false;
     attempt->done(why);
@@ -609,20 +699,33 @@ void RunPod::findPod(std::shared_ptr<Attempt> attempt, int tries, const QString 
             return void(QTimer::singleShot(m_options.pollMs * 2, this, [this, attempt, tries, why] { findPod(attempt, tries - 1, why); }));
         giveUp(attempt, failure(QStringLiteral("provider_unreachable"),
                                 QStringLiteral("RunPod did not answer the request (%1). No pod named %2 showed in 3 checks.").arg(why, attempt->name),
-                                QStringLiteral("It may still appear: `fugue runpod status` lists stray fugue-helper pods and ends them.")));
+                                QStringLiteral("If it appears later it is ended by the next check (the window, or `fugue runpod status`).")), true);
     });
 }
 
 void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     RunPodSecrets secrets(m_options.secretsPath);
     const QString podId = pod.value("id").toString();
+    static const QRegularExpression plausible(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
     const auto terminateAndFail = [this, attempt, podId](const Result<QJsonObject> &why) {
-        api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, attempt, why](const RunPodReply &) {
-            giveUp(attempt, why);
+        api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, attempt, podId, why](const RunPodReply &reply) {
+            if (reply.status == 200 || reply.status == 202 || reply.status == 204 || reply.status == 404)
+                return giveUp(attempt, why);
+            // It could not be ended: say so, never "it was ended".
+            giveUp(attempt, failure(QStringLiteral("provider_unreachable"),
+                                    QStringLiteral("%1 Pod %2 could NOT be ended (%3): it may be billing.").arg(why.errors().isEmpty() ? QString() : why.errors().first().message, podId,
+                                                                                                          reply.status ? QStringLiteral("HTTP %1").arg(reply.status) : detailOf(reply)),
+                                    QStringLiteral("End it in the RunPod console (runpod.io/console/pods).")), true);
         });
     };
-    if (!validPodId(podId))
-        return giveUp(attempt, failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod gave a pod id this Fugue does not accept (%1), so it was not used. Check the RunPod console for a pod named %2.").arg(podId.left(40), attempt->name)));
+    if (!validPodId(podId)) {
+        const Result<QJsonObject> why = failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod gave a pod id this Fugue does not accept (%1), so it was not used.").arg(podId.left(40)));
+        if (plausible.match(podId).hasMatch())
+            return terminateAndFail(why); // still an id one can end by
+        // Not even that: the intent stays, and the sweep ends the pod by its name.
+        giveUp(attempt, failure(QStringLiteral("provider_unreachable"), why.errors().first().message + QStringLiteral(" Check the RunPod console for a pod named %1.").arg(attempt->name)), true);
+        return;
+    }
     if (const Errors saved = secrets.setPodKey(podId, attempt->podKey); !saved.isEmpty()) {
         // The key cannot be kept, so the pod could never be reached again: do not leave it running.
         return terminateAndFail(Result<QJsonObject>(saved));
@@ -713,7 +816,8 @@ void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done do
                 s.lastActivity = now();
                 save(s);
                 emit progress(QStringLiteral("The helper answers. Ready."));
-                finish(done, Result<QJsonObject>(status()));
+                // A create that was sent twice, or whose answer was lost, may have made another pod: end every other one of this start's name.
+                sweep(podId, [this, done](bool) { finish(done, Result<QJsonObject>(status())); });
             });
         });
     };
@@ -730,7 +834,6 @@ void RunPod::ended(const RunPodState &old, const QString &reason) {
     RunPodSecrets(m_options.secretsPath).clearPodKey(old.podId);
     s.state = QStringLiteral("stopped");
     s.podId.clear();
-    s.nonce.clear();
     s.endedAt = now();
     s.endReason = reason;
     s.lastCostUsd = cost;
@@ -796,11 +899,15 @@ void RunPod::strays(Done done) {
             return done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod did not list the pods (%1).").arg(list.status ? QStringLiteral("HTTP %1").arg(list.status) : detailOf(list))));
         const QJsonDocument document = QJsonDocument::fromJson(list.body);
         const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
-        const QString mine = state().podId;
+        const QString prefix = QStringLiteral("fugue-helper-%1-").arg(runPodSlug(m_instance.name));
+        QSet<QString> recorded; // a pod any instance records is not a stray
+        const QJsonObject all = readAll(m_options.statePath);
+        for (auto it = all.begin(); it != all.end(); ++it)
+            recorded.insert(it.value().toObject().value("pod_id").toString());
         QJsonArray found;
         for (const QJsonValue &item : pods) {
             const QJsonObject pod = item.toObject();
-            if (pod.value("name").toString().startsWith(QLatin1String("fugue-helper-")) && pod.value("id").toString() != mine && pod.value("status").toString() != QLatin1String("TERMINATED"))
+            if (pod.value("name").toString().startsWith(prefix) && !recorded.contains(pod.value("id").toString()) && pod.value("status").toString() != QLatin1String("TERMINATED"))
                 found.append(QJsonObject{{"id", pod.value("id")}, {"name", pod.value("name")}, {"status", pod.value("status")}});
         }
         done(Result<QJsonObject>(QJsonObject{{"pods", found}}));
@@ -823,19 +930,92 @@ void RunPod::refresh(Done done) {
 
 void RunPod::reap(std::function<void(const QString &)> done) {
     const RunPodState s = state();
+    if (!s.nonce.isEmpty() && !m_busy) {
+        // The intent of a start is kept until it is settled: end every pod of that name but the one adopted. A start that died while
+        // creating (older than three minutes) is cleaned up the same way, and no longer holds the instance.
+        const bool crashed = s.state == QLatin1String("creating");
+        if (!crashed || (s.startedAt.isValid() && s.startedAt.secsTo(now()) > 180)) {
+            sweep(s.active() ? s.podId : QString(), [this, crashed](bool ok) {
+                if (ok && crashed)
+                    update([](RunPodState &st) { st.state = QStringLiteral("stopped"); return true; });
+            });
+        }
+    }
     if (!s.active())
         return QTimer::singleShot(0, this, [done] { done({}); });
     QString reason;
     if (s.budgetUsd > 0 && costOf(s) >= s.budgetUsd)
         reason = QStringLiteral("budget");
-    else if (s.state == QLatin1String("starting") && s.startedAt.isValid() && s.startedAt.msecsTo(now()) > m_options.readyTimeoutMs && !m_busy)
-        reason = QStringLiteral("timeout"); // a start nobody is waiting for any more (its process is gone) is ended like a ready one
-    else if (s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60 && (s.state == QLatin1String("ready") || !m_busy))
+    else if (s.state == QLatin1String("starting")) {
+        // Only the ready timeout: a pod that is still coming up is not idle.
+        if (!m_busy && s.startedAt.isValid() && s.startedAt.msecsTo(now()) > m_options.readyTimeoutMs)
+            reason = QStringLiteral("timeout"); // a start nobody is waiting for any more (its process is gone)
+    } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60) {
         reason = QStringLiteral("idle");
+    }
     if (reason.isEmpty())
         return QTimer::singleShot(0, this, [done] { done({}); });
     emit progress(reason == QLatin1String("budget") ? QStringLiteral("The session budget is spent; ending the pod.") : QStringLiteral("The pod is idle or never came up; ending it."));
     stop([done, reason](const Result<QJsonObject> &result) { done(result.ok() ? reason : QString()); }, reason);
+}
+
+// Ends every pod named after this instance's pending start, except `keepId`; the intent is cleared once the list was read and each was ended.
+void RunPod::sweep(const QString &keepId, std::function<void(bool)> done) {
+    const QString nonce = state().nonce;
+    if (nonce.isEmpty() || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+        return QTimer::singleShot(0, this, [done] { done(true); });
+    const QString name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), nonce);
+    api("GET", QStringLiteral("/pods"), {}, [this, name, nonce, keepId, done](const RunPodReply &list) {
+        if (list.status != 200)
+            return done(false);
+        const QJsonDocument document = QJsonDocument::fromJson(list.body);
+        const QJsonArray pods = document.isArray() ? document.array() : document.object().value("pods").toArray();
+        QStringList kill;
+        for (const QJsonValue &item : pods) {
+            const QJsonObject pod = item.toObject();
+            if (pod.value("name").toString() == name && pod.value("id").toString() != keepId && pod.value("status").toString() != QLatin1String("TERMINATED") && validPodId(pod.value("id").toString()))
+                kill << pod.value("id").toString();
+        }
+        auto left = std::make_shared<int>(int(kill.size()));
+        auto failed = std::make_shared<bool>(false);
+        const auto settle = [this, nonce, done, left, failed] {
+            if (*left > 0)
+                return;
+            if (!*failed)
+                update([nonce](RunPodState &st) {
+                    if (st.nonce != nonce)
+                        return false;
+                    st.nonce.clear();
+                    return true;
+                });
+            done(!*failed);
+        };
+        if (kill.isEmpty())
+            return settle();
+        for (const QString &id : kill) {
+            emit progress(QStringLiteral("Ending the extra pod %1 of this start.").arg(id));
+            api("POST", QStringLiteral("/pods/") + id + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [left, failed, settle](const RunPodReply &reply) {
+                if (!(reply.status == 200 || reply.status == 202 || reply.status == 204 || reply.status == 404))
+                    *failed = true;
+                --*left;
+                settle();
+            });
+        }
+    });
+}
+
+// Settles a start that died or was uncertain: sweeps by name and, for a start that was still creating, makes the instance free again.
+void RunPod::cleanUp(Done done) {
+    sweep(state().active() ? state().podId : QString(), [this, done](bool ok) {
+        if (ok)
+            update([](RunPodState &st) {
+                if (st.state != QLatin1String("creating"))
+                    return false;
+                st.state = QStringLiteral("stopped");
+                return true;
+            });
+        done(ok ? Result<QJsonObject>(status()) : failure(QStringLiteral("provider_unreachable"), QStringLiteral("An extra pod could not be ended. Try again, or end it in the RunPod console.")));
+    });
 }
 
 void RunPod::startReaping() { m_tick.start(m_options.tickMs); }

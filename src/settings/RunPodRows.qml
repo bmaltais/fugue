@@ -83,6 +83,28 @@ Column {
         }
     }
     KitRow {
+        objectName: "runpodProblem"
+        look: rows.look
+        visible: (rows.podStatus.problem ?? "") !== ""
+        label: qsTr("RunPod state file")
+        hint: rows.podStatus.problem ?? ""
+        hintLines: 3
+    }
+    KitRow {
+        objectName: "runpodCleanup"
+        look: rows.look
+        visible: rows.podStatus.cleanup === true && !rows.podStatus.up
+        label: qsTr("An earlier start was not finished")
+        hint: qsTr("A pod it made may still be billing. Cleaning up ends every pod of that start.")
+        hintLines: 2
+        KitChip {
+            objectName: "runpodCleanupButton"
+            look: rows.look
+            text: qsTr("Clean up")
+            onTapped: rows.runpod.cleanUp(rows.podName)
+        }
+    }
+    KitRow {
         objectName: "runpodConfirm"
         look: rows.look
         visible: rows.confirming && !rows.podStatus.up
@@ -151,10 +173,11 @@ Column {
                     required property int index
                     objectName: "runpodGpu-" + index
                     look: rows.look
+                    dimmed: rows.confirming // the question names this list: it stays as it was shown
                     current: rows.chosen.includes(modelData.id)
                     text: qsTr("%1 · %2 GB · %3").arg(modelData.name).arg(modelData.memoryGb).arg(modelData.priceText)
                     tip: modelData.availability !== "" ? qsTr("Availability: %1").arg(modelData.availability.toLowerCase()) : modelData.id
-                    onTapped: rows.toggleGpu(modelData.id)
+                    onTapped: if (!dimmed) rows.toggleGpu(modelData.id)
                 }
             }
         }

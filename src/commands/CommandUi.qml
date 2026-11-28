@@ -129,7 +129,18 @@ Item {
     Question {
         id: quitAsk
         objectName: "quitAsk"
-        onOpened: quitKeep.forceActiveFocus()
+        // Read when the question opens (the pod's state is a file, so a bound property would be a second old)
+        property bool pod: false
+        property string podText: ""
+        onAboutToShow: {
+            pod = App.settings !== null && App.settings.runpod.podRunning
+            podText = pod ? App.settings.runpod.podRunningText : ""
+        }
+        onOpened: (pod ? quitStop : quitKeep).forceActiveFocus()
+        Connections {
+            target: App.settings ? App.settings.runpod : null
+            function onAllStopped(ok) { if (ok) App.commands.quitNow() }
+        }
         ColumnLayout {
             anchors.fill: parent
             spacing: 4 * root.u
@@ -137,7 +148,7 @@ Item {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("There is unsaved work. Quit anyway?")
+                text: quitAsk.pod ? qsTr("%1 Stop it before you quit, or keep it running?").arg(quitAsk.podText) : qsTr("There is unsaved work. Quit anyway?")
                 color: root.look.text
             }
             KitDialogButtons {
@@ -151,10 +162,19 @@ Item {
                 }
                 ThemedButton {
                     objectName: "quitAnyway"
-                    dialogRole: "destructive"
-                    text: qsTr("Quit")
-                    danger: true
+                    dialogRole: quitAsk.pod ? "extra" : "destructive"
+                    text: quitAsk.pod ? qsTr("Keep it running and quit") : qsTr("Quit")
+                    danger: !quitAsk.pod
                     onClicked: App.commands.quitNow()
+                }
+                ThemedButton {
+                    id: quitStop
+                    objectName: "quitStopPod"
+                    visible: quitAsk.pod
+                    dialogRole: "accept"
+                    text: qsTr("Stop it and quit")
+                    highlighted: true
+                    onClicked: App.settings.runpod.stopAll()
                 }
             }
         }

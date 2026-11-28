@@ -37,6 +37,8 @@ void RunPodModel::refresh() {
         std::unique_ptr<RunPod> pod;
         if (const auto found = m_pods.find(instance.name); found != m_pods.end()) {
             pod = std::move(found->second);
+            if (m_questionFor == instance.name && instance.settings != m_questionSettings)
+                cancelStart(); // any edit of the instance withdraws the question: the yes was for what was shown
             pod->setInstance(instance);
         } else {
             pod = std::make_unique<RunPod>(instance, m_http, m_options);
@@ -87,7 +89,8 @@ QVariantMap RunPodModel::status(const QString &name) const {
     } else {
         line = tr("No pod running.");
     }
-    return QVariantMap{{"state", state}, {"busy", pod->busy()}, {"up", up}, {"line", line}, {"cost", s.value("cost_usd").toDouble()}};
+    return QVariantMap{{"state", state}, {"busy", pod->busy()}, {"up", up}, {"line", line}, {"cost", s.value("cost_usd").toDouble()},
+                       {"problem", s.value("state_problem").toString()}, {"cleanup", s.value("pending_cleanup").toBool() || state == QLatin1String("creating")}};
 }
 
 void RunPodModel::prepareStart(const QString &name) {
@@ -97,7 +100,10 @@ void RunPodModel::prepareStart(const QString &name) {
     m_questionState = QStringLiteral("loading");
     m_question.clear();
     emit questionChanged();
+    m_questionFor = name;
+    m_questionSettings = pod->instance().settings;
     pod->quote([this](const Result<RunPodQuote> &quote) {
+        m_quote = quote ? std::optional<RunPodQuote>(quote.value()) : std::nullopt;
         m_questionState = quote ? QStringLiteral("ready") : QStringLiteral("failed");
         m_question = quote ? quote->text : quote.errors().first().message;
         emit questionChanged();
@@ -105,6 +111,8 @@ void RunPodModel::prepareStart(const QString &name) {
 }
 
 void RunPodModel::cancelStart() {
+    m_questionFor.clear();
+    m_quote.reset();
     m_questionState.clear();
     m_question.clear();
     emit questionChanged();
@@ -142,11 +150,61 @@ void RunPodModel::finished(const Result<QJsonObject> &result) {
 }
 
 void RunPodModel::start(const QString &name) {
+    // Only the question that was shown, for this instance, and not withdrawn by an edit, is a yes.
+    const std::optional<RunPodQuote> shown = m_questionFor == name ? m_quote : std::nullopt;
     cancelStart();
+    if (!shown)
+        return;
     if (RunPod *pod = manager(name); pod && !pod->busy()) {
         say(tr("Starting the pod."));
-        pod->start([this](const Result<QJsonObject> &result) { finished(result); });
+        pod->start([this](const Result<QJsonObject> &result) { finished(result); }, shown);
     }
+}
+
+bool RunPodModel::podRunning() const {
+    for (const auto &entry : m_pods)
+        if (loadRunPodState(entry.first).active())
+            return true;
+    return false;
+}
+
+QString RunPodModel::podRunningText() const {
+    double rate = 0, cost = 0;
+    for (const auto &entry : m_pods) {
+        const QJsonObject s = entry.second->status();
+        if (s.value("state").toString() == QLatin1String("ready") || s.value("state").toString() == QLatin1String("starting")) {
+            rate += s.value("price_per_hour").toDouble();
+            cost += s.value("cost_usd").toDouble();
+        }
+    }
+    return tr("A RunPod pod is running (%1 per hour, %2 so far).").arg(moneyText(rate), moneyText(cost));
+}
+
+void RunPodModel::stopAll() {
+    auto left = std::make_shared<int>(0);
+    auto failed = std::make_shared<bool>(false);
+    for (const auto &entry : m_pods)
+        if (loadRunPodState(entry.first).active())
+            ++*left;
+    if (*left == 0)
+        return QTimer::singleShot(0, this, [this] { emit allStopped(true); });
+    for (const auto &entry : m_pods) {
+        if (!loadRunPodState(entry.first).active())
+            continue;
+        entry.second->stop([this, left, failed](const Result<QJsonObject> &result) {
+            if (!result) {
+                *failed = true;
+                say(result.errors().first().message);
+            }
+            if (--*left == 0)
+                emit allStopped(!*failed);
+        });
+    }
+}
+
+void RunPodModel::cleanUp(const QString &name) {
+    if (RunPod *pod = manager(name))
+        pod->cleanUp([this](const Result<QJsonObject> &result) { finished(result); });
 }
 
 void RunPodModel::stop(const QString &name) {

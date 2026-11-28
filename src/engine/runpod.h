@@ -27,6 +27,7 @@
 #include <QUrl>
 
 #include <functional>
+#include <optional>
 #include <memory>
 
 #include "engine/clock.h"
@@ -141,6 +142,8 @@ QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances
 
 // Dollars as people read them: "$0.69".
 QString moneyText(double usd);
+// The part of a pod's name that belongs to an instance: letters of its name and a short hash of it. Names are fugue-helper-<slug>-<nonce>.
+QString runPodSlug(const QString &instanceName);
 
 class RunPod : public QObject {
     Q_OBJECT
@@ -169,7 +172,10 @@ public:
 
     // Rents the pod and waits until its helper answers. Starts nothing when one is already there (it is adopted). Progress is a line
     // per step (progress()). `done` gets status().
-    void start(Done done);
+    // `shown`: the question the person said yes to; a fresh quote that differs refuses the start.
+    void start(Done done, std::optional<RunPodQuote> shown = std::nullopt);
+    // Ends every pod named after a start that was never settled, and frees the instance of a start that died.
+    void cleanUp(Done done);
     // The question before a start, from the catalog as it is now.
     void quote(std::function<void(const Result<RunPodQuote> &)> done);
     // The fugue-helper-* pods on the account that this Fugue does not record: {"pods": [{id, name, status}]}.
@@ -220,7 +226,9 @@ private:
     Result<QJsonObject> keyMissing() const;
     RunPodState state() const;
     bool save(const RunPodState &state);
-    void giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why);
+    void giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why, bool keepNonce = false);
+    void sweep(const QString &keepId, std::function<void(bool)> done);
+    bool update(const std::function<bool(RunPodState &)> &change);
     void findPod(std::shared_ptr<Attempt> attempt, int tries, const QString &why);
     QDateTime now() const;
     double costOf(const RunPodState &state) const;

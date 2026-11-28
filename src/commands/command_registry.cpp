@@ -459,14 +459,14 @@ void CommandRegistry::quitNow() {
 }
 
 bool CommandRegistry::mayCloseWindow() {
-    if (m_quitting || !m_unsavedWork)
+    if (m_quitting || (!m_unsavedWork && !(m_quitBlocker && m_quitBlocker())))
         return true;
     emit quitConfirmationRequested();
     return false;
 }
 
 void CommandRegistry::requestQuit() {
-    if (m_unsavedWork)
+    if (m_unsavedWork || (m_quitBlocker && m_quitBlocker()))
         emit quitConfirmationRequested();
     else
         quitNow();
