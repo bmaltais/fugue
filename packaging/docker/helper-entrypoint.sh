@@ -62,14 +62,20 @@ if [[ -n ${RUNPOD_API_KEY:-} && -n ${RUNPOD_POD_ID:-} && ${FUGUE_HELPER_IDLE_MIN
 fi
 $root && chown -R $uid:$uid "$dir"
 
-# A folder the helper writes: made for uid 10001 (exactly this folder, not what is in it), never through a link.
+# A folder the helper writes, made for uid 10001 (exactly this folder, not what is in it). No part of its path may be a link, and the
+# folder is made with its final mode, then chown -h'd (which never follows a link), then looked at again.
 make_writable() {
-  local folder=$1
-  [[ -L $folder ]] && die "$folder is a symbolic link; the image will not change its owner"
+  local folder=$1 resolved
+  resolved="$(realpath -m -- "$folder")"
+  [[ $resolved == "${folder%/}" ]] || die "$folder passes through a symbolic link ($resolved); the image will not change an owner through one"
   if $root; then
-    install -d -o $uid -g $uid -m 0750 "$folder" 2>/dev/null || return 1
+    mkdir -p -- "$(dirname -- "$folder")" 2>/dev/null || return 1
+    [[ -e $folder ]] || mkdir -m 0750 -- "$folder" 2>/dev/null || return 1
+    chown -h "$uid:$uid" -- "$folder" 2>/dev/null || return 1
+    [[ -d $folder && ! -L $folder && $(stat -c %u -- "$folder") == "$uid" ]] || die "$folder is not a folder owned by uid $uid after all"
+    chmod 0750 -- "$folder" 2>/dev/null || true
   else
-    mkdir -p "$folder" 2>/dev/null || return 1
+    mkdir -p -- "$folder" 2>/dev/null || return 1
   fi
   [[ -w $folder ]] || "${drop[@]}" test -w "$folder"
 }
@@ -84,14 +90,21 @@ fi
 models="${FUGUE_MODELS:-/workspace/models}"
 mkdir -p "${models%%:*}" 2>/dev/null || true
 
+# The helper and its probes get a clean environment: only what it needs of the image's.
+base_env=(PATH="$PATH" HOME=/home/fugue LANG="${LANG:-C.UTF-8}" TMPDIR="${TMPDIR:-/tmp}")
+for name in LD_LIBRARY_PATH NVIDIA_VISIBLE_DEVICES NVIDIA_DRIVER_CAPABILITIES CUDA_VISIBLE_DEVICES; do
+  [[ -v $name ]] && base_env+=("$name=${!name}")
+done
+
 # The options the helper itself lists (its usage text), so a typo or a made-up option stops here with a clear message,
-# and so an option that only a newer helper has (--cache) is passed only to a helper that has it.
-usage="$("${drop[@]}" "$helper" --serve-http 2>&1 || true)"
-has_option() { grep -q -e "$1" <<<"$usage"; }
+# and so an option that only a newer helper has (--cache) is passed only to a helper that has it. Whole words only.
+usage="$("${drop[@]}" env -i "${base_env[@]}" "$helper" --serve-http 2>&1 || true)"
+words="$(tr -s ' []|,\n' '\n' <<<"$usage")"
+has_option() { grep -qxF -- "$1" <<<"$words"; }
 args=(--serve-http --listen 0.0.0.0 --port "${PORT:-8765}" --key-file "$dir/helper.key" --models "$models")
 cache="${FUGUE_HELPER_CACHE-/workspace/cache}"
 if [[ -n $cache ]]; then
-  if has_option -- --cache; then
+  if has_option --cache; then
     make_writable "$cache" || echo "fugue-helper: warning: $cache cannot be written; fetching will fail" >&2
     args+=(--cache "$cache")
     [[ -z ${FUGUE_HELPER_CACHE_MAX:-} ]] || args+=(--cache-max "$FUGUE_HELPER_CACHE_MAX")
@@ -100,11 +113,12 @@ if [[ -n $cache ]]; then
   fi
 fi
 if [[ -n $runpod_key ]]; then
-  if has_option -- --idle-terminate-minutes; then
+  if has_option --idle-terminate-minutes; then
     args+=(--idle-terminate-minutes "${FUGUE_HELPER_IDLE_MINUTES-15}" --runpod-key-file "$runpod_key" --runpod-pod-id "$RUNPOD_POD_ID")
     # For the image's own smoke test only (the helper refuses any address but loopback).
     [[ -z ${FUGUE_HELPER_RUNPOD_API_BASE:-} ]] || args+=(--runpod-api-base "$FUGUE_HELPER_RUNPOD_API_BASE")
   else
+    rm -f -- "$runpod_key"
     echo "fugue-helper: warning: this helper has no idle stop; the pod is not ended by itself" >&2
   fi
 fi
@@ -112,14 +126,10 @@ read -r -a extra <<<"${FUGUE_HELPER_ARGS:-}"
 for word in "${extra[@]}"; do
   [[ $word == --* ]] || continue
   case $word in
-    --serve-http | --listen | --port | --key-file | --models | --runpod-key-file | --runpod-pod-id | --runpod-api-base) die "FUGUE_HELPER_ARGS cannot set $word: the image sets it" ;;
+    --serve-http | --listen | --port | --key-file | --models | --cache | --cache-max | --fetch-hosts | --fetch-test-base | --idle-terminate-minutes | --runpod-key-file | --runpod-pod-id | --runpod-api-base) die "FUGUE_HELPER_ARGS cannot set $word: the image sets it (see FUGUE_HELPER_CACHE, FUGUE_HELPER_CACHE_MAX and FUGUE_HELPER_IDLE_MINUTES)" ;;
   esac
   has_option "${word%%=*}" || die "FUGUE_HELPER_ARGS: this helper has no option $word"
 done
 args+=("${extra[@]}" "$@")
 
-clean=(PATH="$PATH" HOME=/home/fugue LANG="${LANG:-C.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" XDG_STATE_HOME="$state")
-for name in LD_LIBRARY_PATH NVIDIA_VISIBLE_DEVICES NVIDIA_DRIVER_CAPABILITIES CUDA_VISIBLE_DEVICES; do
-  [[ -v $name ]] && clean+=("$name=${!name}")
-done
-exec "${drop[@]}" env -i "${clean[@]}" "$helper" "${args[@]}"
+exec "${drop[@]}" env -i "${base_env[@]}" XDG_STATE_HOME="$state" "$helper" "${args[@]}"

@@ -174,10 +174,11 @@ private slots:
     void theHelperMaySendItsKeyInClearOnlyToTheOwnNetwork() {
         for (const char *url : {"https://abc-8765.proxy.runpod.net", "https://203.0.113.5", "http://127.0.0.1:1", "http://[::1]:9", "http://10.0.0.4:8765",
                                 "http://172.16.3.1", "http://192.168.1.5:8787", "http://100.84.169.13:8787", "http://100.64.0.1", "http://[fd7a:115c:a1e0::1]:8765",
-                                "http://[fd12::1]", "http://[fe80::1]", "http://[::ffff:10.0.0.4]", "http://[::ffff:127.0.0.1]"})
+                                "http://[fd12::1]", "http://[fe80::1]", "http://[::ffff:10.0.0.4]", "http://[::ffff:127.0.0.1]",
+                                "http://0.0.0.0:8765", "http://[::]:1", "http://[::ffff:0.0.0.0]:1"}) // the unspecified address reaches only this host
             QVERIFY2(clearOk(QString::fromLatin1(url)), url);
-        for (const char *url : {"http://203.0.113.5:8787", "http://8.8.8.8", "http://100.128.0.1", "http://172.32.0.1", "http://[2001:db8::1]", "http://0.0.0.0:8765",
-                                "http://[::]:1", "ftp://10.0.0.4", "http://", "http://[::ffff:8.8.8.8]", "http://[64:ff9b::808:808]", "http://[::ffff:808:808]"})
+        for (const char *url : {"http://203.0.113.5:8787", "http://8.8.8.8", "http://100.128.0.1", "http://172.32.0.1", "http://[2001:db8::1]",
+                                "ftp://10.0.0.4", "http://", "http://[::ffff:8.8.8.8]", "http://[64:ff9b::808:808]", "http://[::ffff:808:808]"})
             QVERIFY2(!clearOk(QString::fromLatin1(url)), url);
     }
     void aNameIsTrustedByWhatItResolvesToNotByItsShape() {
@@ -205,6 +206,37 @@ private slots:
             QVERIFY2(!clearOk(QStringLiteral("http://%1:8787").arg(QString::fromLatin1(name)), names), name);
         // https is never looked up.
         QVERIFY(clearOk(QStringLiteral("https://evil.local"), names));
+    }
+    void aVerdictForANameIsLookedAtAgainAfterAMinute() {
+        int lookups = 0;
+        QString answer = QStringLiteral("192.168.1.9");
+        remote::setResolverForTest([&](const QString &, std::function<void(const QList<QHostAddress> &)> done) {
+            ++lookups;
+            done({QHostAddress(answer)});
+        });
+        qint64 now = 1000000;
+        remote::setClockForTest([&] { return now; });
+        remote::ClearKeyGate gate;
+        const QUrl url("http://spark:8787");
+        bool ok = false, answered = false;
+        const auto look = [&] {
+            answered = false;
+            gate.check(url, [&](bool verdict) { ok = verdict; answered = true; });
+            QVERIFY(QTest::qWaitFor([&] { return answered; }, 2000));
+        };
+        QVERIFY(!gate.verified(url));
+        look();
+        QVERIFY(ok && lookups == 1 && gate.verified(url));
+        now += remote::kClearKeyTtlMs - 1;
+        QVERIFY2(gate.verified(url), "still trusted just inside the minute");
+        now += 1;
+        QVERIFY2(!gate.verified(url), "a minute old: looked at again");
+        answer = QStringLiteral("203.0.113.5"); // the name moved to a public address
+        look();
+        QVERIFY(!ok && lookups == 2 && !gate.verified(url));
+        QVERIFY(gate.verified(QUrl("https://anything.example")) && gate.verified(QUrl("http://10.0.0.4")));
+        remote::setClockForTest({});
+        remote::setResolverForTest({});
     }
     void otherProvidersKeepTheirRule() {
         QVERIFY(!remote::keyTransportOk(QUrl("http://10.0.0.4")));

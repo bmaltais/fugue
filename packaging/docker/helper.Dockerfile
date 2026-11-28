@@ -3,8 +3,10 @@
 #
 #   bin/build-helper-image        # builds it locally as fugue-helper:dev
 #
-# Stage 1 is bin/package-helper's own container build (the same pinned toolchain, portable CUDA architectures
-# 75, 86, 89 and 120 with PTX for the rest, glibc 2.35), so the image and the release tarball come from one recipe.
+# Stage 1 runs bin/package-helper's container build (the same pinned toolchain, portable CUDA architectures
+# 75, 86, 89 and 120 with PTX for the rest, glibc 2.35), so the image and the release tarball are built the same way. They are not one
+# artifact: the image takes only the binary (the CUDA runtime and cuBLAS come from the base image, libssl3 and libgomp from apt),
+# the tarball bundles its own libraries, and the image adds libssl-dev to the build so that fetch by source is compiled in.
 # Stage 2 holds the binary on NVIDIA's runtime image (the CUDA runtime and cuBLAS it links, nothing to compile with).
 # The GPU driver is not in the image: the container runtime injects it (docker --gpus all, podman --device nvidia.com/gpu=all,
 # RunPod). Pins: the build image is the one bin/package-helper names; the runtime image is the same CUDA 12.9.1 on

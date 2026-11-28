@@ -3,8 +3,8 @@
 // The helper's own idle stop on a RunPod pod (#735): `--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID`.
 // RunPod bills a pod until it is ended and has no idle stop of its own, and Fugue ends the pod only while a Fugue window is open
 // (the RunPod provider). This closes the gap when no window is: after N minutes with nothing to do the helper asks RunPod to
-// terminate the pod it runs in (REST v2, `POST https://api.runpod.io/v2/pods/<id>/action` {"action":"terminate"}, the pod's
-// own scoped key as the bearer) and exits. Fugue then sees the pod gone (GET 404, or TERMINATED).
+// end the pod it runs in (REST v2, `POST https://api.runpod.io/v2/pods/<id>/action` {"action":"terminate"}, then "stop" when the
+// pod's own scoped key may not terminate; see IdleStop). Fugue then sees the pod gone (GET 404, TERMINATED) or stopped (EXITED, which it ends).
 //
 // Idle means: no job queued or running, no download running, and no request for N minutes that counts as activity: any keyed
 // request except describe, models, fetch_status and shutdown (countsAsActivity). Those four are what Fugue polls while it is
@@ -16,6 +16,7 @@
 // is read from its file at each attempt and never put in a log or the helper's environment.
 
 #include <atomic>
+#include <cstdint>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -55,17 +56,30 @@ struct IdleConfig {
     int attemptSeconds = 30;                        // one call's whole time
 };
 
+// What the idle stop is doing, for `describe` (Fugue warns when `failed` is not empty).
+struct IdleInfo {
+    int minutes = 0;
+    std::string state; // "watching", "ending" (asked, not over) or "failed"
+    std::string failed; // why the pod will not end itself
+};
+
+// Ending the pod is asked of RunPod in this order, and what the answers mean:
+//   terminate: 2xx the pod is going: the helper stops taking new work (503 for submit and fetch), keeps answering status and result,
+//   and waits to be killed with its container (it does not exit: it may still be handing a result over). 401, 403 or 400: the pod's
+//   key may not terminate (that is not documented for it), so `stop` is tried, which the docs show a pod doing to itself and which
+//   ends the GPU billing (Fugue's provider ends a stopped pod, RunPod::refresh). Anything else (5xx, 429, 409, 404, no answer) is tried
+//   again with a growing wait. When both are refused with 400, 401 or 403 it gives up for good, says so loudly in the log and in
+//   `describe`, and takes work again: the pod will NOT end itself.
 class IdleStop {
 public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
     using Busy = std::function<bool()>;
-    using Exit = std::function<void()>;
     using Sleep = std::function<void(std::chrono::milliseconds)>;
-    enum class Outcome { Waiting, Terminated, Failed };
+    enum class Outcome { Waiting, Accepted, Failed, GaveUp };
 
-    IdleStop(IdleConfig config, Busy busy, Clock clock = [] { return std::chrono::steady_clock::now(); }, Exit exit = [] { std::fflush(stderr); std::_Exit(0); },
+    IdleStop(IdleConfig config, Busy busy, Clock clock = [] { return std::chrono::steady_clock::now(); },
              Sleep sleep = [](std::chrono::milliseconds time) { std::this_thread::sleep_for(time); })
-        : m_config(std::move(config)), m_busy(std::move(busy)), m_clock(std::move(clock)), m_exit(std::move(exit)), m_sleep(std::move(sleep)) {
+        : m_config(std::move(config)), m_busy(std::move(busy)), m_clock(std::move(clock)), m_sleep(std::move(sleep)) {
         m_last = m_clock();
     }
 
@@ -78,7 +92,7 @@ public:
             return false;
         }
         if (!validPodId(config.podId)) {
-            why = "--runpod-pod-id is not a RunPod pod id (letters, digits, - and _)";
+            why = "--runpod-pod-id is not a RunPod pod id (6 to 32 lower case letters and digits)";
             return false;
         }
         if (!parseBase(config.apiBase, scheme, host, port)) {
@@ -96,40 +110,85 @@ public:
         return true;
     }
 
-    // An activity that counts (countsAsActivity): the idle clock starts again.
+    // A request that counts as activity (countsAsActivity), at its start: the idle clock starts again. Once the pod is being ended
+    // nothing starts it again.
     void touch() {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_last = m_clock();
+        if (m_state == State::Watching || m_state == State::Asking) {
+            m_last = m_clock();
+            ++m_touches;
+        }
     }
 
-    // One look at the clock. When the pod has been idle long enough it is ended: the call is tried with a growing wait between
-    // attempts, and the process exits on success (exit()). After the last failure the clock starts over, so it is tried again
-    // after another idle period, not in a loop.
+    // New work is refused (503): the pod is being ended, from the first attempt on.
+    bool refusing() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_state == State::Asking || m_state == State::Ending;
+    }
+
+    IdleInfo info() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return {m_config.idleMinutes, m_state == State::GaveUp ? "failed" : m_state == State::Ending || m_state == State::Asking ? "ending" : "watching", m_failed};
+    }
+
+    // One look at the clock. Idle long enough: the flag that refuses new work is set, then the pod is asked to end (see the top). Before
+    // each attempt a job or a request that has come meanwhile stops it (the flag is cleared and the pod goes on).
     Outcome step() {
-        const auto now = m_clock();
+        uint64_t started = 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_state == State::Ending || m_state == State::GaveUp)
+                return m_state == State::GaveUp ? Outcome::GaveUp : Outcome::Accepted;
+            const auto now = m_clock();
             if (m_busy()) {
                 m_last = now;
                 return Outcome::Waiting;
             }
             if (now - m_last < std::chrono::minutes(m_config.idleMinutes))
                 return Outcome::Waiting;
+            m_state = State::Asking; // before the first attempt: no job gets in between
+            started = m_touches;
         }
         std::fprintf(stderr, "fugue-helper: idle for %d minutes: ending pod %s\n", m_config.idleMinutes, m_config.podId.c_str());
+        const char *action = "terminate";
+        bool switched = false;
         for (size_t attempt = 0;; ++attempt) {
-            std::string why;
-            if (terminate(why)) {
-                std::fprintf(stderr, "fugue-helper: pod %s ended (%s)\n", m_config.podId.c_str(), logSafe(why).c_str());
-                m_exit();
-                return Outcome::Terminated;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (m_busy() || m_touches != started) { // work came while it waited: the pod stays
+                    m_state = State::Watching;
+                    return Outcome::Waiting;
+                }
             }
-            std::fprintf(stderr, "fugue-helper: could not end pod %s (attempt %zu): %s\n", m_config.podId.c_str(), attempt + 1, logSafe(why).c_str());
+            int status = 0;
+            std::string why;
+            const bool sent = call(action, status, why);
+            if (sent && status >= 200 && status < 300) {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_state = State::Ending;
+                std::fprintf(stderr, "fugue-helper: RunPod accepted \"%s\" for pod %s (%s); no new work is taken, the pod ends soon\n", action, m_config.podId.c_str(), logSafe(why).c_str());
+                return Outcome::Accepted;
+            }
+            std::fprintf(stderr, "fugue-helper: \"%s\" for pod %s failed (attempt %zu): %s\n", action, m_config.podId.c_str(), attempt + 1, logSafe(why).c_str());
+            if (sent && (status == 400 || status == 401 || status == 403)) {
+                if (!switched) { // the pod's key may not be allowed to terminate; stopping itself is what the docs show
+                    switched = true;
+                    action = "stop";
+                    continue;
+                }
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_state = State::GaveUp;
+                m_failed = "RunPod refused to end the pod (" + why + ")";
+                std::fprintf(stderr, "fugue-helper: THE POD WILL NOT END ITSELF: RunPod refused terminate and stop (%s). It bills until it is ended from outside.\n", logSafe(why).c_str());
+                return Outcome::GaveUp;
+            }
             if (attempt >= m_config.backoff.size())
                 break;
             m_sleep(m_config.backoff[attempt]);
         }
-        touch();
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_state = State::Watching;
+        m_last = m_clock(); // tried again after another idle period, not in a loop
         return Outcome::Failed;
     }
 
@@ -142,8 +201,8 @@ public:
         }).detach();
     }
 
-    // One call. `why` says what came back; true when the pod is gone (200, 202, 204, or 404: it is not there any more).
-    bool terminate(std::string &why) const {
+    // One call. `status` is the HTTP status when RunPod answered (true); false with `why` when nothing did.
+    bool call(const std::string &action, int &status, std::string &why) const {
         const std::string token = key(m_config.keyFile);
         if (token.empty()) {
             why = "the key file is empty or cannot be read";
@@ -158,13 +217,13 @@ public:
         options.port = port;
         options.method = "POST";
         options.target = "/v2/pods/" + m_config.podId + "/action";
-        options.body = "{\"action\":\"terminate\"}";
+        options.body = "{\"action\":\"" + action + "\"}";
         options.headers = {{"Authorization", "Bearer " + token}, {"Content-Type", "application/json"}, {"Accept", "application/json"}, {"Accept-Encoding", "identity"}};
         options.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(m_config.attemptSeconds);
-        int status = 0;
         std::string body;
         std::string failed;
         bool stopped = false;
+        status = 0;
         const bool read = HttpGet::run(
             options, [&status](int code, const HttpHeaders &) { status = code; return true; },
             [&body](const char *data, size_t size) {
@@ -178,15 +237,16 @@ public:
             return false;
         }
         why = "HTTP " + std::to_string(status) + (status >= 300 ? ": " + body : std::string());
-        return status == 200 || status == 202 || status == 204 || status == 404;
+        return true;
     }
 
 private:
+    // RunPod's ids are lower case letters and digits (6 to 32).
     static bool validPodId(const std::string &id) {
-        if (id.empty() || id.size() > 64)
+        if (id.size() < 6 || id.size() > 32)
             return false;
         for (const char c : id)
-            if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'))
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
                 return false;
         return true;
     }
@@ -229,9 +289,12 @@ private:
     IdleConfig m_config;
     Busy m_busy;
     Clock m_clock;
-    Exit m_exit;
     Sleep m_sleep;
-    std::mutex m_mutex;
+    enum class State { Watching, Asking, Ending, GaveUp };
+    mutable std::mutex m_mutex;
+    State m_state = State::Watching;
+    std::string m_failed;
+    uint64_t m_touches = 0;
     std::chrono::steady_clock::time_point m_last;
 };
 

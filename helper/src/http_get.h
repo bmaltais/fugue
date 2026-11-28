@@ -65,6 +65,20 @@ public:
     static bool run(const HttpGetOptions &options, const std::function<bool(int, const HttpHeaders &)> &onHeaders,
                     const std::function<bool(const char *, size_t)> &onBody, std::string &why, bool &stopped) {
         stopped = false;
+        for (const std::string *part : {&options.method, &options.target, &options.host})
+            if (part->find_first_of("\r\n ") != std::string::npos) {
+                why = "the request line has a control character";
+                return false;
+            }
+        for (const auto &[name, value] : options.headers)
+            if (name.find_first_of("\r\n") != std::string::npos || value.find_first_of("\r\n") != std::string::npos) {
+                why = "a request header has a line break";
+                return false;
+            }
+        if (options.method != "GET" && options.method != "POST") {
+            why = "the method is GET or POST";
+            return false;
+        }
         Connection conn(options.deadline, options.readSeconds);
         if (!conn.open(options, why))
             return false;

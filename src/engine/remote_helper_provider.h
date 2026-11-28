@@ -129,7 +129,7 @@ private:
     QProcess *m_process = nullptr;
     bool m_up = false;       // it answered describe
     bool m_starting = false;
-    QString m_keyVerifiedFor; // the address whose host passed the check
+    remote::ClearKeyGate m_gate; // the host passed the own-network check (remote_request.h)
     QString m_runAddress;    // addressTemplate with its port
     QList<Ready> m_waiters;  // operations that wait for it to be up
     QStringList m_log;       // its last output lines

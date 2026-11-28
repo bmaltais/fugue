@@ -1,6 +1,7 @@
 #include "engine/remote_request.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QHostAddress>
 #include <QHostInfo>
 #include <QHttpMultiPart>
@@ -121,7 +122,9 @@ bool ownNetworkAddress(const QHostAddress &given) {
         if (!mapped)
             return false;
     }
-    if (address.isNull() || address == QHostAddress::Any || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6)
+    if (address == QHostAddress::Any || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6)
+        return true; // connecting to it reaches only this host
+    if (address.isNull())
         return false;
     return address.isLoopback() || address.isLinkLocal() || address.isPrivateUse() ||
            address.isInSubnet(QHostAddress(QStringLiteral("fc00::")), 7) || address.isInSubnet(QHostAddress(QStringLiteral("100.64.0.0")), 10);
@@ -136,6 +139,32 @@ std::optional<bool> keyMayGoInClearWithoutLookup(const QUrl &url) {
     if (address.setAddress(url.host()))
         return ownNetworkAddress(address);
     return std::nullopt;
+}
+
+namespace {
+std::function<qint64()> &testClock() {
+    static std::function<qint64()> clock;
+    return clock;
+}
+qint64 nowMs() { return testClock() ? testClock()() : QDateTime::currentMSecsSinceEpoch(); }
+} // namespace
+
+void setClockForTest(std::function<qint64()> clock) { testClock() = std::move(clock); }
+
+bool ClearKeyGate::verified(const QUrl &url) const {
+    if (const std::optional<bool> known = keyMayGoInClearWithoutLookup(url))
+        return *known;
+    return !m_verdict->origin.isEmpty() && m_verdict->origin == originOf(url) && nowMs() - m_verdict->atMs < kClearKeyTtlMs;
+}
+
+void ClearKeyGate::check(const QUrl &url, std::function<void(bool)> done) {
+    checkKeyMayGoInClear(url, [verdict = m_verdict, origin = originOf(url), done = std::move(done)](bool ok) {
+        if (ok) {
+            verdict->origin = origin;
+            verdict->atMs = nowMs();
+        }
+        done(ok);
+    });
 }
 
 void checkKeyMayGoInClear(const QUrl &url, std::function<void(bool)> done) {

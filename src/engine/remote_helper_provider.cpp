@@ -152,22 +152,17 @@ Error RemoteHelperProvider::unreachable(const QString &why) const {
                                                                                               : QStringLiteral("the provider")));
 }
 
-bool RemoteHelperProvider::keyVerified() const {
-    return m_instance.key.isEmpty() || m_keyVerifiedFor == address() || remote::keyMayGoInClearWithoutLookup(QUrl(address())).value_or(false);
-}
+bool RemoteHelperProvider::keyVerified() const { return m_instance.key.isEmpty() || m_gate.verified(QUrl(address())); }
 
 void RemoteHelperProvider::withKeyCheck(std::function<void()> go, std::function<void(const Error &)> refuse) {
     if (keyVerified())
         return go();
-    const QString checked = address();
     QPointer<RemoteHelperProvider> self(this);
-    remote::checkKeyMayGoInClear(QUrl(checked), [self, checked, go = std::move(go), refuse = std::move(refuse)](bool ok) {
+    m_gate.check(QUrl(address()), [self, go = std::move(go), refuse = std::move(refuse)](bool ok) {
         if (!self)
             return;
-        if (ok) {
-            self->m_keyVerifiedFor = checked;
+        if (ok)
             return go();
-        }
         refuse(self->clearKeyRefused());
     });
 }
@@ -450,8 +445,8 @@ void RemoteHelperProvider::fetch(const QString &id) {
             if (download.size < 0 || download.size > kMaxDownloadBytes)
                 return self->fail(id, makeError(QStringLiteral("node_failed"),
                                                 QStringLiteral("%2 gave no usable size for %1.").arg(download.name, self->m_options.where)));
-            if (!self->keyVerified()) // the status polls that led here checked it
-                return self->fail(id, self->clearKeyRefused());
+            if (!self->keyVerified()) // older than a minute: looked at again before more of the key goes out
+                return self->withKeyCheck([keep = again.lock()] { if (keep) (*keep)(); }, [self, id](const Error &error) { self->fail(id, error); });
             QNetworkReply *reply = self->request(QStringLiteral("GET"),
                                                  QStringLiteral("/fugue/v1/result/%1/%2").arg(QString::fromLatin1(QUrl::toPercentEncoding(id))).arg(download.file), {});
             const std::shared_ptr<std::function<void()>> next = again.lock();
