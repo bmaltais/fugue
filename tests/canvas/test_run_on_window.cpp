@@ -70,6 +70,49 @@ QList<ProviderInstance> instances() {
     return {spark, helper, host, pod};
 }
 
+// What ReadinessSheet shows QML (test_get_ready_sheet's way): a made-up plan, so nothing is fetched or installed.
+class FakeSheet : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool open MEMBER open NOTIFY changed)
+    Q_PROPERTY(QString phase MEMBER phase NOTIFY changed)
+    Q_PROPERTY(QVariantMap view MEMBER view NOTIFY changed)
+public:
+    bool open = true;
+    QString phase = QStringLiteral("review");
+    QVariantMap view;
+    Q_INVOKABLE void start() {}
+    Q_INVOKABLE void cancel() {}
+    Q_INVOKABLE void setChoice(const QString &, bool) {}
+    Q_INVOKABLE void setFetchHost(const QString &, const QString &) {}
+    Q_INVOKABLE void close() {}
+    Q_INVOKABLE void changeDestination(const QString &) {}
+    Q_INVOKABLE void pickDestination(const QString &) {}
+    Q_INVOKABLE void answer(bool) {}
+signals:
+    void changed();
+};
+
+// A model that is on this machine, that the pod lacks: "Get it on RunPod", and no "Download here" (the sampler runs there).
+QVariantMap podView() {
+    const auto row = [](const QString &name, const QString &size, const QString &hash, bool onPod) {
+        QVariantMap m{{"name", name}, {"size", size}, {"host", "huggingface.co"}, {"license", "Apache-2.0"}, {"licenseUrl", ""},
+                      {"folder", "~/.local/share/fugue/models/diffusion_models"}, {"typeFrom", ""}, {"state", ""}, {"detail", ""}, {"fraction", 0.0},
+                      {"hash", hash}, {"use", QVariantMap()}, {"choice", ""}, {"sizeKnown", true}, {"error", ""}};
+        if (onPod) {
+            m["fetchOffers"] = QVariantList{QVariantMap{{"host", "RunPod"}, {"line", "RunPod downloads it from huggingface.co into its volume (80 GB free there)."}}};
+            m["fetchOn"] = "RunPod";
+            m["fetchPinned"] = true;
+            m["hostOnly"] = true;
+        }
+        return m;
+    };
+    return {{"headline", "Fugue will have RunPod get 1 model, 12.7 GB. The file is already on this computer."},
+            {"packs", QVariantList{}}, {"models", QVariantList{row("flux1-dev-Q8_0.gguf", "12.7 GB", "flux", true)}},
+            {"destination", "/models"}, {"destinationTitle", "Fugue's models folder"}, {"destinations", QVariantList{}}, {"hasModels", true}, {"optionalModels", QVariantList{}},
+            {"hasDownloads", false}, {"busy", false}, {"primary", "Install"}, {"usesCount", 0}, {"freeText", "300 GB free"}, {"sizeText", "0 B"},
+            {"lowSpace", false}, {"problems", QStringList{}}, {"question", QVariantMap{}}, {"message", ""}, {"ok", false}, {"retry", QStringList{}}, {"empty", false}};
+}
+
 // The window with its runs and the model of Run on, over fake providers.
 struct Rig {
     App app;
@@ -259,6 +302,18 @@ private slots:
         QTRY_VERIFY((menu = r.find("runOnNodeMenu")) && menu->property("opened").toBool());
         QTest::qWait(200);
         shot("node-menu");
+        QMetaObject::invokeMethod(menu, "close");
+        r.app.model.undo(); // nothing was picked; the Get ready sheet reads the workflow run on RunPod
+        r.runOn->setWorkflow("RunPod");
+        r.app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = r.app.window->findChild<QObject *>("getReadySheet")));
+        FakeSheet fake;
+        fake.view = podView();
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
+        QTRY_VERIFY(r.itemNamed("getReadyRunOn"));
+        QTest::qWait(400);
+        shot("get-ready");
     }
 };
 

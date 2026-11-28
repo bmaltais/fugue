@@ -923,8 +923,9 @@ Item {
                     // Where it runs (#405): the chip is also the control that chooses. It sits left of the update chip when both show.
                     Loader {
                         active: decor.runOnShown
-                        x: node.width - (item ? item.width : 0) - (updateChip.visible ? updateChip.width + face.u : 0)
-                        y: -(item ? item.height : 0) - Math.round(face.u)
+                        readonly property Item chip: item as Item
+                        x: node.width - (chip ? chip.width : 0) - (updateChip.visible ? updateChip.width + face.u : 0)
+                        y: -(chip ? chip.height : 0) - Math.round(face.u)
                         sourceComponent: RunOnBadge {
                             id: runOnChip
                             look: node.look

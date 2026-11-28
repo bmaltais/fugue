@@ -1292,7 +1292,10 @@ folder, a `.fuguepack` or `.fugueapp`, a run folder or a log:
   machine's files: every hashed model the host lacks is a row "Get it on <host>" (`host_only`, `fetch_on`),
   even when the file is here, and "Download here" is not offered; a host that cannot fetch it (no cache, no
   room, source not allowed, no source) or whose list is unknown is a problem row. `local` and `auto` read the
-  files here as before.
+  files here as before. A node pinned to a host counts that host's list for the models it takes (the
+  Resource links back from the node, groups' inner nodes included), a node pinned to this machine's helper
+  or a model server reads the file here, and a model that nodes on two targets take is needed on both:
+  a row for each host, and the local check for the nodes that stay.
 
 - Copy a folder into the packs folder, or `fugue pack add <folder|git-url>`. A folder is copied;
   a git address (`https://`, `ssh://`, `git://`, `file://` or `user@host:path`) is cloned and
@@ -1808,7 +1811,19 @@ A provider instance is a configured use of a provider module, stored in
   (`provider_unreachable`: "<host> is not answering, and this workflow runs on it", or "Start the
   RunPod pod first"): there is no fallback to this machine. `local` never uses a paired host or a
   pod. `fugue run <file> --on <name|local|auto>` replaces it for one run. Readiness follows it
-  ([6.6](#66-installing)).
+  ([6.6](#66-installing)). Only the nodes the target can run follow it (the target is a configured,
+  enabled instance that is not known to lack the node's capability): the others stay on Automatic.
+- **Run on, per node (#405).** The window sets a node's own pin (`Node.provider`, any provider kind: a
+  model server such as omarchy for text nodes, a paired helper, a RunPod instance, a service such as
+  fal for the nodes it offers). A node's menu lists Automatic ("Follow the workflow") and only the
+  instances that offer the capability of its type (`NodeType.capabilities`, any of them), the
+  same test `selectProvider` makes; a selection pins every node the chosen target can run in one undo
+  step and says how many could not. A group instance takes one pin that its inner nodes inherit, and only
+  when every provider node inside can run there. The person's pin carries no `host_pin` marker, so
+  nothing removes it later. Before a run is queued, a node that was placed (a pin, or the workflow's
+  Run on) whose target is down or cannot run it refuses the whole run naming the node and the target
+  (the check the window runs when anything is placed); a cached result a host made earlier does not count.
+  Data passes between targets by upload and download on every run.
 - The engine and model actually used are reported as values used and are part of the cache key
   ([10.1](#101-keys)). The instance name is not: the same engine and model at another address
   give the same key.
