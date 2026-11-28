@@ -18,7 +18,9 @@
 #include <optional>
 
 #include "engine/runpod.h"
+#include "engine/runpod_log.h"
 #include "settings/runpod_gpu_picker.h"
+#include "settings/runpod_log_model.h"
 
 namespace fugue {
 
@@ -39,6 +41,10 @@ class RunPodModel : public QObject {
     Q_PROPERTY(bool volumeBusy READ volumeBusy NOTIFY questionChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)  // the last line of progress or the last failure, for the row
     Q_PROPERTY(fugue::RunPodGpuPicker *picker READ picker CONSTANT) // the GPU picker's table and choice (RunPodGpuPicker.qml)
+    Q_PROPERTY(fugue::RunPodLogModel *logLines READ logLines CONSTANT)  // the log view's lines: Fugue's progress of this start and the pod's, in time order
+    Q_PROPERTY(bool logOpen READ logOpen NOTIFY logChanged)             // the log view is open: only then is the pod's stream read
+    Q_PROPERTY(QString logState READ logState NOTIFY logChanged)        // "", "pending" (no pod id yet), "connecting", "streaming", "waiting", "refused", "ended"
+    Q_PROPERTY(QString logProblem READ logProblem NOTIFY logChanged)    // a plain sentence for "waiting" and "refused"
 
 public:
     // `instances` gives the providers as the page holds them; `http` and `options` are for a test.
@@ -59,6 +65,16 @@ public:
     QString podRunningText() const;
     bool volumeBusy() const { return m_volumeBusy; }
     RunPodGpuPicker *picker() { return &m_picker; }
+    RunPodLogModel *logLines() { return &m_logLines; }
+    bool logOpen() const { return !m_logName.isEmpty(); }
+    QString logState() const;
+    QString logProblem() const;
+    // A test gives the stream its own transport (and short waits).
+    void setLogTransport(RunPodLog::TransportFactory factory, double timeScale = 1) { m_logFactory = std::move(factory); m_logScale = timeScale; }
+    // The pod's stream, for a test to read its connections.
+    const RunPodLog *logStream() const { return m_log.get(); }
+    // A progress line of instance `name`'s start (RunPod::progress): kept for the log view, which shows this start's lines with the pod's.
+    void progressed(const QString &name, const QString &line);
 
     // The instances changed: a RunPod is made for each runpod instance (and the ones that are gone dropped), and each begins its checks.
     void refresh();
@@ -86,6 +102,10 @@ public:
     Q_INVOKABLE void start(const QString &name);
     Q_INVOKABLE void stop(const QString &name);
     Q_INVOKABLE void createVolume(const QString &name, int sizeGb, const QString &dataCenter);
+    // Opens the log of instance `name`'s pod: Fugue's lines of this start, then the pod's stream (500 lines of history, then live) for as long
+    // as it is open. closeLog() ends the stream: nobody looking, nothing read.
+    Q_INVOKABLE void openLog(const QString &name);
+    Q_INVOKABLE void closeLog();
 
 signals:
     void ticked();
@@ -100,10 +120,12 @@ signals:
     void upChanged();
     void allStopped(bool ok);
     void stoppingChanged();    // a pod came up or went (a row's status changes)
+    void logChanged();
 
 private:
     RunPod *manager(const QString &name) const;
     void say(const QString &text);
+    void logSync();
     void finished(const Result<QJsonObject> &result);
 
     std::function<QList<ProviderInstance>()> m_instances;
@@ -128,6 +150,13 @@ private:
     bool m_volumeBusy = false;
     bool m_stopping = false;
     QString m_stopError;
+    RunPodLogModel m_logLines;
+    std::unique_ptr<RunPodLog> m_log;
+    RunPodLog::TransportFactory m_logFactory;
+    double m_logScale = 1;
+    QString m_logName; // the instance whose log is open; empty: none
+    QString m_logPod;  // the pod id the stream was started for
+    std::map<QString, QList<std::pair<QDateTime, QString>>> m_fugueLines; // each instance's progress lines since its last start
     void settleThenStop(RunPod *pod, int waitedMs, std::function<void(const Result<QJsonObject> &)> done);
 };
 
