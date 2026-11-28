@@ -11,6 +11,10 @@
 #include "cli/canvas_run.h"
 #include "cli/commands.h"
 #include "cli/terminal.h"
+#include "fugue_version.h"
+#include "engine/sandbox.h"
+#include <QProcess>
+#include <QTimer>
 #include "engine/host_models.h"
 #include "engine/pairing.h"
 #include "engine/providers.h"
@@ -31,22 +35,36 @@ QString sourceCheckout() {
     return {};
 }
 
+// Everything that came from the host is made printable before it reaches a terminal.
+QString safe(const QString &text) { return sandbox::printable(text); }
+
+// Whether helper/ and bin/build-helper differ from HEAD in the checkout, and whether it is a git checkout at all.
+void checkSources(PairOptions &options) {
+    if (options.sourceRoot.isEmpty())
+        return;
+    QProcess git;
+    git.setWorkingDirectory(options.sourceRoot);
+    git.start(QStringLiteral("git"), {QStringLiteral("status"), QStringLiteral("--porcelain"), QStringLiteral("--"), QStringLiteral("helper"), QStringLiteral("bin/build-helper")});
+    options.sourceIsGit = git.waitForFinished(15000) && git.exitCode() == 0;
+    options.sourceDirty = !options.sourceIsGit || !git.readAllStandardOutput().trimmed().isEmpty();
+}
+
 QString indented(const QString &text) {
     QStringList lines = text.split(QLatin1Char('\n'));
     while (!lines.isEmpty() && lines.last().isEmpty())
         lines.removeLast();
     for (QString &line : lines)
-        line = QStringLiteral("      ") + line;
+        line = QStringLiteral("      ") + safe(line);
     return lines.join(QLatin1Char('\n'));
 }
 
 QString planText(const PairPlan &plan, const QString &host) {
     QStringList lines;
-    lines << QStringLiteral("On %1 (%2):").arg(host, plan.mode);
+    lines << QStringLiteral("On %1 (%2):").arg(safe(host), plan.mode);
     int number = 0;
     for (const PairStep &step : plan.steps) {
         ++number;
-        QString line = QStringLiteral("  %1. %2").arg(number).arg(step.title);
+        QString line = QStringLiteral("  %1. %2").arg(number).arg(safe(step.title));
         if (step.kind == PairStep::Kind::Remote || step.kind == PairStep::Kind::ReadKey) {
             line += QStringLiteral("\n") + indented(step.command);
             if (!step.stdinNote.isEmpty())
@@ -54,6 +72,8 @@ QString planText(const PairPlan &plan, const QString &host) {
         }
         lines << line;
     }
+    if (!plan.unitText.isEmpty())
+        lines << QStringLiteral("The unit file written in step %1:").arg(plan.rollbackFrom + 2) + QLatin1Char('\n') + indented(plan.unitText);
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -67,19 +87,26 @@ QJsonObject planJson(const PairPlan &plan) {
             entry.insert("stdin", step.stdinNote);
         steps.append(entry);
     }
-    return QJsonObject{{"mode", plan.mode}, {"steps", steps}, {"models", QJsonArray::fromStringList(plan.roots)}, {"address", plan.provider.address}, {"name", plan.provider.name}};
+    return QJsonObject{{"mode", plan.mode}, {"steps", steps}, {"unit", plan.unitText}, {"models", QJsonArray::fromStringList(plan.roots)}, {"address", plan.provider.address}, {"name", plan.provider.name}};
 }
 
 // What the host offers, asked here: describe, then the list of its model files.
 QJsonObject checkHost(const ProviderInstance &instance, QStringList &lines, Errors &warnings) {
     QJsonObject result;
     QMap<QString, Description> answered;
-    QEventLoop loop;
-    probePairedHelpers({instance}, [&](const QMap<QString, Description> &got) {
-        answered = got;
-        loop.quit();
-    });
-    loop.exec();
+    for (int attempt = 0; attempt < 3 && !answered.contains(instance.name) && !stopRequested(); ++attempt) {
+        if (attempt > 0) { // it may still be starting
+            QEventLoop wait;
+            QTimer::singleShot(3000, &wait, &QEventLoop::quit);
+            wait.exec();
+        }
+        QEventLoop loop;
+        probePairedHelpers({instance}, [&](const QMap<QString, Description> &got) {
+            answered = got;
+            loop.quit();
+        });
+        loop.exec();
+    }
     if (!answered.contains(instance.name)) {
         Error error = makeError(QStringLiteral("provider_unreachable"), QStringLiteral("The helper does not answer at %1 yet.").arg(instance.address),
                                 QStringLiteral("It may still be starting: try `fugue model list --host %1 --refresh` in a minute. On the host: journalctl --user -u fugue-helper.").arg(instance.name));
@@ -127,8 +154,10 @@ Reply pairHost(const Command &command, Context &context) {
                                         QStringLiteral("Use the name your ssh config gives it, such as `gx10`.")));
     if (command.has("from-release") && command.has("build"))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--from-release and --build are two ways to get the helper: use one.")));
-    if (command.has("remove") && (command.has("from-release") || command.has("build") || command.has("models") || command.has("port") || command.has("listen")))
-        return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--remove takes only --name and --forget-key.")));
+    if (command.has("remove") && (command.has("from-release") || command.has("build") || command.has("models") || command.has("port") || command.has("listen") || command.has("dirty")))
+        return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--remove takes only --name, --key-file and --forget-key.")));
+    if (command.has("dirty") && command.has("from-release"))
+        return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--dirty is for --build.")));
     if (command.has("forget-key") && !command.has("remove"))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--forget-key goes with --remove.")));
 
@@ -138,6 +167,8 @@ Reply pairHost(const Command &command, Context &context) {
     options.listen = command.value("listen");
     options.remove = command.has("remove");
     options.forgetKey = command.has("forget-key");
+    options.keyFile = command.value("key-file");
+    options.allowDirty = command.has("dirty");
     if (command.has("port")) {
         bool ok = false;
         options.port = command.value("port").toInt(&ok);
@@ -146,13 +177,18 @@ Reply pairHost(const Command &command, Context &context) {
     }
     for (const QString &value : command.options.value("models"))
         options.models << value.split(QLatin1Char(':'), Qt::SkipEmptyParts);
-    const QString checkout = sourceCheckout();
-    options.sourceRoot = checkout;
-    options.source = command.has("build") ? PairOptions::Source::Build
-                     : command.has("from-release") ? PairOptions::Source::Release
-                     : !checkout.isEmpty()         ? PairOptions::Source::Build
-                                                   : PairOptions::Source::Release;
-    options.releaseBase = QStringLiteral("https://github.com/bmaltais/fugue/releases/download/v") + QCoreApplication::applicationVersion();
+    // One version source (fugue_version.h). A release install needs this build to carry the helper assets' checksums (the
+    // packaging fills them in a release build); a development build builds on the host, and --from-release says why it cannot.
+    options.assetSha256 = parseAssetHashes(QStringLiteral(FUGUE_HELPER_ASSET_SHA256));
+    options.source = command.has("from-release") ? PairOptions::Source::Release
+                     : command.has("build")      ? PairOptions::Source::Build
+                     : !options.assetSha256.isEmpty() ? PairOptions::Source::Release
+                                                      : PairOptions::Source::Build;
+    options.releaseBase = QStringLiteral("https://github.com/bmaltais/fugue/releases/download/v") + QStringLiteral(FUGUE_VERSION);
+    if (options.source == PairOptions::Source::Build && !options.remove) {
+        options.sourceRoot = sourceCheckout();
+        checkSources(options);
+    }
     installStopHandlers();
     SshShell shell(host, [] { return stopRequested(); });
     const auto showRead = [&context](const QString &script) {
@@ -173,19 +209,31 @@ Reply pairHost(const Command &command, Context &context) {
             if (!onTerminal())
                 return Reply::failure(makeError(QStringLiteral("needs_confirmation"),
                                                 QStringLiteral("The host's model folders are not known and need a person to choose them."),
-                                                QStringLiteral("Found at the usual places: %1. Name the folders with --models <dir>[:<dir>...], or run this in a terminal.").arg(plan.candidates.join(QStringLiteral(", ")))));
-            say(QStringLiteral("The host's model folders are not set. Found on %1:").arg(host));
+                                                QStringLiteral("Found at the usual places: %1. Name the folders with --models <dir>[:<dir>...], or run this in a terminal.").arg(safe(plan.candidates.join(QStringLiteral(", "))))));
+            say(QStringLiteral("The host's model folders are not set. Found on %1:").arg(safe(host)));
             for (const QString &folder : std::as_const(plan.candidates))
-                say(QStringLiteral("  %1").arg(folder));
+                say(QStringLiteral("  %1").arg(safe(folder)));
             if (yesNo(QStringLiteral("Serve these folders?")) != Answer::Yes)
                 return Reply::failure(makeError(QStringLiteral("cancelled"), QStringLiteral("Nothing was changed."), QStringLiteral("Name the folders with --models <dir>[:<dir>...].")));
             options.models = plan.candidates;
             continue;
         }
+        if (!plan.confirmAddress.isEmpty()) {
+            if (!onTerminal())
+                return Reply::failure(makeError(QStringLiteral("needs_confirmation"),
+                                                QStringLiteral("%1 is not a tailnet or loopback address: the key and the pictures would cross the network in clear over http.").arg(safe(plan.confirmAddress)),
+                                                QStringLiteral("Run this in a terminal to agree, or use the host's tailnet address (--listen).")));
+            say(QStringLiteral("The helper would listen on %1, which is not on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48) or this host. The key and all data cross the network unencrypted over http.").arg(safe(plan.confirmAddress)));
+            if (yesNo(QStringLiteral("Listen there anyway?")) != Answer::Yes)
+                return Reply::failure(makeError(QStringLiteral("cancelled"), QStringLiteral("Nothing was changed."), QStringLiteral("Join the host to your tailnet and run it again.")));
+            options.allowOtherAddress = true;
+            options.listen = plan.confirmAddress;
+            continue;
+        }
         if (!options.addLinkTargets && !plan.linkTargets.isEmpty() && onTerminal() && plan.ok()) {
             say(QStringLiteral("Links under the model folders lead outside them. The helper refuses a file reached that way:"));
             for (const QString &folder : std::as_const(plan.linkTargets))
-                say(QStringLiteral("  %1").arg(folder));
+                say(QStringLiteral("  %1").arg(safe(folder)));
             if (yesNo(QStringLiteral("Add these folders as model folders too?")) == Answer::Yes) {
                 options.addLinkTargets = true;
                 if (options.models.isEmpty())
@@ -199,46 +247,63 @@ Reply pairHost(const Command &command, Context &context) {
         return Reply::failure(plan.problems);
     Errors warnings = plan.problems; // only warnings are left
 
+    // Lingering is its own question (it lets the helper run with nobody logged in), asked before the plan so the plan shows it.
+    if (!options.remove && !state.linger && onTerminal()) {
+        say(QStringLiteral("Without lingering the helper runs only while someone is logged in on the host. `loginctl enable-linger` needs no sudo."));
+        if (yesNo(QStringLiteral("Also enable lingering for the user on %1?").arg(safe(host))) == Answer::Yes) {
+            options.enableLinger = true;
+            plan = planPairing(options, state);
+            if (!plan.ok())
+                return Reply::failure(plan.problems);
+            warnings = plan.problems;
+        }
+    }
+
     // The one question.
     if (!onTerminal()) {
         Error error = makeError(QStringLiteral("needs_confirmation"),
-                                QStringLiteral("Pairing %1 changes the host and needs a person to agree, and there is no terminal to ask on.").arg(host),
+                                QStringLiteral("Pairing %1 changes the host and needs a person to agree, and there is no terminal to ask on.").arg(safe(host)),
                                 QStringLiteral("The plan:\n%1\nRun the same command in a terminal; no flag answers for the person.").arg(planText(plan, host)));
         return Reply::failure(Errors{error} + warnings);
     }
     say(planText(plan, host));
     for (const Error &warning : std::as_const(warnings))
-        say(QStringLiteral("Note: %1").arg(warning.message));
-    if (!options.remove && !state.linger && plan.ok())
+        say(QStringLiteral("Note: %1").arg(safe(warning.message)));
+    if (!options.remove && !state.linger && !options.enableLinger)
         say(QStringLiteral("Note: lingering is off on the host, so the helper stops when its last login ends."));
-    if (yesNo(QStringLiteral("Run these steps on %1 and here?").arg(host)) != Answer::Yes)
+    // What was typed while the plan scrolled by is not an answer to it.
+    if (yesNo(QStringLiteral("Run these steps on %1 and here?").arg(safe(host)), true) != Answer::Yes)
         return Reply::failure(makeError(QStringLiteral("cancelled"), QStringLiteral("Nothing was changed.")));
-    if (!options.remove && !state.linger) {
-        say(QStringLiteral("Without lingering the helper runs only while someone is logged in on the host. `loginctl enable-linger` needs no sudo."));
-        if (yesNo(QStringLiteral("Also enable lingering for the user on %1?").arg(host)) == Answer::Yes) {
-            options.enableLinger = true;
-            plan = planPairing(options, state);
-            if (!plan.ok())
-                return Reply::failure(plan.problems);
-        }
-    }
 
     PairCallbacks callbacks;
     callbacks.cancelled = [] { return stopRequested(); };
-    callbacks.stepStarted = [](int index, const PairStep &step) { say(QStringLiteral("[%1] %2").arg(index + 1).arg(step.title)); };
+    callbacks.stepStarted = [](int index, const PairStep &step) { say(index < 0 ? QStringLiteral("[rollback] %1").arg(step.title) : QStringLiteral("[%1] %2").arg(index + 1).arg(step.title)); };
     callbacks.line = [](const QString &line) { say(QStringLiteral("    %1").arg(line)); };
     const PairOutcome outcome = runPairing(plan, shell, providersPath(), callbacks);
     if (!outcome.ok)
         return Reply::failure(outcome.errors);
+    if (!options.remove && plan.rollbackFrom >= 0) {
+        // The unit runs; does it answer? If not, the previous helper goes back (a first install has none: it stays, said plainly).
+        QStringList probeLines;
+        Errors probeWarnings;
+        const QJsonObject check = checkHost(outcome.provider, probeLines, probeWarnings);
+        if (!check.value("answers").toBool()) {
+            const PairOutcome back = rollbackPairing(plan, shell, callbacks);
+            Error error = makeError(QStringLiteral("provider_unreachable"), QStringLiteral("The helper started on %1 but does not answer at %2.").arg(safe(host), outcome.provider.address),
+                                    back.rolledBack ? QStringLiteral("The previous helper was put back and restarted. See: journalctl --user -u fugue-helper on the host.")
+                                                    : QStringLiteral("There was no previous helper to go back to. See: journalctl --user -u fugue-helper on the host."));
+            return Reply::failure(Errors{error} + back.errors);
+        }
+    }
 
     QJsonObject data = planJson(plan);
     data.insert("host", host);
     QStringList lines;
     if (options.remove) {
-        lines << QStringLiteral("%1: the helper is removed%2.").arg(host, outcome.removed ? QStringLiteral(" and so is the provider \"%1\" here").arg(plan.provider.name) : QString());
+        lines << QStringLiteral("%1: the helper is removed%2.").arg(safe(host), outcome.removed ? QStringLiteral(" and so is the provider \"%1\" here").arg(plan.provider.name) : QString());
         data.insert("removed", true);
     } else {
-        lines << QStringLiteral("%1 is paired as \"%2\" at %3 (%4).").arg(host, outcome.provider.name, outcome.provider.address, plan.mode);
+        lines << QStringLiteral("%1 is paired as \"%2\" at %3 (%4).").arg(safe(host), outcome.provider.name, outcome.provider.address, plan.mode);
         data.insert("check", checkHost(outcome.provider, lines, warnings));
     }
     Reply reply = Reply::success(data, lines.join(QLatin1Char('\n')));

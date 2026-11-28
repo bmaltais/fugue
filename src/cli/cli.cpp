@@ -1,3 +1,4 @@
+#include "fugue_version.h"
 #include "cli/cli.h"
 
 #include <QCoreApplication>
@@ -90,7 +91,7 @@ const char *helpText =
     "  app export <id|file> <file.fugueapp>   (the app as a bundle: its packs and sample files in it, models as references)\n"
     "  cache status | cache clear [--kind results|thumbnails|runs|all] [--workflow <file>] [--node <id>]\n"
     "      [--older-than <age, 30d>] [--dry-run]\n"
-    "  pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release | --build] [--listen <address>] [--name <name>]   (set up a paired host's helper over ssh; asks once)\n"
+    "  pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release | --build [--dirty]] [--listen <address>] [--key-file <path>] [--name <name>]   (set up a paired host's helper over ssh; asks once)\n"
     "  pair <ssh-host> --remove [--forget-key] [--name <name>]   (stop and remove it, and the provider here)\n"
     "  provider, command (later releases)\n"
     "With no command, fugue opens the window.\n"
@@ -132,7 +133,7 @@ QByteArray usageFor(const QString &topic) {
 int run(int argc, char **argv, const Hooks &hooks) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName("fugue");
-    QCoreApplication::setApplicationVersion("0.1.0");
+    QCoreApplication::setApplicationVersion(QStringLiteral(FUGUE_VERSION));
 
     const QStringList args = app.arguments().mid(1);
     if (args.value(0) == "--help" || args.value(0) == "-h") {

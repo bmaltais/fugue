@@ -184,9 +184,9 @@ the host as your ssh config names it). Nothing is hidden: it prints every comman
 (`needs_confirmation` with none; no flag answers for you). No sudo.
 
 ```sh
-fugue pair gx10                                  # from a release build: the matching release asset; from a checkout: --build
+fugue pair gx10                                  # builds on the host from HEAD; a release build carrying checksums installs the release asset
 fugue pair gx10 --models ~/models:/mnt/big/comfy # the folders the host serves; else the unit's, else it lists candidates
-fugue pair gx10 --build                          # copy helper/ to the host and build it there (an hour cold on a GB10)
+fugue pair gx10 --build [--dirty]                # copy helper/ (at HEAD, or as is) to the host and build it there (an hour cold on a GB10)
 fugue pair gx10 --remove [--forget-key]          # stop and remove the unit and the program, and the entry here
 ```
 
@@ -194,8 +194,7 @@ It reads the host first (arch, NVIDIA GPU, `tailscale ip -4`, `systemctl --user`
 installs the program in `~/.local/lib/fugue/fugue-helper-cuda` in one rename (the old one stays as `.prev`), makes
 `~/.config/fugue/helper.key` (0600) if there is none and reads it back into `providers.json`, writes
 `~/.config/systemd/user/fugue-helper.service` bound to the tailnet address (`0.0.0.0` is refused; with no tailnet name an address with
-`--listen`), enables and restarts it, adds or updates the provider here and checks `describe`. A release asset is checked against
-the release's `SHA256SUMS` on the host before anything is installed. Run it again to upgrade: the key, port and folders are kept.
+`--listen`), enables and restarts it, adds or updates the provider here and checks `describe`. A release asset is checked on the host against the sha256 compiled into this Fugue build before anything is installed; a build that carries none uses `--build`. A failed restart or a helper that does not answer puts the previous program (`.prev`) back. Run it again to upgrade: the key, port and folders are kept.
 Links under the model folders that leave them are warned about (the helper refuses them); it offers to add their folders.
 `loginctl enable-linger` is run only if you say yes. Specification: [spec 8.7](../docs/spec.md#87-shipped-providers); code: `src/engine/pairing.*`.
 

@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(fugue LANGUAGES CXX)
+project(fugue VERSION 0.1.0 LANGUAGES CXX)
+
+# The pre-release part of a tagged build's version (tag v0.1.0-test7: -test7) and the sha256 of its helper assets, filled in by the packaging
+# (docs/spec.md 8.7, `fugue pair`); both empty in a development build.
+set(FUGUE_VERSION_SUFFIX "" CACHE STRING "Pre-release part of the version, from the tag")
+set(FUGUE_HELPER_ASSET_SHA256 "" CACHE STRING "name=sha256;... of the helper release assets of this version")
+configure_file(src/engine/fugue_version.h.in ${CMAKE_BINARY_DIR}/generated/fugue_version.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,7 +46,7 @@ endif()
 # Quick. A new file in src/engine/ needs no line here.
 file(GLOB fugue_engine_sources CONFIGURE_DEPENDS src/engine/*.cpp src/engine/*.h)
 add_library(fugue_engine ${fugue_lib_type} ${fugue_engine_sources})
-target_include_directories(fugue_engine PUBLIC src)
+target_include_directories(fugue_engine PUBLIC src ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(fugue_engine PUBLIC Qt6::Core Qt6::Network PkgConfig::VIPS PRIVATE Vulkan::Vulkan PkgConfig::ARCHIVE ZLIB::ZLIB)
 target_compile_options(fugue_engine PUBLIC -Wall -Wextra)
 # vips.h pulls in vips7compat.h, whose `#define Rect VipsRect` breaks fugue::crop::Rect in any file that includes a vips

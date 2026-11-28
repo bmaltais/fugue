@@ -5,6 +5,7 @@
 
 #include <poll.h>
 #include <cerrno>
+#include <termios.h>
 #include <unistd.h>
 
 #include "cli/canvas_run.h"
@@ -19,9 +20,11 @@ void say(const QString &text) {
     err.flush();
 }
 
-Answer yesNo(const QString &question) {
+Answer yesNo(const QString &question, bool discardTypeAhead) {
     if (!onTerminal())
         return Answer::NoHuman;
+    if (discardTypeAhead)
+        tcflush(STDIN_FILENO, TCIFLUSH);
     QTextStream err(stderr);
     err << question << " [y/N] ";
     err.flush();

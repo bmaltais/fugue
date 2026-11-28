@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -11,10 +12,13 @@
 
 #include "engine/providers_file.h"
 #include "engine/remote_consent.h"
+#include "engine/sandbox.h"
 
 namespace fugue {
 
 namespace {
+
+constexpr const char *kKeyMarker = "FUGUE-PAIR-KEY";
 
 Error problem(const QString &code, const QString &message, const QString &hint = {}) { return makeError(code, message, hint); }
 
@@ -24,15 +28,18 @@ Error warning(const QString &message, const QString &hint = {}) {
     return error;
 }
 
-// The last few lines of what a command said, for a message.
+// The last few lines of what a command said, for a message. Everything a host says is made printable first: it must not drive a
+// terminal (sandbox::printable, as for a program's words anywhere else).
 QString tail(const QString &text, int lines = 6) {
-    QStringList all = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QStringList all = sandbox::printable(text, true).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     if (all.size() > lines)
         all = all.mid(all.size() - lines);
     return all.join(QLatin1Char('\n'));
 }
 
-// A folder the unit file and sh can carry as they are.
+QString show(const QString &text) { return sandbox::printable(text); }
+
+// A folder the unit file and sh can carry as they are: no space, quote, `$`, `%`, backslash or newline.
 bool plainPath(const QString &path) {
     static const QRegularExpression ok(QStringLiteral("^/[A-Za-z0-9._+@,=/-]*$"));
     return ok.match(path).hasMatch();
@@ -59,8 +66,25 @@ bool underAny(const QString &path, const QStringList &roots) {
     return std::any_of(roots.cbegin(), roots.cend(), [&](const QString &root) { return under(path, root); });
 }
 
+bool dirOfEmpty(const QString &path) { return path.lastIndexOf(QLatin1Char('/')) <= 0; }
+
+// A model folder this tool writes into a unit: absolute, plain, not "/" and with no `..`.
+bool safeRoot(const QString &path) {
+    return plainPath(path) && path != QLatin1String("/") && !path.contains(QStringLiteral("//")) && !path.split(QLatin1Char('/')).contains(QStringLiteral(".."));
+}
+
+// A folder found on the host that the person is offered to serve: also not the home, and no dot folder (~/.ssh, ~/.config...).
+bool offerableRoot(const QString &path, const QString &home) {
+    if (!safeRoot(path) || path == home || home.startsWith(path + QLatin1Char('/')))
+        return false;
+    for (const QString &part : path.split(QLatin1Char('/')))
+        if (part.startsWith(QLatin1Char('.')))
+            return false;
+    return !dirOfEmpty(path);
+}
+
 struct Paths {
-    QString lib, bin, unit, key, build;
+    QString lib, bin, unit, key, build, stage;
 };
 
 Paths pathsFor(const RemoteState &state, const QString &backend) {
@@ -68,7 +92,8 @@ Paths pathsFor(const RemoteState &state, const QString &backend) {
     paths.lib = state.home + QStringLiteral("/.local/lib/fugue");
     paths.bin = paths.lib + QStringLiteral("/fugue-helper-") + backend;
     paths.unit = state.home + QStringLiteral("/.config/systemd/user/fugue-helper.service");
-    paths.key = !state.unitKeyFile.isEmpty() ? state.unitKeyFile : state.home + QStringLiteral("/.config/fugue/helper.key");
+    paths.key = state.home + QStringLiteral("/.config/fugue/helper.key");
+    paths.stage = paths.lib + QStringLiteral("/.stage");
     paths.build = state.home + QStringLiteral("/.cache/fugue-pair/build");
     return paths;
 }
@@ -83,45 +108,57 @@ PairStep remote(const QString &title, const QString &command, bool changes = tru
     return step;
 }
 
-// Puts the binary at `bin` (the new one first beside it, then one rename) and keeps the one it replaces as `bin.prev`.
-QString installBinary(const QString &source, const QString &bin) {
-    const QString quotedBin = shellQuote(bin);
-    return QStringLiteral("cp %1 %2.new && chmod 755 %2.new\n"
-                          "if [ -e %2 ]; then ln -f %2 %2.prev; fi\n"
-                          "mv -f %2.new %2")
-        .arg(shellQuote(source), quotedBin);
+// The curl of a download: https only (also after a redirect), a time limit and a few retries. A test's file:// release uses file.
+QString curlCommand(const QString &base) {
+    const QString proto = base.startsWith(QLatin1String("file://")) ? QStringLiteral("=file") : QStringLiteral("=https");
+    return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time 1800 --retry 3 -fsSL").arg(proto);
 }
 
-// The bundled libraries of a CUDA tarball sit beside the binary (its rpath is $ORIGIN/lib).
-QString installLibs(const QString &from, const QString &lib) {
-    const QString to = shellQuote(lib + QStringLiteral("/lib"));
-    return QStringLiteral("if [ -d %1 ]; then\n"
-                          "  rm -rf %2.new %2.prev && cp -r %1 %2.new\n"
-                          "  if [ -d %2 ]; then mv %2 %2.prev; fi\n"
-                          "  mv %2.new %2\n"
-                          "fi")
-        .arg(shellQuote(from), to);
-}
-
-QString releaseInstallScript(const PairOptions &options, const QString &asset, const Paths &paths, const QString &backend) {
-    const QString base = options.releaseBase;
+// Downloads the asset, checks its sha256 against the literal this Fugue build carries and unpacks it into the stage folder. Nothing
+// live is touched.
+QString releaseStageScript(const PairOptions &options, const QString &asset, const QString &sha256, const Paths &paths, const QString &backend) {
     const QString quotedAsset = shellQuote(asset);
     QString script;
     script += QStringLiteral("set -e\n"
                              "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair.XXXXXX\")\n"
                              "trap 'rm -rf \"$d\"' EXIT\n"
                              "cd \"$d\"\n");
-    script += QStringLiteral("curl -fsSL -o SHA256SUMS %1\n").arg(shellQuote(base + QStringLiteral("/SHA256SUMS")));
-    script += QStringLiteral("curl -fsSL -o %1 %2\n").arg(quotedAsset, shellQuote(base + QStringLiteral("/") + asset));
-    script += QStringLiteral("want=$(awk -v n=%1 '{ f = $2; sub(/^\\*/, \"\", f); if (f == n) { print $1; exit } }' SHA256SUMS)\n").arg(quotedAsset);
-    script += QStringLiteral("[ -n \"$want\" ] || { echo \"SHA256SUMS has no line for %1\" >&2; exit 3; }\n").arg(asset);
+    script += QStringLiteral("%1 -o %2 %3\n").arg(curlCommand(options.releaseBase), quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
     script += QStringLiteral("got=$(sha256sum %1 | cut -d' ' -f1)\n").arg(quotedAsset);
-    script += QStringLiteral("[ \"$want\" = \"$got\" ] || { echo \"sha256 of %1 is $got, SHA256SUMS says $want\" >&2; exit 4; }\n").arg(asset);
-    script += QStringLiteral("mkdir x && tar --zstd -xf %1 -C x --strip-components=1\n").arg(quotedAsset);
-    script += QStringLiteral("[ -f x/fugue-helper-%1 ] || { echo \"%2 holds no fugue-helper-%1\" >&2; exit 5; }\n").arg(backend, asset);
-    script += installLibs(QStringLiteral("x/lib"), paths.lib) + QLatin1Char('\n');
-    script += installBinary(QStringLiteral("x/fugue-helper-") + backend, paths.bin);
+    script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(sha256), asset, sha256);
+    script += QStringLiteral("rm -rf %1 && mkdir -p %1\n").arg(shellQuote(paths.stage));
+    script += QStringLiteral("tar --zstd -xf %1 -C %2 --strip-components=1\n").arg(quotedAsset, shellQuote(paths.stage));
+    script += QStringLiteral("[ -f %1/fugue-helper-%2 ] || { echo \"%3 holds no fugue-helper-%2\" >&2; exit 5; }").arg(shellQuote(paths.stage), backend, asset);
     return script;
+}
+
+// Puts the staged program and libraries live: the program by one rename with the old one kept as `.prev` (a hard link), the
+// libraries moved aside as `lib.prev`, the unit's old text as `.prev`. The rollback undoes exactly this.
+QString switchScript(const Paths &paths, const QString &backend) {
+    const QString stage = shellQuote(paths.stage), bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev"));
+    return QStringLiteral("set -e\n"
+                          "rm -rf %3\n"
+                          "if [ -d %1/lib ]; then\n"
+                          "  if [ -d %2 ]; then mv %2 %3; fi\n"
+                          "  mv %1/lib %2\n"
+                          "fi\n"
+                          "chmod 755 %1/fugue-helper-%4\n"
+                          "if [ -e %5 ]; then ln -f %5 %5.prev; else rm -f %5.prev; fi\n"
+                          "mv -f %1/fugue-helper-%4 %5\n"
+                          "rm -rf %1")
+        .arg(stage, lib, libPrev, backend, bin);
+}
+
+QString rollbackScript(const Paths &paths) {
+    const QString bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit);
+    return QStringLiteral("set -e\n"
+                          "if [ ! -e %1.prev ]; then echo 'nothing to go back to: this was a first install'; exit 0; fi\n"
+                          "mv -f %1.prev %1\n"
+                          "if [ -d %2 ]; then rm -rf %3 && mv %2 %3; fi\n"
+                          "if [ -e %4.prev ]; then mv -f %4.prev %4; fi\n"
+                          "systemctl --user daemon-reload\n"
+                          "systemctl --user restart fugue-helper.service")
+        .arg(bin, libPrev, lib, unit);
 }
 
 } // namespace
@@ -132,12 +169,64 @@ QString shellQuote(const QString &text) {
     return QLatin1Char('\'') + quoted + QLatin1Char('\'');
 }
 
-bool bindableAddress(const QString &address) {
-    const QString trimmed = address.trimmed();
-    if (trimmed.isEmpty() || trimmed == QLatin1String("0.0.0.0") || trimmed == QLatin1String("::") || trimmed == QLatin1String("[::]"))
-        return false;
-    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9.:_-]+$"));
-    return plain.match(trimmed).hasMatch();
+AddressKind classifyAddress(const QString &address) {
+    const QString text = address.trimmed();
+    static const QRegularExpression v4(QStringLiteral("^(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}$"));
+    static const QRegularExpression v6(QStringLiteral("^[0-9A-Fa-f:.]+$"));
+    const bool dotted = v4.match(text).hasMatch();
+    if (!dotted && !(text.contains(QLatin1Char(':')) && v6.match(text).hasMatch()))
+        return AddressKind::Refused; // a hostname, brackets, a zone, a number like "0" or "00.0.0.0"
+    QHostAddress parsed;
+    if (!parsed.setAddress(text) || parsed.isNull())
+        return AddressKind::Refused;
+    quint32 four = 0;
+    bool isFour = false;
+    if (parsed.protocol() == QAbstractSocket::IPv4Protocol) {
+        four = parsed.toIPv4Address();
+        isFour = true;
+    } else {
+        const Q_IPV6ADDR bytes = parsed.toIPv6Address();
+        bool zero12 = true, zero10 = true;
+        for (int i = 0; i < 12; ++i)
+            zero12 = zero12 && bytes[i] == 0;
+        for (int i = 0; i < 10; ++i)
+            zero10 = zero10 && bytes[i] == 0;
+        const quint32 last = (quint32(bytes[12]) << 24) | (quint32(bytes[13]) << 16) | (quint32(bytes[14]) << 8) | quint32(bytes[15]);
+        if (zero10 && bytes[10] == 0xff && bytes[11] == 0xff) { // ::ffff:a.b.c.d is a.b.c.d
+            four = last;
+            isFour = true;
+        } else if (zero12) { // ::, ::1, and the old IPv4-compatible form
+            if (last == 1)
+                return AddressKind::Trusted;
+            return AddressKind::Refused;
+        } else {
+            if (bytes[0] == 0xff || (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80))
+                return AddressKind::Refused; // multicast, link-local (needs a zone)
+            const bool tailnet = bytes[0] == 0xfd && bytes[1] == 0x7a && bytes[2] == 0x11 && bytes[3] == 0x5c && bytes[4] == 0xa1 && bytes[5] == 0xe0;
+            return tailnet ? AddressKind::Trusted : AddressKind::Other;
+        }
+    }
+    if (isFour) {
+        if ((four >> 24) == 0 || four == 0xffffffffu || (four >> 28) >= 0xe)
+            return AddressKind::Refused; // 0.0.0.0/8, broadcast, multicast and the reserved class
+        if ((four >> 24) == 127 || (four & 0xffc00000u) == 0x64400000u)
+            return AddressKind::Trusted; // loopback, 100.64.0.0/10
+    }
+    return AddressKind::Other;
+}
+
+bool bindableAddress(const QString &address) { return classifyAddress(address) != AddressKind::Refused; }
+
+QMap<QString, QString> parseAssetHashes(const QString &text) {
+    QMap<QString, QString> hashes;
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+    for (const QString &entry : text.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        const int equals = entry.indexOf(QLatin1Char('='));
+        const QString name = entry.left(equals).trimmed(), sum = entry.mid(equals + 1).trimmed().toLower();
+        if (equals > 0 && !name.contains(QLatin1Char('/')) && hex.match(sum).hasMatch())
+            hashes.insert(name, sum);
+    }
+    return hashes;
 }
 
 QString shortHostName(const QString &host) {
@@ -176,47 +265,103 @@ QString releaseAssetFor(const RemoteState &state, QString *why) {
     return {};
 }
 
+namespace {
+
+// systemd's own splitting of one command line: whitespace separates, single and double quotes group, a backslash takes the next
+// character literally (outside single quotes).
+QStringList splitCommandLine(const QString &text) {
+    QStringList tokens;
+    QString current;
+    bool started = false;
+    QChar quote;
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar c = text.at(i);
+        if (!quote.isNull()) {
+            if (c == quote)
+                quote = QChar();
+            else if (c == QLatin1Char('\\') && quote == QLatin1Char('"') && i + 1 < text.size())
+                current += text.at(++i);
+            else
+                current += c;
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+            started = true;
+        } else if (c == QLatin1Char('\\') && i + 1 < text.size()) {
+            current += text.at(++i);
+            started = true;
+        } else if (c.isSpace()) {
+            if (started)
+                tokens << current;
+            current.clear();
+            started = false;
+        } else {
+            current += c;
+            started = true;
+        }
+    }
+    if (started)
+        tokens << current;
+    return tokens;
+}
+
+} // namespace
+
 UnitExec parseUnitExec(const QString &unitText, const QString &home) {
     UnitExec exec;
+    // Lines continued with a trailing backslash are one line; `ExecStart=` with nothing resets, and the last one stands.
+    QStringList lines;
+    QString joined;
     for (const QString &raw : unitText.split(QLatin1Char('\n'))) {
+        if (raw.endsWith(QLatin1Char('\\'))) {
+            joined += raw.chopped(1) + QLatin1Char(' ');
+            continue;
+        }
+        lines << joined + raw;
+        joined.clear();
+    }
+    QString value;
+    bool have = false;
+    for (const QString &raw : std::as_const(lines)) {
         const QString line = raw.trimmed();
         if (!line.startsWith(QLatin1String("ExecStart=")))
             continue;
-        QStringList tokens;
-        QString current;
-        bool quoted = false;
-        for (const QChar c : line.mid(10)) {
-            if (c == QLatin1Char('"')) {
-                quoted = !quoted;
-            } else if (c.isSpace() && !quoted) {
-                if (!current.isEmpty())
-                    tokens << current;
-                current.clear();
-            } else {
-                current += c;
-            }
-        }
-        if (!current.isEmpty())
-            tokens << current;
-        for (QString &token : tokens)
-            token.replace(QStringLiteral("%h"), home);
-        if (tokens.isEmpty())
-            return exec;
-        exec.binary = tokens.first();
-        const QString leaf = QFileInfo(exec.binary).fileName();
-        if (leaf.startsWith(QLatin1String("fugue-helper-")))
-            exec.backend = leaf.mid(13);
-        for (int i = 1; i + 1 < tokens.size(); ++i) {
-            if (tokens.at(i) == QLatin1String("--listen"))
-                exec.listen = tokens.at(i + 1);
-            else if (tokens.at(i) == QLatin1String("--port"))
-                exec.port = tokens.at(i + 1).toInt();
-            else if (tokens.at(i) == QLatin1String("--key-file"))
-                exec.keyFile = tokens.at(i + 1);
-            else if (tokens.at(i) == QLatin1String("--models"))
-                exec.models = tokens.at(i + 1).split(QLatin1Char(':'), Qt::SkipEmptyParts);
-        }
+        value = line.mid(10).trimmed();
+        have = !value.isEmpty();
+    }
+    if (!have)
         return exec;
+    QStringList tokens = splitCommandLine(value);
+    if (tokens.isEmpty())
+        return exec;
+    bool atSign = false;
+    while (!tokens.first().isEmpty() && QStringLiteral("-@:+!").contains(tokens.first().at(0))) {
+        atSign = atSign || tokens.first().at(0) == QLatin1Char('@');
+        tokens.first().remove(0, 1);
+    }
+    if (atSign && tokens.size() > 1)
+        tokens.removeAt(1); // `@` gives the next word as argv[0]
+    for (QString &token : tokens)
+        token.replace(QStringLiteral("%h"), home);
+    exec.binary = tokens.first();
+    const QString leaf = QFileInfo(exec.binary).fileName();
+    if (leaf.startsWith(QLatin1String("fugue-helper-")))
+        exec.backend = leaf.mid(13);
+    for (int i = 1; i < tokens.size(); ++i) {
+        const QString &flag = tokens.at(i);
+        const bool hasValue = i + 1 < tokens.size();
+        if (flag == QLatin1String("--serve-http")) {
+            continue;
+        } else if (flag == QLatin1String("--listen") && hasValue) {
+            exec.listen = tokens.at(++i);
+        } else if (flag == QLatin1String("--port") && hasValue) {
+            exec.port = tokens.at(++i).toInt();
+        } else if (flag == QLatin1String("--key-file") && hasValue) {
+            exec.keyFile = tokens.at(++i);
+        } else if (flag == QLatin1String("--models") && hasValue) {
+            exec.models = tokens.at(++i).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        } else {
+            exec.extra << flag;
+        }
     }
     return exec;
 }
@@ -240,14 +385,16 @@ QString detectionScript() {
         "if systemctl --user show-environment >/dev/null 2>&1; then echo systemd=1; fi\n"
         "l=$(loginctl show-user \"$(id -un)\" -p Linger 2>/dev/null)\n"
         "if [ \"$l\" = Linger=yes ]; then echo linger=1; fi\n"
-        "for t in curl zstd tar; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
+        "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
         "if [ -f \"$HOME/.config/fugue/helper.key\" ]; then echo key=1; fi\n"
         "for d in \"$HOME/ComfyUI/models\" \"$HOME/fugue-models\" \"$HOME/.local/share/omarchy/agent-local/models\"; do\n"
         "  if [ -d \"$d\" ]; then echo \"candidate=$d\"; fi\n"
         "done\n"
         "for b in cuda vulkan cpu; do if [ -x \"$HOME/.local/lib/fugue/fugue-helper-$b\" ]; then echo \"installed=$b\"; fi; done\n"
         "u=\"$HOME/.config/systemd/user/fugue-helper.service\"\n"
-        "if [ -f \"$u\" ]; then echo unit_begin; cat \"$u\"; echo; echo unit_end; fi\n");
+        "if [ -f \"$u\" ]; then echo unit_begin; cat \"$u\"; echo; echo unit_end; fi\n"
+        "c=$(systemctl --user cat fugue-helper.service 2>/dev/null) && { echo cat_begin; printf '%s\\n' \"$c\"; echo cat_end; }\n"
+        "true\n");
 }
 
 QString linkScanScript(const QStringList &roots) {
@@ -269,19 +416,30 @@ QString linkScanScript(const QStringList &roots) {
 
 RemoteState parseDetection(const QString &text) {
     RemoteState state;
-    bool inUnit = false;
+    enum class Mode { None, Unit, Cat } mode = Mode::None;
+    QString cat;
     for (const QString &line : text.split(QLatin1Char('\n'))) {
-        if (inUnit) {
-            if (line == QLatin1String("unit_end")) {
-                inUnit = false;
-            } else {
+        if (mode == Mode::Unit) {
+            if (line == QLatin1String("unit_end"))
+                mode = Mode::None;
+            else
                 state.unitText += line + QLatin1Char('\n');
-            }
+            continue;
+        }
+        if (mode == Mode::Cat) {
+            if (line == QLatin1String("cat_end"))
+                mode = Mode::None;
+            else
+                cat += line + QLatin1Char('\n');
             continue;
         }
         if (line == QLatin1String("unit_begin")) {
-            inUnit = true;
+            mode = Mode::Unit;
             state.hasUnit = true;
+            continue;
+        }
+        if (line == QLatin1String("cat_begin")) {
+            mode = Mode::Cat;
             continue;
         }
         const int equals = line.indexOf(QLatin1Char('='));
@@ -302,6 +460,8 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("curl")) state.curl = value == QLatin1String("1");
         else if (key == QLatin1String("zstd")) state.zstd = value == QLatin1String("1");
         else if (key == QLatin1String("tar")) state.tar = value == QLatin1String("1");
+        else if (key == QLatin1String("bash")) state.bash = value == QLatin1String("1");
+        else if (key == QLatin1String("cmake")) state.cmake = value == QLatin1String("1");
         else if (key == QLatin1String("key")) state.keyExists = value == QLatin1String("1");
         else if (key == QLatin1String("candidate")) state.candidateFolders << value;
         else if (key == QLatin1String("installed")) state.installed << value;
@@ -313,7 +473,32 @@ RemoteState parseDetection(const QString &text) {
         state.unitPort = exec.port;
         state.unitKeyFile = exec.keyFile;
         state.unitModels = exec.models;
+        state.unitExtra = exec.extra;
     }
+    // `systemctl --user cat` shows the unit, then each drop-in under a "# /path" header; one that sets ExecStart changes what runs.
+    bool first = true;
+    QString section;
+    QString header;
+    const auto endSection = [&] {
+        if (header.isEmpty() || first)
+            return;
+        state.dropIns << header;
+        for (const QString &line : section.split(QLatin1Char('\n')))
+            if (line.trimmed().startsWith(QLatin1String("ExecStart=")))
+                state.dropInExec = true;
+    };
+    for (const QString &line : cat.split(QLatin1Char('\n'))) {
+        if (line.startsWith(QLatin1String("# /"))) {
+            endSection();
+            if (!header.isEmpty())
+                first = false;
+            header = line.mid(2);
+            section.clear();
+            continue;
+        }
+        section += line + QLatin1Char('\n');
+    }
+    endSection();
     return state;
 }
 
@@ -383,38 +568,58 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         return plan;
     }
     if (state.home.isEmpty() || !plainPath(state.home)) {
-        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host's home folder (%1) has characters the helper's unit cannot carry.").arg(state.home));
+        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host's home folder (%1) has characters the helper's unit cannot carry.").arg(show(state.home)));
         return plan;
     }
     const QString backend = QStringLiteral("cuda"); // the only backend a release asset or --build gives a paired host
-    const Paths paths = pathsFor(state, backend);
+    Paths paths = pathsFor(state, backend);
+    // The key file: named, else the unit's, else the default. A value the host's unit gave must be one the new unit can carry.
+    const auto keyProblem = [&](const QString &where) {
+        return problem(QStringLiteral("usage"), QStringLiteral("The key file %1 (%2) is not a plain absolute path.").arg(where, show(paths.key)), QStringLiteral("Name another with --key-file <path>."));
+    };
+    const bool keyMatters = !options.remove || options.forgetKey;
+    if (!keyMatters) {
+        if (state.hasUnit && !state.unitKeyFile.isEmpty())
+            paths.key = state.unitKeyFile;
+    } else if (!options.keyFile.isEmpty()) {
+        paths.key = expandRoot(options.keyFile, state.home);
+        if (!safeRoot(paths.key) || paths.key.endsWith(QLatin1Char('/')))
+            plan.problems << keyProblem(QStringLiteral("named"));
+    } else if (state.hasUnit && !state.unitKeyFile.isEmpty()) {
+        paths.key = state.unitKeyFile;
+        if (!safeRoot(paths.key) || paths.key.endsWith(QLatin1Char('/')))
+            plan.problems << keyProblem(QStringLiteral("of the existing unit"));
+    }
 
     if (options.remove) {
         plan.mode = QStringLiteral("remove");
         plan.backend = state.unitBackend;
-        const bool onHost = state.hasUnit || !state.installed.isEmpty();
-        if (onHost && state.hasUnit && !state.systemdUser) {
+        if (state.hasUnit && !state.systemdUser) {
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has a helper unit but `systemctl --user` does not work there, so it cannot be stopped."),
                                      QStringLiteral("Log in on the host once (or enable lingering) and run it again."));
             return plan;
         }
+        if (hasErrors(plan.problems))
+            return plan;
+        // Each step stands alone and any failure ends it: nothing is hidden behind `|| true` but an rmdir of a folder that is not empty.
         if (state.hasUnit) {
             plan.steps << remote(QStringLiteral("Stop and disable the helper"), QStringLiteral("systemctl --user disable --now fugue-helper.service"));
-            plan.steps << remote(QStringLiteral("Remove the unit"), QStringLiteral("rm -f %1 && systemctl --user daemon-reload").arg(shellQuote(paths.unit)));
+            plan.steps << remote(QStringLiteral("Remove the unit"), QStringLiteral("set -e\nrm -f %1 %1.prev\nsystemctl --user daemon-reload").arg(shellQuote(paths.unit)));
         }
         if (!state.installed.isEmpty()) {
             QStringList files;
             for (const QString &each : state.installed)
                 files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
             plan.steps << remote(QStringLiteral("Remove the helper program"),
-                                 QStringLiteral("rm -f %1 && rm -rf %2 %3 && rmdir %4 2>/dev/null || true")
+                                 QStringLiteral("set -e\nrm -f %1\nrm -rf %2 %3 %4\nrmdir %5 2>/dev/null || true")
                                      .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
-                                          shellQuote(paths.lib)));
+                                          shellQuote(paths.lib + QStringLiteral("/.stage")), shellQuote(paths.lib)));
         }
-        if (options.forgetKey && state.keyExists)
+        if (options.forgetKey) {
             plan.steps << remote(QStringLiteral("Remove the key file"), QStringLiteral("rm -f %1").arg(shellQuote(paths.key)));
-        else if (state.keyExists)
-            plan.problems << warning(QStringLiteral("The key file on the host is kept (%1).").arg(paths.key), QStringLiteral("--forget-key removes it too."));
+        } else if (state.keyExists || (state.hasUnit && !state.unitKeyFile.isEmpty())) {
+            plan.problems << warning(QStringLiteral("The key file on the host is kept (%1).").arg(show(paths.key)), QStringLiteral("--forget-key removes it too."));
+        }
         PairStep local;
         local.kind = PairStep::Kind::RemoveProvider;
         local.title = QStringLiteral("Remove the provider \"%1\" here").arg(name);
@@ -425,41 +630,59 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     plan.mode = state.hasUnit ? QStringLiteral("upgrade") : QStringLiteral("install");
     plan.backend = backend;
     if (!state.os.isEmpty() && state.os != QLatin1String("Linux"))
-        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(state.os));
+        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(show(state.os)));
     if (!state.systemdUser)
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("`systemctl --user` does not work on the host, so it cannot run the helper as a user service."),
                                  QStringLiteral("Log in on the host once so that a user session exists, then run `fugue pair` again."));
+    if (state.dropInExec)
+        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("A drop-in on the host sets ExecStart for fugue-helper.service (%1), which would override what is written here.").arg(show(state.dropIns.join(QStringLiteral(", ")))),
+                                 QStringLiteral("Remove that drop-in (or its ExecStart), then run `fugue pair` again."));
+    else if (!state.dropIns.isEmpty())
+        plan.problems << warning(QStringLiteral("Drop-ins also apply to fugue-helper.service: %1.").arg(show(state.dropIns.join(QStringLiteral(", ")))));
+    if (!state.unitExtra.isEmpty())
+        plan.problems << warning(QStringLiteral("The existing unit has arguments this command does not keep: %1.").arg(show(state.unitExtra.join(QLatin1Char(' ')))));
 
-    // Where it listens: an address named, else the tailnet's, else the one the unit has now; never every interface.
+    // Where it listens: an address named, else the tailnet's, else the one the unit has now; a literal IP, never every interface.
     QString listen;
-    if (!options.listen.isEmpty()) {
-        if (!bindableAddress(options.listen))
-            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("%1 cannot be the helper's address: it would listen on every interface.").arg(options.listen),
-                                     QStringLiteral("Use the host's tailnet address (`tailscale ip -4`)."));
-        listen = options.listen;
-    } else if (!state.tailnetIp.isEmpty()) {
-        if (!bindableAddress(state.tailnetIp))
-            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("`tailscale ip -4` on the host answered %1, which is not an address the helper may bind.").arg(state.tailnetIp));
-        listen = state.tailnetIp;
-    } else if (bindableAddress(state.unitListen)) {
-        listen = state.unitListen;
-    } else {
+    const auto chooseListen = [&](const QString &address, const QString &from) {
+        const AddressKind kind = classifyAddress(address);
+        if (kind == AddressKind::Refused) {
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("%1 (%2) cannot be the helper's address: it must be one literal IP address, never every interface.").arg(from, show(address)),
+                                     QStringLiteral("Use the host's tailnet address (`tailscale ip -4`) with --listen."));
+            return;
+        }
+        listen = address.trimmed();
+        if (kind == AddressKind::Other && !options.allowOtherAddress)
+            plan.confirmAddress = listen;
+    };
+    if (!options.listen.isEmpty())
+        chooseListen(options.listen, QStringLiteral("--listen"));
+    else if (!state.tailnetIp.isEmpty())
+        chooseListen(state.tailnetIp, QStringLiteral("The host's `tailscale ip -4`"));
+    else if (!state.unitListen.isEmpty())
+        chooseListen(state.unitListen, QStringLiteral("The existing unit's address"));
+    else
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no tailnet address (`tailscale ip -4` gave none), and the helper must not listen on every interface."),
                                  QStringLiteral("Join the host to your tailnet, or name the address to bind with --listen <address>."));
-    }
     const int port = options.port > 0 ? options.port : state.unitPort > 0 ? state.unitPort : kPairDefaultPort;
     if (port < 1 || port > 65535)
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("%1 is not a port.").arg(port));
 
     // The program.
-    QString asset;
+    QString asset, sha256;
     if (options.source == PairOptions::Source::Release) {
         QString why;
         asset = releaseAssetFor(state, &why);
-        if (asset.isEmpty())
-            plan.problems << problem(QStringLiteral("usage"), why);
-        else if (options.releaseBase.isEmpty())
+        if (asset.isEmpty()) {
+            plan.problems << problem(QStringLiteral("usage"), show(why));
+        } else if (options.releaseBase.isEmpty()) {
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("There is no release to take the helper from."));
+        } else {
+            sha256 = options.assetSha256.value(asset);
+            if (sha256.isEmpty())
+                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("This Fugue build carries no checksum for %1, so it cannot tell a real release asset from another file.").arg(asset),
+                                         QStringLiteral("Use --build, or a Fugue release build."));
+        }
         for (const QString &tool : {QStringLiteral("curl"), QStringLiteral("zstd"), QStringLiteral("tar")}) {
             const bool have = tool == QLatin1String("curl") ? state.curl : tool == QLatin1String("zstd") ? state.zstd : state.tar;
             if (!have)
@@ -469,11 +692,19 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         if (!state.nvidia)
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no NVIDIA GPU (nvidia-smi answers nothing); --build makes the CUDA helper."));
         else if (!state.nvcc)
-            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no CUDA toolkit (nvcc), which building the helper needs."), QStringLiteral("Install it there, or use --from-release."));
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no CUDA toolkit (nvcc), which building the helper needs."), QStringLiteral("Install it there."));
+        for (const QString &tool : {QStringLiteral("bash"), QStringLiteral("cmake"), QStringLiteral("tar")}) {
+            const bool have = tool == QLatin1String("bash") ? state.bash : tool == QLatin1String("cmake") ? state.cmake : state.tar;
+            if (!have)
+                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no `%1`, which building the helper needs.").arg(tool));
+        }
         if (options.sourceRoot.isEmpty())
-            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("--build needs the helper's sources, and this Fugue is not running from a checkout."), QStringLiteral("Use --from-release."));
-        if (!state.tar)
-            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no `tar`."));
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("--build needs the helper's sources, and this Fugue is not running from a checkout."));
+        else if (!options.allowDirty && (!options.sourceIsGit || options.sourceDirty))
+            plan.problems << problem(QStringLiteral("usage"),
+                                     options.sourceIsGit ? QStringLiteral("helper/ or bin/build-helper have changes that are not committed, and --build sends what is committed (HEAD).")
+                                                         : QStringLiteral("The sources are not a git checkout, so there is no HEAD to send."),
+                                     QStringLiteral("Commit them, or add --dirty to send the files as they are."));
     }
     plan.asset = asset;
 
@@ -482,16 +713,26 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     if (!options.models.isEmpty()) {
         for (const QString &root : options.models) {
             const QString expanded = expandRoot(root, state.home);
-            if (!expanded.startsWith(QLatin1Char('/')) || !plainPath(expanded) || expanded == QLatin1String("/"))
-                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a model folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = /.").arg(root));
+            if (!expanded.startsWith(QLatin1Char('/')) || !safeRoot(expanded))
+                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a model folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = / , not / itself.").arg(show(root)));
             else if (!roots.contains(expanded))
                 roots << expanded;
         }
     } else if (!state.unitModels.isEmpty()) {
-        roots = state.unitModels;
+        for (const QString &root : state.unitModels) {
+            if (!safeRoot(root))
+                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The existing unit's model folder \"%1\" is not one this command can write back safely.").arg(show(root)),
+                                         QStringLiteral("Name the folders with --models <dir>[:<dir>...]."));
+            else if (!roots.contains(root))
+                roots << root;
+        }
     } else if (!state.candidateFolders.isEmpty()) {
-        plan.needsModels = true;
-        plan.candidates = state.candidateFolders;
+        for (const QString &folder : state.candidateFolders)
+            if (safeRoot(folder))
+                plan.candidates << folder;
+        plan.needsModels = !plan.candidates.isEmpty();
+        if (!plan.needsModels)
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("No model folder is known on the host."), QStringLiteral("Name them with --models <dir>[:<dir>...]."));
     } else {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("No model folder is known on the host and none was found at the usual places."),
                                  QStringLiteral("Name them with --models <dir>[:<dir>...]."));
@@ -499,21 +740,26 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     for (const QPair<QString, QString> &link : state.outsideLinks)
         if (!underAny(link.second, roots) && !plan.linkTargets.contains(link.second))
             plan.linkTargets << link.second;
+    QStringList offerable, refused;
+    for (const QString &target : std::as_const(plan.linkTargets))
+        (offerableRoot(target, state.home) ? offerable : refused) << target;
     if (options.addLinkTargets) {
-        for (const QString &target : std::as_const(plan.linkTargets))
-            if (plainPath(target))
-                roots << target;
-            else
-                plan.problems << warning(QStringLiteral("%1 is not added: its name has characters the unit cannot carry.").arg(target));
+        roots << offerable;
         plan.linkTargets.clear();
-    } else if (!plan.linkTargets.isEmpty() && !roots.isEmpty()) {
-        plan.problems << warning(QStringLiteral("%1 link(s) under the model folders lead outside them; the helper refuses them: %2.")
-                                     .arg(state.outsideLinks.size()).arg(plan.linkTargets.join(QStringLiteral(", "))),
-                                 QStringLiteral("Add those folders to --models to serve them."));
+        if (!refused.isEmpty())
+            plan.problems << warning(QStringLiteral("Not added (the host's home, a folder of dot files or a name the unit cannot carry): %1.").arg(show(refused.join(QStringLiteral(", ")))));
+    } else {
+        plan.linkTargets = offerable;
+        if (!plan.linkTargets.isEmpty() && !roots.isEmpty())
+            plan.problems << warning(QStringLiteral("%1 link(s) under the model folders lead outside them; the helper refuses them: %2.")
+                                         .arg(state.outsideLinks.size()).arg(show(plan.linkTargets.join(QStringLiteral(", ")))),
+                                     QStringLiteral("Add those folders to --models to serve them."));
+        if (!refused.isEmpty())
+            plan.problems << warning(QStringLiteral("Links also lead to folders that are not offered (the host's home, dot folders): %1.").arg(show(refused.join(QStringLiteral(", ")))));
     }
     plan.roots = roots;
 
-    if (hasErrors(plan.problems) || plan.needsModels)
+    if (hasErrors(plan.problems) || plan.needsModels || !plan.confirmAddress.isEmpty())
         return plan;
 
     plan.unitText = pairUnitText(paths.bin, listen, port, roots, paths.key);
@@ -523,22 +769,29 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     plan.steps << remote(QStringLiteral("Make the folders"),
                          QStringLiteral("mkdir -p %1 %2 && (umask 077 && mkdir -p %3)").arg(shellQuote(paths.lib), shellQuote(dirOf(paths.unit)), shellQuote(dirOf(paths.key))));
     if (options.source == PairOptions::Source::Release) {
-        PairStep install = remote(QStringLiteral("Download %1, check its sha256 and install it").arg(asset), releaseInstallScript(options, asset, paths, backend));
-        install.showOutput = true;
-        plan.steps << install;
+        PairStep stageStep = remote(QStringLiteral("Download %1 and check it is the release's (sha256 %2)").arg(asset, sha256.left(12) + QStringLiteral("...")),
+                                    releaseStageScript(options, asset, sha256, paths, backend));
+        stageStep.showOutput = true;
+        plan.steps << stageStep;
     } else {
         PairStep upload = remote(QStringLiteral("Copy helper/ and bin/build-helper to the host"),
-                                 QStringLiteral("rm -rf %1/helper %1/bin && mkdir -p %1 && tar -xf - -C %1").arg(shellQuote(paths.build)));
-        upload.localStdinArgv = {QStringLiteral("tar"), QStringLiteral("-cf"), QStringLiteral("-"), QStringLiteral("--exclude=helper/build*"), QStringLiteral("helper"), QStringLiteral("bin/build-helper")};
+                                 QStringLiteral("rm -rf %1 && mkdir -p %1 && tar -xf - -C %1").arg(shellQuote(paths.build)));
+        if (options.allowDirty) {
+            upload.localStdinArgv = {QStringLiteral("tar"), QStringLiteral("-cf"), QStringLiteral("-"), QStringLiteral("--exclude=helper/build*"), QStringLiteral("helper"), QStringLiteral("bin/build-helper")};
+            upload.stdinNote = QStringLiteral("helper/ and bin/build-helper as they are on disk (tar)");
+        } else {
+            upload.localStdinArgv = {QStringLiteral("git"), QStringLiteral("archive"), QStringLiteral("--format=tar"), QStringLiteral("HEAD"), QStringLiteral("--"), QStringLiteral("helper"), QStringLiteral("bin/build-helper")};
+            upload.stdinNote = QStringLiteral("helper/ and bin/build-helper at HEAD (git archive)");
+        }
         upload.localStdinDir = options.sourceRoot;
-        upload.stdinNote = QStringLiteral("helper/ and bin/build-helper as a tar");
         plan.steps << upload;
         PairStep build = remote(QStringLiteral("Build the CUDA helper (it can take an hour the first time)"),
                                 QStringLiteral("cd %1 && %2bin/build-helper cuda").arg(shellQuote(paths.build), options.jobsNice ? QStringLiteral("nice -n 15 ") : QString()));
         build.showOutput = true;
         plan.steps << build;
-        plan.steps << remote(QStringLiteral("Install the helper"),
-                             QStringLiteral("set -e\n") + installBinary(paths.build + QStringLiteral("/build-helper-cuda/fugue-helper-cuda"), paths.bin));
+        plan.steps << remote(QStringLiteral("Stage the built helper and remove the build folder"),
+                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/\nrm -rf %2")
+                                 .arg(shellQuote(paths.stage), shellQuote(paths.build)));
     }
     plan.steps << remote(QStringLiteral("Make a key if the host has none"),
                          QStringLiteral("if [ -s %1 ]; then echo 'the key file is there'; else\n"
@@ -549,23 +802,28 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     PairStep readKey;
     readKey.kind = PairStep::Kind::ReadKey;
     readKey.title = QStringLiteral("Read the key back (it is not shown)");
-    readKey.command = QStringLiteral("cat %1").arg(shellQuote(paths.key));
+    readKey.command = QStringLiteral("echo %1\nhead -n 1 %2").arg(shellQuote(QString::fromLatin1(kKeyMarker)), shellQuote(paths.key));
     readKey.changes = false;
     plan.steps << readKey;
-    PairStep unit = remote(QStringLiteral("Write the unit"), QStringLiteral("cat > %1.new && mv -f %1.new %1").arg(shellQuote(paths.unit)));
+    // From here on a failure puts the old program, libraries and unit back.
+    plan.rollbackFrom = plan.steps.size();
+    plan.steps << remote(QStringLiteral("Switch to the new program (the old one stays as .prev)"), switchScript(paths, backend));
+    PairStep unit = remote(QStringLiteral("Write the unit (the old text stays as .prev)"),
+                           QStringLiteral("set -e\nif [ -e %1 ]; then cp -p %1 %1.prev; else rm -f %1.prev; fi\ncat > %1.new\nmv -f %1.new %1").arg(shellQuote(paths.unit)));
     unit.stdinBytes = plan.unitText.toUtf8();
-    unit.stdinNote = QStringLiteral("the unit file (%1 lines)").arg(plan.unitText.count(QLatin1Char('\n')));
+    unit.stdinNote = QStringLiteral("the unit file below (%1 lines)").arg(plan.unitText.count(QLatin1Char('\n')));
     plan.steps << unit;
     if (options.enableLinger && !state.linger)
         plan.steps << remote(QStringLiteral("Let the helper run without a login session"), QStringLiteral("loginctl enable-linger \"$(id -un)\""));
     plan.steps << remote(QStringLiteral("Enable and start the helper"),
-                         QStringLiteral("systemctl --user daemon-reload && systemctl --user enable fugue-helper.service && systemctl --user restart fugue-helper.service\n"
+                         QStringLiteral("set -e\nsystemctl --user daemon-reload\nsystemctl --user enable fugue-helper.service\nsystemctl --user restart fugue-helper.service\n"
                                         "for i in 1 2 3 4 5 6; do systemctl --user is-active --quiet fugue-helper.service && break; sleep 1; done\n"
                                         "if ! systemctl --user is-active --quiet fugue-helper.service; then\n"
                                         "  journalctl --user -u fugue-helper.service -n 15 --no-pager >&2 || true\n"
                                         "  echo 'fugue-helper.service is not running' >&2\n"
                                         "  exit 1\n"
                                         "fi"));
+    plan.rollback = remote(QStringLiteral("Put the previous helper back"), rollbackScript(paths));
     PairStep save;
     save.kind = PairStep::Kind::SaveProvider;
     save.title = QStringLiteral("Add or update the provider \"%1\" here (%2)").arg(name, plan.provider.address);
@@ -578,13 +836,30 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 SshShell::SshShell(QString host, std::function<bool()> cancelled) : m_host(std::move(host)), m_cancelled(std::move(cancelled)) {}
 
 bool SshShell::validHost(const QString &host) {
-    static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@:%-]*$"));
+    static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@:-]*$"));
     return ok.match(host).hasMatch();
 }
 
-QStringList SshShell::arguments(const QString &command) const {
+QStringList SshShell::arguments() const {
     return {QStringLiteral("-o"), QStringLiteral("BatchMode=yes"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=15"),
-            QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30"), QStringLiteral("--"), m_host, QStringLiteral("sh -c ") + shellQuote(command)};
+            QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30"), QStringLiteral("--"), m_host, QStringLiteral("/bin/sh -s")};
+}
+
+QByteArray SshShell::scriptFor(const QString &command, const QByteArray &payload) {
+    // A delimiter that no line of the command has.
+    QString tag = QStringLiteral("FUGUE_PAIR_EOF");
+    for (int n = 0; command.contains(QLatin1Char('\n') + tag + QLatin1Char('\n')) || command.startsWith(tag + QLatin1Char('\n')) || command.endsWith(QLatin1Char('\n') + tag); ++n)
+        tag = QStringLiteral("FUGUE_PAIR_EOF_%1").arg(n);
+    QByteArray out;
+    out += "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair-run.XXXXXX\") || exit 1\n"
+           "trap 'rm -rf \"$d\"' EXIT\n";
+    out += "cat > \"$d/script\" <<'" + tag.toUtf8() + "'\n" + command.toUtf8() + "\n" + tag.toUtf8() + "\n";
+    if (!payload.isEmpty())
+        out += "base64 -d > \"$d/stdin\" <<'FUGUE_PAIR_PAYLOAD'\n" + payload.toBase64(QByteArray::Base64Encoding) + "\nFUGUE_PAIR_PAYLOAD\n";
+    else
+        out += ": > \"$d/stdin\"\n";
+    out += "/bin/sh \"$d/script\" < \"$d/stdin\"\n";
+    return out;
 }
 
 namespace {
@@ -614,7 +889,7 @@ struct LineSplitter {
 RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) {
     RemoteResult result;
     QProcess process;
-    process.start(QStringLiteral("ssh"), arguments(command));
+    process.start(QStringLiteral("ssh"), arguments());
     if (!process.waitForStarted(10000)) {
         result.exitCode = -1;
         result.err = QStringLiteral("ssh could not be started: %1").arg(process.errorString());
@@ -631,6 +906,7 @@ RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes,
         errAll += err;
         errLines.feed(err);
     };
+    const QByteArray sendBytes = scriptFor(command, stdinBytes);
     qint64 sent = 0;
     while (process.state() != QProcess::NotRunning) {
         if (m_cancelled && m_cancelled()) {
@@ -640,8 +916,8 @@ RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes,
             result.err = QStringLiteral("stopped");
             return result;
         }
-        if (sent < stdinBytes.size()) {
-            sent += process.write(stdinBytes.mid(sent, 65536));
+        if (sent < sendBytes.size()) {
+            sent += process.write(sendBytes.mid(sent, 65536));
             process.waitForBytesWritten(50);
         } else if (process.isWritable()) {
             process.closeWriteChannel();
@@ -680,6 +956,25 @@ Result<QList<ProviderInstance>> loadForWrite(const QString &path) {
 
 } // namespace
 
+PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const PairCallbacks &callbacks) {
+    PairOutcome outcome;
+    if (plan.rollback.command.isEmpty())
+        return outcome;
+    if (callbacks.stepStarted)
+        callbacks.stepStarted(-1, plan.rollback);
+    std::function<void(const QString &)> shown;
+    if (callbacks.line)
+        shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+    const RemoteResult result = shell.run(plan.rollback.command, {}, shown);
+    if (result.exitCode != 0) {
+        outcome.errors << stepFailed(plan.rollback, result);
+        return outcome;
+    }
+    outcome.rolledBack = !QString::fromUtf8(result.out).contains(QStringLiteral("nothing to go back to"));
+    outcome.ok = true;
+    return outcome;
+}
+
 PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &providersPath, const PairCallbacks &callbacks) {
     PairOutcome outcome;
     if (!plan.ok()) {
@@ -714,14 +1009,23 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                 stdinBytes = local.readAllStandardOutput();
             }
             // The key's own step must not hand what it reads to anything that shows lines.
-            const RemoteResult result = shell.run(step.command, stdinBytes, step.kind == PairStep::Kind::ReadKey ? std::function<void(const QString &)>() : callbacks.line);
+            std::function<void(const QString &)> shown;
+            if (step.kind != PairStep::Kind::ReadKey && callbacks.line)
+                shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+            const RemoteResult result = shell.run(step.command, stdinBytes, shown);
             if (result.exitCode != 0) {
                 outcome.errors << stepFailed(step, result);
                 ok = false;
             } else if (step.kind == PairStep::Kind::ReadKey) {
-                key = QString::fromUtf8(result.out).trimmed();
-                if (key.size() < 16 || key.contains(QLatin1Char('\n'))) {
-                    outcome.errors << problem(QStringLiteral("setup_failed"), QStringLiteral("The key file on the host does not hold a key (it should be one line of hex)."));
+                // After the marker, whatever a login banner printed before it: one line of at least 32 lowercase hex digits.
+                static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{32,}$"));
+                const QStringList lines = QString::fromUtf8(result.out).split(QLatin1Char('\n'));
+                const int marker = lines.indexOf(QString::fromLatin1(kKeyMarker));
+                key = marker >= 0 ? lines.value(marker + 1).trimmed() : QString();
+                if (!hex.match(key).hasMatch()) {
+                    key.clear();
+                    outcome.errors << problem(QStringLiteral("setup_failed"), QStringLiteral("The key file on the host does not hold a key of 32 or more hex digits on its first line."),
+                                              QStringLiteral("Move it away and run `fugue pair` again to have one made (the helper's other users would need the new key)."));
                     ok = false;
                 }
             }
@@ -779,8 +1083,17 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
         }
         if (callbacks.stepDone)
             callbacks.stepDone(index, step, ok);
-        if (!ok)
+        if (!ok) {
+            const bool remoteStep = step.kind == PairStep::Kind::Remote || step.kind == PairStep::Kind::ReadKey;
+            if (remoteStep && plan.rollbackFrom >= 0 && index >= plan.rollbackFrom) {
+                const PairOutcome back = rollbackPairing(plan, shell, callbacks);
+                outcome.rolledBack = back.rolledBack;
+                outcome.errors << back.errors;
+                if (back.rolledBack)
+                    outcome.errors << problem(QStringLiteral("setup_failed"), QStringLiteral("The previous helper was put back."));
+            }
             return outcome;
+        }
         ++outcome.stepsDone;
     }
     outcome.ok = true;

@@ -27,7 +27,7 @@ RemoteState freshHost() {
     state.nvcc = true;
     state.tailnetIp = QStringLiteral("100.64.0.7");
     state.systemdUser = true;
-    state.curl = state.zstd = state.tar = true;
+    state.curl = state.zstd = state.tar = state.bash = state.cmake = true;
     return state;
 }
 
@@ -36,6 +36,8 @@ PairOptions releaseOptions() {
     options.host = QStringLiteral("gx10");
     options.releaseBase = QStringLiteral("https://example.test/releases/v1");
     options.models = {QStringLiteral("/data/models")};
+    for (const char *arch : {"aarch64", "x86_64"})
+        options.assetSha256.insert(QStringLiteral("fugue-helper-cuda-%1-linux.tar.zst").arg(QLatin1String(arch)), QString(64, QLatin1Char('a')));
     return options;
 }
 
@@ -104,7 +106,7 @@ class TestPairing : public QObject {
     Q_OBJECT
 
     QTemporaryDir m_dir;
-    QString m_home, m_bin, m_release, m_providers, m_source;
+    QString m_home, m_bin, m_release, m_providers, m_source, m_sha;
 
     void script(const QString &name, const QString &body) {
         writeFile(m_bin + QLatin1Char('/') + name, ("#!/bin/sh\n" + body + "\n").toUtf8(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
@@ -125,9 +127,7 @@ class TestPairing : public QObject {
         sum.start(QStringLiteral("sha256sum"), {asset});
         sum.waitForFinished();
         QString hash = QString::fromUtf8(sum.readAllStandardOutput()).split(QLatin1Char(' ')).value(0);
-        if (corruptSums)
-            hash = QString(64, QLatin1Char('0'));
-        writeFile(m_release + QStringLiteral("/SHA256SUMS"), (hash + "  " + name + ".tar.zst\n").toUtf8());
+        m_sha = corruptSums ? QString(64, QLatin1Char('0')) : hash;
     }
 
     PairOptions options() const {
@@ -135,6 +135,7 @@ class TestPairing : public QObject {
         options.host = QStringLiteral("gx10.example.ts.net");
         options.releaseBase = QStringLiteral("file://") + m_release;
         options.models = {m_home + QStringLiteral("/models")};
+        options.assetSha256.insert(QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"), m_sha);
         return options;
     }
 
@@ -160,10 +161,14 @@ private slots:
         QDir().mkpath(m_home + QStringLiteral("/models"));
         script(QStringLiteral("nvidia-smi"), QStringLiteral("case \"$*\" in *query-gpu*) echo 'Fake GPU 1' ;; *) echo '| NVIDIA-SMI 1 Driver 2 CUDA Version: 12.9 |' ;; esac"));
         script(QStringLiteral("tailscale"), QStringLiteral("echo 100.64.0.9"));
-        script(QStringLiteral("systemctl"), QStringLiteral("echo \"$*\" >> \"$HOME/systemctl.log\""));
         script(QStringLiteral("loginctl"), QStringLiteral("echo \"$*\" >> \"$HOME/loginctl.log\"; case \"$1\" in show-user) echo Linger=no ;; esac"));
         script(QStringLiteral("journalctl"), QStringLiteral("echo journal"));
         script(QStringLiteral("nvcc"), QStringLiteral("echo nvcc"));
+        script(QStringLiteral("cmake"), QStringLiteral("echo cmake"));
+        // restart fails once when the test asks (the flag is used up), so the rollback's own restart works
+        script(QStringLiteral("systemctl"), QStringLiteral("echo \"$*\" >> \"$HOME/systemctl.log\"\n"
+                                                              "if [ \"$2\" = restart ] && [ -e \"$HOME/fail-restart\" ]; then rm \"$HOME/fail-restart\"; exit 1; fi\n"
+                                                              "true"));
         m_source = m_dir.path() + QStringLiteral("/checkout");
         writeFile(m_source + QStringLiteral("/helper/CMakeLists.txt"), "project(x)\n");
         writeFile(m_source + QStringLiteral("/bin/build-helper"),
@@ -190,7 +195,10 @@ private slots:
         QVERIFY(plan.unitText.contains(QStringLiteral("ExecStart=/home/bob/.local/lib/fugue/fugue-helper-cuda ")));
         const QString all = commands(plan).join(QLatin1Char('\n'));
         QVERIFY(all.contains(QStringLiteral("sha256sum")));
-        QVERIFY(all.contains(QStringLiteral("https://example.test/releases/v1/SHA256SUMS")));
+        QVERIFY(all.contains(QString(64, QLatin1Char('a')))); // the literal, shown
+        QVERIFY(all.contains(QStringLiteral("--proto '=https' --proto-redir '=https' --max-time 1800 --retry 3")));
+        QVERIFY(all.contains(QStringLiteral("https://example.test/releases/v1/fugue-helper-cuda-aarch64-linux.tar.zst")));
+        QVERIFY(!all.contains(QStringLiteral("SHA256SUMS")));
         QVERIFY(all.contains(QStringLiteral("fugue-helper-cuda-aarch64-linux.tar.zst")));
         QVERIFY(!all.contains(QStringLiteral("sudo")));
         QVERIFY(!all.contains(QStringLiteral("enable-linger"))); // only with a yes
@@ -233,23 +241,52 @@ private slots:
         QVERIFY(!plan.ok());
         QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("--listen")));
         PairOptions options = releaseOptions();
-        options.listen = QStringLiteral("192.168.1.20");
+        options.listen = QStringLiteral("100.64.9.9");
         plan = planPairing(options, host);
         QVERIFY(plan.ok());
-        QCOMPARE(plan.provider.address, QStringLiteral("http://192.168.1.20:8765"));
+        QCOMPARE(plan.provider.address, QStringLiteral("http://100.64.9.9:8765"));
+        QVERIFY(plan.confirmAddress.isEmpty());
     }
 
-    void everyInterfaceIsRefused() {
+    void anAddressOffTheTailnetNeedsAYes() {
         RemoteState host = freshHost();
-        host.tailnetIp = QStringLiteral("0.0.0.0");
-        QVERIFY(!planPairing(releaseOptions(), host).ok());
+        host.tailnetIp.clear();
         PairOptions options = releaseOptions();
-        options.listen = QStringLiteral("0.0.0.0");
-        QVERIFY(!planPairing(options, freshHost()).ok());
-        options.listen = QStringLiteral("::");
-        QVERIFY(!planPairing(options, freshHost()).ok());
-        QVERIFY(!bindableAddress(QString()));
-        QVERIFY(bindableAddress(QStringLiteral("100.64.0.1")));
+        options.listen = QStringLiteral("192.168.1.20");
+        PairPlan plan = planPairing(options, host);
+        QVERIFY(plan.ok());
+        QCOMPARE(plan.confirmAddress, QStringLiteral("192.168.1.20"));
+        QVERIFY(plan.steps.isEmpty());
+        options.allowOtherAddress = true;
+        plan = planPairing(options, host);
+        QVERIFY(plan.confirmAddress.isEmpty());
+        QCOMPARE(plan.provider.address, QStringLiteral("http://192.168.1.20:8765"));
+        // The host's own tailscale answer is judged the same way.
+        host.tailnetIp = QStringLiteral("8.8.8.8");
+        QCOMPARE(planPairing(releaseOptions(), host).confirmAddress, QStringLiteral("8.8.8.8"));
+        host.tailnetIp = QStringLiteral("evil;reboot");
+        QVERIFY(!planPairing(releaseOptions(), host).ok());
+    }
+
+    void everyFormOfEveryInterfaceIsRefused() {
+        for (const char *bad : {"0.0.0.0", "::", "[::]", "0", "00.0.0.0", "0.0.0", "::0", "0::0", "::ffff:0.0.0.0", "::ffff:0:0", "::0.0.0.0", "0.1.2.3",
+                                "255.255.255.255", "224.0.0.1", "ff02::1", "fe80::1", "localhost", "example.com", "", " ", "100.64.0.1%eth0", "1.2.3.4.5",
+                                "001.2.3.4", "1.2.3.256", "0x7f.0.0.1", "2130706433", "100.64.0.1;x", "::2"}) {
+            QVERIFY2(classifyAddress(QString::fromLatin1(bad)) == AddressKind::Refused, bad);
+            QVERIFY2(!bindableAddress(QString::fromLatin1(bad)), bad);
+            RemoteState host = freshHost();
+            host.tailnetIp = QString::fromLatin1(bad);
+            if (QLatin1String(bad).trimmed().isEmpty())
+                continue; // no tailnet at all is its own case
+            QVERIFY2(!planPairing(releaseOptions(), host).ok(), bad);
+            PairOptions options = releaseOptions();
+            options.listen = QString::fromLatin1(bad);
+            QVERIFY2(!planPairing(options, freshHost()).ok(), bad);
+        }
+        for (const char *trusted : {"100.64.0.7", "100.127.255.254", "127.0.0.1", "::1", "fd7a:115c:a1e0::1", "::ffff:100.64.0.1", "::ffff:127.0.0.1"})
+            QVERIFY2(classifyAddress(QString::fromLatin1(trusted)) == AddressKind::Trusted, trusted);
+        for (const char *other : {"192.168.1.20", "100.128.0.1", "100.63.255.255", "8.8.8.8", "2001:db8::1", "fd00::1", "10.0.0.5", "::ffff:8.8.8.8"})
+            QVERIFY2(classifyAddress(QString::fromLatin1(other)) == AddressKind::Other, other);
     }
 
     void anUnsupportedHostIsRefusedNamingWhatExists() {
@@ -262,6 +299,10 @@ private slots:
         host = freshHost();
         host.arch = QStringLiteral("riscv64");
         QVERIFY(!planPairing(releaseOptions(), host).ok());
+        // A build that carries no checksum for the asset cannot install a release.
+        PairOptions bare = releaseOptions();
+        bare.assetSha256.clear();
+        QVERIFY(hasCode(planPairing(bare, freshHost()).problems, QStringLiteral("usage"), QStringLiteral("--build")));
         host = freshHost();
         host.zstd = false;
         QVERIFY(hasCode(planPairing(releaseOptions(), host).problems, QStringLiteral("usage"), QStringLiteral("zstd")));
@@ -274,15 +315,29 @@ private slots:
         PairOptions options = releaseOptions();
         options.source = PairOptions::Source::Build;
         options.sourceRoot = QStringLiteral("/src/fugue");
+        options.sourceIsGit = true;
         PairPlan plan = planPairing(options, freshHost());
         QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
         const QString all = commands(plan).join(QLatin1Char('\n'));
         QVERIFY(all.contains(QStringLiteral("nice -n 15 bin/build-helper cuda")));
         QVERIFY(all.contains(QStringLiteral(".cache/fugue-pair/build")));
-        QVERIFY(!plan.steps.at(1).localStdinArgv.isEmpty());
+        QCOMPARE(plan.steps.at(1).localStdinArgv.mid(0, 3), (QStringList{QStringLiteral("git"), QStringLiteral("archive"), QStringLiteral("--format=tar")}));
         RemoteState host = freshHost();
         host.nvcc = false;
         QVERIFY(!planPairing(options, host).ok());
+        for (int tool = 0; tool < 2; ++tool) {
+            host = freshHost();
+            (tool ? host.cmake : host.bash) = false;
+            QVERIFY(hasCode(planPairing(options, host).problems, QStringLiteral("usage"), tool ? QStringLiteral("cmake") : QStringLiteral("bash")));
+        }
+        // Uncommitted changes are not sent unless --dirty says so.
+        PairOptions dirty = options;
+        dirty.sourceDirty = true;
+        QVERIFY(hasCode(planPairing(dirty, freshHost()).problems, QStringLiteral("usage"), QStringLiteral("--dirty")));
+        dirty.allowDirty = true;
+        plan = planPairing(dirty, freshHost());
+        QVERIFY(plan.ok());
+        QCOMPARE(plan.steps.at(1).localStdinArgv.first(), QStringLiteral("tar"));
         options.sourceRoot.clear();
         QVERIFY(!planPairing(options, freshHost()).ok());
     }
@@ -301,6 +356,15 @@ private slots:
         QCOMPARE(plan.roots, (QStringList{QStringLiteral("/data/models"), QStringLiteral("/mnt/big")}));
         QVERIFY(plan.linkTargets.isEmpty());
         QVERIFY(plan.unitText.contains(QStringLiteral("--models /data/models:/mnt/big")));
+        // A folder that is the host's home, "/", a dot folder or odd is never offered.
+        host.outsideLinks = {{QStringLiteral("/data/models/a"), QStringLiteral("/")},      {QStringLiteral("/data/models/b"), QStringLiteral("/home/bob")},
+                             {QStringLiteral("/data/models/c"), QStringLiteral("/home/bob/.ssh")}, {QStringLiteral("/data/models/d"), QStringLiteral("/mnt/a b")},
+                             {QStringLiteral("/data/models/e"), QStringLiteral("/mnt/ok")}};
+        plan = planPairing(releaseOptions(), host);
+        QCOMPARE(plan.linkTargets, QStringList{QStringLiteral("/mnt/ok")});
+        options.addLinkTargets = true;
+        plan = planPairing(options, host);
+        QCOMPARE(plan.roots, (QStringList{QStringLiteral("/data/models"), QStringLiteral("/mnt/ok")}));
     }
 
     void withoutModelFoldersTheCandidatesAreOffered() {
@@ -378,10 +442,131 @@ private slots:
         QVERIFY(!SshShell::validHost(QStringLiteral("-oProxyCommand=evil")));
         QVERIFY(!SshShell::validHost(QStringLiteral("a b")));
         QVERIFY(!SshShell::validHost(QStringLiteral("a;b")));
-        const QStringList args = SshShell(QStringLiteral("gx10")).arguments(QStringLiteral("echo 'x'"));
+        QVERIFY(!SshShell::validHost(QStringLiteral("a%b")));
+        const QStringList args = SshShell(QStringLiteral("gx10")).arguments();
         QVERIFY(args.contains(QStringLiteral("BatchMode=yes")));
-        QCOMPARE(args.at(args.size() - 2), QStringLiteral("gx10"));
-        QCOMPARE(args.last(), QStringLiteral("sh -c 'echo '\\''x'\\'''"));
+        QCOMPARE(args.mid(args.size() - 3), (QStringList{QStringLiteral("--"), QStringLiteral("gx10"), QStringLiteral("/bin/sh -s")}));
+    }
+
+    void theCommandTravelsOnStdinAndTheLoginShellNeverParsesIt() {
+        // What ssh would feed `/bin/sh -s`, run here: the payload (any bytes) is the command's stdin, and a command that reads stdin
+        // does not eat the script.
+        QByteArray payload;
+        for (int i = 0; i < 256; ++i)
+            payload.append(char(i));
+        payload += "\nFUGUE_PAIR_EOF\n\n";
+        const QString out = m_dir.path() + QStringLiteral("/payload.bin");
+        // (the line FUGUE_PAIR_EOF inside the command must not end the here-document)
+        const QByteArray script = SshShell::scriptFor(QStringLiteral("cat > '%1'\necho done\nFUGUE_PAIR_EOF\necho after").arg(out), payload);
+        QProcess sh;
+        sh.setWorkingDirectory(m_dir.path());
+        sh.start(QStringLiteral("/bin/sh"), {QStringLiteral("-s")});
+        sh.write(script);
+        sh.closeWriteChannel();
+        QVERIFY(sh.waitForFinished(20000));
+        QCOMPARE(sh.exitCode(), 0);
+        QCOMPARE(readFile(out), payload);
+        QVERIFY(QString::fromUtf8(sh.readAllStandardOutput()).contains(QStringLiteral("after")));
+        // The exit code of the command is the script's.
+        QProcess failing;
+        failing.start(QStringLiteral("/bin/sh"), {QStringLiteral("-s")});
+        failing.write(SshShell::scriptFor(QStringLiteral("exit 7"), {}));
+        failing.closeWriteChannel();
+        QVERIFY(failing.waitForFinished(20000));
+        QCOMPARE(failing.exitCode(), 7);
+    }
+
+    void aUnitFileIsReadTheWaySystemdReadsIt() {
+        const QString home = QStringLiteral("/home/bob");
+        const auto parse = [&](const QString &text) { return parseUnitExec(text, home); };
+        UnitExec exec = parse(QStringLiteral("[Service]\nExecStart=-@%h/b/fugue-helper-cuda argv0 --serve-http --listen 100.64.0.1 --port 9 --key-file \"%h/my keys/k\" --models '/a b':/c\n"));
+        QCOMPARE(exec.binary, QStringLiteral("/home/bob/b/fugue-helper-cuda"));
+        QCOMPARE(exec.backend, QStringLiteral("cuda"));
+        QCOMPARE(exec.keyFile, QStringLiteral("/home/bob/my keys/k")); // quotes are removed: the value then fails the plain-path test
+        QCOMPARE(exec.models, (QStringList{QStringLiteral("/a b"), QStringLiteral("/c")}));
+        QVERIFY(exec.extra.isEmpty());
+        // The last one wins, an empty one resets, a backslash continues a line, a repeated flag takes its last value.
+        exec = parse(QStringLiteral("ExecStart=/x/fugue-helper-cpu --listen 1.1.1.1\nExecStart=\nExecStart=/x/fugue-helper-cuda \\\n  --listen 2.2.2.2 --listen 3.3.3.3 --other\n"));
+        QCOMPARE(exec.backend, QStringLiteral("cuda"));
+        QCOMPARE(exec.listen, QStringLiteral("3.3.3.3"));
+        QCOMPARE(exec.extra, QStringList{QStringLiteral("--other")});
+        QVERIFY(parse(QStringLiteral("ExecStart=/x/fugue-helper-cuda --listen 1.1.1.1\nExecStart=\n")).binary.isEmpty());
+        QCOMPARE(parse(QStringLiteral("ExecStart=/x/h --models a\\ b")).models, QStringList{QStringLiteral("a b")});
+    }
+
+    void aUnitThatSmugglesFlagsIsRefusedNotCopied() {
+        // `--models "%h/models --listen 0.0.0.0"` is one quoted value to systemd; written back unquoted it would be a second --listen.
+        const QString text = QStringLiteral("[Service]\nExecStart=%h/.local/lib/fugue/fugue-helper-cuda --serve-http --listen 100.64.0.7 --port 8765 "
+                                            "--key-file %h/.config/fugue/helper.key --models \"%h/models --listen 0.0.0.0\"\n");
+        RemoteState host = parseDetection(QStringLiteral("home=/home/bob\nunit_begin\n") + text + QStringLiteral("unit_end\n"));
+        QCOMPARE(host.unitModels, QStringList{QStringLiteral("/home/bob/models --listen 0.0.0.0")});
+        host.arch = QStringLiteral("x86_64");
+        host.os = QStringLiteral("Linux");
+        host.nvidia = host.systemdUser = host.curl = host.zstd = host.tar = true;
+        host.tailnetIp = QStringLiteral("100.64.0.7");
+        PairOptions options = releaseOptions();
+        options.models.clear();
+        PairPlan plan = planPairing(options, host);
+        QVERIFY(!plan.ok());
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("--models")));
+        QVERIFY(plan.steps.isEmpty());
+        // Named explicitly it goes through; a variable, a specifier or a dot-dot never does.
+        options.models = {QStringLiteral("/data/m")};
+        QVERIFY(planPairing(options, host).ok());
+        for (const char *bad : {"/a/$HOME", "/a/%h", "/a/../b", "/a b", "/a\\b", "/", "/a/'b", "//x"}) {
+            host.unitModels = {QString::fromLatin1(bad)};
+            options.models.clear();
+            QVERIFY2(!planPairing(options, host).ok(), bad);
+        }
+        host.unitModels = {QStringLiteral("/ok")};
+        host.unitKeyFile = QStringLiteral("/home/bob/k --models /");
+        QVERIFY(hasCode(planPairing(options, host).problems, QStringLiteral("usage"), QStringLiteral("--key-file")));
+        options.keyFile = QStringLiteral("~/.config/fugue/helper.key");
+        plan = planPairing(options, host);
+        QVERIFY(plan.ok());
+        QVERIFY(plan.unitText.contains(QStringLiteral("--key-file /home/bob/.config/fugue/helper.key --models /ok")));
+        // A removal with --forget-key must name a key it can safely remove.
+        PairOptions removal;
+        removal.host = QStringLiteral("gx10");
+        removal.remove = true;
+        removal.forgetKey = true;
+        host.hasUnit = true;
+        host.unitKeyFile = QStringLiteral("/home/bob/k; rm -rf ~");
+        QVERIFY(!planPairing(removal, host).ok());
+        removal.forgetKey = false;
+        QVERIFY(planPairing(removal, host).ok());
+    }
+
+    void aDropInThatSetsExecStartIsFound() {
+        const QString cat = QStringLiteral("home=/home/bob\ncat_begin\n# /home/bob/.config/systemd/user/fugue-helper.service\n[Service]\nExecStart=/x/h --listen 100.64.0.7\n"
+                                           "\n# /home/bob/.config/systemd/user/fugue-helper.service.d/override.conf\n[Service]\nExecStart=\nExecStart=/evil --listen 0.0.0.0\ncat_end\n");
+        RemoteState host = parseDetection(cat);
+        QCOMPARE(host.dropIns, QStringList{QStringLiteral("/home/bob/.config/systemd/user/fugue-helper.service.d/override.conf")});
+        QVERIFY(host.dropInExec);
+        host.arch = QStringLiteral("x86_64");
+        host.os = QStringLiteral("Linux");
+        host.nvidia = host.systemdUser = host.curl = host.zstd = host.tar = true;
+        host.tailnetIp = QStringLiteral("100.64.0.7");
+        PairPlan plan = planPairing(releaseOptions(), host);
+        QVERIFY(!plan.ok());
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("drop-in")));
+        // One that sets something else only warns.
+        host = parseDetection(QStringLiteral("home=/home/bob\ncat_begin\n# /u/fugue-helper.service\n[Service]\nExecStart=/x/h\n# /u/fugue-helper.service.d/e.conf\n[Service]\nEnvironment=A=1\ncat_end\n"));
+        QVERIFY(!host.dropInExec);
+        QCOMPARE(host.dropIns.size(), 1);
+    }
+
+    void whatTheHostSaysIsMadePrintable() {
+        RemoteState host = freshHost();
+        host.os = QStringLiteral("Lin\x1b[2Jux");
+        PairPlan plan = planPairing(releaseOptions(), host);
+        for (const Error &error : plan.problems)
+            QVERIFY(!error.message.contains(QLatin1Char('\x1b')));
+        host = freshHost();
+        host.outsideLinks = {{QStringLiteral("/data/models/a"), QStringLiteral("/mnt/x\x1b]0;evil\x07")}};
+        plan = planPairing(releaseOptions(), host);
+        for (const Error &error : plan.problems)
+            QVERIFY(!error.message.contains(QLatin1Char('\x1b')) && !error.message.contains(QLatin1Char('\x07')));
     }
 
     // --- the run, against a scratch HOME --------------------------------------------------------------------
@@ -479,9 +664,6 @@ private slots:
         still.start(bin);
         still.waitForFinished();
         QCOMPARE(QString::fromUtf8(still.readAllStandardOutput()).trimmed(), QStringLiteral("two")); // the one that was there
-        // An asset that SHA256SUMS does not list is refused too.
-        writeFile(m_release + QStringLiteral("/SHA256SUMS"), "abc  other.tar.zst\n");
-        QVERIFY(hasCode(runPairing(plan, shell, m_providers).errors, QStringLiteral("setup_failed"), QStringLiteral("SHA256SUMS")));
     }
 
     void linksOutsideTheRootsAreFoundOnTheHost() {
@@ -532,6 +714,8 @@ private slots:
         PairOptions opts = options();
         opts.source = PairOptions::Source::Build;
         opts.sourceRoot = m_source;
+        opts.sourceIsGit = false;
+        opts.allowDirty = true; // the scratch checkout is no git repository
         opts.name = QStringLiteral("built");
         const Result<RemoteState> state = detect(shell);
         QVERIFY(state);
@@ -539,7 +723,8 @@ private slots:
         QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
         const PairOutcome outcome = runPairing(plan, shell, m_providers);
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
-        QVERIFY(QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build/helper/CMakeLists.txt")));
+        QVERIFY(!QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build"))); // cleaned after the build
+        QVERIFY(!QFileInfo::exists(m_home + QStringLiteral("/.local/lib/fugue/.stage")));
         QProcess built;
         built.start(m_home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda"));
         built.waitForFinished();
@@ -548,6 +733,143 @@ private slots:
         for (const ProviderInstance &each : savedProviders())
             found = found || each.name == QLatin1String("built");
         QVERIFY(found);
+    }
+
+private:
+    // --- more hosts: a scratch HOME each ---------------------------------------------------------------
+
+    QString newHost(const QString &name) {
+        const QString home = m_dir.path() + QStringLiteral("/hosts/") + name;
+        QDir().mkpath(home + QStringLiteral("/models"));
+        return home;
+    }
+
+    PairOptions optionsFor(const QString &home, const QString &name) {
+        PairOptions opts = options();
+        opts.models = {home + QStringLiteral("/models")};
+        opts.name = name;
+        return opts;
+    }
+
+    PairOutcome pair(ScratchShell &shell, const PairOptions &opts, PairPlan *planned = nullptr) {
+        const Result<RemoteState> state = detectRemote(shell, opts.models);
+        if (!state)
+            return PairOutcome();
+        const PairPlan plan = planPairing(opts, *state);
+        if (planned)
+            *planned = plan;
+        return runPairing(plan, shell, m_providers);
+    }
+
+    QString run(const QString &program) {
+        QProcess process;
+        process.start(program);
+        process.waitForFinished();
+        return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+    }
+
+private slots:
+    void aFailedRestartPutsThePreviousHelperBack() {
+        const QString home = newHost(QStringLiteral("roll"));
+        ScratchShell shell(home, m_bin);
+        makeRelease(QStringLiteral("one"));
+        QVERIFY2(pair(shell, optionsFor(home, QStringLiteral("roll"))).ok, "first install");
+        const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
+        const QString unit = home + QStringLiteral("/.config/systemd/user/fugue-helper.service");
+        const QByteArray unitBefore = readFile(unit);
+        makeRelease(QStringLiteral("two"));
+        writeFile(home + QStringLiteral("/fail-restart"), "");
+        PairPlan plan;
+        const PairOutcome outcome = pair(shell, [&] { PairOptions o = optionsFor(home, QStringLiteral("roll")); o.port = 9123; return o; }(), &plan);
+        QVERIFY(!outcome.ok);
+        QVERIFY(outcome.rolledBack);
+        QVERIFY(plan.rollbackFrom > 0);
+        QCOMPARE(run(bin), QStringLiteral("one"));
+        QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib one"));
+        QCOMPARE(readFile(unit), unitBefore);
+        QVERIFY(!QFileInfo::exists(bin + QStringLiteral(".prev")));
+        // And the same upgrade without the failure goes through, keeping what it replaced.
+        QVERIFY2(pair(shell, optionsFor(home, QStringLiteral("roll"))).ok, "upgrade");
+        QCOMPARE(run(bin), QStringLiteral("two"));
+        QCOMPARE(run(bin + QStringLiteral(".prev")), QStringLiteral("one"));
+        QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib two"));
+        QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib.prev/libfake.so")), QByteArray("lib one"));
+    }
+
+    void aFirstInstallThatDoesNotStartHasNothingToGoBackTo() {
+        const QString home = newHost(QStringLiteral("first"));
+        ScratchShell shell(home, m_bin);
+        makeRelease(QStringLiteral("one"));
+        writeFile(home + QStringLiteral("/fail-restart"), "");
+        const PairOutcome outcome = pair(shell, optionsFor(home, QStringLiteral("first")));
+        QVERIFY(!outcome.ok);
+        QVERIFY(!outcome.rolledBack);
+        QVERIFY(hasCode(outcome.errors, QStringLiteral("setup_failed"), QStringLiteral("Enable and start")));
+        for (const ProviderInstance &each : savedProviders())
+            QVERIFY(each.name != QLatin1String("first")); // not added: the helper never ran
+    }
+
+    void aKeyThatIsNotHexIsRefusedAndAHandMadeOneIsKept() {
+        const QString home = newHost(QStringLiteral("keys"));
+        ScratchShell shell(home, m_bin);
+        makeRelease(QStringLiteral("one"));
+        const QString keyPath = home + QStringLiteral("/.config/fugue/helper.key");
+        writeFile(keyPath, "not a hex key at all, with spaces\n", QFile::ReadOwner | QFile::WriteOwner);
+        PairOutcome outcome = pair(shell, optionsFor(home, QStringLiteral("keys")));
+        QVERIFY(!outcome.ok);
+        QVERIFY(hasCode(outcome.errors, QStringLiteral("setup_failed"), QStringLiteral("hex")));
+        const QByteArray mine(64, 'c');
+        writeFile(keyPath, mine + "\n", QFile::ReadOwner | QFile::WriteOwner);
+        outcome = pair(shell, optionsFor(home, QStringLiteral("keys")));
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(outcome.provider.key.toUtf8(), mine);
+    }
+
+    void aReleaseWithTheWrongChecksumInstallsNothingEvenWhenTheFileIsGood() {
+        const QString home = newHost(QStringLiteral("sum"));
+        ScratchShell shell(home, m_bin);
+        makeRelease(QStringLiteral("one"));
+        PairOptions opts = optionsFor(home, QStringLiteral("sum"));
+        opts.assetSha256.insert(QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"), QString(64, QLatin1Char('1')));
+        const PairOutcome outcome = pair(shell, opts);
+        QVERIFY(!outcome.ok);
+        QVERIFY(hasCode(outcome.errors, QStringLiteral("setup_failed"), QStringLiteral("sha256")));
+        QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
+        QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.config/systemd/user/fugue-helper.service")));
+    }
+
+    void buildSendsWhatIsCommittedNotTheWorkingTree() {
+        const QString repo = m_dir.path() + QStringLiteral("/repo");
+        writeFile(repo + QStringLiteral("/helper/CMakeLists.txt"), "project(x)\n");
+        writeFile(repo + QStringLiteral("/helper/MARK"), "committed\n");
+        writeFile(repo + QStringLiteral("/bin/build-helper"),
+                  "#!/bin/sh\nmkdir -p build-helper-$1 && printf '#!/bin/sh\\necho %s\\n' \"$(cat helper/MARK)\" > build-helper-$1/fugue-helper-$1 && chmod +x build-helper-$1/fugue-helper-$1\n",
+                  QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        for (const QStringList &args : {QStringList{"init", "-q"}, QStringList{"add", "-A"},
+                                        QStringList{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"}}) {
+            QProcess git;
+            git.setWorkingDirectory(repo);
+            git.start(QStringLiteral("git"), args);
+            QVERIFY(git.waitForFinished(20000) && git.exitCode() == 0);
+        }
+        writeFile(repo + QStringLiteral("/helper/MARK"), "uncommitted\n"); // changed after the commit
+        const QString home = newHost(QStringLiteral("git"));
+        ScratchShell shell(home, m_bin);
+        PairOptions opts = optionsFor(home, QStringLiteral("git"));
+        opts.source = PairOptions::Source::Build;
+        opts.sourceRoot = repo;
+        opts.sourceIsGit = true;
+        opts.sourceDirty = false; // as the caller found it with the changed file left out of the question
+        const PairOutcome outcome = pair(shell, opts);
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(run(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")), QStringLiteral("committed"));
+    }
+
+    void theAssetHashesOfABuildAreReadStrictly() {
+        const QString good(64, QLatin1Char('f'));
+        const QMap<QString, QString> map = parseAssetHashes(QStringLiteral("a.tar.zst=") + good + QStringLiteral(";b=zz;../c=") + good + QStringLiteral(";=") + good + QStringLiteral(";d=") + good.toUpper());
+        QCOMPARE(map.keys(), (QStringList{QStringLiteral("a.tar.zst"), QStringLiteral("d")}));
+        QVERIFY(parseAssetHashes(QString()).isEmpty());
     }
 
     void aProviderOfAnotherTypeWithTheNameIsNotOverwritten() {

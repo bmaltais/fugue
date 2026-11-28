@@ -12,6 +12,7 @@ namespace fugue::cli {
 bool onTerminal();
 void say(const QString &text);
 // "<question> [y/N]" on stderr, the answer read from stdin a byte at a time so Ctrl-C ends the wait (counts as No). NoHuman with no terminal.
-Answer yesNo(const QString &question);
+// `discardTypeAhead`: what was typed before the question is thrown away, so a stray keystroke cannot answer a plan it was not typed for.
+Answer yesNo(const QString &question, bool discardTypeAhead = false);
 
 } // namespace fugue::cli

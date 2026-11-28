@@ -68,16 +68,18 @@ private slots:
         QDir().mkpath(m_dir.filePath("host/models"));
         QDir().mkpath(m_dir.filePath("local"));
         // The last argument is the command ssh would hand to the host's shell.
-        script("ssh", "for a; do last=$a; done\nHOME=\"$FAKE_HOST_HOME\" exec sh -c \"$last\"");
+        script("ssh", "HOME=\"$FAKE_HOST_HOME\" exec /bin/sh -s"); // the script comes on stdin, as to `ssh host /bin/sh -s`
         script("nvidia-smi", "echo 'Fake GPU'");
         script("tailscale", "echo 100.64.0.9");
         script("systemctl", "exit 0");
         script("loginctl", "echo Linger=no");
+        script("nvcc", "echo nvcc");
+        script("cmake", "echo cmake");
     }
 
     void badArgumentsAreUsageErrors() {
         for (const QStringList &args : {QStringList{"pair", "-oProxyCommand=x"}, QStringList{"pair", "a b"}, QStringList{"pair", "gx10", "--forget-key"},
-                                        QStringList{"pair", "gx10", "--build", "--from-release"}, QStringList{"pair", "gx10", "--port", "99999"},
+                                        QStringList{"pair", "gx10", "--build", "--from-release"}, QStringList{"pair", "gx10", "--from-release", "--dirty"}, QStringList{"pair", "gx10", "--port", "99999"},
                                         QStringList{"pair", "gx10", "--remove", "--models", "/x"}}) {
             const Outcome outcome = fugue(args);
             QCOMPARE(outcome.exitCode, 1);
@@ -86,20 +88,29 @@ private slots:
     }
 
     void withNoTerminalItAsksNothingAndChangesNothing() {
-        const Outcome outcome = fugue({"pair", "gx10", "--from-release", "--models", m_dir.filePath("host/models")});
+        const Outcome outcome = fugue({"pair", "gx10", "--build", "--dirty", "--models", m_dir.filePath("host/models")});
         QCOMPARE(outcome.exitCode, 1);
         const QJsonObject error = outcome.firstError();
         QCOMPARE(error.value("code").toString(), QStringLiteral("needs_confirmation"));
-        QVERIFY(error.value("hint").toString().contains(QStringLiteral("sha256sum")));
+        QVERIFY(error.value("hint").toString().contains(QStringLiteral("bin/build-helper")));
+        QVERIFY(error.value("hint").toString().contains(QStringLiteral("ExecStart=")));
         QVERIFY(error.value("hint").toString().contains(QStringLiteral("no flag answers")));
         QVERIFY(!QFileInfo::exists(m_dir.filePath("host/.local")));
         QVERIFY(!QFileInfo::exists(m_dir.filePath("host/.config")));
         QVERIFY(!QFileInfo::exists(m_dir.filePath("config/fugue/providers.json")));
     }
 
+    void aReleaseNeedsTheChecksumsOfTheBuild() {
+        const Outcome outcome = fugue({"pair", "gx10", "--from-release", "--models", m_dir.filePath("host/models")});
+        QCOMPARE(outcome.exitCode, 1);
+        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("usage"));
+        QVERIFY(outcome.firstError().value("message").toString().contains(QStringLiteral("checksum")));
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("host/.local")));
+    }
+
     void anUnreachableHostIsProviderUnreachable() {
         script("ssh", "echo 'ssh: connect to host gx10 port 22: Connection refused' >&2; exit 255");
-        const Outcome outcome = fugue({"pair", "gx10", "--from-release"});
+        const Outcome outcome = fugue({"pair", "gx10", "--build", "--dirty"});
         QCOMPARE(outcome.exitCode, 1);
         QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("provider_unreachable"));
         QVERIFY(outcome.firstError().value("hint").toString().contains(QStringLiteral("Connection refused")));

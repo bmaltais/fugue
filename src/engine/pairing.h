@@ -13,6 +13,7 @@
 // providers.json; a step shows its command exactly as it runs.
 
 #include <QByteArray>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -45,8 +46,12 @@ public:
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override;
     // A host that ssh could take for an option, or that has a character a config name never has.
     static bool validHost(const QString &host);
-    // The ssh arguments for `command`.
-    QStringList arguments(const QString &command) const;
+    // The ssh arguments: the host and `/bin/sh -s`, a command that every login shell (fish, csh, nu...) takes as it is. The command
+    // itself travels on stdin (scriptFor), so no login shell ever parses it.
+    QStringList arguments() const;
+    // What goes to `sh -s`: the command written to a temporary file on the host and run by /bin/sh with `payload` as its stdin
+    // (the payload as base64 in a here-document, so any bytes pass). The command never reads the script's own stdin.
+    static QByteArray scriptFor(const QString &command, const QByteArray &payload);
 
 private:
     QString m_host;
@@ -68,6 +73,8 @@ struct RemoteState {
     bool curl = false;
     bool zstd = false;
     bool tar = false;
+    bool bash = false;
+    bool cmake = false;
     bool keyExists = false;
     QStringList candidateFolders; // model folders found at the usual places
     QStringList installed;        // backends whose binary is in ~/.local/lib/fugue
@@ -79,6 +86,9 @@ struct RemoteState {
     int unitPort = 0;
     QString unitKeyFile;
     QStringList unitModels;
+    QStringList unitExtra;       // arguments of ExecStart this tool does not know: a rewrite would drop them
+    QStringList dropIns;         // files that add to the unit (systemctl --user cat)
+    bool dropInExec = false;     // one of them sets ExecStart
     // Links under the model roots that leave them: {link, target}, found by a read-only scan of the roots in `scannedRoots`.
     QList<QPair<QString, QString>> outsideLinks;
     QStringList scannedRoots;
@@ -86,6 +96,7 @@ struct RemoteState {
 
 // The ExecStart of a helper unit: its binary and flags. `home` replaces %h. Empty binary when there is no ExecStart.
 struct UnitExec {
+    QStringList extra; // arguments that are none of the flags below
     QString binary;
     QString backend;
     QString listen;
@@ -93,6 +104,8 @@ struct UnitExec {
     QString keyFile;
     QStringList models;
 };
+// Reads like systemd: `\` line continuations, the prefixes - @ : + ! of the program, single and double quotes, backslash escapes, an
+// empty `ExecStart=` that resets, the last effective one winning. A repeated flag takes its last value, as the helper does.
 UnitExec parseUnitExec(const QString &unitText, const QString &home);
 
 // The text a read gives (the output of the detection script): `key=value` lines, the unit between `unit_begin` and `unit_end`.
@@ -115,6 +128,13 @@ struct PairOptions {
     bool forgetKey = false;      // with remove: the key file goes too
     bool enableLinger = false;   // asked and agreed by the person
     bool jobsNice = true;
+    QString keyFile;             // an absolute path (or ~/...) on the host; else the unit's, else ~/.config/fugue/helper.key
+    // The sha256 of each release asset this Fugue build carries, by file name. A release install needs the one of its asset.
+    QMap<QString, QString> assetSha256;
+    bool allowOtherAddress = false; // the person agreed to an address that is not on the tailnet or this host
+    bool sourceDirty = false;       // helper/ or bin/build-helper differ from HEAD (the caller checks)
+    bool sourceIsGit = false;
+    bool allowDirty = false;        // --dirty: send the working tree, not HEAD
 };
 
 // One step of a plan.
@@ -146,6 +166,9 @@ struct PairPlan {
     QStringList linkTargets; // folders the links under the roots lead to that are not roots yet
     QStringList candidates;  // folders to offer when no roots are known (the plan then has no steps)
     bool needsModels = false;
+    QString confirmAddress;  // an address off the tailnet: the plan has no steps until the person agrees (PairOptions::allowOtherAddress)
+    PairStep rollback;       // puts the program, libraries and unit back (Remote); empty command: nothing to do
+    int rollbackFrom = -1;   // a failure at this step or later runs it
     ProviderInstance provider; // what is written here (the key is added by the run)
     QString unitText;
     bool ok() const { return !hasErrors(problems); }
@@ -154,8 +177,14 @@ struct PairPlan {
 // The helper's default port, and the unit's and key's places on the host.
 constexpr int kPairDefaultPort = 8765;
 
-// Whether `address` can be bound by a paired helper: not empty, not 0.0.0.0, not ::.
-bool bindableAddress(const QString &address);
+// What a helper may listen on. Refused: anything that is not a literal IP address (hostnames, brackets, zones), every form of the
+// unspecified address (0.0.0.0, ::, ::ffff:0.0.0.0, ::0, 0.0.0.0/8), broadcast and multicast. Trusted: the tailnet (100.64.0.0/10,
+// fd7a:115c:a1e0::/48) and loopback. Other: a private or public address the key would cross in clear over http: it needs a yes.
+enum class AddressKind { Refused, Trusted, Other };
+AddressKind classifyAddress(const QString &address);
+bool bindableAddress(const QString &address); // not Refused
+// "name=hex;name=hex" (what the build carries, fugue_version.h) as a map; entries that are not a name and 64 hex digits are dropped.
+QMap<QString, QString> parseAssetHashes(const QString &text);
 // The provider name for a host: `user@`, the domain and a port are dropped; an address is kept whole.
 QString shortHostName(const QString &host);
 // The helper unit's text.
@@ -186,9 +215,13 @@ struct PairOutcome {
     int stepsDone = 0;
     ProviderInstance provider; // as written, with its key (empty after a removal)
     bool removed = false;
+    bool rolledBack = false;
 };
 
 // Runs the steps in order; the first failure stops it and says which step. `providersPath` is the providers.json written.
+// Puts the previous program, libraries and unit back and restarts (the plan's rollback), when the plan went as far as switching. Used
+// when the helper starts but does not answer. `rolledBack` of the outcome is false when there was nothing to go back to.
+PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const PairCallbacks &callbacks = {});
 PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &providersPath, const PairCallbacks &callbacks = {});
 
 } // namespace fugue
