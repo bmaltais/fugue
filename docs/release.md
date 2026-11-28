@@ -12,7 +12,9 @@ once loses lines (found in review of #599).
 
 A new asset kind: add its glob to `packaging/release-assets.txt` and have its job upload `<asset>.sha256`.
 
-Caches: [ci.md](ci.md).
+Caches: [ci.md](ci.md). **Before tagging**, wait for main's warm runs on the release commit to finish, so the tag's build starts
+from caches that include it: `gh run list --branch main --commit <sha>` shows them (Test, Package, Helper, Helper tarballs,
+AppImage; a workflow whose paths the commit did not touch has no run). Then tag.
 
 `tests/release_sums.sh` (CTest `release_sums`) runs the script against a fake asset folder: complete, missing, upload not
 finished, disagreeing and malformed parts. The workflows themselves can only be exercised by a tag.

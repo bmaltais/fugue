@@ -101,6 +101,14 @@ jobs:
       - name: Build
         run: su tester -c bin/build
 
+      - name: Stop a build that is still running
+        # A cancelled run kills only the docker client: the compile goes on in the container and would keep writing
+        # .ccache while the save tars it (tar exits 1 and the save is lost). Harmless when nothing is running.
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          pkill -KILL -u tester || true
+          sleep 2
+
       - name: Save the compiler cache
         # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
         # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
@@ -137,7 +145,7 @@ jobs:
           submodules: true # the bundled templates: bmaltais/fugue-workflows, a public repo
 
       - name: Restore the compiler cache
-        # Saved right after the build, as in the x86 job.
+        # Saved at the end of the job, after the files are given back to the runner.
         uses: actions/cache/restore@v6
         with:
           path: .ccache
@@ -182,13 +190,6 @@ jobs:
       - name: Build
         run: docker exec arch su tester -c bin/build
 
-      - name: Save the compiler cache
-        if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: .ccache
-          key: test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
-
       - name: Test
         if: github.event_name != 'push' || github.ref_type == 'tag'
         run: docker exec arch su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
@@ -197,7 +198,51 @@ jobs:
         if: always()
         run: docker exec arch su tester -c 'ccache -s' || true
 
+      - name: Stop a build that is still running
+        # A cancelled run kills only the docker client: the compile goes on in the container and would keep writing
+        # .ccache while the save tars it (tar exits 1 and the save is lost). Harmless when nothing is running.
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          docker exec arch pkill -KILL -u tester || true
+          sleep 2
+
       - name: Give the files back to the runner
         # So the cache step after this job can read the compiler cache, and the workspace can be cleaned.
         if: always()
         run: docker exec arch chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true
+
+      - name: Save the compiler cache
+        # Saved on main only, after the files are back in the runner's hands (as in the x86 job).
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: test-aarch64-ccache-${{ hashFiles('packaging/PKGBUILD', 'helper/CMakeLists.txt') }}-${{ github.sha }}
+
+  prune-caches:
+    name: Drop the superseded compiler caches
+    needs: [test, test-aarch64]
+    # Main only: it is the one place that saves. Each main run saves a new entry per key, and the repo's 10 GB evicts
+    # the least recently used entry of any workflow, so the entries this run superseded are deleted (docs/ci.md).
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the newest entry of each cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          X86: ${{ needs.test.result }}
+          ARM: ${{ needs.test-aarch64.result }}
+        run: |
+          prune() { # key prefix: delete every entry of main's but the newest
+            gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$1" --sort created_at --order desc \
+              --limit 100 --json id,key,createdAt --jq '.[1:][].id' |
+              while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+          }
+          if [[ $X86 == success ]]; then
+            prune test-ccache-
+          fi
+          if [[ $ARM == success ]]; then
+            prune test-aarch64-ccache-
+          fi

@@ -68,7 +68,7 @@ jobs:
         # The -dev packages are what the app links (the PKGBUILD's libvips, libarchive, vulkan-icd-loader, zlib) and
         # the libraries Qt's own plugins need at bundle time; linuxdeploy copies what it finds from here.
         run: |
-          apt-get install -y --no-install-recommends build-essential ninja-build pkg-config ccache curl file \
+          apt-get install -y --no-install-recommends build-essential ninja-build pkg-config ccache curl file procps \
             patchelf python3-pip desktop-file-utils libarchive-dev libvulkan-dev zlib1g-dev \
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev libdbus-1-3 \
             libglib2.0-0 libwayland-dev libpulse-mainloop-glib0 libasound2 \
@@ -193,6 +193,14 @@ jobs:
           cp packaging/appimage/smoke-test.sh dist/ # the smoke jobs have no checkout
           ls -l dist
 
+      - name: Stop a build that is still running
+        # A cancelled run kills only the docker client: the compile goes on in the container and would keep writing
+        # .ccache while the save tars it (tar exits 1 and the save is lost). Harmless when nothing is running.
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          pkill -KILL -x 'cmake|ninja|make|ccache|cc1plus|collect2|ld|g\+\+|c\+\+' || true
+          sleep 2
+
       - name: Save the compiler cache
         # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
         # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
@@ -292,3 +300,27 @@ jobs:
           image=$(ls ./*-x86_64.AppImage); image=${image#./}
           sha256sum -c "$image.sha256"
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$image" "$image.sha256"
+
+  prune-caches:
+    name: Drop the superseded compiler caches
+    needs: build
+    # Main only: it is the one place that saves. Each main run saves a new entry per key, and the repo's 10 GB evicts
+    # the least recently used entry of any workflow, so the entries this run superseded are deleted (docs/ci.md).
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the newest entry of each cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          prune() { # key prefix: delete every entry of main's but the newest
+            gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$1" --sort created_at --order desc \
+              --limit 100 --json id,key,createdAt --jq '.[1:][].id' |
+              while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+          }
+          if [[ $BUILD == success ]]; then
+            prune appimage-ccache-
+          fi
