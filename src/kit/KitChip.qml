@@ -11,7 +11,7 @@ import "KitTone.js" as KitTone
 // color (never the accent: the surface's one primary stays the only filled accent, docs/ui-ergonomics.md D7).
 // Hover is the `kitChipHover` fill, focus the 2px accent ring; Tab reaches it, Enter and Space press it. A button
 // with no text names itself through `tip`, also its tooltip. It knows nothing of what it does: `tapped` says it
-// was pressed.
+// was pressed. `success` marks a choice that is on and counts (a GPU picked for a start) in the theme's green, `mark` numbers it.
 Rectangle {
     id: chip
     property CanvasLook look: App.theme.look // App.theme.look unless a host gives another
@@ -31,6 +31,16 @@ Rectangle {
     // A filter that is on takes the window's tone (the KitPanel above, KitTone.js) as translucent colour, as a toggle does, instead of
     // the quiet selection color; with the Colour slider at 0, or no panel above, the selection color.
     property bool toned: false
+    // A choice that is on and counts, not just a view setting (the GPUs a RunPod start tries): the theme's green as a mark (`tabColors[2]`,
+    // the palette's green lifted to 3:1 against the chrome, as a tab's colour): the chip's fill with 24% of it (32% hovered), a 1px edge
+    // of it, the ink the text colour. Never the accent: the surface's primary keeps it (docs/canvas-look.md 20.7; ui-ergonomics 2026-11-28).
+    property bool success: false
+    // A short text in a round badge of that green before the chip's text: the place of a choice in an order ("1", "2").
+    property string mark
+    readonly property color successColor: look.tabColors.length > 2 ? look.tabColors[2] : look.accent
+    // The badge's number: the text colour or the card's, whichever stands further from the green in lightness.
+    readonly property color successInk: Math.abs(look.text.hslLightness - successColor.hslLightness) > Math.abs(look.popup.hslLightness - successColor.hslLightness)
+                                        ? look.text : look.popup
     // The surface's one primary action (Install, Download all, Run): the accent fill and its ink. One per surface (docs/ui-ergonomics.md D7).
     property bool primary: false
     // A removal or a cancel of work: the red tint while it can act (docs/canvas-look.md 11).
@@ -69,13 +79,16 @@ Rectangle {
     color: primary ? (pressed ? Qt.darker(look.accent, 1.15) : hovered ? Qt.lighter(look.accent, 1.08) : look.accent)
          : solidDanger ? (hovered || pressed ? look.dangerSolidHover : look.dangerSolid)
          : alarmed ? (hovered || pressed ? look.dangerHover : look.dangerFill)
-         : glass ? "transparent" : pressed ? look.menuRow : current ? currentFill : hovered ? look.kitChipHover : look.kitChip
+         : glass ? "transparent" : pressed ? look.menuRow
+         : success ? Qt.tint(look.kitChip, Qt.alpha(successColor, hovered ? 0.32 : 0.24))
+         : current ? currentFill : hovered ? look.kitChipHover : look.kitChip
     readonly property bool ring: activeFocus && FocusInput.keyboard // the accent ring is for the keyboard only (owner, 2026-11-25)
     // In a dialog's row the primary and the solid red answer have no ring of their own: the row draws one 3px outside them
     // (KitDialogButtons; review, 2026-11-27).
     readonly property bool ringOutside: dialogRow && (primary || solidDanger)
-    border.width: ring && !ringOutside ? 2 : bordered && !solidDanger ? 1 : 0
-    border.color: ring ? (primary ? look.accentForeground : alarmed ? look.error : look.accent) : look.hairlineStrong
+    readonly property bool successEdge: success && !glass && !primary && !alarmed
+    border.width: ring && !ringOutside ? 2 : successEdge || (bordered && !solidDanger) ? 1 : 0
+    border.color: ring ? (primary ? look.accentForeground : alarmed ? look.error : look.accent) : successEdge ? successColor : look.hairlineStrong
     activeFocusOnTab: enabled && interactive
     opacity: enabled && !dimmed ? 1 : 0.4
     Accessible.role: Accessible.Button
@@ -103,6 +116,23 @@ Rectangle {
         id: content
         anchors.centerIn: parent
         spacing: 1.75 * chip.look.unit
+        Rectangle {
+            visible: chip.mark !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(height, markText.implicitWidth + 1.5 * chip.look.unit)
+            height: 4.5 * chip.look.unit
+            radius: height / 2
+            color: chip.successColor
+            Text {
+                id: markText
+                anchors.centerIn: parent
+                text: chip.mark
+                textFormat: Text.PlainText
+                color: chip.successInk
+                font.pixelSize: chip.look.labelSize
+                font.weight: Font.Bold
+            }
+        }
         Glyph {
             visible: chip.glyph !== ""
             anchors.verticalCenter: parent.verticalCenter

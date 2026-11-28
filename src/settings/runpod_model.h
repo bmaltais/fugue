@@ -1,7 +1,7 @@
 #pragma once
 
 // What the Providers page needs of the RunPod provider (spec 8.12): the pod's state and cost for a row, the
-// GPU list with prices, and Start, Stop, Terminate and "create a volume". The work is engine/runpod.h's; this holds one RunPod per
+// GPU list with prices (loaded as soon as there is a key, with a first GPU chosen), a summary of what Start starts, and Start, Stop and "create a volume". The work is engine/runpod.h's; this holds one RunPod per
 // instance, ticks the display each second, and has each of them end an idle pod or one over its budget (every 30 s).
 
 #include <QJsonObject>
@@ -30,6 +30,7 @@ class RunPodModel : public QObject {
     Q_PROPERTY(QString gpusState READ gpusState NOTIFY gpusChanged) // "", "loading", "failed"
     Q_PROPERTY(QString startQuestion READ startQuestion NOTIFY questionChanged) // the question before a start, from the catalog as it is now
     Q_PROPERTY(QString startState READ startState NOTIFY questionChanged)       // "", "loading", "ready", "failed"
+    Q_PROPERTY(QString questionFor READ questionFor NOTIFY questionChanged)     // the instance the open question is for ("" none)
     Q_PROPERTY(bool podRunning READ podRunning NOTIFY upChanged)           // any RunPod instance has a pod up: the window's quit asks first
     Q_PROPERTY(bool stopping READ stopping NOTIFY stoppingChanged)
     Q_PROPERTY(QString stopError READ stopError NOTIFY stoppingChanged)
@@ -49,6 +50,7 @@ public:
     QString message() const { return m_message; }
     QString startQuestion() const { return m_question; }
     QString startState() const { return m_questionState; }
+    QString questionFor() const { return m_questionFor; }
     bool podRunning() const;
     bool stopping() const { return m_stopping; }
     QString stopError() const { return m_stopError; }
@@ -57,7 +59,7 @@ public:
 
     // The instances changed: a RunPod is made for each runpod instance (and the ones that are gone dropped), and each begins its checks.
     void refresh();
-    // {state, busy, line, cost, canStart, canStop}: what the row shows for the pod of instance `name`.
+    // {state, busy, up, line, cost, budget, ended, problem, cleanup}: what the rows show for the pod of instance `name`.
     Q_INVOKABLE QVariantMap status(const QString &name) const;
     // Asks the catalog for the prices and makes the question (every GPU in order with its price, the credit rule, the budget): startQuestion.
     Q_INVOKABLE void prepareStart(const QString &name);
@@ -66,10 +68,16 @@ public:
     Q_INVOKABLE void stopAll();
     // Ends the pods of a start that died or was uncertain.
     Q_INVOKABLE void cleanUp(const QString &name);
+    // Asks RunPod for the catalog again (the GPU row's refresh).
     Q_INVOKABLE void loadGpus(const QString &name);
+    // Loads the catalog unless it is loaded, or loading, for this key and the instance's cloud: the window calls it whenever the rows
+    // are shown, so the GPUs are there as soon as the key is. A failure is not asked again until the key or the cloud changes, or a refresh.
+    Q_INVOKABLE void ensureGpus(const QString &name);
+    // One line of what Start would start, from the settings and the catalog: "RTX 4090 at $0.69 per hour · ends at $2.00 or after 10 idle
+    // minutes". Empty with no GPU chosen.
+    Q_INVOKABLE QString startSummary(const QString &name) const;
     Q_INVOKABLE void start(const QString &name);
     Q_INVOKABLE void stop(const QString &name);
-    Q_INVOKABLE void terminate(const QString &name);
     Q_INVOKABLE void createVolume(const QString &name, int sizeGb, const QString &dataCenter);
 
 signals:
@@ -78,6 +86,8 @@ signals:
     void messageChanged();
     // A volume was made for `name`: the page writes it into the instance's settings.
     void volumeCreated(const QString &name, const QString &volumeId, const QString &dataCenter);
+    // The catalog answered and instance `name` has no GPU yet: the page writes `gpuId` (defaultRunPodGpu) as its first choice, once per instance.
+    void defaultGpuChosen(const QString &name, const QString &gpuId);
     void questionChanged();
     void stateChanged(); // a start, stop or end finished
     void upChanged();
@@ -98,6 +108,8 @@ private:
     QSet<QString> m_up;
     QVariantList m_gpus;
     QString m_gpusState;
+    QString m_gpusAsked;      // the key and cloud the catalog was asked with: ensureGpus() asks again when either changes
+    QSet<QString> m_defaulted; // the instances given their first GPU this session: one that clears its list keeps it empty
     QString m_message;
     QString m_question;
     QString m_questionState;

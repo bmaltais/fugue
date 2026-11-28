@@ -66,7 +66,7 @@ struct RunPodSettings {
     QString dataCenter;     // the volume's data center (the pod must be placed there)
     int containerDiskGb = 40;
     int idleMinutes = 10;
-    double budgetUsd = 0;   // per session; 0 is none
+    double budgetUsd = 2;   // per session; 0 is none (a default that caps a session that never goes idle; spec 8.12)
 
     // Why these settings cannot start a pod (a volume on the COMMUNITY cloud, a volume with no data center); empty when they can.
     QString problem() const;
@@ -107,6 +107,10 @@ struct RunPodQuote {
     double highest = 0;
     QString text; // the whole question
 };
+// The GPU a new instance starts with (the window fills it in once the catalog answers): the cheapest priced one with at least 24 GB
+// that RunPod does not say is gone (availability NONE), else the cheapest priced one; empty when nothing has a price.
+QString defaultRunPodGpu(const QList<RunPodGpu> &catalog);
+
 // Refuses (usage) a GPU the catalog has no price for, none chosen, or a budget under six minutes of the dearest GPU.
 Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<RunPodGpu> &catalog);
 

@@ -215,9 +215,10 @@ RunPodSettings RunPodSettings::fromInstance(const ProviderInstance &instance) {
         settings.cloud = cloud;
     settings.volumeId = o.value("volume_id").toString().trimmed();
     settings.dataCenter = o.value("datacenter").toString().trimmed();
-    settings.containerDiskGb = std::clamp(int(numberOf(o.value("container_disk_gb"), 40)), 5, 500);
-    settings.idleMinutes = std::clamp(int(numberOf(o.value("idle_minutes"), 10)), 1, 24 * 60);
-    settings.budgetUsd = std::max(0.0, numberOf(o.value("budget_usd"), 0));
+    const RunPodSettings defaults;
+    settings.containerDiskGb = std::clamp(int(numberOf(o.value("container_disk_gb"), defaults.containerDiskGb)), 5, 500);
+    settings.idleMinutes = std::clamp(int(numberOf(o.value("idle_minutes"), defaults.idleMinutes)), 1, 24 * 60);
+    settings.budgetUsd = std::max(0.0, numberOf(o.value("budget_usd"), defaults.budgetUsd));
     return settings;
 }
 
@@ -562,6 +563,19 @@ struct RunPod::Attempt {
     QStringList refused; // why each GPU was not given
     Done done;
 };
+
+QString defaultRunPodGpu(const QList<RunPodGpu> &catalog) {
+    const RunPodGpu *best = nullptr, *roomy = nullptr;
+    for (const RunPodGpu &gpu : catalog) {
+        if (gpu.pricePerHour <= 0)
+            continue;
+        if (!best || gpu.pricePerHour < best->pricePerHour)
+            best = &gpu;
+        if (gpu.memoryGb >= 24 && gpu.availability != QLatin1String("NONE") && (!roomy || gpu.pricePerHour < roomy->pricePerHour))
+            roomy = &gpu;
+    }
+    return roomy ? roomy->id : best ? best->id : QString();
+}
 
 Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<RunPodGpu> &catalog) {
     RunPodQuote quote;

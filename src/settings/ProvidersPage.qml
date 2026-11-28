@@ -27,6 +27,7 @@ ColumnLayout {
 
     property string expandedName // the one open row ("" none)
     property var advancedOpen: ({}) // name -> true
+    property var storageOpen: ({}) // name -> true: a RunPod row's "Keep models between pods"
     property bool catalogueOpen: false
     property string revealName // the row that is opening scrolls itself into view while it grows
     property var keep: null // {name, part}: the focus to put back once the list is made again
@@ -78,6 +79,8 @@ ColumnLayout {
         for (let p = focused; p; p = p.parent) {
             if (part === "" && p.objectName && p.objectName.startsWith("provider"))
                 part = p.objectName.replace(/-\d+/, "-#")
+            else if (part === "" && p.objectName && p.objectName.startsWith("runpod")) // RunPodRows: one per row, its names carry no row
+                part = p.objectName
             const r = p as KitDisclosureRow
             if (r && r.rowKey !== "") {
                 keep = {name: r.rowKey, part: part === "" || focused === r.header ? "header" : part}
@@ -115,12 +118,21 @@ ColumnLayout {
             tabName = to
         if (keep && keep.name === from)
             keep = {name: to, part: keep.part}
-        const next = Object.assign({}, advancedOpen)
-        if (from in next) {
-            next[to] = next[from]
-            delete next[from]
+        const moved = map => {
+            const next = Object.assign({}, map)
+            if (from in next) {
+                next[to] = next[from]
+                delete next[from]
+            }
+            return next
         }
-        advancedOpen = next
+        advancedOpen = moved(advancedOpen)
+        storageOpen = moved(storageOpen)
+    }
+    function flip(map, name) {
+        const next = Object.assign({}, map)
+        next[name] = !(map[name] === true)
+        return next
     }
     function setExpanded(name, open) {
         if (!open) {
@@ -335,8 +347,10 @@ ColumnLayout {
                 readonly property bool cloud: modelData.cloud === true
                 readonly property string keyUrl: modelData.keyUrl ?? ""
                 readonly property bool advancedShown: page.advancedOpen[modelData.name] === true
-                readonly property var plainFields: modelData.fields.filter(f => !f.advanced)
-                readonly property var advancedFields: modelData.fields.filter(f => f.advanced)
+                readonly property bool runpod: modelData.runpod === true // RunPodRows lays out all of its settings, ending in Start
+                readonly property bool podHeld: modelData.podHeld === true // a RunPod pod is recorded: key, name and Remove wait for Stop
+                readonly property var plainFields: runpod ? [] : modelData.fields.filter(f => !f.advanced)
+                readonly property var advancedFields: runpod ? [] : modelData.fields.filter(f => f.advanced)
                 property bool reveal: false
 
                 objectName: "providerRow-" + index
@@ -474,12 +488,14 @@ ColumnLayout {
                 KitRow {
                     look: page.look
                     label: qsTr("Key")
-                    hint: row.modelData.keySet ? qsTr("Saved")
+                    hint: row.podHeld ? qsTr("Stop the pod to change the key")
+                          : row.modelData.keySet ? qsTr("Saved")
                           : !row.modelData.keyRequired ? qsTr("Optional")
                           : row.modelData.enabled ? qsTr("Needed before %1 can run").arg(row.modelData.name) : ""
                     SettingsParts.Field {
                         id: keyField
                         objectName: "providerKey-" + row.index
+                        enabled: !row.podHeld
                         secret: true
                         reveal: row.reveal
                         label: qsTr("Key")
@@ -528,7 +544,9 @@ ColumnLayout {
                         look: page.look
                         visible: row.modelData.keySet
                         text: qsTr("Clear key")
-                        onTapped: page.edit(() => page.model.setProviderField(row.index, "key", ""))
+                        dimmed: row.podHeld
+                        tip: row.podHeld ? qsTr("Stop the pod to change the key") : ""
+                        onTapped: if (!dimmed) page.edit(() => page.model.setProviderField(row.index, "key", ""))
                     }
                     KitChip {
                         objectName: "providerKeyGet-" + row.index
@@ -539,22 +557,27 @@ ColumnLayout {
                         onTapped: Qt.openUrlExternally(row.keyUrl)
                     }
                 }
-                // RunPod: the pod's state, cost and Start/Stop/Terminate, and the GPU and volume pickers (RunPodRows.qml).
+                // RunPod: GPUs, volume, limits, Advanced, then Start and the pod as it runs (RunPodRows.qml).
                 Repeater {
-                    model: row.modelData.runpod === true ? 1 : 0
+                    model: row.runpod ? 1 : 0
                     delegate: RunPodRows {
                         provider: row.modelData
                         runpod: page.model.runpod
                         look: page.look
                         locked: page.locked
-                        onEdited: (field, text) => page.edit(() => page.model.setProviderField(row.index, field, text))
+                        storageOpen: page.storageOpen[row.modelData.name] === true
+                        advancedOpen: row.advancedShown
+                        onStorageToggled: page.storageOpen = page.flip(page.storageOpen, row.modelData.name)
+                        onAdvancedToggled: page.advancedOpen = page.flip(page.advancedOpen, row.modelData.name)
+                        onEdited: (field, text) => page.edit(() => page.model.setProviderField(row.index, field, text),
+                                                             field === "name" ? {from: row.modelData.name, to: text.trim()} : undefined)
                     }
                 }
                 // The module's own settings; the rare ones, and a cloud service's name and address, sit under Advanced.
                 Repeater { model: row.plainFields; delegate: fieldRow }
                 KitRow {
                     look: page.look
-                    visible: row.advancedFields.length > 0 || row.cloud
+                    visible: !row.runpod && (row.advancedFields.length > 0 || row.cloud)
                     label: qsTr("Advanced")
                     target: advancedChip
                     KitChip {
@@ -573,8 +596,8 @@ ColumnLayout {
                         }
                     }
                 }
-                Repeater { model: row.cloud && row.advancedShown ? 1 : 0; delegate: nameRow }
-                Repeater { model: row.cloud && row.advancedShown ? 1 : 0; delegate: addressRow }
+                Repeater { model: row.cloud && !row.runpod && row.advancedShown ? 1 : 0; delegate: nameRow }
+                Repeater { model: row.cloud && !row.runpod && row.advancedShown ? 1 : 0; delegate: addressRow }
                 Repeater { model: row.advancedShown ? row.advancedFields : []; delegate: fieldRow }
                 // The footer: the order the runs try the services in, at the start; Remove, in its own place, at the end.
                 KitSeparator { look: page.look }
@@ -612,11 +635,12 @@ ColumnLayout {
                         look: page.look
                         danger: true
                         enabled: !page.locked
+                        dimmed: row.podHeld
                         text: qsTr("Remove")
-                        tip: page.locked ? qsTr("Fix providers.json first") : ""
+                        tip: page.locked ? qsTr("Fix providers.json first") : row.podHeld ? qsTr("Stop the pod to remove this service") : ""
                         Accessible.name: qsTr("Remove %1").arg(row.modelData.name)
                         // A stored key is lost with it: ask, with Keep as the answer a stray Enter gives. Nothing stored, nothing lost.
-                        onTapped: page.askRemove(row.index, row.modelData.keySet)
+                        onTapped: if (!dimmed) page.askRemove(row.index, row.modelData.keySet)
                     }
                 }
             }

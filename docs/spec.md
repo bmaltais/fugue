@@ -2855,12 +2855,19 @@ helper is a long-lived server with a loaded model and jobs of minutes). The fact
 | --- | --- |
 | key | The RunPod API key. Kept in `runpod-secrets.json` (config folder, 0600) with each pod's helper key; **never in `providers.json`** (`providerInstancesJson` drops a `runpod` instance's `key` and `address`). Settings > Providers > Key and `RunPodSecrets` write it. |
 | `image` | Default: a release build (CMake `FUGUE_RELEASE_BUILD`, set by packaging) uses `ghcr.io/bmaltais/fugue-helper:v<version>` (what the image workflow pushes for the release tag); a development build uses `ghcr.io/bmaltais/fugue-helper:main` (what a manual run from main publishes); never `latest`; a `@sha256:` digest can be pasted to pin it. |
-| `gpus` | GPU type ids in order of preference (a list or text separated by commas). The window picks them from `GET /catalog/gpus` with VRAM and price per hour; the CLI lists them (`fugue runpod gpus`). |
+| `gpus` | GPU type ids in order of preference (a list or text separated by commas). The window picks them from `GET /catalog/gpus` with VRAM and price per hour, and fills in the first for a new instance (the cheapest priced GPU with at least 24 GB that is not listed as gone, `defaultRunPodGpu`); the CLI lists them (`fugue runpod gpus`). |
 | `cloud` | `SECURE` (default; network volumes need it) or `COMMUNITY` (third-party hosts, no uptime guarantee). |
 | `volume_id`, `datacenter` | An optional network volume, mounted at `/workspace`, and its data center (the pod is placed there). "Make a network volume" takes a size (10 to 4096 GB) and the data center (`POST /network-volumes`) and writes both settings. |
 | `idle_minutes` | No job for this long ends the pod (default 10). |
-| `budget_usd` | Optional spend per session: the pod is ended when it has cost this (0 or empty: none). |
+| `budget_usd` | Spend per session: the pod is ended when it has cost this. Default $2 (empty); 0 is none. |
 | `container_disk_gb` | Default 40. |
+
+**The window (2026-11-28, docs/ui-ergonomics.md).** Settings > Providers > RunPod is one setup read top to bottom that ends in its
+action: Key, GPU (the catalog loads once a key is there; chosen GPUs green and numbered in their order), "Keep models between pods
+(optional)" (the volume), Budget and Stop when idle (their defaults shown as values; a value equal to the default is not stored, so the
+image follows the build), Advanced (cloud, image, container disk, name), then Start with one line of what it starts. Start's question
+opens in that place, the focus on Cancel; while a pod starts or runs the same place shows it and Stop. The window has no Terminate (it
+was Stop under another name); the key, the name and Remove are dimmed while a pod is recorded.
 
 **Lifecycle (revised 2026-11-28 after review; coordinator decisions, overturnable).**
 - **No automatic start (v1).** A pod starts only by Start in the window or `fugue runpod start` on a terminal, after a question that lists every candidate GPU in order with its price per hour (from the catalog at that moment; a GPU with no price refuses the start), the
