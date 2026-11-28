@@ -279,6 +279,16 @@ private slots:
         QCOMPARE(progress->property("fraction").toDouble(), 0.5);
         QVERIFY(!progress->activeFocusOnTab());
         QVERIFY(!progress->property("indeterminate").toBool());
+        // Indeterminate, it keeps moving while its window is on screen but another window has the focus.
+        QWindow other;
+        other.resize(40, 40);
+        other.show();
+        other.requestActivate();
+        QTRY_VERIFY(!window->isActive());
+        progress->setProperty("indeterminate", true);
+        QVERIFY(progress->property("moving").toBool());
+        progress->setProperty("indeterminate", false);
+        other.close();
 
         // The slider: keys move it by a step, the ends are Home and End, it never leaves its range, and it asks (`moved`)
         // rather than sets: the window's binding is what changes `value`.

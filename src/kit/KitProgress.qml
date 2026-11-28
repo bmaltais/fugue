@@ -8,7 +8,7 @@ import "KitTone.js" as KitTone
 //
 // Determinate: `value` between `from` and `to` fills the rail from the start (the right in a right to left window). Indeterminate:
 // a short bar of a third of the rail glides across and back, slowly, eased at both ends, while the bar is visible and its
-// window is active. Under reduced motion (the `motion` look parameter, as KitVideo) nothing moves: a third of the rail rests
+// window is on screen, focused or not: a bar that froze when the pointer left the window (focus follows the mouse) read as stalled. Under reduced motion (the `motion` look parameter, as KitVideo) nothing moves: a third of the rail rests
 // filled in the middle, dimmer than a real value, so it is still told apart from 0% and from done.
 Rectangle { // the recessed rail
     id: bar
@@ -25,7 +25,8 @@ Rectangle { // the recessed rail
     readonly property bool mirrored: LayoutMirroring.enabled
     readonly property bool reduced: look.params.motion === "reduced"
     readonly property real fraction: to > from ? Math.max(0, Math.min(1, (value - from) / (to - from))) : 0
-    readonly property bool moving: indeterminate && !reduced && visible && Window.active
+    readonly property bool moving: indeterminate && !reduced && visible && Window.visibility !== Window.Minimized
+                                   && Window.visibility !== Window.Hidden
     // Where the indeterminate bar is along its room, 0 to 1; it only moves while `moving`.
     property real sweep: 0.5
 
