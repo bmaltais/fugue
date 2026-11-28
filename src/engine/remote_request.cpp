@@ -1,10 +1,14 @@
 #include "engine/remote_request.h"
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QHttpMultiPart>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -100,6 +104,82 @@ bool loopbackHost(const QString &host) {
 }
 
 bool keyTransportOk(const QUrl &url) { return url.scheme() == QLatin1String("https") || loopbackHost(url.host()); }
+
+namespace {
+Resolver &testResolver() {
+    static Resolver resolver;
+    return resolver;
+}
+} // namespace
+
+void setResolverForTest(Resolver resolver) { testResolver() = std::move(resolver); }
+
+bool ownNetworkAddress(const QHostAddress &given) {
+    QHostAddress address = given;
+    bool mapped = false;
+    if (address.protocol() == QAbstractSocket::IPv6Protocol && address.isInSubnet(QHostAddress(QStringLiteral("::ffff:0:0")), 96)) {
+        address = QHostAddress(address.toIPv4Address(&mapped));
+        if (!mapped)
+            return false;
+    }
+    if (address == QHostAddress::Any || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6)
+        return true; // connecting to it reaches only this host
+    if (address.isNull())
+        return false;
+    return address.isLoopback() || address.isLinkLocal() || address.isPrivateUse() ||
+           address.isInSubnet(QHostAddress(QStringLiteral("fc00::")), 7) || address.isInSubnet(QHostAddress(QStringLiteral("100.64.0.0")), 10);
+}
+
+std::optional<bool> keyMayGoInClearWithoutLookup(const QUrl &url) {
+    if (url.scheme() == QLatin1String("https"))
+        return true;
+    if (url.scheme() != QLatin1String("http") || url.host().isEmpty())
+        return false;
+    QHostAddress address;
+    if (address.setAddress(url.host()))
+        return ownNetworkAddress(address);
+    return std::nullopt;
+}
+
+namespace {
+std::function<qint64()> &testClock() {
+    static std::function<qint64()> clock;
+    return clock;
+}
+qint64 nowMs() { return testClock() ? testClock()() : QDateTime::currentMSecsSinceEpoch(); }
+} // namespace
+
+void setClockForTest(std::function<qint64()> clock) { testClock() = std::move(clock); }
+
+bool ClearKeyGate::verified(const QUrl &url) const {
+    if (const std::optional<bool> known = keyMayGoInClearWithoutLookup(url))
+        return *known;
+    return !m_verdict->origin.isEmpty() && m_verdict->origin == originOf(url) && nowMs() - m_verdict->atMs < kClearKeyTtlMs;
+}
+
+void ClearKeyGate::check(const QUrl &url, std::function<void(bool)> done) {
+    checkKeyMayGoInClear(url, [verdict = m_verdict, origin = originOf(url), done = std::move(done)](bool ok) {
+        if (ok) {
+            verdict->origin = origin;
+            verdict->atMs = nowMs();
+        }
+        done(ok);
+    });
+}
+
+void checkKeyMayGoInClear(const QUrl &url, std::function<void(bool)> done) {
+    const std::optional<bool> known = keyMayGoInClearWithoutLookup(url);
+    if (known) {
+        QTimer::singleShot(0, [done = std::move(done), verdict = *known] { done(verdict); });
+        return;
+    }
+    const auto answer = [done = std::move(done)](const QList<QHostAddress> &addresses) {
+        done(!addresses.isEmpty() && std::all_of(addresses.begin(), addresses.end(), ownNetworkAddress));
+    };
+    if (testResolver())
+        return testResolver()(url.host(), [answer](const QList<QHostAddress> &addresses) { QTimer::singleShot(0, [answer, addresses] { answer(addresses); }); });
+    QHostInfo::lookupHost(url.host(), QCoreApplication::instance(), [answer](const QHostInfo &info) { answer(info.error() == QHostInfo::NoError ? info.addresses() : QList<QHostAddress>()); });
+}
 
 } // namespace remote
 } // namespace fugue

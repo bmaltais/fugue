@@ -127,7 +127,7 @@ download() { # url sha256 file: kept in the ccache folder, which CI caches; anot
 
 install_tools() {
   export DEBIAN_FRONTEND=noninteractive
-  local pkgs=(ca-certificates curl xz-utils zstd ccache patchelf make g++ binutils)
+  local pkgs=(ca-certificates curl xz-utils zstd ccache patchelf make g++ binutils libssl-dev) # libssl-dev: fetch by source (helper/CMakeLists.txt) is built in
   [[ $backend == vulkan ]] && pkgs+=(libvulkan-dev) # the loader to link; the SDK has the newer headers and glslc
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null
@@ -156,7 +156,8 @@ bundle_libs() { # binary destination-folder library-prefix...
   done
 }
 
-# What the binary needs from the host must be the GPU driver and the Vulkan loader, nothing else. (The CUDA image's
+# What the binary needs from the host must be the GPU driver, the Vulkan loader and OpenSSL 3 (libssl.so.3 and libcrypto.so.3, on every
+# current distribution; not bundled, so that its trusted-certificate paths are the host's, which `fetch` needs), nothing else. (The CUDA image's
 # ldd finds libcuda.so.1 in /usr/local/cuda/compat; only the three libraries bundled above are copied, and no driver
 # library is in the tarball: checked below.)
 check_links() { # binary

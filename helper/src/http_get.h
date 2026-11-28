@@ -1,6 +1,6 @@
 #pragma once
 
-// One HTTP/1.1 GET, streamed, for `fetch` (fetch.h): a small client of our own over a socket and, for https, OpenSSL.
+// One HTTP/1.1 GET (or a small POST), streamed, for `fetch` (fetch.h): a small client of our own over a socket and, for https, OpenSSL.
 //
 // Why not cpp-httplib's client: it parses a request's query and writes it again sorted and re-encoded, and a signed CDN link (Hugging Face
 // redirects a file to one) is not the same link after that: the download is answered 403. Here the request target goes out byte for byte.
@@ -45,6 +45,8 @@ struct HttpGetOptions {
     std::string host;         // the name: the Host header, the TLS name
     int port = 0;             // 0: the scheme's
     std::string target;       // path and query, as sent
+    std::string method = "GET"; // GET, or POST with `body` (the pod's idle stop, runpod_idle.h)
+    std::string body;         // sent with Content-Length; only for POST
     std::vector<std::string> addresses; // the numeric addresses to try, in order (empty: the name is resolved here)
     std::chrono::steady_clock::time_point deadline{}; // when the whole reply must have been read (zero: none): headers and chunk lines count
     std::map<std::string, std::string> headers;
@@ -63,14 +65,32 @@ public:
     static bool run(const HttpGetOptions &options, const std::function<bool(int, const HttpHeaders &)> &onHeaders,
                     const std::function<bool(const char *, size_t)> &onBody, std::string &why, bool &stopped) {
         stopped = false;
+        for (const std::string *part : {&options.method, &options.target, &options.host})
+            if (part->find_first_of("\r\n ") != std::string::npos) {
+                why = "the request line has a control character";
+                return false;
+            }
+        for (const auto &[name, value] : options.headers)
+            if (name.find_first_of("\r\n") != std::string::npos || value.find_first_of("\r\n") != std::string::npos) {
+                why = "a request header has a line break";
+                return false;
+            }
+        if (options.method != "GET" && options.method != "POST") {
+            why = "the method is GET or POST";
+            return false;
+        }
         Connection conn(options.deadline, options.readSeconds);
         if (!conn.open(options, why))
             return false;
-        std::string request = "GET " + options.target + " HTTP/1.1\r\nHost: " + options.host +
+        std::string request = options.method + " " + options.target + " HTTP/1.1\r\nHost: " + options.host +
                               (options.port && options.port != (options.scheme == "https" ? 443 : 80) ? ":" + std::to_string(options.port) : std::string()) + "\r\nConnection: close\r\n";
         for (const auto &[name, value] : options.headers)
             request += name + ": " + value + "\r\n";
+        if (options.method == "POST")
+            request += "Content-Length: " + std::to_string(options.body.size()) + "\r\n";
         request += "\r\n";
+        if (options.method == "POST")
+            request += options.body;
         if (!conn.writeAll(request, why))
             return false;
 

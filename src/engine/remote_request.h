@@ -14,10 +14,15 @@
 // different question from loopbackHost() (the key's transport) and stays a separate function.
 
 #include <QByteArray>
+#include <QHostAddress>
 #include <QList>
 #include <QPair>
 #include <QString>
 #include <QUrl>
+
+#include <functional>
+#include <memory>
+#include <optional>
 
 class QHttpMultiPart;
 class QNetworkAccessManager;
@@ -89,6 +94,43 @@ QString originOf(const QUrl &url);
 bool loopbackHost(const QString &host);
 // Whether a key may be sent to this URL: https, or a loopback host (a fake in a test, a service on this machine).
 bool keyTransportOk(const QUrl &url);
+// The fugue-helper's wider rule (a helper on a paired host is reached over a tailnet or a LAN, #735): a key may go in clear
+// over http only to the person's own network. A name is never trusted by its shape: it is resolved just before the first
+// keyed request, and every address it gives must be own-network (below). https always passes.
+// keyTransportOk stays as it was for the other providers.
+//
+// An own-network address: loopback, private (RFC 1918), link-local, unique local (fc00::/7, which holds Tailscale's IPv6
+// range) or 100.64.0.0/10 (the tailnet); an IPv4-mapped IPv6 address by its IPv4 part. Not 0.0.0.0, not NAT64 (64:ff9b::/96).
+bool ownNetworkAddress(const QHostAddress &address);
+// An unspecified address (0.0.0.0, ::, ::ffff:0.0.0.0) is a destination that reaches only this host, so it is allowed as one.
+//
+// Calls done(true) when the key may be sent to `url` (always from the event loop, never inside this call). Resolves
+// a host that is not an address literal; any address or a failed lookup that is not own-network gives false.
+void checkKeyMayGoInClear(const QUrl &url, std::function<void(bool)> done);
+// Whether the verdict needs no lookup, and what it is: https, or an http address literal.
+std::optional<bool> keyMayGoInClearWithoutLookup(const QUrl &url);
+// The verdict for one host, remembered for 60 s (Qt's host cache lifetime): a provider that outlives it looks again, because
+// a name may be moved to another address meanwhile.
+constexpr qint64 kClearKeyTtlMs = 60 * 1000;
+class ClearKeyGate {
+public:
+    // The key may go to `url` with no lookup: https, an own-network literal, or a host verified less than 60 s ago.
+    bool verified(const QUrl &url) const;
+    // As checkKeyMayGoInClear, remembering a pass.
+    void check(const QUrl &url, std::function<void(bool)> done);
+
+private:
+    struct Verdict {
+        QString origin;
+        qint64 atMs = 0;
+    };
+    std::shared_ptr<Verdict> m_verdict = std::make_shared<Verdict>(); // shared with a lookup that outlives the gate
+};
+// The clock the gate reads (ms), for tests. Empty restores the system's.
+void setClockForTest(std::function<qint64()> clock);
+// A resolver of host names, for tests: calls back with the addresses (empty: not found). Empty restores QHostInfo's.
+using Resolver = std::function<void(const QString &host, std::function<void(const QList<QHostAddress> &)>)>;
+void setResolverForTest(Resolver resolver);
 
 } // namespace remote
 } // namespace fugue

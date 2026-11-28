@@ -26,6 +26,7 @@
 #include <functional>
 
 #include "engine/providers.h"
+#include "engine/remote_request.h"
 
 class QNetworkReply;
 
@@ -96,6 +97,11 @@ private:
     void post(const QString &op, const QJsonObject &body, Answer answer, bool mayStart = false);
     void sendPost(const QString &op, const QJsonObject &body, Answer answer);
     QString address() const;
+    // The key goes in clear only to the own network, by the addresses the host name resolves to (remote::checkKeyMayGoInClear);
+    // checked once per address, before the first keyed request. `go` runs when it may, else `refuse` with the error.
+    void withKeyCheck(std::function<void()> go, std::function<void(const Error &)> refuse);
+    bool keyVerified() const; // no lookup is left to do
+    Error clearKeyRefused() const;
     bool launched() const { return !m_options.program.isEmpty() && m_instance.address.isEmpty(); }
     using Ready = std::function<void(const QString &why)>;
     void whenUp(Ready ready);
@@ -124,6 +130,7 @@ private:
     QProcess *m_process = nullptr;
     bool m_up = false;       // it answered describe
     bool m_starting = false;
+    remote::ClearKeyGate m_gate; // the host passed the own-network check (remote_request.h)
     QString m_runAddress;    // addressTemplate with its port
     QList<Ready> m_waiters;  // operations that wait for it to be up
     QStringList m_log;       // its last output lines

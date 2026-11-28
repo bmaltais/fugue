@@ -14,6 +14,7 @@
 #include <QUrl>
 
 #include "engine/helper_provider.h"
+#include "engine/remote_request.h"
 
 namespace fugue {
 
@@ -151,6 +152,27 @@ Error RemoteHelperProvider::unreachable(const QString &why) const {
                                                                                               : QStringLiteral("the provider")));
 }
 
+bool RemoteHelperProvider::keyVerified() const { return m_instance.key.isEmpty() || m_gate.verified(QUrl(address())); }
+
+void RemoteHelperProvider::withKeyCheck(std::function<void()> go, std::function<void(const Error &)> refuse) {
+    if (keyVerified())
+        return go();
+    QPointer<RemoteHelperProvider> self(this);
+    m_gate.check(QUrl(address()), [self, go = std::move(go), refuse = std::move(refuse)](bool ok) {
+        if (!self)
+            return;
+        if (ok)
+            return go();
+        refuse(self->clearKeyRefused());
+    });
+}
+
+Error RemoteHelperProvider::clearKeyRefused() const {
+    return makeError(QStringLiteral("insecure_address"),
+                     QStringLiteral("%1 (%2): the key would go in clear text to an address that is not on your own network.").arg(m_instance.name, address()),
+                     QStringLiteral("Use an https:// address; http:// is only for hosts whose name resolves to this machine, a private network or a tailnet."));
+}
+
 QNetworkReply *RemoteHelperProvider::request(const QString &method, const QString &path, const QByteArray &body) {
     QNetworkRequest request(QUrl(address() + path));
     if (path.endsWith(QLatin1String("/describe")) && isPairedHelper(m_instance))
@@ -174,12 +196,17 @@ Result<QJsonObject> RemoteHelperProvider::parse(QNetworkReply *reply) const {
         return hostError(object.value("error").toObject());
     if (status == 0)
         return unreachable(QStringLiteral("cannot reach it: %1.").arg(reply->errorString()));
+    if (remote::isRedirect(status))
+        return makeError(QStringLiteral("node_failed"), QStringLiteral("%1 answered with a redirect (HTTP %2); an address that redirects is not followed.").arg(m_options.where, QString::number(status)));
     if (status >= 400 || reply->error() != QNetworkReply::NoError)
         return makeError(QStringLiteral("node_failed"), QStringLiteral("%1 answered HTTP %2.").arg(m_options.where, QString::number(status)));
     return object;
 }
 
 void RemoteHelperProvider::sendPost(const QString &op, const QJsonObject &body, Answer answer) {
+    if (!keyVerified())
+        return withKeyCheck([this, op, body, answer] { sendPost(op, body, answer); },
+                            [answer](const Error &error) { answer(Result<QJsonObject>(error)); });
     QNetworkReply *reply = request(QStringLiteral("POST"), QStringLiteral("/fugue/v1/") + op,
                                    QJsonDocument(body).toJson(QJsonDocument::Compact));
     connect(reply, &QNetworkReply::finished, this, [this, reply, answer = std::move(answer)] {
@@ -418,6 +445,8 @@ void RemoteHelperProvider::fetch(const QString &id) {
             if (download.size < 0 || download.size > kMaxDownloadBytes)
                 return self->fail(id, makeError(QStringLiteral("node_failed"),
                                                 QStringLiteral("%2 gave no usable size for %1.").arg(download.name, self->m_options.where)));
+            if (!self->keyVerified()) // older than a minute: looked at again before more of the key goes out
+                return self->withKeyCheck([keep = again.lock()] { if (keep) (*keep)(); }, [self, id](const Error &error) { self->fail(id, error); });
             QNetworkReply *reply = self->request(QStringLiteral("GET"),
                                                  QStringLiteral("/fugue/v1/result/%1/%2").arg(QString::fromLatin1(QUrl::toPercentEncoding(id))).arg(download.file), {});
             const std::shared_ptr<std::function<void()>> next = again.lock();
@@ -433,6 +462,7 @@ void RemoteHelperProvider::fetch(const QString &id) {
                 const QByteArray bytes = reply->readAll();
                 const QString failed = status == 401 || status == 403 ? QStringLiteral("the key was refused")
                                        : status == 0                  ? reply->errorString()
+                                       : remote::isRedirect(status)   ? QStringLiteral("HTTP %1 (redirects are not followed)").arg(status)
                                        : status >= 400                ? QStringLiteral("HTTP %1").arg(status)
                                        : download.size >= 0 && bytes.size() != download.size
                                            ? QStringLiteral("the file came short (%1 of %2 bytes)").arg(bytes.size()).arg(download.size)
@@ -584,7 +614,9 @@ QProcess *RemoteHelperProvider::stopServer() {
     connect(process, &QProcess::finished, process, &QObject::deleteLater);
     if (wasUp) { // asked politely first (8.8); a server that does not know the operation is ended below
         QNetworkRequest shutdown(QUrl(where + QStringLiteral("/fugue/v1/shutdown")));
-        if (!m_instance.key.isEmpty())
+        shutdown.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        // The address is the loopback port Fugue chose; the key still goes only where the rule allows.
+        if (!m_instance.key.isEmpty() && remote::keyMayGoInClearWithoutLookup(QUrl(where)).value_or(false))
             shutdown.setRawHeader("Authorization", "Bearer " + m_instance.key.toUtf8());
         shutdown.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
         QNetworkReply *sent = m_network.post(shutdown, QByteArrayLiteral("{}"));

@@ -131,6 +131,7 @@
 #include "engine_error.h"
 #include "fetch.h"
 #include "restore.h"
+#include "runpod_idle.h"
 #include "sha256.h"
 #include "strength_args.h"
 
@@ -1662,6 +1663,8 @@ public:
 
     // Over HTTP: the downloads by source (`fetch`, fetch.h); null: the helper fetches nothing.
     void setFetcher(fugue_helper::Fetcher *fetcher) { m_fetcher = fetcher; }
+    // Over HTTP on a RunPod pod: the idle stop (runpod_idle.h) is told of each request that counts as activity.
+    void setIdleStop(fugue_helper::IdleStop *idle) { m_idle = idle; }
     // A job is queued or running: the files it may use are not removed from the fetch cache.
     bool busy() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -1703,11 +1706,25 @@ public:
         worker.detach();
         httplib::Server http;
         http.set_payload_max_length(512u * 1024 * 1024);
-        http.set_pre_routing_handler([key](const httplib::Request &req, httplib::Response &res) {
+        http.set_pre_routing_handler([this, key](const httplib::Request &req, httplib::Response &res) {
             const std::string given = req.get_header_value("Authorization");
             const std::string prefix = "Bearer ";
-            if (given.compare(0, prefix.size(), prefix) == 0 && sameBytes(given.substr(prefix.size()), key))
+            if (given.compare(0, prefix.size(), prefix) == 0 && sameBytes(given.substr(prefix.size()), key)) {
+                // Before the body is read (it may be 512 MB): a request that counts as activity restarts the idle clock; while the pod is
+                // being ended, new work is refused (runpod_idle.h).
+                if (m_idle) {
+                    const std::string root = "/fugue/v1/";
+                    const std::string op = req.path.compare(0, root.size(), root) == 0 ? req.path.substr(root.size()) : std::string();
+                    const std::string name = op.compare(0, 7, "result/") == 0 ? "result" : op;
+                    if (m_idle->refusing() && (name == "submit" || name == "fetch")) {
+                        reply(res, {{"error", errorJson("pod_ending", "this pod is being ended for being idle; start another")}}, 503);
+                        return httplib::Server::HandlerResponse::Handled;
+                    }
+                    if (!name.empty() && fugue_helper::countsAsActivity(name))
+                        m_idle->touch();
+                }
                 return httplib::Server::HandlerResponse::Unhandled;
+            }
             reply(res, {{"error", errorJson("unauthorized", "a valid \"Authorization: Bearer <key>\" is required")}});
             return httplib::Server::HandlerResponse::Handled;
         });
@@ -1732,7 +1749,7 @@ public:
             });
         };
         post("describe", [this](const json &) {
-            return json{{"protocol", 1},
+            json described{{"protocol", 1},
                         {"engine", "sdcpp"},
                         {"shares_filesystem", false},
                         {"backend", FUGUE_BACKEND},
@@ -1740,6 +1757,13 @@ public:
                         {"operations", m_fetcher && m_fetcher->enabled() ? json::array({"models", "fetch"}) : json::array({"models"})},
                         {"free_memory_bytes", availableMemory()},
                         {"host", hostName()}};
+            if (m_idle) { // Fugue warns when the pod will not end itself (failed)
+                const fugue_helper::IdleInfo info = m_idle->info();
+                described["idle_stop"] = {{"enabled", true}, {"minutes", info.minutes}, {"state", info.state}};
+                if (!info.failed.empty())
+                    described["idle_stop"]["failed"] = info.failed;
+            }
+            return described;
         });
         post("models", [this](const json &body) {
             std::vector<std::string> only;
@@ -1796,6 +1820,8 @@ private:
         json error;
         bool cancel = false;
     };
+
+    fugue_helper::IdleStop *m_idle = nullptr;
 
     static json fetchOff() { return {{"error", errorJson("fetch_disabled", "this helper has no --cache folder, so it fetches nothing")}}; }
 
@@ -2294,6 +2320,7 @@ void logToStderr(enum sd_log_level_t level, const char *text, void *) {
 // --serve-http: reads the key and the model roots, then serves until killed.
 int serveHttp(int argc, char **argv) {
     std::string address, keyFile, models, cache, fetchHosts, fetchTestBase;
+    fugue_helper::IdleConfig idleConfig;
     double cacheMaxGb = 0;
     int port = 0;
     for (int i = 2; i < argc; ++i) {
@@ -2319,14 +2346,31 @@ int serveHttp(int argc, char **argv) {
             fetchHosts = value;
         else if (flag == "--fetch-test-base")
             fetchTestBase = value;
+        else if (flag == "--idle-terminate-minutes")
+            idleConfig.idleMinutes = std::atoi(value.c_str());
+        else if (flag == "--runpod-key-file")
+            idleConfig.keyFile = value;
+        else if (flag == "--runpod-pod-id")
+            idleConfig.podId = value;
+        else if (flag == "--runpod-api-base")
+            idleConfig.apiBase = value; // a test option: IdleStop::check allows only a loopback one
         else {
             std::fprintf(stderr, "fugue-helper: unknown option %s\n", flag.c_str());
             return 2;
         }
     }
     if (address.empty() || port <= 0 || port > 65535 || keyFile.empty() || models.empty()) {
-        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]\n");
+        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
         return 2;
+    }
+    if (idleConfig.idleMinutes != 0 || !idleConfig.keyFile.empty() || !idleConfig.podId.empty()) {
+        std::string why;
+        if (!fugue_helper::IdleStop::check(idleConfig, fugue_helper::Fetcher::tlsBuilt(), why)) {
+            std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+            return 2;
+        }
+        if (idleConfig.apiBase != "https://api.runpod.io")
+            std::fprintf(stderr, "fugue-helper: WARNING: --runpod-api-base is a TEST option: the pod would be ended through %s\n", idleConfig.apiBase.c_str());
     }
     struct stat info {};
     if (stat(keyFile.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
@@ -2443,6 +2487,13 @@ int serveHttp(int argc, char **argv) {
             std::fprintf(stderr, "fugue-helper: this build has no TLS, so --cache fetches nothing\n");
         server.setFetcher(&fetcher);
     }
+    std::unique_ptr<fugue_helper::IdleStop> idle;
+    if (idleConfig.idleMinutes > 0) {
+        idle = std::make_unique<fugue_helper::IdleStop>(idleConfig, [&server, &fetcher] { return server.busy() || fetcher.working(); });
+        server.setIdleStop(idle.get());
+        idle->start();
+        std::fprintf(stderr, "fugue-helper: this pod is ended after %d idle minutes (pod %s)\n", idleConfig.idleMinutes, idleConfig.podId.c_str());
+    }
     return server.serveHttp(address, port, key);
 }
 
@@ -2473,7 +2524,7 @@ int main(int argc, char **argv) {
         return serveHttp(argc, argv);
     }
     if (argc != 2) {
-        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]\n");
+        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
         return 2;
     }
     sd_set_log_callback(logToStderr, nullptr);
