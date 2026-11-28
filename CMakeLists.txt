@@ -253,6 +253,13 @@ file(GLOB fugue_nodes_sources CONFIGURE_DEPENDS src/nodes/*.cpp src/nodes/*.h)
 add_library(fugue_nodes ${fugue_lib_type} ${fugue_nodes_sources})
 target_include_directories(fugue_nodes PUBLIC src)
 target_link_libraries(fugue_nodes PUBLIC fugue_engine)
+# AUTOMOC reruns moc when a listfile or a header it has already seen changes, not when a glob above finds a new file:
+# a new Q_OBJECT header in an existing build left its library without the moc code and the link failed (an incremental
+# build after a pull; a fresh build, as CI's, never saw it). The libraries' source lists, written to a listfile that is
+# included, make a changed list a changed listfile. file(CONFIGURE) rewrites it only when a list changes.
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/library_sources.cmake
+     CONTENT "# @fugue_engine_sources@\n# @fugue_sources@\n# @fugue_cli_sources@\n# @fugue_nodes_sources@\n" @ONLY)
+include(${CMAKE_BINARY_DIR}/generated/library_sources.cmake)
 # The region picker (src/canvas/region_pick.cpp) calls the Canvas Region node's own geometry, so the box and
 # size it shows are the node's, and every program with the window code links the nodes (#213).
 target_link_libraries(fugue_core PUBLIC fugue_nodes)
