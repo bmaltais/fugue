@@ -5,6 +5,7 @@
 
 #include "engine/hash.h"
 #include "engine/helper_provider.h"
+#include "engine/readiness.h"
 #include "engine/run_targets.h"
 #include "scheduler_support.h"
 
@@ -214,7 +215,7 @@ private slots:
         }
         const QList<Candidate> all{candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"image.restore"})};
         const CapabilitiesOf capabilities = [](const QString &id) {
-            return id == QLatin1String("c") ? QStringList{"text.generate"} : QStringList{"image.restore"};
+            return id == QLatin1String("c") ? QList<QStringList>{{"text.generate"}} : QList<QStringList>{{"image.restore"}};
         };
         const PinOutcome outcome = pinNodes(document, {"a", "b", "c"}, "gx10", all, capabilities);
         QCOMPARE(outcome.pinned, (QStringList{"a", "b"}));
@@ -232,7 +233,7 @@ private slots:
         document.layout = QJsonObject{{"nodes", QJsonObject{{"a", QJsonObject{{"host_pin", QJsonObject{{"host", "gx10"}, {"by", "m.model"}}}}}}}};
         const QList<Candidate> all{candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"image.restore"}),
                                    candidate("Pod", "runpod", "http://pod.example:8787", {"image.restore"})};
-        const CapabilitiesOf capabilities = [](const QString &) { return QStringList{"image.restore"}; };
+        const CapabilitiesOf capabilities = [](const QString &) { return QList<QStringList>{{"image.restore"}}; };
         pinNodes(document, {"a"}, "Pod", all, capabilities);
         QCOMPARE(document.graph.nodes.value("a").provider, QStringLiteral("Pod"));
         QVERIFY(!document.layout.value("nodes").toObject().value("a").toObject().contains("host_pin"));
@@ -246,10 +247,37 @@ private slots:
         n.type = QStringLiteral("g");
         document.graph.nodes.insert("grp", n);
         const QList<Candidate> all{candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"image.restore"})};
-        const CapabilitiesOf mixed = [](const QString &) { return QStringList{"image.restore", "text.generate"}; };
+        const CapabilitiesOf mixed = [](const QString &) { return QList<QStringList>{{"image.restore"}, {"text.generate"}}; };
         QCOMPARE(pinNodes(document, {"grp"}, "gx10", all, mixed).refused, (QStringList{"grp"}));
-        const CapabilitiesOf alike = [](const QString &) { return QStringList{"image.restore", "image.restore"}; };
+        const CapabilitiesOf alike = [](const QString &) { return QList<QStringList>{{"image.restore"}, {"latent.sample", "image.restore"}}; };
         QCOMPARE(pinNodes(document, {"grp"}, "gx10", all, alike).pinned, (QStringList{"grp"}));
+    }
+
+    void requestForReadsWhichPinsTakeEachModel() {
+        World world;
+        world.type("fugue/staged2",
+                   "'capabilities': ['text.encode'],"
+                   "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                   "'outputs': [{'name': 'text', 'type': 'text'}]",
+                   nullptr);
+        const QJsonObject onHost{{"resource", "fugue/lora"}, {"hash", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, {"name", "a.safetensors"}};
+        const QJsonObject both{{"resource", "fugue/lora"}, {"hash", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, {"name", "b.safetensors"}};
+        const QJsonObject followed{{"resource", "fugue/lora"}, {"hash", "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, {"name", "c.safetensors"}};
+        const auto stage = [](const QJsonObject &handle, const QString &pin) {
+            QJsonObject made = node("fugue/staged2", {{"model", handle}}, pin);
+            made.insert("version", "1.0.0");
+            return made;
+        };
+        const Result<Document> document = Document::fromJson(QJsonObject{
+            {"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{{"a", stage(onHost, "gx10")}, {"b", stage(both, "gx10")}, {"c", stage(both, QString())},
+                                                                      {"d", stage(followed, QString())}}}}}});
+        QVERIFY2(document.ok(), qPrintable(document.errors().first().message));
+        const ReadinessRequest request = requestFor(*document, world.registry);
+        QCOMPARE(request.uses.value("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").pins, QStringList{"gx10"});
+        QVERIFY(!request.uses.value("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unpinned);
+        QCOMPARE(request.uses.value("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").pins, QStringList{"gx10"});
+        QVERIFY(request.uses.value("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unpinned); // used on gx10 and by a node that follows the workflow
+        QVERIFY(request.uses.value("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc").pins.isEmpty());
     }
 
     void describeCandidatesAsksEveryEnabledInstanceAndNotAStoppedPod() {

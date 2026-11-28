@@ -49,8 +49,13 @@ QList<RunTarget> workflowTargets(const QList<Candidate> &candidates);
 // This computer is the local helper's own instance (a stage) or a model server on this machine.
 QList<RunTarget> nodeTargets(const QList<Candidate> &candidates, const QString &capability);
 
-// What a node asks for: its capability, or none for a node no provider serves. A group instance asks for each of its inner nodes'.
-using CapabilitiesOf = std::function<QStringList(const QString &node)>;
+// What a node asks for, as its type declares it (NodeType::capabilities): one list per provider node, any of whose capabilities serves it
+// (a sampler that does three stages lists three). Nothing for a node no provider serves. A group instance has one list for each provider
+// node inside it.
+using CapabilitiesOf = std::function<QList<QStringList>(const QString &node)>;
+
+// Whether the target can serve every list of `needs` (a node that needs nothing is not placed anywhere).
+bool canRunAll(const Candidate &candidate, const QList<QStringList> &needs);
 
 struct PinOutcome {
     QStringList pinned;  // the nodes now pinned to the target (or cleared, for Automatic)
@@ -58,7 +63,7 @@ struct PinOutcome {
 };
 
 // Pins `nodes` of `document` to `target` (an instance name; empty clears the pin), all or none of each node: a node whose capabilities the
-// target cannot all serve is refused. The pin is the person's own: the host-pin marker a model pick left is dropped, so nothing removes
+// target cannot serve is refused. The pin is the person's own: the host-pin marker a model pick left is dropped, so nothing removes
 // it later. A group instance takes the pin as one node, which its inner nodes inherit; it is refused when any inner node cannot run there.
 PinOutcome pinNodes(Document &document, const QStringList &nodes, const QString &target, const QList<Candidate> &candidates,
                     const CapabilitiesOf &capabilitiesOf);

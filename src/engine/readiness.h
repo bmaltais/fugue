@@ -64,6 +64,14 @@ struct ReadinessRequest {
     // The workflow's "Run on" (#405): a host's name. The models the helper-run nodes read are then counted by that host's list, not by this
     // machine's files, and each it lacks is a row to get on it (`hostOnly`). Empty, "auto" and "local": the plan is as it was.
     QString runOn;
+    // Which targets read each model (#405), by its hash: the instance names the nodes that take it are pinned to, and whether any node that
+    // takes it is not pinned (it follows the workflow's Run on). A model no entry says anything of is `unpinned`. Readiness splits it: a pin
+    // that names a host counts that host's list, any other keeps the model's check on this machine.
+    struct ModelUse {
+        QStringList pins;
+        bool unpinned = false;
+    };
+    QMap<QString, ModelUse> uses;
     bool runsOnHost() const { return !runOn.isEmpty() && runOn != QLatin1String("auto") && runOn != QLatin1String("local"); }
 };
 

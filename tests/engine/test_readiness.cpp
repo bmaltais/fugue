@@ -296,6 +296,49 @@ private slots:
         QCOMPARE(onHost, QStringLiteral("gx10"));
     }
 
+    // #405: a node pinned to a host counts that host's list for the models it takes, a node pinned to this machine's helper or a model
+    // server reads the file here, and a model used on two targets is needed on both.
+    void aModelUsedOnTwoTargetsIsCheckedOnBoth() {
+        QVERIFY(QDir().mkpath(models() + "/loras"));
+        QFile local(models() + "/loras/a.safetensors");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.write(m_bytes);
+        local.close();
+        const QJsonObject here = model("a.safetensors", m_bytes, "/a.safetensors", m_bytes.size());
+        const QString hash = here.value("hash").toString();
+        ReadinessRequest r;
+        r.models = QJsonArray{here};
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) {
+            return QList<HostFetchOffer>{{QStringLiteral("Pod"), qint64(50) << 30}, {QStringLiteral("gx10"), qint64(50) << 30}};
+        };
+        e.hostHas = [](const QString &host, const QJsonObject &) {
+            return host == QLatin1String("gx10") || host == QLatin1String("Pod") ? HostHas::Lacks : HostHas::NotAHost;
+        };
+
+        r.uses.insert(hash, {{QStringLiteral("Pod"), QStringLiteral("gx10")}, false}); // two hosts, nothing on this machine
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 2);
+        QStringList on;
+        for (const ReadinessModel &row : plan.models) {
+            QVERIFY(row.hostOnly);
+            on << row.fetchOn;
+        }
+        QCOMPARE(on, (QStringList{"Pod", "gx10"}));
+        QCOMPARE(plan.downloadBytes, qint64(0));
+
+        r.uses.insert(hash, {{QStringLiteral("This machine")}, false}); // a node on this machine's own instance: the file here counts
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty());
+
+        r.uses.insert(hash, {{QStringLiteral("gx10")}, true}); // a pinned node and one that follows the workflow (here): both are checked
+        QVERIFY(QFile::remove(models() + "/loras/a.safetensors"));
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 2);
+        QVERIFY(plan.models.at(0).hostOnly);
+        QCOMPARE(plan.models.at(0).fetchOn, QStringLiteral("gx10"));
+        QVERIFY(!plan.models.at(1).hostOnly); // the download here
+    }
+
     // #594: a model only another branch of a Switch holds is a non-blocking row apart: not in the models, the totals, the headline
     // or empty(); a missing one with no source is no problem; chosen by the person it is a row like the others, marked optional.
     void anOptionalModelIsListedApartAndCostsNothingUntilChosen() {

@@ -55,6 +55,12 @@ bool canRunCapability(const Candidate &candidate, const QString &capability) {
     return isHelperKind(candidate.instance) && helperCapabilities().contains(capability);
 }
 
+bool canRunAll(const Candidate &candidate, const QList<QStringList> &needs) {
+    return !needs.isEmpty() && std::all_of(needs.cbegin(), needs.cend(), [&](const QStringList &anyOf) {
+        return std::any_of(anyOf.cbegin(), anyOf.cend(), [&](const QString &capability) { return canRunCapability(candidate, capability); });
+    });
+}
+
 QList<RunTarget> workflowTargets(const QList<Candidate> &candidates) {
     QList<RunTarget> targets;
     targets.append({QString(), QStringLiteral("auto"), QStringLiteral("unknown"), QString()});
@@ -91,10 +97,7 @@ PinOutcome pinNodes(Document &document, const QStringList &nodes, const QString 
         if (!document.graph.nodes.contains(id))
             continue;
         if (!target.isEmpty()) {
-            const QStringList capabilities = capabilitiesOf ? capabilitiesOf(id) : QStringList();
-            const bool all = chosen && !capabilities.isEmpty()
-                             && std::all_of(capabilities.cbegin(), capabilities.cend(), [&](const QString &c) { return canRunCapability(*chosen, c); });
-            if (!all) {
+            if (!chosen || !capabilitiesOf || !canRunAll(*chosen, capabilitiesOf(id))) {
                 outcome.refused << id;
                 continue;
             }

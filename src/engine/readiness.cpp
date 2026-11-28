@@ -57,6 +57,55 @@ QString sourceText(const PackSource &source) {
 
 QString packName(const PackSummary &pack) { return pack.name.isEmpty() ? pack.id : pack.name; }
 
+// Which pins read each model (#405): from every node that takes a model (a type with capabilities), back through the links of its
+// Resource ports to the nodes that hold the handle, in the groups' definitions too, where an instance's pin covers its inner nodes.
+void collectUses(const Document &document, const Registry &registry, const Nodes &nodes, const QString &id, const QString &pin,
+                 QSet<QString> &seen, QMap<QString, ReadinessRequest::ModelUse> &uses) {
+    if (seen.contains(id))
+        return;
+    seen.insert(id);
+    const auto found = nodes.constFind(id);
+    if (found == nodes.constEnd())
+        return;
+    const NodeType *type = registry.nodeTypeFor(found->type, found->version.major);
+    for (auto input = found->inputs.cbegin(); input != found->inputs.cend(); ++input) {
+        if (input->kind() == InputValue::Kind::Resource) {
+            const QString hash = input->handle().value(QStringLiteral("hash")).toString();
+            if (hash.isEmpty())
+                continue;
+            ReadinessRequest::ModelUse &use = uses[hash];
+            if (pin.isEmpty())
+                use.unpinned = true;
+            else if (!use.pins.contains(pin))
+                use.pins << pin;
+        } else if (input->kind() == InputValue::Kind::Link && type) {
+            const auto spec = std::find_if(type->inputs.cbegin(), type->inputs.cend(), [&](const InputSpec &each) { return each.name == input.key(); });
+            if (spec != type->inputs.cend() && registry.portKind(spec->type.type) == PortKind::Resource)
+                collectUses(document, registry, nodes, input->from().node, pin, seen, uses);
+        }
+    }
+    if (const GroupDefinition *group = document.group(found->type))
+        for (auto inner = group->nodes.cbegin(); inner != group->nodes.cend(); ++inner) {
+            const NodeType *innerType = registry.nodeTypeFor(inner->type, inner->version.major);
+            if (innerType && !innerType->capabilities.toArray().isEmpty()) {
+                QSet<QString> insideSeen;
+                collectUses(document, registry, group->nodes, inner.key(), pin, insideSeen, uses);
+            }
+        }
+}
+
+QMap<QString, ReadinessRequest::ModelUse> usesOf(const Document &document, const Registry &registry) {
+    QMap<QString, ReadinessRequest::ModelUse> uses;
+    for (auto it = document.graph.nodes.cbegin(); it != document.graph.nodes.cend(); ++it) {
+        const NodeType *type = registry.nodeTypeFor(it->type, it->version.major);
+        if (!document.group(it->type) && !(type && !type->capabilities.toArray().isEmpty()))
+            continue;
+        QSet<QString> seen;
+        collectUses(document, registry, document.graph.nodes, it.key(), it->provider.isEmpty() ? document.graph.provider : it->provider, seen, uses);
+    }
+    return uses;
+}
+
 } // namespace
 
 ReadinessRequest requestFor(const Document &document, const Registry &registry, const QList<CarriedPack> &carried,
@@ -65,6 +114,7 @@ ReadinessRequest requestFor(const Document &document, const Registry &registry, 
     request.models = modelsToHave(document, registry); // not a model only a Switch's lazy side holds (#557)
     request.optionalModels = optionalModels(document, registry); // offered apart (#594)
     request.runOn = document.graph.runOn; // "Run on" a host counts that host's models (#405)
+    request.uses = usesOf(document, registry);                // and so does a node pinned to one
     const QStringList needed = packsNeeded(document, registry);
     const QJsonObject recorded = document.requirements.value(QStringLiteral("packs")).toObject();
     for (const PackUse &use : TrustStore::packsUsed(document, registry)) {
@@ -409,57 +459,88 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
     plan.destinations = library.downloadRoots(types);
     // One row per missing model, from `entries`. An optional model (#594) that cannot be got (no source, no place) is left out
     // quietly: nothing is lost by it, so there is no problem to report; one the person chose is a row like the others.
-    const auto addRows = [&](const QJsonArray &entries, bool optional) {
-        // "Run on" a host (#405): that host's list counts, not this machine's files. Each model it lacks is a row to get on it, even when
-        // the file is here; nothing is downloaded here for the nodes that run there.
-        if (!optional && request.runsOnHost()) {
-            bool unknown = !env.hostHas;
-            for (const QJsonValue value : entries) {
+    const auto addRows = [&](const QJsonArray &wanted, bool optional) {
+        // Where each model is wanted (#405): a node pinned to a host reads it there, a workflow that runs on a host sends its stages there,
+        // and any other node reads this machine's file. A model on two targets is checked on both: the host's list for each host it goes to
+        // (a row to get it there, even when the file is here) and this machine's files for the nodes that stay.
+        QJsonArray entries = wanted;
+        if (!optional && (request.runsOnHost() || (!request.uses.isEmpty() && env.hostHas))) {
+            entries = QJsonArray();
+            bool unknown = false;
+            for (const QJsonValue value : wanted) {
                 const QJsonObject entry = value.toObject();
                 QJsonObject handle = entry;
                 const QString source = handle.take(QStringLiteral("source")).toString();
                 const QJsonValue sizeValue = handle.take(QStringLiteral("size"));
-                if (handle.value(QStringLiteral("hash")).toString().isEmpty() || !env.hostHas)
-                    continue;
-                const HostHas has = env.hostHas(request.runOn, handle);
-                if (has == HostHas::Unknown) {
-                    unknown = true;
-                    continue;
-                }
-                if (has == HostHas::Has)
-                    continue;
-                const QString name = handle.value(QStringLiteral("name")).toString();
-                const qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;
-                ReadinessModel row;
-                row.name = name;
-                row.resource = handle.value(QStringLiteral("resource")).toString();
-                row.size = size;
-                row.entry = entry;
-                row.sourceUrl = source;
-                row.hostOnly = true;
-                if (const std::optional<PortType> type = PortType::parse(row.resource))
-                    row.hostFolder = library.layoutFolderName(*type);
-                if (!source.isEmpty() && env.hostFetch && !row.hostFolder.isEmpty())
-                    for (const HostFetchOffer &offer : env.hostFetch(QUrl(source), size))
-                        if (offer.host == request.runOn)
-                            row.fetchOffers.append(offer);
-                if (row.fetchOffers.isEmpty()) {
-                    plan.problems << problem(QStringLiteral("model_missing"),
-                                             source.isEmpty() ? QStringLiteral("%1 does not have %2, and it has no source to get it from.").arg(request.runOn, name)
-                                                              : QStringLiteral("%1 does not have %2 and cannot fetch it itself (its helper needs a cache, room and this source in its allow-list).").arg(request.runOn, name),
-                                             QStringLiteral("Put the file in %1's model folder, or run on this computer.").arg(request.runOn));
+                const QString hash = handle.value(QStringLiteral("hash")).toString();
+                if (hash.isEmpty()) {
+                    if (!request.runsOnHost())
+                        entries.append(entry);
                     continue;
                 }
-                row.fetchOn = request.runOn;
-                row.host = QUrl(source).host();
-                row.entry.insert(QStringLiteral("host_pin"), QJsonObject{{"host", request.runOn}, {"by", "run_on"}});
-                plan.models.append(row);
+                const ReadinessRequest::ModelUse use = request.uses.value(hash, ReadinessRequest::ModelUse{{}, true});
+                QStringList hosts;
+                bool here = false;
+                const auto toHost = [&](const QString &pin) {
+                    if (!hosts.contains(pin))
+                        hosts << pin;
+                };
+                if (use.unpinned) {
+                    if (request.runsOnHost())
+                        toHost(request.runOn);
+                    else
+                        here = true;
+                }
+                for (const QString &pin : use.pins) {
+                    if (request.runsOnHost() && pin == request.runOn)
+                        toHost(pin);
+                    else if (env.hostHas && env.hostHas(pin, handle) != HostHas::NotAHost)
+                        toHost(pin);
+                    else
+                        here = true;
+                }
+                if (here || hosts.isEmpty())
+                    entries.append(entry);
+                for (const QString &host : std::as_const(hosts)) {
+                    const HostHas has = env.hostHas ? env.hostHas(host, handle) : HostHas::Unknown;
+                    if (has == HostHas::Unknown) {
+                        unknown = true;
+                        continue;
+                    }
+                    if (has == HostHas::Has)
+                        continue;
+                    const QString name = handle.value(QStringLiteral("name")).toString();
+                    const qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;
+                    ReadinessModel row;
+                    row.name = name;
+                    row.resource = handle.value(QStringLiteral("resource")).toString();
+                    row.size = size;
+                    row.entry = entry;
+                    row.sourceUrl = source;
+                    row.hostOnly = true;
+                    if (const std::optional<PortType> type = PortType::parse(row.resource))
+                        row.hostFolder = library.layoutFolderName(*type);
+                    if (!source.isEmpty() && env.hostFetch && !row.hostFolder.isEmpty())
+                        for (const HostFetchOffer &offer : env.hostFetch(QUrl(source), size))
+                            if (offer.host == host)
+                                row.fetchOffers.append(offer);
+                    if (row.fetchOffers.isEmpty()) {
+                        plan.problems << problem(QStringLiteral("model_missing"),
+                                                 source.isEmpty() ? QStringLiteral("%1 does not have %2, and it has no source to get it from.").arg(host, name)
+                                                                  : QStringLiteral("%1 does not have %2 and cannot fetch it itself (its helper needs a cache, room and this source in its allow-list).").arg(host, name),
+                                                 QStringLiteral("Put the file in %1's model folder, or run on this computer.").arg(host));
+                        continue;
+                    }
+                    row.fetchOn = host;
+                    row.host = QUrl(source).host();
+                    row.entry.insert(QStringLiteral("host_pin"), QJsonObject{{"host", host}, {"by", "run_on"}});
+                    plan.models.append(row);
+                }
             }
             if (unknown)
                 plan.problems << problem(QStringLiteral("provider_unreachable"),
-                                         QStringLiteral("%1's model list is not known right now, so Get ready cannot say what it has.").arg(request.runOn),
-                                         QStringLiteral("Start %1 (or its helper) and open Get ready again.").arg(request.runOn));
-            return;
+                                         QStringLiteral("A host's model list is not known right now, so Get ready cannot say what it has."),
+                                         QStringLiteral("Start the host (or its helper) and open Get ready again."));
         }
         const QList<MissingModel> absent = library.missing(entries, hashes);
         HostAvailability onHosts; // one host with every missing model of this list, else why none counts
