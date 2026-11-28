@@ -3,12 +3,13 @@ import QtQuick
 import Fugue
 import "../kit"
 
-// The RunPod rows of a provider's tray (spec 8.12; docs/ui-ergonomics.md 2026-11-28), under the card's Key: one setup read top to
-// bottom that ends in its action. The GPUs (the catalog loads by itself once there is a key, and a first GPU is chosen, so key and
-// Start is the whole setup), a network volume folded away, the budget and the idle stop with their defaults shown as values, the
-// rare settings under Advanced, and last Start with one line of what it starts. Start asks first, right there, with every GPU and its
-// price, because it spends money; while a pod starts or runs the same place shows it, with what it costs, and Stop. Tab follows the
-// rows top to bottom; Escape takes the question back.
+// The RunPod rows of a provider's tray (spec 8.12; docs/ui-ergonomics.md 2026-11-28 and 2026-11-29), under the card's Key: one setup
+// read top to bottom that ends in its action. The GPUs as one line (the choice in order, its VRAM and price range) with Change…, which
+// opens the picker (GpuPickerDialog.qml, on the page); the catalog loads by itself once there is a key, and a first GPU is chosen, so
+// key and Start is the whole setup. Then a network volume folded away, the budget and the idle stop with their defaults shown as
+// values, the rare settings under Advanced, and last Start with one line of what it starts. Start asks first, right there, with every
+// GPU and its price, because it spends money; while a pod starts or runs the same place shows it, with what it costs, and Stop. Tab
+// follows the rows top to bottom; Escape takes the question back.
 Column {
     id: rows
     required property var provider    // the card's entry of SettingsModel.providers
@@ -23,6 +24,7 @@ Column {
     signal edited(string field, string value)
     signal storageToggled()
     signal advancedToggled()
+    signal pickGpus() // Change…: the page opens the picker for this instance
 
     readonly property string podName: provider.name
     readonly property var podStatus: readStatus()
@@ -33,6 +35,13 @@ Column {
     readonly property var chosen: chosenGpus()
     readonly property bool needsKey: !provider.keySet
     readonly property bool needsGpu: chosen.length === 0
+    readonly property string gpuLine: { void rows.provider; void rows.runpod.gpus; return rows.runpod.gpuSummary(rows.podName) }
+    // Why Change… cannot open now; empty when it can.
+    readonly property string gpuRefusal: needsKey ? qsTr("Paste your RunPod key first")
+                                         : runpod.gpusState === "loading" ? qsTr("Asking RunPod for its GPUs and prices…")
+                                         : runpod.gpus.length === 0 ? qsTr("RunPod's list did not come; try the refresh")
+                                         : up || held ? qsTr("Stop the pod to change its GPUs")
+                                         : confirming ? qsTr("Answer the question below first") : ""
     readonly property string summary: { void rows.provider; void rows.runpod.gpus; return rows.runpod.startSummary(rows.podName) }
     // What Start still needs, said where Start is; empty when it can start.
     readonly property string missing: locked ? qsTr("Fix providers.json first")
@@ -55,10 +64,6 @@ Column {
         return (f.value ?? "") !== "" ? f.value : (f.defaultValue ?? "")
     }
     function chosenGpus() { return fieldValue("gpus").split(",").map(s => s.trim()).filter(s => s !== "") }
-    function toggleGpu(id) {
-        const next = chosen.includes(id) ? chosen.filter(g => g !== id) : chosen.concat([id])
-        edited("gpus", next.join(","))
-    }
     function askToStart() {
         if (!startChip.dimmed)
             runpod.prepareStart(podName)
@@ -72,18 +77,16 @@ Column {
     // The GPUs load by themselves as soon as there is a key (and again for another key or cloud); the rows are made again on each change.
     Component.onCompleted: if (!needsKey) runpod.ensureGpus(podName)
 
-    // --- the GPUs -----------------------------------------------------------------------------
+    // --- the GPUs: one line, and Change… opens the picker (GpuPickerDialog.qml on the page) ---------
 
     KitRow {
         objectName: "runpodGpus"
         look: rows.look
         label: qsTr("GPU")
-        hint: rows.needsKey ? qsTr("Shown with their prices once the key is in")
+        hint: rows.needsKey ? qsTr("Chosen from RunPod's list once the key is in")
               : rows.runpod.gpusState === "loading" ? qsTr("Asking RunPod for its GPUs and prices…")
               : rows.runpod.gpusState === "failed" ? rows.runpod.message
-              : rows.up ? qsTr("A change is for the next start")
-              : rows.chosen.length > 1 ? qsTr("Tried in this order until one is free; tap one to add it or take it out")
-              : qsTr("Tap others to have them tried, in that order, when this one is taken")
+              : rows.gpuLine !== "" ? rows.gpuLine : qsTr("None chosen yet")
         hintLines: 2
         KitChip {
             objectName: "runpodGpusLoad"
@@ -94,37 +97,13 @@ Column {
             tip: rows.needsKey ? qsTr("Paste your RunPod key first") : qsTr("Ask RunPod again for its GPUs and prices")
             onTapped: if (!dimmed) rows.runpod.loadGpus(rows.podName)
         }
-    }
-    Item {
-        visible: rows.runpod.gpus.length > 0
-        width: parent.width
-        height: visible ? flow.height + 3 * rows.u : 0
-        Flow {
-            id: flow
-            x: rows.look.params.rowPadLeft * rows.u
-            y: 0.5 * rows.u
-            width: parent.width - (rows.look.params.rowPadLeft + rows.look.params.rowPadRight) * rows.u
-            spacing: 1.5 * rows.u
-            Repeater {
-                model: rows.runpod.gpus
-                delegate: KitChip {
-                    required property var modelData
-                    required property int index
-                    readonly property int place: rows.chosen.indexOf(modelData.id)
-                    objectName: "runpodGpu-" + index
-                    look: rows.look
-                    dimmed: rows.confirming // the question names this list: it stays as it was shown
-                    success: place >= 0
-                    mark: place >= 0 ? String(place + 1) : ""
-                    text: qsTr("%1 · %2 GB · %3").arg(modelData.name).arg(modelData.memoryGb).arg(modelData.priceText)
-                    tip: rows.confirming ? qsTr("Answer the question below first")
-                         : modelData.availability !== "" ? qsTr("Availability: %1").arg(modelData.availability.toLowerCase()) : modelData.id
-                    Accessible.checkable: true
-                    Accessible.checked: place >= 0
-                    Accessible.name: place >= 0 ? qsTr("%1, choice %2").arg(text).arg(place + 1) : text
-                    onTapped: if (!dimmed) rows.toggleGpu(modelData.id)
-                }
-            }
+        KitChip {
+            objectName: "runpodGpusChange"
+            look: rows.look
+            text: qsTr("Change…")
+            dimmed: rows.gpuRefusal !== ""
+            tip: rows.gpuRefusal !== "" ? rows.gpuRefusal : qsTr("Choose the GPUs to try, in order, from RunPod's list")
+            onTapped: if (!dimmed) rows.pickGpus()
         }
     }
 

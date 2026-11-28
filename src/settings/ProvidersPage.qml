@@ -568,6 +568,10 @@ ColumnLayout {
                         storageOpen: page.storageOpen[row.modelData.name] === true
                         advancedOpen: row.advancedShown
                         onStorageToggled: page.storageOpen = page.flip(page.storageOpen, row.modelData.name)
+                        onPickGpus: {
+                            const cloud = row.modelData.fields.find(f => f.name === "cloud")
+                            gpuPicker.openFor(row.modelData.name, cloud && cloud.value !== "" ? cloud.value : "SECURE")
+                        }
                         onAdvancedToggled: page.advancedOpen = page.flip(page.advancedOpen, row.modelData.name)
                         onEdited: (field, text) => page.edit(() => page.model.setProviderField(row.index, field, text),
                                                              field === "name" ? {from: row.modelData.name, to: text.trim()} : undefined)
@@ -742,6 +746,17 @@ ColumnLayout {
                     }
                 }
             }
+        }
+    }
+
+    // RunPod's GPU picker: one for the page, opened by a RunPod row's Change…; OK writes the choice in one change.
+    GpuPickerDialog {
+        id: gpuPicker
+        runpod: page.model.runpod
+        onAccepted: (name, gpus) => {
+            const at = page.model.providers.findIndex(p => p.name === name)
+            if (at >= 0)
+                page.edit(() => page.model.setProviderField(at, "gpus", gpus))
         }
     }
 

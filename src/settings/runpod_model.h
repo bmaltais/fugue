@@ -18,6 +18,7 @@
 #include <optional>
 
 #include "engine/runpod.h"
+#include "settings/runpod_gpu_picker.h"
 
 namespace fugue {
 
@@ -37,6 +38,7 @@ class RunPodModel : public QObject {
     Q_PROPERTY(QString podRunningText READ podRunningText NOTIFY upChanged) // "A RunPod pod is running ($0.69/h, $0.14 so far)"
     Q_PROPERTY(bool volumeBusy READ volumeBusy NOTIFY questionChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)  // the last line of progress or the last failure, for the row
+    Q_PROPERTY(fugue::RunPodGpuPicker *picker READ picker CONSTANT) // the GPU picker's table and choice (RunPodGpuPicker.qml)
 
 public:
     // `instances` gives the providers as the page holds them; `http` and `options` are for a test.
@@ -56,6 +58,7 @@ public:
     QString stopError() const { return m_stopError; }
     QString podRunningText() const;
     bool volumeBusy() const { return m_volumeBusy; }
+    RunPodGpuPicker *picker() { return &m_picker; }
 
     // The instances changed: a RunPod is made for each runpod instance (and the ones that are gone dropped), and each begins its checks.
     void refresh();
@@ -76,6 +79,10 @@ public:
     // One line of what Start would start, from the settings and the catalog: "RTX 4090 at $0.69 per hour · ends at $2.00 or after 10 idle
     // minutes". Empty with no GPU chosen.
     Q_INVOKABLE QString startSummary(const QString &name) const;
+    // The GPU row's line: the chosen GPUs in order with VRAM, and their price range (RunPodGpuPicker::summary).
+    Q_INVOKABLE QString gpuSummary(const QString &name) const;
+    // Fills the picker with the catalog and instance `name`'s choice, filters cleared.
+    Q_INVOKABLE void openPicker(const QString &name);
     Q_INVOKABLE void start(const QString &name);
     Q_INVOKABLE void stop(const QString &name);
     Q_INVOKABLE void createVolume(const QString &name, int sizeGb, const QString &dataCenter);
@@ -107,6 +114,8 @@ private:
     int m_tick = 0;
     QSet<QString> m_up;
     QVariantList m_gpus;
+    QList<RunPodGpu> m_catalog; // the same, as the engine gives it
+    RunPodGpuPicker m_picker;
     QString m_gpusState;
     QString m_gpusAsked;      // the key and cloud the catalog was asked with: ensureGpus() asks again when either changes
     QSet<QString> m_defaulted; // the instances given their first GPU this session: one that clears its list keeps it empty

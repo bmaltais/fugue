@@ -2863,11 +2863,12 @@ helper is a long-lived server with a loaded model and jobs of minutes). The fact
 | `container_disk_gb` | Default 40. |
 
 **The window (2026-11-28, docs/ui-ergonomics.md).** Settings > Providers > RunPod is one setup read top to bottom that ends in its
-action: Key, GPU (the catalog loads once a key is there; chosen GPUs green and numbered in their order), "Keep models between pods
+action: Key, GPU (the catalog loads once a key is there; one line with the chosen GPUs in order and their price range, and Change…, a
+picker with search, VRAM and price filters, a sortable table and the ordered choice; `settings/runpod_gpu_picker.h`), "Keep models between pods
 (optional)" (the volume), Budget and Stop when idle (their defaults shown as values; a value equal to the default is not stored, so the
 image follows the build), Advanced (cloud, image, container disk, name), then Start with one line of what it starts. Start's question
 opens in that place, the focus on Cancel; while a pod starts or runs the same place shows it and Stop. The window has no Terminate (it
-was Stop under another name); the key, the name and Remove are dimmed while a pod is recorded.
+was Stop under another name); the key, the name, the GPUs and Remove are dimmed while a pod is recorded.
 
 **Lifecycle (revised 2026-11-28 after review; coordinator decisions, overturnable).**
 - **No automatic start (v1).** A pod starts only by Start in the window or `fugue runpod start` on a terminal, after a question that lists every candidate GPU in order with its price per hour (from the catalog at that moment; a GPU with no price refuses the start), the

@@ -16,7 +16,9 @@
 #include "engine/runpod.h"
 #include "../engine/fake_http.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include "../test_shard.h"
 
 using namespace canvas_test;
@@ -42,6 +44,34 @@ QQuickItem *find(QQuickWindow *window, const QString &name) {
     while (root->parentItem())
         root = root->parentItem();
     return visibleItem(root, name);
+}
+
+// RunPod's catalog as it looks (GPU ids and VRAM from docs.runpod.io/references/gpu-types; Secure prices of the right order, made up):
+// 33 GPUs, enough to show what a picker is for.
+QByteArray realisticCatalog() {
+    struct Gpu { const char *id, *name; int gb; double price; const char *availability; };
+    const Gpu gpus[] = {
+        {"NVIDIA GeForce RTX 3070", "RTX 3070", 8, 0.13, "LOW"}, {"NVIDIA GeForce RTX 3080", "RTX 3080", 10, 0.17, "LOW"},
+        {"NVIDIA GeForce RTX 3080 Ti", "RTX 3080 Ti", 12, 0.18, "LOW"}, {"NVIDIA RTX A4000", "RTX A4000", 16, 0.25, "HIGH"},
+        {"NVIDIA RTX 2000 Ada Generation", "RTX 2000 Ada", 16, 0.24, "MEDIUM"}, {"NVIDIA GeForce RTX 4080", "RTX 4080", 16, 0.34, "MEDIUM"},
+        {"NVIDIA GeForce RTX 4080 SUPER", "RTX 4080 SUPER", 16, 0.36, "LOW"}, {"NVIDIA GeForce RTX 5080", "RTX 5080", 16, 0.43, "LOW"},
+        {"Tesla V100-PCIE-16GB", "Tesla V100", 16, 0.29, "LOW"}, {"NVIDIA RTX 4000 Ada Generation", "RTX 4000 Ada", 20, 0.26, "HIGH"},
+        {"NVIDIA RTX A4500", "RTX A4500", 20, 0.27, "MEDIUM"}, {"NVIDIA RTX A5000", "RTX A5000", 24, 0.29, "HIGH"},
+        {"NVIDIA GeForce RTX 3090", "RTX 3090", 24, 0.22, "NONE"}, {"NVIDIA GeForce RTX 3090 Ti", "RTX 3090 Ti", 24, 0.49, "LOW"},
+        {"NVIDIA L4", "L4", 24, 0.43, "HIGH"}, {"NVIDIA A30", "A30", 24, 0.39, "LOW"}, {"NVIDIA GeForce RTX 4090", "RTX 4090", 24, 0.69, "HIGH"},
+        {"NVIDIA GeForce RTX 5090", "RTX 5090", 32, 0.94, "MEDIUM"}, {"NVIDIA RTX 5000 Ada Generation", "RTX 5000 Ada", 32, 0.86, "LOW"},
+        {"NVIDIA RTX A6000", "RTX A6000", 48, 0.49, "HIGH"}, {"NVIDIA A40", "A40", 48, 0.40, "MEDIUM"}, {"NVIDIA L40", "L40", 48, 0.99, "LOW"},
+        {"NVIDIA L40S", "L40S", 48, 0.86, "HIGH"}, {"NVIDIA RTX 6000 Ada Generation", "RTX 6000 Ada", 48, 0.77, "MEDIUM"},
+        {"NVIDIA A100 80GB PCIe", "A100 PCIe", 80, 1.64, "MEDIUM"}, {"NVIDIA A100-SXM4-80GB", "A100 SXM", 80, 1.74, "LOW"},
+        {"NVIDIA H100 PCIe", "H100 PCIe", 80, 2.39, "LOW"}, {"NVIDIA H100 80GB HBM3", "H100 SXM", 80, 2.69, "HIGH"},
+        {"NVIDIA H100 NVL", "H100 NVL", 94, 2.79, "LOW"}, {"NVIDIA H200", "H200 SXM", 141, 3.59, "MEDIUM"},
+        {"NVIDIA RTX PRO 6000 Blackwell Server Edition", "RTX PRO 6000", 96, 1.79, "LOW"}, {"NVIDIA B200", "B200", 180, 5.99, "LOW"},
+        {"AMD Instinct MI300X OAM", "MI300X", 192, 2.49, "LOW"}};
+    QJsonArray list;
+    for (const Gpu &gpu : gpus)
+        list.append(QJsonObject{{"id", gpu.id}, {"name", gpu.name}, {"memory", gpu.gb}, {"secure", true},
+                                {"price", QJsonObject{{"secure", gpu.price}}}, {"availability", gpu.availability}});
+    return QJsonDocument(QJsonObject{{"gpus", list}}).toJson(QJsonDocument::Compact);
 }
 
 QPoint centerOf(QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint(); }
@@ -787,10 +817,7 @@ private slots:
         fugue::test::FakeHttpServer runpod;
         QVERIFY(runpod.listen());
         runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
-            return fugue::test::HttpResponse{200, R"({"gpus":[
-                {"id":"NVIDIA RTX A4000","name":"RTX A4000","memory":16,"secure":true,"price":{"secure":0.25},"availability":"HIGH"},
-                {"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"},
-                {"id":"NVIDIA A100 80GB PCIe","name":"A100","memory":80,"secure":true,"price":{"secure":1.64},"availability":"LOW"}]})"};
+            return fugue::test::HttpResponse{200, realisticCatalog()};
         });
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
         App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
@@ -825,23 +852,56 @@ private slots:
         shot("1-empty");
         shot("1-empty-end", NEED("runpodStart")); // the end of the setup: Start, and what it waits for
 
-        // The key is all a person types: the catalog comes by itself and the cheapest GPU with 24 GB is chosen, first.
+        // The key is all a person types: the catalog comes by itself and the cheapest available GPU with 24 GB is chosen, first; the
+        // GPU row is one line (no list of 33 chips).
         QCOMPARE(app.settings.setProviderField(row, "key", "rpa_NOTAREALKEY123"), QString());
         QTRY_COMPARE(app.settings.providers().at(row).toMap().value("keySet").toBool(), true);
-        QQuickItem *gpu = NEED("runpodGpu-1");
-        QVERIFY(gpu->property("text").toString().contains("RTX 4090"));
-        QVERIFY(gpu->property("text").toString().contains("24 GB"));
-        QVERIFY(gpu->property("text").toString().contains("$0.69"));
-        QTRY_VERIFY(NEED("runpodGpu-1")->property("success").toBool());
-        QCOMPARE(NEED("runpodGpu-1")->property("mark").toString(), QString("1"));
-        QVERIFY(!NEED("runpodGpu-0")->property("success").toBool()); // 16 GB: cheaper, but too small for the default
+        QTRY_COMPARE(NEED("runpodGpus")->property("hint").toString(), QString("1. RTX A5000 24 GB · $0.29 per hour"));
         QTRY_VERIFY(!NEED("runpodStart")->property("dimmed").toBool());
-        QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("RTX 4090 at $0.69 per hour"));
+        QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("RTX A5000 at $0.29 per hour"));
         QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("$2.00"));
-        // A second GPU is tried after the first: green too, numbered 2.
-        click(app, NEED("runpodGpu-2"));
-        QTRY_COMPARE(NEED("runpodGpu-2")->property("mark").toString(), QString("2"));
         shot("2-ready", NEED("runpodStart"));
+
+        // Change… opens the picker with the focus in the search, which filters as you type; Down goes into the table, Space ticks the
+        // row (second in the order); Escape clears the search first; Enter is OK and writes the order.
+        click(app, NEED("runpodGpusChange"));
+        QQuickItem *search = NEED("runpodGpuSearch");
+        QTRY_VERIFY(search->property("hasFocus").toBool());
+        QQuickItem *table = NEED("runpodGpuTable");
+        QCOMPARE(table->property("count").toInt(), 33);
+        QTest::keyClick(app.window, Qt::Key_A);
+        QTest::keyClick(app.window, Qt::Key_6);
+        QTRY_COMPARE(table->property("count").toInt(), 1);
+        shot("5-picker-search");
+        QTest::keyClick(app.window, Qt::Key_Down);
+        QTRY_VERIFY(table->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Space);
+        QTRY_COMPARE(app.settings.runpod()->picker()->chosenIds(), (QStringList{"NVIDIA RTX A5000", "NVIDIA RTX A6000"}));
+        QTest::keyClick(app.window, Qt::Key_Escape); // clears the search, the picker stays
+        QTRY_COMPARE(table->property("count").toInt(), 33);
+        QVERIFY(find(app.window, "runpodGpuPickerCard"));
+        click(app, NEED("runpodGpuVram-24"));
+        QTRY_COMPARE(table->property("count").toInt(), 22);
+        NEED("runpodGpuOrder")->forceActiveFocus(Qt::TabFocusReason); // Alt+Down moves the first back: the A6000 is tried first
+        QTest::keyClick(app.window, Qt::Key_Down, Qt::AltModifier);
+        QTRY_COMPARE(app.settings.runpod()->picker()->chosenIds(), (QStringList{"NVIDIA RTX A6000", "NVIDIA RTX A5000"}));
+        app.settings.runpod()->picker()->move(0, 1); // and back, for the question below
+        shot("6-picker");
+        click(app, NEED("runpodGpuVram-48"));
+        QTRY_COMPARE(table->property("count").toInt(), 14);
+        shot("7-picker-48gb");
+        search->setProperty("text", "");
+        QMetaObject::invokeMethod(search, "focusField");
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(!find(app.window, "runpodGpuPickerCard"));
+        QTRY_COMPARE(NEED("runpodGpus")->property("hint").toString(), QString("1. RTX A5000 24 GB · 2. RTX A6000 48 GB · $0.29–$0.49 per hour"));
+        // Cancel leaves the settings as they were.
+        click(app, NEED("runpodGpusChange"));
+        QTRY_VERIFY(NEED("runpodGpuSearch")->property("hasFocus").toBool());
+        app.settings.runpod()->picker()->recommend(80);
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "runpodGpuPickerCard"));
+        QVERIFY(NEED("runpodGpus")->property("hint").toString().startsWith("1. RTX A5000"));
 
         // Enter on Start asks, with the focus on Cancel; Escape takes the question back.
         NEED("runpodStart")->forceActiveFocus(Qt::TabFocusReason);
@@ -850,10 +910,10 @@ private slots:
         QTRY_VERIFY(NEED("runpodConfirmCancel")->hasActiveFocus());
         QTRY_VERIFY(ask->property("hint").toString().contains("per second")); // after the catalog answered
         QVERIFY(ask->property("hint").toString().contains("RunPod"));
-        QVERIFY(ask->property("hint").toString().contains("1. NVIDIA GeForce RTX 4090 (24 GB), $0.69 per hour"));
-        QVERIFY(ask->property("hint").toString().contains("2. NVIDIA A100 80GB PCIe (80 GB), $1.64 per hour"));
+        QVERIFY(ask->property("hint").toString().contains("1. NVIDIA RTX A5000 (24 GB), $0.29 per hour"));
+        QVERIFY(ask->property("hint").toString().contains("2. NVIDIA RTX A6000 (48 GB), $0.49 per hour"));
         QVERIFY(ask->property("hint").toString().contains("ended when it has cost $2.00"));
-        QVERIFY(NEED("runpodGpu-1")->property("dimmed").toBool()); // the list it names stays as shown
+        QVERIFY(NEED("runpodGpusChange")->property("dimmed").toBool()); // the list it names stays as shown
         shot("3-confirm", ask);
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!find(app.window, "runpodConfirm"));
@@ -869,7 +929,7 @@ private slots:
         QVERIFY(saved.open(QIODevice::ReadOnly));
         const QByteArray text = saved.readAll();
         QVERIFY(!text.contains("NOTAREALKEY"));
-        QVERIFY(text.contains("RTX 4090"));
+        QVERIFY(text.contains("NVIDIA RTX A5000,NVIDIA RTX A6000"));
         QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
 
         // A pod that is up (as a restart finds it): the row says so, with its cost and Stop and Terminate.
@@ -892,6 +952,8 @@ private slots:
         QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
         QTRY_VERIFY(!NEED(QStringLiteral("providerKey-%1").arg(row))->isEnabled()); // the key waits until the pod is stopped
         QVERIFY(NEED(QStringLiteral("providerRemove-%1").arg(row))->property("dimmed").toBool());
+        QVERIFY(NEED("runpodGpusChange")->property("dimmed").toBool()); // and the GPUs
+        QVERIFY(NEED("runpodGpusChange")->property("tip").toString().contains("Stop the pod"));
         shot("4-running", NEED("runpodProgress"));
         // A recorded pod holds its instance: no rename, no removal, no new key until it is stopped.
         QVERIFY(!app.settings.setProviderField(row, "name", "Other name").isEmpty());
