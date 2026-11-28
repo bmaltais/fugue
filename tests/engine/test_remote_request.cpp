@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QHttpMultiPart>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QtTest>
 
@@ -283,6 +284,14 @@ private slots:
         QCOMPARE(remote::retryAfterMs(Sent(m_network, {}, at(m_own, "/r"), {}).reply), 2000);
         QCOMPARE(remote::retryAfterMs(Sent(m_network, {}, at(m_own, "/r-long"), {}).reply), 30000);
         QCOMPARE(remote::retryAfterMs(Sent(m_network, {}, at(m_own, "/r-date"), {}).reply), 0);
+    }
+    void clearTextUrlsGoDirectWhateverTheProxySettingsAre() {
+        const QNetworkProxy before = QNetworkProxy::applicationProxy();
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("proxy.example"), 3128));
+        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("http://100.64.0.2:8765")).type(), QNetworkProxy::NoProxy);
+        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("http://spark.ts.net")).type(), QNetworkProxy::NoProxy);
+        QCOMPARE(remote::proxyForUrlUnderClearTextRule(QUrl("https://pod-8765.proxy.runpod.net")).hostName(), QStringLiteral("proxy.example")); // https keeps the person's choice
+        QNetworkProxy::setApplicationProxy(before);
     }
     void originsIgnoreCaseAndMakeDefaultPortsExplicit() {
         QCOMPARE(remote::originOf(QUrl("HTTPS://API.Example.com/x")), QStringLiteral("https://api.example.com:443"));

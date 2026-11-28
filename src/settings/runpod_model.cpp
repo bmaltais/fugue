@@ -81,6 +81,8 @@ QVariantMap RunPodModel::status(const QString &name) const {
             line += tr(" of %1").arg(moneyText(s.value("budget_usd").toDouble()));
         if (state == QLatin1String("ready"))
             line += tr(" · stops after %1 idle").arg(duration(qint64(s.value("idle_in_s").toDouble())));
+        if (!s.value("helper_warning").toString().isEmpty())
+            line += tr(" · warning: the pod may not end itself (%1)").arg(s.value("helper_warning").toString());
     } else if (!s.value("end_reason").toString().isEmpty()) {
         const QString why = s.value("end_reason").toString();
         line = tr("No pod running. The last one ended (%1) and cost %2.")

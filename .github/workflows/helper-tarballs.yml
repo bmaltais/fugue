@@ -3,7 +3,8 @@ name: Helper tarballs
 # fugue-helper-<backend>-x86_64-linux.tar.zst (cuda, vulkan, cpu) for the AppImage and every x86_64 distribution
 # that has no fugue-helper package (docs/helper.md, issue #334). bin/package-helper builds each in an Ubuntu 22.04
 # container on the hosted runner, so the glibc floor is the AppImage's (2.35); compiling CUDA needs no GPU.
-# A v* tag adds the three files and their checksum files to the release package.yml makes; release-sums.yml then writes
+# A v* tag adds the three files and their checksum files to the release package.yml makes, and attests each tarball (build provenance, which
+# helper-image.yml verifies before it builds an image from one); release-sums.yml then writes
 # the SHA256SUMS that install.sh reads;
 # a pull request that changes the script or this file builds them without uploading; by hand (workflow_dispatch)
 # builds them and keeps them as workflow artifacts. A push to main that changes what the cache holds is a warm run: it
@@ -142,11 +143,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # the build provenance of each tarball (this job only)
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           pattern: helper-*
           path: parts
+      - name: Attest the tarballs
+        # Tags only (this whole job is). helper-image.yml verifies it with `gh attestation verify --signer-workflow`: an image is built
+        # only from a tarball this workflow made. The digest attested is the file's, which is the one uploaded below (a clobber keeps it).
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: parts/*/*.tar.zst
       - name: Wait for the release, then add the tarballs and their checksum files
         # package.yml makes the release for the same tag. This only adds its own files: each tarball and its
         # <name>.sha256. Nothing here touches SHA256SUMS: release-sums.yml is its one writer (docs/release.md).

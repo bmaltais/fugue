@@ -176,6 +176,7 @@ public:
 
 private:
     QNetworkAccessManager m_network{this};
+    bool m_direct = (remote::noProxyForClearText(m_network), true); // a clear-text (loopback) address never goes through a proxy
 };
 
 } // namespace
@@ -462,6 +463,7 @@ QJsonObject RunPod::status() const {
                        {"end_reason", s.endReason},
                        {"last_cost_usd", s.lastCostUsd},
                        {"state_problem", stateProblem()},
+                       {"helper_warning", s.state == QLatin1String("ready") ? m_helperWarning : QString()},
                        {"pending_cleanup", !s.nonce.isEmpty() && !s.active()}};
 }
 
@@ -950,7 +952,17 @@ void RunPod::refresh(Done done) {
             ended(s, QStringLiteral("lost"));
         else if (reply.status == 200 && (podStatus == QLatin1String("EXITED") || podStatus == QLatin1String("ERROR")))
             return stop([done](const Result<QJsonObject> &result) { done(result); }, QStringLiteral("lost")); // it still exists: end it, never forget it
-        done(Result<QJsonObject>(this->status()));
+        const QString podKey = s.state == QLatin1String("ready") ? RunPodSecrets(m_options.secretsPath).podKey(s.podId) : QString();
+        if (reply.status != 200 || podKey.isEmpty()) {
+            m_helperWarning.clear();
+            return done(Result<QJsonObject>(this->status()));
+        }
+        // The helper's own idle stop says in describe (not activity) when it cannot end the pod: that is money, so the status row says it.
+        probeHelper(s.podId, podKey, [this, done](bool up, const QJsonObject &described) {
+            if (up)
+                m_helperWarning = described.value("idle_stop").toObject().value("failed").toString();
+            done(Result<QJsonObject>(this->status()));
+        });
     });
 }
 

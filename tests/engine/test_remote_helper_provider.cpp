@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -180,6 +181,19 @@ private slots:
         QVERIFY(!described.ok());
         QCOMPARE(described.errors().first().code, QStringLiteral("provider_unreachable"));
         QVERIFY2(described.errors().first().message.contains(QStringLiteral("key")), qPrintable(why(described)));
+    }
+
+    // A proxy in the environment or the system must not carry a clear-text key: the helper provider reaches an http:// address directly.
+    void aProxyIsNeverUsedForAClearTextHelperAddress() {
+        Host host;
+        host.op("describe", [](const QJsonObject &) { return HttpResponse{200, json(describeBody())}; });
+        const QNetworkProxy before = QNetworkProxy::applicationProxy();
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1)); // nothing listens: any use fails
+        const auto remote = provider(host);
+        QVERIFY(remote);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { remote->describe(r); });
+        QNetworkProxy::setApplicationProxy(before);
+        QVERIFY2(described.ok(), qPrintable(why(described)));
     }
 
     void aKeyIsNeverSentInClearToAPublicAddress() {

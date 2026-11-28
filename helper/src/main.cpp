@@ -1716,12 +1716,10 @@ public:
                     const std::string root = "/fugue/v1/";
                     const std::string op = req.path.compare(0, root.size(), root) == 0 ? req.path.substr(root.size()) : std::string();
                     const std::string name = op.compare(0, 7, "result/") == 0 ? "result" : op;
-                    if (m_idle->refusing() && (name == "submit" || name == "fetch")) {
+                    if (!m_idle->admit(name)) {
                         reply(res, {{"error", errorJson("pod_ending", "this pod is being ended for being idle; start another")}}, 503);
                         return httplib::Server::HandlerResponse::Handled;
                     }
-                    if (!name.empty() && fugue_helper::countsAsActivity(name))
-                        m_idle->touch();
                 }
                 return httplib::Server::HandlerResponse::Unhandled;
             }

@@ -117,6 +117,7 @@ RemoteHelperProvider::RemoteHelperProvider(const ProviderInstance &instance, Rem
                                            QObject *parent)
     : Provider(parent), m_instance(instance), m_options(std::move(options)) {
     m_network.setTransferTimeout(kTransferTimeoutMs);
+    remote::noProxyForClearText(m_network); // an http:// helper address carries the key in clear: never through a proxy
     m_poll.setInterval(pollMs > 0 ? pollMs : kDefaultPollMs);
     connect(&m_poll, &QTimer::timeout, this, &RemoteHelperProvider::poll);
     m_idle.setSingleShot(true);

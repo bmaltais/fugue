@@ -27,6 +27,7 @@
 class QHttpMultiPart;
 class QNetworkAccessManager;
 class QNetworkReply;
+class QNetworkProxy;
 
 namespace fugue {
 
@@ -126,6 +127,13 @@ private:
     };
     std::shared_ptr<Verdict> m_verdict = std::make_shared<Verdict>(); // shared with a lookup that outlives the gate
 };
+// A key in clear text must never take a detour: Qt honours http_proxy and the system's proxy, so an http:// address could go through a
+// remote proxy that reads the key. This gives the manager a proxy factory that answers "no proxy" for an http:// URL (the address was
+// judged own-network above) and leaves every other URL to the application's own proxy settings. Set it on a manager that talks to a
+// helper.
+void noProxyForClearText(QNetworkAccessManager &network);
+// The proxy that would be used for `url` under that rule (for tests).
+QNetworkProxy proxyForUrlUnderClearTextRule(const QUrl &url);
 // The clock the gate reads (ms), for tests. Empty restores the system's.
 void setClockForTest(std::function<qint64()> clock);
 // A resolver of host names, for tests: calls back with the addresses (empty: not found). Empty restores QHostInfo's.

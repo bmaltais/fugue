@@ -73,7 +73,6 @@ make_writable() {
     [[ -e $folder ]] || mkdir -m 0750 -- "$folder" 2>/dev/null || return 1
     chown -h "$uid:$uid" -- "$folder" 2>/dev/null || return 1
     [[ -d $folder && ! -L $folder && $(stat -c %u -- "$folder") == "$uid" ]] || die "$folder is not a folder owned by uid $uid after all"
-    chmod 0750 -- "$folder" 2>/dev/null || true
   else
     mkdir -p -- "$folder" 2>/dev/null || return 1
   fi
@@ -82,7 +81,9 @@ make_writable() {
 
 # What the helper may write: its hashes of the model files (XDG_STATE_HOME) go to the volume when it can be written, else to memory.
 state=/workspace/state
-if ! make_writable "$state"; then
+# (A subshell: a link planted at the state folder makes make_writable die, which here only sends the state to memory.)
+if ! (make_writable "$state"); then
+  echo "fugue-helper: warning: $state cannot be used; the state is kept in memory" >&2
   state="$(mktemp -d -p /dev/shm)"
   $root && chown $uid:$uid "$state"
 fi

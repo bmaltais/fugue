@@ -38,6 +38,7 @@ struct FakeRunPod {
     int proxyPolls = 0;
     bool podGone = false;    // GET /pods/pod123 says 404
     bool neverUp = false;    // the pod runs, the helper never answers
+    QString idleFailed;      // what the helper's describe says about its idle stop failing
     double price = 9.99;     // what the pod object says: never used, the catalog's price is
     int createStatus = 0;    // when set, the create answers this (and still makes the pod when `createMakes`)
     bool createMakes = false;
@@ -76,7 +77,10 @@ struct FakeRunPod {
         server.on("POST", "/proxy/pod123/fugue/v1/describe", [this](const HttpRequest &) {
             if (neverUp || ++proxyPolls <= proxyDownPolls)
                 return HttpResponse{502, "bad gateway", "text/plain"};
-            return HttpResponse{200, R"({"engine":"fugue-helper","capabilities":["image.generate"],"shares_filesystem":false})"};
+            QJsonObject described{{"engine", "fugue-helper"}, {"capabilities", QJsonArray{"image.generate"}}, {"shares_filesystem", false}};
+            if (!idleFailed.isEmpty())
+                described["idle_stop"] = QJsonObject{{"enabled", true}, {"minutes", 15}, {"state", "watching"}, {"failed", idleFailed}};
+            return HttpResponse{200, QJsonDocument(described).toJson()};
         });
         server.on("POST", "/proxy/pod123/fugue/v1/submit", [](const HttpRequest &) { return HttpResponse{200, R"({"job":"j1"})"}; });
         server.on("POST", "/v2/pods/pod123/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{actionStatus, {}}; });
@@ -178,6 +182,7 @@ private slots:
         m_fake.inStock = {"NVIDIA GeForce RTX 4090"};
         m_fake.startingPolls = m_fake.proxyDownPolls = 1;
         m_fake.neverUp = m_fake.podGone = false;
+        m_fake.idleFailed.clear();
         m_fake.price = 9.99;
         m_fake.createStatus = m_fake.actionCalls = 0;
         m_fake.createMakes = false;
@@ -236,6 +241,19 @@ private slots:
         // The key is kept in the secrets store with the pod id.
         QCOMPARE(RunPodSecrets(secretsPath()).podKey("pod123"), podKey);
         QCOMPARE(loadRunPodState("RunPod", statePath()).describe.value("engine").toString(), QString("fugue-helper"));
+    }
+
+    // The helper's own idle stop says in describe that it cannot end the pod: the status row and `fugue runpod status` carry it.
+    void aPodThatCannotEndItselfIsWarnedAbout() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QVERIFY(pod->status().value("helper_warning").toString().isEmpty());
+        m_fake.idleFailed = QStringLiteral("RunPod accepted terminate but the pod is still running");
+        const Result<QJsonObject> refreshed = run([&](RunPod::Done done) { pod->refresh(done); });
+        QVERIFY(refreshed.ok());
+        QCOMPARE(refreshed->value("helper_warning").toString(), m_fake.idleFailed);
+        m_fake.idleFailed.clear();
+        QVERIFY(run([&](RunPod::Done done) { pod->refresh(done); })->value("helper_warning").toString().isEmpty());
     }
 
     void everyGpuOutOfStockIsOneErrorNamingThemAndStartsNothing() {

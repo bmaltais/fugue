@@ -12,3 +12,4 @@ __pycache__/
 /packaging/fugue/
 /packaging/fugue-workflows/
 /.ccache/
+/helper-dist/

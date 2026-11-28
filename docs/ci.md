@@ -42,6 +42,7 @@ every scope, so a cache saved by a pull request is read by that branch alone and
 | ccache, CUDA helper aarch64 (`package.yml`) | `helper-aarch64-ccache-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
 | ccache, `helper-tarballs.yml` (cuda, vulkan, cpu) | `helper-tarball-<backend>-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
 | tool downloads (CMake, Vulkan SDK), `helper-tarballs.yml` | `helper-tools-<backend>-<hash of the pinned versions and checksums in bin/package-helper>` | none: saved once when missing |
+| `helper-image.yml`, a manual run from main | restores the two `helper-tarball-cuda-` and `helper-tools-cuda-` rows above with the same keys and never saves them (only `helper-tarballs.yml` does) | the same |
 | ccache, `helper.yml` | `helper-vulkan-<hash helper/CMakeLists.txt, bin/build-helper>-<sha>` | the same two |
 | ccache, `appimage.yml` | `appimage-ccache-<Qt version>-<sha>` | `...-<Qt version>-`, then `appimage-ccache-` |
 | CMake, Qt (aqt), libvips | `cmake-<ver>-...`, `qt-<ver>-aqt-<ver>-...`, `libvips-<ver>-...` | none: saved once when missing |
