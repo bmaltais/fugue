@@ -315,13 +315,6 @@ void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &h
         QTimer::singleShot(15000, [providers] {});
 }
 
-HostFolderOf hostFolderOf(const ModelLibrary &library) {
-    return [library](const QString &resource) {
-        const std::optional<PortType> type = PortType::parse(resource);
-        return type ? library.layoutFolderName(*type) : QString();
-    };
-}
-
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
                       const HostHasFn &hostHas, const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn) {
     Errors refused = placementRefusals(check);
@@ -339,7 +332,7 @@ Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const
     const QList<HostModelNeed> needs = hostModelNeeds(graph, registry, pins);
     if (needs.isEmpty())
         return refused;
-    const auto hasNow = [&] { return hostHas ? hostHas : HostModelCache::shared().hasFunction(hostFolderOf(ModelLibrary::current(&registry))); };
+    const auto hasNow = [&] { return hostHas ? hostHas : HostModelCache::shared().hasFunction(); };
     QStringList unknown;
     Errors lacking = hostModelRefusals(needs, hasNow(), &unknown);
     if (!unknown.isEmpty()) {

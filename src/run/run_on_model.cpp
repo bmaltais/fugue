@@ -1,12 +1,16 @@
 #include "run/run_on_model.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 
 #include <algorithm>
 
 #include "canvas/canvas_model.h"
 #include "engine/helper_provider.h"
 #include "engine/links.h"
+#include "engine/paths.h"
+#include "engine/providers.h"
+#include "engine/runpod.h"
 
 namespace fugue {
 
@@ -55,9 +59,23 @@ QString RunOnModel::stateOf(const Candidate &candidate) const {
 }
 
 // The candidates of now: the instances as providers.json has them, each with what it last answered (by name and address).
+// The files the candidates are made from: providers.json, what paired helpers last said, the pods. Their sizes and times, so the badges
+// and the run bar follow a change made in Settings, by pairing or by a pod start or stop, without waiting for a menu to open.
+static QString filesStamp() {
+    QString stamp;
+    for (const QString &path : {providersPath(), stateDir() + QStringLiteral("/paired_helpers.json"), runPodStatePath()}) {
+        const QFileInfo info(path);
+        stamp += info.exists() ? QString::number(info.size()) + QLatin1Char('@') + QString::number(info.lastModified().toMSecsSinceEpoch()) : QStringLiteral("-");
+        stamp += QLatin1Char(';');
+    }
+    return stamp;
+}
+
 QList<Candidate> RunOnModel::candidates() const {
-    if (m_candidatesValid)
+    const QString stamp = m_instances ? QString() : filesStamp(); // a test's own instances have no files
+    if (m_candidatesValid && stamp == m_candidatesStamp)
         return m_candidatesMade;
+    m_candidatesStamp = stamp;
     QList<Candidate> now;
     for (const ProviderInstance &instance : instances()) {
         Candidate candidate;

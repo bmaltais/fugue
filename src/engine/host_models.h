@@ -101,10 +101,9 @@ public:
     // is configured.
     HostAvailabilityFn availabilityFunction() const;
     // Whether one named host (paired helper or running pod) has a file, over the providers.json of now; empty when none is configured.
-    // `folderOf` makes a handle without a hash match only a file in its type's folder (a lora of the same name is not the checkpoint).
-    HostHasFn hasFunction(const HostFolderOf &folderOf = {}) const;
+    HostHasFn hasFunction() const;
     // The same over `instances` given (a test's; the no-argument form reads providers.json).
-    HostHasFn hasFunction(const QList<ProviderInstance> &instances, const HostFolderOf &folderOf = {}) const;
+    HostHasFn hasFunction(const QList<ProviderInstance> &instances) const;
 
     static constexpr int kTtlSeconds = 300;
     static constexpr int kUsableSeconds = 600; // a list older than this does not make a model available

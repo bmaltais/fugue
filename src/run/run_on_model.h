@@ -101,6 +101,7 @@ private:
     QSet<QString> m_automatic; // top-level nodes whose pin is a model pick's own (the layout's host_pin marker)
     mutable QList<Candidate> m_candidatesMade;
     mutable bool m_candidatesValid = false;
+    mutable QString m_candidatesStamp; // the files they were made from, as they were (filesStamp): a change elsewhere (Settings, pairing, a pod) shows
     bool m_asked = false;
     bool m_asking = false;
     qint64 m_askedAt = 0;

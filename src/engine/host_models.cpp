@@ -346,14 +346,14 @@ HostAvailabilityFn HostModelCache::availabilityFunction() const {
     return [this, paired](const QList<QJsonObject> &missing, const QList<QJsonObject> &local) { return availability(paired, missing, local); };
 }
 
-HostHasFn HostModelCache::hasFunction(const HostFolderOf &folderOf) const {
+HostHasFn HostModelCache::hasFunction() const {
     QList<ProviderInstance> instances;
     if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
         instances = loaded.value();
-    return hasFunction(instances, folderOf);
+    return hasFunction(instances);
 }
 
-HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances, const HostFolderOf &folderOf) const {
+HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances) const {
     QList<ProviderInstance> paired;
     QStringList stopped; // RunPod instances with no pod up: hosts whose list is not known
     for (const ProviderInstance &instance : instances) {
@@ -366,7 +366,7 @@ HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances, 
     }
     if (paired.isEmpty() && stopped.isEmpty())
         return {};
-    return [this, paired, stopped, folderOf](const QString &host, const QJsonObject &handle) {
+    return [this, paired, stopped](const QString &host, const QJsonObject &handle) {
         const QString hash = handle.value(QStringLiteral("hash")).toString();
         const auto found = std::find_if(paired.cbegin(), paired.cend(), [&host](const ProviderInstance &i) { return i.name == host; });
         if (found == paired.cend())
@@ -378,13 +378,15 @@ HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances, 
             return HostHas::Unknown;
         if (!hash.isEmpty())
             return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
-        // No hash (a file picked here, not hashed): the helper finds it by name, and by size when the handle has one. In its type's folder.
+        // No hash (a file picked here, not hashed): as the helper's look() finds it, in any folder. Its path is the name, ends in
+        // "/<name>", or has the name's file name; and the size matches when the handle has one. Not by the type's folder: hosts use
+        // ComfyUI's folder names ("loras"), Fugue's types their own ("lora"), and the helper finds the file either way.
         const QString name = handle.value(QStringLiteral("name")).toString();
-        const QString folder = folderOf ? folderOf(handle.value(QStringLiteral("resource")).toString()) : QString();
+        const QString base = name.section(QLatin1Char('/'), -1);
         const QJsonValue size = handle.value(QStringLiteral("size"));
         const auto same = std::find_if(list.models.cbegin(), list.models.cend(), [&](const HostModel &model) {
-            return model.handleName() == name && (folder.isEmpty() || model.folder == folder)
-                   && (!size.isDouble() || size.toDouble() <= 0 || model.size == qint64(size.toDouble()));
+            const bool named = model.name == name || model.name.endsWith(QLatin1Char('/') + name) || model.name.section(QLatin1Char('/'), -1) == base;
+            return named && (!size.isDouble() || size.toDouble() <= 0 || model.size == qint64(size.toDouble()));
         });
         return same != list.models.cend() ? HostHas::Has : HostHas::Lacks;
     };

@@ -231,13 +231,14 @@ private slots:
         QCOMPARE(answer.why, QStringLiteral("gx10 does not have ae.safetensors."));
     }
 
-    // hasFunction over the kept list: by hash, by name and size for a file not hashed yet (as the helper finds it), in the type's folder; a
-    // list that is unknown or whose last refresh failed says Unknown; a name a provider serves is no file.
-    void hasFunctionMatchesByHashByNameAndSizeAndByFolder() {
-        answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash), entry("loras/flux.safetensors", 50, ""), entry("checkpoints/flux.safetensors", 70, "")}));
+    // hasFunction over the kept list: by hash, and a file not hashed yet as the helper's look() finds it: in any folder (hosts use
+    // ComfyUI's folder names, "loras", where Fugue's types say "lora"), by its path, its end or its file name, and by size when the handle
+    // has one. A list that is unknown or whose last refresh failed says Unknown; a name a provider serves is no file.
+    void hasFunctionMatchesAsTheHelperFindsAFile() {
+        answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash), entry("loras/flux.safetensors", 50, ""),
+                                entry("loras/style/deep.safetensors", 60, ""), entry("plain.safetensors", 80, "")}));
         HostModelCache kept(m_dir.filePath(QStringLiteral("kept-has"))); // its own folder: nothing asked yet
-        const HostFolderOf folders = [](const QString &resource) { return resource == QLatin1String("fugue/lora") ? QStringLiteral("loras") : resource == QLatin1String("fugue/vae") ? QStringLiteral("vae") : QStringLiteral("checkpoints"); };
-        const HostHasFn has = kept.hasFunction({instance()}, folders);
+        const HostHasFn has = kept.hasFunction({instance()});
         const auto file = [](const QString &resource, const QString &name, double size = -1) {
             QJsonObject handle{{"resource", resource}, {"name", name}};
             if (size >= 0)
@@ -248,11 +249,14 @@ private slots:
         refreshed(kept);
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + kHash}}), HostHas::Has);
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + QString(64, 'b')}}), HostHas::Lacks);
-        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Has);       // name and size, in the lora folder
-        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Has);           // by name alone, as the helper does
-        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 70)), HostHas::Lacks);     // the checkpoint's size is not the lora's
-        QCOMPARE(has("gx10", file("fugue/checkpoint", "flux.safetensors", 70)), HostHas::Has);
-        QCOMPARE(has("gx10", file("fugue/vae", "flux.safetensors")), HostHas::Lacks);          // another type's folder: not this file
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Has);         // "loras/" on the host, "lora" here
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Has);             // by name alone, as the helper does
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 70)), HostHas::Lacks);       // another size: not this file
+        QCOMPARE(has("gx10", file("fugue/diffusion-model", "z.gguf", 4000)), HostHas::Has);      // "diffusion_models/" on the host
+        QCOMPARE(has("gx10", file("fugue/lora", "deep.safetensors", 60)), HostHas::Has);         // in a subfolder, by its file name
+        QCOMPARE(has("gx10", file("fugue/lora", "style/deep.safetensors")), HostHas::Has);       // by the end of its path
+        QCOMPARE(has("gx10", file("fugue/checkpoint", "plain.safetensors", 80)), HostHas::Has);  // straight in a root
+        QCOMPARE(has("gx10", file("fugue/lora", "other.safetensors")), HostHas::Lacks);
         QCOMPARE(has("gx10", file("fugue/checkpoint", "fal-ai/flux/schnell")), HostHas::NotAHost); // a name a provider serves, no file
         QCOMPARE(has("elsewhere", file("fugue/lora", "flux.safetensors")), HostHas::NotAHost);
         m_host.on("POST", "/fugue/v1/models", [](const HttpRequest &) {

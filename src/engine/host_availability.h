@@ -24,9 +24,6 @@ using HostAvailabilityFn = std::function<HostAvailability(const QList<QJsonObjec
 enum class HostHas { Has, Lacks, Unknown, NotAHost };
 using HostHasFn = std::function<HostHas(const QString &host, const QJsonObject &handle)>;
 
-// The folder a resource type's files live in on a host (ModelLibrary::layoutFolderName), by the handle's `resource`; empty when not known.
-using HostFolderOf = std::function<QString(const QString &resource)>;
-
 // Whether a handle names a model FILE a host must have: one with a hash, or one with no hash whose name is a model file (it ends in a
 // model extension: a file picked here and not hashed yet, which the host's helper finds by name, with the size when the handle has one).
 // A handle a provider serves by name ("fal-ai/flux/schnell") is no file, and no host is asked for it. One definition for Get ready and

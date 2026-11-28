@@ -116,9 +116,6 @@ Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const
 // helper, a model server here) is not asked: an old workflow that pins its local helper starts without a check.
 bool placedElsewhere(const CompiledGraph &graph, const QList<ProviderInstance> &instances);
 
-// The folder of a resource type on a host, for HostModelCache::hasFunction: what `library` names it (a lora is not a checkpoint of the same name).
-HostFolderOf hostFolderOf(const ModelLibrary &library);
-
 // `followsRunOn` for ReadinessEnv: over the providers.json of now, with what each paired helper last said (nothing is asked).
 std::function<bool(const QString &host, const QString &capability)> followsRunOnFunction();
 
