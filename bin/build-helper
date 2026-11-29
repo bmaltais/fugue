@@ -31,10 +31,10 @@ if [[ -n ${FUGUE_SDCPP_SOURCE:-} ]]; then
     echo "FUGUE_SDCPP_SOURCE=$FUGUE_SDCPP_SOURCE is not a stable-diffusion.cpp checkout" >&2
     exit 2
   fi
-  args+=(-DFETCHCONTENT_SOURCE_DIR_SDCPP="$(cd "$FUGUE_SDCPP_SOURCE" && pwd)")
+  args+=(-DFETCHCONTENT_SOURCE_DIR_SDCPP="$(cd "$FUGUE_SDCPP_SOURCE" && pwd)" -DFUGUE_ENGINE_LOCAL=ON) # describe reports the fork as "local"
 else
   # CMake keeps the path in the build folder's cache: without this a build after a clone's would still use the clone.
-  args+=(-UFETCHCONTENT_SOURCE_DIR_SDCPP)
+  args+=(-UFETCHCONTENT_SOURCE_DIR_SDCPP -DFUGUE_ENGINE_LOCAL=OFF)
 fi
 if command -v ccache >/dev/null; then
   # As bin/build: objects are reused across build folders and worktrees, so a fresh

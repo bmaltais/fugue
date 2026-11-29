@@ -2333,9 +2333,18 @@ runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or
 
 - `describe` reaches the host: an unreachable host, a refused key (401, 403) or three failed polls in
   a row is `provider_unreachable`. It reports `shares_filesystem: false`, its own free memory
-  (`MemAvailable`, which is what the GB10 has) and `host`. The engine id is `sdcpp@<host>`: a stage run
-  on a host does not give the pixels of another machine or build (8.10), and the engine is in the cache
-  key, so a result of one machine never answers for another.
+  (`MemAvailable`, which is what the GB10 has) and `host`. The engine id is `sdcpp-<fork>@<host>`, `<fork>` the first 7 digits of the
+  engine fork's commit the helper reports in `build` (`sdcpp@<host>` for a helper too old to report one): a stage run on a host does not
+  give the pixels of another machine or build (8.10), and the engine is in the cache key, so a result of one machine never answers for
+  another, and a pin that moves runs the remote nodes once. A RunPod pod (`"pod": true` in `describe`) is named by its GPU type, not by
+  its container's random host name (`sdcpp-51cb935@runpod/NVIDIA GeForce RTX 4090`), so pods of one type and one build share cache
+  entries; the GPU is the first device ggml reports.
+- **Version handshake (#735 step 3).** `describe` carries `"build": {"helper", "fork", "ggml", "cutlass" (null off CUDA), "backend"}`:
+  the helper's version and the commits of the engine fork, ggml and cutlass it was built from (`"fork": "local"` for a build of an
+  engine clone, `bin/build-helper` with `FUGUE_SDCPP_SOURCE`). Fugue compiles in the fork and ggml commits it expects, read from the pins
+  in `helper/CMakeLists.txt` (`FUGUE_ENGINE_FORK`, `FUGUE_ENGINE_GGML` in `fugue_version.h`). The build *matches* when both are equal. A
+  helper that does not match, or that reports no build, is used as before, stage by stage; only features that need both ends on one
+  engine build (linked jobs, below) stay off for it, with a warning that names the two builds.
 - Media are data, since the host does not share the filesystem. Every `{"path"}` of a job's inputs
   (conditioning and latent files, images, reference images) goes as `{"data": base64, "format"}`;
   each file the host's `result` lists is fetched with `GET /fugue/v1/result/<job>/<i>` into the job's

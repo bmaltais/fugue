@@ -145,6 +145,18 @@
 #include "stb_image_write.h"
 #include "httplib.h"
 
+#ifndef FUGUE_HELPER_VERSION
+#define FUGUE_HELPER_VERSION "unknown"
+#endif
+#ifndef FUGUE_BUILD_FORK
+#define FUGUE_BUILD_FORK "unknown"
+#endif
+#ifndef FUGUE_BUILD_GGML
+#define FUGUE_BUILD_GGML "unknown"
+#endif
+#ifndef FUGUE_BUILD_CUTLASS
+#define FUGUE_BUILD_CUTLASS ""
+#endif
 #ifndef FUGUE_BACKEND
 #define FUGUE_BACKEND "cpu"
 #endif
@@ -395,6 +407,19 @@ size_t freeDeviceMemory() {
         return free;
     }
     return std::numeric_limits<size_t>::max();
+}
+
+// The name the first GPU gives itself ("NVIDIA GeForce RTX 4090"), or empty without one: what names a pod in the app's cache keys.
+std::string deviceName() {
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t device = ggml_backend_dev_get(i);
+        const enum ggml_backend_dev_type type = ggml_backend_dev_type(device);
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            const char *name = ggml_backend_dev_description(device);
+            return name ? name : "";
+        }
+    }
+    return {};
 }
 
 // What loading the model files of `options` takes, about: their sizes (the weights), and a fifth
@@ -1736,7 +1761,17 @@ public:
                         {"capabilities", {"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore"}},
                         {"operations", operations()},
                         {"free_memory_bytes", availableMemory()},
-                        {"host", hostName()}};
+                        {"host", hostName()},
+                        {"build", {{"helper", FUGUE_HELPER_VERSION},
+                                   {"fork", FUGUE_BUILD_FORK},
+                                   {"ggml", FUGUE_BUILD_GGML},
+                                   {"cutlass", std::string(FUGUE_BUILD_CUTLASS).empty() ? json(nullptr) : json(FUGUE_BUILD_CUTLASS)},
+                                   {"backend", FUGUE_BACKEND}}}};
+            // On a RunPod pod the host name is a random container id: the GPU type names the machine (spec 8.7).
+            if (const char *pod = std::getenv("RUNPOD_POD_ID"); pod && *pod)
+                described["pod"] = true;
+            if (const std::string gpu = deviceName(); !gpu.empty())
+                described["gpu"] = gpu;
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
                 described["upload"] = m_blobs->info();
             if (m_idle) { // Fugue warns when the pod will not end itself (failed)

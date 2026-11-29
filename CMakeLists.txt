@@ -10,6 +10,22 @@ set(FUGUE_RELEASE_BUILD_FLAG 0)
 if(FUGUE_RELEASE_BUILD)
   set(FUGUE_RELEASE_BUILD_FLAG 1)
 endif()
+# The engine build this app expects of a helper (docs/spec.md 8.7): the fork and ggml commits pinned in helper/CMakeLists.txt, the one place they
+# are written. A helper that reports other ones gets no linked jobs and its results are another engine's in the cache. Empty when the folder is
+# not there (a source tree without the helper): then every helper counts as a mismatch.
+set(FUGUE_ENGINE_FORK "")
+set(FUGUE_ENGINE_GGML "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/helper/CMakeLists.txt")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/helper/CMakeLists.txt")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/helper/CMakeLists.txt" fugue_pins REGEX "^set\\((sdcpp|ggml)_commit [0-9a-f]+\\)")
+  foreach(pin IN LISTS fugue_pins)
+    if(pin MATCHES "^set\\(sdcpp_commit ([0-9a-f]+)\\)")
+      set(FUGUE_ENGINE_FORK "${CMAKE_MATCH_1}")
+    elseif(pin MATCHES "^set\\(ggml_commit ([0-9a-f]+)\\)")
+      set(FUGUE_ENGINE_GGML "${CMAKE_MATCH_1}")
+    endif()
+  endforeach()
+endif()
 configure_file(src/engine/fugue_version.h.in ${CMAKE_BINARY_DIR}/generated/fugue_version.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 17)

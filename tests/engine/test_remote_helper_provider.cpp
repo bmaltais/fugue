@@ -16,6 +16,7 @@
 #include "engine/remote_helper_provider.h"
 #include "engine/remote_request.h"
 #include "fake_http.h"
+#include "fugue_version.h"
 #include "provider_support.h"
 
 using namespace fugue;
@@ -135,7 +136,31 @@ class TestRemoteHelperProvider : public QObject {
         return last;
     }
 
+    // `describe` of a helper that names its engine build (#735 step 3, spec 8.7).
+    QJsonObject buildOf(const QString &fork, const QString &ggml, const QJsonValue &host = QJsonValue::Undefined, const QString &gpu = {}, bool pod = false,
+                        bool refs = true) const {
+        QJsonObject body = describeBody();
+        body.insert("build", QJsonObject{{"helper", "0.1.0"}, {"fork", fork}, {"ggml", ggml}, {"cutlass", QJsonValue::Null}, {"backend", "cuda"}});
+        body.insert("operations", refs ? QJsonArray{"models", "upload", "blob", "job_refs"} : QJsonArray{"models", "upload", "blob"});
+        if (host.isString())
+            body.insert("host", host);
+        if (!gpu.isEmpty())
+            body.insert("gpu", gpu);
+        if (pod)
+            body.insert("pod", true);
+        return body;
+    }
+
+    Description described(const QJsonObject &body) const {
+        Host host;
+        host.op("describe", [body](const QJsonObject &) { return HttpResponse{200, json(body)}; });
+        const auto remote = provider(host);
+        const Result<Description> got = await<Description>([&](Reply<Description> r) { remote->describe(r); });
+        return got ? *got : Description();
+    }
+
 private slots:
+    // The version handshake: `describe` names the engine build, and the engine id carries the fork's short commit.
     void describesAHostThatDoesNotShareTheFilesystem() {
         Host host;
         host.op("describe", [](const QJsonObject &) { return HttpResponse{200, json(describeBody())}; });
@@ -154,6 +179,57 @@ private slots:
             QVERIFY(offer->models.first().handle.isEmpty());
             QCOMPARE(offer->models.first().status, ModelStatus::Ready);
         }
+    }
+
+    void aHelperOfThisBuildMatchesAndIsNamedByItsForkCommit() {
+        const QString fork = QStringLiteral(FUGUE_ENGINE_FORK);
+        QVERIFY2(fork.size() == 40, "CMake reads the pin from helper/CMakeLists.txt");
+        const Description got = described(buildOf(fork, QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10")));
+        QVERIFY(got.buildMatches());
+        QVERIFY(got.jobRefs);
+        QCOMPARE(got.engine, QStringLiteral("sdcpp-%1@gx10").arg(fork.left(7)));
+        QCOMPARE(got.helperVersion, QStringLiteral("0.1.0"));
+        QVERIFY(got.linkedJobsOffReason(QStringLiteral("gx10")).isEmpty());
+    }
+
+    void aHelperOfAnotherBuildDoesNotMatchAndSaysWhy() {
+        const Description other = described(buildOf(QString(40, QLatin1Char('a')), QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10")));
+        QVERIFY(!other.buildMatches());
+        QVERIFY2(other.linkedJobsOffReason(QStringLiteral("gx10")).contains(QStringLiteral("engine build aaaaaaa")), qPrintable(other.linkedJobsOffReason(QStringLiteral("gx10"))));
+        QVERIFY(other.engine.startsWith(QStringLiteral("sdcpp-aaaaaaa@"))); // a build that moved never answers from another build's results
+        const Description ggml = described(buildOf(QStringLiteral(FUGUE_ENGINE_FORK), QString(40, QLatin1Char('b')), QStringLiteral("gx10")));
+        QVERIFY(!ggml.buildMatches());
+        const Description local = described(buildOf(QStringLiteral("local"), QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10"))); // an engine clone
+        QVERIFY(!local.buildMatches());
+        QCOMPARE(local.engine, QStringLiteral("sdcpp-local@gx10"));
+    }
+
+    void anOldHelperWithNoBuildKeepsItsEngineIdAndGetsNoLinks() {
+        const Description old = described(describeBody());
+        QCOMPARE(old.engine, QStringLiteral("sdcpp@gx10"));
+        QVERIFY(!old.buildMatches());
+        QVERIFY(!old.jobRefs);
+        QVERIFY2(old.linkedJobsOffReason(QStringLiteral("gx10")).contains(QStringLiteral("older")), qPrintable(old.linkedJobsOffReason(QStringLiteral("gx10"))));
+    }
+
+    void aHelperThatMatchesButTakesNoJobRefsGetsNoLinks() {
+        const Description got = described(buildOf(QStringLiteral(FUGUE_ENGINE_FORK), QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10"), {}, false, false));
+        QVERIFY(got.buildMatches());
+        QVERIFY(!got.linkedJobsOffReason(QStringLiteral("gx10")).isEmpty());
+    }
+
+    // A pod is its GPU type, not its random container name: two pods of one type share cache entries, two types do not.
+    void podsOfOneGpuTypeShareAnEngineId() {
+        const QString fork = QStringLiteral(FUGUE_ENGINE_FORK), ggml = QStringLiteral(FUGUE_ENGINE_GGML);
+        const Description a = described(buildOf(fork, ggml, QStringLiteral("a1b2c3d4e5f6"), QStringLiteral("NVIDIA GeForce RTX 4090"), true));
+        const Description b = described(buildOf(fork, ggml, QStringLiteral("9f8e7d6c5b4a"), QStringLiteral("NVIDIA GeForce RTX 4090"), true));
+        const Description c = described(buildOf(fork, ggml, QStringLiteral("0011223344ff"), QStringLiteral("NVIDIA RTX A6000"), true));
+        QCOMPARE(a.engine, b.engine);
+        QCOMPARE(a.engine, QStringLiteral("sdcpp-%1@runpod/NVIDIA GeForce RTX 4090").arg(fork.left(7)));
+        QVERIFY(a.engine != c.engine);
+        // A machine that is not a pod keeps its host name even when it has a GPU.
+        const Description box = described(buildOf(fork, ggml, QStringLiteral("gx10"), QStringLiteral("NVIDIA GB10"), false));
+        QCOMPARE(box.engine, QStringLiteral("sdcpp-%1@gx10").arg(fork.left(7)));
     }
 
     // #395: the probe holds the real provider until its reply is over; letting go inside the reply deleted the reply being delivered.

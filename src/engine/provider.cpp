@@ -1,5 +1,7 @@
 #include "provider.h"
 
+#include "fugue_version.h"
+
 #include <QTimer>
 
 namespace fugue {
@@ -79,9 +81,25 @@ Description parseDescription(const QJsonObject &reply, const QString &defaultEng
     Description description;
     description.protocol = reply.value("protocol").toInt(1);
     description.engine = reply.value("engine").toString(defaultEngine);
+    // A helper says which engine build it is (spec 8.7). The fork's short commit goes into the engine id, so a pin that moves makes every
+    // remote result new once, and an upgraded host never answers with the old build's.
+    const QJsonObject build = reply.value("build").toObject();
+    description.engineFork = build.value("fork").toString();
+    description.engineGgml = build.value("ggml").toString();
+    description.helperVersion = build.value("helper").toString();
+    description.pod = reply.value("pod").toBool(false);
+    for (const QJsonValue &operation : reply.value("operations").toArray())
+        if (operation.toString() == QLatin1String("job_refs"))
+            description.jobRefs = true;
+    if (!description.engineFork.isEmpty())
+        description.engine += QLatin1Char('-') + description.engineFork.left(7);
     // Per host: results are deterministic per machine and build (spec 8.10), so a run on one host
-    // never answers from, or for, an entry made by another machine's engine (the cache key has the engine).
-    if (const QString host = reply.value("host").toString(); !host.isEmpty())
+    // never answers from, or for, an entry made by another machine's engine (the cache key has the engine). A pod is its GPU type, not
+    // the random name of its container: pods of one type and one engine build share what they made.
+    const QString gpu = reply.value("gpu").toString().trimmed();
+    if (description.pod && !gpu.isEmpty())
+        description.engine += QStringLiteral("@runpod/") + gpu;
+    else if (const QString host = reply.value("host").toString(); !host.isEmpty())
         description.engine += QLatin1Char('@') + host;
     description.sharesFilesystem = reply.value("shares_filesystem").toBool(false);
     if (reply.value("free_memory_bytes").isDouble())
@@ -129,6 +147,22 @@ void Provider::downloadBlob(const QString &blob, qint64, const QString &, Reply<
 
 void Provider::deliverLater(std::function<void()> deliver) {
     QTimer::singleShot(0, this, std::move(deliver));
+}
+
+bool Description::buildMatches() const {
+    const QString expectedFork = QStringLiteral(FUGUE_ENGINE_FORK);
+    const QString expectedGgml = QStringLiteral(FUGUE_ENGINE_GGML);
+    return !expectedFork.isEmpty() && engineFork == expectedFork && engineGgml == expectedGgml;
+}
+
+QString Description::linkedJobsOffReason(const QString &name) const {
+    if (!jobRefs)
+        return engineFork.isEmpty() ? QStringLiteral("%1's helper is older than this Fugue (it reports no engine build)").arg(name)
+                                    : QStringLiteral("%1's helper cannot take a job's output as an input").arg(name);
+    if (!buildMatches())
+        return QStringLiteral("%1's helper is engine build %2, this Fugue expects %3")
+            .arg(name, engineFork.left(7), QStringLiteral(FUGUE_ENGINE_FORK).left(7));
+    return {};
 }
 
 } // namespace fugue
