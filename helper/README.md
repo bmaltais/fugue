@@ -94,7 +94,7 @@ Vulkan helper into `fugue` and the CUDA one into `fugue-helper-cuda` (`packaging
 `bin/package-helper --container cuda|vulkan|cpu` builds `fugue-helper-<backend>-x86_64-linux.tar.zst` in an Ubuntu 22.04
 container (the CUDA one in NVIDIA's `12.9.1-devel-ubuntu22.04` image) with the portable settings, bundles the CUDA runtime
 libraries, and checks the glibc floor and the links; `.github/workflows/helper-tarballs.yml` runs it for a `v*` tag. What is inside, the
-GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). The host needs OpenSSL 3 (`libssl.so.3`, `libcrypto.so.3`) for `fetch`: they are not bundled, so that the certificate paths are the host's.
+GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). OpenSSL is linked into the binary (Ubuntu 22.04's `libssl.a`), so a tarball starts on a host with OpenSSL 3, OpenSSL 4 (Fedora 45) or none; `fetch` trusts the host's CA bundle, which it looks for itself (`src/tls_trust.h`): the host needs `ca-certificates`.
 
 ### aarch64 CUDA asset (a DGX Spark)
 
@@ -309,7 +309,11 @@ What it will and will not do:
   removes the part, and a part nobody has touched for a day is removed. A file already at the name is verified, never replaced. A download
   that averages under 128 KB a second (after 2 minutes' grace) fails as `fetch_timeout`. One download runs at a time.
 - **TLS:** a client of the helper's own (`src/http_get.h`) over OpenSSL (`find_package(OpenSSL)`; the package needs `openssl` at run time),
-  TLS 1.2 or later, the certificate always verified against the system's store and the host's name. It is not cpp-httplib's client because that
+  TLS 1.2 or later, the certificate always verified against the system's store and the host's name. The portable tarballs link OpenSSL
+  statically (`-DFUGUE_HELPER_STATIC_OPENSSL=ON`, `src/tls_trust.h`): they read no `openssl.cnf` and trust `SSL_CERT_FILE` / `SSL_CERT_DIR` when
+  set, else the first CA bundle found (`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`,
+  `/etc/ssl/cert.pem` and the files those link to), else `/etc/ssl/certs/`; with none, a fetch fails with `no trusted certificates: none of ...`.
+  `helper/smoke-https.sh <binary>` fetches a small file from huggingface.co over it. It is not cpp-httplib's client because that
   re-encodes a query and a signed link then fails. Built without OpenSSL the helper still serves and `fetch` answers `fetch_disabled`. The
   SHA-256 is OpenSSL's when it is linked.
 

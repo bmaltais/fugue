@@ -7,7 +7,8 @@
 # are one build. The tarball arrives in the build context, in helper-dist/ beside its own .sha256 (a tag build: the release's, checked
 # against SHA256SUMS and its attestation by the workflow; a build from main or by hand: made by bin/package-helper with the CI's
 # ccache; bin/build-helper-image does both steps locally). Only the binary and the licences are taken: the CUDA runtime and cuBLAS
-# come from the base image, libssl3 and libgomp from apt, the tarball's bundled libraries are left behind.
+# come from the base image, libgomp from apt, the tarball's bundled libraries are left behind. OpenSSL is linked into the binary;
+# ca-certificates is the CA bundle its https client trusts (the pod's idle stop, `fetch`; docs/helper.md, OpenSSL).
 # The runtime stage holds that binary on NVIDIA's runtime image (the CUDA runtime and cuBLAS it links, nothing to compile with).
 # The GPU driver is not in the image: the container runtime injects it (docker --gpus all, podman --device nvidia.com/gpu=all,
 # RunPod). Pins: the runtime image is the same CUDA 12.9.1 as bin/package-helper's build image, on Ubuntu 22.04, by digest. Move both together.
@@ -30,7 +31,7 @@ RUN set -eu; \
 
 FROM docker.io/nvidia/cuda:12.9.1-runtime-ubuntu22.04@sha256:d90541b92124899904e0860a4ac1955606b3bc45ad6cc9dab16567fd1111e326 AS runtime
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends libgomp1 libssl3 ca-certificates util-linux \
+ && apt-get install -y -qq --no-install-recommends libgomp1 ca-certificates util-linux \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 --shell /usr/sbin/nologin fugue \
  && mkdir -p /workspace/models /workspace/cache \

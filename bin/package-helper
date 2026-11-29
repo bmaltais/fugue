@@ -133,7 +133,8 @@ download() { # url sha256 file: kept in the tools folder, which CI caches; anoth
 
 install_tools() {
   export DEBIAN_FRONTEND=noninteractive
-  local pkgs=(ca-certificates curl xz-utils zstd ccache patchelf make g++ binutils libssl-dev) # libssl-dev: fetch by source (helper/CMakeLists.txt) is built in
+  # libssl-dev: its libssl.a and libcrypto.a are linked into the binary (fetch by source, helper/CMakeLists.txt and src/tls_trust.h)
+  local pkgs=(ca-certificates curl xz-utils zstd ccache patchelf make g++ binutils libssl-dev)
   [[ $backend == vulkan ]] && pkgs+=(libvulkan-dev) # the loader to link; the SDK has the newer headers and glslc
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null
@@ -162,14 +163,27 @@ bundle_libs() { # binary destination-folder library-prefix...
   done
 }
 
-# What the binary needs from the host must be the GPU driver, the Vulkan loader and OpenSSL 3 (libssl.so.3 and libcrypto.so.3, on every
-# current distribution; not bundled, so that its trusted-certificate paths are the host's, which `fetch` needs), nothing else. (The CUDA image's
+# What the binary needs from the host must be the GPU driver and the Vulkan loader, nothing else. (The CUDA image's
 # ldd finds libcuda.so.1 in /usr/local/cuda/compat; only the three libraries bundled above are copied, and no driver
-# library is in the tarball: checked below.)
+# library is in the tarball: checked below.) OpenSSL is linked in (check_openssl).
 check_links() { # binary
   local missing
   missing="$(env -u LD_LIBRARY_PATH ldd "$1" | awk '/not found/ {print $1}' | grep -vxE 'libcuda\.so\.1|libvulkan\.so\.1' || true)"
   [[ -z $missing ]] || die "$1 needs libraries nothing provides: $missing"
+}
+
+# OpenSSL is in the binary (FUGUE_HELPER_STATIC_OPENSSL): a host has OpenSSL 3 (libssl.so.3), OpenSSL 4 (libssl.so.4, Fedora 45, Arch) or
+# none, and a binary that NEEDs one soname starts only on the first. The certificates are the host's all the same: src/tls_trust.h finds
+# the distribution's CA bundle (and reads no openssl.cnf of the build's /usr/lib/ssl). Fails when the build linked OpenSSL dynamically
+# or found no static one (the version text is not a test: a static link takes only the objects it calls, and nothing calls OpenSSL_version).
+check_openssl() { # binary build-folder
+  local needed lib
+  needed="$(readelf -d "$1" | awk '/\(NEEDED\)/ {gsub(/[][]/, "", $NF); print $NF}')"
+  if grep -E '^lib(ssl|crypto)\.so' <<<"$needed"; then die "$1 links OpenSSL dynamically: it must be static (FUGUE_HELPER_STATIC_OPENSSL)"; fi
+  for lib in SSL CRYPTO; do
+    grep -qE "^OPENSSL_${lib}_LIBRARY:FILEPATH=.*\.a\$" "$2/CMakeCache.txt" || die "$2 did not link a static lib${lib,,}.a: $(grep "^OPENSSL_${lib}_LIBRARY" "$2/CMakeCache.txt" || echo none)"
+  done
+  echo "package-helper: $(basename "$1") has OpenSSL linked in: $(dpkg-query -W -f '${Package} ${Version}' libssl-dev 2>/dev/null || grep -h '^OPENSSL_SSL_LIBRARY' "$2/CMakeCache.txt")"
 }
 
 check_glibc() { # binary: the newest glibc symbol must not exceed the floor
@@ -204,6 +218,7 @@ case $arch:${FUGUE_PACKAGE_IN_CONTAINER:-0} in
     ;;
   *) die "no portable helper for $arch" ;;
 esac
+cmake_args+=(-DFUGUE_HELPER_STATIC_OPENSSL=ON) # one binary for hosts with OpenSSL 3, 4 or none (check_openssl)
 
 # Its own build folder: build-helper-<backend>/ is the native build that local GPU runs use.
 export FUGUE_HELPER_BUILD_DIR="$root/build-package-$backend"
@@ -238,6 +253,7 @@ if [[ $arch == x86_64 ]]; then
 lib/ holds libgomp (GCC's OpenMP runtime, libgomp-copyright.txt) and the CUDA runtime (libcudart) and cuBLAS (libcublas,
 libcublasLt) of the CUDA Toolkit, unmodified, as Attachment A of the NVIDIA CUDA Toolkit EULA (NVIDIA-CUDA-EULA.txt, 2.2
 and 2.6) lets applications distribute them. The GPU driver (libcuda.so.1) is never included: it comes from the host.
+The binary has OpenSSL linked in (Apache-2.0: OpenSSL-LICENSE-Apache-2.0.txt, OpenSSL-copyright.txt).
 EOF
       ;;
     vulkan | cpu) bundle_libs "$bin" "$dir/lib" libgomp.so ;;
@@ -248,6 +264,11 @@ EOF
   if find "$dir" -name 'libcuda.so*' -o -name 'libnvidia*' | grep -q .; then die "a driver library is in the tarball: it must come from the host"; fi
   (cd "$dir" && env -u LD_LIBRARY_PATH ldd "fugue-helper-$backend")
 fi
+check_openssl "$dir/fugue-helper-$backend" "$FUGUE_HELPER_BUILD_DIR"
+# OpenSSL 3 is Apache-2.0 (section 4: a copy of the licence goes with the object form); the distribution's copyright file and the licence.
+mkdir -p "$dir/licenses"
+install -m644 /usr/share/doc/libssl-dev/copyright "$dir/licenses/OpenSSL-copyright.txt"
+install -m644 /usr/share/common-licenses/Apache-2.0 "$dir/licenses/OpenSSL-LICENSE-Apache-2.0.txt"
 
 # zstd -10: the CUDA libraries are mostly compressed machine code; a higher level costs minutes for a few percent.
 # Packed outside the output folder's lock (it takes minutes), then moved in with the SHA256SUMS line under it.

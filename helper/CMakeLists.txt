@@ -102,17 +102,29 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h)
+add_executable(fugue-helper src/main.cpp src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
-# TLS for `fetch` (src/fetch.h, spec 8.7): cpp-httplib's client over OpenSSL, certificates verified against the system's store. Without
-# OpenSSL the helper still builds and serves, and says in `describe` that it fetches nothing (a package should depend on openssl).
-find_package(OpenSSL)
+# TLS for `fetch` (src/fetch.h, spec 8.7) and the pod's idle stop: the helper's own client (src/http_get.h) over OpenSSL, certificates
+# verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
+# it fetches nothing (a package should depend on openssl). FUGUE_HELPER_STATIC_OPENSSL links libssl.a and libcrypto.a instead (the
+# portable tarballs, bin/package-helper: one binary for hosts with OpenSSL 3, 4 or none); tls_trust.h then finds the host's CA bundle
+# itself and reads no openssl.cnf. The Arch package links the system's OpenSSL.
+option(FUGUE_HELPER_STATIC_OPENSSL "Link OpenSSL statically (the portable tarballs)" OFF)
+add_library(fugue_helper_tls INTERFACE)
+if(FUGUE_HELPER_STATIC_OPENSSL)
+  set(OPENSSL_USE_STATIC_LIBS TRUE)
+  find_package(OpenSSL 3 REQUIRED)
+  target_compile_definitions(fugue_helper_tls INTERFACE FUGUE_HELPER_STATIC_OPENSSL)
+else()
+  find_package(OpenSSL)
+endif()
 if(OpenSSL_FOUND)
-  target_compile_definitions(fugue-helper PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-  target_link_libraries(fugue-helper PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+  target_compile_definitions(fugue_helper_tls INTERFACE CPPHTTPLIB_OPENSSL_SUPPORT)
+  target_link_libraries(fugue_helper_tls INTERFACE OpenSSL::SSL OpenSSL::Crypto)
 else()
   message(WARNING "OpenSSL not found: this fugue-helper cannot fetch models by source (--cache)")
 endif()
+target_link_libraries(fugue-helper PRIVATE fugue_helper_tls)
 # cpp-httplib (--serve-http) is in stable-diffusion.cpp's thirdparty/ too.
 target_include_directories(fugue-helper SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_compile_definitions(fugue-helper PRIVATE FUGUE_BACKEND="${FUGUE_HELPER_BACKEND}" FUGUE_HELPER_VERSION="${helper_version}"
@@ -137,10 +149,7 @@ add_executable(fugue-helper-fetch-test EXCLUDE_FROM_ALL test/fetch_test.cpp src/
 target_include_directories(fugue-helper-fetch-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-fetch-test PRIVATE src)
 target_link_libraries(fugue-helper-fetch-test PRIVATE Threads::Threads)
-if(OpenSSL_FOUND)
-  target_compile_definitions(fugue-helper-fetch-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-  target_link_libraries(fugue-helper-fetch-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-endif()
+target_link_libraries(fugue-helper-fetch-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-fetch-test PRIVATE -Wall -Wextra)
 add_test(NAME fetch COMMAND fugue-helper-fetch-test)
 
@@ -149,10 +158,7 @@ add_executable(fugue-helper-idle-test EXCLUDE_FROM_ALL test/idle_test.cpp src/ru
 target_include_directories(fugue-helper-idle-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-idle-test PRIVATE src)
 target_link_libraries(fugue-helper-idle-test PRIVATE Threads::Threads)
-if(OpenSSL_FOUND)
-  target_compile_definitions(fugue-helper-idle-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-  target_link_libraries(fugue-helper-idle-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-endif()
+target_link_libraries(fugue-helper-idle-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-idle-test PRIVATE -Wall -Wextra)
 add_test(NAME idle-stop COMMAND fugue-helper-idle-test)
 
@@ -161,10 +167,7 @@ add_executable(fugue-helper-serve-flags-test EXCLUDE_FROM_ALL test/serve_flags_t
 target_include_directories(fugue-helper-serve-flags-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-serve-flags-test PRIVATE src)
 target_link_libraries(fugue-helper-serve-flags-test PRIVATE Threads::Threads)
-if(OpenSSL_FOUND)
-  target_compile_definitions(fugue-helper-serve-flags-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-  target_link_libraries(fugue-helper-serve-flags-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-endif()
+target_link_libraries(fugue-helper-serve-flags-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-serve-flags-test PRIVATE -Wall -Wextra)
 add_test(NAME serve-flags COMMAND fugue-helper-serve-flags-test)
 # ... and the real binary (it must be built: the default target): its usage, a failed bind, the socket removed when stdin closes.
@@ -175,10 +178,7 @@ add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp sr
 target_include_directories(fugue-helper-upload-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-upload-test PRIVATE src)
 target_link_libraries(fugue-helper-upload-test PRIVATE Threads::Threads)
-if(OpenSSL_FOUND)
-  target_compile_definitions(fugue-helper-upload-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-  target_link_libraries(fugue-helper-upload-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-endif()
+target_link_libraries(fugue-helper-upload-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-upload-test PRIVATE -Wall -Wextra)
 add_test(NAME upload COMMAND fugue-helper-upload-test)
 

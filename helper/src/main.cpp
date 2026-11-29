@@ -2845,6 +2845,9 @@ static int inspectFiles(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    fugue_helper::initTls(); // before any OpenSSL use (tls_trust.h: the portable build reads no openssl.cnf)
+#endif
     if (argc >= 2 && std::string(argv[1]) == "--inspect") {
         sd_set_log_callback(logToStderr, nullptr);
         return inspectFiles(argc, argv);

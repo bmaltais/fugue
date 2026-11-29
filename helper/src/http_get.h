@@ -5,7 +5,8 @@
 // Why not cpp-httplib's client: it parses a request's query and writes it again sorted and re-encoded, and a signed CDN link (Hugging Face
 // redirects a file to one) is not the same link after that: the download is answered 403. Here the request target goes out byte for byte.
 // It also lets the helper connect to the address it has just checked (not private, loopback or link-local) while the TLS name and the Host
-// header stay the host's, with the certificate verified against that name (SSL_set1_host) and TLS 1.2 or later.
+// header stay the host's, with the certificate verified against that name (SSL_set1_host) and TLS 1.2 or later, trusting the system's
+// certificate authorities (tls_trust.h).
 //
 // It follows no redirect, reads no cookie, sends `Connection: close` and `Accept-Encoding: identity`, and hands the status and headers to
 // the caller before the body, which comes in pieces (a chunked body is decoded). Without OpenSSL (CPPHTTPLIB_OPENSSL_SUPPORT not defined)
@@ -37,6 +38,8 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #endif
+
+#include "tls_trust.h"
 
 namespace fugue_helper {
 
@@ -327,13 +330,15 @@ private:
             if (o.scheme == "http")
                 return true;
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+            initTls();
             m_ctx = SSL_CTX_new(TLS_client_method());
             if (!m_ctx) {
                 why = "TLS is not available";
                 return false;
             }
             SSL_CTX_set_min_proto_version(m_ctx, TLS1_2_VERSION);
-            SSL_CTX_set_default_verify_paths(m_ctx);
+            if (!loadTrustStore(m_ctx, why)) // the system's certificate authorities (tls_trust.h)
+                return false;
             SSL_CTX_set_verify(m_ctx, SSL_VERIFY_PEER, nullptr); // certificates are always verified
             m_ssl = SSL_new(m_ctx);
             SSL_set_fd(m_ssl, m_fd);

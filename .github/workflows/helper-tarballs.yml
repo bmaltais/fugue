@@ -18,7 +18,7 @@ on:
     tags: ['v*']
     branches: [main]
     # Only for the branch push: a path filter is not evaluated for a tag.
-    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/fugue-helper.service', bin/package-helper, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
+    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/smoke-https.sh', '!helper/fugue-helper.service', bin/package-helper, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps the CUDA build warm.
   schedule:
     - cron: '7 7 * * 1'
@@ -124,17 +124,34 @@ jobs:
           cat dist/SHA256SUMS
           tar --zstd -tvf dist/fugue-helper-${{ matrix.backend }}-x86_64-linux.tar.zst
 
-      - name: "Start it in a clean Ubuntu 22.04 (no GPU: the helper's own HTTP checks, which need no model)"
-        # The CUDA helper needs the host's driver (libcuda.so.1) to start; its link check is in bin/package-helper. Also on a push to
-        # main: the helper-main job publishes what this checks (a few minutes, for vulkan and cpu only).
-        if: matrix.backend != 'cuda'
+      - name: "Start it in clean Ubuntu 22.04 (OpenSSL 3) and Fedora (OpenSSL 4) containers (no GPU: the HTTP checks, which need no model, and a fetch over https)"
+        # The CUDA helper needs the host's driver (libcuda.so.1) to start: there only its links are checked (nothing but libcuda.so.1
+        # may be missing). helper/smoke-https.sh fetches a 389-byte file from huggingface.co: the static OpenSSL and the CA bundle it
+        # finds on each distribution (src/tls_trust.h). Also on a push to main: the helper-main job publishes what this checks.
+        env:
+          BACKEND: ${{ matrix.backend }}
         run: |
-          docker run --rm -v "$PWD:/w" -w /w ubuntu:22.04 bash -c '
-            set -euo pipefail
-            apt-get update -qq && apt-get install -y -qq --no-install-recommends curl zstd libvulkan1 python3 >/dev/null
-            mkdir -p /root/.local/share/fugue/helper
-            tar --zstd --strip-components=1 -xf dist/fugue-helper-${{ matrix.backend }}-x86_64-linux.tar.zst -C /root/.local/share/fugue/helper
-            helper/smoke-http.sh /root/.local/share/fugue/helper/fugue-helper-${{ matrix.backend }}'
+          for image in ubuntu:22.04 fedora:latest; do
+            echo "::group::$image"
+            docker run --rm -e BACKEND -v "$PWD:/w" -w /w "$image" bash -c '
+              set -euo pipefail
+              if command -v apt-get >/dev/null; then
+                apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl zstd libvulkan1 python3 >/dev/null
+              else
+                dnf install -y -q zstd tar diffutils python3 vulkan-loader >/dev/null
+              fi
+              echo "host OpenSSL: $(ls /usr/lib64/libssl.so.* /usr/lib/x86_64-linux-gnu/libssl.so.* 2>/dev/null | tr "\n" " ")"
+              helper=/root/.local/share/fugue/helper
+              mkdir -p "$helper"
+              tar --zstd --strip-components=1 -xf "dist/fugue-helper-$BACKEND-x86_64-linux.tar.zst" -C "$helper"
+              missing="$(ldd "$helper/fugue-helper-$BACKEND" | awk "/not found/ {print \$1}" | grep -vx libcuda.so.1 || true)"
+              [[ -z $missing ]] || { echo "fugue-helper-$BACKEND needs libraries this host lacks: $missing"; exit 1; }
+              if [[ $BACKEND != cuda ]]; then
+                helper/smoke-http.sh "$helper/fugue-helper-$BACKEND"
+                helper/smoke-https.sh "$helper/fugue-helper-$BACKEND"
+              fi'
+            echo "::endgroup::"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         # Also on a push to main: the helper-main job publishes them. On a pull request only the CUDA one, which cuda-package repackages.
@@ -162,7 +179,7 @@ jobs:
           wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/sbsa/cuda-keyring_1.1-1_all.deb
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ccache g++ zstd \
+          sudo apt-get install -y --no-install-recommends cmake ccache g++ zstd libssl-dev \
             cuda-nvcc-13-0 cuda-cudart-dev-13-0 libcublas-dev-13-0
           sudo ln -sfn /usr/local/cuda-13.0 /usr/local/cuda
 
@@ -335,7 +352,7 @@ jobs:
           list=$(pacman -Qlp -- *.pkg.tar.zst)
           for f in usr/lib/fugue/fugue-helper-cuda usr/lib/fugue/lib/libcudart.so.12 usr/lib/fugue/lib/libcublas.so.12 \
             usr/lib/fugue/lib/libcublasLt.so.12 usr/lib/fugue/lib/libgomp.so.1 usr/share/licenses/fugue-helper-cuda/NVIDIA-CUDA-EULA.txt \
-            usr/share/licenses/fugue-helper-cuda/libgomp-copyright.txt; do
+            usr/share/licenses/fugue-helper-cuda/libgomp-copyright.txt usr/share/licenses/fugue-helper-cuda/OpenSSL-LICENSE-Apache-2.0.txt; do
             grep -q " /$f\$" <<<"$list" || { echo "the package lacks /$f"; exit 1; }
           done
 
