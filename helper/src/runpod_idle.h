@@ -9,7 +9,8 @@
 // Idle means: no job queued or running, no download running, and no request for N minutes that counts as activity: any keyed
 // request except describe, models, fetch_status and shutdown (countsAsActivity). Those four are what Fugue polls while it is
 // merely connected (the window's check, the picker), so they must not keep a paid pod alive for ever; submit, status, result,
-// cancel, fetch and fetch_cancel are a person working. A job or download that runs resets the clock when it ends.
+// cancel, fetch, fetch_cancel and the upload operations (upload_begin, upload_chunk, ...: each chunk restarts the clock, so a long upload
+// never ends the pod under it) are a person working. A job or download that runs resets the clock when it ends.
 //
 // The call goes only to api.runpod.io over https (certificate verified, http_get.h; no redirect is followed), never anywhere
 // else: the one test option, --runpod-api-base, takes an http://127.0.0.1:PORT or localhost origin and nothing else. The key
@@ -113,12 +114,12 @@ public:
         return true;
     }
 
-    // A request, at its start (before its body is read), under one lock: false when new work (submit, fetch) must be refused (503) because
+    // A request, at its start (before its body is read), under one lock: false when new work (submit, fetch, upload_begin) must be refused (503) because
     // the pod is being ended, from the first attempt on; otherwise a request that counts as activity (countsAsActivity) starts the idle
     // clock again, unless the pod is already being ended: nothing starts it again then.
     bool admit(const std::string &op) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if ((m_state == State::Asking || m_state == State::Ending) && (op == "submit" || op == "fetch"))
+        if ((m_state == State::Asking || m_state == State::Ending) && (op == "submit" || op == "fetch" || op == "upload_begin"))
             return false;
         if ((m_state == State::Watching || m_state == State::Asking) && !op.empty() && countsAsActivity(op)) {
             m_last = m_clock();

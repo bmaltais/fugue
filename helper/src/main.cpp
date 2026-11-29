@@ -134,6 +134,7 @@
 #include "runpod_idle.h"
 #include "sha256.h"
 #include "strength_args.h"
+#include "upload.h"
 
 // stb and json.hpp come from stable-diffusion.cpp's thirdparty/, a system include folder here
 // (CMakeLists.txt): their warnings are not ours.
@@ -1623,15 +1624,6 @@ std::string base64Decode(const std::string &text) {
     return out;
 }
 
-// Equal strings, in a time that does not tell where they differ.
-bool sameBytes(const std::string &a, const std::string &b) {
-    unsigned char diff = a.size() == b.size() ? 0 : 1;
-    const size_t n = std::max(a.size(), b.size());
-    for (size_t i = 0; i < n; ++i)
-        diff |= static_cast<unsigned char>((i < a.size() ? a[i] : 0) ^ (i < b.size() ? b[i] : 0));
-    return diff == 0;
-}
-
 // MemAvailable of /proc/meminfo, in bytes (the GB10 shares one memory, spec 8.10); the device's
 // own free memory where there is no such file.
 size_t availableMemory() {
@@ -1665,6 +1657,8 @@ public:
     void setFetcher(fugue_helper::Fetcher *fetcher) { m_fetcher = fetcher; }
     // Over HTTP on a RunPod pod: the idle stop (runpod_idle.h) is told of each request that counts as activity.
     void setIdleStop(fugue_helper::IdleStop *idle) { m_idle = idle; }
+    // Over HTTP: the blob store of the chunked uploads (upload.h); a job's input may name one of its blobs. Null: no uploads.
+    void setBlobs(fugue_helper::BlobStore *blobs) { m_blobs = blobs; }
     // A job is queued or running: the files it may use are not removed from the fetch cache.
     bool busy() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -1706,26 +1700,9 @@ public:
         worker.detach();
         httplib::Server http;
         http.set_payload_max_length(512u * 1024 * 1024);
-        http.set_pre_routing_handler([this, key](const httplib::Request &req, httplib::Response &res) {
-            const std::string given = req.get_header_value("Authorization");
-            const std::string prefix = "Bearer ";
-            if (given.compare(0, prefix.size(), prefix) == 0 && sameBytes(given.substr(prefix.size()), key)) {
-                // Before the body is read (it may be 512 MB): a request that counts as activity restarts the idle clock; while the pod is
-                // being ended, new work is refused (runpod_idle.h).
-                if (m_idle) {
-                    const std::string root = "/fugue/v1/";
-                    const std::string op = req.path.compare(0, root.size(), root) == 0 ? req.path.substr(root.size()) : std::string();
-                    const std::string name = op.compare(0, 7, "result/") == 0 ? "result" : op;
-                    if (!m_idle->admit(name)) {
-                        reply(res, {{"error", errorJson("pod_ending", "this pod is being ended for being idle; start another")}}, 503);
-                        return httplib::Server::HandlerResponse::Handled;
-                    }
-                }
-                return httplib::Server::HandlerResponse::Unhandled;
-            }
-            reply(res, {{"error", errorJson("unauthorized", "a valid \"Authorization: Bearer <key>\" is required")}});
-            return httplib::Server::HandlerResponse::Handled;
-        });
+        // Before the body is read (it may be 512 MB): the key, the pod's idle clock and its refusal of new work while it is being ended,
+        // and the size of an upload chunk (http_gate.h).
+        http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_idle, m_blobs ? m_blobs->chunkMost() : 0));
         http.set_error_handler([](const httplib::Request &, httplib::Response &res) {
             if (!res.body.empty())
                 return;
@@ -1752,9 +1729,11 @@ public:
                         {"shares_filesystem", false},
                         {"backend", FUGUE_BACKEND},
                         {"capabilities", {"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore"}},
-                        {"operations", m_fetcher && m_fetcher->enabled() ? json::array({"models", "fetch"}) : json::array({"models"})},
+                        {"operations", operations()},
                         {"free_memory_bytes", availableMemory()},
                         {"host", hostName()}};
+            if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
+                described["upload"] = m_blobs->info();
             if (m_idle) { // Fugue warns when the pod will not end itself (failed)
                 const fugue_helper::IdleInfo info = m_idle->info();
                 described["idle_stop"] = {{"enabled", true}, {"minutes", info.minutes}, {"state", info.state}};
@@ -1779,6 +1758,8 @@ public:
         post("fetch_status", [this](const json &body) { return m_fetcher ? m_fetcher->status(body) : fetchOff(); });
         post("fetch_cancel", [this](const json &body) { return m_fetcher ? m_fetcher->cancel(body) : fetchOff(); });
         post("submit", [this](const json &body) { return submitHttp(body); });
+        if (m_blobs && m_blobs->enabled())
+            fugue_helper::installUploadRoutes(http, *m_blobs);
         for (const char *op : {"status", "cancel", "result"})
             post(op, [this, op](const json &body) {
                 json message = body;
@@ -1810,6 +1791,7 @@ private:
         std::vector<std::string> files; // HTTP: the output files, as result/<job>/<i> indexes them
         json resolved = json::array(); // HTTP: the model handles it named, and the files they became
         std::vector<PendingModel> pending; // HTTP: handles with a sha256, resolved when the job starts
+        std::vector<std::string> blobs; // HTTP: the uploaded blobs its inputs name, held in the store until it ends
         uint64_t finishedSeq = 0;
         std::chrono::steady_clock::time_point finishedAt;
         std::string stage;
@@ -1820,6 +1802,23 @@ private:
     };
 
     fugue_helper::IdleStop *m_idle = nullptr;
+    fugue_helper::BlobStore *m_blobs = nullptr;
+
+    json operations() const {
+        json ops = json::array({"models"});
+        if (m_fetcher && m_fetcher->enabled())
+            ops.push_back("fetch");
+        if (m_blobs && m_blobs->enabled())
+            ops.push_back("upload");
+        return ops;
+    }
+
+    // Under m_mutex: the blobs a job named as inputs may be removed from the store again.
+    void releaseBlobs(Job &job) {
+        for (const std::string &sha : job.blobs)
+            m_blobs->release(sha);
+        job.blobs.clear();
+    }
 
     static json fetchOff() { return {{"error", errorJson("fetch_disabled", "this helper has no --cache folder, so it fetches nothing")}}; }
 
@@ -1832,7 +1831,7 @@ private:
                 const std::string message = body["error"].value("message", "");
                 status = code == "unauthorized" ? 401
                          : code == "input_invalid" && (message.compare(0, 6, "no job") == 0 || message.compare(0, 11, "no download") == 0) ? 404
-                         : code == "input_invalid" || code == "model_missing" || code.compare(0, 6, "fetch_") == 0 ? 400
+                         : code == "input_invalid" || code == "model_missing" || code == "blob_missing" || code.compare(0, 6, "fetch_") == 0 ? 400
                                                                                 : 500;
             }
         }
@@ -1860,9 +1859,10 @@ private:
                 done.push_back(id);
         std::sort(done.begin(), done.end(), [this](const std::string &a, const std::string &b) { return m_jobs[a].finishedSeq > m_jobs[b].finishedSeq; });
         for (size_t i = 0; i < done.size(); ++i) {
-            const Job &job = m_jobs[done[i]];
+            Job &job = m_jobs[done[i]];
             if (i < 20 && now - job.finishedAt < std::chrono::hours(1))
                 continue;
+            releaseBlobs(job);
             std::error_code ignored;
             fs::remove_all(job.dir, ignored);
             m_progress.erase(done[i]);
@@ -1870,10 +1870,21 @@ private:
         }
     }
 
-    // Writes one input's data into the job's dir; the {"path"} the stdio protocol takes.
-    json storeInput(const json &input, const fs::path &dir, const std::string &name, size_t index) {
+    // Writes one input's data into the job's dir; the {"path"} the stdio protocol takes. An input that names an uploaded blob
+    // ({"blob": sha256, "format"}, upload.h) is the blob's file, held in `held` until the job ends.
+    json storeInput(const json &input, const fs::path &dir, const std::string &name, size_t index, std::vector<std::string> &held) {
+        if (input.is_object() && input.contains("blob")) {
+            const std::string sha = input["blob"].is_string() ? fugue_helper::blobDigest(input["blob"].get<std::string>()) : std::string();
+            if (sha.empty())
+                fail("input_invalid", "input \"" + name + "\": \"blob\" is a sha256 (64 hex digits)");
+            const std::string path = m_blobs ? m_blobs->acquire(sha) : std::string();
+            if (path.empty())
+                fail("blob_missing", "input \"" + name + "\" names the blob " + sha + ", which this helper does not have (never uploaded, or removed to make room); upload it again");
+            held.push_back(sha);
+            return {{"path", path}};
+        }
         if (!input.is_object() || !input.contains("data") || !input["data"].is_string())
-            fail("input_invalid", "input \"" + name + "\" needs {\"data\": base64, \"format\"}");
+            fail("input_invalid", "input \"" + name + "\" needs {\"data\": base64, \"format\"} or {\"blob\": sha256, \"format\"}");
         const std::string format = input.value("format", "");
         const std::string ext = format == "png" ? ".png" : ".bin";
         // The name is the caller's: only letters, digits, - and _ reach the file's name, so it stays in `dir`.
@@ -1978,13 +1989,19 @@ private:
         if (!mkdtemp(pattern.data()))
             fail("helper_failed", "cannot make a work dir under " + m_base.string());
         const fs::path dir = pattern;
+        std::vector<std::string> held; // the blobs the inputs name, held from here until the job ends
+        const auto releaseHeld = [this, &held] {
+            for (const std::string &sha : held)
+                m_blobs->release(sha);
+            held.clear();
+        };
         try {
             // An image option (ref_images, ...) arrives as {"data", "format"}; it becomes the {"image": PATH}
             // of a file in the job's dir.
             auto imageOption = [&](const json &v, const std::string &name, size_t index) -> json {
-                return {{"image", storeInput(v, dir, name, index)["path"]}};
+                return {{"image", storeInput(v, dir, name, index, held)["path"]}};
             };
-            auto isData = [](const json &v) { return v.is_object() && v.contains("data"); };
+            auto isData = [](const json &v) { return v.is_object() && (v.contains("data") || v.contains("blob")); };
             for (auto &[key, value] : params.items()) {
                 if (isData(value)) {
                     value = imageOption(value, "param-" + key, 0);
@@ -2006,17 +2023,22 @@ private:
                 if (value.is_array()) {
                     json list = json::array();
                     for (size_t i = 0; i < value.size(); ++i)
-                        list.push_back(storeInput(value[i], dir, name, i));
+                        list.push_back(storeInput(value[i], dir, name, i, held));
                     value = list;
                 } else {
-                    value = storeInput(value, dir, name, 0);
+                    value = storeInput(value, dir, name, 0, held);
                 }
             }
             message["inputs"] = inputs;
             message["output_dir"] = dir.string();
-            json out = submit(message, dir, used, pending);
+            json out = submit(message, dir, used, pending, held);
+            if (out.contains("error")) {
+                releaseHeld();
+                fs::remove_all(dir, ec);
+            }
             return out;
         } catch (...) {
+            releaseHeld();
             fs::remove_all(dir, ec);
             throw;
         }
@@ -2067,6 +2089,7 @@ private:
                 if (m_models) {
                     std::error_code ignored;
                     fs::remove_all(job.dir, ignored);
+                    releaseBlobs(job);
                 }
                 m_jobs.erase(found); // work() passes over an id it no longer has
                 m_progress.erase(id);
@@ -2096,7 +2119,8 @@ private:
         return reply;
     }
 
-    json submit(const json &message, const fs::path &workDir = {}, const json &resolved = json::array(), const std::vector<PendingModel> &pending = {}) {
+    json submit(const json &message, const fs::path &workDir = {}, const json &resolved = json::array(), const std::vector<PendingModel> &pending = {},
+                const std::vector<std::string> &blobs = {}) {
         static const std::map<std::string, std::string> ops{{"text.encode", "encode"},
                                                             {"latent.sample", "sample"},
                                                             {"latent.decode", "decode"},
@@ -2148,6 +2172,7 @@ private:
         job.dir = workDir;
         job.resolved = resolved;
         job.pending = pending;
+        job.blobs = blobs;
         m_jobs[id] = job;
         m_queue.push_back(id);
         m_wake.notify_one();
@@ -2264,6 +2289,8 @@ private:
             if (m_models) {
                 job.finishedSeq = ++m_finished;
                 job.finishedAt = std::chrono::steady_clock::now();
+                if (m_blobs)
+                    releaseBlobs(job);
                 purge();
             }
             say(statusOf(id, job));
@@ -2317,9 +2344,10 @@ void logToStderr(enum sd_log_level_t level, const char *text, void *) {
 
 // --serve-http: reads the key and the model roots, then serves until killed.
 int serveHttp(int argc, char **argv) {
-    std::string address, keyFile, models, cache, fetchHosts, fetchTestBase;
+    std::string address, keyFile, models, cache, fetchHosts, fetchTestBase, blobDir;
     fugue_helper::IdleConfig idleConfig;
     double cacheMaxGb = 0;
+    double blobMaxGb = -1;
     int port = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string flag = argv[i];
@@ -2344,6 +2372,10 @@ int serveHttp(int argc, char **argv) {
             fetchHosts = value;
         else if (flag == "--fetch-test-base")
             fetchTestBase = value;
+        else if (flag == "--upload-dir")
+            blobDir = value;
+        else if (flag == "--upload-max")
+            blobMaxGb = std::atof(value.c_str());
         else if (flag == "--idle-terminate-minutes")
             idleConfig.idleMinutes = std::atoi(value.c_str());
         else if (flag == "--runpod-key-file")
@@ -2358,7 +2390,7 @@ int serveHttp(int argc, char **argv) {
         }
     }
     if (address.empty() || port <= 0 || port > 65535 || keyFile.empty() || models.empty()) {
-        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
+        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
         return 2;
     }
     if (idleConfig.idleMinutes != 0 || !idleConfig.keyFile.empty() || !idleConfig.podId.empty()) {
@@ -2434,6 +2466,22 @@ int serveHttp(int argc, char **argv) {
         }
         roots.emplace_back(cache); // fetched models are listed and found like a root's (fetch.h): the cache is the last one
     }
+    if (blobMaxGb == 0 || (blobMaxGb < 0 && blobMaxGb != -1)) {
+        std::fprintf(stderr, "fugue-helper: --upload-max needs a positive size in GB\n");
+        return 2;
+    }
+    // Uploaded job inputs (upload.h): $XDG_CACHE_HOME or ~/.cache, a folder of its own (it removes its own files to make room).
+    if (blobDir.empty()) {
+        if (const char *xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
+            blobDir = (fs::path(xdg) / "fugue" / "helper-uploads").string();
+        else if (const char *home = std::getenv("HOME"); home && *home)
+            blobDir = (fs::path(home) / ".cache" / "fugue" / "helper-uploads").string();
+    }
+    if (!blobDir.empty())
+        if (const std::string why = fugue_helper::cacheOverlap(blobDir, roots); !why.empty()) {
+            std::fprintf(stderr, "fugue-helper: --upload-dir: %s\n", why.c_str());
+            return 2;
+        }
     std::signal(SIGPIPE, SIG_IGN); // a client or a source that hangs up mid-write is an error return, never a signal
     // Work dirs live in one private folder of this process, removed on SIGINT and SIGTERM.
     std::error_code ec;
@@ -2485,6 +2533,15 @@ int serveHttp(int argc, char **argv) {
             std::fprintf(stderr, "fugue-helper: this build has no TLS, so --cache fetches nothing\n");
         server.setFetcher(&fetcher);
     }
+    fugue_helper::BlobConfig blobConfig;
+    blobConfig.dir = blobDir;
+    if (blobMaxGb > 0)
+        blobConfig.maxBytes = static_cast<uint64_t>(blobMaxGb * 1e9);
+    fugue_helper::BlobStore blobs(blobConfig);
+    if (blobs.enabled())
+        server.setBlobs(&blobs);
+    else
+        std::fprintf(stderr, "fugue-helper: cannot use %s for uploads, so job inputs come inline only\n", blobDir.empty() ? "(no folder)" : blobDir.c_str());
     std::unique_ptr<fugue_helper::IdleStop> idle;
     if (idleConfig.idleMinutes > 0) {
         idle = std::make_unique<fugue_helper::IdleStop>(idleConfig, [&server, &fetcher] { return server.busy() || fetcher.working(); });
@@ -2522,7 +2579,7 @@ int main(int argc, char **argv) {
         return serveHttp(argc, argv);
     }
     if (argc != 2) {
-        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
+        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
         return 2;
     }
     sd_set_log_callback(logToStderr, nullptr);

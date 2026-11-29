@@ -23,6 +23,7 @@ echo "secret-key" > "$work/key"
 mkdir -p "$work/tmp"
 export TMPDIR="$work/tmp" # the helper's job folders are made here
 export XDG_STATE_HOME="$work/state" # where the helper keeps its hashes of model files
+export XDG_CACHE_HOME="$work/xdg-cache" # where the uploads go (never the real ~/.cache)
 chmod 600 "$work/key"
 port=$((20000 + RANDOM % 20000))
 url="http://127.0.0.1:$port/fugue/v1"
@@ -99,6 +100,22 @@ check "an input named like a path is accepted" 200 "$(code "${auth[@]}" -X POST 
 sleep 1
 check "... and writes nothing outside the job folder" none "$(find "$work" -name 'escaped*' -not -path '*/job-*/*' -o -path "$work/abs" | head -1 | grep . || echo none)"
 
+# A chunked upload (upload.h), then a job input that names the blob.
+check "describe lists upload" yes "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("yes" if "upload" in d["operations"] and d["upload"]["chunk_most"] > 0 else "no")' "$describe")"
+head -c 3000000 /dev/urandom > "$work/blob.bin"
+bsha="$(sha256sum "$work/blob.bin" | cut -d' ' -f1)"
+check "upload_begin" receiving "$(curl -s "${auth[@]}" -X POST -d "{\"sha256\":\"$bsha\",\"size\":3000000}" "$url/upload_begin" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+head -c 2000000 "$work/blob.bin" > "$work/blob.1"
+tail -c 1000000 "$work/blob.bin" > "$work/blob.2"
+check "a chunk without the key: 401" 401 "$(code -X POST --data-binary @"$work/blob.1" "$url/upload_chunk?id=$bsha&offset=0")"
+check "upload_chunk" 2000000 "$(curl -s "${auth[@]}" -X POST -H 'Content-Type: application/octet-stream' --data-binary @"$work/blob.1" "$url/upload_chunk?id=$bsha&offset=0" | python3 -c 'import json,sys; print(json.load(sys.stdin)["received"])')"
+check "a chunk at the wrong offset: 409" 409 "$(code "${auth[@]}" -X POST -H 'Content-Type: application/octet-stream' --data-binary @"$work/blob.2" "$url/upload_chunk?id=$bsha&offset=5")"
+curl -s -o /dev/null "${auth[@]}" -X POST -H 'Content-Type: application/octet-stream' --data-binary @"$work/blob.2" "$url/upload_chunk?id=$bsha&offset=2000000"
+check "upload_end" "$bsha" "$(curl -s "${auth[@]}" -X POST -d "{\"id\":\"$bsha\"}" "$url/upload_end" | python3 -c 'import json,sys; print(json.load(sys.stdin)["blob"])')"
+check "the blob is in the upload store" yes "$(cmp -s "$work/blob.bin" "$XDG_CACHE_HOME/fugue/helper-uploads/$bsha" && echo yes || echo no)"
+check "an input by blob is accepted" 200 "$(code "${auth[@]}" -X POST -d "{\"capability\":\"latent.decode\",\"inputs\":{\"latent\":{\"blob\":\"$bsha\",\"format\":\"latent\"}}}" "$url/submit")"
+check "an unknown blob: blob_missing" blob_missing "$(curl -s "${auth[@]}" -X POST -d "{\"capability\":\"latent.decode\",\"inputs\":{\"latent\":{\"blob\":\"$(printf 'f%.0s' {1..64})\"}}}" "$url/submit" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
+
 # A handle with a sha256: the file is taken only if its content hashes to it.
 good="$(sha256sum "$work/models/vae/small.safetensors" | cut -d' ' -f1)"
 bad="$(printf '%064d' 0)"
@@ -143,7 +160,7 @@ check "a mask of the request's size passes the mask check" no "$(maskjob "$mask4
 
 # The listing of the models (`models`, read-only): the files under the roots with their sizes, never one that a link leads out
 # with, a sha256 only once the hash is known, and hashing on request.
-check "describe advertises the models operation" models "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["operations"]))' "$describe")"
+check "describe advertises the models and upload operations" "models upload" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["operations"]))' "$describe")"
 check "models without the key: 401" 401 "$(code -X POST -d '{}' "$url/models")"
 listing="$(curl -s "${auth[@]}" -X POST -d '{}' "$url/models")"
 lister() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(" ".join(sorted(m["name"] for m in d["models"])))' "$1"; }
@@ -191,7 +208,7 @@ curl_url="http://127.0.0.1:$cport/fugue/v1"
   --fetch-test-base "http://127.0.0.1:$fport" 2>"$work/log2" &
 cpid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "$curl_url/describe" && break; sleep 0.1; done
-check "--cache: describe lists fetch" "models fetch" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
+check "--cache: describe lists fetch" "models fetch upload" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
 check "--cache: models says it can fetch" True "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["fetch"]["enabled"])')"
 check "fetch without the key: 401" 401 "$(code -X POST -d '{}' "$curl_url/fetch")"
 fetchbody() { echo "{\"name\":\"$1\",\"source\":\"$2\",\"sha256\":\"$3\",\"size\":$4}"; }
