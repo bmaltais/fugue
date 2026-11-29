@@ -71,7 +71,16 @@ Item {
         function onAppChanged() { stage.refreshInput(); stage.comparing = false; stage.detailsOpen = false; stage.notice = "" }
         function onRunChanged() { stage.refreshInput(); if (stage.appView.busy) stage.notice = ""; if (stage.resultIndex >= stage.results.length) stage.resultIndex = 0; if (stage.isList && stage.itemIndex >= stage.current.items.length) stage.itemIndex = 0 }
     }
-    onCurrentChanged: { itemIndex = 0; view.fit() }
+    // `current` is a new object whenever the run changes (an error, another output); the pick goes back to the first item only for another result.
+    property string resultKey
+    onCurrentChanged: {
+        const key = current === null ? "" : appView.takeIndex + ":" + current.id
+        if (key !== resultKey) {
+            resultKey = key
+            itemIndex = 0
+        }
+        view.fit()
+    }
     onPickChanged: view.fit()
     function toggleCompare() {
         if (comparing) {
@@ -538,5 +547,9 @@ Item {
         fileMode: PortalFileDialog.SaveFile
         onAccepted: stage.notice = stage.appView.saveResult(stage.pick.full, selectedFile)
     }
-    AppResultDialog { id: largeView }
+    AppResultDialog {
+        id: largeView
+        // Paging in the large view moves the pick, so what the toolbar acts on is the item last seen.
+        onIndexChanged: if (opened && stage.isList) stage.itemIndex = index
+    }
 }

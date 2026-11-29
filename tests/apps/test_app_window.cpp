@@ -501,6 +501,14 @@ private slots:
         tap(app.window, find(app.window, "appResultItem3"));
         QCOMPARE(stage->property("itemIndex").toInt(), 3);
         QTRY_VERIFY(find(app.window, "appSizeLine")->property("text").toString().startsWith(QStringLiteral("Item 4 of 6 · 60 × 36")));
+        // A run that changes (an error, another output) hands the stage new result objects: the pick stays, and what Save and Use as input
+        // act on is still the picked item.
+        const QString third = QUrl::fromLocalFile(app.dir.path() + "/item3.png").toString();
+        QCOMPARE(stage->property("pick").toMap().value("full").toString(), third);
+        emit rig.view.runChanged();
+        QTest::qWait(50);
+        QCOMPARE(stage->property("itemIndex").toInt(), 3);
+        QCOMPARE(stage->property("pick").toMap().value("full").toString(), third);
         stage->forceActiveFocus();
         QTest::keyClick(app.window, Qt::Key_Right);
         QCOMPARE(stage->property("itemIndex").toInt(), 4);
@@ -525,6 +533,7 @@ private slots:
         QTRY_COMPARE(large->property("index").toInt(), 5);
         QTest::keyClick(app.window, Qt::Key_Left);
         QTRY_COMPARE(large->property("index").toInt(), 4);
+        QCOMPARE(stage->property("itemIndex").toInt(), 4); // the pick follows the large view
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

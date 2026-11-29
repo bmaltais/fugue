@@ -161,16 +161,20 @@ QByteArray png(int width, int height) {
 // A node that makes a list of pictures (the files the test wrote), the way a mapped node's output is one (#785).
 class ManyPictures : public fugue::NodeKernel {
 public:
-    explicit ManyPictures(QList<QJsonObject> pictures) : m_pictures(std::move(pictures)) {}
+    // `count`, when given, is how many of the pictures it makes (a test changes it between runs).
+    explicit ManyPictures(QList<QJsonObject> pictures, std::shared_ptr<std::atomic<int>> count = {})
+        : m_pictures(std::move(pictures)), m_count(std::move(count)) {}
     fugue::Result<fugue::Values> run(const fugue::NodeContext &) override {
         QList<fugue::Value> items;
-        for (const QJsonObject &picture : std::as_const(m_pictures))
+        const int wanted = m_count ? m_count->load() : int(m_pictures.size());
+        for (const QJsonObject &picture : m_pictures.mid(0, wanted))
             items.append(fugue::Value(fugue::MediaHandle::fromJson(picture).value()));
         return fugue::Values{{"items", fugue::Value::list(items)}};
     }
 
 private:
     QList<QJsonObject> m_pictures;
+    std::shared_ptr<std::atomic<int>> m_count;
 };
 
 void addManyPicturesType(fugue::Registry &registry) {
@@ -2939,6 +2943,8 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.app.commands.keys("graph.item-previous"), QStringList{"["});
         r.app.model.select({"rz"});
         const QString first = r.role("rz", NodeList::Thumbnail).toString();
+        const QString file0 = r.runs->imageFile("rz");
+        QVERIFY(!file0.isEmpty());
         QVERIFY(r.app.commands.trigger("graph.item-next"));
         QCOMPARE(r.role("rz", NodeList::Item).toInt(), 1);
         QVERIFY(r.role("rz", NodeList::Thumbnail).toString() != first);
@@ -2947,15 +2953,158 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.role("rz", NodeList::Item).toInt(), 3);
         QVERIFY(!r.app.model.canStepItem(1));
         QVERIFY(r.app.model.canStepItem(-1));
-        QCOMPARE(r.app.model.document().layout.value("nodes").toObject().value("rz").toObject().value("item").toInt(), 3);
-        QCOMPARE(r.app.model.document().layout.value("nodes").toObject().value("many").toObject().value("item").toInt(), 0);
-        QVERIFY(!r.app.model.document().layout.value("nodes").toObject().value("many").toObject().contains("item"));
-        // The large view and Copy act on the item shown.
-        QVERIFY(r.runs->imageFile("rz").endsWith(".png"));
+        // The choice is the card's, in the session only: never in the document or its layout, so a step does not mark it unsaved.
+        QVERIFY(!r.app.model.document().layout.value("nodes").toObject().value("rz").toObject().contains("item"));
+        // The large view, Open and Copy act on the item shown (imageFile): item 3's file, then item 0's, the one before any step.
         const QString shownFile = r.runs->imageFile("rz");
+        QVERIFY(shownFile.endsWith(".png"));
+        QVERIFY(shownFile != file0);
         r.app.model.setItem("rz", 0);
-        QVERIFY(r.runs->imageFile("rz") != shownFile);
+        QCOMPARE(r.runs->imageFile("rz"), file0);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The slot, the chip, the ring and the actions name one item (#785): after a tab switch and back, a rerun with another Count and a
+    // group entered and left, whatever the card was given. `saved` names the Save Image of the graph below.
+    void theSlotTheChipAndTheActionsAgreeOnTheItemShown() {
+        QTemporaryDir files, out;
+        const QList<QJsonObject> pictures = fourPictures(files.path(), 8);
+        auto count = std::make_shared<std::atomic<int>>(4);
+        const QByteArray graph = QStringLiteral(R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "many": {"type": "fugue/many-pictures", "version": "1.0.0"},
+    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}},
+    "saved": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "rz.image"}, "name": "agree", "folder": "%1", "embed": "none"}}
+  }},
+  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show"}, "saved": {"pos": [600, 0]}}}
+})").arg(out.path()).toUtf8();
+        RunApp r(graph, false, imageDescription(), {}, {}, addManyPicturesType, [pictures, count](fugue::Kernels &kernels) {
+            kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures, count));
+        });
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        int runs = 0;
+        const auto run = [&] {
+            r.app.key(Qt::Key_Return, Qt::ControlModifier);
+            ++runs;
+            QTRY_COMPARE(finished.size(), runs);
+        };
+        // One item, named three ways: the slot's picture is the item's thumbnail, and Save Image's chip is the file the actions open.
+        const auto agree = [&](const QString &node, int expected) {
+            const QVariantList items = r.role(node, NodeList::Items).toList();
+            QVERIFY(items.size() >= 2);
+            QCOMPARE(r.role(node, NodeList::Item).toInt(), expected);
+            QCOMPARE(r.role(node, NodeList::Thumbnail).toString(), items.at(expected).toMap().value("thumbnail").toString());
+            if (node == "saved") {
+                const QString chip = r.role(node, NodeList::ThumbnailFile).toString();
+                QVERIFY(!chip.isEmpty());
+                QCOMPARE(QFileInfo(r.runs->imageFile(node)).fileName(), chip);
+            } else {
+                QVERIFY(!r.runs->imageFile(node).isEmpty());
+            }
+        };
+        run();
+        agree("rz", 0);
+        agree("saved", 0);
+        QCOMPARE(r.role("saved", NodeList::ThumbnailFile).toString(), QStringLiteral("agree.png")); // the chip names the item's file
+        r.app.model.setItem("saved", 2);
+        agree("saved", 2);
+        QCOMPARE(r.role("saved", NodeList::ThumbnailFile).toString(), QStringLiteral("agree-3.png"));
+        // Another tab and back: the cards are shown again from the runs, and every part still names the one item.
+        r.app.workflows.newWorkflow();
+        r.app.workflows.setCurrent(0);
+        QTRY_COMPARE(r.role("saved", NodeList::Items).toList().size(), 4);
+        agree("saved", r.role("saved", NodeList::Item).toInt());
+        r.app.model.setItem("saved", 3);
+        agree("saved", 3);
+        // A rerun with Count 4, then 2, then 8 starts at the first item each time, and a choice past the end is held to it.
+        for (const int n : {2, 8, 4}) {
+            count->store(n);
+            r.app.model.setItem("saved", n - 1 > 3 ? 3 : n - 1);
+            run();
+            QTRY_COMPARE(r.role("saved", NodeList::Items).toList().size(), n);
+            agree("saved", 0);
+            agree("rz", 0);
+            r.app.model.setItem("saved", n - 1);
+            agree("saved", n - 1);
+        }
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A list result on the card of a group and on the node inside it: entering the group and leaving it shows each card's own item, and
+    // the slot, the chip's picture and the actions agree on it.
+    void aGroupAndItsInnerNodeShowTheirListsAndAgreeOnTheItem() {
+        QTemporaryDir files;
+        const QList<QJsonObject> pictures = fourPictures(files.path());
+        const QByteArray graph = R"({
+  "fugue": 1,
+  "groups": {"local/lst": {"version": "1.0.0", "name": "Lst", "inputs": [], "outputs": [{"name": "image", "from": "rz.image"}],
+    "nodes": {"many": {"type": "fugue/many-pictures", "version": "1.0.0"},
+              "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}}}}},
+  "graph": {"nodes": {
+    "g": {"type": "local/lst", "version": "1.0.0", "inputs": {}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "g.image"}}}
+  }},
+  "layout": {"nodes": {"g": {"pos": [0, 0], "picture": "show"}, "show": {"pos": [300, 0]}},
+             "groups": {"local/lst": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show"}}}}}
+})";
+        RunApp r(graph, false, imageDescription(), {}, {}, addManyPicturesType, [pictures](fugue::Kernels &kernels) {
+            kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures));
+        });
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        const auto agree = [&](const QString &node, int expected) {
+            const QVariantList items = r.role(node, NodeList::Items).toList();
+            QCOMPARE(items.size(), 4);
+            QCOMPARE(r.role(node, NodeList::Item).toInt(), expected);
+            QCOMPARE(r.role(node, NodeList::Thumbnail).toString(), items.at(expected).toMap().value("thumbnail").toString());
+            QVERIFY(!r.runs->imageFile(node).isEmpty());
+        };
+        agree("g", 0);
+        r.app.model.setItem("g", 2);
+        agree("g", 2);
+        QVERIFY(r.app.model.groups()->enterGroup("g"));
+        QTRY_COMPARE(r.role("rz", NodeList::Items).toList().size(), 4);
+        agree("rz", 0);
+        r.app.model.setItem("rz", 3);
+        agree("rz", 3);
+        QVERIFY(r.app.model.groups()->leaveGroup());
+        QTRY_COMPARE(r.role("g", NodeList::Items).toList().size(), 4);
+        agree("g", 2); // its own choice, not the inner node's
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A card made after its list arrived has its strip: an undone delete makes the card again, and the run's items are still there.
+    void aCardMadeAfterItsListArrivedHasItsStrip() {
+        QTemporaryDir files;
+        const QList<QJsonObject> pictures = fourPictures(files.path());
+        const QByteArray graph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "many": {"type": "fugue/many-pictures", "version": "1.0.0"},
+    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
+  }},
+  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show"}, "show": {"pos": [600, 0]}}}
+})";
+        RunApp r(graph, false, imageDescription(), {}, {}, addManyPicturesType, [pictures](fugue::Kernels &kernels) {
+            kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures));
+        });
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_VERIFY(item(r.app.window->contentItem(), "node-show") && item(item(r.app.window->contentItem(), "node-show"), "itemStrip"));
+        // The card of the Preview is made again with the strip, without the list changing: delete and undo.
+        r.app.model.select({"show"});
+        r.app.model.deleteSelection();
+        QTRY_VERIFY(!item(r.app.window->contentItem(), "node-show"));
+        QVERIFY(r.app.commands.trigger("edit.undo"));
+        QTRY_VERIFY(item(r.app.window->contentItem(), "node-show"));
+        QTRY_VERIFY(item(item(r.app.window->contentItem(), "node-show"), "itemStrip"));
     }
 
     // Not a check: with FUGUE_SHOT_DIR set, saves the card of a list result (the strip, its chip and "+N") done and at work, dark and
@@ -2971,7 +3120,7 @@ echo '{"outputs": {"text": "painted"}}'
     "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}},
     "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
   }},
-  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show", "item": 1}, "show": {"pos": [600, 0]}}}
+  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show"}, "show": {"pos": [600, 0]}}}
 })";
         for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
             for (const int count : {4, 14}) {

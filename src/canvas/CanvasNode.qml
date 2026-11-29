@@ -264,7 +264,7 @@ Item {
                 }
             }
             onCompactChanged: syncCompact()
-            Component.onCompleted: syncCompact()
+            Component.onCompleted: { syncCompact(); syncStrip() }
             // Under the card: its soft shadow (the look's level 1, 2 selected), a 9-slice made once.
             Component {
                 id: underParts
@@ -726,7 +726,7 @@ Item {
             // list (not a Loader: even an idle one is an item per node, and the item budget of a big graph counts them, #5).
             property Item strip: null
             readonly property bool hasStrip: node.items.length >= 2 && !node.collapsed
-            onHasStripChanged: {
+            function syncStrip() {
                 if (hasStrip && !strip) {
                     strip = stripComponent.createObject(face)
                 } else if (!hasStrip && strip) {
@@ -734,6 +734,9 @@ Item {
                     strip = null
                 }
             }
+            onHasStripChanged: syncStrip()
+            // A card made after its list arrived (a node off screen when the run ended, the lens, an undone delete) has no change to see:
+            // syncStrip also runs when the face is complete (below, with syncCompact).
             Component {
                 id: stripComponent
                 ItemStrip {

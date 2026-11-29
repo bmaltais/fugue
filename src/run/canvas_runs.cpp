@@ -96,14 +96,14 @@ QString chipText(const QJsonValue &value) {
 constexpr int maxResultText = 200000;
 
 // The output a list result is shown from: the picture outputs' order of the single value (image, file, then any), else the first list
-// of values. `key` is empty when the event holds no list of two or more items.
+// of values, when the item events told of as many (`told`). `key` is empty when the event holds no list of two or more items.
 struct ListOf {
     QString key;
     QJsonArray values;     // the output's items
     QJsonArray thumbnails; // theirs, in the same order (empty when none has one)
 };
 
-ListOf listOf(const QJsonObject &event) {
+ListOf listOf(const QJsonObject &event, int told) {
     const QJsonObject thumbnails = event.value("itemThumbnails").toObject();
     QStringList order{"image", "file"};
     for (const QString &key : thumbnails.keys())
@@ -119,7 +119,8 @@ ListOf listOf(const QJsonObject &event) {
     for (const char *part : {"outputs", "shown"}) {
         const QJsonObject values = event.value(QLatin1String(part)).toObject();
         for (auto it = values.begin(); it != values.end(); ++it)
-            if (it.value().isArray() && it.value().toArray().size() >= 2)
+            // Only a list the node's own item events told of (`told` items): an array on a node with a single output is not its items.
+            if (it.value().isArray() && it.value().toArray().size() >= 2 && it.value().toArray().size() == told)
                 return {it.key(), it.value().toArray(), {}};
     }
     return {};
@@ -451,6 +452,12 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
     const auto found = nodes.constFind(from);
     if (from.isEmpty() || found == nodes.constEnd())
         return {};
+    // A node whose result is a list gives the item its card shows (a mapped Crop draws over that one).
+    if (found->items.size() >= 2) {
+        const ItemView &chosen = selectedItem(*found, rowFor(from));
+        if (!chosen.thumbnail.isEmpty() && chosen.width > 0 && chosen.height > 0)
+            return {chosen.thumbnail, chosen.imagePath, chosen.width, chosen.height};
+    }
     if (!found->thumbnail.isEmpty() && found->text.isEmpty() && found->thumbnailWidth > 0 && found->thumbnailHeight > 0)
         return {found->thumbnail, found->imagePath, found->thumbnailWidth, found->thumbnailHeight};
     if (!found->inputThumbnail.isEmpty() && !found->inputMissing)
@@ -494,7 +501,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         for (const ItemView &item : view.items)
             items.append(QVariantMap{{"state", item.state}, {"thumbnail", item.thumbnail}, {"text", item.text}});
         state.insert("items", items);
-        state.insert("item", std::clamp(m_canvas->item(row), 0, int(view.items.size()) - 1));
+        state.insert("item", std::clamp(m_canvas->itemChoice(row), 0, int(view.items.size()) - 1));
     }
     // One slot (docs/canvas-look.md 4.5, 4.6): the last result, else the input file's image
     // (Load Image before it runs), else a dimmed placeholder on a node made to show one.
@@ -707,7 +714,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             if (tab == m_shownTab)
                 m_pendingProgress.insert(top, progressOf(view));
             // A mapped node says which item it is on (9.4): its strip marks it, and its card reads "2 of 4".
-            if (event.contains("items") && (top == path || m_nodeInfo.value(top).resultFrom == path) && takeItems(view, kind, event))
+            if (event.contains("items") && (top == path || m_nodeInfo.value(top).resultFrom == path) && takeItems(view, top, kind, event))
                 show(tab, top);
         }
         if (path == m_activeNodePath) {
@@ -767,7 +774,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         } else if (kind == QLatin1String("node.item")) {
             // One item of a mapped node ended, or was served from the cache (9.4): the strip fills as they come.
             if (!inner || m_nodeInfo.value(top).resultFrom == path)
-                takeItems(view, kind, event);
+                takeItems(view, top, kind, event);
         } else if (kind == QLatin1String("node.preview")) {
             const QJsonObject thumbnail = event.value("thumbnails").toObject().value("preview").toObject();
             // A group's card shows its inside's frame as its picture while that runs, until the
@@ -783,7 +790,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             setState(event.value("frozen").toBool() ? QStringLiteral("frozen") : QStringLiteral("cached"));
             view.progress = -1;
             if (!inner || m_nodeInfo.value(top).resultFrom == path)
-                takeItems(view, kind, event);
+                takeItems(view, top, kind, event);
             if (kind == QLatin1String("node.done")) {
                 const qreal seconds = event.value("seconds").toDouble();
                 if (inner) {
@@ -926,9 +933,15 @@ CanvasRuns::ItemView CanvasRuns::itemOf(const QJsonObject &thumbnail, const QJso
     return item;
 }
 
-bool CanvasRuns::takeItems(NodeView &view, const QString &kind, const QJsonObject &event) const {
+bool CanvasRuns::takeItems(NodeView &view, const QString &top, const QString &kind, const QJsonObject &event) const {
+    // A new result starts at its first item.
+    const auto fresh = [&] {
+        if (const QString row = rowFor(top); !row.isEmpty())
+            m_canvas->resetItem(row);
+    };
     const auto clear = [&] {
         const bool had = !view.items.isEmpty();
+        fresh();
         view.items.clear();
         view.itemsStale = false;
         view.runningItem = -1;
@@ -941,6 +954,7 @@ bool CanvasRuns::takeItems(NodeView &view, const QString &kind, const QJsonObjec
         view.items = QList<ItemView>(count);
         view.itemsStale = false;
         view.runningItem = -1;
+        fresh();
         return true;
     };
     if (kind == QLatin1String("node.item") || kind == QLatin1String("node.progress")) {
@@ -978,10 +992,12 @@ bool CanvasRuns::takeItems(NodeView &view, const QString &kind, const QJsonObjec
         return true;
     }
     // The node ended: its lists are the whole result, whatever the item events said.
-    const ListOf list = listOf(event);
+    const ListOf list = listOf(event, view.itemsStale ? 0 : int(view.items.size()));
     if (list.key.isEmpty())
         return clear();
     const QList<ItemView> was = view.itemsStale ? QList<ItemView>() : view.items;
+    if (was.size() != list.values.size())
+        fresh();
     QList<ItemView> items;
     for (int i = 0; i < list.values.size(); ++i) {
         ItemView item = itemOf(list.thumbnails.at(i).toObject(), list.values.at(i));
@@ -1319,7 +1335,7 @@ void CanvasRuns::onFilePreviewed(const QString &token, const QString &path, cons
 }
 
 const CanvasRuns::ItemView &CanvasRuns::selectedItem(const NodeView &view, const QString &row) const {
-    return view.items.at(std::clamp(m_canvas->item(row), 0, int(view.items.size()) - 1));
+    return view.items.at(std::clamp(m_canvas->itemChoice(row), 0, int(view.items.size()) - 1));
 }
 
 QString CanvasRuns::imageFile(const QString &row) const {

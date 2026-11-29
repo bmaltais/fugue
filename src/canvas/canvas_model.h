@@ -476,9 +476,14 @@ public:
     // now; default: one has an override.
     bool pictureCommandApplies(fugue::PictureOverride value) const;
 
-    // A list result on a node (2.7, 12.7): the item the card shows, 0-based, kept in the layout (layout.nodes.<id>.item). It is the canvas's
-    // choice only: no undo step, no unsaved mark, never in the workflow or a key. Held to the items the node has now; 0 without a list.
+    // A list result on a node (2.7, 12.7): the item the card shows, 0-based. Session state only (ComfyUI's batch preview selection is not
+    // saved either): never in the workflow, the layout or a key, and 0 again for each new result. item() is held to the items the node
+    // has now (0 without a list); itemChoice() is the choice as made, for a caller that knows the count better (CanvasRuns::show, which
+    // builds the node's state before it is set).
     Q_INVOKABLE int item(const QString &node) const;
+    int itemChoice(const QString &node) const;
+    // Back to the first item: a new result.
+    void resetItem(const QString &node);
     Q_INVOKABLE void setItem(const QString &node, int index);
     // How many items the node's list result has now; 0 when it has none (a single value shows no strip).
     Q_INVOKABLE int itemCount(const QString &node) const;
@@ -862,7 +867,6 @@ private:
         int groupSize = 0;         // a group instance: its definition's node count, shown on a row of its own
         QRectF thumbnail;   // where the run's thumbnail goes, empty without one
         QRectF strip;       // the thumbnail strip of a list result, under the thumbnail, empty without one
-        int item = 0;       // the item of a list result the card shows (layout.nodes.<id>.item); a choice of the canvas, never in a key
         std::vector<Port> inputs;
         std::vector<Port> outputs;
         // A group instance's exposed inputs as the group narrows them (compiler.h's
@@ -1052,6 +1056,7 @@ private:
     QHash<QString, QString> groupHeld(const fugue::Document &root) const;
     fugue::Document m_root;
     QStringList m_scope;
+    QHash<QString, int> m_itemChoice; // scope|node -> the item of a list result the card shows (session only)
     std::vector<QVariantMap> m_outerViews;
     QSortFilterProxyModel *m_lensNodes = nullptr;
     QStringList m_movingFrames; // Frames a move carries (beginFrameMove)

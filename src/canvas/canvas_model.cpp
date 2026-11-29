@@ -236,6 +236,7 @@ void CanvasModel::setDocument(const Document &document) {
     m_outerViews.clear();
     m_root = Document();
     m_undo->clear();
+    m_itemChoice.clear(); // the items chosen belong to the results of the document left
     emit documentReplaced();
     loadLevel(document);
     if (wasInGroup)
@@ -311,11 +312,6 @@ Document CanvasModel::scopeDocument() const {
             if (was.at(0).toDouble() > 0 || was.at(1).toDouble() > 0)
                 entry.remove("size"); // auto again
         }
-        // The item of a list result the card shows: 0 is the default and is not written (12.7).
-        if (row.item > 0)
-            entry.insert("item", row.item);
-        else
-            entry.remove("item");
         nodes.insert(row.id, entry);
     }
     // Entries of nodes that are gone would only confuse a reader.
@@ -492,7 +488,6 @@ CanvasModel::NodeRow CanvasModel::makeRow(const QString &id) const {
     row.pinned = layout.value("pinned").toBool();
     row.advancedOpen = layout.value("advanced").toBool();
     row.picture = pictureOverrideFromName(layout.value("picture").toString());
-    row.item = std::max(0, layout.value("item").toInt());
     layOut(row);
     return row;
 }
@@ -2089,12 +2084,13 @@ int CanvasModel::itemCount(const QString &node) const {
     return run == m_run.constEnd() || run->items.size() < 2 ? 0 : int(run->items.size());
 }
 
+int CanvasModel::itemChoice(const QString &node) const {
+    return m_itemChoice.value(scopePath() + QLatin1Char('|') + node, 0);
+}
+
 int CanvasModel::item(const QString &node) const {
-    const int r = rowOf(node);
-    if (r < 0)
-        return 0;
     const int count = itemCount(node);
-    return count == 0 ? 0 : std::clamp(m_rows[size_t(r)].item, 0, count - 1);
+    return count == 0 ? 0 : std::clamp(itemChoice(node), 0, count - 1);
 }
 
 void CanvasModel::setItem(const QString &node, int index) {
@@ -2102,13 +2098,20 @@ void CanvasModel::setItem(const QString &node, int index) {
     if (r < 0)
         return;
     const int count = itemCount(node);
-    // Without a list on the node the choice is kept as it is (a layout read before the run), held to the items once they come.
     const int wanted = count == 0 ? std::max(0, index) : std::clamp(index, 0, count - 1);
-    if (m_rows[size_t(r)].item == wanted)
+    if (itemChoice(node) == wanted)
         return;
-    m_rows[size_t(r)].item = wanted;
+    m_itemChoice.insert(scopePath() + QLatin1Char('|') + node, wanted);
     emitNodeChanged(r, {NodeList::Item});
     emit itemChanged(node);
+}
+
+void CanvasModel::resetItem(const QString &node) {
+    if (m_itemChoice.remove(scopePath() + QLatin1Char('|') + node) > 0) {
+        const int r = rowOf(node);
+        if (r >= 0)
+            emitNodeChanged(r, {NodeList::Item});
+    }
 }
 
 bool CanvasModel::canStepItem(int delta) const {

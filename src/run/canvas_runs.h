@@ -265,7 +265,7 @@ private:
     const ItemView &selectedItem(const NodeView &view, const QString &row) const;
     static ItemView itemOf(const QJsonObject &thumbnail, const QJsonValue &value);
     // Takes a mapped node's item events, progress and the lists of its end into `view` (2.7); true when the strip changed.
-    bool takeItems(NodeView &view, const QString &kind, const QJsonObject &event) const;
+    bool takeItems(NodeView &view, const QString &top, const QString &kind, const QJsonObject &event) const;
 
     CanvasModel *m_canvas;
     // Puts `error` on `view`: its message, and for a node of a pack that is not installed the words of

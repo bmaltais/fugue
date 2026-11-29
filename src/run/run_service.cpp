@@ -958,6 +958,8 @@ private:
     // `skip`: the nodes whose pictures the canvas does not show, which cost no thumbnail (#263).
     QJsonObject withThumbnails(QJsonObject e, const QSet<QString> &skip = {}) {
         const QString kind = e.value("event").toString();
+        if (kind == QLatin1String("run.started") || kind == QLatin1String("run.done"))
+            m_itemThumbs.clear();
         QJsonObject thumbnails;
         // A live frame is made for a hidden picture too: the card shows it while the node runs.
         if (kind != QLatin1String("node.preview") && skip.contains(e.value("node").toString()))
@@ -984,6 +986,8 @@ private:
                 QJsonObject &into = inputs ? inputThumbnails : thumbnails;
                 for (auto it = values.begin(); it != values.end(); ++it) {
                     if (it.value().isArray()) {
+                        if (inputs)
+                            continue; // a sink's shown list beside its outputs is not drawn: no thumbnails for it
                         const QJsonArray list = it.value().toArray();
                         QJsonArray each;
                         bool any = false;
@@ -1013,7 +1017,20 @@ private:
     }
 
     // The thumbnail of one value that is a picture, a video or a sound; empty for any other.
+    // Made once for a file in a run: node.item makes it and node.done reuses it (a hit is no second read of the file or touch of its time).
     QJsonObject itemThumbnail(const QJsonValue &value) {
+        const QJsonObject handle = value.toObject();
+        const QString memo = handle.value("path").toString() + QLatin1Char('|') + handle.value("hash").toString();
+        const bool memoable = isImage(value) && !handle.value("hash").toString().isEmpty();
+        if (memoable)
+            if (const auto hit = m_itemThumbs.constFind(memo); hit != m_itemThumbs.cend() && QFileInfo::exists(QUrl(hit->value("url").toString()).toLocalFile()))
+                return *hit;
+        const QJsonObject made = madeItemThumbnail(value);
+        if (memoable && !made.isEmpty())
+            m_itemThumbs.insert(memo, made);
+        return made;
+    }
+    QJsonObject madeItemThumbnail(const QJsonValue &value) {
         QJsonObject t = isImage(value) ? thumbnailOf(value.toObject(), m_thumbnails) : mediaLabel(value.toObject());
         // The file a sink wrote (Save Image): its name goes under the picture.
         if (!t.isEmpty() && value.toObject().contains("path"))
@@ -1114,6 +1131,7 @@ private:
     QString m_activeId;
     std::optional<RunFolder> m_activeFolder;
     QSet<QString> m_activeNoPictures; // of the run in progress
+    QHash<QString, QJsonObject> m_itemThumbs; // path|hash -> its thumbnail, for the run in progress
     bool m_cancelAsked = false;
     QList<Parked> m_parked; // started while a check was under way
     // The off-machine question (#404) and the runs of one batch that wait for its answer, oldest first; the first is its lead.

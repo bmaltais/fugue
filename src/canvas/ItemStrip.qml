@@ -135,6 +135,12 @@ Item {
             visible: strip.hidden > 0
             width: strip.cell
             height: strip.cell
+            // A press steps the window to the hidden items: the next one after the cells shown, or the one before them at the end.
+            MouseArea {
+                anchors.fill: parent
+                onPressed: strip.pressed()
+                onClicked: strip.selected(strip.first + strip.shown < strip.count ? strip.first + strip.shown : strip.first - 1)
+            }
             Text {
                 anchors.centerIn: parent
                 text: qsTr("+%1").arg(strip.hidden)
