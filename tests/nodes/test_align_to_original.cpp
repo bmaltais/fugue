@@ -5,6 +5,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -102,6 +103,37 @@ bool sameImage(const Value &a, const Value &b) {
     return a.media().image().value().get_image() == b.media().image().value().get_image();
 }
 
+// A part of a picture.
+Pixels crop(const Pixels &in, int x0, int y0, int w, int h) {
+    Pixels out(w, h, in.channels);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (int c = 0; c < in.channels; ++c)
+                out.at(x, y, c) = in.at(x0 + x, y0 + y, c);
+    return out;
+}
+
+// An RGB picture in 0..1 in another form: 8-bit gray, RGB or RGBA, 16-bit RGB, or float RGB in 0..4 (as HDR).
+vips::VImage formatted(const Pixels &p, const QString &kind) {
+    const vips::VImage f = vips::VImage::new_from_memory_copy(p.data.data(), p.data.size() * sizeof(float), p.width, p.height, 3,
+                                                              VIPS_FORMAT_FLOAT);
+    const auto as = [](const vips::VImage &image, VipsInterpretation interpretation) {
+        return image.copy(vips::VImage::option()->set("interpretation", interpretation));
+    };
+    const auto bytes = [](const vips::VImage &image) { return (image * 255.0).round(VIPS_OPERATION_ROUND_RINT).cast(VIPS_FORMAT_UCHAR); };
+    if (kind == "gray")
+        return as(bytes(f.extract_band(1)), VIPS_INTERPRETATION_B_W);
+    if (kind == "rgb")
+        return as(bytes(f), VIPS_INTERPRETATION_sRGB);
+    if (kind == "rgba")
+        return as(bytes(f).bandjoin_const(std::vector<double>{255.0}), VIPS_INTERPRETATION_sRGB);
+    if (kind == "rgb16")
+        return as((f * 65535.0).round(VIPS_OPERATION_ROUND_RINT).cast(VIPS_FORMAT_USHORT), VIPS_INTERPRETATION_RGB16);
+    return as(f * 4.0, VIPS_INTERPRETATION_scRGB); // "hdr"
+}
+
+Value valueOf(const vips::VImage &image) { return Value(MediaHandle::fromImage(image).value()); }
+
 // A painted block and a recoloured area that do not drift with the rest, as an edit's changed region would not.
 void paintChanges(Pixels &p, const QRect &block, const QRect &recolor) {
     for (int y = block.top(); y <= block.bottom(); ++y)
@@ -127,12 +159,12 @@ class TestAlignToOriginal : public QObject {
     Pixels m_street; // 1152 x 896, a real photo (the Qwen and Krea edit templates' input)
 
     Result<Values> run(const Value &image, const Value &original, const Value &mask = Value(), double maxShift = 24,
-                       double maxScale = 0.03) {
+                       double maxScale = 0.03, bool cancel = false) {
         NodeContext context;
         context.node = "n";
         context.inputs = Values{{"image", image}, {"original", original}, {"mask", mask}, {"max_shift", maxShift}, {"max_scale", maxScale}};
         context.progress = [](double, const QString &, const QString &) {};
-        context.cancelled = [] { return false; };
+        context.cancelled = [cancel] { return cancel; };
         return m_kernels.node("fugue/align-to-original")->run(context);
     }
 
@@ -163,6 +195,7 @@ private slots:
             QVERIFY2(error <= 0.2, qPrintable(QStringLiteral("drift %1, %2 px, %3 x %4: found %5, off by %6 px")
                                                   .arg(c.dx).arg(c.dy).arg(c.sx).arg(c.sy).arg(describe(found)).arg(error)));
             QVERIFY(found.agreeing * 10 >= found.measured * 9);
+            QVERIFY(!found.retried && found.scaleXMeasured && found.scaleYMeasured);
         }
     }
 
@@ -217,6 +250,21 @@ private slots:
         const Result<Values> r = run(valueOf(edit), valueOf(m_street), valueOf(mask));
         QVERIFY(r.ok());
         QVERIFY2(r.warnings().isEmpty(), qPrintable(r.warnings().value(0).message));
+        // A mask of another size is scaled to the picture, as Color Match's (spec 14.4): the same drift, one warning.
+        Pixels half(edit.width / 2, edit.height / 2, 1);
+        for (int y = 0; y < half.height; ++y)
+            for (int x = 0; x < half.width; ++x)
+                half.at(x, y, 0) = mask.at(2 * x, 2 * y, 0);
+        const Result<Values> scaled = run(valueOf(edit), valueOf(m_street), valueOf(half));
+        QVERIFY(scaled.ok());
+        QCOMPARE(scaled.warnings().size(), qsizetype(1));
+        QCOMPARE(warningCode(scaled), QStringLiteral("mask_resized"));
+        QVERIFY(std::abs(scaled.value().value("dx").number() - dx) <= 0.2);
+        // A mask over everything leaves nothing to measure, and says so.
+        const Result<Values> all = run(valueOf(edit), valueOf(m_street), valueOf(Pixels(edit.width, edit.height, 1, 1.0f)));
+        QCOMPARE(warningCode(all), QStringLiteral("alignment_unsure"));
+        QVERIFY2(all.warnings().first().message.contains(QStringLiteral("covers the whole picture")), qPrintable(all.warnings().first().message));
+        QVERIFY(all.warnings().first().hint.isEmpty());
     }
 
     void beyondTheLimitsPassesThroughWithAWarning() {
@@ -229,15 +277,19 @@ private slots:
         QCOMPARE(shifted.warnings().first().input, QStringLiteral("max_shift"));
         QVERIFY(sameImage(shifted.value().value("image"), moved));
         QVERIFY(std::abs(shifted.value().value("dx").number() - 40.0) <= 0.2); // what was found is still reported
-        // Raised to 48, the same move is undone.
+        // Raised to 48, the same move is undone: the result sits on the original.
         const Result<Values> allowed = run(moved, original, Value(), 48);
         QVERIFY(allowed.ok());
         QVERIFY(allowed.warnings().isEmpty());
-        QVERIFY(!sameImage(allowed.value().value("image"), moved));
-        // A 5% zoom down only, over Max scale 0.03.
-        const Result<Values> zoomed = run(valueOf(drifted(m_street, 1.0, 1.05, 0.0, 0.0)), original);
+        QVERIFY(std::abs(allowed.value().value("dx").number() - 40.0) <= 0.2);
+        const AlignDrift left = nodes::measureDrift(nodes::pixelsOf(allowed.value().value("image"), "image").value(), m_street, nullptr, AlignLimits());
+        QVERIFY2(frameError(left, 1.0, 1.0, 0.0, 0.0, m_street.width, m_street.height) <= 0.2, qPrintable(describe(left)));
+        // A 5% zoom down only, over Max scale 0.03: passed through as it is.
+        const Value zoomedEdit = valueOf(drifted(m_street, 1.0, 1.05, 0.0, 0.0));
+        const Result<Values> zoomed = run(zoomedEdit, original);
         QCOMPARE(warningCode(zoomed), QStringLiteral("alignment_beyond_limits"));
         QCOMPARE(zoomed.warnings().first().input, QStringLiteral("max_scale"));
+        QVERIFY(sameImage(zoomed.value().value("image"), zoomedEdit));
     }
 
     void tooFewAgreeingTilesPassThrough() {
@@ -257,6 +309,77 @@ private slots:
         // A flat picture has nothing to measure.
         const Result<Values> flat = run(valueOf(Pixels(256, 256, 3, 0.5f)), valueOf(Pixels(256, 256, 3, 0.5f)));
         QCOMPARE(warningCode(flat), QStringLiteral("alignment_unsure"));
+    }
+
+    void aNarrowStripMeasuresOnlyItsLongAxis() {
+        // 1280 x 200: two rows of tiles on the reduced strip, so no baseline for a zoom down; it stays 1 and the warning
+        // says so, while the zoom across and the shift are found.
+        const Pixels strip = crop(nodes::resample(m_street, 1280, 996, nodes::ResizeMethod::Lanczos), 0, 420, 1280, 200);
+        const Value original = valueOf(strip);
+        const Result<Values> r = run(valueOf(drifted(strip, 0.995, 1.0, 3.4, -1.2)), original);
+        QVERIFY2(r.ok(), qPrintable(r.errors().value(0).message));
+        QCOMPARE(warningCode(r), QStringLiteral("alignment_scale_unmeasured"));
+        QVERIFY(r.warnings().first().message.contains(QStringLiteral("down")));
+        QCOMPARE(r.value().value("scale_y").number(), 1.0);
+        QVERIFY(std::abs(r.value().value("scale_x").number() - 0.995) <= 0.0004);
+        QVERIFY(std::abs(r.value().value("dx").number() - 3.4) <= 0.2);
+        QVERIFY(std::abs(r.value().value("dy").number() + 1.2) <= 0.2);
+    }
+
+    void sixTilesAreEnoughAndFourAreNot() {
+        // At this size the pictures are not reduced: 128 x 96 holds 3 x 2 tiles of 64 px at a 32 px step, 96 x 96 holds 2 x 2.
+        const Pixels six = crop(m_street, 560, 380, 128, 96);
+        const Result<Values> enough = run(valueOf(drifted(six, 1.0, 1.0, 1.5, -0.8)), valueOf(six));
+        QVERIFY(enough.ok());
+        QCOMPARE(warningCode(enough), QStringLiteral("alignment_scale_unmeasured")); // two rows: no zoom down
+        QVERIFY2(std::abs(enough.value().value("dx").number() - 1.5) <= 0.2, qPrintable(QString::number(enough.value().value("dx").number())));
+        QVERIFY(std::abs(enough.value().value("dy").number() + 0.8) <= 0.2);
+        const Pixels four = crop(m_street, 560, 380, 96, 96);
+        const Result<Values> tooFew = run(valueOf(drifted(four, 1.0, 1.0, 1.5, -0.8)), valueOf(four));
+        QCOMPARE(warningCode(tooFew), QStringLiteral("alignment_unsure"));
+        QVERIFY(tooFew.warnings().first().message.startsWith(QStringLiteral("Only 4 parts")));
+    }
+
+    void aWrongFirstShiftIsRetriedFromNoShift() {
+        // A whole-picture peak 25, -20 px off (on the reduced picture): every tile is out of reach, so the rounds start
+        // again from no shift and find the drift.
+        const Pixels edit = drifted(m_street, 0.9920, 0.9906, -5.75, -4.74);
+        const AlignDrift found = nodes::measureDrift(edit, m_street, nullptr, AlignLimits(), {}, std::array<double, 2>{25.0, -20.0});
+        QVERIFY(found.retried);
+        QCOMPARE(int(found.outcome), int(Outcome::Aligned));
+        QVERIFY2(frameError(found, 0.9920, 0.9906, -5.75, -4.74, edit.width, edit.height) <= 0.2, qPrintable(describe(found)));
+    }
+
+    void keepsTheEditsForm() {
+        // Gray stays gray, alpha stays, 16 bits stay 16 bits, float values above 1 are not clamped.
+        const Pixels original = crop(m_street, 200, 150, 640, 480);
+        const Pixels edit = drifted(original, 0.996, 0.993, -2.6, 1.7);
+        for (const char *kind : {"gray", "rgb", "rgba", "rgb16", "hdr"}) {
+            const vips::VImage in = formatted(edit, kind);
+            const Result<Values> r = run(valueOf(in), valueOf(formatted(original, kind)));
+            QVERIFY2(r.ok() && r.warnings().isEmpty(), kind);
+            const vips::VImage out = r.value().value("image").media().image().value();
+            QCOMPARE(out.bands(), in.bands());
+            QCOMPARE(int(out.format()), int(in.format()));
+            QCOMPARE(int(out.interpretation()), int(in.interpretation()));
+            if (QLatin1String(kind) == QLatin1String("hdr"))
+                QVERIFY(out.max() > 3.0);
+            const AlignDrift left = nodes::measureDrift(nodes::pixelsOf(r.value().value("image"), "image").value(),
+                                                        nodes::pixelsFromImage(formatted(original, kind), "o").value(), nullptr, AlignLimits());
+            QVERIFY2(frameError(left, 1.0, 1.0, 0.0, 0.0, original.width, original.height) <= 0.25,
+                     qPrintable(QLatin1String(kind) + QStringLiteral(": ") + describe(left)));
+        }
+    }
+
+    void cancellingStopsTheNode() {
+        const Pixels edit = drifted(m_street, 0.9920, 0.9906, -5.75, -4.74);
+        const Result<Values> r = run(valueOf(edit), valueOf(m_street), Value(), 24, 0.03, true);
+        QVERIFY(!r.ok());
+        QCOMPARE(r.errors().first().code, QStringLiteral("cancelled"));
+        const auto yes = [] { return true; };
+        QCOMPARE(int(nodes::measureDrift(edit, m_street, nullptr, AlignLimits(), yes).outcome), int(Outcome::TooFewTiles));
+        QVERIFY(nodes::undoDrift(edit, 1.0, 1.0, 1.0, 1.0, yes).data.empty());
+        QCOMPARE(nodes::undoDrift(Pixels(0, 5, 3), 1.0, 1.0, 1.0, 1.0).width, 0); // an empty picture is guarded
     }
 
     void differentSizesAreRefused() {

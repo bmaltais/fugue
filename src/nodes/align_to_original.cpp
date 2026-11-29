@@ -8,8 +8,11 @@
 #include <QString>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <optional>
 #include <random>
 #include <tuple>
 #include <utility>
@@ -18,6 +21,7 @@
 // The vendored FFT, unchanged (src/nodes/third_party/README.md). GCC's optimizer reports the lane offsets of its
 // multi_iter (p_i, p_o) as maybe used uninitialized; advance() sets each lane before it is read.
 #define POCKETFFT_NO_MULTITHREADING // the tiles are small and the node runs on one thread of the CPU lane
+#define POCKETFFT_CACHE_SIZE 16      // keep the plans: every tile is the same size, so each round reuses them
 #if defined(__GNUC__) && !defined(__clang__) // clang has no -Wmaybe-uninitialized and would warn of the name
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
@@ -27,6 +31,7 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include "engine/vips.h"
 #include "nodes/kernels.h"
 #include "nodes/mask_ops.h"
 #include "nodes/pixel_io.h"
@@ -46,6 +51,7 @@ constexpr double kInlier = 1.0;         // px on the reduced pictures
 constexpr int kRounds = 4;
 constexpr int kMinAgreeing = 6;
 constexpr double kNegligible = 0.05;    // px anywhere in the frame
+constexpr int kBand = 64;               // rows between two looks at the cancel flag
 
 // One channel of doubles: a reduced gray picture or mask.
 struct Plane {
@@ -61,18 +67,22 @@ int reductionOf(int width, int height) { return std::max(1, int(std::lround(std:
 
 // The box average of each factor x factor block (the remainder at the right and bottom edges is dropped): Rec. 601
 // luma for a picture, channel 0 for a mask.
-Plane reduce(const Pixels &p, int factor) {
+// Empty when cancelled.
+Plane reduce(const Pixels &p, int factor, const std::function<bool()> &cancelled) {
     Plane out;
     out.width = p.width / factor;
     out.height = p.height / factor;
     out.v.assign(size_t(out.width) * out.height, 0.0);
     const bool luma = p.channels >= 3;
     const double norm = 1.0 / (double(factor) * factor);
-    for (int y = 0; y < out.height * factor; ++y)
+    for (int y = 0; y < out.height * factor; ++y) {
+        if (y % kBand == 0 && cancelled && cancelled())
+            return Plane();
         for (int x = 0; x < out.width * factor; ++x) {
             const double v = luma ? 0.299 * p.at(x, y, 0) + 0.587 * p.at(x, y, 1) + 0.114 * p.at(x, y, 2) : p.at(x, y, 0);
             out.at(x / factor, y / factor) += v * norm;
         }
+    }
     return out;
 }
 
@@ -237,14 +247,22 @@ struct Fit {
     double ay = 0.0;
     double tx = 0.0;
     double ty = 0.0;
-    int agreeing = 0;
-    double residual = 0.0;
+    int agreeing = 0;      // the tiles the fit kept (within max(1, 3 x the median distance))
+    double residual = 0.0; // their median distance
+    int close = 0;         // the tiles within 1 px: the same yardstick in every round, where `agreeing`'s is not
 };
 
 double distance(const Point &p, const Fit &f) { return std::hypot(p.dx - (f.ax * p.x + f.tx), p.dy - (f.ay * p.y + f.ty)); }
 
-// Least squares over the kept points: the two axes are separate lines.
-void leastSquares(const std::vector<Point> &points, const std::vector<char> &keep, Fit &fit) {
+// Which scales the tiles can tell: an axis needs tiles at least a tile apart across it (three columns or rows), or
+// its scale has no baseline and stays 1.
+struct Axes {
+    bool x = true;
+    bool y = true;
+};
+
+// Least squares over the kept points: the two axes are separate lines (a scale only on a measured axis).
+void leastSquares(const std::vector<Point> &points, const std::vector<char> &keep, const Axes &axes, Fit &fit) {
     double n = 0, sx = 0, sy = 0, sdx = 0, sdy = 0, sxx = 0, syy = 0, sxd = 0, syd = 0;
     for (size_t i = 0; i < points.size(); ++i) {
         if (!keep[i])
@@ -263,21 +281,23 @@ void leastSquares(const std::vector<Point> &points, const std::vector<char> &kee
     if (n == 0)
         return;
     const double spreadX = sxx - sx * sx / n, spreadY = syy - sy * sy / n;
-    fit.ax = spreadX > 1e-9 ? (sxd - sx * sdx / n) / spreadX : 0.0;
-    fit.ay = spreadY > 1e-9 ? (syd - sy * sdy / n) / spreadY : 0.0;
+    fit.ax = axes.x && spreadX > 1e-9 ? (sxd - sx * sdx / n) / spreadX : 0.0;
+    fit.ay = axes.y && spreadY > 1e-9 ? (syd - sy * sdy / n) / spreadY : 0.0;
     fit.tx = (sdx - fit.ax * sx) / n;
     fit.ty = (sdy - fit.ay * sy) / n;
 }
 
-Fit robustFit(const std::vector<Point> &points) {
+Fit robustFit(const std::vector<Point> &points, const Axes &axes) {
     Fit fit;
     const size_t n = points.size();
     if (n < size_t(kMinAgreeing))
         return fit;
-    // RANSAC on pairs a tile apart on both axes (so each gives both scales): every pair when there are few, else 500
-    // drawn with a fixed seed.
+    // RANSAC on pairs a tile apart on each measured axis (so each pair gives those scales): every pair when there are
+    // few, else 500 drawn with a fixed seed. The index is mapped from mt19937's 32 bits by hand (the engine's sequence
+    // is fixed by the standard, a distribution's is not), so every standard library draws the same pairs.
     const auto apart = [&](size_t i, size_t j) {
-        return std::abs(points[i].x - points[j].x) >= kTile && std::abs(points[i].y - points[j].y) >= kTile;
+        return (!axes.x || std::abs(points[i].x - points[j].x) >= kTile) && (!axes.y || std::abs(points[i].y - points[j].y) >= kTile) &&
+               i != j;
     };
     std::vector<std::pair<size_t, size_t>> pairs;
     if (n * (n - 1) / 2 <= 500) {
@@ -287,9 +307,9 @@ Fit robustFit(const std::vector<Point> &points) {
                     pairs.emplace_back(i, j);
     } else {
         std::mt19937 random(809);
-        std::uniform_int_distribution<size_t> pick(0, n - 1);
+        const auto pick = [&] { return size_t((std::uint64_t(random()) * n) >> 32); };
         for (int tries = 0; pairs.size() < 500 && tries < 5000; ++tries) {
-            const size_t i = pick(random), j = pick(random);
+            const size_t i = pick(), j = pick();
             if (apart(i, j))
                 pairs.emplace_back(i, j);
         }
@@ -299,10 +319,10 @@ Fit robustFit(const std::vector<Point> &points) {
     for (const auto &[i, j] : pairs) {
         const Point &p = points[i], &q = points[j];
         Fit candidate;
-        candidate.ax = (p.dx - q.dx) / (p.x - q.x);
-        candidate.ay = (p.dy - q.dy) / (p.y - q.y);
-        candidate.tx = p.dx - candidate.ax * p.x;
-        candidate.ty = p.dy - candidate.ay * p.y;
+        candidate.ax = axes.x ? (p.dx - q.dx) / (p.x - q.x) : 0.0;
+        candidate.ay = axes.y ? (p.dy - q.dy) / (p.y - q.y) : 0.0;
+        candidate.tx = (p.dx - candidate.ax * p.x + q.dx - candidate.ax * q.x) / 2.0;
+        candidate.ty = (p.dy - candidate.ay * p.y + q.dy - candidate.ay * q.y) / 2.0;
         int count = 0;
         double sum = 0.0;
         for (const Point &r : points) {
@@ -324,7 +344,7 @@ Fit robustFit(const std::vector<Point> &points) {
     for (int round = 0; round < 3; ++round) {
         for (size_t i = 0; i < n; ++i)
             keep[i] = distance(points[i], fit) < threshold;
-        leastSquares(points, keep, fit);
+        leastSquares(points, keep, axes, fit);
         kept.clear();
         for (size_t i = 0; i < n; ++i)
             if (keep[i])
@@ -336,19 +356,34 @@ Fit robustFit(const std::vector<Point> &points) {
     }
     fit.agreeing = int(kept.size());
     fit.residual = kept.empty() ? 0.0 : kept[kept.size() / 2];
+    for (const Point &p : points)
+        fit.close += distance(p, fit) < kInlier ? 1 : 0;
     return fit;
+}
+
+// Whether round `a` is better than round `b`: clearly more tiles within 1 px (5%), or about as many and no larger a
+// residual. (The fit's own threshold widens with a loose round's median, so its kept count would favour the first,
+// coarse round.)
+bool better(const Fit &a, const Fit &b) {
+    if (a.close * 20 < b.close * 19)
+        return false;
+    if (b.close * 20 < a.close * 19)
+        return true;
+    return a.residual <= b.residual;
 }
 
 } // namespace
 
 AlignDrift measureDrift(const Pixels &image, const Pixels &original, const Pixels *mask, const AlignLimits &limits,
-                        const std::function<bool()> &cancelled) {
+                        const std::function<bool()> &cancelled, const std::optional<std::array<double, 2>> &firstShift) {
     AlignDrift drift;
     if (image.width != original.width || image.height != original.height || image.width == 0 || image.height == 0)
         return drift;
     const int factor = reductionOf(image.width, image.height);
-    const Plane a = reduce(original, factor), b = reduce(image, factor);
-    const Plane m = mask ? reduce(*mask, factor) : Plane();
+    const Plane a = reduce(original, factor, cancelled), b = reduce(image, factor, cancelled);
+    const Plane m = mask ? reduce(*mask, factor, cancelled) : Plane();
+    if (cancelled && cancelled())
+        return drift;
     if (a.width < kTile || a.height < kTile)
         return drift;
 
@@ -360,15 +395,20 @@ AlignDrift measureDrift(const Pixels &image, const Pixels &original, const Pixel
         for (int x = 0; x < kTile; ++x)
             windowSum += window[size_t(y)] * window[size_t(x)];
     std::vector<Tile> grid;
-    for (int y0 = 0; y0 + kTile <= a.height; y0 += kStep)
+    for (int y0 = 0; y0 + kTile <= a.height; y0 += kStep) {
+        if (cancelled && cancelled())
+            return drift;
         for (int x0 = 0; x0 + kTile <= a.width; x0 += kStep) {
+            ++drift.tiles;
             if (mask) {
                 double touch = 0.0;
                 for (int y = 0; y < kTile; ++y)
                     for (int x = 0; x < kTile; ++x)
                         touch += window[size_t(y)] * window[size_t(x)] * std::clamp(m.at(x0 + x, y0 + y), 0.0, 1.0);
-                if (touch / windowSum > kMaskTouch)
+                if (touch / windowSum > kMaskTouch) {
+                    ++drift.maskedOut;
                     continue;
+                }
             }
             double sum = 0.0, square = 0.0;
             for (int y = 0; y < kTile; ++y)
@@ -382,15 +422,35 @@ AlignDrift measureDrift(const Pixels &image, const Pixels &original, const Pixel
                 continue;
             grid.push_back({x0, y0, x0 + kTile / 2.0 - a.width / 2.0, y0 + kTile / 2.0 - a.height / 2.0, tiles.spectrum(a, x0, y0)});
         }
+    }
     drift.measured = int(grid.size());
     if (grid.size() < size_t(kMinAgreeing))
         return drift;
+    Axes axes;
+    {
+        double minX = grid.front().x, maxX = minX, minY = grid.front().y, maxY = minY;
+        for (const Tile &t : grid) {
+            minX = std::min(minX, t.x);
+            maxX = std::max(maxX, t.x);
+            minY = std::min(minY, t.y);
+            maxY = std::max(maxY, t.y);
+        }
+        axes.x = maxX - minX >= kTile;
+        axes.y = maxY - minY >= kTile;
+    }
+    drift.scaleXMeasured = axes.x;
+    drift.scaleYMeasured = axes.y;
+    if (!axes.x && !axes.y)
+        return drift;
 
-    // Rounds from a start: each measures what is left after the model so far and adds it.
-    const auto refine = [&](Model model, Fit &last) {
+    // Rounds from a start: each measures what is left after the model so far and adds it. The best round is kept
+    // (better()), so a weaker later round does not undo a good one; a round with too few agreeing tiles ends them.
+    const auto refine = [&](const Model &start, Fit &bestFit) {
+        Model model = start, best = start;
+        bestFit = Fit();
         for (int round = 0; round < kRounds; ++round) {
             if (cancelled && cancelled())
-                return model;
+                break;
             const bool identity = model.sx == 1.0 && model.sy == 1.0 && model.tx == 0.0 && model.ty == 0.0;
             const Plane warped = identity ? b : warpCubic(b, model);
             std::vector<Point> points;
@@ -399,24 +459,31 @@ AlignDrift measureDrift(const Pixels &image, const Pixels &original, const Pixel
                 if (peak.height >= kMinPeak && std::abs(peak.dx) <= kTile / 3.0 && std::abs(peak.dy) <= kTile / 3.0)
                     points.push_back({tile.x, tile.y, peak.dx, peak.dy});
             }
-            last = robustFit(points);
-            if (last.agreeing < kMinAgreeing)
-                return model;
+            const Fit fit = robustFit(points, axes);
+            if (fit.agreeing < kMinAgreeing)
+                break;
             // The edit's position of the original's p: model(fit(p)), per axis.
-            model.tx += model.sx * last.tx;
-            model.ty += model.sy * last.ty;
-            model.sx *= 1.0 + last.ax;
-            model.sy *= 1.0 + last.ay;
-            const double change = std::hypot(std::abs(last.ax) * a.width / 2.0 + std::abs(last.tx), std::abs(last.ay) * a.height / 2.0 + std::abs(last.ty));
+            model.tx += model.sx * fit.tx;
+            model.ty += model.sy * fit.ty;
+            model.sx *= 1.0 + fit.ax;
+            model.sy *= 1.0 + fit.ay;
+            if (bestFit.agreeing == 0 || better(fit, bestFit)) {
+                best = model;
+                bestFit = fit;
+            }
+            const double change = std::hypot(std::abs(fit.ax) * a.width / 2.0 + std::abs(fit.tx), std::abs(fit.ay) * a.height / 2.0 + std::abs(fit.ty));
             if (change < 0.01)
                 break;
         }
-        return model;
+        return best;
     };
 
     // A first shift from the whole pictures, so a drift larger than a tile's reach is still found.
     Model start;
-    {
+    if (firstShift) {
+        start.tx = (*firstShift)[0];
+        start.ty = (*firstShift)[1];
+    } else {
         Correlator whole(a.height, a.width);
         const Correlator::Peak peak = whole.correlate(whole.spectrum(a, 0, 0), whole.spectrum(b, 0, 0));
         if (std::abs(peak.dx) < a.width / 4.0 && std::abs(peak.dy) < a.height / 4.0) {
@@ -426,8 +493,9 @@ AlignDrift measureDrift(const Pixels &image, const Pixels &original, const Pixel
     }
     Fit last;
     Model model = refine(start, last);
-    if (last.agreeing < kMinAgreeing && (start.tx != 0.0 || start.ty != 0.0)) {
+    if (last.agreeing < kMinAgreeing && (start.tx != 0.0 || start.ty != 0.0) && !(cancelled && cancelled())) {
         // The whole-picture peak can be a wrong one (a large change, a repeating texture): try from no shift.
+        drift.retried = true;
         model = refine(Model(), last);
     }
     drift.agreeing = last.agreeing;
@@ -452,7 +520,9 @@ AlignDrift measureDrift(const Pixels &image, const Pixels &original, const Pixel
     return drift;
 }
 
-Pixels undoDrift(const Pixels &image, double scaleX, double scaleY, double dx, double dy) {
+Pixels undoDrift(const Pixels &image, double scaleX, double scaleY, double dx, double dy, const std::function<bool()> &cancelled) {
+    if (image.width <= 0 || image.height <= 0 || image.channels <= 0)
+        return image;
     Pixels out(image.width, image.height, image.channels);
     const int c = image.channels;
     std::vector<int> x0s(static_cast<size_t>(image.width)), x1s(static_cast<size_t>(image.width));
@@ -464,6 +534,8 @@ Pixels undoDrift(const Pixels &image, double scaleX, double scaleY, double dx, d
         fxs[size_t(x)] = float(sx - x0s[size_t(x)]);
     }
     for (int y = 0; y < image.height; ++y) {
+        if (y % kBand == 0 && cancelled && cancelled())
+            return Pixels();
         const double sy = std::clamp(sourceOf(y, image.height, scaleY, dy), 0.0, double(image.height - 1));
         const int y0 = int(sy), y1 = std::min(y0 + 1, image.height - 1);
         const float fy = float(sy - y0);
@@ -492,6 +564,38 @@ double rounded(double v, int places) {
     const double step = std::pow(10.0, places);
     const double r = std::round(v * step) / step;
     return r == 0.0 ? 0.0 : r;
+}
+
+// The edit warped back in its own form: its bands (gray stays gray, alpha stays), its band format (8 or 16 bits, or
+// float) and its range (float values outside 0..1 are kept), so what comes out downstream does not change with the
+// outcome. The warp is done on the raw values as float; whole-number formats are rounded back. Nothing when cancelled.
+std::optional<Value> warpedLike(const vips::VImage &source, const AlignDrift &drift, const std::function<bool()> &cancelled) {
+    initVips();
+    const vips::VImage raw = source.cast(VIPS_FORMAT_FLOAT);
+    size_t size = 0;
+    void *memory = raw.write_to_memory(&size);
+    Pixels in;
+    in.width = raw.width();
+    in.height = raw.height();
+    in.channels = raw.bands();
+    in.data.assign(static_cast<float *>(memory), static_cast<float *>(memory) + size / sizeof(float));
+    g_free(memory);
+    const Pixels warped = undoDrift(in, drift.scaleX, drift.scaleY, drift.dx, drift.dy, cancelled);
+    if (warped.data.empty())
+        return std::nullopt;
+    vips::VImage out = vips::VImage::new_from_memory_copy(warped.data.data(), warped.data.size() * sizeof(float), warped.width,
+                                                         warped.height, warped.channels, VIPS_FORMAT_FLOAT);
+    const VipsBandFormat format = source.format();
+    if (format != VIPS_FORMAT_FLOAT) {
+        if (vips_band_format_isint(format))
+            out = out.round(VIPS_OPERATION_ROUND_RINT);
+        out = out.cast(format); // a whole-number format is clipped to its range, as libvips casts
+    }
+    out = out.copy(vips::VImage::option()->set("interpretation", source.interpretation()));
+    const Result<MediaHandle> handle = MediaHandle::fromImage(out);
+    if (!handle.ok())
+        return std::nullopt;
+    return Value(handle.value());
 }
 
 class AlignToOriginalKernel : public NodeKernel {
@@ -536,25 +640,44 @@ public:
             }
         }
 
+        const auto cancelledError = [] { return makeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")); };
         const AlignDrift drift = measureDrift(image.value(), original.value(), masked ? &mask : nullptr, limits, context.cancelled);
         if (context.cancelled && context.cancelled())
-            return makeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled."));
+            return cancelledError();
         using Outcome = AlignDrift::Outcome;
         Values out;
         if (drift.outcome == Outcome::Aligned) {
-            Result<Values> made = imageOutput(undoDrift(image.value(), drift.scaleX, drift.scaleY, drift.dx, drift.dy));
-            if (!made.ok())
-                return made;
-            out = made.value();
+            std::optional<Value> warped;
+            try {
+                warped = warpedLike(context.input("image").media().image().value(), drift, context.cancelled);
+            } catch (const vips::VError &error) {
+                return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("image"), QString::fromUtf8(error.what()));
+            }
+            if (!warped)
+                return cancelledError();
+            out.insert(QStringLiteral("image"), *warped);
         } else {
             out.insert(QStringLiteral("image"), context.input("image")); // passed through untouched
         }
-        if (drift.outcome == Outcome::TooFewTiles)
-            warnings << warning(makeInputError(
-                QStringLiteral("alignment_unsure"), QStringLiteral("image"),
-                QStringLiteral("Only %1 of the %2 parts of the picture with detail agree on one shift and zoom, too few to trust; the picture is passed through unchanged.")
-                    .arg(drift.agreeing).arg(drift.measured),
-                QStringLiteral("If much of the picture changed, link a mask of the changed area.")));
+        if (drift.outcome == Outcome::TooFewTiles) {
+            QString message, hint;
+            if (drift.measured < kMinAgreeing && masked && drift.maskedOut > 0) {
+                message = drift.maskedOut == drift.tiles
+                              ? QStringLiteral("The mask covers the whole picture, so nothing is left to measure the shift on; the picture is passed through unchanged.")
+                              : QStringLiteral("The mask covers nearly all the picture, so too little is left to measure the shift on; the picture is passed through unchanged.");
+            } else if (drift.measured < kMinAgreeing) {
+                message = QStringLiteral("Only %1 parts of the picture have enough detail to measure (%2 are needed); the picture is passed through unchanged.")
+                              .arg(drift.measured).arg(kMinAgreeing);
+            } else if (!drift.scaleXMeasured && !drift.scaleYMeasured) {
+                message = QStringLiteral("The picture is too small to measure a shift and zoom on; it is passed through unchanged.");
+            } else {
+                message = QStringLiteral("Only %1 of the %2 parts of the picture with detail agree on one shift and zoom, too few to trust; the picture is passed through unchanged.")
+                              .arg(drift.agreeing).arg(drift.measured);
+                if (!masked)
+                    hint = QStringLiteral("If much of the picture changed, link a mask of the changed area.");
+            }
+            warnings << warning(makeInputError(QStringLiteral("alignment_unsure"), QStringLiteral("image"), message, hint));
+        }
         if (drift.outcome == Outcome::BeyondLimits) {
             const bool shift = std::hypot(drift.dx, drift.dy) > limits.maxShift;
             warnings << warning(makeInputError(
@@ -566,6 +689,15 @@ public:
         }
         // What was found, rounded to what the fit can tell (nothing found: no shift).
         const bool found = drift.outcome != Outcome::TooFewTiles;
+        if (found && (!drift.scaleXMeasured || !drift.scaleYMeasured))
+            warnings << warning(makeInputError(
+                QStringLiteral("alignment_scale_unmeasured"), QStringLiteral("image"),
+                QStringLiteral("The picture is too %1 to measure a zoom %2 (it needs detail across three overlapping squares of %3 px); "
+                               "on that axis only the shift is undone, and Scale %4 says 1.")
+                    .arg(drift.scaleXMeasured ? QStringLiteral("short") : QStringLiteral("narrow"),
+                         drift.scaleXMeasured ? QStringLiteral("down") : QStringLiteral("across"))
+                    .arg(2 * kTile * reductionOf(image->width, image->height))
+                    .arg(drift.scaleXMeasured ? QStringLiteral("y") : QStringLiteral("x"))));
         out.insert(QStringLiteral("dx"), Value(found ? rounded(drift.dx, 2) : 0.0));
         out.insert(QStringLiteral("dy"), Value(found ? rounded(drift.dy, 2) : 0.0));
         out.insert(QStringLiteral("scale_x"), Value(found ? rounded(drift.scaleX, 4) : 1.0));
