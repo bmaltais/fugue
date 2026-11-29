@@ -84,6 +84,9 @@ private slots:
         QCOMPARE(placementOf(instance("Box", "http", "http://192.168.1.20:7860")), Placement::OwnHost);
         QCOMPARE(placementOf(instance("Tail", "http", "http://100.101.102.103:7860")), Placement::OwnHost);
         QCOMPARE(placementOf(instance("Mac", "http", "http://studio.local:7860")), Placement::OwnHost);
+        // A bare name (a MagicDNS short name such as an ssh alias's `HostName gx10`) is the person's own DNS: their network, not a cloud.
+        QCOMPARE(placementOf(instance("Box", "http", "http://gx10:7860")), Placement::OwnHost);
+        QCOMPARE(placementOf(instance("helper", "fugue-helper", "http://gx10-f5f4:8787")), Placement::OwnHost);
         // A fal instance with only a key goes to fal's queue by default: off-machine, so the question is asked (#407).
         const ProviderInstance fal = instance("fal.ai", "fal");
         QCOMPARE(placementOf(fal), Placement::OffMachine);
