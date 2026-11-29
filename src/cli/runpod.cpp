@@ -195,7 +195,7 @@ Reply runpodDataCenters(const Command &command, Context &) {
                                 {"network_volume_types", QJsonArray::fromStringList(dc.networkVolumeTypes)}, {"global_network", dc.globalNetwork},
                                 {"stock", stock}, {"gpus", offered}, {"selected", dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0}});
         lines << QStringLiteral("%1%2  %3  %4  %5  %6")
-                     .arg(dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0 ? QStringLiteral("* ") : QStringLiteral("  "), dc.id.leftJustified(10), dc.name.leftJustified(20), dc.regionText().leftJustified(14),
+                     .arg(dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0 ? QStringLiteral("* ") : QStringLiteral("  "), dc.id.leftJustified(10), (dc.name.compare(dc.id, Qt::CaseInsensitive) == 0 ? QString() : dc.name).leftJustified(20), dc.regionText().leftJustified(14),
                           dc.supportsVolumes() ? QStringLiteral("volumes") : QStringLiteral("no volumes"), words.isEmpty() ? QStringLiteral("%1 GPU types").arg(dc.gpus.size()) : words.join(QStringLiteral(", ")));
     }
     if (!settings.dataCenter.isEmpty() && !findDataCenter(centers.value(), settings.dataCenter))
