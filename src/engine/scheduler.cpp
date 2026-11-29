@@ -92,17 +92,25 @@ const qint64 maxSeed = (1LL << 53) - 1; // the largest integer a workflow may ho
 // the usual preparing, and its job is taken over when the request built from the real inputs is the one that was sent.
 enum class Phase { Waiting, Ready, Checking, Linked, Running, Finished };
 
-// The early submit of a node behind jobs queued or running on the same host.
+// The early job of a node, or of one item of a mapped node (batches, 2.7).
+struct EarlyJob {
+    int item = -1;                 // the item of a mapped node it is for, or -1
+    QHash<QString, QString> reads; // each producer (its path, or path#item for an item of a mapped one) to the provider's id of the job whose output the early request names
+    JobRequest request;       // as sent
+    bool built = false;       // request() came back
+    QString job;              // the provider's id of its job, once submitted
+    bool cancelled = false;   // its job was already cancelled
+};
+
+// The early submit of a node behind jobs queued or running on the same host: one job, or for a mapped node one for each item that reads a job.
 struct Link {
     int token = 0;            // which link this is: a late answer of a dropped one finds another token
     int instance = -1;        // the provider it was sent to (the node's own may change when it is placed for real)
     Selection selection;      // where it was placed provisionally
     QStringList producers;    // the nodes whose jobs it reads
-    QHash<QString, QString> reads; // each producer node to the provider's id of the job whose output the early request names
-    JobRequest request;       // as sent
-    bool built = false;       // request() came back
-    QString job;              // the provider's id of its job, once submitted
-    bool cancelled = false;   // its job was already cancelled
+    int items = 0;            // a mapped node: how many items it was planned with (0: not mapped)
+    QList<EarlyJob> jobs;
+    bool sending = false;     // the jobs go to the host one after another (the order they are queued in): not all have an id yet
 };
 
 // One call of a mapped node (2.7): the item's inputs, its own cache key and record. Pending until it is served from the cache or runs.
@@ -118,6 +126,10 @@ struct ItemRun {
     QJsonObject shown;           // a sink's: its inputs as resolved
     double seconds = 0;
     QDateTime started;
+    QString job;                 // its job on the host, once queued with the node's other items (queued items, 2.7)
+    bool noJob = false;          // its kernel had nothing to ask the provider for
+    double progressFrom = 0;     // the part of the node's bar its job covers (JobRequest)
+    double progressSpan = 1;
 };
 
 QString itemStateName(ItemState state) {
@@ -204,6 +216,7 @@ struct NodeRun {
     int ranItems = 0;         // of those, how many have ended
     bool announced = false;   // the cached items' node.item events are out
     bool resume = false;      // out of memory on an item: the node goes on from it, with no new start (same folder, same start time)
+    bool queued = false;      // every item's job was sent to the host at once (2.7): its queue runs them in order, the node collects them in order
 
     QString workDir;
     QDateTime started;
@@ -596,10 +609,14 @@ private:
         for (NodeRun &n : m_nodes) {
             if (n.phase == Phase::Running && !n.job.isEmpty() && !n.jobOver)
                 m_providers.at(n.instance).provider->cancel(n.job, [](const Result<QString> &) {});
-            if (n.link && !n.link->job.isEmpty() && !n.link->cancelled) { // a linked job goes with the run (its producers' cancel would end it too)
-                n.link->cancelled = true;
-                m_providers.at(n.link->instance).provider->cancel(n.link->job, [](const Result<QString> &) {});
-            }
+            if (n.link) // a linked job goes with the run (its producers' cancel would end it too)
+                for (EarlyJob &early : n.link->jobs)
+                    if (!early.job.isEmpty() && !early.cancelled) {
+                        early.cancelled = true;
+                        m_providers.at(n.link->instance).provider->cancel(early.job, [](const Result<QString> &) {});
+                    }
+            if (n.phase == Phase::Running)
+                cancelQueued(n);
         }
     }
 
@@ -856,7 +873,7 @@ private:
         n.mapCount = 1;
         n.cursor = -1;
         n.toRun = n.ranItems = 0;
-        n.announced = n.resume = false;
+        n.announced = n.resume = n.queued = false;
         // Freeze (10.4) comes first: the frozen key's result is served whatever the
         // inputs are now and whatever happened upstream, a failure included.
         if (!n.node->frozen.isEmpty()) {
@@ -913,9 +930,11 @@ private:
                         return fail(n, nodeError(QStringLiteral("list_not_mapped"),
                                                  QStringLiteral("%1 runs on a provider, and its items would need different %2.").arg(n.type->name, differs),
                                                  QStringLiteral("Link one value into %1, or take the items one at a time.").arg(plan.over.join(QStringLiteral(", ")))));
-                    dropLink(n); // a node sent early was built for one item (a mapped node is never linked, 2.7)
                 }
             }
+            // A node sent early was built for the items it was planned with: another plan runs the node per stage.
+            if (n.link && n.link->items != (plan.mapped() ? int(plan.calls.size()) : 0))
+                dropLink(n);
         }
         // What the node's own checks and key parts see is one item's inputs (the first), never a whole list on an input that takes one
         // value: the canvas shows no error a run will not meet. prepareMapped puts the whole back and reads each item's.
@@ -1386,34 +1405,91 @@ private:
         return count;
     }
 
-    // The job a node of this run reads from: its provider's id of it, once it has one. A running node whose job is not over, or a linked one.
-    QString linkableJob(const NodeRun &d) const {
-        // A mapped node makes a job per item and is read whole when its items have ended: no linked job reads it yet (2.7, slice 7).
-        if (d.mapped || !d.providerKernel || !d.providerKernel->keepsOnHost() || !d.selection || d.instance < 0)
+    // A node that is made item by item whose jobs are all on its host: running with every item queued, or sent early with a job for each item.
+    static bool mappedLike(const NodeRun &d) { return d.mapped || (d.link && d.link->items > 0); }
+
+    // The jobs a node of this run reads from, its provider's id of each, once it has them: one for a node, one for each item of a mapped node
+    // (an empty id for an item that already ended: it is read as it is). Nothing when a node could not be read yet: not running (or not sent
+    // early), a job already over, or an item still to be queued.
+    QStringList producerJobs(const NodeRun &d) const {
+        if (!d.providerKernel || !d.providerKernel->keepsOnHost() || !d.selection || d.instance < 0)
             return {};
+        if (d.mapped) { // item k's job is read by what reads item k (2.7, per item linked jobs)
+            if (d.phase != Phase::Running || !d.queued)
+                return {};
+            QStringList jobs;
+            bool any = false;
+            for (const ItemRun &item : d.items) {
+                if (item.state == ItemState::Pending) {
+                    if (item.job.isEmpty())
+                        return {};
+                    any = true;
+                    jobs.append(item.job);
+                } else {
+                    jobs.append(QString());
+                }
+            }
+            return any ? jobs : QStringList();
+        }
         if (d.phase == Phase::Running && !d.jobOver)
-            return d.job;
-        if (d.phase == Phase::Linked && d.link && !d.link->cancelled)
-            return d.link->job;
+            return {d.job};
+        if (d.phase == Phase::Linked && d.link && !d.link->sending && !d.link->jobs.isEmpty()) {
+            if (d.link->items == 0)
+                return d.link->jobs.first().cancelled || d.link->jobs.first().job.isEmpty() ? QStringList() : QStringList{d.link->jobs.first().job};
+            QStringList jobs(d.link->items, QString());
+            for (const EarlyJob &early : d.link->jobs) {
+                if (early.cancelled || early.job.isEmpty())
+                    return {};
+                jobs[early.item] = early.job;
+            }
+            // An item with no early job is not made yet: what reads it waits.
+            return std::count(jobs.cbegin(), jobs.cend(), QString()) == 0 ? jobs : QStringList();
+        }
         return {};
     }
 
-    // What `d`'s kernel will make, from its own inputs and a stand-in for its job's result (kept in d.predicted).
-    bool predict(NodeRun &d, const QString &job) {
-        if (d.predictedValid && d.predictedJob == job)
-            return true;
-        const NodeContext context = contextFor(d);
-        JobResult standIn;
-        for (const char *name : {"conditioning", "latent"})
-            standIn.outputs.insert(QLatin1String(name), jobOutputFile(d.selection->instance, job, QLatin1String(name)));
-        const Result<Values> made = guarded<Values>([&] { return d.providerKernel->outputs(context, *d.selection, standIn); });
-        if (!made)
-            return false;
-        d.predicted.clear();
-        for (auto it = made.value().begin(); it != made.value().end(); ++it)
-            d.predicted.insert(it.key(), stampedRemote(it.value(), d.selection->engine));
+    // What `d`'s kernel will make, from its own inputs and a stand-in for its job's result (kept in d.predicted). A mapped node's is the list of
+    // what its items will make, an item that has ended giving what it made.
+    bool predict(NodeRun &d) {
+        const QStringList jobs = producerJobs(d);
+        const QString signature = jobs.join(QLatin1Char(','));
+        if (jobs.isEmpty() || (d.predictedValid && d.predictedJob == signature))
+            return !jobs.isEmpty();
+        const auto made = [&](const QString &job, int item) -> Result<Values> {
+            const NodeContext context = contextFor(d, item);
+            JobResult standIn;
+            for (const char *name : {"conditioning", "latent"})
+                standIn.outputs.insert(QLatin1String(name), jobOutputFile(d.selection->instance, job, QLatin1String(name)));
+            Result<Values> values = guarded<Values>([&] { return d.providerKernel->outputs(context, *d.selection, standIn); });
+            if (values)
+                for (Value &value : values.value())
+                    value = stampedRemote(value, d.selection->engine);
+            return values;
+        };
+        if (!mappedLike(d)) {
+            const Result<Values> one = made(jobs.first(), -1);
+            if (!one)
+                return false;
+            d.predicted = one.value();
+        } else {
+            QList<Values> calls;
+            for (int k = 0; k < jobs.size(); ++k) {
+                if (jobs.at(k).isEmpty()) {
+                    calls.append(d.items.at(k).outputs);
+                    continue;
+                }
+                const Result<Values> one = made(jobs.at(k), k);
+                if (!one)
+                    return false;
+                calls.append(one.value());
+            }
+            const Result<Values> joined = mergeOutputs(d.type->name, calls, outputNames(*d.type));
+            if (!joined)
+                return false;
+            d.predicted = joined.value();
+        }
         d.predictedValid = true;
-        d.predictedJob = job;
+        d.predictedJob = signature;
         return true;
     }
 
@@ -1424,6 +1500,20 @@ private:
         for (const QString &path : std::as_const(m_order))
             if (NodeRun &c = m_nodes[path]; c.phase == Phase::Waiting && !c.linkTried)
                 tryLink(c);
+    }
+
+    // The jobs a value names (an output of a job queued on the host, engine/remote_data.h), a list item by item.
+    static void jobsNamed(const Value &value, QStringList &out) {
+        if (value.isList()) {
+            for (const Value &item : value.items())
+                jobsNamed(item, out);
+            return;
+        }
+        if (const QJsonObject handle = value.json().toObject(); value.kind() == Value::Kind::Json && isJobOutput(handle)) {
+            const QString job = handle.value(QStringLiteral("remote")).toObject().value(QStringLiteral("job")).toString();
+            if (!out.contains(job))
+                out.append(job);
+        }
     }
 
     void tryLink(NodeRun &c) {
@@ -1440,7 +1530,7 @@ private:
                     return;
                 continue;
             }
-            if (linkableJob(d).isEmpty() || (instance >= 0 && d.instance != instance))
+            if (producerJobs(d).isEmpty() || (instance >= 0 && d.instance != instance))
                 return;
             instance = d.instance;
             producers.append(&d);
@@ -1462,10 +1552,11 @@ private:
             }
             return;
         }
+        // Counted for the node, not for each of its items: a node is dropped as a whole, and its items would all have run anyway (spec 8.7).
         if (linkedOn(instance) >= kMostLinked)
             return;
         for (NodeRun *d : std::as_const(producers))
-            if (!predict(*d, linkableJob(*d)))
+            if (!predict(*d))
                 return;
         // The inputs it will have: what it reads that has ended, and the prediction of what has not. The seeds drawn stay for the real ones.
         const QJsonObject keptAuto = c.autoValues;
@@ -1474,17 +1565,69 @@ private:
         c.autoValues = keptAuto;
         if (resolved.problem || !resolved.skipReason.isEmpty() || resolved.unknown)
             return;
-        // A node that lists or a Count make run once per item is not sent early (2.7): it runs per stage, item by item, when what it reads is made.
-        if (const std::optional<Result<MapPlan>> planned = planMap(c); planned)
-            if (!planned->ok() || planned->value().mapped())
+        // A node that lists or a Count make run once per item is sent early item by item (2.7); a node that is not mapped reads no list.
+        MapPlan plan;
+        if (const std::optional<Result<MapPlan>> planned = planMap(c); planned) {
+            if (!planned->ok())
                 return;
+            plan = planned->value();
+        }
+        const bool mapped = plan.mapped();
+        if (mapped && !placementDiffers(c, plan).isEmpty())
+            return;
+        if (!mapped)
+            for (const NodeRun *d : std::as_const(producers))
+                if (mappedLike(*d))
+                    return;
+        const Values whole = c.inputs;
+        if (mapped)
+            c.inputs = plan.calls.first().values; // the node is placed once, from its first item
         const Need placed = placementFor(c);
+        c.inputs = whole;
         const Result<Selection> selection = selectProvider(m_candidates, placed.requirement);
         if (!selection || selection->instance != m_providers.at(instance).instance.name || selection->sharesFilesystem ||
             selection->engine != m_nodes[producers.first()->path].selection->engine)
             return;
         if (placementOf(m_providers.at(instance).instance) == Placement::OffMachine && !m_options.remoteAllowed.contains(selection->instance))
             return;
+        // Which producer (an item of a mapped one) made each job a request will name.
+        QHash<QString, QString> owner;
+        for (const NodeRun *d : std::as_const(producers)) {
+            const QStringList jobs = producerJobs(*d);
+            for (int k = 0; k < jobs.size(); ++k)
+                if (!jobs.at(k).isEmpty())
+                    owner.insert(jobs.at(k), mappedLike(*d) ? d->path + QLatin1Char('#') + QString::number(k) : d->path);
+        }
+        Link link;
+        const auto early = [&](const Values &values, int item) {
+            QStringList named;
+            for (const Value &value : values)
+                jobsNamed(value, named);
+            EarlyJob job;
+            job.item = item;
+            for (const QString &id : std::as_const(named))
+                if (owner.contains(id))
+                    job.reads.insert(owner.value(id), id);
+            return std::pair(job, named.size() == int(job.reads.size()));
+        };
+        if (!mapped) {
+            const auto [job, known] = early(c.inputs, -1);
+            if (!known || job.reads.isEmpty())
+                return;
+            link.jobs.append(job);
+        } else {
+            // An item that reads no job (it reads what has ended) is sent when it comes to run, as any item.
+            for (int k = 0; k < plan.calls.size(); ++k) {
+                const auto [job, known] = early(plan.calls.at(k).values, k);
+                if (!known)
+                    return;
+                if (!job.reads.isEmpty())
+                    link.jobs.append(job);
+            }
+            if (link.jobs.isEmpty())
+                return;
+            link.items = int(plan.calls.size());
+        }
         const Result<QString> dir = m_folder->nodeDir(c.path);
         if (!dir)
             return;
@@ -1492,69 +1635,101 @@ private:
         c.linkTried = true;
         c.selection = selection.value();
         c.instance = instance;
-        Link link;
         link.token = ++m_linkToken;
         link.instance = instance;
         link.selection = *c.selection;
-        for (const NodeRun *d : std::as_const(producers)) {
+        for (const NodeRun *d : std::as_const(producers))
             link.producers.append(d->path);
-            link.reads.insert(d->path, linkableJob(*d));
+        if (mapped) { // what an item's context reads (its inputs, its folder); the real items are made when the node is prepared
+            c.items.clear();
+            for (const MapCall &call : plan.calls) {
+                ItemRun item;
+                item.inputs = call.values;
+                item.from = call.from;
+                item.seed = call.seed;
+                c.items.append(item);
+            }
         }
         c.link = link;
         c.phase = Phase::Linked;
         c.holdsInstance = true;
         ++m_busy[instance];
-        const NodeContext context = contextFor(c);
+        QList<NodeContext> contexts;
+        for (const EarlyJob &job : std::as_const(c.link->jobs))
+            contexts.append(contextFor(c, job.item));
         const auto kernel = c.providerKernel;
         const Selection chosen = *c.selection;
         const QString path = c.path;
         const int token = link.token;
-        m_pool.start([this, kernel, context, chosen, path, token] {
-            const Result<JobRequest> request = guarded<JobRequest>([&] { return kernel->request(context, chosen); });
-            later([this, path, token, request] { linkBuilt(path, token, request); });
+        m_pool.start([this, kernel, contexts, chosen, path, token] {
+            QList<Result<JobRequest>> requests;
+            for (const NodeContext &context : contexts)
+                requests.append(guarded<JobRequest>([&] { return kernel->request(context, chosen); }));
+            later([this, path, token, requests] { linkBuilt(path, token, requests); });
         });
     }
 
     bool linkIs(const NodeRun &n, int token) const { return n.phase == Phase::Linked && n.link && n.link->token == token; }
 
-    void linkBuilt(const QString &path, int token, const Result<JobRequest> &made) {
+    void linkBuilt(const QString &path, int token, const QList<Result<JobRequest>> &made) {
         NodeRun &n = m_nodes[path];
         if (!linkIs(n, token))
             return;
         // Whatever stops it from going early (a request that needs the real files, an error) just runs the node per stage later.
-        if (!made || made->capability.isEmpty() || m_cancel->load())
+        if (m_cancel->load() || made.size() != n.link->jobs.size())
             return dropLink(n);
-        JobRequest request = made.value();
-        request.outputDir = n.workDir;
-        request.keepOutputs = keepsOutputs(n);
-        // The jobs the request names are the ones the node is taken to read from (readsHold): what it names that no producer was linked to,
-        // or a producer's job it does not name, cannot be vouched for.
-        QSet<QString> named;
-        for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it)
-            for (const QJsonValue &item : it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()})
-                if (const QString job = item.toObject().value(QStringLiteral("job")).toString(); !job.isEmpty())
-                    named.insert(job);
-        QHash<QString, QString> reads;
-        QSet<QString> known;
-        for (auto it = n.link->reads.cbegin(); it != n.link->reads.cend(); ++it) {
-            known.insert(it.value());
-            if (named.contains(it.value()))
-                reads.insert(it.key(), it.value());
+        for (int i = 0; i < made.size(); ++i) {
+            EarlyJob &early = n.link->jobs[i];
+            if (!made.at(i) || made.at(i)->capability.isEmpty())
+                return dropLink(n);
+            JobRequest request = made.at(i).value();
+            request.outputDir = early.item >= 0 ? itemDir(n, early.item) : n.workDir;
+            if (!QDir().mkpath(request.outputDir)) // its result is written here as soon as the job ends
+                return dropLink(n);
+            request.keepOutputs = keepsOutputs(n);
+            // The jobs the request names are the ones the node is taken to read from (readsHold): what it names that no producer was linked to,
+            // or a producer's job it does not name, cannot be vouched for.
+            QSet<QString> named;
+            for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it)
+                for (const QJsonValue &item : it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()})
+                    if (const QString job = item.toObject().value(QStringLiteral("job")).toString(); !job.isEmpty())
+                        named.insert(job);
+            QHash<QString, QString> reads;
+            QSet<QString> known;
+            for (auto it = early.reads.cbegin(); it != early.reads.cend(); ++it) {
+                known.insert(it.value());
+                if (named.contains(it.value()))
+                    reads.insert(it.key(), it.value());
+            }
+            if (!QSet<QString>(named).subtract(known).isEmpty())
+                return dropLink(n);
+            early.reads = reads;
+            early.request = request;
+            early.built = true;
         }
-        if (!QSet<QString>(named).subtract(known).isEmpty())
-            return dropLink(n);
-        n.link->reads = reads;
-        n.link->request = request;
-        n.link->built = true;
+        n.link->sending = true;
+        sendEarly(path, token, 0);
+    }
+
+    // The early jobs go to the host one after another, so that its queue holds them in item order.
+    void sendEarly(const QString &path, int token, int index) {
+        NodeRun &n = m_nodes[path];
+        if (!linkIs(n, token))
+            return;
+        if (index >= n.link->jobs.size()) {
+            n.link->sending = false;
+            later([this] { advance(); });
+            return;
+        }
         const QPointer<Scheduler> self(this);
         const int instance = n.link->instance;
-        m_providers.at(instance).provider->submit(request, [self, path, token, instance](const Result<QString> &job) {
+        m_providers.at(instance).provider->submit(n.link->jobs.at(index).request, [self, path, token, instance, index](const Result<QString> &job) {
             if (self)
-                self->linkSubmitted(path, token, instance, job);
+                self->linkSubmitted(path, token, instance, index, job);
         });
     }
 
-    void linkSubmitted(const QString &path, int token, int instance, const Result<QString> &job) {
+    void linkSubmitted(const QString &path, int token, int instance, int index, const Result<QString> &job) {
         NodeRun &n = m_nodes[path];
         if (!job)
             return linkIs(n, token) ? dropLink(n) : void();
@@ -1562,41 +1737,59 @@ private:
             m_providers.at(instance).provider->cancel(job.value(), [](const Result<QString> &) {});
             return;
         }
-        n.link->job = job.value();
+        n.link->jobs[index].job = job.value();
         later([this] { advance(); }); // a node that reads this one can be sent now
+        sendEarly(path, token, index + 1);
     }
 
-    // What a linked node waits for before it is prepared: everything it reads has ended, and its job is not still sending its files (the
+    // What a linked node waits for before it is prepared: everything it reads has ended, and its jobs are not still sending their files (the
     // request built then writes the same files again, which an upload of them must not meet half written).
     bool adoptable(NodeRun &n) {
         for (const QString &dep : std::as_const(n.dependencies))
             if (m_nodes[dep].phase != Phase::Finished)
                 return false;
-        if (!n.link->built)
+        if (n.link->jobs.isEmpty() || std::any_of(n.link->jobs.cbegin(), n.link->jobs.cend(), [](const EarlyJob &early) { return !early.built; }))
             return false;
-        if (n.link->job.isEmpty()) // never sent (or not yet answered): run it per stage
-            dropLink(n);
-        else if (m_early.value(jobId(n.link->instance, n.link->job)).stage == QLatin1String("uploading"))
+        if (n.link->sending) // still going to the host
             return false;
+        for (const EarlyJob &early : std::as_const(n.link->jobs)) {
+            if (early.job.isEmpty()) { // never sent: run it per stage
+                dropLink(n);
+                break;
+            }
+            if (m_early.value(jobId(n.link->instance, early.job)).stage == QLatin1String("uploading"))
+                return false;
+        }
         return n.phase == Phase::Linked;
     }
 
-    // The linked job is not wanted: cancelled on its host, the host it held released. The node goes on as any node, per stage.
+    // An early job that is not wanted: cancelled on its host, and its status forgotten.
+    void dropEarly(const Link &link, const EarlyJob &early) {
+        if (early.job.isEmpty())
+            return;
+        if (!early.cancelled)
+            m_providers.at(link.instance).provider->cancel(early.job, [](const Result<QString> &) {});
+        m_early.remove(jobId(link.instance, early.job));
+    }
+
+    // The linked jobs are not wanted: cancelled on their host, the host it held released. The node goes on as any node, per stage.
     void dropLink(NodeRun &n, bool keepHost = false) {
         if (!n.link)
             return;
         const Link link = *n.link;
         n.link.reset();
-        n.predictedValid = false; // it named the early job
-        if (!link.job.isEmpty() && !link.cancelled)
-            m_providers.at(link.instance).provider->cancel(link.job, [](const Result<QString> &) {});
-        m_early.remove(jobId(link.instance, link.job));
+        n.predictedValid = false; // it named the early jobs
+        for (const EarlyJob &early : link.jobs)
+            dropEarly(link, early);
         if (!keepHost && n.holdsInstance) {
             --m_busy[link.instance];
             n.holdsInstance = false;
         }
-        if (n.phase == Phase::Linked)
+        if (n.phase == Phase::Linked) {
             n.phase = Phase::Waiting;
+            if (!n.mapped)
+                n.items.clear(); // the items it was planned with
+        }
         later([this] { advance(); });
     }
 
@@ -1615,18 +1808,24 @@ private:
     }
 
     // The early job did not end badly on its own (the provider refused it, or it was cancelled): then the node runs per stage.
-    bool earlyJobLives(const NodeRun &n) const {
-        const QString state = m_early.value(jobId(n.link->instance, n.link->job)).state;
+    bool earlyJobLives(const NodeRun &n, const EarlyJob &early) const {
+        const QString state = m_early.value(jobId(n.link->instance, early.job)).state;
         return state != QLatin1String("error") && state != QLatin1String("cancelled");
     }
 
     // Each node the early job reads from made its result by the very job that the early job names: a producer that ran again, or was
-    // served from the cache, or whose own early job was dropped, leaves the early job reading a file that is not its input.
-    bool readsHold(const NodeRun &n) const {
-        for (auto it = n.link->reads.cbegin(); it != n.link->reads.cend(); ++it) {
-            const NodeRun &producer = *m_nodes.constFind(it.key());
+    // served from the cache, or whose own early job was dropped, leaves the early job reading a file that is not its input. An item of a
+    // mapped producer is checked on its own.
+    bool readsHold(const EarlyJob &early) const {
+        for (auto it = early.reads.cbegin(); it != early.reads.cend(); ++it) {
+            const qsizetype cut = it.key().indexOf(QLatin1Char('#'));
+            const NodeRun &producer = *m_nodes.constFind(cut < 0 ? it.key() : it.key().left(cut));
             if (producer.phase != Phase::Finished || producer.state == NodeState::Error || producer.state == NodeState::Skipped ||
-                producer.job != it.value() || producer.outputs.isEmpty())
+                producer.outputs.isEmpty())
+                return false;
+            if (cut < 0 ? producer.job != it.value() : producer.items.value(it.key().mid(cut + 1).toInt()).job != it.value())
+                return false;
+            if (cut >= 0 && producer.items.value(it.key().mid(cut + 1).toInt()).state != ItemState::Done)
                 return false;
         }
         return true;
@@ -2474,6 +2673,11 @@ private:
         n.cursor = next;
         if (m_cancel->load())
             return failed(n, nodeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")));
+        if (n.queued)
+            return awaitItem(n);
+        if (queuesItems(n))
+            return queueItems(n);
+        dropLink(n, true); // sent early for the queue of its items; they go one at a time here
         if (!QDir().mkpath(itemDir(n, next)))
             return failed(n, itemError(n, next, nodeError(QStringLiteral("permission_denied"), QStringLiteral("Cannot create %1.").arg(itemDir(n, next)))));
         n.items[next].started = now();
@@ -2495,6 +2699,161 @@ private:
                 filed(guarded<Values>([&] { return kernel->run(context); }), context.workDir, *hashes);
             later([this, path, next, result] { returnedItem(path, next, result); });
         });
+    }
+
+    // Whether the items of mapped node `n` are all queued on its host at once: one job of one stage each (linkable()), on a paired host
+    // away from this machine, whose queue runs them in the order they came. The node still collects them in item order, and holds the host
+    // from the first to the last, so nothing else of this run runs between two of its items (2.7).
+    bool queuesItems(const NodeRun &n) const {
+        return n.mapped && n.providerKernel && n.providerKernel->linkable() && n.selection && !n.selection->sharesFilesystem && n.instance >= 0 &&
+               !m_providers.at(n.instance).instance.address.isEmpty();
+    }
+
+    // The jobs of every item still to run are built and sent to the host, one after another; the early jobs of a node sent before its inputs
+    // were made are taken over where the request is the same.
+    void queueItems(NodeRun &n) {
+        n.queued = true;
+        QList<int> indices;
+        QList<NodeContext> contexts;
+        for (int i = 0; i < n.items.size(); ++i) {
+            if (n.items.at(i).state != ItemState::Pending)
+                continue;
+            if (!QDir().mkpath(itemDir(n, i)))
+                return failed(n, itemError(n, i, nodeError(QStringLiteral("permission_denied"), QStringLiteral("Cannot create %1.").arg(itemDir(n, i)))));
+            indices.append(i);
+            contexts.append(contextFor(n, i));
+        }
+        const auto kernel = n.providerKernel;
+        const Selection selection = *n.selection;
+        const QString path = n.path;
+        m_pool.start([this, kernel, contexts, selection, path, indices] {
+            QList<Result<JobRequest>> requests;
+            for (const NodeContext &context : contexts)
+                requests.append(guarded<JobRequest>([&] { return kernel->request(context, selection); }));
+            later([this, path, indices, requests] { itemsBuilt(path, indices, requests); });
+        });
+    }
+
+    struct QueuedItems {
+        QList<int> items;           // the items still to send, in order
+        QList<JobRequest> requests; // and their requests
+    };
+
+    void itemsBuilt(const QString &path, const QList<int> &indices, const QList<Result<JobRequest>> &made) {
+        NodeRun &n = m_nodes[path];
+        if (n.phase != Phase::Running || !n.queued)
+            return;
+        auto queue = std::make_shared<QueuedItems>();
+        for (int k = 0; k < indices.size(); ++k) {
+            if (!made.at(k))
+                return failed(n, itemError(n, indices.at(k), made.at(k).error()));
+            JobRequest request = made.at(k).value();
+            const int i = indices.at(k);
+            ItemRun &item = n.items[i];
+            request.outputDir = itemDir(n, i);
+            request.keepOutputs = keepsOutputs(n);
+            item.progressFrom = request.progressFrom;
+            item.progressSpan = request.progressSpan;
+            if (request.capability.isEmpty()) { // nothing to ask the provider for: its next() and outputs() follow at once (submit)
+                item.noJob = true;
+                continue;
+            }
+            // Sent early (linked jobs): the item's job is taken over when it is the request these inputs make, else dropped and sent again.
+            if (n.link && n.selection && n.link->selection.instance == n.selection->instance && n.link->selection.engine == n.selection->engine)
+                for (EarlyJob &early : n.link->jobs)
+                    if (early.item == i && early.built && !early.job.isEmpty() && !early.cancelled && readsHold(early) && earlyJobLives(n, early) &&
+                        sameRequest(early.request, request)) {
+                        item.job = early.job;
+                        early.job.clear(); // no longer the link's to drop
+                        break;
+                    }
+            if (item.job.isEmpty()) {
+                queue->items.append(i);
+                queue->requests.append(request);
+            }
+        }
+        if (n.link) { // whatever of it was not taken over (an item that was cached after all, a request that differs) is cancelled
+            const Link link = *n.link;
+            n.link.reset();
+            n.predictedValid = false;
+            for (const EarlyJob &early : link.jobs)
+                dropEarly(link, early);
+        }
+        if (n.cursor >= 0)
+            wakeItem(n, n.cursor);
+        sendItem(path, queue, 0);
+    }
+
+    // Item `queue->items[pos]` and those after it go to the host, each once the one before has its id (the host queues them in the order they came).
+    void sendItem(const QString &path, const std::shared_ptr<QueuedItems> &queue, int pos) {
+        NodeRun &n = m_nodes[path];
+        if (pos >= queue->items.size()) {
+            later([this] { advance(); }); // what reads these items can be sent to the host now
+            return;
+        }
+        const QPointer<Scheduler> self(this);
+        m_providers.at(n.instance).provider->submit(queue->requests.at(pos), [self, path, queue, pos](const Result<QString> &job) {
+            if (self)
+                self->itemQueued(path, queue, pos, job);
+        });
+    }
+
+    void itemQueued(const QString &path, const std::shared_ptr<QueuedItems> &queue, int pos, const Result<QString> &job) {
+        NodeRun &n = m_nodes[path];
+        const int i = queue->items.at(pos);
+        if (job && (n.phase != Phase::Running || !n.queued || m_cancel->load())) { // the node ended meanwhile: its job goes too
+            m_providers.at(n.instance).provider->cancel(job.value(), [](const Result<QString> &) {});
+            return;
+        }
+        if (n.phase != Phase::Running || !n.queued)
+            return;
+        if (!job)
+            return failed(n, itemError(n, i, job.error()));
+        n.items[i].job = job.value();
+        wakeItem(n, i);
+        sendItem(path, queue, pos + 1);
+    }
+
+    // The item in flight has its job (or none to make): its status is followed from here.
+    void wakeItem(NodeRun &n, int index) {
+        if (n.cursor == index && n.job.isEmpty() && n.phase == Phase::Running)
+            awaitItem(n);
+    }
+
+    void awaitItem(NodeRun &n) {
+        ItemRun &item = n.items[n.cursor];
+        n.job.clear();
+        n.jobOver = false;
+        if (item.noJob)
+            return jobResult(n.path, JobResult());
+        if (item.job.isEmpty())
+            return; // the queue reaches it: itemQueued wakes it
+        item.started = now();
+        n.progressFrom = item.progressFrom;
+        n.progressSpan = item.progressSpan;
+        submitted(n.path, Result<QString>(item.job));
+    }
+
+    // The jobs of the items after the one in flight are not wanted (it failed, the run was cancelled, or the node starts over).
+    void cancelQueued(NodeRun &n) {
+        if (!n.queued || n.instance < 0)
+            return;
+        for (int i = 0; i < n.items.size(); ++i) {
+            const ItemRun &item = n.items.at(i);
+            if (item.state == ItemState::Pending && !item.job.isEmpty() && !(i == n.cursor && n.jobOver) && item.job != n.job)
+                m_providers.at(n.instance).provider->cancel(item.job, [](const Result<QString> &) {});
+        }
+    }
+
+    // The node's queue is let go and its items will be queued again from the ones still to run (out of memory, a kept file made again).
+    void unqueue(NodeRun &n) {
+        cancelQueued(n);
+        for (ItemRun &item : n.items)
+            if (item.state == ItemState::Pending) {
+                item.job.clear();
+                item.noJob = false;
+            }
+        n.queued = false;
     }
 
     // The error of item `index`: it names the item, and its message starts "Item 3 of 8: " (9.5).
@@ -2607,9 +2966,10 @@ private:
         request.outputDir = n.mapped ? itemDir(n, n.cursor) : n.workDir;
         request.keepOutputs = keepsOutputs(n);
         if (n.link) { // sent early (linked jobs): taken over when it is the request these inputs make, else dropped and sent again
-            if (n.link->built && !n.link->job.isEmpty() && n.selection && n.link->selection.instance == n.selection->instance &&
-                n.link->selection.engine == n.selection->engine && readsHold(n) && earlyJobLives(n) && sameRequest(n.link->request, request)) {
-                const QString linkedJob = n.link->job;
+            const EarlyJob &early = n.link->jobs.first();
+            if (n.link->items == 0 && early.built && !early.job.isEmpty() && n.selection && n.link->selection.instance == n.selection->instance &&
+                n.link->selection.engine == n.selection->engine && readsHold(early) && earlyJobLives(n, early) && sameRequest(early.request, request)) {
+                const QString linkedJob = early.job;
                 n.link.reset();
                 n.progressFrom = request.progressFrom;
                 n.progressSpan = request.progressSpan;
@@ -2675,7 +3035,8 @@ private:
         if (!m_jobs.contains(id)) {
             m_early.insert(id, status);
             for (const NodeRun &node : std::as_const(m_nodes))
-                if (node.link && node.instance == instance && node.link->job == job) // a linked job's turn, or its files are sent
+                if (node.link && node.instance == instance &&
+                    std::any_of(node.link->jobs.cbegin(), node.link->jobs.cend(), [&](const EarlyJob &early) { return early.job == job; })) // a linked job's turn, or its files are sent
                     return later([this] { advance(); });
             return;
         }
@@ -2857,6 +3218,7 @@ private:
         } else if (error.code == QLatin1String("out_of_memory") && lane && m_env.models && !dropModel(n).isEmpty()) {
             // 9.3: drop the least recently used model, not everything, and
             // try again.
+            unqueue(n);
             producerRunsAgain(n);
             n.resume = n.mapped && n.started.isValid();
             if (n.mapped) { // the node keeps its lane across the retry: nothing else runs between two of its items (2.7)
@@ -2940,9 +3302,12 @@ private:
                 if (gone) {
                     item.state = ItemState::Pending;
                     item.outputs.clear();
+                    item.job.clear();
+                    item.noJob = false;
                 }
             }
             if (d.mapped) {
+                d.queued = false; // its jobs ended; the items made again are queued again
                 d.toRun = int(std::count_if(d.items.cbegin(), d.items.cend(), [](const ItemRun &item) { return item.state == ItemState::Pending; }));
                 d.ranItems = 0;
                 d.cursor = -1;
@@ -2951,6 +3316,7 @@ private:
             producerRunsAgain(d);
         }
         producerRunsAgain(n);
+        unqueue(n);
         n.phase = Phase::Waiting; // prepared again once they are done: its inputs are their new files
         n.job.clear();
         return true;
@@ -2958,6 +3324,7 @@ private:
 
     void fail(NodeRun &n, Error error) {
         dropLink(n);
+        cancelQueued(n); // the items after the one that failed do not run (2.7)
         if (error.code.isEmpty())
             error.code = QStringLiteral("node_failed");
         error.node = n.path;
@@ -2974,6 +3341,7 @@ private:
 
     void skip(NodeRun &n, const QString &reason) {
         dropLink(n);
+        cancelQueued(n);
         release(n); // a mapped node cancelled while it waits to retry still holds its lane
         for (ItemRun &item : n.items)
             if (item.state == ItemState::Pending)
