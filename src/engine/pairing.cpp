@@ -272,18 +272,6 @@ AddressKind classifyAddress(const QString &address) {
 
 bool bindableAddress(const QString &address) { return classifyAddress(address) != AddressKind::Refused; }
 
-QMap<QString, QString> parseAssetHashes(const QString &text) {
-    QMap<QString, QString> hashes;
-    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
-    for (const QString &entry : text.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
-        const int equals = entry.indexOf(QLatin1Char('='));
-        const QString name = entry.left(equals).trimmed(), sum = entry.mid(equals + 1).trimmed().toLower();
-        if (equals > 0 && !name.contains(QLatin1Char('/')) && hex.match(sum).hasMatch())
-            hashes.insert(name, sum);
-    }
-    return hashes;
-}
-
 QString shortHostName(const QString &host) {
     QString name = host.mid(host.lastIndexOf(QLatin1Char('@')) + 1);
     static const QRegularExpression address(QStringLiteral("^[0-9.]+$"));
@@ -813,14 +801,9 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("There is no release to take the helper from."));
         } else {
             sha256 = options.assetSha256.value(asset);
-            const QString builtIn = options.builtInSha256.value(asset);
             if (sha256.isEmpty())
                 plan.problems << problem(QStringLiteral("release_unverified"), QStringLiteral("The signed SHA256SUMS of the %1 lists no %2.").arg(releaseLabel(options), asset),
                                          QStringLiteral("Nothing was changed. The asset may not be built yet; use --build to build it on the host."));
-            else if (!builtIn.isEmpty() && builtIn != sha256)
-                plan.problems << problem(QStringLiteral("release_unverified"),
-                                         QStringLiteral("The signed SHA256SUMS of the %1 and this Fugue build disagree on %2 (%3... and %4...).").arg(releaseLabel(options), asset, sha256.left(12), builtIn.left(12)),
-                                         QStringLiteral("Nothing was changed. Report it: one of the two is not the release's."));
         }
         for (const QString &tool : {QStringLiteral("curl"), QStringLiteral("zstd"), QStringLiteral("tar")}) {
             const bool have = tool == QLatin1String("curl") ? state.curl : tool == QLatin1String("zstd") ? state.zstd : state.tar;

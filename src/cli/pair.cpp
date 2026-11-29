@@ -241,12 +241,11 @@ Reply pairHost(const Command &command, Context &context) {
     // Where the program comes from (fugue_version.h is the one version source). A release (this build's tag) or the rolling helper-main
     // build: its SHA256SUMS is downloaded here and its signature verified with the key compiled in before the plan is made; the host
     // then checks the tarball against its line. A release build installs from its release by default, a development build builds.
-    options.builtInSha256 = parseAssetHashes(QStringLiteral(FUGUE_HELPER_ASSET_SHA256));
     const bool fromMain = command.has("from-main");
     options.source = command.has("from-release") || fromMain ? PairOptions::Source::Release
                      : command.has("build")                  ? PairOptions::Source::Build
-                     : FUGUE_RELEASE_BUILD_FLAG || !options.builtInSha256.isEmpty() ? PairOptions::Source::Release
-                                                                                   : PairOptions::Source::Build;
+                     : FUGUE_RELEASE_BUILD_FLAG              ? PairOptions::Source::Release
+                                                             : PairOptions::Source::Build;
     if (options.source == PairOptions::Source::Build && !options.remove) {
         options.sourceRoot = sourceCheckout();
         checkSources(options);

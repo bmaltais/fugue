@@ -374,12 +374,6 @@ private slots:
         PairOptions bare = releaseOptions();
         bare.assetSha256.clear();
         QVERIFY(hasCode(planPairing(bare, freshHost()).problems, QStringLiteral("release_unverified"), QStringLiteral("--build")));
-        // The checksums this build carries are an extra check: they must agree with the signed line.
-        PairOptions disagree = releaseOptions();
-        disagree.builtInSha256.insert(QStringLiteral("fugue-helper-cuda-aarch64-linux.tar.zst"), QString(64, QLatin1Char('b')));
-        QVERIFY(hasCode(planPairing(disagree, freshHost()).problems, QStringLiteral("release_unverified"), QStringLiteral("disagree")));
-        disagree.builtInSha256.insert(QStringLiteral("fugue-helper-cuda-aarch64-linux.tar.zst"), QString(64, QLatin1Char('a')));
-        QVERIFY(planPairing(disagree, freshHost()).ok());
         host = freshHost();
         host.zstd = false;
         QVERIFY(hasCode(planPairing(releaseOptions(), host).problems, QStringLiteral("usage"), QStringLiteral("zstd")));
@@ -1133,13 +1127,6 @@ private slots:
         const PairOutcome outcome = pair(shell, opts);
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QCOMPARE(run(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")), QStringLiteral("committed"));
-    }
-
-    void theAssetHashesOfABuildAreReadStrictly() {
-        const QString good(64, QLatin1Char('f'));
-        const QMap<QString, QString> map = parseAssetHashes(QStringLiteral("a.tar.zst=") + good + QStringLiteral(";b=zz;../c=") + good + QStringLiteral(";=") + good + QStringLiteral(";d=") + good.toUpper());
-        QCOMPARE(map.keys(), (QStringList{QStringLiteral("a.tar.zst"), QStringLiteral("d")}));
-        QVERIFY(parseAssetHashes(QString()).isEmpty());
     }
 
     void aProviderOfAnotherTypeWithTheNameIsNotOverwritten() {

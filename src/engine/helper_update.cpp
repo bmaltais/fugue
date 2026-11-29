@@ -115,7 +115,6 @@ PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedH
     options.releaseBase = source.base;
     options.releaseLabel = source.label;
     options.assetSha256 = source.sha256;
-    options.builtInSha256 = parseAssetHashes(QStringLiteral(FUGUE_HELPER_ASSET_SHA256));
     return options;
 }
 

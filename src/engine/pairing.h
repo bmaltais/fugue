@@ -144,8 +144,6 @@ struct PairOptions {
     // The sha256 of each asset of the release, by file name, from its SHA256SUMS after its signature was verified here
     // (engine/release_signing.h, fetchSignedRelease). A release install needs the line of its asset.
     QMap<QString, QString> assetSha256;
-    // The ones this Fugue build carries (FUGUE_HELPER_ASSET_SHA256), when it carries any: an extra check, which must agree.
-    QMap<QString, QString> builtInSha256;
     bool allowOtherAddress = false; // the person agreed to an address that is not on the tailnet or this host
     bool sourceDirty = false;       // helper/ or bin/build-helper differ from HEAD (the caller checks)
     bool sourceIsGit = false;
@@ -205,8 +203,6 @@ constexpr int kPairDefaultPort = 8765;
 enum class AddressKind { Refused, Trusted, Other };
 AddressKind classifyAddress(const QString &address);
 bool bindableAddress(const QString &address); // not Refused
-// "name=hex;name=hex" (what the build carries, fugue_version.h) as a map; entries that are not a name and 64 hex digits are dropped.
-QMap<QString, QString> parseAssetHashes(const QString &text);
 // The provider name for a host: `user@`, the domain and a port are dropped; an address is kept whole.
 QString shortHostName(const QString &host);
 // The helper unit's text.

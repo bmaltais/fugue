@@ -1,11 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 project(fugue VERSION 0.1.0 LANGUAGES CXX)
 
-# The pre-release part of a tagged build's version (tag v0.1.0-test7: -test7) and the sha256 of its helper assets, filled in by the packaging
-# (docs/spec.md 8.7, `fugue pair`); both empty in a development build.
+# The pre-release part of a tagged build's version (tag v0.1.0-test7: -test7), empty in a development build (docs/spec.md 8.7).
 set(FUGUE_VERSION_SUFFIX "" CACHE STRING "Pre-release part of the version, from the tag")
 option(FUGUE_RELEASE_BUILD "A release build (packaging sets it): the RunPod default image is the release tag, not :main" OFF)
-set(FUGUE_HELPER_ASSET_SHA256 "" CACHE STRING "name=sha256;... of the helper release assets of this version")
 set(FUGUE_RELEASE_TAG "" CACHE STRING "The v* tag of a release build; empty: the tag the checkout is exactly at (git describe)")
 set(FUGUE_RELEASE_BUILD_FLAG 0)
 set(FUGUE_RELEASE_TAG_VALUE "${FUGUE_RELEASE_TAG}")
