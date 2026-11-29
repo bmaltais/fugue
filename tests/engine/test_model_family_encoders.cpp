@@ -36,6 +36,20 @@ private slots:
         QCOMPARE(modelFamilies(QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"name", "krea2_turbo_int8_convrot.safetensors"}}}),
                  QStringList{"Krea 2"});
     }
+
+    // MiniMax H3 Image (text to image and edits) apart from the H3 video model, and the Qwen3-VL 32B and 8B encoders apart from Qwen3 8B.
+    void minimaxH3AndQwen3VlEncoders() {
+        for (const char *name : {"minimax_h3_image_pruned_int8_convrot.safetensors", "minimax_h3_image_pruned_bf16.safetensors",
+                                 "minimax_h3_image_pruned_w4a8.safetensors", "p_h3_image_int8_convrot.safetensors"})
+            QCOMPARE(modelFamily("fugue/diffusion-model", name), "MiniMax H3 Image");
+        QCOMPARE(modelFamily("fugue/diffusion-model", "minimax_h3_distilled_int8.safetensors"), "MiniMax H3");
+        QCOMPARE(modelFamily("fugue/text-encoder", "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"), "Qwen3-VL 32B");
+        QCOMPARE(modelFamily("fugue/text-encoder", "qwen3vl_8b_int8_convrot.safetensors"), "Qwen3-VL 8B");
+        QCOMPARE(modelFamily("fugue/text-encoder", "Qwen3-8B-Q8_0.gguf"), "Qwen3 8B"); // unchanged
+        QCOMPARE(engineFamilyName("MiniMax-H3-Image"), "MiniMax H3 Image");
+        QCOMPARE(engineFamilyName("MiniMax-H3"), "MiniMax H3");
+        QVERIFY(knownModelFamilies().contains("MiniMax H3 Image"));
+    }
 };
 
 QTEST_APPLESS_MAIN(TestModelFamilyEncoders)
