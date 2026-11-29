@@ -169,6 +169,13 @@ runpath=$(readelf -d "$appdir/usr/bin/fugue" | grep -E 'RUNPATH|RPATH' || true)
 # `fugue` itself links no OpenSSL: a libcrypto.so.3 in its NEEDED list kept v0.1.0-test9 from starting on Fedora 45 (OpenSSL 4 only).
 needed=$(readelf -d "$appdir/usr/bin/fugue" | grep NEEDED || true)
 [[ ! $needed =~ \[lib(ssl|crypto)\.so ]] || die "usr/bin/fugue links libssl or libcrypto: it would not start on a host with another OpenSSL soname"
+# Nor any library or plugin bundled beside it: the OpenSSL files are deleted above, so one that names them would fail to
+# load on such a host just the same.
+while IFS= read -r -d '' elf; do
+  readelf -h "$elf" >/dev/null 2>&1 || continue
+  ! readelf -d "$elf" 2>/dev/null | grep NEEDED | grep -qE '\[lib(ssl|crypto)\.so' ||
+    die "${elf#"$appdir"/} links libssl or libcrypto: it would not load on a host with another OpenSSL soname"
+done < <(find "$appdir/usr" -type f -name '*.so*' -print0)
 # The bundled libvips is the one the app was built with, not a system copy of another version. linuxdeploy copies
 # a library under its soname (libvips.so.42), so the version is read from the file.
 vips_version=$(pkg-config --modversion vips-cpp)
