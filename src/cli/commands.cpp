@@ -74,7 +74,7 @@ QJsonObject foldNodes(const QList<QJsonObject> &events) {
         }
         entry.insert("state", kind == "node.progress" ? QStringLiteral("running") : kind.mid(5));
         if (kind == "node.progress") {
-            for (const char *key : {"value", "stage", "message", "item", "items"})
+            for (const char *key : {"value", "stage", "message", "item"})
                 if (event.contains(key))
                     entry.insert(key, event.value(key));
         } else if (kind == "node.skipped") {
@@ -82,8 +82,10 @@ QJsonObject foldNodes(const QList<QJsonObject> &events) {
         } else if (kind == "node.error") {
             entry.insert("error", event.value("error"));
         }
-        if (kind == "node.done" || kind == "node.cached")
+        if (kind == "node.done" || kind == "node.cached") {
             entry.remove("value");
+            entry.remove("item"); // the item a progress named is not the node's once it has ended
+        }
         nodes.insert(node, entry);
     }
     return nodes;

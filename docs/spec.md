@@ -410,11 +410,11 @@ key per item.
 - **A list of one item is a single value**, everywhere. No node gives a one-item list on a port, and a one-item list that
   reaches an input taking one value is that item. So a Sampler with Count 1 sends the request it always sent (its key
   changes once, with its version, as for any new input), and a Choose Images that keeps one picture passes one picture (#784).
-- An empty list that reaches an input which maps skips the node with `upstream_empty`, as an output that came back empty
-  does ([3.3](#33-outputs)).
+- An empty list that reaches a required input which maps skips the node with `upstream_empty`, as an output that came back
+  empty does ([3.3](#33-outputs)). On an optional input it counts as absent, as 3.3 says of an empty output.
 - A node with a lazy input ([3.2](#32-inputs), the If/Else Switch) is never mapped. A list on one of its inputs that takes one
-  value fails the node with `list_not_mapped`: "If/Else Switch chooses one side for the whole run and cannot run once per item."
-  (Its sides take a list as it is.)
+  value fails the node with `list_not_mapped`: "<Node> chooses one side for the whole run and cannot run once per item." (the
+  If/Else Switch's sides take a list as it is). The compiler reports it too when a declared list output is linked into such an input.
 
 **How items are matched.**
 
@@ -455,7 +455,8 @@ of the node makes. The Sampler's `count` is the first ([14.3](#143-m5-component-
 **Keys.** Item i of a mapped node has the key the node would have with that item's inputs alone ([10.1](#101-keys)): the run's
 values, the item's seed, and no Count. So item k of a Count-4 batch is a cache hit for the single node with seed + k, raising
 Count from 4 to 5 runs only the fifth item, and changing one prompt of a list of four runs only that prompt's items. There are
-two exceptions. A node with `deterministic: false` adds the item's index to the run id in the key. A kernel whose result
+two exceptions. A node with `deterministic: false` adds the item's index to the run id in the key (the check pass, which has no run id and
+treats such a node as stale, has no item index either). A kernel whose result
 depends on its index puts it in its `keyExtra`; no built-in kernel does (Save Image's names come from the folder's counter, not
 from the index, [14.1](#141-m1-the-first-twelve)).
 
@@ -3279,7 +3280,8 @@ Each run has a folder `~/.cache/fugue/runs/<run-id>/`:
                            {"key": "…", "state": "done", "seconds": 4.1, "seed": 42, "from": {"conditioning": 0}}, …]}
   ```
 
-  An item's `state` is `cached`, `done`, `error` or `not_run` (after an error or a cancel). `seed` is the item's own seed when
+  An item's `state` is `cached`, `done`, `error` or `not_run` (after an error or a cancel); while the run goes, run.json also
+  shows `running` for the item in flight and `pending` for those still to come. `seed` is the item's own seed when
   the node has a Count. `from` names, for each input that maps, the index of the item of the upstream list that this item was
   made from. So a picture can be traced to the item of each mapped node before it, and to that item's seed. `auto` still
   records the one seed drawn.

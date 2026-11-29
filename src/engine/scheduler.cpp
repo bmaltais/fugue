@@ -202,6 +202,7 @@ struct NodeRun {
     int toRun = 0;            // items that were not served from the cache
     int ranItems = 0;         // of those, how many have ended
     bool announced = false;   // the cached items' node.item events are out
+    bool resume = false;      // out of memory on an item: the node goes on from it, with no new start (same folder, same start time)
 
     QString workDir;
     QDateTime started;
@@ -847,6 +848,14 @@ private:
     }
 
     void prepare(NodeRun &n) {
+        // A node prepared again (remakeKept) starts over: nothing of an earlier mapping is kept.
+        n.mapped = false;
+        n.items.clear();
+        n.mapOver.clear();
+        n.mapCount = 1;
+        n.cursor = -1;
+        n.toRun = n.ranItems = 0;
+        n.announced = n.resume = false;
         // Freeze (10.4) comes first: the frozen key's result is served whatever the
         // inputs are now and whatever happened upstream, a failure included.
         if (!n.node->frozen.isEmpty()) {
@@ -903,6 +912,12 @@ private:
                                              QStringLiteral("Link one value into %1, or take the items one at a time.").arg(plan.over.join(QStringLiteral(", ")))));
             }
         }
+        // What the node's own checks and key parts see is one item's inputs (the first), never a whole list on an input that takes one
+        // value: the canvas shows no error a run will not meet. prepareMapped puts the whole back and reads each item's.
+        const Values wholeInputs = n.inputs;
+        if (plan.mapped())
+            n.inputs = plan.calls.first().values;
+        const auto restoreInputs = qScopeGuard([&] { n.inputs = wholeInputs; });
         KeyParts parts;
         parts.inputs = resolved.keyInputs;
         QString secretsKeyPart;
@@ -1008,8 +1023,10 @@ private:
         } else if (secretsUnreadable) {
             parts.run = runId();
         }
-        if (plan.mapped())
+        if (plan.mapped()) {
+            n.inputs = wholeInputs;
             return prepareMapped(n, parts, secretsKeyPart, plan, resolved.keyInputs);
+        }
         n.key = cacheKey(parts);
 
         const std::optional<Values> cached =
@@ -1033,13 +1050,15 @@ private:
         request.title = n.type->name;
         request.values = n.inputs;
         bool any = false;
-        for (const InputSpec &spec : n.type->inputs) {
+        for (const InputSpec &spec : n.type->inputs)
             request.hasLazyInput = request.hasLazyInput || spec.lazy;
-            if (spec.type.list || spec.type.takesList || n.declined.contains(spec.name))
+        // The inputs the node has, a repeat's rows among them (3.2).
+        for (const InputSpec *spec : n.type->inputsOf(n.inputs)) {
+            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name))
                 continue;
-            const QString id = spec.type.type.id.mid(spec.type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
-            request.inputs.append({spec.name, spec.label.isEmpty() ? spec.name : spec.label, id + QLatin1Char('s')});
-            any = any || n.inputs.value(spec.name).isList();
+            const QString id = spec->type.type.id.mid(spec->type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
+            request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s')});
+            any = any || n.inputs.value(spec->name).isList();
         }
         if (!any)
             return std::nullopt;
@@ -1114,7 +1133,7 @@ private:
             }
             // What else decides the item's answer is read from the item's own inputs.
             n.inputs = item.inputs;
-            itemParts.extra = n.kernel->keyExtraFor(checkContext(n)) + secretsKeyPart;
+            itemParts.extra = (n.kernel ? n.kernel->keyExtraFor(checkContext(n)) : QString()) + secretsKeyPart;
             n.inputs = whole;
             if (!parts.run.isEmpty())
                 itemParts.run = parts.run + QLatin1Char('#') + QString::number(call.index); // not deterministic: the index is in the key (2.7)
@@ -1147,6 +1166,10 @@ private:
         }
         // Every item is in the cache: the node's own record is made if it is not there (it is what Freeze and `fugue cache` name).
         const Result<Values> joined = joinItems(n);
+        for (Error warning : joined.warnings()) { // the join's own, so a cached run says them as the first did
+            warning.node = n.path;
+            m_outcome.errors.append(warning);
+        }
         Values outputs = joined.value();
         if (!m_dry && !m_env.cache->contains(n.key)) {
             const Result<QString> dir = m_folder->nodeDir(n.path);
@@ -2034,18 +2057,22 @@ private:
     // The values used by the node and everything upstream of it (NodeContext::used),
     // from the same records run.json is written from. Upstream nodes have finished,
     // so their randomized inputs and selected providers are settled.
-    QJsonObject usedUpstream(const NodeRun &n) const {
+    // `item`: the item of the mapped node `n` that is being made, or -1. Each mapped node on the walk says which of its items the
+    // result comes from (`item`: index, of, seed), following the `from` of the item down the links (2.7, 11.7). A mapped node gives one
+    // value per call, so the index of an item of a list it made is the index of its call.
+    QJsonObject usedUpstream(const NodeRun &n, int item = -1) const {
         QJsonObject used;
-        QStringList pending{n.path};
+        QList<std::pair<QString, int>> pending{{n.path, n.mapped ? item : -1}};
         QSet<QString> seen;
         while (!pending.isEmpty()) {
-            const QString path = pending.takeLast();
-            if (seen.contains(path))
+            const auto [path, index] = pending.takeLast();
+            const QString visited = path + QLatin1Char('#') + QString::number(index);
+            if (seen.contains(visited))
                 continue;
-            seen.insert(path);
+            seen.insert(visited);
             const auto found = m_nodes.constFind(path);
             const NodeRun &node = found.value();
-            QJsonObject entry;
+            QJsonObject entry = used.value(path).toObject();
             if (!node.autoValues.isEmpty())
                 entry.insert("auto", node.autoValues);
             if (node.selection) {
@@ -2056,9 +2083,23 @@ private:
             // may change later, so the picture says which text it was made with.
             if (node.type && node.type->id == QLatin1String("fugue/dynamic-prompt") && node.outputs.contains(QStringLiteral("text")))
                 entry.insert("prompt", node.outputs.value(QStringLiteral("text")).text());
+            const bool thisItem = node.mapped && index >= 0 && index < node.items.size();
+            if (thisItem) {
+                QJsonObject which{{"index", index}, {"of", int(node.items.size())}};
+                if (node.items.at(index).seed)
+                    which.insert("seed", double(*node.items.at(index).seed));
+                entry.insert("item", which);
+            }
             if (!entry.isEmpty())
                 used.insert(path, entry);
-            pending.append(node.dependencies);
+            for (const QString &dep : node.dependencies) {
+                int from = -1; // the item of `dep` that this item was made from, when it came by a mapped input
+                if (thisItem)
+                    for (const CompiledLink &link : node.node->links())
+                        if (link.from.node == dep && node.items.at(index).from.contains(link.input))
+                            from = node.items.at(index).from.value(link.input);
+                pending.append({dep, m_nodes.constFind(dep)->mapped ? from : -1});
+            }
         }
         return used;
     }
@@ -2121,7 +2162,7 @@ private:
         context.models = m_env.models;
         context.registry = m_env.registry;
         context.document = m_options.document;
-        context.usedUpstream = usedUpstream(n);
+        context.usedUpstream = usedUpstream(n, item);
         context.upstreamModel = nearestModel(n);
         context.roots = m_options.roots;
         const QString path = n.path;
@@ -2159,6 +2200,11 @@ private:
     }
 
     void startNode(NodeRun &n) {
+        if (n.resume) { // an item ran out of memory and a model was dropped: the same node goes on at that item
+            n.resume = false;
+            n.phase = Phase::Running;
+            return fetchKept(n);
+        }
         n.phase = Phase::Running;
         n.started = now();
         n.job.clear();
@@ -2663,6 +2709,7 @@ private:
             // 9.3: drop the least recently used model, not everything, and
             // try again.
             producerRunsAgain(n);
+            n.resume = n.mapped && n.started.isValid();
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));

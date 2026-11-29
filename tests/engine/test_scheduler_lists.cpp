@@ -263,25 +263,46 @@ private slots:
         QCOMPARE(itemStates(node(again, "u")), QStringList({"cached", "cached", "done"}));
     }
 
+    // h (a GPU node) is ready while g is between two items: it must still wait for the last one.
     void aMappedGpuNodeHoldsTheLaneForAllItems() {
         World world;
         setUp(world);
+        auto afterFirst = std::make_shared<QSemaphore>();
+        auto xEnded = std::make_shared<QSemaphore>();
         world.type("fugue/gpu-up",
                    "'needs': {'gpu': {'api': 'any'}}, 'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
-                   [](const NodeContext &context) -> Result<Values> { return Values{{"text", context.input("text")}}; });
-        const Ran ran = world.run(world.graph("{'m': {'type': 'fugue/many'},"
-                                              " 'g': {'type': 'fugue/gpu-up', 'inputs': {'text': {'from': 'm.items'}}},"
-                                              " 'h': {'type': 'fugue/gpu', 'inputs': {'text': 'solo'}},"
-                                              " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}},"
-                                              " 't': {'type': 'fugue/save', 'inputs': {'value': {'from': 'h.text'}}}}"));
-        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+                   [afterFirst, xEnded](const NodeContext &context) -> Result<Values> {
+                       const QString text = context.input("text").text();
+                       if (text == QLatin1String("a"))
+                           afterFirst->release();
+                       if (text == QLatin1String("b")) // between items: x has ended and h is ready by now
+                           xEnded->tryAcquire(1, 5000);
+                       return Values{{"text", context.input("text")}};
+                   });
+        world.type("fugue/gate", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [afterFirst](const NodeContext &context) -> Result<Values> {
+                       afterFirst->tryAcquire(1, 5000);
+                       return Values{{"text", context.input("text")}};
+                   });
+        const CompiledGraph graph = world.graph("{'m': {'type': 'fugue/many'},"
+                                                " 'g': {'type': 'fugue/gpu-up', 'inputs': {'text': {'from': 'm.items'}}},"
+                                                " 'x': {'type': 'fugue/gate', 'inputs': {'text': 'go'}},"
+                                                " 'h': {'type': 'fugue/gpu', 'inputs': {'text': {'from': 'x.text'}}},"
+                                                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}},"
+                                                " 't': {'type': 'fugue/save', 'inputs': {'value': {'from': 'h.text'}}}}");
+        const RunFolder folder = world.folder();
+        Run run(graph, folder, world.environment());
+        connect(&run, &Run::emitted, this, [&](const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("node.done") && event.value("node").toString() == QLatin1String("x"))
+                xEnded->release();
+        });
+        run.start();
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), 10000);
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
         const QStringList order = world.calls.all();
-        const int g = order.indexOf("g");
-        const int h = order.indexOf("h");
-        QVERIFY(g >= 0 && h >= 0);
-        // h never runs between two items of g.
-        QVERIFY(h < g || h > order.lastIndexOf("g"));
         QCOMPARE(order.count("g"), 3);
+        QVERIFY(order.indexOf("h") > order.lastIndexOf("g"));
+        QVERIFY(order.indexOf("x") < order.lastIndexOf("g")); // x ended between g's items
     }
 
     void eachItemHasAFolderOfItsOwn() {
@@ -363,9 +384,144 @@ private slots:
         QVERIFY(same.warnings.isEmpty());
         QCOMPARE(checkGraph(graph("y"), world.environment()).states.value("u"), NodeState::Stale); // m would run: its list is not known
 
-        // One item missing from the cache makes the node stale, whichever item it is: make it by running a run that stops there.
-        world.cache->clear(QString(), QStringLiteral("u"));
+        // One item's record gone makes the node stale, the other items still being there.
+        const QString key = node(ran, "u").value("items").toArray().at(1).toObject().value("key").toString();
+        QVERIFY(QFile::remove(QDir(world.cache->root()).filePath("keys/" + key.mid(7) + ".json")));
         QCOMPARE(checkGraph(graph("x"), world.environment()).states.value("u"), NodeState::Stale);
+        const Ran again = world.run(graph("x"));
+        QCOMPARE(itemStates(node(again, "u")), QStringList({"cached", "done"}));
+    }
+
+    void aListIntoARepeatingRowMaps() {
+        World world;
+        setUp(world);
+        world.type("fugue/rows",
+                   "'inputs': [{'repeat': 'words', 'inputs': [{'name': 'word', 'type': 'text', 'optional': true},"
+                   " {'name': 'mark', 'type': 'text', 'default': '.'}]}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [](const NodeContext &context) -> Result<Values> {
+                       return Values{{"text", context.input("word_1").text() + "/" + context.input("word_2").text()}};
+                   });
+        const Ran ran = world.run(world.graph("{'m': {'type': 'fugue/many'},"
+                                              " 'r': {'type': 'fugue/rows', 'inputs': {'word_1': 'W', 'word_2': {'from': 'm.items'}}},"
+                                              " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r.text'}}}}"));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(ran.outcome.outputs.value("r").value("text")), QStringList({"W/a", "W/b", "W/c"}));
+        QCOMPARE(node(ran, "r").value("mapped").toObject().value("over").toArray().at(0).toString(), QStringLiteral("word_2"));
+    }
+
+    void twoMappedNodesInARowMapItemByItem() {
+        World world;
+        const auto source = setUp(world);
+        const char *chain = "{'m': {'type': 'fugue/many'},"
+                            " 'u': {'type': 'fugue/up', 'inputs': {'text': {'from': 'm.items'}}},"
+                            " 'v': {'type': 'fugue/up', 'inputs': {'text': {'from': 'u.text'}}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'v.text'}}}}";
+        const CompiledGraph graph = world.graph(chain);
+        const Ran ran = world.run(graph);
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(ran.outcome.outputs.value("v").value("text")), QStringList({"UP:UP:a", "UP:UP:b", "UP:UP:c"}));
+        QCOMPARE(world.calls.count("u"), 3);
+        QCOMPARE(world.calls.count("v"), 3);
+        QCOMPARE(node(ran, "v").value("items").toArray().at(1).toObject().value("from").toObject().value("text").toInt(), 1);
+        const QStringList order = trace(ran.events);
+        QVERIFY(order.indexOf("node.done u") < order.indexOf("node.running v")); // v waits for every item of u
+
+        source->items = {"a", "X", "c"}; // one prompt changes: one item of each node runs again
+        const Ran again = world.run(graph);
+        QCOMPARE(world.calls.count("u"), 4);
+        QCOMPARE(world.calls.count("v"), 4);
+        QCOMPARE(itemStates(node(again, "v")), QStringList({"cached", "done", "cached"}));
+    }
+
+    void anOutOfMemoryItemResumesTheSameNode() {
+        World world;
+        setUp(world);
+        auto oomOnce = std::make_shared<bool>(true);
+        world.type("fugue/gpu-up",
+                   "'needs': {'gpu': {'api': 'any'}}, 'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [oomOnce](const NodeContext &context) -> Result<Values> {
+                       if (*oomOnce && context.input("text").text() == QLatin1String("c")) {
+                           *oomOnce = false;
+                           return makeError("out_of_memory", "No room.");
+                       }
+                       return Values{{"text", context.input("text")}};
+                   });
+        world.models.put("old"); // something to drop
+        const Ran ran = world.run(world.graph("{'m': {'type': 'fugue/many'},"
+                                              " 'g': {'type': 'fugue/gpu-up', 'inputs': {'text': {'from': 'm.items'}}},"
+                                              " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(world.calls.count("g"), 4); // a, b, c (out of memory), c again
+        QCOMPARE(eventsOf(ran.events, "node.running", "g").size(), 1); // not announced twice
+        QCOMPARE(eventsOf(ran.events, "node.item", "g").size(), 3);
+        QCOMPARE(itemStates(node(ran, "g")), QStringList({"done", "done", "done"}));
+        QCOMPARE(texts(ran.outcome.outputs.value("g").value("text")), QStringList({"a", "b", "c"}));
+    }
+
+    void droppedItemsAreWarnedOnACachedRunToo() {
+        World world;
+        const auto source = setUp(world);
+        source->items = {"a", "none", "c"};
+        const CompiledGraph graph = world.graph("{'m': {'type': 'fugue/many'},"
+                                                " 'u': {'type': 'fugue/maybe', 'inputs': {'text': {'from': 'm.items'}}},"
+                                                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'u.text'}}}}");
+        for (int run = 0; run < 2; ++run) {
+            const Ran ran = world.run(graph);
+            QCOMPARE(texts(ran.outcome.outputs.value("u").value("text")), QStringList({"a", "c"}));
+            int warned = 0;
+            for (const Error &error : ran.outcome.errors)
+                warned += error.code == QLatin1String("list_items_dropped") && error.node == QLatin1String("u");
+            QCOMPARE(warned, 1);
+        }
+        QCOMPARE(world.calls.count("u"), 3);
+    }
+
+    // What a node's own check sees under validate is one item, never the whole list on an input that takes one value.
+    void validateGivesTheKernelOneItem() {
+        World world;
+        setUp(world);
+        class Strict : public NodeKernel {
+        public:
+            Result<Values> run(const NodeContext &context) override { return Values{{"text", context.input("text")}}; }
+            Errors check(const NodeContext &context) const override {
+                if (context.input("text").isList())
+                    return {makeError("node_failed", "A whole list reached check().")};
+                return {};
+            }
+        };
+        world.type("fugue/strict", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]", nullptr);
+        world.kernels.add("fugue/strict", std::make_shared<Strict>());
+        const CompiledGraph graph = world.graph("{'m': {'type': 'fugue/many'},"
+                                                " 'k': {'type': 'fugue/strict', 'inputs': {'text': {'from': 'm.items'}}}}");
+        world.kernel("fugue/many", [](const NodeContext &) -> Result<Values> { return Values{{"items", list({"a", "b"})}}; });
+        const GraphCheck check = checkGraph(graph, world.environment());
+        QVERIFY(check.checkErrors.isEmpty());
+    }
+
+    // 11.7: each mapped node on the walk says which of its items the result comes from.
+    void aKernelSeesTheItemOfEveryMappedNodeUpstream() {
+        World world;
+        setUp(world);
+        auto seen = std::make_shared<QMap<int, QJsonObject>>();
+        auto mutex = std::make_shared<QMutex>();
+        world.type("fugue/spy", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [seen, mutex](const NodeContext &context) -> Result<Values> {
+                       QMutexLocker lock(mutex.get());
+                       seen->insert(context.item.index, context.usedUpstream);
+                       return Values{{"text", context.input("text")}};
+                   });
+        const Ran ran = world.run(world.graph("{'m': {'type': 'fugue/many'},"
+                                              " 'u': {'type': 'fugue/up', 'inputs': {'text': {'from': 'm.items'}}},"
+                                              " 'k': {'type': 'fugue/spy', 'inputs': {'text': {'from': 'u.text'}}},"
+                                              " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'k.text'}}}}"));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(seen->size(), 3);
+        const QJsonObject used = seen->value(1);
+        QCOMPARE(used.value("k").toObject().value("item").toObject().value("index").toInt(), 1);
+        QCOMPARE(used.value("k").toObject().value("item").toObject().value("of").toInt(), 3);
+        QCOMPARE(used.value("u").toObject().value("item").toObject().value("index").toInt(), 1);
+        QVERIFY(!used.value("u").toObject().value("item").toObject().contains("seed")); // no Count, no seed
+        QVERIFY(!used.contains("m"));
     }
 
     void aListIntoASingleInputCompilesButNotIntoALazyNode() {
