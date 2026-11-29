@@ -131,6 +131,10 @@ public:
     void acquire(QObject *context, Ready ready);
     // Job activity: the idle stop counts from here. Any thread.
     void touch();
+    // Ends the generation that is up, as the idle stop ends it (its jobs fail as the session's end); the next acquire starts a new
+    // one. After a host update (engine/helper_update.h): the helper that answers is then the new program, not the one still running.
+    // Any thread.
+    void restart();
     // The tunnel of the generation that is up now. Any thread.
     std::optional<SshTunnel> current() const;
     bool isCurrent(quint64 generation) const;

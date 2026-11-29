@@ -6,7 +6,9 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 
+#include "engine/provider.h"
 #include "engine/providers.h"
 
 namespace fugue {
@@ -16,6 +18,7 @@ struct SshCheck {
     QString text; // "Connected: NVIDIA GB10, helper 0.1.0, engine 51cb935 (matches this Fugue)", or the error, with ssh's own line
     QString hint; // what to do, for an error
     QString warning; // not an error: "gx10 also runs Fugue's helper service; two helpers share its GPU memory"
+    std::optional<Description> described; // what it answered, when it did
 };
 
 // Called once, from the event loop. The session stays up afterwards for the idle stop to end (a Test then a run needs one connection).

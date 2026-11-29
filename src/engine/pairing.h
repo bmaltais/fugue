@@ -18,6 +18,9 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
+
+class QLockFile;
 
 #include "engine/error.h"
 #include "engine/providers.h"
@@ -133,14 +136,16 @@ struct PairOptions {
     bool addLinkTargets = false; // also add the folders the links under the roots point to
     QString listen;              // an address to bind when there is no tailnet; never 0.0.0.0
     enum class Source { Release, Build } source = Source::Release;
-    QString releaseBase;         // https://github.com/<repo>/releases/download/<tag>; a test gives a file:// folder
+    QString releaseBase;         // https://github.com/<repo>/releases/download/<tag> (or .../helper-main); a test gives a file:// folder
+    QString releaseLabel;        // what the plan calls it: "release v0.1.0", "helper-main pre-release"; empty: "release"
     QString sourceRoot;          // a checkout, for Build: helper/ and bin/build-helper
     bool remove = false;
     bool forgetKey = false;      // with remove: the key file goes too
     bool enableLinger = false;   // asked and agreed by the person
     bool jobsNice = true;
     QString keyFile;             // an absolute path (or ~/...) on the host; else the unit's, else ~/.config/fugue/helper.key
-    // The sha256 of each release asset this Fugue build carries, by file name. A release install needs the one of its asset.
+    // The sha256 of each asset of the release, by file name, from its SHA256SUMS after its signature was verified here
+    // (engine/release_signing.h, fetchSignedRelease). A release install needs the line of its asset.
     QMap<QString, QString> assetSha256;
     bool allowOtherAddress = false; // the person agreed to an address that is not on the tailnet or this host
     bool sourceDirty = false;       // helper/ or bin/build-helper differ from HEAD (the caller checks)
@@ -201,8 +206,6 @@ constexpr int kPairDefaultPort = 8765;
 enum class AddressKind { Refused, Trusted, Other };
 AddressKind classifyAddress(const QString &address);
 bool bindableAddress(const QString &address); // not Refused
-// "name=hex;name=hex" (what the build carries, fugue_version.h) as a map; entries that are not a name and 64 hex digits are dropped.
-QMap<QString, QString> parseAssetHashes(const QString &text);
 // The provider name for a host: `user@`, the domain and a port are dropped; an address is kept whole.
 QString shortHostName(const QString &host);
 // The helper unit's text.
@@ -248,5 +251,21 @@ struct PairOutcome {
 // when the helper starts but does not answer. `rolledBack` of the outcome is false when there was nothing to go back to.
 PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const PairCallbacks &callbacks = {});
 PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &providersPath, const PairCallbacks &callbacks = {});
+
+// One `fugue pair` or host update (engine/helper_update.h) of a host at a time on this machine, across processes: a lock file in the
+// state folder, by host. Held while the object lives; a lock left by a process that died is taken over.
+class PairHostLock {
+public:
+    explicit PairHostLock(const QString &host);
+    ~PairHostLock();
+    bool locked() const { return m_locked; }
+    // `host_busy`, for a lock that could not be taken.
+    Error busy() const;
+
+private:
+    QString m_host;
+    std::unique_ptr<QLockFile> m_file;
+    bool m_locked = false;
+};
 
 } // namespace fugue
