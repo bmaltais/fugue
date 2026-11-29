@@ -19,10 +19,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "engine/pairing.h"
 #include "engine/providers.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/run_targets.h"
+#include "engine/ssh_check.h"
 #include "engine/ssh_session.h"
 #include "fake_http.h"
 #include "fugue_version.h"
@@ -57,6 +59,8 @@ QString readText(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
+
+bool hasMarker(const QString &program, const QString &marker) { return readText(program).contains(marker); }
 
 void writeText(const QString &path, const QString &text) {
     QDir().mkpath(QFileInfo(path).path());
@@ -195,6 +199,108 @@ class TestSshSession : public QObject {
                 ++alive;
         return alive;
     }
+
+    // --- `fugue pair --ssh` (spec 13.1): the install over the fake ssh, then a real session as the check ---
+
+    static QString assetName() {
+        QProcess uname;
+        uname.start(QStringLiteral("uname"), {QStringLiteral("-m")});
+        uname.waitForFinished();
+        return QStringLiteral("fugue-helper-cuda-%1-linux").arg(QString::fromUtf8(uname.readAllStandardOutput()).trimmed());
+    }
+
+    // A release folder whose helper is the fake one, with `marker` appended so a rerun can tell it from the first. Returns the asset's sha256.
+    QString makeRelease(const QString &marker) {
+        const QString name = assetName();
+        const QString stage = path(QStringLiteral("stage"));
+        QDir(stage).removeRecursively();
+        QDir().mkpath(stage + QLatin1Char('/') + name);
+        const QString program = stage + QLatin1Char('/') + name + QStringLiteral("/fugue-helper-cuda");
+        QFile::copy(QFINDTESTDATA("fake_ssh_helper.sh"), program);
+        QFile file(program);
+        if (!file.open(QIODevice::Append))
+            return {};
+        file.write("\n# " + marker.toUtf8() + "\n");
+        file.close();
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QDir().mkpath(path(QStringLiteral("release")));
+        const QString asset = path(QStringLiteral("release/")) + name + QStringLiteral(".tar.zst");
+        QFile::remove(asset);
+        if (QProcess::execute(QStringLiteral("tar"), {QStringLiteral("--zstd"), QStringLiteral("-cf"), asset, QStringLiteral("-C"), stage, name}) != 0)
+            return {};
+        QProcess sum;
+        sum.start(QStringLiteral("sha256sum"), {asset});
+        sum.waitForFinished();
+        return QString::fromUtf8(sum.readAllStandardOutput()).split(QLatin1Char(' ')).value(0);
+    }
+
+    PairOptions pairOptions(const QString &dest, const QString &sha) const {
+        PairOptions options;
+        options.ssh = true;
+        options.host = dest;
+        options.releaseBase = QStringLiteral("file://") + path(QStringLiteral("release"));
+        options.assetSha256.insert(assetName() + QStringLiteral(".tar.zst"), sha);
+        return options;
+    }
+
+    struct PairRun {
+        PairPlan plan;
+        PairOutcome outcome;
+        bool verified = false;
+        SshCheck check;
+        QStringList said;
+    };
+
+    // What `fugue pair --ssh` does, minus the question: read the host, plan, run, and check with a real session.
+    PairRun pairSsh(PairOptions options) {
+        PairRun run;
+        SshShell shell(options.host, {}, options.jump);
+        const Result<RemoteState> state = detectRemote(shell, options.models);
+        if (!state) {
+            run.outcome.errors = state.errors();
+            return run;
+        }
+        run.plan = planPairing(options, *state);
+        PairCallbacks callbacks;
+        callbacks.line = [&run](const QString &line) { run.said << line; };
+        callbacks.verify = [&run](const ProviderInstance &candidate) {
+            run.verified = true;
+            bool done = false;
+            checkSshHost(candidate, [&](const SshCheck &got) {
+                run.check = got;
+                done = true;
+            });
+            if (!QTest::qWaitFor([&] { return done; }, 30000))
+                run.check.text = QStringLiteral("the check never answered");
+            return run.check.ok ? Errors() : Errors{makeError(QStringLiteral("provider_unreachable"), run.check.text)};
+        };
+        run.outcome = runPairing(run.plan, shell, path(QStringLiteral("providers.json")), callbacks);
+        return run;
+    }
+
+    QList<ProviderInstance> entries() const {
+        const Result<QList<ProviderInstance>> loaded = loadProviderInstances(path(QStringLiteral("providers.json")));
+        return loaded ? loaded.value() : QList<ProviderInstance>();
+    }
+    ProviderInstance entry(const QString &name) const {
+        for (const ProviderInstance &each : entries())
+            if (each.name == name)
+                return each;
+        return {};
+    }
+    void emptyProviders(const QJsonArray &extra = {}) {
+        QJsonArray list{QJsonObject{{"name", "This computer"}, {"type", "omarchy"}}};
+        for (const QJsonValue &value : extra)
+            list.append(value);
+        writeText(path(QStringLiteral("providers.json")), QString::fromUtf8(QJsonDocument(QJsonObject{{"providers", list}}).toJson()));
+    }
+    // A host `dest`: a folder of model files, and a systemctl that says whether a fugue-helper service runs.
+    void prepareHost(const QString &dest, bool serviceActive = false) {
+        QDir().mkpath(path(dest + QStringLiteral("/home/fugue-models")));
+        writeText(path(dest + QStringLiteral("/bin/systemctl")), QStringLiteral("#!/bin/sh\nexit %1\n").arg(serviceActive ? 0 : 3));
+        QFile::setPermissions(path(dest + QStringLiteral("/bin/systemctl")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    QString installedHelper(const QString &dest) const { return path(dest + QStringLiteral("/home/.local/lib/fugue/fugue-helper-cuda")); }
 
 private slots:
     void initTestCase() {
@@ -832,6 +938,178 @@ private slots:
         silent.instance = instances.first();
         silent.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Not asked.")));
         QVERIFY(canRunCapability(silent, QStringLiteral("latent.sample")));
+    }
+
+    // --- `fugue pair --ssh` ---
+
+    void aFreshPairSshInstallsTheHelperWritesTheSshEntryAndChecksWithARealSession() {
+        addHost(QStringLiteral("spark"));
+        prepareHost(QStringLiteral("spark"));
+        emptyProviders();
+        const QString sha = makeRelease(QStringLiteral("one"));
+        QVERIFY(!sha.isEmpty());
+        const PairRun run = pairSsh(pairOptions(QStringLiteral("spark"), sha));
+        QVERIFY2(run.outcome.ok, qPrintable(run.outcome.errors.value(0).message));
+        QCOMPARE(run.plan.mode, QStringLiteral("install"));
+        // No unit, key, listen address or tailnet: only the program (and its folders), then the entry.
+        for (const PairStep &step : run.plan.steps) {
+            QVERIFY2(!step.command.contains(QStringLiteral("systemctl")), qPrintable(step.title));
+            QVERIFY2(!step.command.contains(QStringLiteral("helper.key")), qPrintable(step.title));
+        }
+        QVERIFY(run.plan.unitText.isEmpty());
+        QVERIFY(QFileInfo(installedHelper(QStringLiteral("spark"))).isExecutable());
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("spark/home/.config/systemd"))));
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("spark/home/.config/fugue/helper.key"))));
+        // The check was a real session that started the installed helper over ssh and described it.
+        QVERIFY(run.verified);
+        QVERIFY2(run.check.ok, qPrintable(run.check.text));
+        QVERIFY2(run.check.text.contains(QStringLiteral("NVIDIA GB10")), qPrintable(run.check.text));
+        QVERIFY(run.check.text.contains(QStringLiteral("helper 0.1.0")));
+        QVERIFY(run.check.text.contains(QStringLiteral("matches this Fugue")));
+        QVERIFY(run.check.warning.isEmpty());
+        QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--serve-http --listen 127.0.0.1")));
+        const ProviderInstance written = entry(QStringLiteral("spark"));
+        QCOMPARE(written.type, QStringLiteral("ssh"));
+        QCOMPARE(written.address, QStringLiteral("ssh://spark"));
+        QVERIFY(written.key.isEmpty());
+        QCOMPARE(written.settings.value("helper").toString(), installedHelper(QStringLiteral("spark")));
+        QVERIFY(!written.settings.contains("jump") && !written.settings.contains("models") && !written.settings.contains("cache"));
+        QCOMPARE(entries().size(), 2);
+    }
+
+    void aRerunUpgradesTheHelperAndKeepsTheEntrysSettingsAndTheJumpIsUsed() {
+        addHost(QStringLiteral("spark"));
+        prepareHost(QStringLiteral("spark"));
+        emptyProviders();
+        QDir().mkpath(path(QStringLiteral("spark/home/weights")));
+        PairOptions first = pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("one")));
+        first.name = QStringLiteral("DGX");
+        first.jump = QStringLiteral("me@bastion");
+        first.models = {path(QStringLiteral("spark/home/weights"))};
+        first.cache = path(QStringLiteral("spark/home/cache"));
+        const PairRun one = pairSsh(first);
+        QVERIFY2(one.outcome.ok, qPrintable(one.outcome.errors.value(0).message));
+        // The jump host reached ssh for the install itself, before `--`.
+        const QString log = readLogs(m_root, QStringLiteral("ssh"));
+        QVERIFY2(log.contains(QStringLiteral("arg:-J\narg:me@bastion\narg:--\narg:spark")), qPrintable(log));
+        ProviderInstance written = entry(QStringLiteral("DGX"));
+        QCOMPARE(written.settings.value("jump").toString(), QStringLiteral("me@bastion"));
+        QCOMPARE(written.settings.value("models").toString(), path(QStringLiteral("spark/home/weights")));
+        QCOMPARE(written.settings.value("cache").toString(), path(QStringLiteral("spark/home/cache")));
+        QVERIFY(hasMarker(installedHelper(QStringLiteral("spark")), QStringLiteral("# one")));
+
+        // The rerun: no options, a newer program. The entry keeps its jump, folders and cache, and the session still goes through the jump.
+        SshSession::stopAll();
+        PairOptions again = pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("two")));
+        again.name = QStringLiteral("DGX");
+        again.jump = QStringLiteral("me@bastion"); // what the command line reads from the entry
+        const PairRun two = pairSsh(again);
+        QVERIFY2(two.outcome.ok, qPrintable(two.outcome.errors.value(0).message));
+        QCOMPARE(two.plan.mode, QStringLiteral("upgrade"));
+        QVERIFY(hasMarker(installedHelper(QStringLiteral("spark")), QStringLiteral("# two")));
+        QVERIFY(hasMarker(installedHelper(QStringLiteral("spark")) + QStringLiteral(".prev"), QStringLiteral("# one"))); // kept for the rollback
+        written = entry(QStringLiteral("DGX"));
+        QCOMPARE(written.settings.value("jump").toString(), QStringLiteral("me@bastion"));
+        QCOMPARE(written.settings.value("models").toString(), path(QStringLiteral("spark/home/weights")));
+        QCOMPARE(written.settings.value("cache").toString(), path(QStringLiteral("spark/home/cache")));
+        QVERIFY(two.check.ok);
+        int hosts = 0;
+        for (const ProviderInstance &each : entries())
+            hosts += each.type == QLatin1String("ssh");
+        QCOMPARE(hosts, 1);
+        // The session of the check ran through the jump too.
+        QVERIFY(argumentsOf(QStringLiteral("spark"), 1).contains(QStringLiteral("me@bastion")));
+    }
+
+    void aNameAnotherTypeHoldsIsRefusedAndTheEntryIsLeftAlone() {
+        addHost(QStringLiteral("spark"));
+        prepareHost(QStringLiteral("spark"));
+        emptyProviders({QJsonObject{{"name", "spark"}, {"type", "http"}, {"address", "http://elsewhere:1"}}});
+        const PairRun run = pairSsh(pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("one"))));
+        QVERIFY(!run.outcome.ok);
+        QVERIFY2(run.outcome.errors.value(0).message.contains(QStringLiteral("exists and is a http, not a ssh")), qPrintable(run.outcome.errors.value(0).message));
+        QVERIFY(!run.verified); // refused before the helper was asked anything
+        QCOMPARE(entry(QStringLiteral("spark")).type, QStringLiteral("http"));
+        QCOMPARE(entry(QStringLiteral("spark")).address, QStringLiteral("http://elsewhere:1"));
+    }
+
+    void removeTakesTheEntryAndTheHelperOnlyWithUninstall() {
+        addHost(QStringLiteral("spark"));
+        prepareHost(QStringLiteral("spark"));
+        emptyProviders();
+        QVERIFY(pairSsh(pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("one")))).outcome.ok);
+        SshSession::stopAll();
+        QVERIFY(!entry(QStringLiteral("spark")).name.isEmpty());
+
+        // Without --uninstall the host is not even read: only the entry goes.
+        PairOptions remove;
+        remove.ssh = true;
+        remove.remove = true;
+        remove.host = QStringLiteral("spark");
+        const PairPlan plan = planPairing(remove, RemoteState());
+        QVERIFY(plan.ok());
+        QCOMPARE(plan.steps.size(), 1);
+        QVERIFY(plan.steps.first().kind == PairStep::Kind::RemoveProvider);
+        SshShell shell(QStringLiteral("spark"));
+        const qsizetype sshStarts = readLogs(m_root, QStringLiteral("ssh")).count(QStringLiteral("\nend\n"));
+        const PairOutcome kept = runPairing(plan, shell, path(QStringLiteral("providers.json")));
+        QVERIFY2(kept.ok, qPrintable(kept.errors.value(0).message));
+        QVERIFY(kept.removed);
+        QCOMPARE(readLogs(m_root, QStringLiteral("ssh")).count(QStringLiteral("\nend\n")), sshStarts); // no ssh for it
+        QVERIFY(entry(QStringLiteral("spark")).name.isEmpty());
+        QVERIFY(QFileInfo(installedHelper(QStringLiteral("spark"))).isExecutable()); // the helper stays
+
+        // With --uninstall the program, its libraries and the build folder go as well.
+        remove.uninstall = true;
+        SshShell reading(QStringLiteral("spark"));
+        const Result<RemoteState> state = detectRemote(reading, {});
+        QVERIFY(state);
+        const PairPlan uninstall = planPairing(remove, *state);
+        QVERIFY2(uninstall.ok(), qPrintable(uninstall.problems.value(0).message));
+        QVERIFY2(runPairing(uninstall, reading, path(QStringLiteral("providers.json"))).ok, "uninstall");
+        QVERIFY(!QFileInfo::exists(installedHelper(QStringLiteral("spark"))));
+        QVERIFY(!QFileInfo::exists(installedHelper(QStringLiteral("spark")) + QStringLiteral(".prev")));
+    }
+
+    void aHostServiceOfTheSameHelperIsWarnedOnceInThePlanAndInTheCheck() {
+        addHost(QStringLiteral("spark"));
+        prepareHost(QStringLiteral("spark"), true);
+        emptyProviders();
+        const PairRun run = pairSsh(pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("one"))));
+        QVERIFY2(run.outcome.ok, qPrintable(run.outcome.errors.value(0).message)); // a warning, not a refusal
+        const QString message = QStringLiteral("spark also runs Fugue's helper service; two helpers share its GPU memory");
+        int inPlan = 0;
+        for (const Error &each : run.plan.problems)
+            inPlan += each.message == message && each.severity == Error::Severity::Warning;
+        QCOMPARE(inPlan, 1);
+        QVERIFY2(run.check.ok, qPrintable(run.check.text));
+        QCOMPARE(run.check.warning, message); // the session said so too, for the Test button
+        // And on a host without the service there is none.
+        SshSession::stopAll();
+        prepareHost(QStringLiteral("spark"), false);
+        const PairRun quiet = pairSsh(pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("one"))));
+        QVERIFY(quiet.outcome.ok);
+        QVERIFY(quiet.check.warning.isEmpty());
+        QVERIFY(quiet.plan.problems.isEmpty());
+    }
+
+    void anInstallThatFailsLeavesNoEntryAndNothingOnTheHost() {
+        addHost(QStringLiteral("spark"));
+        prepareHost(QStringLiteral("spark"));
+        emptyProviders();
+        // A wrong checksum: nothing is installed.
+        makeRelease(QStringLiteral("one"));
+        const PairRun bad = pairSsh(pairOptions(QStringLiteral("spark"), QString(64, QLatin1Char('0'))));
+        QVERIFY(!bad.outcome.ok);
+        QVERIFY(!QFileInfo::exists(installedHelper(QStringLiteral("spark"))));
+        QVERIFY(entry(QStringLiteral("spark")).name.isEmpty());
+        // A helper that installs but cannot serve (its port stays busy): the check fails, the first install is taken away again, no entry.
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("busy"));
+        const PairRun busy = pairSsh(pairOptions(QStringLiteral("spark"), makeRelease(QStringLiteral("one"))));
+        QVERIFY(busy.verified);
+        QVERIFY(!busy.outcome.ok);
+        QVERIFY2(!QFileInfo::exists(installedHelper(QStringLiteral("spark"))), "a failed first install left the program there");
+        QVERIFY(entry(QStringLiteral("spark")).name.isEmpty());
     }
 };
 

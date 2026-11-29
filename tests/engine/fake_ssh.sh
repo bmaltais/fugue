@@ -26,5 +26,7 @@ done
 if [ -f "$dir/$dest/fail" ]; then cat "$dir/$dest/fail" >&2; exit 255; fi
 if [ -f "$dir/$dest/target" ] && [ -n "$local" ]; then ln -s "$(cat "$dir/$dest/target")" "$local"; fi
 echo "$$" >> "$dir/$dest/ssh.pids"
-mkdir -p "$dir/$dest/home" "$dir/$dest/tmp"
-HOME="$dir/$dest/home" TMPDIR="$dir/$dest/tmp" exec /bin/sh -s
+mkdir -p "$dir/$dest/home" "$dir/$dest/tmp" "$dir/$dest/bin"
+# The host's `systemctl --user is-active fugue-helper.service`: inactive unless a test puts its own systemctl in $dir/<dest>/bin.
+if [ ! -e "$dir/$dest/bin/systemctl" ]; then printf '#!/bin/sh\nexit 3\n' > "$dir/$dest/bin/systemctl"; chmod +x "$dir/$dest/bin/systemctl"; fi
+PATH="$dir/$dest/bin:$PATH" HOME="$dir/$dest/home" TMPDIR="$dir/$dest/tmp" exec /bin/sh -s

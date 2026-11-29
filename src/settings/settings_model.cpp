@@ -672,7 +672,7 @@ void SettingsModel::testProvider(const QString &name) {
     checkSshHost(*found, [self = QPointer<SettingsModel>(this), name](const SshCheck &check) {
         if (!self)
             return;
-        self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.text}, {"hint", check.hint}});
+        self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.warning.isEmpty() ? check.text : check.text + QLatin1Char('\n') + check.warning}, {"hint", check.hint}});
         emit self->providerTestsChanged();
     });
 }

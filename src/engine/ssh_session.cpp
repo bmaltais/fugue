@@ -350,6 +350,8 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
         add(QStringLiteral("helper=") + shellWord(host.helper));
     }
     add(QStringLiteral("if [ ! -x \"$helper\" ]; then echo \"fugue-ssh: no helper at $helper\" >&2; exit 4; fi"));
+    // A helper service of the host's own on the same GPU: the session still starts; the person is told (SshSession::notice).
+    add(QStringLiteral("if systemctl --user is-active --quiet fugue-helper.service </dev/null 2>/dev/null; then echo \"fugue-ssh: service-active\" >&2; fi"));
     if (host.models.isEmpty()) {
         add(QStringLiteral("models="));
         add(QStringLiteral("for m in \"$HOME/ComfyUI/models\" \"$HOME/fugue-models\" \"$HOME/.local/share/omarchy/agent-local/models\"; do if [ -d \"$m\" ]; then models=\"${models:+$models:}$m\"; fi; done"));
@@ -548,6 +550,11 @@ SshProblem SshSession::lastProblem() const {
     return m_problem;
 }
 
+QString SshSession::notice() const {
+    QMutexLocker locker(&m_lock);
+    return m_notice;
+}
+
 void SshSession::armIdle() {
     const int ms = m_used ? m_host.idleMs : m_host.firstIdleMs;
     if (ms > 0)
@@ -574,6 +581,10 @@ void SshSession::attempt() {
     ++m_attempts;
     m_log.clear();
     m_partial.clear();
+    {
+        QMutexLocker locker(&m_lock);
+        m_notice.clear();
+    }
     const auto refuse = [this](const QString &why, const QString &hint) {
         m_state = State::Idle;
         settle(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 (ssh %2): %3").arg(m_host.name, m_host.destination, why), hint));
@@ -652,6 +663,11 @@ void SshSession::line(const QString &raw) {
         m_log.removeFirst();
     if (m_state == State::Starting && text.startsWith(sshServingLine(m_port)))
         return becameUp();
+    if (text == QLatin1String("fugue-ssh: service-active")) {
+        QMutexLocker locker(&m_lock);
+        m_notice = QStringLiteral("%1 also runs Fugue's helper service; two helpers share its GPU memory").arg(m_host.destination);
+        return;
+    }
     // Something ssh or the script says that explains a failed request later (a forward refused): kept for the provider's error.
     const SshProblem problem = sshProblem(text, m_host);
     if (problem.known) {

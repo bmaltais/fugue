@@ -196,6 +196,8 @@ fugue pair gx10                                  # builds on the host from HEAD;
 fugue pair gx10 --models ~/models:/mnt/big/comfy # the folders the host serves; else the unit's, else it lists candidates
 fugue pair gx10 --build [--dirty]                # copy helper/ (at HEAD, or as is) to the host and build it there (an hour cold on a GB10)
 fugue pair gx10 --remove [--forget-key]          # stop and remove the unit and the program, and the entry here
+fugue pair --ssh gx10 [--jump bastion] [--models <dir>] # an SSH host: the same install or upgrade, no unit, tailnet or key; Fugue starts the helper per session
+fugue pair --ssh gx10 --remove [--uninstall]            # remove the entry here (--uninstall: the program on the host too)
 ```
 
 It reads the host first (arch, NVIDIA GPU, `tailscale ip -4`, `systemctl --user`, an existing unit and its port, folders and key),

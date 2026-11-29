@@ -87,6 +87,36 @@ private slots:
         }
     }
 
+    void sshOptionsAreCheckedBeforeAnythingIsTouched() {
+        for (const QStringList &args : {QStringList{"pair", "gx10", "--ssh", "--listen", "100.64.0.1"}, QStringList{"pair", "gx10", "--ssh", "--port", "9000"},
+                                        QStringList{"pair", "gx10", "--ssh", "--key-file", "/k"}, QStringList{"pair", "gx10", "--jump", "bastion"},
+                                        QStringList{"pair", "gx10", "--uninstall"}, QStringList{"pair", "gx10", "--ssh", "--jump", "-oProxyCommand=x"},
+                                        QStringList{"pair", "gx10", "--ssh", "--remove", "--jump", "bastion"}, QStringList{"pair", "gx10", "--ssh", "--upgrade"}}) {
+            const Outcome outcome = fugue(args);
+            QCOMPARE(outcome.exitCode, 1);
+            QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("usage"));
+        }
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("host/.local")));
+    }
+
+    void sshNeverOverwritesAProviderOfAnotherTypeAndTouchesNoHost() {
+        QDir().mkpath(m_dir.filePath("config/fugue"));
+        QFile file(m_dir.filePath("config/fugue/providers.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"providers\":[{\"name\":\"gx10\",\"type\":\"http\",\"address\":\"http://x:1\"}]}");
+        file.close();
+        const Outcome outcome = fugue({"pair", "gx10", "--ssh", "--from-release"});
+        QCOMPARE(outcome.exitCode, 1);
+        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("invalid_document"));
+        QVERIFY(outcome.firstError().value("message").toString().contains(QStringLiteral("gx10")));
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("host/.local")));
+        // --upgrade names an entry that does not exist.
+        QFile::remove(m_dir.filePath("config/fugue/providers.json"));
+        const Outcome upgrade = fugue({"pair", "gx10", "--ssh", "--upgrade"});
+        QCOMPARE(upgrade.firstError().value("code").toString(), QStringLiteral("usage"));
+        QVERIFY(upgrade.firstError().value("message").toString().contains(QStringLiteral("to upgrade")));
+    }
+
     void withNoTerminalItAsksNothingAndChangesNothing() {
         const Outcome outcome = fugue({"pair", "gx10", "--build", "--dirty", "--models", m_dir.filePath("host/models")});
         QCOMPARE(outcome.exitCode, 1);

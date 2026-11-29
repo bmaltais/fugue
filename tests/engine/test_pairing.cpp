@@ -216,6 +216,51 @@ private slots:
         QVERIFY(!all.contains(QStringLiteral("enable-linger"))); // only with a yes
     }
 
+    void anSshPlanHasNoUnitKeyListenAddressOrTailnetAndNeedsNoModelFolders() {
+        RemoteState state = freshHost();
+        state.tailnetIp.clear();     // no tailnet
+        state.systemdUser = false;   // no systemd (a container)
+        PairOptions options = releaseOptions();
+        options.ssh = true;
+        options.host = QStringLiteral("dev@spark");
+        options.models.clear();
+        options.jump = QStringLiteral("bastion");
+        PairPlan plan = planPairing(options, state);
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QVERIFY(!plan.needsModels);
+        QCOMPARE(plan.mode, QStringLiteral("install"));
+        QCOMPARE(plan.provider.name, QStringLiteral("dev@spark")); // the destination, unless --name
+        QCOMPARE(plan.provider.type, QStringLiteral("ssh"));
+        QCOMPARE(plan.provider.address, QStringLiteral("ssh://dev@spark"));
+        QCOMPARE(plan.provider.settings.value("helper").toString(), QStringLiteral("/home/bob/.local/lib/fugue/fugue-helper-cuda"));
+        QCOMPARE(plan.provider.settings.value("jump").toString(), QStringLiteral("bastion"));
+        QVERIFY(!plan.provider.settings.contains("models") && !plan.provider.settings.contains("cache"));
+        QVERIFY(plan.unitText.isEmpty());
+        for (const QString &command : commands(plan)) {
+            QVERIFY2(!command.contains(QStringLiteral("systemctl")) && !command.contains(QStringLiteral("helper.key")) && !command.contains(QStringLiteral("--listen")), qPrintable(command));
+        }
+        QVERIFY(plan.steps.last().kind == PairStep::Kind::SaveProvider);
+        QVERIFY(plan.rollbackFrom > 0 && !plan.rollback.command.contains(QStringLiteral("systemctl")));
+        options.name = QStringLiteral("DGX");
+        options.models = {QStringLiteral("~/weights")};
+        options.cache = QStringLiteral("/data/cache");
+        plan = planPairing(options, state);
+        QCOMPARE(plan.provider.name, QStringLiteral("DGX"));
+        QCOMPARE(plan.provider.settings.value("models").toString(), QStringLiteral("/home/bob/weights"));
+        QCOMPARE(plan.provider.settings.value("cache").toString(), QStringLiteral("/data/cache"));
+        // An installed program makes it an upgrade; a service of the host's own is a warning, not a refusal.
+        state.installed = {QStringLiteral("cuda")};
+        state.serviceActive = true;
+        plan = planPairing(options, state);
+        QVERIFY(plan.ok());
+        QCOMPARE(plan.mode, QStringLiteral("upgrade"));
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("dev@spark also runs Fugue's helper service; two helpers share its GPU memory")));
+        QVERIFY(!hasErrors(plan.problems));
+        // A bad model folder is refused as for a paired host.
+        options.models = {QStringLiteral("relative")};
+        QVERIFY(!planPairing(options, state).ok());
+    }
+
     void lingeringIsAStepOnlyWhenAgreed() {
         PairOptions agreed = releaseOptions();
         agreed.enableLinger = true;

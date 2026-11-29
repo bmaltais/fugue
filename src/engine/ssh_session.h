@@ -130,6 +130,9 @@ public:
     bool isCurrent(quint64 generation) const;
     // The last line of ssh's output that says why a connection fails (a forward refused, a host key), plainly; empty when none.
     SshProblem lastProblem() const;
+    // A warning the host's script raised once the session started (not an error): "<host> also runs Fugue's helper service; two helpers
+    // share its GPU memory", when `systemctl --user is-active fugue-helper` says so. Empty when none. Any thread.
+    QString notice() const;
 
 signals:
     void acquired(quint64 ticket, const SshTunnel &tunnel, const Error &error); // the answer to an acquire (internal)
@@ -174,6 +177,7 @@ private:
     mutable QMutex m_lock;
     std::optional<SshTunnel> m_current; // guarded by m_lock
     SshProblem m_problem;               // guarded by m_lock
+    QString m_notice;                   // guarded by m_lock
 };
 
 } // namespace fugue

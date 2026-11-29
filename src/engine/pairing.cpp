@@ -13,6 +13,7 @@
 #include "engine/providers_file.h"
 #include "engine/remote_consent.h"
 #include "engine/sandbox.h"
+#include "engine/ssh_session.h"
 
 namespace fugue {
 
@@ -135,14 +136,14 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 // Puts the staged program and libraries live. What this run is about to replace is saved first, as `.prev`, after any `.prev` of an
 // earlier run is deleted, so the rollback restores only what this run saved: the program (a hard link), the libraries (moved aside)
 // and the unit's text (a copy; the unit itself is written by the next step).
-QString switchScript(const Paths &paths, const QString &backend) {
+QString switchScript(const Paths &paths, const QString &backend, bool withUnit = true) {
     const QString stage = shellQuote(paths.stage), bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")),
                   libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit);
     return QStringLiteral("set -e\n"
-                          "rm -f %5.prev %6.prev\n"
+                          "rm -f %5.prev%6\n"
                           "rm -rf %3\n"
                           "if [ -e %5 ]; then ln -f %5 %5.prev; fi\n"
-                          "if [ -e %6 ]; then cp -p %6 %6.prev; fi\n"
+                          "%7"
                           "if [ -d %1/lib ]; then\n"
                           "  if [ -d %2 ]; then mv %2 %3; fi\n"
                           "  mv %1/lib %2\n"
@@ -150,7 +151,8 @@ QString switchScript(const Paths &paths, const QString &backend) {
                           "chmod 755 %1/fugue-helper-%4\n"
                           "mv -f %1/fugue-helper-%4 %5\n"
                           "rm -rf %1")
-        .arg(stage, lib, libPrev, backend, bin, unit);
+        .arg(stage, lib, libPrev, backend, bin, withUnit ? QStringLiteral(" %1.prev").arg(unit) : QString(),
+             withUnit ? QStringLiteral("if [ -e %1 ]; then cp -p %1 %1.prev; fi\n").arg(unit) : QString());
 }
 
 // Puts back what the switch saved (each `.prev` only if it is there), and restarts. With nothing saved this was a first install:
@@ -173,6 +175,25 @@ QString rollbackScript(const Paths &paths) {
                           "systemctl --user daemon-reload\n"
                           "systemctl --user restart fugue-helper.service")
         .arg(bin, libPrev, lib, unit);
+}
+
+// The rollback of an ssh host's install: the same, without a service to restart. A first install has nothing to go back to: the
+// program it put there is removed, so a failed install leaves nothing.
+QString sshRollbackScript(const Paths &paths) {
+    const QString bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev"));
+    return QStringLiteral("set -e\n"
+                          "did=0\n"
+                          "if [ -e %1.prev ]; then\n"
+                          "  if [ %1.prev -ef %1 ]; then rm -f %1.prev; else mv -f %1.prev %1; fi\n"
+                          "  did=1\n"
+                          "fi\n"
+                          "if [ -d %2 ]; then rm -rf %3 && mv %2 %3; did=1; fi\n"
+                          "if [ $did = 0 ]; then\n"
+                          "  rm -f %1\n"
+                          "  rm -rf %3\n"
+                          "  echo 'nothing to go back to: this was a first install, so the new helper is removed'\n"
+                          "fi")
+        .arg(bin, libPrev, lib);
 }
 
 } // namespace
@@ -401,6 +422,7 @@ QString detectionScript() {
         "if [ \"$l\" = Linger=yes ]; then echo linger=1; fi\n"
         "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
         "if [ -f \"$HOME/.config/fugue/helper.key\" ]; then echo key=1; fi\n"
+        "if systemctl --user is-active --quiet fugue-helper.service 2>/dev/null; then echo service=1; fi\n"
         "for d in \"$HOME/ComfyUI/models\" \"$HOME/fugue-models\" \"$HOME/.local/share/omarchy/agent-local/models\"; do\n"
         "  if [ -d \"$d\" ]; then echo \"candidate=$d\"; fi\n"
         "done\n"
@@ -477,6 +499,7 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("bash")) state.bash = value == QLatin1String("1");
         else if (key == QLatin1String("cmake")) state.cmake = value == QLatin1String("1");
         else if (key == QLatin1String("key")) state.keyExists = value == QLatin1String("1");
+        else if (key == QLatin1String("service")) state.serviceActive = value == QLatin1String("1");
         else if (key == QLatin1String("candidate")) state.candidateFolders << value;
         else if (key == QLatin1String("installed")) state.installed << value;
     }
@@ -574,15 +597,24 @@ Result<RemoteState> detectRemote(RemoteShell &shell, const QStringList &namedRoo
 
 PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     PairPlan plan;
-    const QString name = options.name.isEmpty() ? shortHostName(options.host) : options.name;
+    const QString name = !options.name.isEmpty() ? options.name : options.ssh ? options.host : shortHostName(options.host);
     plan.provider.name = name;
-    plan.provider.type = QStringLiteral("fugue-helper");
+    plan.provider.type = options.ssh ? QStringLiteral("ssh") : QStringLiteral("fugue-helper");
     if (name.isEmpty()) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("There is no name for the provider."), QStringLiteral("Give one with --name."));
         return plan;
     }
     if (isReservedInstanceName(name)) {
         plan.problems << problem(QStringLiteral("usage"), reservedInstanceNameMessage(name), QStringLiteral("Give another with --name."));
+        return plan;
+    }
+    if (options.ssh && options.remove && !options.uninstall) {
+        // Only the entry here: the host is not touched (and not even asked).
+        plan.mode = QStringLiteral("remove");
+        PairStep local;
+        local.kind = PairStep::Kind::RemoveProvider;
+        local.title = QStringLiteral("Remove the provider \"%1\" here (the helper stays on the host; --uninstall removes it too)").arg(name);
+        plan.steps << local;
         return plan;
     }
     if (state.home.isEmpty() || !plainPath(state.home)) {
@@ -609,6 +641,31 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << keyProblem(QStringLiteral("of the existing unit"));
     }
 
+    if (options.remove && options.ssh) {
+        // --uninstall: the program, its libraries and the build folder, and the entry. A helper service of the host's own that uses the
+        // program keeps it: `fugue pair <host> --remove` (without --ssh) is what takes that away.
+        plan.mode = QStringLiteral("remove");
+        if (state.hasUnit && state.unitText.contains(paths.bin)) {
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("fugue-helper.service on the host runs %1, so it is not removed.").arg(show(paths.bin)),
+                                     QStringLiteral("Drop --uninstall to remove only the entry, or run `fugue pair %1 --remove` to take the service away too.").arg(options.host));
+            return plan;
+        }
+        QStringList files;
+        for (const QString &each : state.installed)
+            files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
+        if (!files.isEmpty())
+            plan.steps << remote(QStringLiteral("Remove the helper program"),
+                                 QStringLiteral("set -e\nrm -f %1\nrm -rf %2 %3 %4\nrmdir %5 2>/dev/null || true")
+                                     .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
+                                          shellQuote(paths.stage), shellQuote(paths.lib)));
+        plan.steps << remote(QStringLiteral("Remove the build folder (if there is one)"),
+                             QStringLiteral("set -e\nrm -rf %1\nrmdir %2 2>/dev/null || true").arg(shellQuote(paths.build), shellQuote(dirOf(paths.build))));
+        PairStep local;
+        local.kind = PairStep::Kind::RemoveProvider;
+        local.title = QStringLiteral("Remove the provider \"%1\" here").arg(name);
+        plan.steps << local;
+        return plan;
+    }
     if (options.remove) {
         plan.mode = QStringLiteral("remove");
         plan.backend = state.unitBackend;
@@ -647,19 +704,24 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         return plan;
     }
 
-    plan.mode = state.hasUnit ? QStringLiteral("upgrade") : QStringLiteral("install");
+    plan.mode = (options.ssh ? !state.installed.isEmpty() : state.hasUnit) ? QStringLiteral("upgrade") : QStringLiteral("install");
     plan.backend = backend;
     if (!state.os.isEmpty() && state.os != QLatin1String("Linux"))
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(show(state.os)));
-    if (!state.systemdUser)
+    if (options.ssh && state.serviceActive)
+        plan.problems << warning(QStringLiteral("%1 also runs Fugue's helper service; two helpers share its GPU memory").arg(options.host),
+                                 state.hasUnit ? QStringLiteral("The service keeps running its old program until it restarts.") : QString());
+    if (!options.ssh && !state.systemdUser)
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("`systemctl --user` does not work on the host, so it cannot run the helper as a user service."),
                                  QStringLiteral("Log in on the host once so that a user session exists, then run `fugue pair` again."));
-    if (state.dropInExec)
+    if (options.ssh) {
+        // Nothing of the unit matters here.
+    } else if (state.dropInExec)
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("A drop-in on the host sets ExecStart for fugue-helper.service (%1), which would override what is written here.").arg(show(state.dropIns.join(QStringLiteral(", ")))),
                                  QStringLiteral("Remove that drop-in (or its ExecStart), then run `fugue pair` again."));
     else if (!state.dropIns.isEmpty())
         plan.problems << warning(QStringLiteral("Drop-ins also apply to fugue-helper.service: %1.").arg(show(state.dropIns.join(QStringLiteral(", ")))));
-    if (!state.unitExtra.isEmpty())
+    if (!options.ssh && !state.unitExtra.isEmpty())
         plan.problems << warning(QStringLiteral("The existing unit has arguments this command does not keep: %1.").arg(show(state.unitExtra.join(QLatin1Char(' ')))));
 
     // Where it listens: an address named, else the tailnet's, else the one the unit has now; a literal IP, never every interface.
@@ -675,17 +737,20 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         if (kind == AddressKind::Other && !options.allowOtherAddress)
             plan.confirmAddress = listen;
     };
-    if (!options.listen.isEmpty())
-        chooseListen(options.listen, QStringLiteral("--listen"));
-    else if (!state.tailnetIp.isEmpty())
-        chooseListen(state.tailnetIp, QStringLiteral("The host's `tailscale ip -4`"));
-    else if (!state.unitListen.isEmpty())
-        chooseListen(state.unitListen, QStringLiteral("The existing unit's address"));
-    else
-        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no tailnet address (`tailscale ip -4` gave none), and the helper must not listen on every interface."),
-                                 QStringLiteral("Join the host to your tailnet, or name the address to bind with --listen <address>."));
+    // An ssh host has no address, port or tailnet: Fugue starts the helper per session on the host's loopback.
+    if (!options.ssh) {
+        if (!options.listen.isEmpty())
+            chooseListen(options.listen, QStringLiteral("--listen"));
+        else if (!state.tailnetIp.isEmpty())
+            chooseListen(state.tailnetIp, QStringLiteral("The host's `tailscale ip -4`"));
+        else if (!state.unitListen.isEmpty())
+            chooseListen(state.unitListen, QStringLiteral("The existing unit's address"));
+        else
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no tailnet address (`tailscale ip -4` gave none), and the helper must not listen on every interface."),
+                                     QStringLiteral("Join the host to your tailnet, or name the address to bind with --listen <address>."));
+    }
     const int port = options.port > 0 ? options.port : state.unitPort > 0 ? state.unitPort : kPairDefaultPort;
-    if (port < 1 || port > 65535)
+    if (!options.ssh && (port < 1 || port > 65535))
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("%1 is not a port.").arg(port));
 
     // The program.
@@ -730,7 +795,16 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 
     // The model folders.
     QStringList roots;
-    if (!options.models.isEmpty()) {
+    if (options.ssh) {
+        // Optional: an ssh host's own default is the usual folders that exist. Named ones are kept in the entry.
+        for (const QString &root : options.models) {
+            const QString expanded = expandRoot(root, state.home);
+            if (!expanded.startsWith(QLatin1Char('/')) || !safeRoot(expanded))
+                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a model folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = / , not / itself.").arg(show(root)));
+            else if (!roots.contains(expanded))
+                roots << expanded;
+        }
+    } else if (!options.models.isEmpty()) {
         for (const QString &root : options.models) {
             const QString expanded = expandRoot(root, state.home);
             if (!expanded.startsWith(QLatin1Char('/')) || !safeRoot(expanded))
@@ -758,7 +832,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                                  QStringLiteral("Name them with --models <dir>[:<dir>...]."));
     }
     for (const QPair<QString, QString> &link : state.outsideLinks)
-        if (!underAny(link.second, roots) && !plan.linkTargets.contains(link.second))
+        if (!options.ssh && !underAny(link.second, roots) && !plan.linkTargets.contains(link.second))
             plan.linkTargets << link.second;
     QStringList offerable, refused;
     for (const QString &target : std::as_const(plan.linkTargets))
@@ -782,12 +856,23 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     if (hasErrors(plan.problems) || plan.needsModels || !plan.confirmAddress.isEmpty())
         return plan;
 
-    plan.unitText = pairUnitText(paths.bin, listen, port, roots, paths.key);
-    const QString address = listen.contains(QLatin1Char(':')) ? QStringLiteral("[%1]").arg(listen) : listen;
-    plan.provider.address = QStringLiteral("http://%1:%2").arg(address).arg(port);
-
-    plan.steps << remote(QStringLiteral("Make the folders"),
-                         QStringLiteral("mkdir -p %1 %2 && (umask 077 && mkdir -p %3)").arg(shellQuote(paths.lib), shellQuote(dirOf(paths.unit)), shellQuote(dirOf(paths.key))));
+    if (options.ssh) {
+        plan.provider.address = QStringLiteral("ssh://") + options.host;
+        plan.provider.settings.insert(QStringLiteral("helper"), paths.bin);
+        if (!options.jump.isEmpty())
+            plan.provider.settings.insert(QStringLiteral("jump"), options.jump);
+        if (!roots.isEmpty())
+            plan.provider.settings.insert(QStringLiteral("models"), roots.join(QLatin1Char(':')));
+        if (!options.cache.isEmpty())
+            plan.provider.settings.insert(QStringLiteral("cache"), options.cache);
+        plan.steps << remote(QStringLiteral("Make the folders"), QStringLiteral("mkdir -p %1").arg(shellQuote(paths.lib)));
+    } else {
+        plan.unitText = pairUnitText(paths.bin, listen, port, roots, paths.key);
+        const QString address = listen.contains(QLatin1Char(':')) ? QStringLiteral("[%1]").arg(listen) : listen;
+        plan.provider.address = QStringLiteral("http://%1:%2").arg(address).arg(port);
+        plan.steps << remote(QStringLiteral("Make the folders"),
+                             QStringLiteral("mkdir -p %1 %2 && (umask 077 && mkdir -p %3)").arg(shellQuote(paths.lib), shellQuote(dirOf(paths.unit)), shellQuote(dirOf(paths.key))));
+    }
     if (options.source == PairOptions::Source::Release) {
         PairStep stageStep = remote(QStringLiteral("Download %1 and check it is the release's (sha256 %2)").arg(asset, sha256.left(12) + QStringLiteral("...")),
                                     releaseStageScript(options, asset, sha256, paths, backend));
@@ -813,37 +898,45 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                              QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/")
                                  .arg(shellQuote(paths.stage), shellQuote(paths.build)));
     }
-    plan.steps << remote(QStringLiteral("Make a key if the host has none"),
-                         QStringLiteral("if [ -s %1 ]; then echo 'the key file is there'; else\n"
-                                        "  (umask 077 && head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \\n' > %1.new) && mv -f %1.new %1\n"
-                                        "fi\n"
-                                        "chmod 600 %1")
-                             .arg(shellQuote(paths.key)));
-    PairStep readKey;
-    readKey.kind = PairStep::Kind::ReadKey;
-    readKey.title = QStringLiteral("Read the key back (it is not shown)");
-    readKey.command = QStringLiteral("echo %1\nhead -n 1 %2").arg(shellQuote(QString::fromLatin1(kKeyMarker)), shellQuote(paths.key));
-    readKey.changes = false;
-    plan.steps << readKey;
-    // From here on a failure puts the old program, libraries and unit back.
-    plan.rollbackFrom = plan.steps.size();
-    plan.steps << remote(QStringLiteral("Switch to the new program (what it replaces is kept as .prev; a failure from here on, or a helper that does not answer, puts it back)"), switchScript(paths, backend));
-    PairStep unit = remote(QStringLiteral("Write the unit"),
-                           QStringLiteral("set -e\ncat > %1.new\nmv -f %1.new %1").arg(shellQuote(paths.unit)));
-    unit.stdinBytes = plan.unitText.toUtf8();
-    unit.stdinNote = QStringLiteral("the unit file below (%1 lines)").arg(plan.unitText.count(QLatin1Char('\n')));
-    plan.steps << unit;
-    if (options.enableLinger && !state.linger)
-        plan.steps << remote(QStringLiteral("Let the helper run without a login session"), QStringLiteral("loginctl enable-linger \"$(id -un)\""));
-    plan.steps << remote(QStringLiteral("Enable and start the helper"),
-                         QStringLiteral("set -e\nsystemctl --user daemon-reload\nsystemctl --user enable fugue-helper.service\nsystemctl --user restart fugue-helper.service\n"
-                                        "for i in $(seq 1 30); do systemctl --user is-active --quiet fugue-helper.service && break; sleep 1; done\n"
-                                        "if ! systemctl --user is-active --quiet fugue-helper.service; then\n"
-                                        "  journalctl --user -u fugue-helper.service -n 15 --no-pager >&2 || true\n"
-                                        "  echo 'fugue-helper.service is not running' >&2\n"
-                                        "  exit 1\n"
-                                        "fi"));
-    plan.rollback = remote(QStringLiteral("Put the previous helper back"), rollbackScript(paths));
+    if (options.ssh) {
+        // From here on a failure puts the old program and libraries back (or, on a first install, removes what was put there).
+        plan.rollbackFrom = plan.steps.size();
+        plan.steps << remote(QStringLiteral("Switch to the new program (what it replaces is kept as .prev; a failure from here on, or a helper that does not answer, puts it back)"),
+                             switchScript(paths, backend, false));
+        plan.rollback = remote(QStringLiteral("Put the previous helper back"), sshRollbackScript(paths));
+    } else {
+        plan.steps << remote(QStringLiteral("Make a key if the host has none"),
+                             QStringLiteral("if [ -s %1 ]; then echo 'the key file is there'; else\n"
+                                            "  (umask 077 && head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \\n' > %1.new) && mv -f %1.new %1\n"
+                                            "fi\n"
+                                            "chmod 600 %1")
+                                 .arg(shellQuote(paths.key)));
+        PairStep readKey;
+        readKey.kind = PairStep::Kind::ReadKey;
+        readKey.title = QStringLiteral("Read the key back (it is not shown)");
+        readKey.command = QStringLiteral("echo %1\nhead -n 1 %2").arg(shellQuote(QString::fromLatin1(kKeyMarker)), shellQuote(paths.key));
+        readKey.changes = false;
+        plan.steps << readKey;
+        // From here on a failure puts the old program, libraries and unit back.
+        plan.rollbackFrom = plan.steps.size();
+        plan.steps << remote(QStringLiteral("Switch to the new program (what it replaces is kept as .prev; a failure from here on, or a helper that does not answer, puts it back)"), switchScript(paths, backend));
+        PairStep unit = remote(QStringLiteral("Write the unit"),
+                               QStringLiteral("set -e\ncat > %1.new\nmv -f %1.new %1").arg(shellQuote(paths.unit)));
+        unit.stdinBytes = plan.unitText.toUtf8();
+        unit.stdinNote = QStringLiteral("the unit file below (%1 lines)").arg(plan.unitText.count(QLatin1Char('\n')));
+        plan.steps << unit;
+        if (options.enableLinger && !state.linger)
+            plan.steps << remote(QStringLiteral("Let the helper run without a login session"), QStringLiteral("loginctl enable-linger \"$(id -un)\""));
+        plan.steps << remote(QStringLiteral("Enable and start the helper"),
+                             QStringLiteral("set -e\nsystemctl --user daemon-reload\nsystemctl --user enable fugue-helper.service\nsystemctl --user restart fugue-helper.service\n"
+                                            "for i in $(seq 1 30); do systemctl --user is-active --quiet fugue-helper.service && break; sleep 1; done\n"
+                                            "if ! systemctl --user is-active --quiet fugue-helper.service; then\n"
+                                            "  journalctl --user -u fugue-helper.service -n 15 --no-pager >&2 || true\n"
+                                            "  echo 'fugue-helper.service is not running' >&2\n"
+                                            "  exit 1\n"
+                                            "fi"));
+        plan.rollback = remote(QStringLiteral("Put the previous helper back"), rollbackScript(paths));
+    }
     PairStep save;
     save.kind = PairStep::Kind::SaveProvider;
     save.title = QStringLiteral("Add or update the provider \"%1\" here (%2)").arg(name, plan.provider.address);
@@ -853,7 +946,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 
 // --- ssh -------------------------------------------------------------------------------------------
 
-SshShell::SshShell(QString host, std::function<bool()> cancelled) : m_host(std::move(host)), m_cancelled(std::move(cancelled)) {}
+SshShell::SshShell(QString host, std::function<bool()> cancelled, QString jump)
+    : m_host(std::move(host)), m_jump(std::move(jump)), m_cancelled(std::move(cancelled)) {}
 
 bool SshShell::validHost(const QString &host) {
     static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@:-]*$"));
@@ -861,8 +955,11 @@ bool SshShell::validHost(const QString &host) {
 }
 
 QStringList SshShell::arguments() const {
-    return {QStringLiteral("-o"), QStringLiteral("BatchMode=yes"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=15"),
-            QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30"), QStringLiteral("--"), m_host, QStringLiteral("/bin/sh -s")};
+    QStringList arguments{QStringLiteral("-o"), QStringLiteral("BatchMode=yes"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=15"),
+                          QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30")};
+    if (!m_jump.isEmpty())
+        arguments << QStringLiteral("-J") << m_jump;
+    return arguments << QStringLiteral("--") << m_host << QStringLiteral("/bin/sh -s");
 }
 
 QByteArray SshShell::scriptFor(const QString &command, const QByteArray &payload) {
@@ -909,7 +1006,7 @@ struct LineSplitter {
 RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) {
     RemoteResult result;
     QProcess process;
-    process.start(QStringLiteral("ssh"), arguments());
+    process.start(sshProgram(), arguments());
     if (!process.waitForStarted(10000)) {
         result.exitCode = -1;
         result.err = QStringLiteral("ssh could not be started: %1").arg(process.errorString());
@@ -1060,10 +1157,31 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
         }
         case PairStep::Kind::SaveProvider:
         case PairStep::Kind::RemoveProvider: {
+            if (step.kind == PairStep::Kind::SaveProvider) {
+                // A provider of another type with this name is never overwritten: said before the helper is asked to answer.
+                const Result<QList<ProviderInstance>> existing = loadProviderInstances(providersPath);
+                const auto other = existing ? std::find_if(existing.value().cbegin(), existing.value().cend(),
+                                                           [&](const ProviderInstance &each) { return each.name == provider.name && each.type != provider.type; })
+                                            : QList<ProviderInstance>::const_iterator();
+                if (existing && other != existing.value().cend()) {
+                    outcome.errors << problem(QStringLiteral("invalid_document"), QStringLiteral("A provider named \"%1\" exists and is a %2, not a %3.").arg(provider.name, other->type, provider.type),
+                                              QStringLiteral("Pick another name with --name."));
+                    ok = false;
+                    break;
+                }
+            }
             if (step.kind == PairStep::Kind::SaveProvider && callbacks.verify) {
                 // The helper must answer before the entry is written, so the entry here always matches the helper that runs.
+                // The candidate is the entry as it will be saved: an ssh host's kept settings (its jump host) are needed to reach it.
                 ProviderInstance candidate = provider;
                 candidate.key = key;
+                if (const Result<QList<ProviderInstance>> existing = loadProviderInstances(providersPath); existing)
+                    for (const ProviderInstance &each : existing.value())
+                        if (each.name == provider.name) {
+                            candidate.settings = each.settings;
+                            for (auto it = provider.settings.constBegin(); it != provider.settings.constEnd(); ++it)
+                                candidate.settings.insert(it.key(), it.value());
+                        }
                 const Errors verdict = callbacks.verify(candidate);
                 if (hasErrors(verdict)) {
                     outcome.errors << verdict;
@@ -1088,7 +1206,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
             if (step.kind == PairStep::Kind::SaveProvider) {
                 provider.key = key;
                 if (found != instances.end() && found->type != provider.type) {
-                    outcome.errors << problem(QStringLiteral("invalid_document"), QStringLiteral("A provider named \"%1\" exists and is a %2, not a fugue-helper.").arg(provider.name, found->type),
+                    outcome.errors << problem(QStringLiteral("invalid_document"), QStringLiteral("A provider named \"%1\" exists and is a %2, not a %3.").arg(provider.name, found->type, provider.type),
                                               QStringLiteral("Pick another name with --name."));
                     ok = false;
                     break;
@@ -1098,6 +1216,8 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                     updated.address = provider.address;
                     updated.key = provider.key;
                     updated.enabled = true;
+                    for (auto it = provider.settings.constBegin(); it != provider.settings.constEnd(); ++it)
+                        updated.settings.insert(it.key(), it.value()); // what was given; the rest of the entry stays
                     *found = updated;
                     provider = updated;
                 } else {
@@ -1106,8 +1226,8 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
             } else {
                 if (found == instances.end())
                     break; // nothing here to remove
-                if (found->type != QLatin1String("fugue-helper")) {
-                    outcome.errors << problem(QStringLiteral("invalid_document"), QStringLiteral("\"%1\" is a %2, not a fugue-helper, so it is left alone.").arg(provider.name, found->type));
+                if (found->type != provider.type) {
+                    outcome.errors << problem(QStringLiteral("invalid_document"), QStringLiteral("\"%1\" is a %2, not a %3, so it is left alone.").arg(provider.name, found->type, provider.type));
                     ok = false;
                     break;
                 }
