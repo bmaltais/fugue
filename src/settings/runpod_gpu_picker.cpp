@@ -34,6 +34,14 @@ void RunPodGpuPicker::open(const QList<RunPodGpu> &catalog, const QStringList &c
     emit chosenChanged();
 }
 
+void RunPodGpuPicker::reload(const QList<RunPodGpu> &catalog) {
+    m_catalog = catalog;
+    rebuild();
+    emit chosenChanged(); // a chosen GPU may now be known, or gone
+    if (!m_rows.isEmpty())
+        emit dataChanged(index(0), index(int(m_rows.size()) - 1), {PlaceRole});
+}
+
 bool RunPodGpuPicker::matches(const RunPodGpu &gpu, const QString &search) {
     const QString needle = search.trimmed();
     return needle.isEmpty() || gpu.name.contains(needle, Qt::CaseInsensitive) || gpu.id.contains(needle, Qt::CaseInsensitive);

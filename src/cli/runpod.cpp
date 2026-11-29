@@ -1,4 +1,4 @@
-// `fugue runpod status|start|stop|terminate|gpus` (spec 13.1, 8.12, epic #735): the pod a `runpod` provider
+// `fugue runpod status|start|stop|terminate|gpus|datacenters` (spec 13.1, 8.12, epic #735): the pod a `runpod` provider
 // instance rents, from the command line. The work is engine/runpod.h's; this reads the options, asks before it spends money, and prints.
 
 #include <QEventLoop>
@@ -112,6 +112,21 @@ Reply runpodStatus(const Command &command, Context &context) {
     return Reply::success(status, text);
 }
 
+namespace {
+// The data centers of an instance's account, waited for.
+Result<QList<RunPodDataCenter>> waitDataCenters(RunPod &pod) {
+    QEventLoop loop;
+    std::optional<Result<QList<RunPodDataCenter>>> got;
+    pod.dataCenters([&](const Result<QList<RunPodDataCenter>> &list) {
+        got = list;
+        loop.quit();
+    });
+    if (!got)
+        loop.exec();
+    return *got;
+}
+} // namespace
+
 Reply runpodGpus(const Command &command, Context &) {
     const Result<ProviderInstance> instance = chosenInstance(command);
     if (!instance)
@@ -127,13 +142,65 @@ Reply runpodGpus(const Command &command, Context &) {
         loop.exec();
     if (!*got)
         return Reply::failure(got->errors());
+    // With a data center set, the availability is that data center's stock (a start there skips what has none).
+    const RunPodSettings settings = RunPodSettings::fromInstance(instance.value());
+    QList<RunPodGpu> list = got->value();
+    QString note;
+    if (!settings.dataCenter.isEmpty()) {
+        const Result<QList<RunPodDataCenter>> centers = waitDataCenters(pod);
+        const RunPodDataCenter *dc = centers ? findDataCenter(centers.value(), settings.dataCenter) : nullptr;
+        if (!centers)
+            note = QStringLiteral("RunPod did not give the data centers (%1): the availability is the global one.").arg(centers.errors().first().message);
+        else if (dc)
+            list = gpusAt(list, dc);
+        else
+            note = QStringLiteral("RunPod lists no data center %1: the availability is the global one.").arg(settings.dataCenter);
+    }
     QJsonArray gpus;
     QStringList lines;
-    for (const RunPodGpu &gpu : got->value()) {
+    for (const RunPodGpu &gpu : list) {
         gpus.append(QJsonObject{{"id", gpu.id}, {"name", gpu.name}, {"memory_gb", gpu.memoryGb}, {"price_per_hour", gpu.pricePerHour}, {"availability", gpu.availability}});
         lines << QStringLiteral("%1  %2 GB  %3/h  %4").arg(gpu.id, -32).arg(gpu.memoryGb, 3).arg(moneyText(gpu.pricePerHour), 7).arg(gpu.availability);
     }
-    return Reply::success(QJsonObject{{"gpus", gpus}, {"cloud", RunPodSettings::fromInstance(instance.value()).cloud}}, lines.join(QLatin1Char('\n')));
+    if (!note.isEmpty())
+        lines << note;
+    return Reply::success(QJsonObject{{"gpus", gpus}, {"cloud", settings.cloud}, {"datacenter", settings.dataCenter}}, lines.join(QLatin1Char('\n')));
+}
+
+// `runpod datacenters`: the valid ids for the provider's `datacenter`, with name, region, whether network volumes live there, and the stock of
+// the GPUs the provider lists (all GPUs when it lists none: the count offered).
+Reply runpodDataCenters(const Command &command, Context &) {
+    const Result<ProviderInstance> instance = chosenInstance(command);
+    if (!instance)
+        return Reply::failure(instance.errors());
+    RunPod pod(instance.value());
+    const Result<QList<RunPodDataCenter>> centers = waitDataCenters(pod);
+    if (!centers)
+        return Reply::failure(centers.errors());
+    const RunPodSettings settings = RunPodSettings::fromInstance(instance.value());
+    QJsonArray list;
+    QStringList lines;
+    for (const RunPodDataCenter &dc : centers.value()) {
+        QJsonObject stock;
+        QStringList words;
+        for (const QString &id : settings.gpus) {
+            const QString level = dc.stockOf(id);
+            stock.insert(id, level);
+            words << QStringLiteral("%1 %2").arg(id, level.isEmpty() ? QStringLiteral("?") : level);
+        }
+        QJsonArray offered;
+        for (const RunPodGpuStock &gpu : dc.gpus)
+            offered.append(QJsonObject{{"id", gpu.id}, {"name", gpu.name}, {"availability", gpu.availability}});
+        list.append(QJsonObject{{"id", dc.id}, {"name", dc.name}, {"region", dc.region}, {"compliance", QJsonArray::fromStringList(dc.compliance)},
+                                {"network_volume_types", QJsonArray::fromStringList(dc.networkVolumeTypes)}, {"global_network", dc.globalNetwork},
+                                {"stock", stock}, {"gpus", offered}, {"selected", dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0}});
+        lines << QStringLiteral("%1%2  %3  %4  %5  %6")
+                     .arg(dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0 ? QStringLiteral("* ") : QStringLiteral("  "), dc.id.leftJustified(10), dc.name.leftJustified(20), dc.regionText().leftJustified(14),
+                          dc.supportsVolumes() ? QStringLiteral("volumes") : QStringLiteral("no volumes"), words.isEmpty() ? QStringLiteral("%1 GPU types").arg(dc.gpus.size()) : words.join(QStringLiteral(", ")));
+    }
+    if (!settings.dataCenter.isEmpty() && !findDataCenter(centers.value(), settings.dataCenter))
+        lines << QStringLiteral("RunPod lists no data center %1 (the provider's setting).").arg(settings.dataCenter);
+    return Reply::success(QJsonObject{{"datacenters", list}, {"datacenter", settings.dataCenter}, {"gpus", QJsonArray::fromStringList(settings.gpus)}}, lines.join(QLatin1Char('\n')));
 }
 
 Reply runpodStart(const Command &command, Context &context) {

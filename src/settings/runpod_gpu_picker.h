@@ -38,6 +38,9 @@ public:
     // A new catalog and the choice as the settings hold it; the filters go back to none and the sort to price.
     void open(const QList<RunPodGpu> &catalog, const QStringList &chosenIds);
 
+    // A new catalog (the refresh): the choice, the search, the filters and the sort stay as they are.
+    void reload(const QList<RunPodGpu> &catalog);
+
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;

@@ -115,7 +115,7 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         const RunPodSettings defaults;
         const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
         fields.append({QStringLiteral("volume_id"), false, tr("Network volume"), tr("Its id, from RunPod or Make a volume below; empty for none"), false, false});
-        fields.append({QStringLiteral("datacenter"), false, tr("Data center"), tr("Where the volume is, such as EU-RO-1; the pod is placed there"), false, false});
+        fields.append({QStringLiteral("datacenter"), false, tr("Data center"), tr("Where the pod starts, such as EU-RO-1; empty is any data center. A network volume fixes it."), false, false});
         fields.append({QStringLiteral("idle_minutes"), false, tr("Stop when idle (minutes)"), tr("No job for this long ends the pod, while Fugue is open"), false, false, false,
                        QString::number(defaults.idleMinutes)});
         fields.append({QStringLiteral("budget_usd"), false, tr("Budget per session (USD)"), tr("The pod is ended when it has cost this; 0 is no limit"), false, false, false,
