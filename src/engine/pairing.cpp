@@ -286,7 +286,7 @@ QString shortHostName(const QString &host) {
     return name.left(name.indexOf(QLatin1Char('.')) < 0 ? name.size() : name.indexOf(QLatin1Char('.')));
 }
 
-QString pairUnitText(const QString &binary, const QString &listen, int port, const QStringList &models, const QString &keyFile) {
+QString pairUnitText(const QString &binary, const QString &listen, int port, const QStringList &models, const QString &keyFile, const QStringList &kept) {
     return QStringLiteral("# Written by `fugue pair` (helper/README.md, Pairing). Run it again to update; edit with care.\n"
                           "[Unit]\n"
                           "Description=Fugue helper (stable-diffusion.cpp stages over HTTP)\n"
@@ -294,13 +294,14 @@ QString pairUnitText(const QString &binary, const QString &listen, int port, con
                           "Wants=network-online.target\n"
                           "\n"
                           "[Service]\n"
-                          "ExecStart=%1 --serve-http --listen %2 --port %3 --key-file %4 --models %5\n"
+                          "ExecStart=%1 --serve-http --listen %2 --port %3 --key-file %4 --models %5%6\n"
                           "Restart=on-failure\n"
                           "RestartSec=5\n"
                           "\n"
                           "[Install]\n"
                           "WantedBy=default.target\n")
-        .arg(binary, listen, QString::number(port), keyFile, models.join(QLatin1Char(':')));
+        .arg(binary, listen, QString::number(port), keyFile, models.join(QLatin1Char(':')),
+             kept.isEmpty() ? QString() : QLatin1Char(' ') + kept.join(QLatin1Char(' ')));
 }
 
 QString releaseAssetFor(const RemoteState &state, QString *why) {
@@ -408,6 +409,10 @@ UnitExec parseUnitExec(const QString &unitText, const QString &home) {
             exec.keyFile = tokens.at(++i);
         } else if (flag == QLatin1String("--models") && hasValue) {
             exec.models = tokens.at(++i).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        } else if ((flag == QLatin1String("--cache") || flag == QLatin1String("--cache-max") || flag == QLatin1String("--fetch-hosts")) && hasValue
+                   && !tokens.at(i + 1).isEmpty() && !tokens.at(i + 1).contains(QRegularExpression(QStringLiteral("[\\s\"'\\\\%$]")))) {
+            // The helper's fetch cache (helper/README.md, Fetching models): a rewrite of the unit keeps it. A value that would need quoting stays in extra.
+            exec.kept << flag << tokens.at(++i);
         } else {
             exec.extra << flag;
         }
@@ -533,6 +538,7 @@ RemoteState parseDetection(const QString &text) {
         state.unitKeyFile = exec.keyFile;
         state.unitModels = exec.models;
         state.unitExtra = exec.extra;
+        state.unitKept = exec.kept;
     }
     state.catText = cat;
     // `systemctl --user cat` shows the unit, then each drop-in under a "# /path" header; one that sets ExecStart changes what runs.
@@ -911,7 +917,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             return plan;
         plan.steps << remote(QStringLiteral("Make the folders"), QStringLiteral("mkdir -p %1").arg(shellQuote(paths.lib)));
     } else {
-        plan.unitText = pairUnitText(paths.bin, listen, port, roots, paths.key);
+        plan.unitText = pairUnitText(paths.bin, listen, port, roots, paths.key, state.unitKept);
         const QString address = listen.contains(QLatin1Char(':')) ? QStringLiteral("[%1]").arg(listen) : listen;
         plan.provider.address = QStringLiteral("http://%1:%2").arg(address).arg(port);
         plan.steps << remote(QStringLiteral("Make the folders"),

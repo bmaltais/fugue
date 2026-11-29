@@ -96,6 +96,7 @@ struct RemoteState {
     QString unitKeyFile;
     QStringList unitModels;
     QStringList unitExtra;       // arguments of ExecStart this tool does not know: a rewrite would drop them
+    QStringList unitKept;        // the fetch-cache flags and values of the unit (UnitExec::kept): a rewrite writes them again
     QStringList dropIns;         // files that add to the unit (systemctl --user cat)
     bool dropInExec = false;     // one of them sets ExecStart
     // Links under the model roots that leave them: {link, target}, found by a read-only scan of the roots in `scannedRoots`.
@@ -106,6 +107,7 @@ struct RemoteState {
 // The ExecStart of a helper unit: its binary and flags. `home` replaces %h. Empty binary when there is no ExecStart.
 struct UnitExec {
     QStringList extra; // arguments that are none of the flags below
+    QStringList kept;  // fetch-cache flags with their values (--cache, --cache-max, --fetch-hosts): a rewrite keeps them
     QString binary;
     QString backend;
     QString listen;
@@ -204,7 +206,8 @@ QMap<QString, QString> parseAssetHashes(const QString &text);
 // The provider name for a host: `user@`, the domain and a port are dropped; an address is kept whole.
 QString shortHostName(const QString &host);
 // The helper unit's text.
-QString pairUnitText(const QString &binary, const QString &listen, int port, const QStringList &models, const QString &keyFile);
+QString pairUnitText(const QString &binary, const QString &listen, int port, const QStringList &models, const QString &keyFile,
+                     const QStringList &kept = {});
 // '...' quoting for POSIX sh.
 QString shellQuote(const QString &text);
 // The release asset for a host, or empty (then `why` says what exists).
