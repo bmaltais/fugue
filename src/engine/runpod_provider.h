@@ -29,6 +29,10 @@ public:
     void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) override;
     void fetchStatus(const QString &name, Reply<QJsonObject> reply) override;
 
+protected:
+    Error inlineRefused(qint64 bytes, bool cannotUpload) const override;
+    void transferring() override;
+
 private:
     RunPod m_pod;
 };

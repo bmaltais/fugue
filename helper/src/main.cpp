@@ -88,7 +88,7 @@
 // of memory frees the others and is tried once more.
 //
 // --serve-http serves the same jobs as POST /fugue/v1/{describe,models,submit,status,cancel,result,
-// shutdown} and GET /fugue/v1/result/<job>/<i>, JSON bodies and a bearer key; the contract is in
+// shutdown}, the chunked upload of large inputs (upload_*, upload.h) and GET /fugue/v1/result/<job>/<i>, JSON bodies and a bearer key; the contract is in
 // README.md. There the host makes each job's work dir, inputs arrive as {"data", "format"}, model
 // files are named by handle ({"name", "sha256", "size"}) and found under --models, and the
 // outputs are fetched as files.

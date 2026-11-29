@@ -62,7 +62,9 @@ Item {
             Text {
                 objectName: "runPillText"
                 anchors.verticalCenter: parent.verticalCenter
-                text: pill.runs.running ? (pill.runs.activeNode !== ""
+                // The provider's own words while it says what it does (an upload: "Sending 245 MB to RunPod… 40%").
+                text: pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)
+                                           : pill.runs.activeNode !== ""
                                            ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.percent(pill.runs.progress)
                                            : qsTr("Running"))
                       : pill.runs.busy ? qsTr("Waiting for the GPU")

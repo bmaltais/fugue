@@ -107,6 +107,7 @@ struct JobStatus {
     QString state;      // queued, running, done, error or cancelled
     double progress = 0; // 0 to 1, of the current pass when the engine reports passes
     QString stage;
+    QString message;    // a line for the person while it goes, e.g. "Sending 245 MB to RunPod…" (the run pill shows it)
     QByteArray preview; // the latest preview frame (PNG bytes), when the provider sends one
     Error error;        // set when state is error
 

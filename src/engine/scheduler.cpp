@@ -1595,7 +1595,7 @@ private:
             return;
         if (!status.isTerminal()) {
             if (status.state == QLatin1String("running"))
-                progress(path, n.progressFrom + n.progressSpan * status.progress, status.stage, QString());
+                progress(path, n.progressFrom + n.progressSpan * status.progress, status.stage, status.message);
             if (!status.preview.isEmpty()) {
                 const QString file = n.workDir + QStringLiteral("/preview.png");
                 QFile preview(file);

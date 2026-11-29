@@ -1,17 +1,24 @@
 #include "remote_helper_provider.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QPromise>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTcpServer>
+#include <QThreadPool>
 #include <QUrl>
+
+#include <algorithm>
 
 #include "engine/helper_provider.h"
 #include "engine/remote_request.h"
@@ -67,12 +74,13 @@ Result<QJsonObject> asData(const QString &input, const QString &path) {
     return QJsonObject{{"data", QString::fromLatin1(file.readAll().toBase64())}, {"format", formatOf(input, path)}};
 }
 
-// `value` with every {"path": p} replaced by the file's data; a list item by item.
-Result<QJsonValue> dataOf(const QString &input, const QJsonValue &value) {
+// `value` with every {"path": p} replaced by the file's data, or by {"blob", "format"} when it went by upload (`blobs`: path to
+// sha256); a list item by item.
+Result<QJsonValue> dataOf(const QString &input, const QJsonValue &value, const QHash<QString, QString> &blobs) {
     if (value.isArray()) {
         QJsonArray items;
         for (const QJsonValue &item : value.toArray()) {
-            const Result<QJsonValue> one = dataOf(input, item);
+            const Result<QJsonValue> one = dataOf(input, item, blobs);
             if (!one)
                 return one.errors();
             items.append(one.value());
@@ -82,7 +90,10 @@ Result<QJsonValue> dataOf(const QString &input, const QJsonValue &value) {
     const QJsonObject object = value.toObject();
     if (!object.contains(QStringLiteral("path")))
         return value;
-    const Result<QJsonObject> data = asData(input, object.value(QStringLiteral("path")).toString());
+    const QString path = object.value(QStringLiteral("path")).toString();
+    if (blobs.contains(path))
+        return QJsonValue(QJsonObject{{"blob", blobs.value(path)}, {"format", formatOf(input, path)}});
+    const Result<QJsonObject> data = asData(input, path);
     if (!data)
         return data.errors();
     return QJsonValue(data.value());
@@ -103,6 +114,64 @@ QString extensionOf(const QString &format) {
 }
 
 constexpr qint64 kMaxDownloadBytes = qint64(4) << 30; // the largest file taken from a host
+constexpr qint64 kInlineMost = qint64(48) << 20;      // with uploads, what may still go inline (as base64, a third larger)
+constexpr int kChunkRetries = 3;                      // failed chunks in a row before the upload fails
+constexpr int kRetryDelayMs = 1000;
+
+// Each file a job sends: the {"path"} of its inputs (and their lists), and its reference images.
+QStringList jobFiles(const JobRequest &request) {
+    QStringList files;
+    const auto add = [&files](const QString &path) {
+        if (!path.isEmpty() && !files.contains(path))
+            files.append(path);
+    };
+    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
+        const QJsonArray items = it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()};
+        for (const QJsonValue &item : items)
+            add(item.toObject().value(QStringLiteral("path")).toString());
+    }
+    for (const QJsonValue &item : request.params.value(QStringLiteral("ref_images")).toArray())
+        add(item.toObject().value(QStringLiteral("image")).toString());
+    return files;
+}
+
+// The raw bytes a job's inputs carry inline already ({"data"} values).
+qint64 inlineDataBytes(const JobRequest &request) {
+    qint64 bytes = 0;
+    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
+        const QJsonArray items = it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()};
+        for (const QJsonValue &item : items)
+            bytes += item.toObject().value(QStringLiteral("data")).toString().size() * 3 / 4;
+    }
+    return bytes;
+}
+
+QString megabytes(qint64 bytes) { return QString::number(std::max<qint64>(1, (bytes + (qint64(1) << 19)) >> 20)); }
+
+// The SHA-256 of a file in lower-case hex, read on a pool thread; empty when it cannot be read or `cancelled` was set.
+QFuture<QString> hashLater(const QString &path, std::shared_ptr<std::atomic<bool>> cancelled) {
+    auto promise = std::make_shared<QPromise<QString>>();
+    QFuture<QString> future = promise->future();
+    promise->start();
+    QThreadPool::globalInstance()->start([promise, path, cancelled] {
+        QFile file(path);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        bool ok = file.open(QIODevice::ReadOnly);
+        while (ok && !file.atEnd()) {
+            if (cancelled->load()) {
+                ok = false;
+                break;
+            }
+            const QByteArray chunk = file.read(qint64(4) << 20);
+            if (chunk.isEmpty() && !file.atEnd())
+                ok = false;
+            hash.addData(chunk);
+        }
+        promise->addResult(ok ? QString::fromLatin1(hash.result().toHex()) : QString());
+        promise->finish();
+    });
+    return future;
+}
 
 } // namespace
 
@@ -174,7 +243,7 @@ Error RemoteHelperProvider::clearKeyRefused() const {
                      QStringLiteral("Use an https:// address; http:// is only for hosts whose name resolves to this machine, a private network or a tailnet."));
 }
 
-QNetworkReply *RemoteHelperProvider::request(const QString &method, const QString &path, const QByteArray &body) {
+QNetworkReply *RemoteHelperProvider::request(const QString &method, const QString &path, const QByteArray &body, const QByteArray &contentType) {
     QNetworkRequest request(QUrl(address() + path));
     if (path.endsWith(QLatin1String("/describe")) && isPairedHelper(m_instance))
         request.setTransferTimeout(kDescribeTimeoutMs);
@@ -183,7 +252,7 @@ QNetworkReply *RemoteHelperProvider::request(const QString &method, const QStrin
     // The host answers where it is asked: a redirect would carry the key elsewhere.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     if (!body.isEmpty())
-        request.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
+        request.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
     return m_network.sendCustomRequest(request, method.toLatin1(), body);
 }
 
@@ -243,19 +312,87 @@ void RemoteHelperProvider::describe(Reply<Description> reply) {
         if (!answer)
             return reply(Result<Description>(answer.errors()));
         QJsonObject described = answer.value();
+        learn(described);
         if (!described.contains("capabilities") && !m_options.defaultCapabilities.isEmpty())
             described.insert("capabilities", QJsonArray::fromStringList(m_options.defaultCapabilities));
         reply(Result<Description>(parseDescription(described, m_options.defaultEngine, m_options.filesTitle)));
     }, true);
 }
 
+Error RemoteHelperProvider::inlineRefused(qint64, bool) const { return {}; }
+
+void RemoteHelperProvider::learn(const QJsonObject &described) {
+    m_operations.clear();
+    for (const QJsonValue &op : described.value("operations").toArray())
+        m_operations.append(op.toString());
+    if (const qint64 most = qint64(described.value("upload").toObject().value("chunk_most").toDouble()); most > 0)
+        m_chunkMost = std::min(most, qint64(16) << 20);
+    m_described = true;
+}
+
 void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
+    // The files that go by upload, when the host has it: each over the threshold, and then the largest while the rest is too much
+    // for one request.
+    QList<UploadFile> files;
+    qint64 inlineBytes = inlineDataBytes(request);
+    for (const QString &path : jobFiles(request)) {
+        const qint64 size = QFileInfo(path).size();
+        files.append({path, size, {}});
+        inlineBytes += size;
+    }
+    std::sort(files.begin(), files.end(), [](const UploadFile &a, const UploadFile &b) { return a.size > b.size; });
+    QList<UploadFile> uploads;
+    for (const UploadFile &file : std::as_const(files))
+        if (file.size > 0 && (file.size >= m_uploadThreshold || inlineBytes > kInlineMost)) {
+            uploads.append(file);
+            inlineBytes -= file.size;
+        }
+    if (uploads.isEmpty())
+        return submitInline(request, false, std::move(reply));
+    auto decide = [this, request, uploads, reply] {
+        if (!m_operations.contains(QLatin1String("upload")))
+            return submitInline(request, true, reply); // a helper older than the upload: as before
+        startUpload(request, uploads, reply);
+    };
+    if (m_described)
+        return decide();
+    post(QStringLiteral("describe"), {}, [this, decide, reply](const Result<QJsonObject> &answer) {
+        if (!answer)
+            return reply(Result<QString>(answer.errors()));
+        learn(answer.value());
+        decide();
+    }, true);
+}
+
+void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply) {
+    qint64 bytes = inlineDataBytes(request);
+    for (const QString &path : jobFiles(request))
+        bytes += QFileInfo(path).size();
+    if (const Error refused = inlineRefused(bytes, cannotUpload); !refused.code.isEmpty())
+        return later(std::move(reply), Result<QString>(refused));
+    const QString outputDir = request.outputDir;
+    submitNow(request, {}, [this, reply, outputDir](const Result<QJsonObject> &answer) {
+        if (!answer)
+            return reply(Result<QString>(answer.errors()));
+        const QString hostJob = answer->value("job").toString();
+        Job job;
+        job.hostJob = hostJob;
+        job.outputDir = outputDir;
+        job.status.state = QStringLiteral("queued");
+        m_jobs.insert(hostJob, job);
+        if (!m_poll.isActive())
+            m_poll.start();
+        reply(Result<QString>(hostJob));
+    });
+}
+
+void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, Answer answer) {
     // The files go with the job, read now: a stage file of an earlier node is already in the run folder.
     QJsonObject inputs;
     for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
-        const Result<QJsonValue> data = dataOf(it.key(), it.value());
+        const Result<QJsonValue> data = dataOf(it.key(), it.value(), blobs);
         if (!data)
-            return later(std::move(reply), Result<QString>(data.errors()));
+            return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
         inputs.insert(it.key(), data.value());
     }
     // Edit references are files in the generation options (ref_images: [{"image": PATH}]).
@@ -265,33 +402,203 @@ void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> repl
         for (const QJsonValue &item : params.value("ref_images").toArray()) {
             QJsonObject reference = item.toObject();
             if (reference.value("image").isString()) {
-                const Result<QJsonObject> data = asData(QStringLiteral("ref_images"), reference.value("image").toString());
-                if (!data)
-                    return later(std::move(reply), Result<QString>(data.errors()));
-                reference.insert("image", data.value());
+                const QString path = reference.value("image").toString();
+                if (blobs.contains(path)) {
+                    reference.insert("image", QJsonObject{{"blob", blobs.value(path)}, {"format", formatOf(QStringLiteral("ref_images"), path)}});
+                } else {
+                    const Result<QJsonObject> data = asData(QStringLiteral("ref_images"), path);
+                    if (!data)
+                        return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
+                    reference.insert("image", data.value());
+                }
             }
             references.append(reference);
         }
         params.insert("ref_images", references);
     }
-    const QString outputDir = request.outputDir;
     QJsonObject message{{"capability", request.capability}, {"params", params}, {"inputs", inputs}};
     if (!request.model.isEmpty())
         message.insert("model", request.model);
-    post(QStringLiteral("submit"), message,
-         [this, reply, outputDir](const Result<QJsonObject> &answer) {
+    post(QStringLiteral("submit"), message, std::move(answer), true);
+}
+
+void RemoteHelperProvider::startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply) {
+    const QString id = QStringLiteral("upload-%1").arg(++m_uploadCount);
+    auto upload = std::make_shared<Upload>();
+    upload->request = request;
+    upload->files = files;
+    for (const UploadFile &file : files)
+        upload->total += file.size;
+    m_uploads.insert(id, upload);
+    Job job;
+    job.outputDir = request.outputDir;
+    job.status.state = QStringLiteral("running");
+    job.status.stage = QStringLiteral("uploading");
+    job.status.message = QStringLiteral("Sending %1 MB to %2…").arg(megabytes(upload->total), m_instance.name);
+    m_jobs.insert(id, job);
+    later(std::move(reply), Result<QString>(id));
+    QTimer::singleShot(0, this, [this, id] {
+        uploadProgress(id);
+        uploadNext(id);
+    });
+}
+
+void RemoteHelperProvider::uploadNext(const QString &id) {
+    const std::shared_ptr<Upload> upload = m_uploads.value(id);
+    if (!upload || upload->cancelled->load())
+        return;
+    if (upload->next >= upload->files.size()) { // every file is on the host: the job goes, naming them
+        QHash<QString, QString> blobs;
+        for (const UploadFile &file : std::as_const(upload->files))
+            blobs.insert(file.path, file.sha);
+        submitNow(upload->request, blobs, [this, id, upload](const Result<QJsonObject> &answer) {
+            m_uploads.remove(id);
+            if (upload->cancelled->load()) { // cancelled while the submit was out: the host's job is cancelled too
+                if (answer)
+                    post(QStringLiteral("cancel"), QJsonObject{{"job", answer->value("job").toString()}}, [](const Result<QJsonObject> &) {});
+                return;
+            }
+            if (!m_jobs.contains(id))
+                return;
+            if (!answer)
+                return fail(id, answer.error());
+            Job &job = m_jobs[id];
+            job.hostJob = answer->value("job").toString();
+            JobStatus queued;
+            queued.state = QStringLiteral("queued");
+            change(id, queued);
+            if (!m_poll.isActive())
+                m_poll.start();
+        });
+        return;
+    }
+    // Hashed on a pool thread (a 245 MB file takes a second or so), then begun on the host.
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, id, upload, watcher] {
+        watcher->deleteLater();
+        if (upload->cancelled->load() || !m_uploads.contains(id))
+            return;
+        const QString sha = watcher->result();
+        UploadFile &file = upload->files[upload->next];
+        if (sha.isEmpty())
+            return uploadFailed(id, makeError(QStringLiteral("node_failed"), QStringLiteral("Cannot read %1 to send it to %2.").arg(file.path, m_options.where)));
+        file.sha = sha;
+        beginFile(id);
+    });
+    watcher->setFuture(hashLater(upload->files.at(upload->next).path, upload->cancelled));
+}
+
+void RemoteHelperProvider::beginFile(const QString &id) {
+    const std::shared_ptr<Upload> upload = m_uploads.value(id);
+    if (!upload || upload->cancelled->load())
+        return;
+    const UploadFile file = upload->files.at(upload->next);
+    post(QStringLiteral("upload_begin"), QJsonObject{{"sha256", file.sha}, {"size", double(file.size)}, {"kind", "input"}},
+         [this, id, upload, file](const Result<QJsonObject> &answer) {
+             if (upload->cancelled->load() || !m_uploads.contains(id))
+                 return;
              if (!answer)
-                 return reply(Result<QString>(answer.errors()));
-             const QString hostJob = answer->value("job").toString();
-             Job job;
-             job.hostJob = hostJob;
-             job.outputDir = outputDir;
-             job.status.state = QStringLiteral("queued");
-             m_jobs.insert(hostJob, job);
-             if (!m_poll.isActive())
-                 m_poll.start();
-             reply(Result<QString>(hostJob));
-         }, true);
+                 return uploadFailed(id, answer.error());
+             if (answer->value("state").toString() == QLatin1String("done")) { // the host has these bytes already
+                 upload->done += file.size;
+                 upload->offset = 0;
+                 ++upload->next;
+                 uploadProgress(id);
+                 return uploadNext(id);
+             }
+             upload->offset = qint64(answer->value("received").toDouble());
+             sendChunk(id);
+         });
+}
+
+void RemoteHelperProvider::sendChunk(const QString &id) {
+    const std::shared_ptr<Upload> upload = m_uploads.value(id);
+    if (!upload || upload->cancelled->load())
+        return;
+    const UploadFile file = upload->files.at(upload->next);
+    if (upload->offset >= file.size)
+        return endFile(id);
+    if (!keyVerified())
+        return withKeyCheck([this, id] { sendChunk(id); }, [this, id](const Error &error) { uploadFailed(id, error); });
+    QFile source(file.path);
+    QByteArray bytes;
+    if (source.open(QIODevice::ReadOnly) && source.seek(upload->offset))
+        bytes = source.read(std::min(m_chunkMost, file.size - upload->offset));
+    if (bytes.isEmpty())
+        return uploadFailed(id, makeError(QStringLiteral("node_failed"), QStringLiteral("Cannot read %1 to send it to %2.").arg(file.path, m_options.where)));
+    const qint64 length = bytes.size();
+    QNetworkReply *reply = request(QStringLiteral("POST"), QStringLiteral("/fugue/v1/upload_chunk?id=%1&offset=%2").arg(file.sha).arg(upload->offset), bytes,
+                                   QByteArrayLiteral("application/octet-stream"));
+    upload->inFlight = reply;
+    transferring();
+    connect(reply, &QNetworkReply::finished, this, [this, id, upload, reply, length] {
+        const Result<QJsonObject> answer = parse(reply);
+        reply->deleteLater();
+        if (upload->cancelled->load() || !m_uploads.contains(id))
+            return;
+        if (!answer) {
+            if (++upload->retries > kChunkRetries)
+                return uploadFailed(id, answer.error());
+            return resumeFile(id, answer.error());
+        }
+        upload->retries = 0;
+        upload->offset = qint64(answer->value("received").toDouble(double(upload->offset + length)));
+        uploadProgress(id);
+        sendChunk(id);
+    });
+}
+
+void RemoteHelperProvider::resumeFile(const QString &id, const Error &why) {
+    // After a wait the host says how much it has (upload_status), and the file goes on from there; an upload it no longer knows (it
+    // restarted) is begun again, which answers the bytes of its part.
+    QTimer::singleShot(kRetryDelayMs, this, [this, id, why] {
+        const std::shared_ptr<Upload> upload = m_uploads.value(id);
+        if (!upload || upload->cancelled->load())
+            return;
+        const QString sha = upload->files.at(upload->next).sha;
+        post(QStringLiteral("upload_status"), QJsonObject{{"id", sha}}, [this, id, upload](const Result<QJsonObject> &answer) {
+            if (upload->cancelled->load() || !m_uploads.contains(id))
+                return;
+            if (!answer)
+                return beginFile(id);
+            upload->offset = qint64(answer->value("received").toDouble());
+            sendChunk(id);
+        });
+    });
+}
+
+void RemoteHelperProvider::endFile(const QString &id) {
+    const std::shared_ptr<Upload> upload = m_uploads.value(id);
+    if (!upload)
+        return;
+    const UploadFile file = upload->files.at(upload->next);
+    post(QStringLiteral("upload_end"), QJsonObject{{"id", file.sha}}, [this, id, upload, file](const Result<QJsonObject> &answer) {
+        if (upload->cancelled->load() || !m_uploads.contains(id))
+            return;
+        if (!answer)
+            return uploadFailed(id, answer.error());
+        if (answer->value("blob").toString() != file.sha)
+            return uploadFailed(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1 did not keep %2 after its upload.").arg(m_options.where, file.path)));
+        upload->done += file.size;
+        upload->offset = 0;
+        ++upload->next;
+        uploadProgress(id);
+        uploadNext(id);
+    });
+}
+
+void RemoteHelperProvider::uploadProgress(const QString &id) {
+    const std::shared_ptr<Upload> upload = m_uploads.value(id);
+    if (!upload || !m_jobs.contains(id))
+        return;
+    JobStatus status = m_jobs.value(id).status;
+    status.progress = upload->total > 0 ? double(upload->done + upload->offset) / double(upload->total) : 0;
+    change(id, status);
+}
+
+void RemoteHelperProvider::uploadFailed(const QString &id, const Error &error) {
+    m_uploads.remove(id);
+    fail(id, error);
 }
 
 void RemoteHelperProvider::status(const QString &job, Reply<JobStatus> reply) {
@@ -309,7 +616,16 @@ void RemoteHelperProvider::cancel(const QString &job, Reply<QString> reply) {
                      Result<QString>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
     if (found->status.isTerminal())
         return later(std::move(reply), Result<QString>(found->status.state));
-    post(QStringLiteral("cancel"), QJsonObject{{"job", job}}, [this, job, reply](const Result<QJsonObject> &) {
+    if (const std::shared_ptr<Upload> upload = m_uploads.take(job)) { // its files are still going: the upload stops (the host keeps the part to resume)
+        upload->cancelled->store(true);
+        if (upload->inFlight)
+            upload->inFlight->abort();
+        JobStatus cancelled;
+        cancelled.state = QStringLiteral("cancelled");
+        change(job, cancelled);
+        return later(std::move(reply), Result<QString>(cancelled.state));
+    }
+    post(QStringLiteral("cancel"), QJsonObject{{"job", found->hostJob}}, [this, job, reply](const Result<QJsonObject> &) {
         reply(Result<QString>(m_jobs.value(job).status.state));
     });
 }
@@ -327,13 +643,13 @@ void RemoteHelperProvider::poll() {
     const QStringList ids = m_jobs.keys();
     for (const QString &id : ids) {
         Job &job = m_jobs[id];
-        if (job.status.isTerminal())
+        if (job.status.isTerminal() || job.hostJob.isEmpty()) // an upload's job is not on the host yet: polled once it is
             continue;
         active = true;
         if (job.polling)
             continue;
         job.polling = true;
-        post(QStringLiteral("status"), QJsonObject{{"job", id}}, [this, id](const Result<QJsonObject> &answer) {
+        post(QStringLiteral("status"), QJsonObject{{"job", job.hostJob}}, [this, id](const Result<QJsonObject> &answer) {
             if (!m_jobs.contains(id) || m_jobs.value(id).status.isTerminal())
                 return;
             Job &job = m_jobs[id];
@@ -393,10 +709,11 @@ struct Download {
 } // namespace
 
 void RemoteHelperProvider::fetch(const QString &id) {
-    post(QStringLiteral("result"), QJsonObject{{"job", id}}, [this, id](const Result<QJsonObject> &answer) {
+    post(QStringLiteral("result"), QJsonObject{{"job", m_jobs.value(id).hostJob}}, [this, id](const Result<QJsonObject> &answer) {
         if (!answer)
             return fail(id, answer.error());
         const QString outputDir = m_jobs.value(id).outputDir;
+        const QString hostJob = m_jobs.value(id).hostJob;
         const QJsonObject outputs = answer->value("outputs").toObject();
         // The files, in order, then each is downloaded one after the other.
         struct Pending {
@@ -430,7 +747,7 @@ void RemoteHelperProvider::fetch(const QString &id) {
         auto step = std::make_shared<std::function<void()>>();
         QPointer<RemoteHelperProvider> self(this);
         std::weak_ptr<std::function<void()>> again = step; // not owned by itself
-        *step = [self, id, outputDir, pending, again] {
+        *step = [self, id, hostJob, outputDir, pending, again] {
             if (!self)
                 return;
             if (pending->next >= pending->files.size()) {
@@ -449,7 +766,7 @@ void RemoteHelperProvider::fetch(const QString &id) {
             if (!self->keyVerified()) // older than a minute: looked at again before more of the key goes out
                 return self->withKeyCheck([keep = again.lock()] { if (keep) (*keep)(); }, [self, id](const Error &error) { self->fail(id, error); });
             QNetworkReply *reply = self->request(QStringLiteral("GET"),
-                                                 QStringLiteral("/fugue/v1/result/%1/%2").arg(QString::fromLatin1(QUrl::toPercentEncoding(id))).arg(download.file), {});
+                                                 QStringLiteral("/fugue/v1/result/%1/%2").arg(QString::fromLatin1(QUrl::toPercentEncoding(hostJob))).arg(download.file), {});
             const std::shared_ptr<std::function<void()>> next = again.lock();
             // A host that sends more than it said is cut off, so a body is never taken whole into memory.
             connect(reply, &QNetworkReply::downloadProgress, reply, [reply, limit = download.size](qint64 received, qint64) {

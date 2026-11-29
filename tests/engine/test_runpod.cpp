@@ -485,11 +485,13 @@ private slots:
         QVERIFY(m_fake.server.requests().isEmpty());
     }
 
-    // A pod that is up gets the job; one over 90 MB of files fails before sending (RunPod's proxy takes about 100 MB).
-    void aJobOver90MbToAPodFailsBeforeSending() {
+    // A pod whose helper has no upload (an old image): a job over 70 MB of files fails before sending, and says the helper is too old
+    // (RunPod's proxy takes about 100 MB). A newer helper's upload is test_remote_helper_upload's.
+    void aJobOver90MbToAnOldPodsHelperFailsBeforeSending() {
         ProviderInstance up = instance();
-        up.address = "https://pod123-8765.proxy.runpod.net";
+        up.address = QString::fromLatin1(m_fake.server.origin() + "/proxy/pod123"); // its describe lists no "upload"
         up.key = "k";
+        m_fake.proxyDownPolls = 0;
         Result<std::shared_ptr<Provider>> made = createProvider(up);
         QVERIFY(made.ok());
         QTemporaryFile big(m_dir.filePath("big-XXXXXX"));
@@ -502,6 +504,8 @@ private slots:
         const Result<QString> job = await<QString>([&](Reply<QString> reply) { made.value()->submit(request, reply); });
         QVERIFY(!job.ok());
         QVERIFY(job.errors().first().message.contains("70 MB"));
+        QVERIFY(job.errors().first().message.contains("too old"));
+        QVERIFY(m_fake.server.requestsTo("POST", "/proxy/pod123/fugue/v1/submit").isEmpty());
     }
 
     void aStartWithAnUnpricedGpuOrBadSettingsIsRefusedBeforeAnyPod() {
