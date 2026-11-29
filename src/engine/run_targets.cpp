@@ -9,10 +9,10 @@
 
 #include "engine/compiler.h"
 #include "engine/helper_provider.h"
+#include "engine/model_family.h"
 #include "engine/host_models.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
-#include "../../helper/src/stage_reads.h" // which parts each stage reads on a helper: one source for the needs and the helper
 
 namespace fugue {
 
@@ -240,6 +240,54 @@ void modelsOf(const CompiledGraph &graph, const Registry &registry, const QStrin
     }
 }
 
+// Whether the conditioning node `path` takes carries reference images (an edit): a node on its conditioning links with references set.
+bool carriesReferences(const CompiledGraph &graph, const Registry &registry, const QString &path, QSet<QString> &seen) {
+    if (seen.contains(path))
+        return false;
+    seen.insert(path);
+    const auto found = graph.nodes.constFind(path);
+    const NodeType *type = found != graph.nodes.constEnd() ? registry.nodeTypeFor(found->type, found->version.major) : nullptr;
+    if (!type)
+        return false;
+    for (auto input = found->inputs.cbegin(); input != found->inputs.cend(); ++input) {
+        if (input.key() == QLatin1String("references") && !input->isEmpty())
+            return true;
+        const InputSpec *spec = type->input(input.key());
+        if (input->kind() == InputValue::Kind::Link && spec && spec->type.type.id == QLatin1String("fugue/conditioning")
+            && carriesReferences(graph, registry, input->from().node, seen))
+            return true;
+    }
+    return false;
+}
+
+// What decides whether a Sampler on a host reads its text encoder (stage_reads.h): an edit's references on its conditioning, and whether
+// its model is one whose edit sample reads it: Qwen-Image, or a model whose family is not known by its file's name (MOSS-Image is none).
+fugue_helper::StageFacts stageFacts(const CompiledGraph &graph, const Registry &registry, const QString &path, const QList<QJsonObject> &handles) {
+    fugue_helper::StageFacts facts;
+    const auto found = graph.nodes.constFind(path);
+    const NodeType *type = found != graph.nodes.constEnd() ? registry.nodeTypeFor(found->type, found->version.major) : nullptr;
+    if (type)
+        for (auto input = found->inputs.cbegin(); input != found->inputs.cend() && !facts.references; ++input) {
+            const InputSpec *spec = type->input(input.key());
+            QSet<QString> seen;
+            facts.references = input->kind() == InputValue::Kind::Link && spec && spec->type.type.id == QLatin1String("fugue/conditioning")
+                               && carriesReferences(graph, registry, input->from().node, seen);
+        }
+    bool known = false, qwen = false;
+    for (const QJsonObject &handle : handles) {
+        const QString resource = handle.value(QStringLiteral("resource")).toString();
+        if (resource != QLatin1String("fugue/diffusion-model") && resource != QLatin1String("fugue/model"))
+            continue;
+        const QString family = modelFamily(resource, handle.value(QStringLiteral("name")).toString());
+        if (family.isEmpty())
+            return facts; // not known: it reads it
+        known = true;
+        qwen |= family == QLatin1String("Qwen-Image");
+    }
+    facts.editReadsTextEncoder = !known || qwen;
+    return facts;
+}
+
 // The handles node `path` reads: all of them on this machine (a local stage resolves every part of its model, modelFiles), and on a host
 // only the parts its stage reads there (helperStageReads).
 QList<QJsonObject> partsRead(const CompiledGraph &graph, const Registry &registry, const QString &path, const NodeType &type, bool onHost) {
@@ -255,11 +303,12 @@ QList<QJsonObject> partsRead(const CompiledGraph &graph, const Registry &registr
     } else {
         capabilities = type.capabilities.toObject().keys();
     }
+    const fugue_helper::StageFacts facts = stageFacts(graph, registry, path, handles);
     QList<QJsonObject> read;
     for (const QJsonObject &handle : std::as_const(handles)) {
         const QString resource = handle.value(QStringLiteral("resource")).toString();
         if (capabilities.isEmpty() || std::any_of(capabilities.cbegin(), capabilities.cend(), [&](const QString &capability) {
-                return helperStageReads(capability, resource);
+                return helperStageReads(capability, resource, facts);
             }))
             read.append(handle);
     }
@@ -268,10 +317,10 @@ QList<QJsonObject> partsRead(const CompiledGraph &graph, const Registry &registr
 
 } // namespace
 
-bool helperStageReads(const QString &capability, const QString &resource) {
+bool helperStageReads(const QString &capability, const QString &resource, const fugue_helper::StageFacts &facts) {
     if (!helperCapabilities().contains(capability))
         return true; // another provider's stage: whatever it is given
-    return fugue_helper::stageReads(capability.toStdString(), fugue_helper::partOfResource(resource.toStdString()));
+    return fugue_helper::stageReads(capability.toStdString(), fugue_helper::partOfResource(resource.toStdString()), facts);
 }
 
 QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins,

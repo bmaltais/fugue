@@ -1834,7 +1834,9 @@ A provider instance is a configured use of a provider module, stored in
     through its model links) runs on that one host; if the same file is also read on this computer or on another host, there is no replacement or other
     version: the row says "also uses" and the run stays refused.
   - **What a stage reads on a host** (`helper/src/stage_reads.h`, the one list for Fugue and the helper). A host is asked only for the parts of a model its
-    stages read there: only Text Encode reads the text encoders (text encoder, CLIP vision, tokenizer), only Text Encode and the Sampler the LoRAs, and
+    stages read there: only Text Encode reads the text encoders (text encoder, CLIP vision, tokenizer), and the Sampler of an edit (references) of
+    Qwen-Image or MOSS-Image, whose header the engine opens there to ask whether it has a vision tower (a model whose family Fugue cannot tell by its
+    name counts as one); only Text Encode and the Sampler the LoRAs; and
     every stage the diffusion model or checkpoint (the engine reads the model's family from its header) and the VAE (the Sampler takes the latent's shape
     from it). So a Sampler alone on a pod needs the diffusion model, the VAE and its LoRAs, not the text encoder. The job still names every part (the
     stages of a generation share one engine context on the host), and the helper stands in for a part the stage does not read and the host lacks. A stage

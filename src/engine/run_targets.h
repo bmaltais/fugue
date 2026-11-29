@@ -19,6 +19,7 @@
 #include "engine/model_library.h"
 #include "engine/providers.h"
 #include "engine/scheduler.h"
+#include "../../helper/src/stage_reads.h"
 
 namespace fugue {
 
@@ -94,10 +95,11 @@ struct HostModelNeed {
     QJsonObject handle;
 };
 // Whether a stage of `capability` that runs on a helper host, which does not share this machine's files, reads a model part of resource type
-// `resource` there: only Text Encode reads the text encoders (text encoder, CLIP vision, tokenizer), only Text Encode and the Sampler the
-// LoRAs; every stage reads the rest. A capability no helper serves reads every part. The job still names every part, and the helper stands in
-// for one it does not have and the stage does not read (helper/src/stage_reads.h, the one list): so a host needs only these.
-bool helperStageReads(const QString &capability, const QString &resource);
+// `resource` there: only Text Encode reads the text encoders (text encoder, CLIP vision, tokenizer), and the Sampler of an edit of a model
+// that reads them there (`facts`, stage_reads.h; with none, a plain sample); only Text Encode and the Sampler the LoRAs; every stage the
+// rest. A capability no helper serves reads every part. The job still names every part, and the helper stands in for one it does not have
+// and the stage does not read (helper/src/stage_reads.h, the one list): so a host needs only these.
+bool helperStageReads(const QString &capability, const QString &resource, const fugue_helper::StageFacts &facts = {});
 // The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads on its host (helperStageReads), through the links of its
 // Resource ports; nodes placed on "local" or nothing read none.
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);

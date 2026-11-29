@@ -3,7 +3,11 @@
 // A staged job (encode, sample, decode, vae_encode) names every part of its model in params.context, the same set for every stage of a
 // generation, so the stages share one engine context. The library's staged program keeps only the statements its result depends on
 // (fugue_stage.cpp, Rendered::cut), so a stage loads only some parts:
-//   - text.encode reads the text encoders (llm, t5xxl, clip_l, clip_g, clip_vision, the tokenizer); no other stage does.
+//   - text.encode reads the text encoders (llm, t5xxl, clip_l, clip_g, clip_vision, the tokenizer). So does latent.sample of an edit (the
+//     request has reference images) of Qwen Image or MOSS-Image: building its program, the library opens the text encoder's header to ask
+//     whether it has a vision tower (generation_image.cpp, prompt_has_vision, for Qwen Image other than Layered, and MOSS-Image other than
+//     its moss-image-edit layout, which this list does not tell apart). No other stage opens one: Wan's sample wants a clip_vision_path but
+//     only as a name (generation_video.cpp), its vision encoder is cut with the text encoder, and decode and vae_encode get no references.
 //   - the LoRAs go with text.encode and latent.sample only (Fugue sends them to those two).
 //   - every stage reads the diffusion model or the checkpoint (the model's family is read from its header) and the VAE (the sample takes
 //     the latent's shape from it; decode and vae_encode run it).
@@ -33,14 +37,26 @@ inline ModelPart partOfResource(const std::string &resource) {
     return resource == "fugue/lora" ? ModelPart::Lora : ModelPart::Other;
 }
 
+// The library's model names (sd_get_model_version_name, `fugue-helper --inspect`'s "version") whose edit sample reads the text encoder.
+inline bool editSampleReadsTextEncoder(const std::string &version) {
+    return version == "Qwen Image" || version == "Qwen Image 2.1" || version == "MOSS-Image";
+}
+
+// What else decides it, for a sample: whether the request has reference images (an edit), and whether the model is one whose edit sample
+// reads the text encoder (editSampleReadsTextEncoder; true when the model is not known).
+struct StageFacts {
+    bool references = false;
+    bool editReadsTextEncoder = true;
+};
+
 // Whether a stage of `capability` reads `part`. A capability that is no staged one (upscale, restore, anything else) reads all it is given.
-inline bool stageReads(const std::string &capability, ModelPart part) {
+inline bool stageReads(const std::string &capability, ModelPart part, const StageFacts &facts = {}) {
     const bool staged = capability == "text.encode" || capability == "latent.sample" || capability == "latent.decode" || capability == "latent.encode";
     if (!staged)
         return true;
     switch (part) {
     case ModelPart::TextEncoder:
-        return capability == "text.encode";
+        return capability == "text.encode" || (capability == "latent.sample" && facts.references && facts.editReadsTextEncoder);
     case ModelPart::Lora:
         return capability == "text.encode" || capability == "latent.sample";
     case ModelPart::Other:

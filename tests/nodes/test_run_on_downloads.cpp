@@ -248,6 +248,23 @@ private slots:
         QCOMPARE(itemNames(made.plan), read);
     }
 
+    // A Qwen-Image edit's Sampler on the pod reads the text encoder too: with references the engine opens its header there to ask whether
+    // it has a vision tower (stage_reads.h). So the pod is asked for it, and the helper never gets a stand-in it would open.
+    void anEditSamplerOfQwenImageReadsItsTextEncoder() {
+        Rig rig;
+        QJsonObject json = templateJson(QStringLiteral("camera-angles"));
+        QJsonObject graph = json.value("graph").toObject();
+        QJsonObject nodes = graph.value("nodes").toObject();
+        QJsonObject sample = nodes.value("sample_back").toObject();
+        sample.insert("provider", pod);
+        nodes.insert("sample_back", sample);
+        graph.insert("nodes", nodes);
+        json.insert("graph", graph);
+        const Planned made = plan(rig, loaded(json), QStringLiteral("camera-angles"));
+        QCOMPARE(made.check.pins, (QMap<QString, QString>{{"sample_back", pod}}));
+        QVERIFY(namesFor(made.needs, "sample_back").contains("qwen_2.5_vl_7b_fp8_scaled.safetensors"));
+    }
+
     // A stage the check says will not run (here: its style picture is not found, so Load Image fails and all after it are skipped) reads
     // nothing, here or on the pod: it does not count as a reader on this computer for want of a pin.
     void aStageThatWillNotRunReadsNothing() {
