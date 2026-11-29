@@ -23,8 +23,25 @@ Item {
     property bool showChip: true
     // Whether the cells draw their pictures (the map and overview tiers of the canvas draw boxes only).
     property bool full: true
+    // Choose Images waiting for you (#784): each cell gets a check in its corner, 6u square (24 px at the default size), which picks or
+    // un-picks it; a click on the rest of the cell only shows it. Space picks the item shown. `picked` in an item is the check's state.
+    property bool pickable: false
     signal selected(int index)
+    signal pickToggled(int index)
     signal pressed
+    activeFocusOnTab: pickable
+    Keys.onPressed: event => {
+        if (!pickable || count === 0)
+            return
+        if (event.key === Qt.Key_Space) {
+            pickToggled(Math.min(Math.max(current, 0), count - 1))
+        } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+            selected(Math.min(Math.max(current + (event.key === Qt.Key_Left ? -1 : 1), 0), count - 1))
+        } else {
+            return
+        }
+        event.accepted = true
+    }
 
     readonly property int count: items.length
     readonly property real cell: height
@@ -125,8 +142,43 @@ Item {
                 }
                 MouseArea {
                     anchors.fill: parent
-                    onPressed: strip.pressed()
+                    onPressed: { strip.pressed(); if (strip.pickable) strip.forceActiveFocus() }
                     onClicked: strip.selected(cellBox.at)
+                }
+                // The check: a corner of 6u, filled with the accent when picked, the well's hairline ring when not.
+                Item {
+                    objectName: "stripCheck" + cellBox.at
+                    visible: strip.pickable && strip.full && cellBox.made
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    width: 6 * strip.look.unit
+                    height: width
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: qsTr("Pick item %1").arg(cellBox.at + 1)
+                    Accessible.checked: cellBox.entry.picked === true
+                    Accessible.onPressAction: strip.pickToggled(cellBox.at)
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width * 0.7
+                        height: width
+                        radius: strip.look.smallCorner
+                        color: cellBox.entry.picked === true ? strip.look.accent : Qt.alpha(strip.look.popup, 0.8)
+                        border.width: 1
+                        border.color: cellBox.entry.picked === true ? strip.look.accent : strip.look.label
+                    }
+                    Glyph {
+                        anchors.centerIn: parent
+                        look: strip.look
+                        visible: cellBox.entry.picked === true
+                        name: "check"
+                        color: strip.look.light ? "white" : "black"
+                        font.pixelSize: Math.round(parent.width * 0.5)
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onPressed: strip.pressed()
+                        onClicked: strip.pickToggled(cellBox.at)
+                    }
                 }
             }
         }

@@ -2193,7 +2193,9 @@ private:
     Value resolveValue(NodeRun &n, const InputSpec &spec, const InputValue &written, bool &unknown) {
         switch (written.kind()) {
         case InputValue::Kind::Literal:
-            if (n.node->overridden.contains(spec.name)) // a held seed: the value this node used, as a drawn one is (CompiledNode::overridden)
+            // A held seed: the value this node used, as a drawn one is (CompiledNode::overridden). A node's own answer (Pause's approved and
+            // resume, Choose Images' picks) is not a drawn or held value: run.json does not record it (#784).
+            if (n.node->overridden.contains(spec.name) && !spec.internal)
                 n.autoValues.insert(spec.name, written.literal());
             return Value(written.literal());
         case InputValue::Kind::Resource:

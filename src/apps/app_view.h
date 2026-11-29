@@ -403,13 +403,15 @@ private:
             QStringList urls;
             QStringList picked;
             QJsonObject resolved; // node.waiting's `auto`
-            Document document; // the bound copy the run was started with
+            Document document; // the bound copy the run was started with (its `extra` is kept for the take); Continue binds the form again
             QString workflow;
+            QMap<QString, QJsonValue> seeds; // the seeds the run used, by form key: Continue binds those, not new ones
             bool valid() const { return !node.isEmpty(); }
         };
         Waiting waiting;
         Document lastDocument; // what run() started: the bound copy, and the file it came from
         QString lastWorkflow;
+        QMap<QString, QJsonValue> lastSeeds; // the seeds the last run() bound
         QString live = QStringLiteral("off"); // Live (#471): "off", "live" or "repeat"
         bool liveDirty = false;               // an input changed (or the last run ended in Repeat) and a run is owed
         QString storedFor;                    // the file the takes of History were read for

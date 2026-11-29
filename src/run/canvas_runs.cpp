@@ -270,7 +270,8 @@ QString CanvasRuns::runFromSelected() {
     return selected.size() == 1 ? startRun({}, false, keyFor(selected.first())) : QString();
 }
 
-QString CanvasRuns::startRun(const QString &target, bool first, const QString &from, const QList<InputOverride> &extra) {
+QString CanvasRuns::startRun(const QString &target, bool first, const QString &from, const QList<InputOverride> &extra,
+                             const QJsonObject &resolved, bool once) {
     const QString tab = currentTab();
     if (tab.isEmpty())
         return {};
@@ -279,7 +280,10 @@ QString CanvasRuns::startRun(const QString &target, bool first, const QString &f
     if (!from.isEmpty()) {
         // "Seed used" as each node showed it last, by path id: the nodes inside groups too.
         const QHash<QString, NodeView> &views = m_tabs[tab].nodes;
-        const auto seedUsed = [&views](const QString &path, const QString &input) -> std::optional<double> {
+        // A Continue knows what the paused run drew (node.waiting's `auto`), also for a node with no seed output (a Sampler).
+        const auto seedUsed = [&views, &resolved](const QString &path, const QString &input) -> std::optional<double> {
+            if (const QJsonValue drawn = resolved.value(path).toObject().value(input); drawn.isDouble())
+                return drawn.toDouble();
             bool ok = false;
             const double seed = views.value(path).values.value(input).toString().toDouble(&ok);
             return ok ? std::optional<double>(seed) : std::nullopt;
@@ -287,7 +291,7 @@ QString CanvasRuns::startRun(const QString &target, bool first, const QString &f
         held = m_canvas->widgets()->seedsToHold(from, seedUsed);
     }
     QString firstId;
-    for (int i = 0; i < m_batch; ++i) {
+    for (int i = 0; i < (once ? 1 : m_batch); ++i) { // a Continue is one run, whatever the batch
         const QString id = startOne(tab, target, first, from, held, extra);
         if (firstId.isEmpty())
             firstId = id;
@@ -345,7 +349,22 @@ QString CanvasRuns::continueNode(const QString &row) {
             return {};
     }
     // Run from here on the node, with the seeds before it held (3.4) and the node told to use the answer written in it, for this run only.
-    return startRun({}, false, key, {InputOverride{key, QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))}});
+    // What the paused run drew before the node is written back as overrides too, so the pictures looked at are the ones that go on.
+    QList<InputOverride> given;
+    for (auto node = found->resolved.begin(); node != found->resolved.end(); ++node) {
+        const QJsonObject inputs = node.value().toObject();
+        for (auto input = inputs.begin(); input != inputs.end(); ++input)
+            given.append(InputOverride{node.key(), input.key(), InputValue::fromJson(input.value())});
+    }
+    given.append(InputOverride{key, QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))});
+    const QJsonObject resolved = found->resolved;
+    // The node leaves "waiting" at once: its Continue is gone until the run says where it is (a second press starts nothing).
+    TabRuns &runs = m_tabs[tab];
+    runs.nodes[key].state = QStringLiteral("stale");
+    const QString id = startRun({}, false, key, given, resolved, true);
+    show(tab, key);
+    noteWaiting();
+    return id;
 }
 
 int CanvasRuns::waitingCount() const {
@@ -567,7 +586,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     };
     // The strip of a list result (12.7): a thumbnail and a state for each item, and the one the card has selected.
     // A node whose picture is hidden (#263) shows no strip either: its items have no thumbnails made.
-    if (view.items.size() >= 2 && (m_nodeInfo.value(node).picture || m_nodeInfo.value(node).followsInput())) {
+    if (view.items.size() >= 2 && (m_nodeInfo.value(node).picture || m_nodeInfo.value(node).followsInput() || view.state == QLatin1String("waiting"))) {
         QVariantList items;
         const bool chooses = view.state == QLatin1String("waiting") && m_nodeInfo.value(node).waits == QLatin1String("choose");
         const QStringList picks = chooses ? picksOf(row) : QStringList();
@@ -883,6 +902,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             const bool waiting = kind == QLatin1String("node.waiting");
             setState(waiting ? QStringLiteral("waiting") : event.value("frozen").toBool() ? QStringLiteral("frozen") : QStringLiteral("cached"));
             if (!inner) {
+                view.resolved = event.value("auto").toObject();
                 view.held.clear();
                 for (const QJsonValue &hash : event.value("held").toArray())
                     view.held << hash.toString();
@@ -1153,10 +1173,13 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
     if (runs.busy > 0 || runs.epoch != asked.epoch)
         return;
     QHash<QString, NodeView> next;
+    QSet<QString> waited; // the nodes the last run ended at: they keep waiting while the check says they would run (9.10)
     for (auto it = nodes.begin(); it != nodes.end(); ++it) {
       for (const QString &top : levelsOf(it.key())) {
         if (!next.contains(top)) {
             NodeView view = runs.nodes.value(top);
+            if (view.state == QLatin1String("waiting"))
+                waited.insert(top);
             // An error stays until the workflow is edited, a group's inner one too.
             const bool failed = aggregate(view) == QLatin1String("error") && !view.fromCheck;
             view.inner.clear();
@@ -1181,7 +1204,8 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         if (top != it.key()) {
             const bool failed = runs.nodes.value(top).inner.value(it.key()) == QLatin1String("error");
             view.inner.insert(it.key(), failed && !asked.edit ? QStringLiteral("error") : state);
-        } else if (view.state == QLatin1String("waiting") && state == QLatin1String("stale")) {
+        } else if (waited.contains(top) && state == QLatin1String("stale")) {
+            view.state = QStringLiteral("waiting");
             // The run ended at this node and it still has no answer to run with: the check does not know it waits (9.10).
         } else if (view.state != QLatin1String("error")) {
             view.state = state;

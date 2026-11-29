@@ -1166,7 +1166,7 @@ search, versions, groups, caching, the canvas and workflows treat all tiers alik
 | `widget` | One of the fixed set ([6.2](#62-widgets)). |
 | `syntax` | For a text input with the widget `line` or `multiline`: `dynamic-prompt` or `template`, the prompt syntax the text editors colour it by ([6.2](#62-widgets)). Another value, or `syntax` on another input, disables the node. |
 | `section`, `advanced` | Grouping on the node face; `advanced` inputs are collapsed. |
-| `internal` | Only on a built-in node's input: the face draws no row and no port for it; the node's own controls or a run write it (Pause's `approved` and `resume`, Choose Images' `picks`, [9.10](#910-waiting-for-a-person-pause-and-choose-images-784)). The value is in the file, the key and `fugue workflow describe` like any input's. |
+| `internal` | Only on a built-in node's input (a pack's manifest that uses it, or `shows`, is refused): the face draws no row and no port for it; the node's own controls or a run write it (Pause's `approved` and `resume`, Choose Images' `picks`, [9.10](#910-waiting-for-a-person-pause-and-choose-images-784)). The value is in the file, the key and `fugue workflow describe` like any input's. |
 | `role` | `mask` on an `image` input that takes a mask: the port is drawn hollow. Changes no compatibility ([14.4](#144-masking-and-inpainting-167)). The only value is `mask`, and only on an image port; anything else disables the node. |
 | `over` | For widget `mask` or `paint`: the image input it is painted over. |
 | `shown_when` | A condition on the node's other inputs; the face hides the row while it does not hold ([6.1.1](#611-rows-that-do-not-apply-shown_when)). |
@@ -3404,9 +3404,16 @@ everything downstream and lets the person queue again with the upstream cached. 
   command line.
 - **Continue** (the node's button and the App view's; no command or key) writes the answer in the node (Pause: `approved` = the hash of
   the value shown; Choose Images: `picks` as clicked, at least one) and queues **Run from here** on that node ([3.4](#34-what-runs)) with
-  `resume` = `stored` for that run only. Everything upstream is a cache hit, so only the node and what follows run. **Seeds stay put:** run
-  from here holds every seed upstream of the node that was randomized or incremented at the seed the shown result used, so a randomized
-  seed keeps the value it resolved to in the run that paused and Continue never makes new pictures ([3.4](#34-what-runs), run.json `auto`).
+  `resume` = `stored` for that run only. Everything upstream is a cache hit, so only the node and what follows run. **Run from here, and so
+  Continue, continues what is shown:** the compiler gives `resume` = `stored` to every Pause and Choose Images before the node it starts from
+  (`CompileOptions::from`; a node with an override or the command line's `pauses` keeps that), so a second pause in a row does not stop the
+  run at the first again. Each passes only when its stored answer fits the value it holds, else it waits (correct: what is before it changed).
+  A plain Run, and the nodes from the one run from here, keep their mode: an Always-pause node waits. **Seeds stay put:** Continue writes back
+  what the paused run drew before the node, `node.waiting`'s `auto`, as overrides (a Sampler has no seed output, so the shown results do not
+  hold its seed), and holds those seeds in the run's copy as Run from here does, so Increment does not advance again; a randomized seed keeps
+  the value it resolved to in the run that paused, Count included, and Continue never makes new pictures ([3.4](#34-what-runs), run.json `auto`).
+  run.json `auto` does not record the answer (`resume`, `approved`, `picks`). One press is one run, whatever the batch count: the node leaves
+  `waiting` at once and has no Continue until the run says where it is.
   A plain Run is not a Continue: it draws new seeds as ever, the new pictures do not match the stored picks, and the node waits again
   (ComfyUI's behaviour with a randomized seed: the person is shown new images). After a restart of Fugue the shown results are gone, so
   Continue holds nothing: with a fixed seed it is the same pictures, with a randomized one the node waits again, with the picks shown
@@ -3427,17 +3434,19 @@ everything downstream and lets the person queue again with the upstream cached. 
 - **On the canvas** (`CanvasRuns`, `NodeAction.qml`). A node the run ended at has the state `waiting`: the header says "Waiting for you" with the
   `pause` glyph, the run pill (with no run going and no error) says "Waiting for you", and the node shows what it holds as a sink does: Pause its
   value (a picture, a text excerpt), Choose Images its pictures as the strip of a list result ([12.7](#127-inspection)) under the picture. Under them is the node's row (`NodeList::ActionRect`, 8u): what it asks of you at the left and **Continue** at the
-  right. On a Choose Images, **a click on a cell of the strip picks it** (the strip's own accent ring, `picked`; the picture shows big;
-  a second click takes the pick back) and writes the pick in the node by the picture's hash (`CanvasRuns::togglePick`, an edit of the
+  right. On a Choose Images the strip is 12u high and **each cell has a check in its corner**, 6u square (24 px at the default size), which picks or
+  takes back the pick (the accent fill and a check mark; Tab reaches the strip, Space picks the picture shown, Left and Right step). A click
+  on the rest of the cell only shows that picture. A pick is written the pick in the node by the picture's hash (`CanvasRuns::togglePick`, an edit of the
   workflow like any widget's); "Click the ones to keep" shows until one is picked, and then "2 of 4 picked"; Continue is dimmed
-  until one is picked (a Choose Images with one picture needs no pick: Continue takes it). **Continue** (`CanvasRuns::continueNode`) writes
+  until one is picked (a Choose Images with one picture needs no pick: Continue takes it). The strip and the checks show whatever the picture mode says: a node waiting shows its pictures even when its picture is hidden (#263). **Continue** (`CanvasRuns::continueNode`) writes
   Pause's approval, or the picks, in the node and starts **Run from here** on it with `resume` = `stored` as an override of that run, so the
   seeds before the node are held at what the paused run used (3.4). The pause does not outlast an edit upstream: the check keeps the node
   `waiting` while it would still run, and a node whose answer now fits shows what the check says.
 - **App view** ([12.17](#1217-the-app-view-385-epic-397)). The run that ends at a Pause or Choose Images shows the node over the result: the pictures as a
-  grid (a click picks, the accent ring), a Pause's text, what it asks and **Continue**. Continue starts the same bound copy of the app again
-  from the node (`RunRequest::from`), with the answer, `resume` = `stored` and what the run drew before the node (`node.waiting`'s `auto`) as
-  overrides, so the seeds the form drew are the same and the pictures looked at go on. The paused take becomes the continued run's take. A node
+  grid (a click picks, the accent ring), a Pause's text, what it asks and **Continue**. Continue binds the form **as it is now** (a field changed after the pause, an upscale factor, takes effect; one before the node, the
+  prompt, changes what the node holds, so its answer does not fit and it waits again), with the seeds the paused run used, and starts again
+  from the node (`RunRequest::from`) with the answer, `resume` = `stored` and what the run drew before the node (`node.waiting`'s `auto`) as
+  overrides, so the pictures looked at go on. A run that ended waiting is not repeated: Repeat owes no run until Continue. The paused take becomes the continued run's take. A node
   inside a group is reached by its path id. A run that ended waiting and is then left (another run, a restart) keeps no pending question.
 - **Not built:** a timeout, a Cancel button on the node (the run has ended; leave the workflow as it is), picking by dragging order,
   Pause as a time delay, several pauses answered at once (each node waits, and each has its Continue; a run that reaches two waits at both).

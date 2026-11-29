@@ -67,6 +67,11 @@ Errors Registry::add(const NodeType &type) {
     for (const InputSpec &input : std::as_const(declared))
         if (input.type.takesList && !builtin)
             fail(QStringLiteral("input %1 has \"takes_list\", which only built-in fugue/ nodes may use.").arg(input.name), input.name);
+    for (const InputSpec &input : std::as_const(declared))
+        if (input.internal && !builtin)
+            fail(QStringLiteral("input %1 has \"internal\", which only built-in fugue/ nodes may use.").arg(input.name), input.name);
+    if (!type.shows.isEmpty() && !builtin)
+        fail(QStringLiteral("\"shows\" is only for built-in fugue/ nodes."));
     for (const OutputSpec &output : type.outputs) {
         if (output.type.type.isAny()) {
             if (!builtin)

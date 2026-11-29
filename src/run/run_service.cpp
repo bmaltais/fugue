@@ -962,7 +962,8 @@ private:
             m_itemThumbs.clear();
         QJsonObject thumbnails;
         // A live frame is made for a hidden picture too: the card shows it while the node runs.
-        if (kind != QLatin1String("node.preview") && skip.contains(e.value("node").toString()))
+        // A node waiting for you shows its pictures whatever the picture mode says: they are what is picked from (#784).
+        if (kind != QLatin1String("node.preview") && kind != QLatin1String("node.waiting") && skip.contains(e.value("node").toString()))
             return e;
         if (kind == QLatin1String("node.preview")) {
             QJsonObject image = e.value("image").toObject();

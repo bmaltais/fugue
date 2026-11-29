@@ -1318,10 +1318,10 @@ CompiledGraph Compiler::shape() {
 
     // Only what a sink, or the target, needs (3.4).
     QStringList roots;
+    QSet<QString> below; // "run from here": from and everything after it
     if (!m_options.target.isEmpty()) {
         roots << ends;
     } else {
-        QSet<QString> below; // "run from here": from and everything after it
         if (!ends.isEmpty()) {
             QHash<QString, QStringList> readers;
             for (const Flat &flat : live)
@@ -1377,6 +1377,11 @@ CompiledGraph Compiler::shape() {
         node.frozen = flat.frozen;
         node.lazyDropped = flat.lazyDropped;
         node.overridden = flat.overridden;
+        // Run from here continues what is shown (#784): a Pause or Choose Images before the node uses the answer stored in it, and waits
+        // again only when that answer no longer fits what it holds. A plain run, and the nodes from here on, keep their own mode.
+        if (!m_options.from.isEmpty() && !below.contains(flat.path) && !node.inputs.contains(QStringLiteral("resume")))
+            if (const InputSpec *resume = flat.spec().input(QStringLiteral("resume")); resume && resume->internal)
+                node.inputs.insert(resume->name, InputValue::literal(QStringLiteral("stored")));
         graph.nodes[flat.path] = node;
     }
     return graph;

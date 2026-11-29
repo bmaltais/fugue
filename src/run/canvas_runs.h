@@ -208,6 +208,7 @@ private:
         QString notice; // a check's word on why the node cannot run now, and the fix (8.5)
         QString runsOn; // "<service> (<host>)" when a check routed the node off this machine (#404)
         QString predictedSize; // "1024 × 1024": the size its picture will have, from the check (#601); empty when not known
+        QJsonObject resolved;  // a waiting node (9.10): what the run drew before it, {path: {input: value}} (node.waiting's `auto`)
         QStringList held;      // a waiting node (9.10): the content hashes of what it holds, in item order
         QList<ItemView> items; // the items of a list result, or empty for a single value; the strip needs two or more
         bool itemsStale = false; // `items` are the last run's: the first item event or progress of this run makes them placeholders
@@ -248,7 +249,8 @@ private:
     QString rowFor(const QString &key) const;
     QString keyFor(const QString &node) const;
     static qreal progressOf(const NodeView &view);
-    QString startRun(const QString &target, bool first, const QString &from = {}, const QList<fugue::InputOverride> &extra = {});
+    QString startRun(const QString &target, bool first, const QString &from = {}, const QList<fugue::InputOverride> &extra = {},
+                     const QJsonObject &resolved = {}, bool once = false);
     QString startOne(const QString &tab, const QString &target, bool first, const QString &from,
                      const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {});
     // The hashes picked on a waiting node, read from its `picks` input.

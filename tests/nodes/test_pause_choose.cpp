@@ -346,6 +346,77 @@ private slots:
         QCOMPARE(kept.outcome.status, RunStatus::Ok);
     }
 
+    // Two pauses in a row: Continue on the second keeps the first's stored answer, so the run finishes, and Run from here after an
+    // Always-pause node passes it, while a plain run still stops there.
+    void twoPausesInARowFinishAfterTwoContinues() {
+        World world;
+        addTypes(world);
+        const QByteArray graph =
+            "{'src': {'type': 'fugue/text', 'inputs': {'text': 'x'}},"
+            " 'one': {'type': 'fugue/pause', 'inputs': {'value': {'from': 'src.text'}}},"
+            " 'two': {'type': 'fugue/pause', 'inputs': {'value': {'from': 'one.value'}}},"
+            " 'tail': {'type': 'fugue/join', 'inputs': {'a': {'from': 'two.value'}, 'b': '!'}},"
+            " 'out': {'type': 'fugue/save', 'inputs': {'value': {'from': 'tail.text'}}}}";
+        const Ran first = world.run(compileWith(world, graph));
+        QCOMPARE(first.outcome.waiting, QStringList{QStringLiteral("one")});
+        const QString hash = heldBy(first, "one").value(0);
+        // The canvas wrote the first answer in the node; Continue runs from it.
+        const QJsonObject answered{{"one", QJsonObject{{"inputs", QJsonObject{{"approved", hash}}}}}};
+        const Ran second = world.run(compileWith(world, graph, continueOptions("one", {literal("one", "resume", "stored")}), answered));
+        QCOMPARE(second.outcome.waiting, QStringList{QStringLiteral("two")});
+        // Continue on the second: the first, upstream, uses its answer without being told.
+        const Ran third = world.run(compileWith(world, graph, continueOptions("two", {literal("two", "approved", hash), literal("two", "resume", "stored")}), answered));
+        QVERIFY(third.outcome.waiting.isEmpty());
+        QCOMPARE(third.outcome.outputs.value("tail").value("text").text(), QStringLiteral("x!"));
+        // Run from here after an Always-pause node: the node before it is not asked again.
+        const Ran from = world.run(compileWith(world, graph, continueOptions("tail", {}), {{"one", QJsonObject{{"inputs", QJsonObject{{"approved", hash}}}}},
+                                                                                            {"two", QJsonObject{{"inputs", QJsonObject{{"approved", hash}}}}}}));
+        QVERIFY(from.outcome.waiting.isEmpty());
+        // A plain run stops at the first Always-pause node whatever is stored.
+        const Ran plain = world.run(compileWith(world, graph, {}, {{"one", QJsonObject{{"inputs", QJsonObject{{"approved", hash}}}}},
+                                                                    {"two", QJsonObject{{"inputs", QJsonObject{{"approved", hash}}}}}}));
+        QCOMPARE(plain.outcome.waiting, QStringList{QStringLiteral("one")});
+    }
+
+    // The waiting event carries what the run drew before the node, also from a node with no seed output (a Sampler), and run.json does
+    // not record the node's own answer.
+    void theWaitingEventCarriesWhatWasDrawnAndRunJsonLeavesOutTheAnswer() {
+        World world;
+        addTypes(world);
+        world.type("fugue/blind",
+                   "'inputs': [{'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999}],"
+                   "'outputs': [{'name': 'images', 'type': 'image', 'list': true}]",
+                   [](const NodeContext &context) -> Result<Values> {
+                       const auto made = MediaHandle::fromImage((vips::VImage::black(8, 6) + double(qint64(context.input("seed").number()) % 256)).cast(VIPS_FORMAT_UCHAR));
+                       if (!made)
+                           return made.error();
+                       return Values{{"images", Value::list({Value(made.value())})}};
+                   });
+        const QByteArray graph =
+            "{'b': {'type': 'fugue/blind', 'inputs': {'seed': {'auto': 'random'}}},"
+            " 'choose': {'type': 'fugue/choose-images', 'inputs': {'images': {'from': 'b.images'}}}}";
+        const Ran ran = world.run(compileWith(world, graph));
+        QJsonObject auto_;
+        for (const QJsonObject &event : ran.events)
+            if (event.value("event").toString() == QLatin1String("node.waiting"))
+                auto_ = event.value("auto").toObject();
+        QCOMPARE(auto_.value("b").toObject().value("seed").toInteger(), qint64(1000));
+        const Ran again = world.run(compileWith(world, graph, continueOptions("choose", {literal("choose", "resume", "stored"), literal("choose", "picks", "[]")})));
+        QVERIFY(!again.state.value("auto").toObject().contains("choose"));
+    }
+
+    // The internal inputs and `shows` are for built-in nodes: a pack's manifest that uses them is refused, so the compiler never gives
+    // a pack node a `resume`.
+    void aPackManifestCannotUseInternalInputsOrShows() {
+        World world;
+        const QByteArray internal = "{'manifest': 1, 'id': 'acme/ask', 'version': '1.0.0', 'name': 'Ask', 'runtime': {'kind': 'builtin'},"
+                                    " 'inputs': [{'name': 'resume', 'type': 'text', 'default': '', 'internal': true}], 'outputs': []}";
+        QVERIFY(hasErrors(world.registry.addManifest(json(internal))));
+        const QByteArray shows = "{'manifest': 1, 'id': 'acme/see', 'version': '1.0.0', 'name': 'See', 'runtime': {'kind': 'builtin'}, 'sink': true,"
+                                 " 'shows': ['a'], 'inputs': [{'name': 'a', 'type': 'text'}], 'outputs': []}";
+        QVERIFY(hasErrors(world.registry.addManifest(json(shows))));
+    }
+
     void theCompilerKeepsTheDocumentAndGivesTheAnswerToTheKeyOnly() {
         World world;
         addTypes(world);

@@ -700,6 +700,10 @@ void CanvasModel::layOut(NodeRow &row) const {
     const bool hasThumbnail = run != m_run.constEnd() && !run->thumbnail.isEmpty();
     // A list result shows a strip of its items under the picture (12.7): a row of small squares, 6u high, 1u under the picture.
     const bool hasStrip = run != m_run.constEnd() && run->items.size() >= 2;
+    // The strip is 6u high; one with checks to pick by (Choose Images waiting, #784) is 12u, so a cell holds a 6u check and still shows the picture.
+    const auto stripUnits = [&](const QHash<QString, RunInfo>::const_iterator &at) {
+        return at != m_run.constEnd() && !at->action.isEmpty() && !at->items.isEmpty() && at->items.first().toMap().contains("picked") ? 12 : 6;
+    };
     const qreal maxTall = qRound(40 * unit());
     const qreal textWidth = row.width - 10 * unit(); // the well's inset and padding, both sides
     bool canGrow = hasThumbnail; // an item takes what a pinned height adds
@@ -814,14 +818,14 @@ void CanvasModel::layOut(NodeRow &row) const {
             row.thumbnail = QRectF(inset, top + m_padTop, width, height + extra);
             top = row.thumbnail.bottom();
             if (hasStrip) {
-                row.strip = QRectF(inset, top + unit(), width, qRound(6 * unit()));
+                row.strip = QRectF(inset, top + unit(), width, qRound(stripUnits(run) * unit()));
                 top = row.strip.bottom();
             }
             if (row.groupSize > 0)
                 top += m_rowHeight;
         } else if (hasStrip) {
             // No picture yet (the first items are still to come): the strip alone, under the rows.
-            row.strip = QRectF(m_thumbInset, top + m_padTop, row.width - 2 * m_thumbInset, qRound(6 * unit()));
+            row.strip = QRectF(m_thumbInset, top + m_padTop, row.width - 2 * m_thumbInset, qRound(stripUnits(run) * unit()));
             top = row.strip.bottom();
         } else if (grows && extra > 0) {
             // The last multiline input is taller; what is below it moves down, section headers too.

@@ -753,12 +753,10 @@ Item {
                     items: node.items
                     current: node.item
                     full: face.full
-                    // A node the run ended at (Choose Images) takes a click as a pick as well (9.10): the picture shows big, ringed when picked.
-                    onSelected: index => {
-                        node.canvasModel.setItem(node.nodeId, index)
-                        if (node.runState === "waiting")
-                            App.runs.togglePick(node.nodeId, index)
-                    }
+                    // A node the run ended at (Choose Images, 9.10): the check in a cell's corner picks it; a click elsewhere on the cell shows it.
+                    pickable: node.runState === "waiting" && node.items.length > 0 && node.items[0].picked !== undefined
+                    onSelected: index => node.canvasModel.setItem(node.nodeId, index)
+                    onPickToggled: index => App.runs.togglePick(node.nodeId, index)
                     onPressed: node.canvasModel.select([node.nodeId])
                 }
             }

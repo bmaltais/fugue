@@ -11,13 +11,17 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <vips/vips8>
+
 #include <memory>
 
 #include "../test_home_guard.h"
 #include "../test_paths.h"
+#include "../window_grab.h"
 #include "canvas_app.h"
 #include "engine/fake_provider.h"
 #include "engine/media.h"
+#include "engine/vips.h"
 #include "engine/node_kernel.h"
 #include "engine/pack_loader.h"
 #include "run/canvas_runs.h"
@@ -53,6 +57,28 @@ void addManyPicturesType(fugue::Registry &registry) {
     Q_ASSERT(errors.isEmpty());
 }
 
+// A Sampler's shape: a randomized seed input and a Count, one picture per item at seed + i, and no seed output, so what the run drew is
+// not among its outputs. A picture is a gray of its seed: another seed, other pictures.
+class SeededPicture : public fugue::NodeKernel {
+public:
+    fugue::Result<fugue::Values> run(const fugue::NodeContext &context) override {
+        const auto made = fugue::MediaHandle::fromImage(
+            (vips::VImage::black(16, 12) + double(qint64(context.input("seed").number()) % 256)).cast(VIPS_FORMAT_UCHAR));
+        if (!made)
+            return made.error();
+        return fugue::Values{{"image", fugue::Value(made.value())}};
+    }
+};
+
+void addSeededPictureType(fugue::Registry &registry) {
+    const fugue::Errors errors = registry.addManifest(QJsonDocument::fromJson(
+        R"({"manifest": 1, "id": "fugue/seeded-picture", "version": "1.0.0", "name": "Seeded picture", "runtime": {"kind": "builtin"},
+            "inputs": [{"name": "seed", "type": "number", "integer": true, "widget": "seed", "min": 0, "max": 9999, "default": 0},
+                       {"name": "count", "type": "number", "integer": true, "min": 1, "max": 16, "default": 1, "count_of": "seed"}],
+            "outputs": [{"name": "image", "type": "image"}]})").object());
+    Q_ASSERT(errors.isEmpty());
+}
+
 QList<QJsonObject> fourPictures(const QString &dir) {
     QList<QJsonObject> pictures;
     for (int i = 0; i < 4; ++i) {
@@ -76,10 +102,12 @@ struct RunApp {
     std::unique_ptr<RunService> service;
     std::unique_ptr<CanvasRuns> runs;
 
-    RunApp(const QByteArray &graph, const QList<QJsonObject> &pictures) : app(load(graph)) {
+    RunApp(const QByteArray &graph, const QList<QJsonObject> &pictures, const Look &look = {}) : app(load(graph), {}, look) {
         RunSetup setup;
         addManyPicturesType(app.registry);
+        addSeededPictureType(app.registry);
         setup.addNodeTypes = [](fugue::Registry &registry) {
+            addSeededPictureType(registry);
             fugue::nodes::addBuiltinNodeTypes(registry);
             fugue::loadInstalledPacks(registry);
             addManyPicturesType(registry);
@@ -87,6 +115,7 @@ struct RunApp {
         setup.addKernels = [pictures](fugue::Kernels &kernels) {
             fugue::nodes::addBuiltinKernels(kernels);
             kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures));
+            kernels.add("fugue/seeded-picture", std::make_shared<SeededPicture>());
         };
         auto *self = this;
         setup.registerProviders = [self](fugue::Registry &registry) {
@@ -124,6 +153,14 @@ struct RunApp {
         return {};
     }
     QString state(const QString &node) const { return role(node, NodeList::RunState).toString(); }
+    // A click on the check in the corner of strip cell `index`, as a person makes it: through the window.
+    bool clickCheck(int index) {
+        QQuickItem *check = item(app.window->contentItem(), QStringLiteral("stripCheck%1").arg(index));
+        if (!check || !check->isVisible())
+            return false;
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, check->mapToScene(QPointF(check->width() / 2, check->height() / 2)).toPoint());
+        return true;
+    }
     QStringList pickedOf(const QString &node) const {
         QStringList picked;
         const QVariantList items = role(node, NodeList::Items).toList();
@@ -151,6 +188,8 @@ class TestPauseChooseWindow : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() { QVERIFY(fugue::initVips()); }
+
     void theRunEndsAtChooseImagesThePicksAreWrittenByHashAndContinueRunsTheRest() {
         QTemporaryDir files;
         RunApp r(kGraph, fourPictures(files.path()));
@@ -175,26 +214,47 @@ private slots:
         // Continue with nothing picked does nothing.
         QVERIFY(r.runs->continueNode("choose").isEmpty());
 
-        // Two clicks on the strip: the ring, the count and the answer in the node, by the pictures' hashes.
-        QVERIFY(r.runs->togglePick("choose", 1));
-        QVERIFY(r.runs->togglePick("choose", 3));
-        QCOMPARE(r.pickedOf("choose"), (QStringList{"1", "3"}));
+        // A click on the check in a cell's corner picks it: the ring, the count and the answer in the node, by the pictures' hashes.
+        // The check is at least 24 px, and a click on the cell elsewhere only shows the picture.
+        QTRY_VERIFY(item(r.app.window->contentItem(), "stripCheck1"));
+        QVERIFY(item(r.app.window->contentItem(), "stripCheck1")->width() >= 24);
+        QVERIFY(r.clickCheck(1));
+        QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"1"}));
+        QVERIFY(r.clickCheck(3));
+        QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"1", "3"}));
+        QCOMPARE(r.role("choose", NodeList::Item).toInt(), 0); // picking did not move the picture shown
         QCOMPARE(r.role("choose", NodeList::Action).toMap().value("enabled").toBool(), true);
         QCOMPARE(r.role("choose", NodeList::Action).toMap().value("text").toString(), QStringLiteral("2 of 4 picked"));
         const QJsonArray written = QJsonDocument::fromJson(r.app.model.document().graph.nodes.value("choose").inputs.value("picks").literal().toString().toUtf8()).array();
         QCOMPARE(written.size(), 2);
         QVERIFY(written.at(0).toString().startsWith("sha256:"));
-        // A click again takes the pick back.
-        QVERIFY(r.runs->togglePick("choose", 3));
-        QCOMPARE(r.pickedOf("choose"), (QStringList{"1"}));
-        QVERIFY(r.runs->togglePick("choose", 3));
-
-        // The strip's cell is a real item of the window and a click on it picks (the Continue chip is there too).
+        // A click again takes the pick back, and one on the cell itself shows that picture without picking.
+        QVERIFY(r.clickCheck(3));
+        QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"1"}));
+        QVERIFY(r.clickCheck(3));
+        QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"1", "3"}));
+        QQuickItem *cell = item(r.app.window->contentItem(), "stripItem2");
+        QVERIFY(cell);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, cell->mapToScene(QPointF(cell->width() / 4, cell->height() * 3 / 4)).toPoint());
+        QTRY_COMPARE(r.role("choose", NodeList::Item).toInt(), 2);
+        QCOMPARE(r.pickedOf("choose"), (QStringList{"1", "3"}));
         QTRY_VERIFY(item(r.app.window->contentItem(), "continueButton"));
 
+        // A check after the edit (the picks are one) does not take the waiting away: the node still has no answer to run with.
+        {
+            QSignalSpy applied(r.runs.get(), &CanvasRuns::checkApplied);
+            r.runs->checkNow();
+            QVERIFY(applied.wait(5000));
+            QCOMPARE(r.state("choose"), QStringLiteral("waiting"));
+            QVERIFY(r.role("choose", NodeList::ActionRect).toRectF().width() > 0);
+        }
+
+        // Continue is one press: the node leaves "waiting" at once, and a second press starts nothing.
         // Continue: only what follows runs, over the two pictures that were picked.
         const QString run = r.runs->continueNode("choose");
         QVERIFY(!run.isEmpty());
+        QCOMPARE(r.state("choose"), QStringLiteral("stale"));
+        QVERIFY(r.runs->continueNode("choose").isEmpty());
         QTRY_COMPARE(finished.size(), 2);
         QCOMPARE(finished.last().at(1).toString(), QStringLiteral("ok"));
         QCOMPARE(r.state("choose"), QStringLiteral("cached"));
@@ -203,6 +263,88 @@ private slots:
         QCOMPARE(r.runs->waitingCount(), 0);
         QVERIFY(r.role("choose", NodeList::ActionRect).toRectF().isEmpty());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Continue must not make new pictures when the seed is a Sampler's: a randomized seed and a Count of 4 on a node that has no seed
+    // output. The paused run's `auto` is held, so the picks still match and the node does not wait again.
+    void aSamplersRandomSeedAndCountStayPutAcrossContinue() {
+        QTemporaryDir files;
+        const QByteArray graph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "sam": {"type": "fugue/seeded-picture", "version": "1.0.0", "inputs": {"seed": {"auto": "random"}, "count": 4}},
+    "choose": {"type": "fugue/choose-images", "version": "1.0.0", "inputs": {"images": {"from": "sam.image"}}},
+    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "choose.images"}, "width": 32, "height": 24}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
+  }},
+  "layout": {"nodes": {"sam": {"pos": [0, 0]}, "choose": {"pos": [300, 0]}, "rz": {"pos": [700, 0], "picture": "show"}, "show": {"pos": [1000, 0]}}}
+})";
+        RunApp r(graph, {});
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(r.state("choose"), QStringLiteral("waiting"));
+        QCOMPARE(r.role("choose", NodeList::Items).toList().size(), 4);
+        QVERIFY(r.runs->togglePick("choose", 0));
+        QVERIFY(r.runs->togglePick("choose", 2));
+        QVERIFY(!r.runs->continueNode("choose").isEmpty());
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(r.state("choose"), QStringLiteral("cached")); // not waiting again for new pictures
+        QCOMPARE(r.role("rz", NodeList::Items).toList().size(), 2);
+        QCOMPARE(r.runs->waitingCount(), 0);
+    }
+
+    // A Choose Images whose picture is hidden (#263) still shows its strip, its checks and its Continue row while it waits.
+    void aHiddenPictureStillShowsTheStripAndThePicks() {
+        QTemporaryDir files;
+        QByteArray graph = kGraph;
+        graph.replace(R"("choose": {"pos": [300, 0]})", R"("choose": {"pos": [300, 0], "picture": "hide"})");
+        RunApp r(graph, fourPictures(files.path()));
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(r.state("choose"), QStringLiteral("waiting"));
+        QCOMPARE(r.role("choose", NodeList::Items).toList().size(), 4);
+        QVERIFY(r.role("choose", NodeList::StripRect).toRectF().width() > 0);
+        QTRY_VERIFY(item(r.app.window->contentItem(), "stripCheck0"));
+        QVERIFY(r.clickCheck(0));
+        QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"0"}));
+        // Space picks the picture shown, from the strip's own focus.
+        QQuickItem *strip = item(r.app.window->contentItem(), "itemStrip");
+        QVERIFY(strip);
+        strip->forceActiveFocus();
+        QTest::keyClick(r.app.window, Qt::Key_Space);
+        QTRY_COMPARE(r.pickedOf("choose"), (QStringList{}));
+    }
+
+    // Not a check: with FUGUE_SHOT_DIR set, saves the waiting node in a light and a dark theme.
+    void saveTheWaitingNodeInALightAndADarkTheme() {
+        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
+        QDir().mkpath(dir);
+        for (const QString &theme : {QStringLiteral("catppuccin-latte"), QStringLiteral("catppuccin")}) {
+            QTemporaryDir files;
+            RunApp r(kGraph, fourPictures(files.path()), Look{theme, 8});
+            QVERIFY(r.app.open());
+            QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+            r.app.key(Qt::Key_Return, Qt::ControlModifier);
+            QTRY_COMPARE(finished.size(), 1);
+            QTRY_VERIFY(item(r.app.window->contentItem(), "stripCheck1"));
+            QVERIFY(r.clickCheck(0));
+            QVERIFY(r.clickCheck(1));
+            QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"0", "1"}));
+            QSignalSpy applied(r.runs.get(), &CanvasRuns::checkApplied);
+            r.runs->checkNow();
+            QVERIFY(applied.wait(5000));
+            QCOMPARE(r.state("choose"), QStringLiteral("waiting"));
+            QTest::qWait(300);
+            const QImage shot = test_support::grab(r.app.window);
+            QVERIFY(!shot.isNull());
+            QVERIFY(shot.save(QStringLiteral("%1/waiting-choose-%2.png").arg(dir, theme)));
+        }
     }
 };
 
