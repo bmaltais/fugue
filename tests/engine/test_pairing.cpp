@@ -544,6 +544,16 @@ private slots:
         QCOMPARE(back.port, 7000);
         QCOMPARE(back.models, (QStringList{QStringLiteral("/a"), QStringLiteral("/b")}));
         QCOMPARE(back.backend, QStringLiteral("cuda"));
+        // The fetch cache of a unit (the gx10's: --cache %h/fugue-cache --cache-max 100) is kept by a rewrite, not dropped as extra.
+        const UnitExec cached = parseUnitExec(QStringLiteral("[Service]\nExecStart=%h/.local/lib/fugue/fugue-helper-cuda --serve-http --listen 100.64.0.1 "
+                                                             "--port 8787 --key-file %h/k --models %h/m --cache %h/fugue-cache --cache-max 100 --odd\n"),
+                                              QStringLiteral("/home/bob"));
+        QCOMPARE(cached.kept, (QStringList{QStringLiteral("--cache"), QStringLiteral("/home/bob/fugue-cache"), QStringLiteral("--cache-max"), QStringLiteral("100")}));
+        QCOMPARE(cached.extra, QStringList{QStringLiteral("--odd")});
+        const UnitExec again = parseUnitExec(pairUnitText(QStringLiteral("/h/.local/lib/fugue/fugue-helper-cuda"), QStringLiteral("100.64.0.1"), 8787,
+                                                          {QStringLiteral("/a")}, QStringLiteral("/h/k"), cached.kept), QStringLiteral("/h"));
+        QCOMPARE(again.kept, cached.kept);
+        QVERIFY(again.extra.isEmpty());
     }
 
     void sshIsStartedSafely() {
