@@ -940,6 +940,7 @@ private slots:
     void aProcessRunningTheInstalledHelperIsFoundOnTheHost() {
         const QString home = newHost(QStringLiteral("procs"));
         ScratchShell shell(home, m_bin);
+        shell.scanProcesses = true;
         const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
         writeFile(bin, "#!/bin/sh\nexec sleep 30\n", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         QVERIFY(detectRemote(shell, {})->running.isEmpty());

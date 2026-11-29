@@ -30,6 +30,9 @@ class ScratchShell : public fugue::RemoteShell {
 public:
     ScratchShell(const QString &home, const QString &bin) : m_home(home), m_bin(bin) {}
     bool failSwitch = false; // the switch step stops right after it has moved the libraries
+    // detect's "is the helper running" scan forks `readlink` once per process of this machine (0.5 s with a few hundred), on every detect
+    // after an install. Only the test of that scan keeps it whole; the others look at this shell's own /proc entry.
+    bool scanProcesses = false;
     bool dropSwitch = false; // ssh dies before the switch step runs: it answers 255 and the command never reaches the host
     fugue::RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override {
         QString toRun = command;
@@ -40,6 +43,8 @@ public:
             dropped.err = QStringLiteral("Connection reset by peer");
             return dropped;
         }
+        if (!scanProcesses)
+            toRun.replace(QStringLiteral("/proc/[0-9]*/exe"), QStringLiteral("/proc/self/exe"));
         if (failSwitch && toRun.contains(QStringLiteral("chmod 755")))
             toRun.replace(QStringLiteral("chmod 755"), QStringLiteral("false chmod 755"));
         QProcess process;
