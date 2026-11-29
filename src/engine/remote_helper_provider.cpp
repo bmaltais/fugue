@@ -335,7 +335,120 @@ void RemoteHelperProvider::learn(const QJsonObject &described) {
     m_described = true;
 }
 
+namespace {
+
+// The ids (of this provider) of the jobs whose output an input of `request` names: {"job", "output"} (engine/remote_data.h jobFileOf).
+QStringList linkedJobsOf(const JobRequest &request) {
+    QStringList jobs;
+    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
+        const QJsonArray items = it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()};
+        for (const QJsonValue &item : items)
+            if (const QString job = item.toObject().value(QStringLiteral("job")).toString(); !job.isEmpty() && !jobs.contains(job))
+                jobs.append(job);
+    }
+    return jobs;
+}
+
+// `request` with every {"job": <this provider's id>, "output"} named the host's id for that job.
+JobRequest withHostJobs(JobRequest request, const QHash<QString, QString> &hostJobs) {
+    const auto host = [&hostJobs](const QJsonValue &value) {
+        QJsonObject object = value.toObject();
+        if (object.contains(QStringLiteral("job")))
+            object.insert(QStringLiteral("job"), hostJobs.value(object.value(QStringLiteral("job")).toString()));
+        return QJsonValue(object);
+    };
+    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
+        if (it.value().isArray()) {
+            QJsonArray items;
+            for (const QJsonValue &item : it.value().toArray())
+                items.append(host(item));
+            it.value() = items;
+        } else {
+            it.value() = host(it.value());
+        }
+    }
+    return request;
+}
+
+} // namespace
+
 void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
+    if (const QStringList linked = linkedJobsOf(request); !linked.isEmpty())
+        return submitLinked(request, linked, std::move(reply));
+    submitAs({}, request, std::move(reply));
+}
+
+// A job that reads the output of jobs queued on this host (linked jobs, helper/README.md): it has an id of its own at once ("link-N"), so the
+// scheduler can cancel and watch it, and goes to the host the moment every job it reads has its host id, which is after those were sent.
+// The host runs jobs in the order they came, so it has them done when this one starts.
+void RemoteHelperProvider::submitLinked(const JobRequest &request, const QStringList &reads, Reply<QString> reply) {
+    if (!m_operations.contains(QLatin1String("job_refs")))
+        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("node_failed"),
+                                                                 QStringLiteral("%1 cannot take a job's output as an input (its helper is older than this Fugue).").arg(m_options.where))));
+    for (const QString &job : reads)
+        if (!m_jobs.contains(job))
+            return later(std::move(reply), Result<QString>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1 to read from.").arg(job))));
+    const QString id = QStringLiteral("link-%1").arg(++m_linkCount);
+    Job job;
+    job.outputDir = request.outputDir;
+    job.status.state = QStringLiteral("queued");
+    job.status.stage = QStringLiteral("waiting");
+    m_jobs.insert(id, job);
+    m_linked.insert(id, Linked{request, reads});
+    later(std::move(reply), Result<QString>(id));
+    resolveLinkedLater();
+}
+
+void RemoteHelperProvider::resolveLinkedLater() {
+    if (m_linkedPending)
+        return;
+    m_linkedPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_linkedPending = false;
+        resolveLinked();
+    });
+}
+
+// Each linked job whose producers all have a host id goes to the host; one whose producer failed or was cancelled ends the same way (the
+// host would answer the same, and a producer that never reached it cannot).
+void RemoteHelperProvider::resolveLinked() {
+    const QStringList ids = m_linked.keys();
+    for (const QString &id : ids) {
+        const auto waiting = m_linked.constFind(id);
+        if (waiting == m_linked.constEnd())
+            continue;
+        QHash<QString, QString> hostJobs;
+        bool ready = true;
+        std::optional<Error> broken;
+        for (const QString &read : waiting->reads) {
+            const auto producer = m_jobs.constFind(read);
+            if (producer == m_jobs.constEnd() || producer->status.state == QLatin1String("error") || producer->status.state == QLatin1String("cancelled")) {
+                const bool cancelled = producer != m_jobs.constEnd() && producer->status.state == QLatin1String("cancelled");
+                broken = makeError(cancelled ? QStringLiteral("cancelled") : QStringLiteral("node_failed"),
+                                   QStringLiteral("The job whose output this one reads %1.").arg(cancelled ? QStringLiteral("was cancelled") : QStringLiteral("failed")));
+                break;
+            }
+            if (producer->hostJob.isEmpty())
+                ready = false;
+            else
+                hostJobs.insert(read, producer->hostJob);
+        }
+        if (broken) {
+            m_linked.remove(id);
+            fail(id, *broken);
+        } else if (ready) {
+            const JobRequest request = withHostJobs(waiting->request, hostJobs);
+            m_linked.remove(id);
+            submitAs(id, request, [this, id](const Result<QString> &sent) {
+                if (!sent)
+                    fail(id, sent.error());
+            });
+        }
+    }
+}
+
+// `id` empty: a job of this provider with the host's id (or "upload-N" while its files go). `id` set: the linked job that has that id already.
+void RemoteHelperProvider::submitAs(const QString &id, const JobRequest &request, Reply<QString> reply) {
     // The files that go by upload, when the host has it: each over the threshold, and then the largest while the rest is too much
     // for one request.
     QList<UploadFile> files;
@@ -353,15 +466,15 @@ void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> repl
             inlineBytes -= file.size;
         }
     if (uploads.isEmpty() && !request.keepOutputs)
-        return submitInline(request, false, std::move(reply));
-    auto decide = [this, request, uploads, reply] {
+        return submitInline(request, false, std::move(reply), id);
+    auto decide = [this, request, uploads, reply, id] {
         JobRequest asked = request;
         asked.keepOutputs = request.keepOutputs && m_operations.contains(QLatin1String("blob")); // an older helper keeps nothing: its files come here
         if (uploads.isEmpty())
-            return submitInline(asked, false, reply);
+            return submitInline(asked, false, reply, id);
         if (!m_operations.contains(QLatin1String("upload")))
-            return submitInline(asked, true, reply); // a helper older than the upload: as before
-        startUpload(asked, uploads, reply);
+            return submitInline(asked, true, reply, id); // a helper older than the upload: as before
+        startUpload(asked, uploads, reply, id);
     };
     if (m_described)
         return decide();
@@ -373,17 +486,33 @@ void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> repl
     }, true);
 }
 
-void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply) {
+void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply, const QString &linkedId) {
     qint64 bytes = inlineDataBytes(request);
     for (const QString &path : jobFiles(request))
         bytes += QFileInfo(path).size();
     if (const Error refused = inlineRefused(bytes, cannotUpload); !refused.code.isEmpty())
         return later(std::move(reply), Result<QString>(refused));
     const QString outputDir = request.outputDir;
-    submitNow(request, {}, [this, reply, outputDir](const Result<QJsonObject> &answer) {
+    submitNow(request, {}, [this, reply, outputDir, linkedId](const Result<QJsonObject> &answer) {
         if (!answer)
             return reply(Result<QString>(answer.errors()));
         const QString hostJob = answer->value("job").toString();
+        if (!linkedId.isEmpty()) { // the job has its id since it was linked
+            if (!m_jobs.contains(linkedId))
+                return;
+            if (m_jobs.value(linkedId).status.isTerminal()) { // cancelled while the submit was out: the host's job is cancelled too
+                post(QStringLiteral("cancel"), QJsonObject{{"job", hostJob}}, [](const Result<QJsonObject> &) {});
+                return;
+            }
+            m_jobs[linkedId].hostJob = hostJob;
+            JobStatus queued;
+            queued.state = QStringLiteral("queued");
+            change(linkedId, queued);
+            if (!m_poll.isActive())
+                m_poll.start();
+            resolveLinkedLater(); // a job that reads this one can go now
+            return reply(Result<QString>(linkedId));
+        }
         Job job;
         job.hostJob = hostJob;
         job.outputDir = outputDir;
@@ -391,6 +520,7 @@ void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUp
         m_jobs.insert(hostJob, job);
         if (!m_poll.isActive())
             m_poll.start();
+        resolveLinkedLater();
         reply(Result<QString>(hostJob));
     });
 }
@@ -433,21 +563,22 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
     post(QStringLiteral("submit"), message, std::move(answer), true);
 }
 
-void RemoteHelperProvider::startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply) {
-    const QString id = QStringLiteral("upload-%1").arg(++m_uploadCount);
+void RemoteHelperProvider::startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply, const QString &linkedId) {
+    const QString id = linkedId.isEmpty() ? QStringLiteral("upload-%1").arg(++m_uploadCount) : linkedId;
     auto upload = std::make_shared<Upload>();
     upload->request = request;
     upload->files = files;
     for (const UploadFile &file : files)
         upload->total += file.size;
     m_uploads.insert(id, upload);
-    Job job;
+    Job job = linkedId.isEmpty() ? Job() : m_jobs.value(id);
     job.outputDir = request.outputDir;
     job.status.state = QStringLiteral("running");
     job.status.stage = QStringLiteral("uploading");
     job.status.message = QStringLiteral("Sending %1 MB to %2…").arg(megabytes(upload->total), m_instance.name);
     m_jobs.insert(id, job);
-    later(std::move(reply), Result<QString>(id));
+    if (linkedId.isEmpty())
+        later(std::move(reply), Result<QString>(id));
     QTimer::singleShot(0, this, [this, id] {
         uploadProgress(id);
         uploadNext(id);
@@ -480,6 +611,7 @@ void RemoteHelperProvider::uploadNext(const QString &id) {
             change(id, queued);
             if (!m_poll.isActive())
                 m_poll.start();
+            resolveLinkedLater(); // a job that reads this one can go now
         });
         return;
     }
@@ -627,6 +759,12 @@ void RemoteHelperProvider::cancel(const QString &job, Reply<QString> reply) {
                      Result<QString>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
     if (found->status.isTerminal())
         return later(std::move(reply), Result<QString>(found->status.state));
+    if (m_linked.remove(job) || (found->hostJob.isEmpty() && !m_uploads.contains(job))) { // not sent yet (waiting for what it reads, or the submit is out)
+        JobStatus cancelled;
+        cancelled.state = QStringLiteral("cancelled");
+        change(job, cancelled);
+        return later(std::move(reply), Result<QString>(cancelled.state));
+    }
     if (const std::shared_ptr<Upload> upload = m_uploads.take(job)) { // its files are still going: the upload stops, and the host drops the part
         upload->cancelled->store(true);
         if (upload->inFlight)
@@ -703,8 +841,11 @@ void RemoteHelperProvider::change(const QString &job, const JobStatus &status) {
     Job &held = m_jobs[job];
     held.status = status;
     held.polling = false;
-    if (status.isTerminal())
+    if (status.isTerminal()) {
         touch();
+        if (!m_linked.isEmpty())
+            resolveLinkedLater(); // the jobs that read this one end with it
+    }
     emit statusChanged(job, status);
 }
 

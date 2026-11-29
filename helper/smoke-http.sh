@@ -116,6 +116,36 @@ check "the blob is in the upload store" yes "$(cmp -s "$work/blob.bin" "$XDG_CAC
 check "an input by blob is accepted" 200 "$(code "${auth[@]}" -X POST -d "{\"capability\":\"latent.decode\",\"inputs\":{\"latent\":{\"blob\":\"$bsha\",\"format\":\"latent\"}}}" "$url/submit")"
 check "an unknown blob: blob_missing" blob_missing "$(curl -s "${auth[@]}" -X POST -d "{\"capability\":\"latent.decode\",\"inputs\":{\"latent\":{\"blob\":\"$(printf 'f%.0s' {1..64})\"}}}" "$url/submit" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
 
+# Linked jobs (job_refs.h): an input may name another job's output. No model is needed for the refusals and the failure path: the
+# producer below fails to run (no model), and its consumer must fail with it, never run.
+check "describe lists job_refs and the engine build" "yes" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); b=d.get("build",{}); print("yes" if "job_refs" in d["operations"] and b.get("fork") and b.get("ggml") and b.get("helper") and b.get("backend") else "no")' "$describe")"
+ref() { echo "{\"capability\":\"latent.sample\",\"inputs\":{\"$1\":{\"job\":\"$2\",\"output\":\"$3\"}}}"; }
+check "a job that names a job this helper does not have: job_missing" job_missing "$(curl -s "${auth[@]}" -X POST -d "$(ref conditioning 99 conditioning)" "$url/submit" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
+check "... as a 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref conditioning 99 conditioning)" "$url/submit")"
+check "a picture input cannot name a job: 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref image 1 latent)" "$url/submit")"
+check "an output that is no stage file: 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref conditioning 1 image)" "$url/submit")"
+check "a list of refs: 400" 400 "$(code "${auth[@]}" -X POST -d '{"capability":"latent.sample","inputs":{"conditioning":[{"job":"1","output":"conditioning"}]}}' "$url/submit")"
+producer='{"capability":"text.encode","params":{"context":{"vae_path":{"name":"small.safetensors","size":1000}}}}'
+pjob="$(curl -s "${auth[@]}" -X POST -d "$producer" "$url/submit" | python3 -c 'import json,sys; print(json.load(sys.stdin)["job"])')"
+cjob="$(curl -s "${auth[@]}" -X POST -d "$(ref conditioning "$pjob" conditioning)" "$url/submit" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("job") or "rejected:" + d["error"]["code"])')"
+for _ in $(seq 100); do
+  pstate="$(curl -s "${auth[@]}" -X POST -d "{\"job\":\"$pjob\"}" "$url/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+  [[ $pstate == error ]] && break; sleep 0.1
+done
+check "the producer fails (no model)" error "$pstate"
+if [[ $cjob == rejected:* ]]; then # the producer had failed before the consumer came: refused at submit
+  check "a consumer of a producer that failed is refused" rejected:input_invalid "$cjob"
+else
+  for _ in $(seq 100); do
+    cstatus="$(curl -s "${auth[@]}" -X POST -d "{\"job\":\"$cjob\"}" "$url/status")"
+    [[ $(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["state"])' "$cstatus") == error ]] && break; sleep 0.1
+  done
+  check "a consumer of a producer that failed fails with it" upstream_failed "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["error"]["code"])' "$cstatus")"
+fi
+late="$(curl -s "${auth[@]}" -X POST -d "$(ref conditioning "$pjob" conditioning)" "$url/submit")"
+check "a consumer that comes after the producer failed is refused" input_invalid "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["error"]["code"])' "$late")"
+check "... saying the producer failed" yes "$(python3 -c 'import json,sys; print("yes" if "failed" in json.loads(sys.argv[1])["error"]["message"] else "no")' "$late")"
+
 # A handle with a sha256: the file is taken only if its content hashes to it.
 good="$(sha256sum "$work/models/vae/small.safetensors" | cut -d' ' -f1)"
 bad="$(printf '%064d' 0)"
@@ -160,7 +190,7 @@ check "a mask of the request's size passes the mask check" no "$(maskjob "$mask4
 
 # The listing of the models (`models`, read-only): the files under the roots with their sizes, never one that a link leads out
 # with, a sha256 only once the hash is known, and hashing on request.
-check "describe advertises the models and upload operations" "models upload blob" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["operations"]))' "$describe")"
+check "describe advertises the models and upload operations" "models upload blob job_refs" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["operations"]))' "$describe")"
 check "models without the key: 401" 401 "$(code -X POST -d '{}' "$url/models")"
 listing="$(curl -s "${auth[@]}" -X POST -d '{}' "$url/models")"
 lister() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(" ".join(sorted(m["name"] for m in d["models"])))' "$1"; }
@@ -208,7 +238,7 @@ curl_url="http://127.0.0.1:$cport/fugue/v1"
   --fetch-test-base "http://127.0.0.1:$fport" 2>"$work/log2" &
 cpid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "$curl_url/describe" && break; sleep 0.1; done
-check "--cache: describe lists fetch" "models fetch upload blob" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
+check "--cache: describe lists fetch" "models fetch upload blob job_refs" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
 check "--cache: models says it can fetch" True "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["fetch"]["enabled"])')"
 check "fetch without the key: 401" 401 "$(code -X POST -d '{}' "$curl_url/fetch")"
 fetchbody() { echo "{\"name\":\"$1\",\"source\":\"$2\",\"sha256\":\"$3\",\"size\":$4}"; }

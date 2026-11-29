@@ -98,7 +98,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h)
+add_executable(fugue-helper src/main.cpp src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): cpp-httplib's client over OpenSSL, certificates verified against the system's store. Without
 # OpenSSL the helper still builds and serves, and says in `describe` that it fetches nothing (a package should depend on openssl).
@@ -163,3 +163,11 @@ if(OpenSSL_FOUND)
 endif()
 target_compile_options(fugue-helper-upload-test PRIVATE -Wall -Wextra)
 add_test(NAME upload COMMAND fugue-helper-upload-test)
+
+# The rules of linked jobs (src/job_refs.h): which input names another job's output, what a consumer reads or fails with, and which jobs wait
+# on which. No engine, no network: not built by default.
+add_executable(fugue-helper-job-refs-test EXCLUDE_FROM_ALL test/job_refs_test.cpp src/job_refs.h)
+target_include_directories(fugue-helper-job-refs-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-job-refs-test PRIVATE src)
+target_compile_options(fugue-helper-job-refs-test PRIVATE -Wall -Wextra)
+add_test(NAME job-refs COMMAND fugue-helper-job-refs-test)

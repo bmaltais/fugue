@@ -155,7 +155,7 @@ that died with such a line last in its log as `out_of_memory` (`HelperProvider::
 | `POST /fugue/v1/upload_begin`, `upload_chunk`, `upload_status`, `upload_end`, `upload_cancel` | the chunked upload of large inputs: [Uploads](#uploads-735) |
 
 Jobs run one at a time, in order. A finished job's files are kept for an hour or until 20 newer
-jobs have finished.
+jobs have finished (and while a queued job still has to read one of them: [Linked jobs](#linked-jobs-735-step-3)).
 
 - **Inputs** are `{"data": base64, "format": "png|conditioning|latent"}` (or a list), written into the
   job's work dir, or `{"blob": sha256, "format"}`, a file sent before by the upload ([Uploads](#uploads-735)): the job reads the
@@ -282,6 +282,16 @@ door every request goes through: the key, the idle clock, the chunk size before 
 | `GET /fugue/v1/blob/<sha256>` | the blob's bytes, streamed (`application/octet-stream`); 404 when it is not here |
 
 A chunk needs a `Content-Length` (411 without one, so a chunked body cannot be read up to the server's 512 MB before the size check).
+
+### Linked jobs (#735 step 3)
+
+An input of `conditioning`, `latent` or `init_latent` may name the output of another job of this helper, `{"job": "<id>", "output": "conditioning"|"latent"}`, in place of a file. Fugue submits an encode, the sample that reads it and the decode that reads that, back to back, before the first has ended; the helper runs them in order, and each starts from the file the one before wrote in its own work dir. Nothing is fetched and nothing is sent between the stages, and no round trip of the client's sits on the GPU's critical path. `describe` lists `job_refs` in `operations` (HTTP only) and carries `build` (the engine commits), so the client sends linked jobs only to a helper of the engine build it was made for.
+
+- **At submit** a ref to a job the helper does not have is `job_missing` (400); to one that has failed or was cancelled, `input_invalid` saying so; a ref in a list, in an input that is not a stage file (`image`, `mask`), or naming an output that is not `conditioning` or `latent` is `input_invalid`. A job that is only queued or running is accepted: it is not checked yet.
+- **At start** the job reads the producer's file for the output it names. A producer that is not done (it cannot be: jobs run in order, so this is a defect) fails the job; one that made no such output fails it.
+- **A producer that fails or is cancelled** fails its queued readers at once (`upstream_failed`, `upstream_cancelled`: no GPU time), and their readers in turn. A reader that already runs has read its file.
+- **Retention.** A finished job's work dir stays while a job that reads it has not ended (the purge by age or count skips it), and the file is read in place, so the lease of a kept blob (`keep_outputs`) does not matter to a linked input. A job that is read and then purged anyway (a restart) is `job_missing`: the client sends the input by blob or by data, as it does for any stage run on its own.
+- Tests: `helper/test/job_refs_test.cpp` (the rules and the bookkeeping, no engine: `cmake --build build-helper-cpu --target fugue-helper-job-refs-test && ctest --test-dir build-helper-cpu`); `smoke-http.sh` (refusals, and a consumer of a failed producer, on the real binary); Fugue's `tests/engine/test_linked_jobs.cpp` (the scheduler and the provider against a fake helper). The success path on a model is checked on a pod: Klein 4B linked against per-stage must give the same PNG.
 
 ### Kept outputs (results by reference)
 

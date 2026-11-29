@@ -31,6 +31,7 @@
 #include "engine/model_library.h"
 #include "engine/paths.h"
 #include "engine/registry.h"
+#include "engine/remote_data.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
@@ -624,6 +625,57 @@ private slots:
                                       {"sample.method", "euler"},
                                       {"sample.scheduler", "simple"}}));
         QCOMPARE(request->inputs, (QJsonObject{{"conditioning", QJsonObject{{"path", conditioning.value("path")}}}}));
+    }
+
+    // Linked jobs (#735 step 3): a stage sent before the jobs it reads have ended builds its request from what each kernel predicts they
+    // will make (a data handle that names the job's output, with the descriptor in its meta), and the scheduler takes the early job over only
+    // when the request from the real files is the same. For the owner's chain (Text Encode, Sampler, VAE Decode) the two are the same but
+    // for the file each input names; this holds the kernels to it.
+    void aStageBuiltFromPredictedInputsMakesTheRequestOfTheRealOnes() {
+        Bench bench;
+        const QJsonObject model = bench.loaded(bench.zImage());
+        const auto realFile = [](const QString &output) { return QJsonObject{{"path", "/runs/r/nodes/" + output + ".bin"}, {"format", output}}; };
+        const auto predictedFile = [](const QString &output) { return jobOutputFile(QStringLiteral("gx10"), QStringLiteral("7"), output); };
+        const auto made = [&](const QString &id, const Values &inputs, const QString &output, const QJsonObject &file) {
+            const Result<Values> out = bench.outputs(id, inputs, JobResult{QJsonObject{{output, file}}, {}});
+            if (!out)
+                qFatal("%s", qPrintable(out.error().message));
+            return out.value();
+        };
+        // Text Encode's outputs, from the real file and from the stand-in of a job still to end.
+        const Values encoded{{"model", Value(model)}, {"prompt", Value("a red fox")}};
+        const Value conditioningReal = made(kTextEncode, encoded, "conditioning", realFile("conditioning")).value("conditioning");
+        const Value conditioningPredicted = made(kTextEncode, encoded, "conditioning", predictedFile("conditioning")).value("conditioning");
+        QVERIFY(isJobOutput(conditioningPredicted.json().toObject()) && !isJobOutput(conditioningReal.json().toObject()));
+        QCOMPARE(conditioningPredicted.json().toObject().value("meta"), conditioningReal.json().toObject().value("meta"));
+        // The Sampler's request, with an Empty Latent, from either: the same but for how the conditioning is named.
+        const Result<Values> empty = bench.run(kEmptyLatent, {{"width", Value(832)}, {"height", Value(1216)}});
+        QVERIFY(empty);
+        const auto sampleWith = [&](const Value &conditioning) {
+            return bench.remoteRequest(kSampler, {{"model", Value(model)}, {"conditioning", conditioning}, {"latent", empty->value("latent")},
+                                                  {"seed", Value(42)}, {"steps", Value(8)}, {"sampler", Value("euler")}, {"scheduler", Value("simple")}});
+        };
+        const Result<JobRequest> early = sampleWith(conditioningPredicted);
+        const Result<JobRequest> real = sampleWith(conditioningReal);
+        QVERIFY2(early && real, "the Sampler builds its request from a prediction");
+        QCOMPARE(early->capability, real->capability);
+        QCOMPARE(early->params, real->params);
+        QCOMPARE(early->model, real->model);
+        QCOMPARE(early->inputs.value("conditioning").toObject(), (QJsonObject{{"job", "7"}, {"output", "conditioning"}}));
+        QCOMPARE(real->inputs.value("conditioning").toObject().keys(), QStringList{"path"});
+        QCOMPARE(early->inputs.keys(), real->inputs.keys());
+        // Its outputs and the Decode's request: the descriptor of the latent (its size, the model it was made for) is the same either way.
+        const Values sampled{{"model", Value(model)}, {"conditioning", conditioningReal}, {"latent", empty->value("latent")}};
+        const Value latentReal = made(kSampler, sampled, "latent", realFile("latent")).value("latent");
+        const Value latentPredicted = made(kSampler, sampled, "latent", jobOutputFile(QStringLiteral("gx10"), QStringLiteral("8"), "latent")).value("latent");
+        QVERIFY(isJobOutput(latentPredicted.json().toObject()));
+        QCOMPARE(latentPredicted.json().toObject().value("meta"), latentReal.json().toObject().value("meta"));
+        const Result<JobRequest> decodeEarly = bench.remoteRequest(kVaeDecode, {{"latent", latentPredicted}});
+        const Result<JobRequest> decodeReal = bench.remoteRequest(kVaeDecode, {{"latent", latentReal}});
+        QVERIFY2(decodeEarly && decodeReal, "VAE Decode builds its request from a prediction");
+        QCOMPARE(decodeEarly->params, decodeReal->params);
+        QCOMPARE(decodeEarly->capability, decodeReal->capability);
+        QCOMPARE(decodeEarly->inputs.value("latent").toObject(), (QJsonObject{{"job", "8"}, {"output", "latent"}}));
     }
 
     void theSamplersFlowShiftIsSentOnlyWhenSet() {

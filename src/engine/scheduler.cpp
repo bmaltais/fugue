@@ -85,7 +85,21 @@ void sortFinding(Error error, const QString &node, Errors &warnings, Errors &che
 const qint64 maxSeed = (1LL << 53) - 1; // the largest integer a workflow may hold (2.1)
 
 // Checking: a cached result names stage files kept on a host, which is asked whether it still has them before the result is used.
-enum class Phase { Waiting, Ready, Checking, Running, Finished };
+// Linked: the node was sent to its host before the jobs it reads have ended (linked jobs, #735 step 3); it waits for them, then goes through
+// the usual preparing, and its job is taken over when the request built from the real inputs is the one that was sent.
+enum class Phase { Waiting, Ready, Checking, Linked, Running, Finished };
+
+// The early submit of a node behind jobs queued or running on the same host.
+struct Link {
+    int token = 0;            // which link this is: a late answer of a dropped one finds another token
+    Selection selection;      // where it was placed provisionally
+    QStringList producers;    // the nodes whose jobs it reads
+    QHash<QString, QString> reads; // each producer node to the provider's id of the job whose output the early request names
+    JobRequest request;       // as sent
+    bool built = false;       // request() came back
+    QString job;              // the provider's id of its job, once submitted
+    bool cancelled = false;   // its job was already cancelled
+};
 
 struct NodeRun {
     QString path;
@@ -133,6 +147,14 @@ struct NodeRun {
     bool jobOver = false;
     double progressFrom = 0; // the part of the bar the job in flight covers (JobRequest)
     double progressSpan = 1;
+
+    // Linked jobs: the early submit of this node (Phase::Linked, or Waiting/Ready/Running until its job is taken over or dropped), what its
+    // kernel says it will make (so the nodes after it can be sent too), and the seeds drawn for the early request, which the real one reuses.
+    std::optional<Link> link;
+    bool linkTried = false; // a node is linked once: a dropped link runs the node per stage
+    Values predicted;
+    bool predictedValid = false;
+    QJsonObject fixedAuto; // input -> the value a randomized input got when the early request was built
 
     // What it holds while running.
     bool holdsCpu = false;
@@ -310,7 +332,7 @@ public:
         // Every lane can be full at once: the CPU slots, the GPU lane, and
         // one job's translation per provider instance.
         m_pool.setMaxThreadCount(m_cpuSlots + 1 + int(m_providers.size()));
-        m_busy.fill(false, m_providers.size());
+        m_busy.fill(0, m_providers.size());
     }
 
     ~Scheduler() override {
@@ -507,9 +529,14 @@ private:
     }
 
     void cancelJobs() {
-        for (NodeRun &n : m_nodes)
+        for (NodeRun &n : m_nodes) {
             if (n.phase == Phase::Running && !n.job.isEmpty() && !n.jobOver)
                 m_providers.at(n.instance).provider->cancel(n.job, [](const Result<QString> &) {});
+            if (n.link && !n.link->job.isEmpty() && !n.link->cancelled) { // a linked job goes with the run (its producers' cancel would end it too)
+                n.link->cancelled = true;
+                m_providers.at(n.instance).provider->cancel(n.link->job, [](const Result<QString> &) {});
+            }
+        }
     }
 
     // --- lazy inputs (9.9) ---
@@ -666,7 +693,7 @@ private:
     void settleUndemanded() {
         bool failed = false;
         for (const NodeRun &n : std::as_const(m_nodes)) {
-            if (n.phase == Phase::Ready || n.phase == Phase::Checking || n.phase == Phase::Running)
+            if (n.phase == Phase::Ready || n.phase == Phase::Checking || n.phase == Phase::Linked || n.phase == Phase::Running)
                 return;
             failed = failed || n.state == NodeState::Error;
         }
@@ -691,6 +718,7 @@ private:
             m_again = false;
             settle();
             startReady();
+            linkReady();
         } while (m_again);
         settleUndemanded();
         m_advancing = false;
@@ -729,12 +757,16 @@ private:
     void settle() {
         for (const QString &path : std::as_const(m_order)) {
             NodeRun &n = m_nodes[path];
-            if (n.phase != Phase::Waiting && n.phase != Phase::Ready)
+            if (n.phase == Phase::Linked && !m_cancel->load() && !adoptable(n))
+                continue;
+            if (n.phase != Phase::Waiting && n.phase != Phase::Ready && n.phase != Phase::Linked)
                 continue;
             if (m_cancel->load()) {
                 skip(n, QStringLiteral("cancelled"));
                 continue;
             }
+            if (n.phase == Phase::Linked) // what it reads is made: it is prepared as any node, its job kept for it
+                n.phase = Phase::Waiting;
             if (n.phase == Phase::Ready)
                 continue;
             if (!n.demanded)
@@ -807,30 +839,14 @@ private:
         if (n.providerKernel) {
             if (m_dry)
                 warnFromKernel(n);
-            Requirement requirement = n.providerKernel->requirement(*n.type, n.inputs);
-            requirement.nodePin = n.node->provider;
-            requirement.workflowPin.clear();
-            // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
+            const Need placed = placementFor(n);
+            const Requirement &requirement = placed.requirement;
+            const bool runOnStage = placed.runOnStage;
             const QString runOn = n.node->runOn;
-            const bool runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability)
-                                    && followsRunOn(m_candidates, runOn, requirement.capability); // a target that cannot run the node leaves it on Automatic
-            if (runOnStage) {
-                if (runOn == QLatin1String("local"))
-                    requirement.runLocal = true;
-                else
-                    requirement.nodePin = runOn;
-            }
             if (runOnStage)
                 m_outcome.pins.insert(n.path, runOn);
             else if (!requirement.nodePin.isEmpty())
                 m_outcome.pins.insert(n.path, requirement.nodePin);
-            // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
-            QStringList missingHashes;
-            if (!runOnStage && requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {
-                requirement.modelsElsewhere = true;
-                // The hosts whose model list has all of them take the node first (#735).
-                requirement.hostsWithModel = HostModelCache::shared().hostsHavingAll(candidateInstances(), missingHashes);
-            }
             Result<Selection> selection = selectProvider(m_candidates, requirement);
             // "Run on" a host that is down is refused with the reason before anything starts, never sent elsewhere (#405).
             if (!selection && runOnStage && runOn != QLatin1String("local") && selection.errors().first().code == QLatin1String("provider_unreachable")) {
@@ -860,6 +876,9 @@ private:
                 m_outcome.unplaced.insert(n.path);
                 return stale(n);
             }
+            // A node sent early stays only where the real placement is the same (a pin or a model that moved it elsewhere makes it run there).
+            if (n.link && (n.link->selection.instance != selection->instance || n.link->selection.engine != selection->engine))
+                dropLink(n);
             n.selection = selection.value();
             for (int i = 0; i < m_providers.size(); ++i)
                 if (m_providers.at(i).instance.name == n.selection->instance)
@@ -923,6 +942,291 @@ private:
             return checkKept(n, *cached, kept, hostGone);
         }
         missed(n, hostGone);
+    }
+
+    // What a provider node needs, with the node's pin and the workflow's Run on applied: the part of choosing its host that does not depend on
+    // who answers. Called by prepare for the real inputs and by linkReady for the ones a node would have once the jobs it reads end.
+    struct Need {
+        Requirement requirement;
+        bool runOnStage = false;
+    };
+
+    Need placementFor(NodeRun &n) {
+        Need placed;
+        Requirement &requirement = placed.requirement;
+        requirement = n.providerKernel->requirement(*n.type, n.inputs);
+        requirement.nodePin = n.node->provider;
+        requirement.workflowPin.clear();
+        // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
+        const QString runOn = n.node->runOn;
+        placed.runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability)
+                            && followsRunOn(m_candidates, runOn, requirement.capability); // a target that cannot run the node leaves it on Automatic
+        if (placed.runOnStage) {
+            if (runOn == QLatin1String("local"))
+                requirement.runLocal = true;
+            else
+                requirement.nodePin = runOn;
+        }
+        // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
+        QStringList missingHashes;
+        if (!placed.runOnStage && requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {
+            requirement.modelsElsewhere = true;
+            // The hosts whose model list has all of them take the node first (#735).
+            requirement.hostsWithModel = HostModelCache::shared().hostsHavingAll(candidateInstances(), missingHashes);
+        }
+        return placed;
+    }
+
+    // --- linked jobs (#735 step 3, spec 8.7) ---
+    //
+    // A stage node whose inputs come from jobs queued or running on one paired host is sent to that host at once, naming those outputs
+    // ({"job", "output"}), and the host's own queue runs it the moment the first ends: no stage file travels and no round trip of ours sits
+    // between the stages. The node stays a node of its own: when what it reads is made it is prepared as always (key, cache, placement), and
+    // its job is taken over only if the request built from the real inputs is the one that was sent; any difference runs it per stage.
+
+    static constexpr int kMostLinked = 4; // linked jobs waiting on one host: it bounds the work thrown away when an early job is dropped
+
+    int linkedOn(int instance) const {
+        int count = 0;
+        for (const NodeRun &n : m_nodes)
+            if (n.link && n.instance == instance)
+                ++count;
+        return count;
+    }
+
+    // The job a node of this run reads from: its provider's id of it, once it has one. A running node whose job is not over, or a linked one.
+    QString linkableJob(const NodeRun &d) const {
+        if (!d.providerKernel || !d.providerKernel->keepsOnHost() || !d.selection || d.instance < 0)
+            return {};
+        if (d.phase == Phase::Running && !d.jobOver)
+            return d.job;
+        if (d.phase == Phase::Linked && d.link && !d.link->cancelled)
+            return d.link->job;
+        return {};
+    }
+
+    // What `d`'s kernel will make, from its own inputs and a stand-in for its job's result (kept in d.predicted).
+    bool predict(NodeRun &d, const QString &job) {
+        if (d.predictedValid)
+            return true;
+        const NodeContext context = contextFor(d);
+        JobResult standIn;
+        for (const char *name : {"conditioning", "latent"})
+            standIn.outputs.insert(QLatin1String(name), jobOutputFile(d.selection->instance, job, QLatin1String(name)));
+        const Result<Values> made = guarded<Values>([&] { return d.providerKernel->outputs(context, *d.selection, standIn); });
+        if (!made)
+            return false;
+        d.predicted.clear();
+        for (auto it = made.value().begin(); it != made.value().end(); ++it)
+            d.predicted.insert(it.key(), stampedRemote(it.value(), d.selection->engine));
+        d.predictedValid = true;
+        return true;
+    }
+
+    // Sends the nodes that can go before what they read has ended.
+    void linkReady() {
+        if (m_dry || m_cancel->load())
+            return;
+        for (const QString &path : std::as_const(m_order))
+            if (NodeRun &c = m_nodes[path]; c.phase == Phase::Waiting && !c.linkTried)
+                tryLink(c);
+    }
+
+    void tryLink(NodeRun &c) {
+        if (!c.providerKernel || !c.providerKernel->linkable() || !c.demanded || !c.type || c.remade || !c.lazyOf.isEmpty() ||
+            !c.node->lazyDropped.isEmpty() || !c.node->frozen.isEmpty() || !brokenUpstream(c).isEmpty())
+            return;
+        // Every node it reads has ended, or is a job on one host whose output its kernel can predict; at least one is a job still to end.
+        QList<NodeRun *> producers;
+        int instance = -1;
+        for (const QString &dep : std::as_const(c.dependencies)) {
+            NodeRun &d = m_nodes[dep];
+            if (d.phase == Phase::Finished) {
+                if (d.state == NodeState::Error || d.state == NodeState::Skipped)
+                    return;
+                continue;
+            }
+            if (linkableJob(d).isEmpty() || (instance >= 0 && d.instance != instance))
+                return;
+            instance = d.instance;
+            producers.append(&d);
+        }
+        if (producers.isEmpty() || instance < 0 || m_providers.at(instance).instance.address.isEmpty() || !m_providers.at(instance).provider)
+            return;
+        const Candidate &candidate = m_candidates.at(instance);
+        if (!candidate.description.ok() || candidate.description->sharesFilesystem)
+            return;
+        // Both ends are one engine build, and the host takes a job's output as an input (spec 8.7): else the stages run one at a time, as before.
+        if (const QString why = candidate.description->linkedJobsOffReason(candidate.instance.name); !why.isEmpty()) {
+            if (!m_linkWarned.contains(instance)) {
+                m_linkWarned.insert(instance);
+                Error warning = nodeError(QStringLiteral("linked_jobs_off"), QStringLiteral("%1: its stages run one at a time.").arg(why),
+                                          candidate.description->pod ? QStringLiteral("The pod's image is older than this Fugue: rebuild the image, or start a new pod.")
+                                                                     : QStringLiteral("Run `fugue pair %1` to upgrade its helper.").arg(candidate.instance.name));
+                warning.severity = Error::Severity::Warning;
+                m_outcome.errors.append(warning);
+            }
+            return;
+        }
+        if (linkedOn(instance) >= kMostLinked)
+            return;
+        for (NodeRun *d : std::as_const(producers))
+            if (!predict(*d, linkableJob(*d)))
+                return;
+        // The inputs it will have: what it reads that has ended, and the prediction of what has not. The seeds drawn stay for the real ones.
+        const QJsonObject keptAuto = c.autoValues;
+        const ResolvedInputs resolved = resolveInputs(c);
+        c.fixedAuto = c.autoValues;
+        c.autoValues = keptAuto;
+        if (resolved.problem || !resolved.skipReason.isEmpty() || resolved.unknown)
+            return;
+        const Need placed = placementFor(c);
+        const Result<Selection> selection = selectProvider(m_candidates, placed.requirement);
+        if (!selection || selection->instance != m_providers.at(instance).instance.name || selection->sharesFilesystem ||
+            selection->engine != m_nodes[producers.first()->path].selection->engine)
+            return;
+        if (placementOf(m_providers.at(instance).instance) == Placement::OffMachine && !m_options.remoteAllowed.contains(selection->instance))
+            return;
+        const Result<QString> dir = m_folder->nodeDir(c.path);
+        if (!dir)
+            return;
+        c.workDir = dir.value();
+        c.linkTried = true;
+        c.selection = selection.value();
+        c.instance = instance;
+        Link link;
+        link.token = ++m_linkToken;
+        link.selection = *c.selection;
+        for (const NodeRun *d : std::as_const(producers)) {
+            link.producers.append(d->path);
+            link.reads.insert(d->path, linkableJob(*d));
+        }
+        c.link = link;
+        c.phase = Phase::Linked;
+        c.holdsInstance = true;
+        ++m_busy[instance];
+        const NodeContext context = contextFor(c);
+        const auto kernel = c.providerKernel;
+        const Selection chosen = *c.selection;
+        const QString path = c.path;
+        const int token = link.token;
+        m_pool.start([this, kernel, context, chosen, path, token] {
+            const Result<JobRequest> request = guarded<JobRequest>([&] { return kernel->request(context, chosen); });
+            later([this, path, token, request] { linkBuilt(path, token, request); });
+        });
+    }
+
+    bool linkIs(const NodeRun &n, int token) const { return n.phase == Phase::Linked && n.link && n.link->token == token; }
+
+    void linkBuilt(const QString &path, int token, const Result<JobRequest> &made) {
+        NodeRun &n = m_nodes[path];
+        if (!linkIs(n, token))
+            return;
+        // Whatever stops it from going early (a request that needs the real files, an error) just runs the node per stage later.
+        if (!made || made->capability.isEmpty() || m_cancel->load())
+            return dropLink(n);
+        JobRequest request = made.value();
+        request.outputDir = n.workDir;
+        request.keepOutputs = keepsOutputs(n);
+        n.link->request = request;
+        n.link->built = true;
+        const QPointer<Scheduler> self(this);
+        m_providers.at(n.instance).provider->submit(request, [self, path, token](const Result<QString> &job) {
+            if (self)
+                self->linkSubmitted(path, token, job);
+        });
+    }
+
+    void linkSubmitted(const QString &path, int token, const Result<QString> &job) {
+        NodeRun &n = m_nodes[path];
+        if (!job)
+            return linkIs(n, token) ? dropLink(n) : void();
+        if (!linkIs(n, token) || m_cancel->load()) { // dropped meanwhile: its job goes too
+            m_providers.at(n.instance >= 0 ? n.instance : 0).provider->cancel(job.value(), [](const Result<QString> &) {});
+            return;
+        }
+        n.link->job = job.value();
+        later([this] { advance(); }); // a node that reads this one can be sent now
+    }
+
+    // What a linked node waits for before it is prepared: everything it reads has ended, and its job is not still sending its files (the
+    // request built then writes the same files again, which an upload of them must not meet half written).
+    bool adoptable(NodeRun &n) {
+        for (const QString &dep : std::as_const(n.dependencies))
+            if (m_nodes[dep].phase != Phase::Finished)
+                return false;
+        if (!n.link->built)
+            return false;
+        if (n.link->job.isEmpty()) // never sent (or not yet answered): run it per stage
+            dropLink(n);
+        else if (m_early.value(jobId(n.instance, n.link->job)).stage == QLatin1String("uploading"))
+            return false;
+        return n.phase == Phase::Linked;
+    }
+
+    // The linked job is not wanted: cancelled on its host, the host it held released. The node goes on as any node, per stage.
+    void dropLink(NodeRun &n, bool keepHost = false) {
+        if (!n.link)
+            return;
+        const Link link = *n.link;
+        n.link.reset();
+        if (!link.job.isEmpty() && !link.cancelled)
+            m_providers.at(n.instance).provider->cancel(link.job, [](const Result<QString> &) {});
+        m_early.remove(jobId(n.instance, link.job));
+        if (!keepHost && n.holdsInstance) {
+            --m_busy[n.instance];
+            n.holdsInstance = false;
+        }
+        if (n.phase == Phase::Linked)
+            n.phase = Phase::Waiting;
+        later([this] { advance(); });
+    }
+
+    // A node sent early that the jobs it read have changed under (one of them is made again): its early job read the old ones.
+    void dropLinksReading(const QString &producer) {
+        for (NodeRun &n : m_nodes)
+            if (n.link && n.link->producers.contains(producer) && n.phase != Phase::Running)
+                dropLink(n);
+    }
+
+    // Each node the early job reads from made its result by the very job that the early job names: a producer that ran again, or was
+    // served from the cache, or whose own early job was dropped, leaves the early job reading a file that is not its input.
+    bool readsHold(const NodeRun &n) const {
+        for (auto it = n.link->reads.cbegin(); it != n.link->reads.cend(); ++it) {
+            const NodeRun &producer = *m_nodes.constFind(it.key());
+            if (producer.phase != Phase::Finished || producer.state == NodeState::Error || producer.state == NodeState::Skipped ||
+                producer.job != it.value() || producer.outputs.isEmpty())
+                return false;
+        }
+        return true;
+    }
+
+    // Whether the request built from the real inputs is the one sent early: the same job, the same options and model, the same other inputs;
+    // an input that was the output of a job is now the stage file itself (a blob kept on the host, or a file here), whichever it is.
+    static bool sameRequest(const JobRequest &early, const JobRequest &real) {
+        if (early.capability != real.capability || early.model != real.model || early.params != real.params || early.outputDir != real.outputDir ||
+            early.keepOutputs != real.keepOutputs || early.progressFrom != real.progressFrom || early.progressSpan != real.progressSpan ||
+            early.inputs.keys() != real.inputs.keys())
+            return false;
+        const auto isJob = [](const QJsonValue &value) { return value.toObject().contains(QStringLiteral("job")); };
+        const auto isFile = [](const QJsonValue &value) {
+            const QJsonObject object = value.toObject();
+            return object.contains(QStringLiteral("blob")) || object.contains(QStringLiteral("path"));
+        };
+        for (auto it = early.inputs.begin(); it != early.inputs.end(); ++it) {
+            const QJsonValue other = real.inputs.value(it.key());
+            if (it.value().isArray() || other.isArray()) {
+                const QJsonArray a = it.value().toArray(), b = other.toArray();
+                if (a.size() != b.size())
+                    return false;
+                for (int i = 0; i < a.size(); ++i)
+                    if (isJob(a.at(i)) ? !isFile(b.at(i)) : a.at(i) != b.at(i))
+                        return false;
+            } else if (isJob(it.value()) ? !isFile(other) : it.value() != other) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // A cached result whose stage files stay on the host that made them (engine/remote_data.h) is used only while that host is the same
@@ -1170,6 +1474,11 @@ private:
                 unknown = true;
                 return {};
             }
+            if (n.fixedAuto.contains(spec.name)) { // drawn for the early request of a linked job: the real one uses it
+                const qint64 drawn = qint64(n.fixedAuto.value(spec.name).toDouble());
+                n.autoValues.insert(spec.name, drawn);
+                return Value(drawn);
+            }
             const qint64 min = spec.min ? qint64(*spec.min) : 0;
             const qint64 max = spec.max ? qint64(*spec.max) : maxSeed;
             const qint64 seed = m_env.randomSeed ? m_env.randomSeed(min, max)
@@ -1180,6 +1489,8 @@ private:
         case InputValue::Kind::Link: {
             const PortRef from = written.from();
             const NodeRun &source = m_nodes[from.node];
+            if (source.phase != Phase::Finished && source.predictedValid) // linked jobs: what the node will make, the descriptor and the job to read it from
+                return source.predicted.value(from.port);
             if (source.state == NodeState::Stale)
                 unknown = true;
             return source.outputs.value(from.port);
@@ -1356,10 +1667,12 @@ private:
             if (gpu && m_gpuBusy)
                 continue;
             if (n->providerKernel) {
-                if (m_busy.at(n->instance))
-                    continue;
-                m_busy[n->instance] = true;
-                n->holdsInstance = true;
+                if (!n->holdsInstance) { // a linked node holds its host from the moment it was sent (linkReady)
+                    if (m_busy.at(n->instance) > 0)
+                        continue;
+                    ++m_busy[n->instance];
+                    n->holdsInstance = true;
+                }
             } else if (!gpu) {
                 if (m_cpuRunning >= m_cpuSlots)
                     continue;
@@ -1399,7 +1712,7 @@ private:
     QString dropModel(const NodeRun &n) {
         QStringList keep = n.models;
         for (int i = 0; i < m_providers.size(); ++i) {
-            if (!m_busy.at(i))
+            if (m_busy.at(i) == 0)
                 continue;
             const QString prefix = m_providers.at(i).instance.name + QLatin1Char('\n');
             for (const QString &key : m_env.models->keys())
@@ -1703,6 +2016,17 @@ private:
         JobRequest request = made.value();
         request.outputDir = n.workDir;
         request.keepOutputs = keepsOutputs(n);
+        if (n.link) { // sent early (linked jobs): taken over when it is the request these inputs make, else dropped and sent again
+            if (n.link->built && !n.link->job.isEmpty() && n.selection && n.link->selection.instance == n.selection->instance &&
+                n.link->selection.engine == n.selection->engine && readsHold(n) && sameRequest(n.link->request, request)) {
+                const QString linkedJob = n.link->job;
+                n.link.reset();
+                n.progressFrom = request.progressFrom;
+                n.progressSpan = request.progressSpan;
+                return submitted(path, Result<QString>(linkedJob));
+            }
+            dropLink(n, true);
+        }
         n.job.clear();
         n.jobOver = false;
         n.progressFrom = request.progressFrom;
@@ -1746,6 +2070,7 @@ private:
         n.job = job.value();
         const QString id = jobId(n.instance, n.job);
         m_jobs.insert(id, path);
+        later([this] { advance(); }); // a node that reads this one's output can be sent to the host now (linked jobs)
         if (m_cancel->load())
             m_providers.at(n.instance).provider->cancel(n.job, [](const Result<QString> &) {});
         // A status that came before the job id did.
@@ -1759,6 +2084,9 @@ private:
         const QString id = jobId(instance, job);
         if (!m_jobs.contains(id)) {
             m_early.insert(id, status);
+            for (const NodeRun &node : std::as_const(m_nodes))
+                if (node.link && node.instance == instance && node.link->job == job) // a linked job's turn, or its files are sent
+                    return later([this] { advance(); });
             return;
         }
         const QString path = m_jobs.value(id);
@@ -1833,7 +2161,7 @@ private:
         if (n.holdsGpu)
             m_gpuBusy = false;
         if (n.holdsInstance)
-            m_busy[n.instance] = false;
+            --m_busy[n.instance];
         n.holdsCpu = n.holdsGpu = n.holdsInstance = false;
     }
 
@@ -1985,6 +2313,8 @@ private:
             d.phase = Phase::Ready;
             d.state = NodeState::Stale;
             d.outputs.clear();
+            d.predictedValid = false;
+            dropLinksReading(maker);
         }
         n.phase = Phase::Waiting; // prepared again once they are done: its inputs are their new files
         n.job.clear();
@@ -1992,6 +2322,7 @@ private:
     }
 
     void fail(NodeRun &n, Error error) {
+        dropLink(n);
         if (error.code.isEmpty())
             error.code = QStringLiteral("node_failed");
         error.node = n.path;
@@ -2003,6 +2334,7 @@ private:
     }
 
     void skip(NodeRun &n, const QString &reason) {
+        dropLink(n);
         n.phase = Phase::Finished;
         n.state = NodeState::Skipped;
         n.reason = reason;
@@ -2010,11 +2342,13 @@ private:
     }
 
     void stale(NodeRun &n) {
+        dropLink(n);
         n.phase = Phase::Finished;
         n.state = NodeState::Stale;
     }
 
     void hit(NodeRun &n, const Values &outputs, NodeState state) {
+        dropLink(n); // a node sent early whose result was cached after all: its job is not needed
         n.phase = Phase::Finished;
         n.state = state;
         n.outputs = outputs;
@@ -2082,10 +2416,13 @@ private:
     QHash<QString, QString> m_jobs;    // "<instance>/<job>" -> node
     QHash<QString, JobStatus> m_early; // statuses of jobs not yet known by id
 
+    QSet<int> m_linkWarned; // the hosts whose linked jobs are off, said once
+    int m_linkToken = 0;
+
     int m_cpuSlots = 1;
     int m_cpuRunning = 0;
     bool m_gpuBusy = false;
-    QList<bool> m_busy; // per provider instance
+    QList<int> m_busy; // per provider instance: the nodes that hold it, a running node and the linked ones waiting behind it
 
     bool m_advancing = false;
     bool m_again = false;

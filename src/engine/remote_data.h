@@ -25,7 +25,14 @@ namespace fugue {
 bool isRemoteData(const QJsonObject &handle);
 bool isRemoteData(const Value &value);
 
-// The file of a data handle as a job input: {"blob": sha256} for one kept on the host, else {"path"}.
+// A data handle that names the output of a job queued or running on a host, not yet a file (linked jobs, #735 step 3): {"remote": {"instance",
+// "job", "output"}} with no blob and no hash. The scheduler builds one to predict what a stage will make (the descriptor in its meta is
+// the kernel's own), so the stage after it can be sent before the first ends.
+bool isJobOutput(const QJsonObject &handle);
+// The `outputs` entry of a placeholder JobResult for `output` of `job` on `instance`: what dataFromResult makes such a handle from.
+QJsonObject jobOutputFile(const QString &instance, const QString &job, const QString &output);
+
+// The file of a data handle as a job input: {"job", "output"} for a job's output, {"blob": sha256} for one kept on the host, else {"path"}.
 QJsonObject jobFileOf(const Value &data);
 
 // The data handle of a job's `output` file, of data type `type`, with `meta` when not empty: {"path"} for a downloaded file,

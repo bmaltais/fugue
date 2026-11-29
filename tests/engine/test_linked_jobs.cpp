@@ -1,0 +1,581 @@
+// Linked jobs (#735 step 3, spec 8.7): a stage node whose inputs come from jobs queued or running on the same paired host is sent to it at
+// once, naming those outputs, and the host's own queue runs it when the first ends. Each node keeps its own job, progress, cancel, error and
+// cache key; the early request is used only when the request built from the real inputs is the same.
+//
+// Seams: runGraph() (World, tests/engine/scheduler_support.h) with fake stage kernels, and a real RemoteHelperProvider against a fake helper
+// on loopback that runs its jobs in the order they came, reads {"job", "output"} inputs and can hold a job at "running" so a test sees what
+// was sent while it ran. Nothing leaves loopback.
+
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QtTest>
+
+#include <atomic>
+
+#include "engine/remote_data.h"
+#include "engine/remote_helper_provider.h"
+#include "fake_http.h"
+#include "fugue_version.h"
+#include "scheduler_support.h"
+
+using namespace fugue;
+using namespace fugue::test;
+
+namespace {
+
+const QByteArray kKey = "tailnet-key-0123";
+
+QByteArray compact(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+QString shaHex(const QByteArray &bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
+
+// A helper that runs the three stages as text (encode "C(<prompt>)", sample "L(<conditioning>)", decode "I(<latent>)") in the order the
+// jobs came, as the real one does. An input is read from {"data"}, {"blob"} or the output of an earlier job; a job whose producer failed or
+// was cancelled fails with upstream_failed or upstream_cancelled. `held` keeps one job at "running" until released.
+struct FakeHelper {
+    struct Job {
+        QJsonObject body;
+        QString state = QStringLiteral("queued");
+        QByteArray bytes;
+        QString output;
+        QString code, message;
+    };
+
+    FakeHttpServer server;
+    QString host = QStringLiteral("pod-a");
+    QString fork = QStringLiteral(FUGUE_ENGINE_FORK);
+    QString ggml = QStringLiteral(FUGUE_ENGINE_GGML);
+    bool withBuild = true;
+    bool jobRefs = true;
+    bool pod = false;
+    QString gpu;
+    QList<Job> jobs;                     // id = index + 1
+    QHash<QString, QByteArray> blobs;    // sha256 hex -> bytes
+    QStringList log;                     // "submit:<capability>", "result:<job>", "cancel:<job>" in the order they came
+    QString failCapability;              // jobs of this capability fail (node_failed)
+    int held = 0;                        // the job kept at "running" (0: none)
+    int heldPolls = 0;
+    int maxHeldPolls = 300;              // a job held this long is let go: a test that would wait for ever fails instead
+    int atSubmit = 0;                    // when this many jobs have been submitted, onSubmits runs once
+    std::function<void()> onSubmits;
+
+    FakeHelper() {
+        server.listen();
+        keyed("describe", [this](const QJsonObject &) {
+            QJsonObject described{{"protocol", 1}, {"engine", "sdcpp"}, {"host", host}, {"shares_filesystem", false},
+                                  {"capabilities", QJsonArray{"text.encode", "latent.sample", "latent.decode"}},
+                                  {"operations", jobRefs ? QJsonArray{"models", "upload", "blob", "job_refs"} : QJsonArray{"models", "upload", "blob"}}};
+            if (withBuild)
+                described.insert("build", QJsonObject{{"helper", "0.1.0"}, {"fork", fork}, {"ggml", ggml}, {"cutlass", QJsonValue::Null}, {"backend", "cuda"}});
+            if (pod)
+                described.insert("pod", true);
+            if (!gpu.isEmpty())
+                described.insert("gpu", gpu);
+            return compact(described);
+        });
+        keyed("submit", [this](const QJsonObject &body) -> QByteArray {
+            const QJsonObject inputs = body.value("inputs").toObject();
+            for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+                const int producer = it.value().toObject().value("job").toString().toInt();
+                if (it.value().toObject().contains("job") && (producer < 1 || producer > jobs.size()))
+                    return "!job_missing";
+            }
+            Job job;
+            job.body = body;
+            jobs.append(job);
+            log.append(QStringLiteral("submit:") + body.value("capability").toString());
+            if (atSubmit > 0 && jobs.size() == atSubmit && onSubmits) {
+                atSubmit = 0;
+                onSubmits();
+            }
+            return compact({{"job", QString::number(jobs.size())}});
+        });
+        keyed("status", [this](const QJsonObject &body) -> QByteArray {
+            pump();
+            const int id = body.value("job").toString().toInt();
+            if (id < 1 || id > jobs.size())
+                return "!input_invalid";
+            if (id == held && ++heldPolls > maxHeldPolls)
+                held = 0;
+            const Job &job = jobs.at(id - 1);
+            QJsonObject status{{"state", job.state}, {"progress", job.state == QLatin1String("done") ? 1.0 : 0.0}};
+            if (job.state == QLatin1String("error"))
+                status.insert("error", QJsonObject{{"code", job.code}, {"message", job.message}});
+            return compact(status);
+        });
+        keyed("cancel", [this](const QJsonObject &body) -> QByteArray {
+            const int id = body.value("job").toString().toInt();
+            log.append(QStringLiteral("cancel:%1").arg(id));
+            if (id >= 1 && id <= jobs.size() && (jobs.at(id - 1).state == QLatin1String("queued") || jobs.at(id - 1).state == QLatin1String("running")))
+                jobs[id - 1].state = QStringLiteral("cancelled");
+            return compact({{"state", id >= 1 && id <= jobs.size() ? jobs.at(id - 1).state : QString()}});
+        });
+        keyed("result", [this](const QJsonObject &body) -> QByteArray {
+            const int id = body.value("job").toString().toInt();
+            log.append(QStringLiteral("result:%1").arg(id));
+            const Job &job = jobs.at(id - 1);
+            QJsonObject file{{"file", 0}, {"format", job.output}, {"size", job.bytes.size()}};
+            if (job.body.value("keep_outputs").toBool() && job.output != QLatin1String("result")) {
+                blobs.insert(shaHex(job.bytes), job.bytes);
+                file.insert("blob", shaHex(job.bytes));
+            }
+            return compact({{"outputs", QJsonObject{{job.output, file}}}, {"used", QJsonObject()}});
+        });
+        keyed("blob_keep", [this](const QJsonObject &body) {
+            QJsonArray have, missing;
+            for (const QJsonValue &blob : body.value("blobs").toArray())
+                (blobs.contains(blob.toString()) ? have : missing).append(blob);
+            return compact({{"have", have}, {"missing", missing}});
+        });
+        for (int job = 1; job <= 24; ++job) // the handlers are made before any request: none is added while one runs
+            server.on("GET", "/fugue/v1/result/" + QByteArray::number(job) + "/0", [this, job](const HttpRequest &request) {
+                if (request.headers.value("authorization") != "Bearer " + kKey || job > jobs.size())
+                    return HttpResponse{401, "{}"};
+                return HttpResponse{200, jobs.at(job - 1).bytes, "application/octet-stream"};
+            });
+    }
+
+    void keyed(const QByteArray &op, std::function<QByteArray(const QJsonObject &)> handler) {
+        server.on("POST", "/fugue/v1/" + op, [handler](const HttpRequest &request) {
+            if (request.headers.value("authorization") != "Bearer " + kKey)
+                return HttpResponse{401, R"({"error":{"code":"unauthorized","message":"no"}})"};
+            const QByteArray body = handler(QJsonDocument::fromJson(request.body).object());
+            if (body.startsWith('!'))
+                return HttpResponse{400, compact({{"error", QJsonObject{{"code", QString::fromLatin1(body.mid(1))}, {"message", "No."}}}})};
+            return HttpResponse{200, body};
+        });
+    }
+
+    // Runs the queued jobs in order, up to the held one.
+    void pump() {
+        for (int id = 1; id <= jobs.size(); ++id) {
+            Job &job = jobs[id - 1];
+            if (job.state != QLatin1String("queued") && job.state != QLatin1String("running"))
+                continue;
+            if (id == held) {
+                job.state = QStringLiteral("running");
+                return;
+            }
+            run(job);
+        }
+    }
+
+    std::optional<QByteArray> input(Job &job, const QString &name) {
+        const QJsonObject in = job.body.value("inputs").toObject().value(name).toObject();
+        if (in.contains("job")) {
+            const Job &producer = jobs.at(in.value("job").toString().toInt() - 1);
+            if (producer.state == QLatin1String("cancelled") || producer.state == QLatin1String("error")) {
+                job.state = QStringLiteral("error");
+                job.code = producer.state == QLatin1String("cancelled") ? QStringLiteral("upstream_cancelled") : QStringLiteral("upstream_failed");
+                job.message = QStringLiteral("the job it reads did not finish");
+                return std::nullopt;
+            }
+            return producer.bytes;
+        }
+        if (in.contains("blob")) {
+            if (!blobs.contains(in.value("blob").toString())) {
+                job.state = QStringLiteral("error");
+                job.code = QStringLiteral("blob_missing");
+                job.message = QStringLiteral("No such blob.");
+                return std::nullopt;
+            }
+            return blobs.value(in.value("blob").toString());
+        }
+        return QByteArray::fromBase64(in.value("data").toString().toLatin1());
+    }
+
+    void run(Job &job) {
+        const QString capability = job.body.value("capability").toString();
+        if (capability == failCapability) {
+            job.state = QStringLiteral("error");
+            job.code = QStringLiteral("node_failed");
+            job.message = QStringLiteral("boom");
+            return;
+        }
+        if (capability == QLatin1String("text.encode")) {
+            job.output = QStringLiteral("conditioning");
+            job.bytes = "C(" + job.body.value("params").toObject().value("prompt").toString().toUtf8() + ")";
+        } else {
+            const std::optional<QByteArray> read = input(job, capability == QLatin1String("latent.sample") ? QStringLiteral("conditioning") : QStringLiteral("latent"));
+            if (!read)
+                return;
+            job.output = capability == QLatin1String("latent.sample") ? QStringLiteral("latent") : QStringLiteral("result");
+            job.bytes = (job.output == QLatin1String("latent") ? "L(" : "I(") + *read + ")";
+        }
+        job.state = QStringLiteral("done");
+    }
+
+    // GET blob/<sha> for the blobs it has now.
+    void serveBlobs() {
+        for (auto it = blobs.cbegin(); it != blobs.cend(); ++it)
+            server.on("GET", "/fugue/v1/blob/" + it.key().toLatin1(), [this, sha = it.key()](const HttpRequest &) {
+                return blobs.contains(sha) ? HttpResponse{200, blobs.value(sha), "application/octet-stream"} : HttpResponse{404, "{}"};
+            });
+    }
+    QStringList capabilities() const {
+        QStringList out;
+        for (const Job &each : jobs)
+            out.append(each.body.value("capability").toString());
+        return out;
+    }
+    int gets(const QByteArray &prefix) const {
+        int count = 0;
+        for (const HttpRequest &request : server.requests())
+            count += request.method == "GET" && request.path.startsWith(prefix);
+        return count;
+    }
+    QJsonObject inputOf(int job, const QString &name) const { return jobs.at(job - 1).body.value("inputs").toObject().value(name).toObject(); }
+};
+
+// A stage kernel: `capability`, reading `input` (a data handle, sent as jobFileOf) or the prompt, giving `output`. `tag` puts the input's hash
+// into the request, which a file has and an output not yet made has not: the early request then differs from the real one.
+class StageKernel : public ProviderKernel {
+public:
+    StageKernel(QString capability, QString input, QString output, bool tag = false)
+        : m_capability(std::move(capability)), m_input(std::move(input)), m_output(std::move(output)), m_tag(tag) {}
+    Requirement requirement(const NodeType &, const Values &) const override {
+        Requirement requirement;
+        requirement.capability = m_capability;
+        return requirement;
+    }
+    Result<JobRequest> request(const NodeContext &context, const Selection &) override {
+        JobRequest request;
+        request.capability = m_capability;
+        if (m_input == QLatin1String("prompt")) {
+            request.params = QJsonObject{{"prompt", context.input("prompt").text()}};
+        } else {
+            request.inputs.insert(m_input, jobFileOf(context.input(m_input)));
+            if (m_tag)
+                request.params.insert("tag", context.input(m_input).json().toObject().value("hash").toString());
+        }
+        return request;
+    }
+    bool keepsOnHost() const override { return m_output != QLatin1String("text"); }
+    bool linkable() const override { return true; }
+
+    Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &result) override {
+        if (m_output == QLatin1String("text")) {
+            QFile file(result.outputs.value("result").toObject().value("path").toString());
+            if (!file.open(QIODevice::ReadOnly))
+                return makeError(QStringLiteral("node_bad_output"), QStringLiteral("No result file."));
+            return Values{{"text", QString::fromUtf8(file.readAll())}};
+        }
+        const Result<QJsonObject> handle = dataFromResult(result, m_output, QStringLiteral("fugue/latent"));
+        if (!handle)
+            return handle.errors();
+        return Values{{m_output, Value(handle.value())}};
+    }
+
+private:
+    QString m_capability, m_input, m_output;
+    bool m_tag;
+};
+
+} // namespace
+
+class TestLinkedJobs : public QObject {
+    Q_OBJECT
+
+    std::unique_ptr<World> m_world;
+    std::unique_ptr<FakeHelper> m_host;
+
+    void setUpWorld(bool tagSample = false) {
+        m_world = std::make_unique<World>();
+        m_host = std::make_unique<FakeHelper>();
+        World &world = *m_world;
+        world.type("fugue/t-encode", "'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'note', 'type': 'text', 'default': ''}], 'outputs': [{'name': 'conditioning', 'type': 'fugue/latent'}]", nullptr);
+        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}],"
+                               "'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.type("fugue/t-decode", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}],"
+                               "'outputs': [{'name': 'text', 'type': 'text'}]", nullptr);
+        world.kernels.add("fugue/t-encode", std::make_shared<StageKernel>("text.encode", "prompt", "conditioning"));
+        world.kernels.add("fugue/t-sample", std::make_shared<StageKernel>("latent.sample", "conditioning", "latent", tagSample));
+        world.kernels.add("fugue/t-decode", std::make_shared<StageKernel>("latent.decode", "latent", "text"));
+        // A node of this machine in the middle of a chain: it passes the conditioning on.
+        world.type("fugue/t-pass", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}], 'outputs': [{'name': 'conditioning', 'type': 'fugue/latent'}]",
+                   [](const NodeContext &context) -> Result<Values> { return Values{{"conditioning", context.input("conditioning")}}; });
+        ProviderInstance instance;
+        instance.name = QStringLiteral("gx10");
+        instance.type = QStringLiteral("fugue-helper");
+        instance.address = QString::fromLatin1(m_host->server.origin());
+        instance.key = QString::fromLatin1(kKey);
+        world.providers.append(ProviderEntry{instance, std::make_shared<RemoteHelperProvider>(instance, 10)}); // polled every 10 ms
+    }
+
+    // One encode -> sample -> decode chain on the host, its names prefixed; the decode's text goes to a sink here.
+    static QJsonObject chain(const QString &prefix = {}, const QString &prompt = QStringLiteral("a fox"), const QString &note = {}) {
+        const QString encode = prefix + "encode", sample = prefix + "sample", decode = prefix + "decode";
+        return QJsonObject{
+            {encode, QJsonObject{{"type", "fugue/t-encode"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"prompt", prompt}, {"note", note}}}}},
+            {sample, QJsonObject{{"type", "fugue/t-sample"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"conditioning", QJsonObject{{"from", encode + ".conditioning"}}}}}}},
+            {decode, QJsonObject{{"type", "fugue/t-decode"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"latent", QJsonObject{{"from", sample + ".latent"}}}}}}},
+            {prefix + "save", QJsonObject{{"type", "fugue/save"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", decode + ".text"}}}}}}}};
+    }
+    static QJsonObject merged(QJsonObject a, const QJsonObject &b) {
+        for (auto it = b.begin(); it != b.end(); ++it)
+            a.insert(it.key(), it.value());
+        return a;
+    }
+
+    QString textOf(const Ran &ran, const QString &node) const { return ran.outcome.outputs.value(node).value("text").text(); }
+    static bool warned(const Ran &ran, const QString &code) {
+        for (const Error &error : ran.outcome.errors)
+            if (error.code == code)
+                return true;
+        return false;
+    }
+    static int count(const QStringList &lines, const QString &line) { return int(lines.count(line)); }
+
+private slots:
+    void init() { setUpWorld(); }
+
+    // The owner's case (Text Encode, Sampler and VAE Decode on the pod): all three go to the host while the first still runs, so no round
+    // trip of ours sits between them, and no stage file crosses.
+    void aChainIsSentBackToBackAndNoStageFileCrosses() {
+        m_host->held = 1; // the encode runs until the three are on the host
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran ran = m_world->run(m_world->graph(chain()));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode"}));
+        QCOMPARE(m_host->log.mid(0, 3), (QStringList{"submit:text.encode", "submit:latent.sample", "submit:latent.decode"})); // no result fetched in between
+        QCOMPARE(m_host->inputOf(2, "conditioning"), (QJsonObject{{"job", "1"}, {"output", "conditioning"}}));
+        QCOMPARE(m_host->inputOf(3, "latent"), (QJsonObject{{"job", "2"}, {"output", "latent"}}));
+        for (const QString &name : {QStringLiteral("data"), QStringLiteral("blob"), QStringLiteral("path")}) { // not a byte of a stage file went with them
+            QVERIFY(!m_host->jobs.at(1).body.value("inputs").toObject().value("conditioning").toObject().contains(name));
+            QVERIFY(!m_host->jobs.at(2).body.value("inputs").toObject().value("latent").toObject().contains(name));
+        }
+        QVERIFY(m_host->jobs.at(0).body.value("keep_outputs").toBool() && m_host->jobs.at(1).body.value("keep_outputs").toBool());
+        QCOMPARE(m_host->gets("/fugue/v1/result/"), 1); // only the decode's text came here
+        QCOMPARE(m_host->gets("/fugue/v1/blob/"), 0);
+        // Each node still has its own events, in order: queued, running, done.
+        const QStringList lines = trace(ran.events);
+        for (const QString &node : {QStringLiteral("encode"), QStringLiteral("sample"), QStringLiteral("decode")}) {
+            QVERIFY2(lines.contains("node.running " + node), qPrintable(lines.join('\n')));
+            QVERIFY2(lines.contains("node.done " + node), qPrintable(lines.join('\n')));
+        }
+        QVERIFY(lines.indexOf("node.done encode") < lines.indexOf("node.done sample") && lines.indexOf("node.done sample") < lines.indexOf("node.done decode"));
+        QVERIFY(!warned(ran, "linked_jobs_off"));
+    }
+
+    // The same bytes and the same cache keys as stage by stage: a helper that takes no job refs is the other mode.
+    void theResultsAndKeysAreThoseOfAStagePerStageRun() {
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran linked = m_world->run(m_world->graph(chain()));
+        QCOMPARE(linked.outcome.status, RunStatus::Ok);
+        QVERIFY(m_host->jobs.at(1).body.value("inputs").toObject().value("conditioning").toObject().contains("job"));
+        setUpWorld();
+        m_host->jobRefs = false;
+        const Ran perStage = m_world->run(m_world->graph(chain()));
+        QCOMPARE(perStage.outcome.status, RunStatus::Ok);
+        QVERIFY(!m_host->jobs.at(1).body.value("inputs").toObject().value("conditioning").toObject().contains("job"));
+        QCOMPARE(textOf(perStage, "decode"), textOf(linked, "decode"));
+        QCOMPARE(perStage.outcome.keys, linked.outcome.keys);
+        for (const QString &node : {QStringLiteral("encode"), QStringLiteral("sample")})
+            QCOMPARE(perStage.outcome.outputs.value(node).value(node == "encode" ? "conditioning" : "latent").json().toObject().value("hash"),
+                     linked.outcome.outputs.value(node).value(node == "encode" ? "conditioning" : "latent").json().toObject().value("hash"));
+    }
+
+    // A producer that fails ends the nodes that read it (per node, as before); nothing of theirs runs on the host.
+    void aProducerThatFailsEndsItsConsumers() {
+        m_host->failCapability = QStringLiteral("text.encode");
+        const Ran ran = m_world->run(m_world->graph(chain()));
+        QCOMPARE(ran.outcome.status, RunStatus::Failed);
+        const QStringList lines = trace(ran.events);
+        QVERIFY2(lines.contains("node.error encode node_failed"), qPrintable(lines.join('\n')));
+        QVERIFY2(lines.contains("node.skipped sample upstream_failed"), qPrintable(lines.join('\n')));
+        QVERIFY2(lines.contains("node.skipped decode upstream_failed"), qPrintable(lines.join('\n')));
+        for (const FakeHelper::Job &job : m_host->jobs)
+            if (job.body.value("capability").toString() != QLatin1String("text.encode"))
+                QVERIFY2(job.state == QLatin1String("error") || job.state == QLatin1String("cancelled") || job.state == QLatin1String("queued"), qPrintable(job.state));
+        // The consumers are not blamed with errors of their own: the failure is the encode's.
+        int errors = 0;
+        for (const Error &error : ran.outcome.errors)
+            errors += error.severity == Error::Severity::Error;
+        QCOMPARE(errors, 1);
+    }
+
+    // Cancelling the run cancels the linked jobs on the host too, and the run ends cancelled.
+    void aCancelledRunCancelsTheLinkedJobs() {
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        std::atomic<bool> cancel{false};
+        m_host->onSubmits = [&cancel] { cancel.store(true); };
+        const RunFolder folder = m_world->folder();
+        const RunOutcome outcome = runGraph(m_world->graph(chain()), folder, m_world->environment(), {}, &cancel);
+        QCOMPARE(outcome.status, RunStatus::Cancelled);
+        QCOMPARE(m_host->jobs.size(), 3);
+        const auto allCancelled = [this] { // the host hears of each job's cancel soon after the run has ended
+            return std::all_of(m_host->jobs.cbegin(), m_host->jobs.cend(), [](const FakeHelper::Job &job) { return job.state == QLatin1String("cancelled"); });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(allCancelled(), 3000);
+    }
+
+    // The early request is not the one the real inputs make (here: the sampler's request carries the hash of the conditioning file, which
+    // an output not yet made has not): the linked jobs are cancelled and every stage runs per stage, to the same result.
+    void anEarlyRequestThatDoesNotMatchFallsBackToStagePerStage() {
+        setUpWorld(true);
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] { // the encode ends; the early sampler then waits on the host, where the real one finds it still to cancel
+            m_host->held = 2;
+            m_host->heldPolls = 0;
+        };
+        const Ran ran = m_world->run(m_world->graph(chain()));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.sample", "latent.decode"}));
+        QVERIFY(m_host->inputOf(2, "conditioning").contains("job"));
+        QVERIFY(!m_host->inputOf(4, "conditioning").contains("job") && m_host->inputOf(4, "conditioning").contains("blob")); // by reference, as per stage
+        QVERIFY(m_host->inputOf(5, "latent").contains("blob"));
+        // The early sampler was cancelled, and the decode that read it ended with it (upstream_cancelled) or was cancelled too.
+        QVERIFY2(m_host->log.contains("cancel:2"), qPrintable(m_host->log.join(' ')));
+        QVERIFY2(m_host->jobs.at(2).state == QLatin1String("cancelled") || m_host->jobs.at(2).code == QLatin1String("upstream_cancelled"), qPrintable(m_host->jobs.at(2).state));
+    }
+
+    // Another engine build, a helper that reports none, and one that does not take job refs: every stage runs per stage, with one warning.
+    void aVersionMismatchDisablesLinking_data() {
+        QTest::addColumn<QString>("fork");
+        QTest::addColumn<bool>("withBuild");
+        QTest::addColumn<bool>("jobRefs");
+        QTest::addColumn<QString>("said");
+        QTest::newRow("another fork") << QString(40, QLatin1Char('a')) << true << true << QStringLiteral("engine build aaaaaaa");
+        QTest::newRow("an old helper") << QString() << false << false << QStringLiteral("older than this Fugue");
+        QTest::newRow("no job refs") << QStringLiteral(FUGUE_ENGINE_FORK) << true << false << QStringLiteral("cannot take a job");
+    }
+    void aVersionMismatchDisablesLinking() {
+        QFETCH(QString, fork);
+        QFETCH(bool, withBuild);
+        QFETCH(bool, jobRefs);
+        QFETCH(QString, said);
+        if (withBuild)
+            m_host->fork = fork;
+        m_host->withBuild = withBuild;
+        m_host->jobRefs = jobRefs;
+        m_host->held = 1; // the first job runs a while, so the chain has its chance to be linked (and is refused)
+        m_host->maxHeldPolls = 15;
+        const Ran ran = m_world->run(m_world->graph(merged(chain(), chain("b", "a cat"))));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(textOf(ran, "bdecode"), QStringLiteral("I(L(C(a cat)))"));
+        for (const FakeHelper::Job &job : m_host->jobs)
+            for (const QString &name : {QStringLiteral("conditioning"), QStringLiteral("latent")})
+                QVERIFY(!job.body.value("inputs").toObject().value(name).toObject().contains("job"));
+        int warnings = 0;
+        for (const Error &error : ran.outcome.errors)
+            if (error.code == QLatin1String("linked_jobs_off")) {
+                ++warnings;
+                QVERIFY2(error.message.contains(said), qPrintable(error.message));
+                QVERIFY(error.severity == Error::Severity::Warning);
+                QVERIFY(error.hint.contains(QLatin1String("fugue pair gx10")));
+            }
+        QCOMPARE(warnings, 1); // said once for the host, not once for each chain
+    }
+
+    // On a pod the hint is about the image, not about `fugue pair`.
+    void aPodThatDoesNotMatchSaysItsImageIsOlder() {
+        m_host->pod = true;
+        m_host->gpu = QStringLiteral("NVIDIA GeForce RTX 4090");
+        m_host->fork = QString(40, QLatin1Char('a'));
+        m_host->held = 1;
+        m_host->maxHeldPolls = 15;
+        const Ran ran = m_world->run(m_world->graph(chain()));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QVERIFY(m_host->jobs.size() == 3 && !m_host->inputOf(2, "conditioning").contains("job"));
+        for (const Error &error : ran.outcome.errors)
+            if (error.code == QLatin1String("linked_jobs_off")) {
+                QVERIFY2(error.hint.contains(QLatin1String("image")), qPrintable(error.hint));
+                QVERIFY(!error.hint.contains(QLatin1String("fugue pair")));
+                return;
+            }
+        QFAIL("no linked_jobs_off warning");
+    }
+
+    // One conditioning feeds two samplers: both are linked to the encode, and each decode to its sampler.
+    void aFanOutLinksBothReaders() {
+        QJsonObject nodes = chain();
+        nodes.insert("sample2", QJsonObject{{"type", "fugue/t-sample"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"conditioning", QJsonObject{{"from", "encode.conditioning"}}}, {"note", "second"}}}});
+        nodes.insert("decode2", QJsonObject{{"type", "fugue/t-decode"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"latent", QJsonObject{{"from", "sample2.latent"}}}}}});
+        nodes.insert("save2", QJsonObject{{"type", "fugue/save"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "decode2.text"}}}}}});
+        m_host->held = 1;
+        m_host->atSubmit = 5;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran ran = m_world->run(m_world->graph(nodes));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(textOf(ran, "decode2"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->jobs.size(), 5);
+        int readers = 0;
+        for (int job = 2; job <= 5; ++job) {
+            const QJsonObject conditioning = m_host->inputOf(job, "conditioning");
+            readers += conditioning.value("job").toString() == QLatin1String("1");
+        }
+        QCOMPARE(readers, 2); // both samplers read the encode's job
+        QCOMPARE(m_host->log.mid(0, 5).count(QStringLiteral("submit:latent.decode")) + m_host->log.mid(0, 5).count(QStringLiteral("submit:latent.sample")), 4);
+    }
+
+    // A node of this machine between two stages: what it reads is not a job on the host, so the sampler after it waits for it and runs per
+    // stage, with its input by data; the decode behind the sampler is linked to it.
+    void aLocalNodeInTheMiddleSplitsTheChain() {
+        QJsonObject nodes = chain();
+        nodes.insert("pass", QJsonObject{{"type", "fugue/t-pass"}, {"inputs", QJsonObject{{"conditioning", QJsonObject{{"from", "encode.conditioning"}}}}}});
+        QJsonObject sample = nodes.value("sample").toObject();
+        sample.insert("inputs", QJsonObject{{"conditioning", QJsonObject{{"from", "pass.conditioning"}}}});
+        nodes.insert("sample", sample);
+        const Ran ran = m_world->run(m_world->graph(nodes));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode"}));
+        QVERIFY(m_host->inputOf(2, "conditioning").contains("data")); // the encode's file came here and went back: the local node read it
+        QVERIFY(!m_host->inputOf(2, "conditioning").contains("job"));
+        QCOMPARE(m_host->inputOf(3, "latent"), (QJsonObject{{"job", "2"}, {"output", "latent"}})); // the decode was linked to the sampler
+    }
+
+    // A host with linked jobs waiting is busy for the other nodes until they end: the second chain's first job is sent after the first
+    // chain's last one is done, as on the helper's own queue.
+    void aLinkedJobKeepsTheHostBusyForOtherNodes() {
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran ran = m_world->run(m_world->graph(merged(chain(), chain("b", "a cat"))));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(textOf(ran, "bdecode"), QStringLiteral("I(L(C(a cat)))"));
+        QCOMPARE(m_host->jobs.size(), 6);
+        // Whichever chain went first, its decode's result was fetched before the other chain's first job was sent.
+        const int secondEncode = int(m_host->log.indexOf(QStringLiteral("submit:text.encode"), m_host->log.indexOf(QStringLiteral("submit:text.encode")) + 1));
+        QVERIFY(secondEncode > m_host->log.indexOf(QStringLiteral("result:3")));
+        // And the second chain was linked as the first was.
+        QVERIFY(m_host->inputOf(5, "conditioning").contains("job"));
+        QVERIFY(m_host->inputOf(6, "latent").contains("job"));
+    }
+
+    // An encode that is made again but gives the bytes the sampler had been made from: the sampler's key is then a hit, so its linked job is
+    // not needed and the nodes after it are served from the cache.
+    void aLinkedNodeThatTurnsOutCachedIsServedFromTheCache() {
+        QCOMPARE(m_world->run(m_world->graph(chain({}, "a fox", "first"))).outcome.status, RunStatus::Ok);
+        m_host->serveBlobs();
+        const int before = int(m_host->jobs.size());
+        m_host->held = before + 1; // the second run's encode runs until its two readers are on the host
+        m_host->heldPolls = 0;
+        m_host->atSubmit = before + 3;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran ran = m_world->run(m_world->graph(chain({}, "a fox", "second"))); // another note: the encode's key changes, its bytes do not
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        const QStringList lines = trace(ran.events);
+        QVERIFY2(lines.contains("node.done encode"), qPrintable(lines.join('\n')));
+        QVERIFY2(lines.contains("node.cached sample") && lines.contains("node.cached decode"), qPrintable(lines.join('\n')));
+        QVERIFY(!lines.contains("node.running sample"));
+        // The early jobs were sent (they are wasted work), and no stage was run per stage after them.
+        QCOMPARE(m_host->jobs.size(), before + 3);
+        QVERIFY(m_host->inputOf(before + 2, "conditioning").contains("job"));
+        QCOMPARE(m_host->capabilities().count(QStringLiteral("text.encode")), 2);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestLinkedJobs)
+#include "test_linked_jobs.moc"
