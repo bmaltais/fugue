@@ -24,6 +24,7 @@
 #include "engine/paths.h"
 #include "engine/providers.h"
 #include "engine/registry.h"
+#include "engine/run_targets.h"
 
 namespace fugue {
 
@@ -68,6 +69,12 @@ QStringList capabilitiesOf(const NodeType &type) {
     return capabilities;
 }
 
+// Whether a node that asks for `needs` reads a model part of resource type `resource` on a helper host (run_targets.h helperStageReads): a
+// Sampler there does not read the text encoder. With no needs it reads all.
+bool readsOnHost(const QStringList &needs, const QString &resource) {
+    return needs.isEmpty() || std::any_of(needs.cbegin(), needs.cend(), [&](const QString &capability) { return helperStageReads(capability, resource); });
+}
+
 // Which pins read each model (#405): from the nodes that take a model (a type with capabilities), back through the links of their
 // Resource ports to the nodes that hold the handle. `pin` is the node's own, else the enclosing instance's or the workflow's, as the
 // compiler resolves it; `automatic` marks a pin a model pick made on its own (it gives way to Run on).
@@ -80,6 +87,10 @@ void collectUses(const Registry &registry, const Nodes &nodes, const QString &id
     if (found == nodes.constEnd())
         return;
     const NodeType *type = registry.nodeTypeFor(found->type, found->version.major);
+    // A node that takes no model of its own but a latent (VAE Decode) reads the model the latent was made with, as run_targets.cpp modelsOf.
+    const bool throughLatent = type && std::none_of(type->inputs.cbegin(), type->inputs.cend(), [&](const InputSpec &spec) {
+        return registry.portKind(spec.type.type) == PortKind::Resource;
+    });
     for (auto input = found->inputs.cbegin(); input != found->inputs.cend(); ++input) {
         if (input->kind() == InputValue::Kind::Resource) {
             const QString hash = modelUseKey(input->handle());
@@ -92,11 +103,12 @@ void collectUses(const Registry &registry, const Nodes &nodes, const QString &id
             } else if (automatic) {
                 use.autoPins.append(pin);
                 use.autoNeeds.append(needs);
-            } else if (!use.pins.contains(pin))
-                use.pins << pin;
+            } else if (!use.pins.contains(pin) && (pin == QLatin1String("local") || readsOnHost(needs, input->handle().value(QStringLiteral("resource")).toString())))
+                use.pins << pin; // a node placed on a host counts only for the parts its stage reads there
         } else if (input->kind() == InputValue::Kind::Link && type) {
             const auto spec = std::find_if(type->inputs.cbegin(), type->inputs.cend(), [&](const InputSpec &each) { return each.name == input.key(); });
-            if (spec != type->inputs.cend() && registry.portKind(spec->type.type) == PortKind::Resource)
+            if (spec != type->inputs.cend() && (registry.portKind(spec->type.type) == PortKind::Resource
+                                                || (throughLatent && spec->type.type.id == QLatin1String("fugue/latent"))))
                 collectUses(registry, nodes, input->from().node, pin, automatic, needs, seen, uses);
         }
     }
@@ -518,6 +530,7 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                 if (hash.isEmpty()) // neither a hash nor a name: nothing to look for
                     continue;
                 ReadinessRequest::ModelUse use = request.uses.value(hash, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
+                const QString resource = handle.value(QStringLiteral("resource")).toString();
                 if (request.usesKnown && !request.uses.contains(hash))
                     use = ReadinessRequest::ModelUse{}; // read by Fugue's own kernels only: they run here, whatever Run on says
                 const bool runOnChosen = !request.runOn.isEmpty() && request.runOn != QLatin1String("auto");
@@ -525,7 +538,7 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                     if (runOnChosen) {
                         use.unpinned = true;
                         use.unpinnedNeeds.append(use.autoNeeds.value(i));
-                    } else if (!use.pins.contains(use.autoPins.at(i)))
+                    } else if (!use.pins.contains(use.autoPins.at(i)) && readsOnHost(use.autoNeeds.value(i), resource))
                         use.pins << use.autoPins.at(i);
                 }
                 QStringList hosts;
@@ -537,18 +550,23 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                 if (use.unpinned) {
                     if (!request.runsOnHost())
                         here = true;
-                    else if (use.unpinnedNeeds.isEmpty() || !env.followsRunOn)
+                    else if (use.unpinnedNeeds.isEmpty())
                         toHost(request.runOn);
+                    else if (!env.followsRunOn) {
+                        if (std::any_of(use.unpinnedNeeds.cbegin(), use.unpinnedNeeds.cend(),
+                                        [&](const QStringList &needs) { return readsOnHost(needs, resource); }))
+                            toHost(request.runOn);
+                    }
                     else {
                         // Only the nodes the host can run follow it (the scheduler's test); the others stay on Automatic and read the file here.
                         for (const QStringList &needs : std::as_const(use.unpinnedNeeds)) {
                             const bool follows = std::any_of(needs.cbegin(), needs.cend(), [&](const QString &capability) {
                                 return helperCapabilities().contains(capability) && env.followsRunOn(request.runOn, capability);
                             });
-                            if (follows)
-                                toHost(request.runOn);
-                            else
+                            if (!follows)
                                 here = true;
+                            else if (readsOnHost(needs, resource)) // a node that follows Run on reads there only the parts its stage reads
+                                toHost(request.runOn);
                         }
                     }
                 }

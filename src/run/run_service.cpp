@@ -323,7 +323,7 @@ public:
         if (!lacking.isEmpty() && refused.isEmpty() && !abort.wasAborted() && !m_quitting) {
             SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.recordedModels())
                                                        : defaultSourceLookup(&m_compileRegistry, request.document.recordedModels(), &m_process->hashes);
-            lookup.readers = modelReaders(graph, m_compileRegistry, check.pins); // a file replaces another only where every reader of it runs
+            lookup.readers = modelReaders(graph, m_compileRegistry, check.pins, check.states); // a file replaces another only where every reader of it runs
             if (lookup.localHash) {
                 FileHashes *hashes = &m_process->hashes;
                 lookup.localHash = [this, &abort, hashes](const QString &path) {

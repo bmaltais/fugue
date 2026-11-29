@@ -133,6 +133,7 @@
 #include "restore.h"
 #include "runpod_idle.h"
 #include "sha256.h"
+#include "stage_reads.h"
 #include "strength_args.h"
 
 // stb and json.hpp come from stable-diffusion.cpp's thirdparty/, a system include folder here
@@ -1652,6 +1653,10 @@ struct PendingModel {
     std::string pointer;
     std::string key;
     json handle;
+    // A text encoder part of a stage other than text.encode (stage_reads.h): resolved after the others, then stood in for when the stage
+    // does not read it (which for an edit sample depends on the model) and this host lacks it.
+    bool optional = false;
+    std::string capability;
 };
 
 // --serve: the provider protocol of spec 8.8 over stdio.
@@ -1889,8 +1894,45 @@ private:
         return {{"path", path.string()}};
     }
 
-    // A model value: a path inside the roots as it is, or a handle's file; recorded in `used`.
-    json modelValue(const std::string &key, const json &value, json &used, const std::string &pointer, std::vector<PendingModel> &pending) {
+    // What decides whether an edit sample reads its text encoder (stage_reads.h): its reference images, and the model, read from the header
+    // of its diffusion model or checkpoint (resolved already). Called with the engine held.
+    static fugue_helper::StageFacts stageFacts(const json &request) {
+        fugue_helper::StageFacts facts;
+        const json params = request.value("params", json::object());
+        facts.references = params.contains("ref_images") && params["ref_images"].is_array() && !params["ref_images"].empty();
+        if (!facts.references)
+            return facts;
+        const json context = request.value("context", json::object());
+        const std::string model = context.value("diffusion_model_path", context.value("model_path", std::string()));
+        if (model.empty())
+            return facts; // not known: it reads it
+        char *text = sd_fugue_inspect_model(model.c_str());
+        const json answer = text ? json::parse(text, nullptr, false) : json();
+        sd_fugue_string_free(text);
+        if (answer.is_object() && answer.value("recognised", false) && answer.contains("version") && answer["version"].is_string())
+            facts.editReadsTextEncoder = fugue_helper::editSampleReadsTextEncoder(answer["version"].get<std::string>());
+        return facts;
+    }
+
+    // The file a handle names; for an `optional` part (one the stage does not read) that this host lacks, a stand-in (stage_reads.h), with
+    // `stoodIn` set. Any other failure is the job's.
+    std::string resolvePart(const std::string &key, const json &handle, bool optional, bool &stoodIn, const std::function<bool()> &cancelled = {}) {
+        stoodIn = false;
+        try {
+            return m_models->resolve(key, handle, cancelled);
+        } catch (const Failure &failure) {
+            if (!optional || failure.code != "model_missing")
+                throw;
+        }
+        stoodIn = true;
+        const std::vector<fs::path> &roots = m_models->roots();
+        return fugue_helper::standInFor(roots.empty() ? std::string() : roots.front().string(), handle.value("name", std::string()));
+    }
+
+    // A model value: a path inside the roots as it is, or a handle's file; recorded in `used`. An `optional` one (a text encoder part of a
+    // stage other than text.encode) is resolved in the job, after the others (PendingModel).
+    json modelValue(const std::string &key, const json &value, json &used, const std::string &pointer, std::vector<PendingModel> &pending,
+                    bool optional = false, const std::string &capability = {}) {
         if (value.is_string()) {
             if (!m_models->inside(value.get<std::string>()))
                 fail("input_invalid", key + ": \"" + value.get<std::string>() + "\" is not inside the model folders; name the file by a handle");
@@ -1898,8 +1940,8 @@ private:
         }
         if (!value.is_object())
             fail("input_invalid", key + ": a model is a path or a handle");
-        if (!Models::parse(key, value).sha.empty()) { // hashed in the job, not in this request
-            pending.push_back({pointer, key, value});
+        if (optional || !Models::parse(key, value).sha.empty()) { // hashed in the job, not in this request
+            pending.push_back({pointer, key, value, optional, capability});
             return "";
         }
         const std::string path = m_models->resolve(key, value);
@@ -1943,7 +1985,9 @@ private:
                     if (!contextKeyAllowed(ckey))
                         fail("input_invalid", "context option \"" + ckey + "\" is not one a remote client may set");
                     if ((ckey.size() > 5 && ckey.compare(ckey.size() - 5, 5, "_path") == 0) || ckey == "tokenizer") {
-                        cvalue = modelValue(ckey, cvalue, used, "/context/" + ckey, pending);
+                        const bool optional = fugue_helper::partOfContextKey(ckey) == fugue_helper::ModelPart::TextEncoder &&
+                                              !fugue_helper::stageReads(capability, fugue_helper::ModelPart::TextEncoder);
+                        cvalue = modelValue(ckey, cvalue, used, "/context/" + ckey, pending, optional, capability);
                         if (ckey == "tokenizer" && cvalue.is_string())
                             if (const std::string why = fugue_helper::tokenizerPathError(cvalue.get<std::string>()); !why.empty())
                                 fail("input_invalid", why);
@@ -2185,12 +2229,24 @@ private:
                         const auto found = m_jobs.find(id);
                         return found == m_jobs.end() || found->second.cancel;
                     };
+                    // The other parts first: whether an edit sample reads its text encoder depends on the model (stage_reads.h).
+                    std::stable_partition(pending.begin(), pending.end(), [](const PendingModel &model) { return !model.optional; });
+                    std::optional<fugue_helper::StageFacts> facts;
                     for (const PendingModel &model : pending) {
-                        const std::string path = m_models->resolve(model.key, model.handle, cancelled);
+                        bool reads = true;
+                        if (model.optional) {
+                            if (!facts)
+                                facts = stageFacts(request);
+                            reads = fugue_helper::stageReads(model.capability, fugue_helper::ModelPart::TextEncoder, *facts);
+                        }
+                        bool stoodIn = false;
+                        const std::string path = resolvePart(model.key, model.handle, !reads, stoodIn, cancelled);
+                        request[json::json_pointer(model.pointer)] = path;
+                        if (stoodIn)
+                            continue;
                         if (model.key == "tokenizer")
                             if (const std::string why = fugue_helper::tokenizerPathError(path); !why.empty())
                                 fail("input_invalid", why);
-                        request[json::json_pointer(model.pointer)] = path;
                         json entry = model.handle;
                         entry["key"] = model.key;
                         entry["path"] = path;

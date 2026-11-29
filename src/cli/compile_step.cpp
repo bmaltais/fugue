@@ -152,7 +152,7 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
         !refused.isEmpty())
         return refused;
     FetchMissing withReaders = fetchMissing;
-    withReaders.readers = modelReaders(graph, context.registry, check.pins);
+    withReaders.readers = modelReaders(graph, context.registry, check.pins, check.states);
     if (!offMachine)
         return hostDownloadProblems(lacking, instances, context, withReaders);
     RemoteConsent store;

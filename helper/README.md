@@ -176,6 +176,12 @@ jobs have finished.
   handle with a `sha256` is resolved in the job, not in the submit request: `submit` replies at
   once, the job is `running` with stage `models`, and a missing model ends it in state `error`
   with `model_missing`. Handles without `sha256` are still resolved in the request (HTTP 400).
+  A part the job's stage does not read is not refused when the host lacks it (`src/stage_reads.h`):
+  only `text.encode` reads the text encoders (`llm_path`, `t5xxl_path`, `clip_l_path`, `clip_g_path`,
+  `clip_vision_path`, `tokenizer`), and a `latent.sample` with `ref_images` of a model the header names
+  Qwen Image, Qwen Image 2.1 or MOSS-Image (decided in the job, after the other parts), so a sample or a decode whose text encoder is not on the host
+  gets a path that names it and is not there (`<first root>/fugue-absent/<name>`), which its program
+  never opens. Fugue asks a host for only the parts its stages read there.
 
 ### Pairing (`fugue pair`)
 
