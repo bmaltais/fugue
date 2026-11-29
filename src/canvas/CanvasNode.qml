@@ -753,15 +753,15 @@ Item {
                     && (node.updateAvailable !== "" || node.newerMajor !== ""
                         || node.inputs.some(p => p.headerTop !== undefined || p.exposedAs !== undefined)
                         || node.outputs.some(p => p.exposedAs !== undefined))
-                // Where the node runs (#405): its mark in the header's meta row is made only for a node that runs off this machine or somewhere
-                // other than the workflow's default (a plain local graph shows nothing, so pays no items).
+                // Where the node runs (#405): its mark in the header's meta row is made for every node a provider serves (a type with run
+                // capabilities), local ones too, so the way to change it is always in sight (2026-11-28 "Run on mark always"). Kernel nodes pay no items.
                 // The node's own pin as the compiler resolves it: a pin a model pick made on its own gives way to the workflow's Run on.
                 readonly property string ownPin: App.runOn !== null ? App.runOn.ownPin(node.nodeId, node.nodePin, App.runOn.revision) : node.nodePin
                 readonly property var runOnInfo: App.runOn !== null && node.runCapabilities.length > 0 && face.full && !node.collapsed
                     ? App.runOn.badgeFor(node.runCapabilities, decor.ownPin !== "" ? decor.ownPin : node.canvasModel.inheritedPin, App.runOn.revision,
                                          decor.ownPin === "" && node.canvasModel.inheritedPin !== "", decor.ownPin !== "" && App.runOn.modelPick(node.nodeId, App.runOn.revision))
                     : ({})
-                readonly property bool runOnShown: runOnInfo.placeable === true && (runOnInfo.differs === true || runOnInfo.kind !== "local" || node.runsOn !== "")
+                readonly property bool runOnShown: runOnInfo.placeable === true
                 anchors.fill: parent
                 // The width its meta text takes from the title, set by the item while it is there.
                 property real metaWidth: 0

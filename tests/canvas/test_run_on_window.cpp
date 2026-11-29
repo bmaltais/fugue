@@ -57,9 +57,23 @@ const QByteArray plainLocal = R"({
   "graph": {"nodes": {
     "smp": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {}},
     "dec": {"type": "fugue/vae-decode", "version": "1.0.0", "inputs": {"samples": {"from": "smp.latent"}}},
-    "res": {"type": "fugue/restore-image", "version": "1.0.0", "inputs": {}}}},
-  "layout": {"nodes": {"smp": {"pos": [130, 120]}, "dec": {"pos": [460, 120]}, "res": {"pos": [790, 120]}},
+    "res": {"type": "fugue/restore-image", "version": "1.0.0", "inputs": {}},
+    "txt": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}}}},
+  "layout": {"nodes": {"smp": {"pos": [130, 120]}, "dec": {"pos": [460, 120]}, "res": {"pos": [790, 120]}, "txt": {"pos": [130, 420]}},
              "view": {"center": [560, 300], "zoom": 1.0}}
+})";
+
+// A plain local Flux-like graph for the always-there mark's pictures: Text, Text Encode, Sampler, VAE Decode, Save.
+const QByteArray plainFlux = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "txt": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a lighthouse at dusk"}},
+    "enc": {"type": "fugue/text-encode", "version": "1.0.0", "inputs": {"text": {"from": "txt.text"}}},
+    "smp": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {}},
+    "dec": {"type": "fugue/vae-decode", "version": "1.0.0", "inputs": {"samples": {"from": "smp.latent"}}},
+    "sav": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {}}}},
+  "layout": {"nodes": {"txt": {"pos": [20, 60]}, "enc": {"pos": [300, 60]}, "smp": {"pos": [580, 60]}, "dec": {"pos": [20, 330]}, "sav": {"pos": [300, 330]}},
+             "view": {"center": [500, 260], "zoom": 1.0}}
 })";
 
 Description offering(const QStringList &capabilities, bool sharesFiles) {
@@ -273,12 +287,18 @@ private slots:
         QTRY_VERIFY(!r.find("runOnPopover")->property("opened").toBool());
     }
 
-    void theMarkShowsOnlyOffThisMachineOrWhereTheNodeDiffersFromTheDefault() {
+    void theMarkShowsOnEveryNodeAProviderServesAndPillsOnlyTheOnesThatDiffer() {
         Rig r("", plainLocal);
         QVERIFY(r.app.open());
         QTRY_VERIFY(!r.runOn->asking());
         QTest::qWait(50);
-        QVERIFY2(r.badges().isEmpty(), "a plain local graph shows no mark");
+        // Every node a provider serves has the quiet monitor mark, local too; a kernel node (Text) has none.
+        QTRY_COMPARE(r.badges().size(), 3);
+        for (QQuickItem *mark : r.badges()) {
+            QCOMPARE(mark->property("glyph").toString(), QStringLiteral("monitor"));
+            QVERIFY(!mark->property("differs").toBool());
+        }
+        QVERIFY(!r.badgeOf("txt"));
         r.runOn->setWorkflow("RunPod"); // every node follows the pod: a quiet cloud glyph, no pill
         QTRY_COMPARE(r.badges().size(), 3);
         for (QQuickItem *mark : r.badges()) {
@@ -425,6 +445,28 @@ private slots:
         QTRY_VERIFY(r.itemNamed("getReadyRunOn"));
         QTest::qWait(400);
         shot("get-ready");
+    }
+
+    // FUGUE_SHOT_DIR=<dir>: a plain local graph, every node a provider serves with its quiet monitor mark (2026-11-28 "Run on mark always").
+    void alwaysMarkPictures_data() { pictures_data(); }
+    void alwaysMarkPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(QString, name);
+        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
+            QSKIP("Omarchy's themes are not installed here");
+        QDir().mkpath(out);
+        Rig r(theme, plainFlux);
+        QVERIFY(r.app.open());
+        r.app.window->resize(1100, 620);
+        r.app.workflows.dismissPendingTrust();
+        r.app.workflows.dismissNotice();
+        QTRY_VERIFY(!r.runOn->asking());
+        QTest::mouseMove(r.app.window, QPoint(1050, 600));
+        QTest::qWait(400);
+        QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/run-on-always-%2.png").arg(out, name)));
     }
 
     // FUGUE_SHOT_DIR=<dir>: the shared tooltips in the popup card's look (canvas/PopupCard.qml), as the warning card has: the warning card, the
