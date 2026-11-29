@@ -52,8 +52,8 @@ on every place its nodes run.
 
 ### One node
 
-An AI node that runs off this computer, or off the workflow's default, has a mark on its header that says where.
-Press it, or use **Run on…** in the node's right-click menu or the **Node** menu, to choose:
+Every AI node has a mark on its header that says where it runs; it stands out when the node runs off this computer
+or off the workflow's default. Press it, or use **Run on…** in the node's right-click menu or the **Node** menu, to choose:
 
 - **Workflow default (X)**: the node follows the workflow again;
 - any place that can run that node: this computer, a host, a RunPod pod, a model server or a cloud service.
@@ -78,7 +78,7 @@ model with its size, where it comes from and which machine gets it:
 
 The machine downloads only from pinned Hugging Face sources, over https, into its fetch cache. Get ready also
 offers **Get it on <host>** beside **Download here**, to fetch a template's models onto that machine ahead of time.
-From the command line, `fugue run --on <host> --fetch-missing` downloads them first; without the flag the run
+From the command line, `fugue run flow.fugue --on <host> --fetch-missing` downloads them first; without the flag the run
 refuses and lists them.
 
 ## RunPod
@@ -88,7 +88,7 @@ ends it. Fugue uses RunPod's v2 API only.
 
 ### From key to first run
 
-1. Open **Settings > Providers** (Ctrl+,), then **Add a service**, and press **Add** on **RunPod** (under Cloud
+1. Open **Settings** (Ctrl+,) **> Providers**, then **Add a service**, and press **Add** on **RunPod** (under Cloud
    services).
 2. **Key:** paste a RunPod API key. **Get a key** opens RunPod's settings page. Give the key read access to pods,
    or the pod's log cannot be shown.
@@ -98,8 +98,8 @@ ends it. Fugue uses RunPod's v2 API only.
 4. **Data center:** **Any data center** lets RunPod place the pod where a chosen GPU is free. **Change…** lists the
    data centers with the stock of your GPUs in each.
 5. **Keep models between pods (optional):** a network volume, about $0.07 per GB each month, charged whether or not
-   a pod runs. Without one, each new pod downloads its models again. **Make a volume** takes a size and a data
-   center, and asks with the monthly price before it creates it. A volume fixes the data center.
+   a pod runs. Without one, each new pod downloads its models again. **Make a volume** takes a size, in the data
+   center chosen above (not Any), and asks with the monthly price before it creates it. A volume fixes the data center.
 6. **Budget per session (USD)** (default 2; 0 is no limit) ends the pod when it has cost that much. **Stop when
    idle (minutes)** (default 10) ends it after that long with no job, while Fugue is open.
 7. **Advanced** holds the cloud (**Secure**, the default and needed for volumes, or **Community**: third-party
@@ -121,8 +121,7 @@ A run never starts a pod: a run placed on RunPod with no pod up stops with "Star
 - **Stop** ends the pod and its billing. The network volume, and the models on it, are kept. A stopped pod is
   ended, not paused: the next **Start** makes a new pod.
 - The budget and the idle time end the pod for you, but only while a Fugue window is open (or when `fugue runpod
-  status` runs). The helper image also ends an idle pod by itself after 15 minutes, as a safety net; do not count
-  on it, and Stop the pod when you are done. Quitting Fugue with a pod up asks: **Stop it and quit** (the
+  status` runs). With Fugue closed, a pod may keep billing: Stop it when you are done. Quitting Fugue with a pod up asks: **Stop it and quit** (the
   default), or **Keep it running and quit**.
 - The network volume costs money each month until you delete it at RunPod.
 
@@ -215,7 +214,8 @@ never uses sudo.
 - Run it again to upgrade; the key, port and folders are kept. A failed upgrade puts the previous helper back.
 - `fugue pair <host> --remove [--forget-key]` stops and removes the service and the helper, and the entry here.
 - The same source-checkout limit as `fugue pair --ssh` applies today (above).
-- The helper downloads models on run only when its service has a `--cache <dir>` option.
+- The helper downloads models on run only when its service runs with `--cache <dir>`. `fugue pair` does not add
+  it: edit `~/.config/systemd/user/fugue-helper.service` on the host (a later `fugue pair` keeps it).
 
 ## Consent and privacy
 
@@ -243,8 +243,8 @@ pods:read)".** The key can start pods but not read them. Make a key with read ac
 
 **A run warns "linked_jobs_off: …its stages run one at a time."** The helper on that machine is another engine
 build than your Fugue. The run works, one node at a time. On RunPod it means the pod's image is older than your
-Fugue: start a new pod. On your own machine, install the helper of your Fugue's release (above), or run
-`fugue pair <host>` again.
+Fugue: start a new pod. On an SSH host, install the helper of your Fugue's release (above), or run `fugue pair
+--ssh <host> --upgrade`; on a paired helper, run `fugue pair <host>` again.
 
 **"…the pod's helper is too old to send them in parts".** The job's files are over 70 MB and the pod's image
 predates uploads in parts. Start the pod again from a newer image, or use a machine of your own.
@@ -261,7 +261,8 @@ accept it. If it says the host key has changed, Fugue will not connect: check th
 
 **A GPU is out of stock.** The GPU picker shows each GPU's availability, and the data center picker the stock of
 your GPUs in each data center. "None of your GPUs has stock in <data center> now: a start would be refused" means
-choose another data center or other GPUs. A start tries your GPUs in order, those in stock first. A network volume
+choose another data center or other GPUs. A start tries your GPUs in your order; with a data center set, those in
+stock there go first. A network volume
 ties the pod to its data center, so while that data center has none of your GPUs, a start there fails: wait, or
 choose other GPUs.
 

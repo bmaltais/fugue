@@ -433,7 +433,7 @@ SshProblem sshProblem(const QString &log, const SshHost &host) {
          QStringLiteral("Load your key into ssh-agent (ssh-add): a passphrase or password cannot be typed here.")},
         {{QStringLiteral("fugue-ssh: no helper at")},
          QStringLiteral("there is no Fugue helper on %1 at that path.").arg(where),
-         QStringLiteral("Install it there (fugue pair %1), or set the Helper path of this provider.").arg(where)},
+         QStringLiteral("Install it there (fugue pair --ssh %1), or set the Helper path of this provider.").arg(where)},
         {{QStringLiteral("fugue-ssh: no model folders")},
          QStringLiteral("%1 has none of the usual model folders.").arg(where),
          QStringLiteral("Set the Model folders of this provider.")},

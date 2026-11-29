@@ -47,7 +47,7 @@ On Arch Linux or Omarchy (x86_64 or aarch64), one command installs the latest re
 curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash
 ```
 
-It checks your system, picks the packages (adding the CUDA helper on an NVIDIA machine), verifies them against the
+It checks your system, picks the packages (adding the CUDA helper on an x86_64 NVIDIA machine), verifies them against the
 release's `SHA256SUMS` and installs them with `sudo pacman -U`, so it asks for your password. Read it first at
 [install.sh](install.sh).
 
@@ -76,7 +76,7 @@ The packages and the AppImage are unsigned. `SHA256SUMS` catches a damaged downl
 1. Start Fugue from the launcher, or run `fugue`.
 2. On the first start Fugue offers to look for model folders you already have. It lists the places it would look,
    reads only folder names and file sizes, and searches only when you press **Search**. **Skip** is fine.
-3. Open **File > Browse templates**, pick **FLUX.2 Klein 4B** (a quick text-to-image model) and press **Open**.
+3. Open **File > Browse templates**, and click **FLUX.2 Klein 4B** (a quick text-to-image model).
 4. The **Get ready** sheet opens because the models are missing (about 8.7 GB). It shows each file, its size and
    the folder it goes to. Press **Install**.
 5. When the downloads are done, press **Run** on the run bar (Ctrl+Enter).

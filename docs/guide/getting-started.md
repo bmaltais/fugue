@@ -8,7 +8,8 @@ computer or a rented GPU, see [Run elsewhere](run-elsewhere.md). The full behavi
 - **Linux.** Arch Linux and Omarchy get pacman packages (x86_64 and aarch64). Other distributions get an AppImage
   (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later).
 - **A GPU for the image and video models.** An NVIDIA card from the RTX 20 series on uses the CUDA helper; any GPU
-  with a Vulkan driver (AMD, Intel, NVIDIA) uses the Vulkan helper. Without either it runs on the CPU, slowly. If
+  with a Vulkan driver (AMD, Intel, NVIDIA) uses the Vulkan helper. Without either, no helper is installed; on the
+  AppImage, `install.sh --helper cpu` adds a slow CPU one. If
   your GPU is too small for a model, you can run that model elsewhere ([Run elsewhere](run-elsewhere.md)).
 - **Disk space for models.** A small template needs a few GB; large ones need tens of GB.
 - **bubblewrap** (`bwrap` 0.8 or newer) if you use packs, the add-on nodes that are not built in: their programs
@@ -57,7 +58,7 @@ You can run it again from **Settings > Folders > Extra model folders > Find mode
   [fugue-workflows](https://github.com/bmaltais/fugue-workflows) repository. **Settings > General > Get new
   templates** turns that off; the bundled templates stay.
 
-Choose a template and press **Open**. It opens in a new tab as your own unsaved copy; the template itself never changes.
+Click a template's card (or **Open** in **About this template**). It opens in a new tab as your own unsaved copy; the template itself never changes.
 
 ## Get ready
 
