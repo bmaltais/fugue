@@ -440,7 +440,9 @@ void RemoteHelperProvider::resolveLinkedLater() {
 // Each linked job whose producers all have a host id goes to the host; one whose producer failed or was cancelled ends the same way (the
 // host would answer the same, and a producer that never reached it cannot).
 void RemoteHelperProvider::resolveLinked() {
-    const QStringList ids = m_linked.keys();
+    QStringList ids = m_linked.keys();
+    // In the order they were submitted, so the host's queue holds the items of a mapped node in item order.
+    std::sort(ids.begin(), ids.end(), [](const QString &a, const QString &b) { return a.mid(5).toInt() < b.mid(5).toInt(); });
     for (const QString &id : ids) {
         const auto waiting = m_linked.constFind(id);
         if (waiting == m_linked.constEnd())

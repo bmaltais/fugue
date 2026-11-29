@@ -53,6 +53,7 @@ struct FakeHelper {
     QHash<QString, QByteArray> blobs;    // sha256 hex -> bytes
     QStringList log;                     // "submit:<capability>", "result:<job>", "cancel:<job>" in the order they came
     qint64 failSeed = -1;                // a sample of this seed fails (node_failed)
+    QSet<int> stalled;                   // these jobs stay queued (the host does not get to them) until they are cancelled
     QString failCapability;              // jobs of this capability fail (node_failed)
     QString oomOnce;                     // the first job of this capability fails with out_of_memory
     bool loseBlobsOnce = false;          // the first sample that reads a blob finds the store empty (blob_missing)
@@ -162,6 +163,8 @@ struct FakeHelper {
                 job.state = QStringLiteral("running");
                 return;
             }
+            if (stalled.contains(id))
+                continue;
             run(job);
         }
     }
@@ -434,16 +437,16 @@ private slots:
         QVERIFY(!warned(ran, "linked_jobs_off"));
     }
 
-    // Cancel ends every queued item job on the host, and the run ends cancelled.
-    void cancellingAMappedLinkedChainCancelsEveryItemJob() {
-        m_host->held = 1;
-        m_host->atSubmit = 7;
+    // Cancel while the early item jobs wait on the host behind the encode: every one of them is cancelled there.
+    void cancellingWhileTheEarlyItemJobsAreStillGoingCancelsThem() {
+        m_host->held = 1; // the encode runs, so the early jobs wait behind it
+        m_host->atSubmit = 3; // the encode and two of the three samples are on the host
         std::atomic<bool> cancel{false};
         m_host->onSubmits = [&cancel] { cancel.store(true); };
         const RunFolder folder = m_world->folder();
         const RunOutcome outcome = runGraph(m_world->graph(countedChain(3)), folder, m_world->environment(), {}, &cancel);
         QCOMPARE(outcome.status, RunStatus::Cancelled);
-        QCOMPARE(m_host->jobs.size(), 7);
+        QVERIFY(m_host->jobs.size() >= 3); // those sent before the cancel was seen; each of them was still queued behind the held encode
         const auto allCancelled = [this] {
             return std::all_of(m_host->jobs.cbegin(), m_host->jobs.cend(), [](const FakeHelper::Job &job) { return job.state == QLatin1String("cancelled"); });
         };
@@ -454,6 +457,10 @@ private slots:
     // after it that were queued are cancelled.
     void aFailedItemKeepsTheItemsBeforeItInTheCache() {
         m_host->failSeed = 2;
+        m_host->stalled = {4, 5, 6, 7}; // the third sample and the decodes stay queued on the host, behind the failed item
+        m_host->held = 1;
+        m_host->atSubmit = 7; // the encode, the three samples and the three decodes are all on the host
+        m_host->onSubmits = [this] { m_host->held = 0; };
         const Ran first = m_world->run(m_world->graph(countedChain(3)));
         QCOMPARE(first.outcome.status, RunStatus::Failed);
         const QStringList lines = trace(first.events);
@@ -461,7 +468,14 @@ private slots:
         QVERIFY2(lines.contains("node.skipped decode upstream_failed"), qPrintable(lines.join('\n')));
         QCOMPARE(first.outcome.errors.first().item, 1);
         QVERIFY(first.outcome.errors.first().message.startsWith("Item 2 of 3:"));
-        QTRY_VERIFY_WITH_TIMEOUT(std::all_of(m_host->jobs.cbegin(), m_host->jobs.cend(), [](const FakeHelper::Job &job) { return job.state != QLatin1String("queued") && job.state != QLatin1String("running"); }), 3000);
+        // The third sample and the decodes were still queued behind the failed one: they are cancelled, not left to run.
+        const auto behindCancelled = [this] {
+            for (int id = 4; id <= 7; ++id)
+                if (m_host->jobs.at(id - 1).state != QLatin1String("cancelled"))
+                    return false;
+            return true;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(behindCancelled(), 3000);
         const int before = int(m_host->jobs.size());
         m_host->failSeed = -1;
         const Ran second = m_world->run(m_world->graph(countedChain(3)));
@@ -485,22 +499,6 @@ private slots:
         for (int i = before; i < m_host->jobs.size(); ++i)
             made << m_host->jobs.at(i).body.value("capability").toString();
         QCOMPARE(made, (QStringList{"latent.sample", "latent.decode"}));
-    }
-
-    // A queued item that runs out of memory: the other queued jobs are cancelled, the node is queued again from the items left, and the
-    // reader sent early to the first try runs per stage. The batch ends with every item.
-    void anOutOfMemoryItemQueuesTheRestAgain() {
-        m_world->models.put(QStringLiteral("another resident model")); // something to drop, so the retry is made
-        m_host->held = 1;
-        m_host->atSubmit = 5;
-        m_host->onSubmits = [this] {
-            m_host->oomOnce = QStringLiteral("latent.sample");
-            m_host->held = 0;
-        };
-        const Ran ran = m_world->run(m_world->graph(countedChain(2)));
-        QCOMPARE(ran.outcome.status, RunStatus::Ok);
-        QCOMPARE(texts(ran, "decode"), (QStringList{"I(L1(C(a fox)))", "I(L2(C(a fox)))"}));
-        QVERIFY(m_host->capabilities().count(QStringLiteral("latent.sample")) >= 3); // the failed item was made again
     }
 
     // The same bytes and the same cache keys as stage by stage: a helper that takes no job refs is the other mode.

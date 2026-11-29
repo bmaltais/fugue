@@ -479,10 +479,9 @@ machine) from the first item to the last, so the model stays loaded and no other
 previews and cancel are the item's job's: Cancel ends the job in flight and starts no other. A result kept on a paired host
 ([8.7](#87-shipped-providers)) is kept per item: each cached item is asked of the host (one question for the node), and only an item the
 host lost runs again, with the warning `kept_result_missing` ("Item 2 of 3: ..."). An item that runs out of memory is tried again alone,
-after a resident model is dropped. On a paired host away from this machine, a mapped node whose kernel is a single-job stage (`linkable`, [8.7](#87-shipped-providers))
-sends every item's job at once, one after another in item order, and collects them in item order: the host's queue runs them back
-to back. A node that reads it and is also such a stage is sent early item by item (8.7, "Lists"); any other reader waits until
-every item has ended. Items that would need different models or properties, because a list of models or of such values
+after a resident model is dropped. A stage on a paired host that reads a mapped node and is itself a single-job stage (`linkable`, [8.7](#87-shipped-providers)) is
+sent early item by item (8.7, "Lists"): item k of it goes to the host as soon as the job of the item it reads has. Any other
+reader waits until every item has ended. Items that would need different models or properties, because a list of models or of such values
 reaches the node, cannot share the one placement: the node fails with `list_not_mapped`.
 
 ---
@@ -2504,21 +2503,26 @@ runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or
   - the host's `describe` lists `job_refs` and its `build` matches this Fugue's pin (8.7, version handshake). Otherwise nothing is linked, the run goes stage by stage as before, and one warning `linked_jobs_off` per host names the two builds (and, for a pod, says the image is older; for another host, `fugue pair <name>`); `fugue pair` prints the same;
   - at most 4 linked jobs wait on one host (it bounds the work thrown away); a mapped node ([2.7](#27-lists-and-mapping-785)) counts as one, whatever its number of items (decided 2026-11-29, medium-high: the bound limits how many stages wait ahead, a node is dropped as a whole, its items would all have run anyway, and counting items would keep a Count above 4 from ever linking).
 
-  *Lists (#785).* A mapped stage on a paired host away from this machine (a `linkable` kernel, one job of one stage per item) sends
-  every item's job to its host at once, one after another in item order (each waits for the id of the one before, so the queue
-  holds item order; no wait for a job to end). The helper runs them back to back, with no round trip of Fugue's between items, and
-  Fugue collects the results in item order. The node still holds its host from the first item to the last (9.2), so no other node's
-  job is queued between two items. A linked reader that is mapped over that list is sent early too: item k of it names the job of the
-  item it reads (the item's `from` follows the link: item k to item k, or every item to the one job of a node that is not mapped).
-  A reader item that reads no job (the item it reads was cached or has ended) is sent when it comes to run, as any item. Each item is
-  taken over, or dropped and run per stage, on its own, by the rules below, and an item that was cached after all has its early job
-  cancelled. Kept outputs are per item: each item's stage file stays on the host as its own blob. A cached item whose blob is gone
-  runs again alone. A failed item stops the node there: the jobs queued for the items after it are cancelled, the items before it stay
-  cached, and the readers sent early end with the jobs they read (`upstream_failed`). A run's cancel cancels every queued item job.
-  An item that runs out of memory cancels the others' jobs and the node queues the items left again after a model is dropped.
-  A stage that has several jobs of its own (Detail Regions, a video) and a node on this machine or on a shared file system send
-  one item at a time, as before. This saves, for a batch of N on a pod, the N-1 submit-and-poll round trips (about 0.4-1 s each on
-  RunPod's proxy) that sat between the items; the submits themselves still go one after another.
+  *Lists (#785).* A mapped node sends its items' jobs one at a time, as any node of several jobs does (9.2): each item's job goes
+  when the one before has ended, so the node holds its host throughout and no other node's job is queued between two items. Linking
+  works per item. A reader that is mapped over a mapped node's list is sent early item by item: item k of it names the job of the item
+  it reads (the item's `from` follows the link: item k to item k, or every item to the one job of a node that is not mapped), and it
+  goes to the host as soon as that job has an id, so with a mapped reader and a mapped producer the host's queue holds producer item 0,
+  reader item 0, producer item 1, and so on. A reader whose producer is sent early itself (a single producer feeding a Sampler with
+  Count feeding a Decode) has all its items on the host at once. A reader item that reads no job (the item it reads was cached or has
+  ended) is sent when it comes to run, as any item. Each item is taken over when it comes to run, or dropped and run per stage, on its
+  own, by the rules below; an item that was cached after all has its early job cancelled. Kept outputs are per item: each item's stage
+  file stays on the host as its own blob. A cached item whose blob is gone runs again alone. A failed item stops the node there:
+  the early jobs of the items after it are cancelled, the items before it stay cached, and the readers sent early end with the jobs
+  they read (`upstream_failed`). A run's cancel cancels every early item job, and the statuses held for a job that is cancelled or
+  dropped are forgotten. A stage with several jobs of its own (Detail Regions, a video) and a node on this machine or on a shared file
+  system are not sent early, as before.
+
+  *Bound.* A mapped reader counts as one of the 4 linked jobs (above), whatever its number of items, so it can put up to its item
+  count of early jobs on one host, at most 256 (decided 2026-11-29, medium-high). The bound limits how many stages wait ahead, a node
+  is dropped as a whole, and counting items would keep a Count above 4 from ever linking. The work thrown away when such a node is
+  dropped is small: the stages that are linked are the cheap ones (a decode runs in a fraction of a sample), and a producer's items
+  run in any case.
 
   *Prediction.* The kernel's own `outputs()` is run on a stand-in result whose files are `{"remote": {"instance", "job", "output"}}` (`jobOutputFile`, `engine/remote_data.h`): the descriptor in the handle's `meta` (size, model, references) is the kernel's, the file is the job's. Such a handle has no hash and no path, `jobFileOf` sends it as `{"job", "output"}`, and the provider turns the id into the host's. Random seeds drawn for the early request are kept for the real one.
 
@@ -3197,10 +3201,10 @@ judged. Each node's row in [14](#14-built-in-nodes) says what its check reports.
   looked up in the cache, the hits are served, and only the misses run. The misses run in item order, one at a time, and the
   node holds its lane from the first to the last: the GPU lane, or its provider instance, as a node of several jobs does
   (below). So the model a mapped Sampler loaded stays resident for every item, and no other node's model is loaded between
-  two items ([9.3](#93-residency)). On a paired host the item jobs are queued there at once (8.7, "Lists"). A mapped CPU node
+  two items ([9.3](#93-residency)). A mapped CPU node
   takes one CPU slot, and its items run one after another. What reads a mapped node starts once every item has ended, as for
-  any node, except a stage sent early to the same paired host (8.7, "Lists"), whose jobs wait in the host's queue; items are not
-  streamed to the next node. This is ComfyUI's order (a node maps over its whole list before the next
+  any node, except a stage sent early to the same paired host (8.7, "Lists"), whose item jobs wait in the host's queue; items are
+  not streamed to the next node. This is ComfyUI's order (a node maps over its whole list before the next
   runs). It also keeps one model loaded at a time.
 - **A node of several jobs** (a video through an upscaler a chunk at a time, #138): after each
   finished job the kernel's `next` may return the next job, to the same instance with the node's
