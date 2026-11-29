@@ -566,6 +566,10 @@ void SshSession::touch() {
     }, Qt::QueuedConnection);
 }
 
+void SshSession::restart() {
+    QMetaObject::invokeMethod(this, [this] { stop(); }, Qt::QueuedConnection);
+}
+
 std::optional<SshTunnel> SshSession::current() const {
     QMutexLocker locker(&m_lock);
     return m_current;

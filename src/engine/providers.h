@@ -85,6 +85,9 @@ QString pairedHelperName(const QList<ProviderInstance> &instances);
 // Nothing is written when it is the same as before. Only a paired helper is remembered.
 void rememberPairedHelper(const ProviderInstance &instance, const Description &description);
 std::optional<Description> rememberedPairedHelper(const ProviderInstance &instance);
+// The same, only when the memo holds the helper's build (its describe's `build`, possibly empty for a helper older than the handshake);
+// an entry remembered before builds were kept gives nothing: the build is not known (engine/helper_update.h).
+std::optional<Description> rememberedPairedHelperBuild(const ProviderInstance &instance);
 
 // Asks the paired helper (pairedHelperName of the configured instances) to describe itself: `done` gets its name when it answers,
 // empty when none is configured or it does not answer (a describe on a paired host gives up after 10 s). Called once, from the event

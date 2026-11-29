@@ -2756,5 +2756,19 @@
   "Test": "Test",
   "What to do": "What to do",
   "gx10 or user@host": "gx10 or user@host",
-  "no GPU reported": "no GPU reported"
+  "no GPU reported": "no GPU reported",
+  "A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed.": "A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed.",
+  "Checking the signed helper build…": "Checking the signed helper build…",
+  "Fugue was closed before the new helper answered.": "Fugue was closed before the new helper answered.",
+  "Helper": "Helper",
+  "Installs this Fugue's helper build on the host; a helper that does not answer is put back": "Installs this Fugue's helper build on the host; a helper that does not answer is put back",
+  "On the host: journalctl --user -u fugue-helper.": "On the host: journalctl --user -u fugue-helper.",
+  "Putting the previous helper back…": "Putting the previous helper back…",
+  "The new helper does not answer at %1.": "The new helper does not answer at %1.",
+  "The previous helper was put back.": "The previous helper was put back.",
+  "The update is running": "The update is running",
+  "The update of %1 failed.": "The update of %1 failed.",
+  "Update my hosts": "Update my hosts",
+  "Updated: %1 runs this Fugue's helper.": "Updated: %1 runs this Fugue's helper.",
+  "Updating from the %1…": "Updating from the %1…"
 }

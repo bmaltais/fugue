@@ -509,7 +509,10 @@ void rememberPairedHelper(const ProviderInstance &instance, const Description &d
             models.append(QJsonObject{{"handle", model.handle}}); // the whole handle, nested parts included: it is in the cache key
         capabilities.insert(offer.capability, QJsonObject{{"models", models}});
     }
-    const QJsonObject entry{{"address", instance.address}, {"engine", description.engine}, {"capabilities", capabilities}};
+    QJsonObject entry{{"address", instance.address}, {"engine", description.engine}, {"capabilities", capabilities}};
+    // The helper's own build, for "Update <host>" in Settings (engine/helper_update.h): known from the last answer, so no ssh session
+    // is opened only to ask.
+    entry.insert("build", QJsonObject{{"helper", description.helperVersion}, {"fork", description.engineFork}, {"ggml", description.engineGgml}});
     QMutexLocker lock(&memoLock());
     QFile file(pairedMemoPath());
     QJsonObject all;
@@ -537,8 +540,25 @@ std::optional<Description> rememberedPairedHelper(const ProviderInstance &instan
     const QJsonObject entry = QJsonDocument::fromJson(file.readAll()).object().value(instance.name).toObject();
     if (entry.value("address").toString() != instance.address || entry.value("engine").toString().isEmpty())
         return std::nullopt; // another host now
-    // The describe reply's shape, with the engine id as it was made (no host is added to it again).
-    return parseDescription(QJsonObject{{"engine", entry.value("engine")}, {"capabilities", entry.value("capabilities")}}, {}, {});
+    // The describe reply's shape, with the engine id as it was made (no host is added to it again, and the build is set after the
+    // parse, which would add its commits to the id once more).
+    Description description = parseDescription(QJsonObject{{"engine", entry.value("engine")}, {"capabilities", entry.value("capabilities")}}, {}, {});
+    const QJsonObject build = entry.value("build").toObject();
+    description.helperVersion = build.value("helper").toString();
+    description.engineFork = build.value("fork").toString();
+    description.engineGgml = build.value("ggml").toString();
+    return description;
+}
+
+std::optional<Description> rememberedPairedHelperBuild(const ProviderInstance &instance) {
+    std::optional<Description> description = rememberedPairedHelper(instance);
+    if (!description)
+        return description;
+    QMutexLocker lock(&memoLock());
+    QFile file(pairedMemoPath());
+    if (!file.open(QIODevice::ReadOnly) || !QJsonDocument::fromJson(file.readAll()).object().value(instance.name).toObject().contains("build"))
+        return std::nullopt; // remembered before builds were: not known
+    return description;
 }
 
 void probePairedHelper(const QList<ProviderInstance> &instances, std::function<void(const QString &host)> done,

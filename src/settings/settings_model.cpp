@@ -168,6 +168,15 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     connect(this, &SettingsModel::changed, &m_packs, &PacksModel::refresh);
     loadSettings();
     loadProviders();
+    // An update that ended may have changed the entry; what a host said (a Test, a run) or update_hosts may change the offers.
+    connect(&m_hostUpdates, &HostUpdates::finished, this, [this] {
+        loadProviders();
+        emit providersChanged();
+    });
+    connect(this, &SettingsModel::providersChanged, &m_hostUpdates, &HostUpdates::refresh);
+    connect(this, &SettingsModel::changed, &m_hostUpdates, &HostUpdates::refresh);
+    connect(this, &SettingsModel::providerTestsChanged, &m_hostUpdates, &HostUpdates::refresh);
+    m_hostUpdates.refresh(); // with update_hosts on, a managed host of another build is updated from here, at the start
     // A pod that comes up or goes changes its row's status; a new volume is written into the instance's settings.
     connect(sshResolvedNotifier(), SIGNAL(changed()), this, SIGNAL(providersChanged())); // an ssh host's place on the network came in
     connect(&m_runpod, &RunPodModel::upChanged, this, &SettingsModel::providersChanged);
@@ -663,6 +672,14 @@ QVariantList SettingsModel::providers() const {
 QStringList SettingsModel::providerTypes() const { return {QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh")}; }
 
 // The Test button of an ssh host: starts the session, describes, and keeps the one line it came to (checkSshHost) for the row to show.
+HostUpdates::Seams SettingsModel::hostUpdateSeams() {
+    HostUpdates::Seams seams;
+    seams.instances = [this] { return m_instances; };
+    seams.automatic = [this] { return m_effective.settings.updateHosts; };
+    seams.providersPath = m_providersPath;
+    return seams;
+}
+
 void SettingsModel::testProvider(const QString &name) {
     const auto found = std::find_if(m_instances.cbegin(), m_instances.cend(), [&](const ProviderInstance &each) { return each.name == name; });
     if (found == m_instances.cend() || found->type != QLatin1String("ssh") || m_tests.value(name).toMap().value("state").toString() == QLatin1String("running"))

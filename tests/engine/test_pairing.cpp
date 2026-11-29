@@ -11,6 +11,7 @@
 #include "engine/json.h"
 #include "engine/pairing.h"
 #include "engine/providers.h"
+#include "pairing_fakes.h"
 #include "test_paths.h"
 
 using namespace fugue;
@@ -78,49 +79,7 @@ QByteArray readFile(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-// The host: `sh -c` in a scratch HOME with fake nvidia-smi, tailscale, systemctl and loginctl first on PATH.
-class ScratchShell : public RemoteShell {
-public:
-    ScratchShell(const QString &home, const QString &bin) : m_home(home), m_bin(bin) {}
-    bool failSwitch = false; // the switch step stops right after it has moved the libraries
-    bool dropSwitch = false; // ssh dies before the switch step runs: it answers 255 and the command never reaches the host
-    RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override {
-        QString toRun = command;
-        if (dropSwitch && toRun.contains(QStringLiteral("chmod 755"))) {
-            seen << command;
-            RemoteResult dropped;
-            dropped.exitCode = 255;
-            dropped.err = QStringLiteral("Connection reset by peer");
-            return dropped;
-        }
-        if (failSwitch && toRun.contains(QStringLiteral("chmod 755")))
-            toRun.replace(QStringLiteral("chmod 755"), QStringLiteral("false chmod 755"));
-        QProcess process;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("HOME"), m_home);
-        env.insert(QStringLiteral("PATH"), m_bin + QLatin1Char(':') + env.value(QStringLiteral("PATH")));
-        env.insert(QStringLiteral("TMPDIR"), m_home);
-        process.setProcessEnvironment(env);
-        process.setWorkingDirectory(m_home);
-        process.start(QStringLiteral("sh"), {QStringLiteral("-c"), toRun});
-        process.write(stdinBytes);
-        process.closeWriteChannel();
-        process.waitForFinished(60000);
-        RemoteResult result;
-        result.exitCode = process.exitCode();
-        result.out = process.readAllStandardOutput();
-        result.err = QString::fromUtf8(process.readAllStandardError());
-        seen << command;
-        if (line)
-            for (const QString &each : (QString::fromUtf8(result.out) + result.err).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
-                line(each);
-        return result;
-    }
-    QStringList seen;
-
-private:
-    QString m_home, m_bin;
-};
+using fugue_test::ScratchShell; // the host: `sh -c` in a scratch HOME with fake nvidia-smi, tailscale, systemctl and loginctl first on PATH
 
 class TestPairing : public QObject {
     Q_OBJECT
@@ -205,6 +164,8 @@ private slots:
         QCOMPARE(plan.asset, QStringLiteral("fugue-helper-cuda-aarch64-linux.tar.zst"));
         QCOMPARE(plan.provider.name, QStringLiteral("gx10"));
         QCOMPARE(plan.provider.address, QStringLiteral("http://100.64.0.7:8765"));
+        // `fugue pair` marks what it set up, with the ssh host to reach it again (engine/helper_update.h).
+        QCOMPARE(plan.provider.settings.value("managed").toObject(), (QJsonObject{{"by", "fugue pair"}, {"host", "gx10"}}));
         QList<PairStep::Kind> kinds;
         for (const PairStep &step : plan.steps)
             kinds << step.kind;
@@ -409,10 +370,10 @@ private slots:
         host = freshHost();
         host.arch = QStringLiteral("riscv64");
         QVERIFY(!planPairing(releaseOptions(), host).ok());
-        // A build that carries no checksum for the asset cannot install a release.
+        // A release whose signed SHA256SUMS lists no line for the asset cannot install it.
         PairOptions bare = releaseOptions();
         bare.assetSha256.clear();
-        QVERIFY(hasCode(planPairing(bare, freshHost()).problems, QStringLiteral("usage"), QStringLiteral("--build")));
+        QVERIFY(hasCode(planPairing(bare, freshHost()).problems, QStringLiteral("release_unverified"), QStringLiteral("--build")));
         host = freshHost();
         host.zstd = false;
         QVERIFY(hasCode(planPairing(releaseOptions(), host).problems, QStringLiteral("usage"), QStringLiteral("zstd")));
@@ -1166,13 +1127,6 @@ private slots:
         const PairOutcome outcome = pair(shell, opts);
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QCOMPARE(run(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")), QStringLiteral("committed"));
-    }
-
-    void theAssetHashesOfABuildAreReadStrictly() {
-        const QString good(64, QLatin1Char('f'));
-        const QMap<QString, QString> map = parseAssetHashes(QStringLiteral("a.tar.zst=") + good + QStringLiteral(";b=zz;../c=") + good + QStringLiteral(";=") + good + QStringLiteral(";d=") + good.toUpper());
-        QCOMPARE(map.keys(), (QStringList{QStringLiteral("a.tar.zst"), QStringLiteral("d")}));
-        QVERIFY(parseAssetHashes(QString()).isEmpty());
     }
 
     void aProviderOfAnotherTypeWithTheNameIsNotOverwritten() {

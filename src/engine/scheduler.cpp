@@ -1,5 +1,6 @@
 #include "scheduler.h"
 
+#include "engine/helper_update.h"
 #include "engine/command_node.h"
 
 #include <algorithm>
@@ -1065,7 +1066,7 @@ private:
                 m_linkWarned.insert(instance);
                 Error warning = nodeError(QStringLiteral("linked_jobs_off"), QStringLiteral("%1: its stages run one at a time.").arg(why),
                                           candidate.description->pod ? QStringLiteral("The pod's image is older than this Fugue: rebuild the image, or start a new pod.")
-                                                                     : QStringLiteral("Run `fugue pair %1` to upgrade its helper.").arg(candidate.instance.name));
+                                                                     : helperUpdateHint(candidate.instance));
                 warning.severity = Error::Severity::Warning;
                 m_outcome.errors.append(warning);
             }

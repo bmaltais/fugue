@@ -1,0 +1,202 @@
+#include "settings/host_updates.h"
+
+#include <QCoreApplication>
+#include <QSemaphore>
+#include <QThread>
+#include <QTimer>
+
+#include <atomic>
+#include <utility>
+
+#include "engine/ssh_check.h"
+#include "engine/ssh_session.h"
+
+namespace fugue {
+
+namespace {
+
+// The new helper answers: a describe of the entry as it will be saved. An ssh host's session is started again first, or the helper
+// that answers would be the old program the session still runs.
+void verifyUpdated(const ProviderInstance &candidate, std::function<void(const Result<Description> &)> done) {
+    if (candidate.type == QLatin1String("ssh")) {
+        SshSession::forHost(sshHostOf(candidate))->restart();
+        checkSshHost(candidate, [done = std::move(done)](const SshCheck &check) {
+            done(check.ok && check.described ? Result<Description>(*check.described)
+                                             : Result<Description>(makeError(QStringLiteral("provider_unreachable"), check.text, check.hint)));
+        });
+        return;
+    }
+    // A unit that was just restarted can be slow to bind: ask up to six times, five seconds apart (each describe gives up after 10 s).
+    auto attempt = std::make_shared<std::function<void(int)>>();
+    *attempt = [candidate, done = std::move(done), attempt](int tries) {
+        probePairedHelpers({candidate}, [candidate, done, attempt, tries](const QMap<QString, Description> &answered) {
+            if (answered.contains(candidate.name) || tries >= 5) {
+                const auto finish = std::exchange(*attempt, nullptr); // ends the cycle; this callback holds its own copies
+                done(answered.contains(candidate.name) ? Result<Description>(answered.value(candidate.name))
+                                                       : Result<Description>(makeError(QStringLiteral("provider_unreachable"),
+                                                                                       QCoreApplication::translate("fugue::HostUpdates", "The new helper does not answer at %1.").arg(candidate.address),
+                                                                                       QCoreApplication::translate("fugue::HostUpdates", "On the host: journalctl --user -u fugue-helper."))));
+                return;
+            }
+            QTimer::singleShot(5000, [attempt, tries] {
+                if (*attempt)
+                    (*attempt)(tries + 1);
+            });
+        });
+    };
+    (*attempt)(0);
+}
+
+} // namespace
+
+HostUpdates::HostUpdates(Seams seams, QObject *parent) : QObject(parent), m_seams(std::move(seams)), m_stopping(std::make_shared<std::atomic<bool>>(false)) {
+    if (!m_seams.known)
+        m_seams.known = [](const ProviderInstance &instance) { return rememberedPairedHelperBuild(instance); };
+    if (!m_seams.automatic)
+        m_seams.automatic = [] { return false; };
+    if (!m_seams.busy)
+        m_seams.busy = [] { return true; };
+    if (!m_seams.pins)
+        m_seams.pins = thisFugueEnginePins();
+    if (!m_seams.source) {
+        const EnginePins pins = *m_seams.pins;
+        m_seams.source = [pins](const std::function<bool()> &cancelled) { return fetchHelperUpdateSource(thisFugueReleaseTag(), pins, releasePublicKeyPem(), cancelled); };
+    }
+    if (!m_seams.shell)
+        m_seams.shell = [](const ManagedHost &managed, const std::function<bool()> &cancelled) -> std::unique_ptr<RemoteShell> {
+            return std::make_unique<SshShell>(managed.host, cancelled, managed.jump);
+        };
+    if (!m_seams.verify)
+        m_seams.verify = verifyUpdated;
+    if (m_seams.providersPath.isEmpty())
+        m_seams.providersPath = providersPath();
+}
+
+HostUpdates::~HostUpdates() {
+    // A running update sees the stop before its next step (a step after the switch puts the previous helper back) and ends.
+    m_stopping->store(true);
+    for (QThread *thread : std::as_const(m_threads)) {
+        thread->wait();
+        delete thread;
+    }
+}
+
+bool HostUpdates::running() const { return !m_running.isEmpty(); }
+
+void HostUpdates::setBusy(std::function<bool()> busy) {
+    m_seams.busy = busy ? std::move(busy) : [] { return true; };
+    refresh();
+}
+
+void HostUpdates::setHost(const QString &name, const QVariantMap &fields) {
+    QVariantMap host = m_hosts.value(name).toMap();
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it)
+        host.insert(it.key(), it.value());
+    m_hosts.insert(name, host);
+    emit changed();
+}
+
+void HostUpdates::refresh() {
+    const QList<ProviderInstance> instances = m_seams.instances ? m_seams.instances() : QList<ProviderInstance>();
+    QVariantMap hosts;
+    QList<QPair<ProviderInstance, ManagedHost>> automatic;
+    for (const ProviderInstance &instance : instances) {
+        const std::optional<ManagedHost> managed = managedHost(instance);
+        if (!managed)
+            continue; // never touched, never offered
+        const std::optional<Description> known = m_seams.known(instance);
+        const HelperUpdateOffer offer = helperUpdateOffer(instance, known ? &*known : nullptr, *m_seams.pins);
+        QVariantMap host = m_hosts.value(instance.name).toMap();
+        host.insert(QStringLiteral("offered"), offer.offered);
+        host.insert(QStringLiteral("reason"), offer.reason);
+        if (!host.contains(QStringLiteral("state")))
+            host.insert(QStringLiteral("state"), QString());
+        hosts.insert(instance.name, host);
+        const QString tried = instance.name + QLatin1Char('|') + (known ? known->engineFork + QLatin1Char('/') + known->engineGgml : QString());
+        if (offer.offered && m_seams.automatic() && m_running.isEmpty() && automatic.isEmpty() && !m_seams.busy() && !m_autoTried.contains(tried)) {
+            m_autoTried.insert(tried);
+            automatic.append({instance, *managed});
+        }
+    }
+    if (hosts == m_hosts && automatic.isEmpty())
+        return; // asked often (the run queue's changes): nothing to show again
+    m_hosts = hosts;
+    emit changed();
+    for (const auto &[instance, managed] : std::as_const(automatic))
+        start(instance, managed);
+}
+
+void HostUpdates::update(const QString &name) {
+    if (m_running.contains(name) || !m_seams.instances)
+        return;
+    for (const ProviderInstance &instance : m_seams.instances())
+        if (instance.name == name)
+            if (const std::optional<ManagedHost> managed = managedHost(instance))
+                return start(instance, *managed);
+}
+
+void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed) {
+    const QString name = instance.name;
+    m_running.insert(name);
+    setHost(name, {{"state", "running"}, {"text", tr("Checking the signed helper build…")}, {"hint", QString()}});
+    QThread *thread = QThread::create([this, instance, managed, name, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
+        const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
+        const auto say = [this, name](const QString &text) {
+            QMetaObject::invokeMethod(this, [this, name, text] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
+        };
+        PairOutcome outcome;
+        const Result<SignedRelease> source = seams.source(cancelled);
+        if (!source) {
+            outcome.errors = source.errors();
+        } else {
+            say(tr("Updating from the %1…").arg(source.value().label));
+            const std::unique_ptr<RemoteShell> shell = seams.shell(managed, cancelled);
+            PairCallbacks callbacks;
+            callbacks.cancelled = cancelled;
+            callbacks.stepStarted = [&say](int index, const PairStep &step) { say(index < 0 ? tr("Putting the previous helper back…") : step.title); };
+            // The check runs on the window's thread (its providers and sessions live there); this thread waits for it, or for the quit.
+            callbacks.verify = [this, &seams, &cancelled, &pins, &name](const ProviderInstance &candidate) -> Errors {
+                auto verdict = std::make_shared<Errors>();
+                auto answered = std::make_shared<QSemaphore>();
+                QMetaObject::invokeMethod(this, [candidate, verdict, answered, verify = seams.verify, pins, name] {
+                    verify(candidate, [verdict, answered, pins, name](const Result<Description> &described) {
+                        // It must answer, and as the build the update installed: another build is a failure, and is put back.
+                        *verdict = described ? updatedBuildProblems(name, described.value(), pins) : described.errors();
+                        answered->release();
+                    });
+                }, Qt::QueuedConnection);
+                while (!answered->tryAcquire(1, 200))
+                    if (cancelled())
+                        return Errors{makeError(QStringLiteral("cancelled"), tr("Fugue was closed before the new helper answered."))};
+                return *verdict;
+            };
+            outcome = updateManagedHelper(instance, helperUpdateOptions(instance, managed, source.value()), *shell, seams.providersPath, callbacks);
+        }
+        QMetaObject::invokeMethod(this, [this, name, outcome] {
+            m_running.remove(name);
+            if (outcome.ok) {
+                setHost(name, {{"state", "done"}, {"text", tr("Updated: %1 runs this Fugue's helper.").arg(name)}, {"hint", QString()}});
+            } else {
+                Error first;
+                for (const Error &error : outcome.errors)
+                    if (error.severity == Error::Severity::Error) {
+                        first = error;
+                        break;
+                    }
+                QString text = first.message.isEmpty() ? tr("The update of %1 failed.").arg(name) : first.message;
+                if (outcome.rolledBack)
+                    text += QLatin1Char(' ') + tr("The previous helper was put back.");
+                setHost(name, {{"state", "error"}, {"text", text}, {"hint", first.hint}});
+            }
+            emit finished(name, outcome.ok);
+        }, Qt::QueuedConnection);
+    });
+    m_threads.append(thread);
+    connect(thread, &QThread::finished, this, [this, thread] {
+        m_threads.removeOne(thread);
+        thread->deleteLater();
+    });
+    thread->start();
+}
+
+} // namespace fugue

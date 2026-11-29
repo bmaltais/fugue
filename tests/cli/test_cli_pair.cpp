@@ -11,7 +11,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "../pairing_fakes.h"
 #include "../test_paths.h"
+#include "fugue_version.h"
 
 namespace {
 
@@ -47,6 +49,7 @@ class TestCliPair : public QObject {
         env.insert("HOME", m_dir.filePath("local"));
         env.insert("FAKE_HOST_HOME", m_dir.filePath("host"));
         env.insert("PATH", m_dir.filePath("bin") + ":" + env.value("PATH"));
+        env.insert("FUGUE_RELEASE_DOWNLOADS", "file://" + m_dir.filePath("releases")); // never GitHub from a test
         process.setProcessEnvironment(env);
         process.start(fugueBinary(), QStringList(args) << "--json");
         process.closeWriteChannel();
@@ -176,11 +179,29 @@ private slots:
         QVERIFY(!QFileInfo::exists(m_dir.filePath("config/fugue/providers.json")));
     }
 
-    void aReleaseNeedsTheChecksumsOfTheBuild() {
-        const Outcome outcome = fugue({"pair", "gx10", "--from-release", "--models", m_dir.filePath("host/models")});
+    // A release (and helper-main) is installed only when its SHA256SUMS verifies with the key this Fugue carries: a release without a
+    // signature, or signed with another key (a test key here), is refused before the host is read.
+    void aReleaseNeedsASignatureOfTheReleaseKey() {
+        const QString tag = QStringLiteral("v") + QStringLiteral(FUGUE_VERSION);
+        const QStringList pair{"pair", "gx10", "--from-release", "--models", m_dir.filePath("host/models")};
+        Outcome outcome = fugue(pair);
         QCOMPARE(outcome.exitCode, 1);
-        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("usage"));
-        QVERIFY(outcome.firstError().value("message").toString().contains(QStringLiteral("checksum")));
+        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("release_unverified"));
+        QVERIFY2(outcome.firstError().value("message").toString().contains(QStringLiteral("has no SHA256SUMS")), qPrintable(outcome.firstError().value("message").toString()));
+        fugue_test::TestSigner signer(m_dir.path());
+        const QByteArray sums = fugue_test::sumLine("x", QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"));
+        for (const QString &folder : {tag, QStringLiteral("helper-main")}) {
+            QDir().mkpath(m_dir.filePath("releases/" + folder));
+            fugue_test::writeExecutable(m_dir.filePath("releases/" + folder + "/SHA256SUMS"), sums);
+            fugue_test::writeExecutable(m_dir.filePath("releases/" + folder + "/SHA256SUMS.sig"), signer.sign(sums, folder));
+        }
+        outcome = fugue(pair);
+        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("release_unverified"));
+        QVERIFY2(outcome.firstError().value("message").toString().contains(QStringLiteral("does not verify with this Fugue's release key")), qPrintable(outcome.firstError().value("message").toString()));
+        outcome = fugue({"pair", "gx10", "--from-main", "--models", m_dir.filePath("host/models")});
+        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("release_unverified"));
+        QVERIFY(outcome.firstError().value("message").toString().contains(QStringLiteral("does not verify")));
+        QCOMPARE(fugue({"pair", "gx10", "--from-main", "--build"}).firstError().value("code").toString(), QStringLiteral("usage"));
         QVERIFY(!QFileInfo::exists(m_dir.filePath("host/.local")));
     }
 

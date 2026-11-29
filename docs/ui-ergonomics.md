@@ -116,6 +116,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-29 Update <host> on a managed host's row, and "Update my hosts" (owner request; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/settings/ProvidersPage.qml` (a "Helper" row with the chip `providerUpdate-<n>`, "Update <name>", and its "What to do" row, after the ssh Test rows), `src/settings/SettingsPanel.qml` (the General toggle `updateHosts`, after Get new templates), `HostUpdates` (`settings/host_updates.{h,cpp}`).
+- Old: a host's helper of another engine build showed only as `linked_jobs_off` in a run, and updating it was `fugue pair` in a terminal.
+- New: a row `fugue pair` set up (paired or ssh) whose helper last said another build shows "Helper: <why it differs>" and the chip **Update <name>**; a tap runs the update off the window's thread, and the line becomes the step that runs, then "Updated: ..." or the error (with "The previous helper was put back." when the rollback ran) and a What to do row. The chip is dimmed with a tip while it runs. A row of a hand-made entry gets nothing. "Update my hosts" (settings.json `update_hosts`, off by default) does the same without the tap, once per host and build in a session, only while no run is going or waiting.
+- Why: the action sits on the row of the thing it changes, beside Test, the other "talk to this host" action (proximity); the offer appears only when there is something to do, so a matched host's row is unchanged (no technical text around the work). A toggle beside Get new templates, the other "Fugue fetches on its own" choice.
+- Rules met: Floor (KitChip 28px, KitRow as the Test row), Primary (none: the chip is quiet, the panel keeps no accent fill), Destructive (none is removed; a failed update puts the old helper back), Words (Update, a verb; "Helper" as the row's name), Components (KitRow, KitChip, SettingsParts.Toggle reused), States (dimmed with a tip while running), Keyboard (the chip is in the row's Tab order like Test).
+- Not checked by a person: the rows in a real window (a model test proves the offer, the run and the rollback); no picture taken.
+
 ### 2026-11-28 An inner input an exposed input drives is read only: "Set on the group" (owner report; decided by the UI agent, confidence medium-high, the owner's to overturn)
 
 - Control: `src/canvas/widgets/InputWidget.qml` (`onGroup`), `CanvasModel::groupSet` (`canvas_scope.cpp`), `WidgetEdit::setOnGroup`.

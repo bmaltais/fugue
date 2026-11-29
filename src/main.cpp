@@ -184,6 +184,11 @@ int main(int argc, char *argv[]) {
     fugue::ChromeVisibility chrome(fugue::stateDir() + "/chrome.json");
     fugue::RunBar runBar(&runs, fugue::stateDir() + "/run-bar.json", &chrome);
     fugue::RunQueue runQueue({}, &runService);
+    // A managed host is updated on its own (update_hosts) only while no run is going or waiting (spec 8.7): from here, once the queue
+    // has been read, and again whenever it changes.
+    appSettings.hostUpdates()->setBusy([&runQueue] { return runQueue.count() > 0; });
+    QObject::connect(&runQueue, &fugue::RunQueue::changed, appSettings.hostUpdates(), &fugue::HostUpdates::refresh);
+    QObject::connect(&runQueue, &QObject::destroyed, appSettings.hostUpdates(), [&appSettings] { appSettings.hostUpdates()->setBusy({}); });
     // Where the workflow and its nodes run (#405): the run bar's choice, the node cards' badges and menus.
     fugue::RunOnModel runOn(&canvasModel);
     QObject::connect(&runOn, &fugue::RunOnModel::message, &workflows, &fugue::Workflows::notify);

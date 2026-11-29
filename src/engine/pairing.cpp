@@ -3,7 +3,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QCryptographicHash>
 #include <QHostAddress>
+#include <QLockFile>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 
+#include "engine/paths.h"
 #include "engine/providers_file.h"
 #include "engine/remote_consent.h"
 #include "engine/sandbox.h"
@@ -23,6 +26,8 @@ namespace {
 constexpr const char *kKeyMarker = "FUGUE-PAIR-KEY";
 
 Error problem(const QString &code, const QString &message, const QString &hint = {}) { return makeError(code, message, hint); }
+
+QString releaseLabel(const PairOptions &options) { return options.releaseLabel.isEmpty() ? QStringLiteral("release") : options.releaseLabel; }
 
 Error warning(const QString &message, const QString &hint = {}) {
     Error error = makeError(QStringLiteral("usage"), message, hint);
@@ -113,12 +118,16 @@ PairStep remote(const QString &title, const QString &command, bool changes = tru
 
 // The curl of a download: https only (also after a redirect), a time limit and a few retries. A test's file:// release uses file.
 QString curlCommand(const QString &base) {
-    const QString proto = base.startsWith(QLatin1String("file://")) ? QStringLiteral("=file") : QStringLiteral("=https");
+    // A test's fake GitHub is plain http on loopback (fetchSignedRelease takes only that, too); everything else is https.
+    static const QRegularExpression loopback(QStringLiteral("^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?/"));
+    const QString proto = base.startsWith(QLatin1String("file://")) ? QStringLiteral("=file")
+                          : loopback.match(base).hasMatch()         ? QStringLiteral("=http")
+                                                                    : QStringLiteral("=https");
     return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time 1800 --retry 3 -fsSL").arg(proto);
 }
 
-// Downloads the asset, checks its sha256 against the literal this Fugue build carries and unpacks it into the stage folder. Nothing
-// live is touched.
+// Downloads the asset, checks its sha256 against the literal from the release's signed SHA256SUMS (verified here before the plan) and
+// unpacks it into the stage folder. Nothing live is touched.
 QString releaseStageScript(const PairOptions &options, const QString &asset, const QString &sha256, const Paths &paths, const QString &backend) {
     const QString quotedAsset = shellQuote(asset);
     QString script;
@@ -265,18 +274,6 @@ AddressKind classifyAddress(const QString &address) {
 }
 
 bool bindableAddress(const QString &address) { return classifyAddress(address) != AddressKind::Refused; }
-
-QMap<QString, QString> parseAssetHashes(const QString &text) {
-    QMap<QString, QString> hashes;
-    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
-    for (const QString &entry : text.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
-        const int equals = entry.indexOf(QLatin1Char('='));
-        const QString name = entry.left(equals).trimmed(), sum = entry.mid(equals + 1).trimmed().toLower();
-        if (equals > 0 && !name.contains(QLatin1Char('/')) && hex.match(sum).hasMatch())
-            hashes.insert(name, sum);
-    }
-    return hashes;
-}
 
 QString shortHostName(const QString &host) {
     QString name = host.mid(host.lastIndexOf(QLatin1Char('@')) + 1);
@@ -808,8 +805,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         } else {
             sha256 = options.assetSha256.value(asset);
             if (sha256.isEmpty())
-                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("This Fugue build carries no checksum for %1, so it cannot tell a real release asset from another file.").arg(asset),
-                                         QStringLiteral("Use --build, or a Fugue release build."));
+                plan.problems << problem(QStringLiteral("release_unverified"), QStringLiteral("The signed SHA256SUMS of the %1 lists no %2.").arg(releaseLabel(options), asset),
+                                         QStringLiteral("Nothing was changed. The asset may not be built yet; use --build to build it on the host."));
         }
         for (const QString &tool : {QStringLiteral("curl"), QStringLiteral("zstd"), QStringLiteral("tar")}) {
             const bool have = tool == QLatin1String("curl") ? state.curl : tool == QLatin1String("zstd") ? state.zstd : state.tar;
@@ -923,8 +920,11 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.steps << remote(QStringLiteral("Make the folders"),
                              QStringLiteral("mkdir -p %1 %2 && (umask 077 && mkdir -p %3)").arg(shellQuote(paths.lib), shellQuote(dirOf(paths.unit)), shellQuote(dirOf(paths.key))));
     }
+    // `fugue pair` installed it, so Fugue may keep it up to date (engine/helper_update.h); a hand-made entry has no such mark and is
+    // never touched. The ssh host is how to reach it again (a paired entry's address is the helper's, not ssh's).
+    plan.provider.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"}, {"host", options.host}});
     if (options.source == PairOptions::Source::Release) {
-        PairStep stageStep = remote(QStringLiteral("Download %1 and check it is the release's (sha256 %2)").arg(asset, sha256.left(12) + QStringLiteral("...")),
+        PairStep stageStep = remote(QStringLiteral("Download %1 from the %2 and check it against its signed SHA256SUMS (sha256 %3)").arg(asset, releaseLabel(options), sha256.left(12) + QStringLiteral("...")),
                                     releaseStageScript(options, asset, sha256, paths, backend));
         stageStep.showOutput = true;
         plan.steps << stageStep;
@@ -1331,6 +1331,25 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
     outcome.ok = true;
     outcome.provider = outcome.removed ? ProviderInstance() : provider;
     return outcome;
+}
+
+PairHostLock::PairHostLock(const QString &host) : m_host(host) {
+    const QString dir = stateDir() + QStringLiteral("/pair-locks");
+    QDir().mkpath(dir);
+    const QString name = QString::fromLatin1(QCryptographicHash::hash(host.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+    m_file = std::make_unique<QLockFile>(dir + QLatin1Char('/') + name + QStringLiteral(".lock"));
+    m_file->setStaleLockTime(0); // only a dead process's lock is stale: a pairing can take an hour (a build on the host)
+    m_locked = m_file->tryLock(0);
+}
+
+PairHostLock::~PairHostLock() {
+    if (m_locked)
+        m_file->unlock();
+}
+
+Error PairHostLock::busy() const {
+    return problem(QStringLiteral("host_busy"), QStringLiteral("Another `fugue pair` or update of %1 is running on this machine.").arg(show(m_host)),
+                   QStringLiteral("Nothing was changed. Wait for it to end, then run this again."));
 }
 
 } // namespace fugue
