@@ -226,7 +226,8 @@ is today's `--serve-http`, unchanged: only this wrapper is new. The contract the
   `fugue-helper: serving unix:<socket>`, which also says which forward carries the session). It does, after its bind succeeded:
   `fugue-helper: cannot listen on ...` makes Fugue try another port, three times; a bind that fails ends the helper at once.
 - **It ends with the session.** A helper that lists `--exit-on-stdin-eof` is given the session's stdin and ends itself when it closes
-  (Fugue closed it, exited or died, or ssh did); the script only waits for it and removes the key, uploads and socket folders. An older
+  (Fugue closed it, exited or died, or ssh did); the script only waits for it and removes the key, uploads and socket folders (a helper
+  left a zombie, on a host whose PID 1 never reaps, such as a container without an init, counts as ended). An older
   helper gets no stdin, and the script holds the session's stdin (as fd 3, because a background job's stdin is /dev/null) in a
   watcher: when it reaches the end, the watcher kills the helper and removes the folders. The script's own trap does the same when the
   helper exits by itself.

@@ -26,7 +26,14 @@ class TestCliSsh : public QObject {
         file.write(bytes);
     }
 
-    bool alive(const QString &pid) const { return !pid.isEmpty() && QFile::exists(QStringLiteral("/proc/%1").arg(pid)); }
+    // A zombie has ended: only a reaping parent is missing (a container's PID 1, `sleep infinity` without --init, never reaps). Its state, after the name, is Z.
+    bool alive(const QString &pid) const {
+        QFile file(QStringLiteral("/proc/%1/stat").arg(pid));
+        if (pid.isEmpty() || !file.open(QIODevice::ReadOnly))
+            return false;
+        const QByteArray stat = file.readAll();
+        return !stat.isEmpty() && !stat.mid(stat.lastIndexOf(')') + 2).startsWith('Z');
+    }
 
 private slots:
     void aCommandThatUsesAnSshHostExitsCleanlyAndLeavesNothingRunning() {
