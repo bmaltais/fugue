@@ -11,6 +11,7 @@
 #include <QtTest>
 
 #include "canvas_actions_rig.h"
+#include "../test_shard.h"
 #include "../window_grab.h"
 #include "engine/canvas_store.h"
 
@@ -483,5 +484,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestCanvasActionsWindow)
+FUGUE_TEST_MAIN(TestCanvasActionsWindow, QGuiApplication)
 #include "test_canvas_actions_window.moc"

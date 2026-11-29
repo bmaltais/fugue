@@ -11,6 +11,7 @@
 #include <QtTest>
 
 #include "../test_paths.h"
+#include "../test_shard.h"
 #include "../canvas/canvas_app.h"
 #include "apps/app_shelf.h"
 #include "apps/app_window.h"
@@ -44,6 +45,33 @@ void saveGrab(QQuickWindow *window, const QString &name) {
 }
 
 QQuickItem *find(QQuickWindow *window, const QString &name) { return shown(window->contentItem(), name); }
+
+// The performance budget's measure: the window is let to settle (no frame swapped for 300 ms; -1 if it never does within 10 s), then the
+// frames it swaps in the next 500 ms are counted. Polled in 50 ms steps, not in fixed 500 ms windows.
+int framesOnceSettled(QQuickWindow *window) {
+    int frames = 0;
+    const auto connection = QObject::connect(window, &QQuickWindow::frameSwapped, window, [&frames] { ++frames; });
+    QElapsedTimer quietFor;
+    quietFor.start();
+    int seen = 0;
+    bool settled = false;
+    for (int waited = 0; waited < 10000 && !settled; waited += 50) {
+        QTest::qWait(50);
+        if (frames != seen) {
+            seen = frames;
+            quietFor.restart();
+        }
+        settled = quietFor.elapsed() >= 300;
+    }
+    int result = -1;
+    if (settled) {
+        frames = 0;
+        QTest::qWait(500);
+        result = frames;
+    }
+    QObject::disconnect(connection);
+    return result;
+}
 
 // Taps the item of this name once it is where it will stay: a control made just now is placed over the next frames (the grid
 // learns its width). Found again each time, as the window may make it again meanwhile.
@@ -151,6 +179,25 @@ struct Rig {
 
 class TestAppShelfWindow : public QObject {
     Q_OBJECT
+
+    void idleShelfDoesNotRedraw(const QString &preset) {
+        QTemporaryDir root;
+        makeApp(root.path(), "alpha-app", "Alpha app", false);
+        makeApp(root.path(), "beta-app", "Beta app", true);
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        Rig rig(app);
+        app.workflows.setTemplateRoots({{root.path(), false}});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.applyLookPreset(preset), QString());
+        rig.shelf.setLanding(app.workflows.nothingOpen());
+        QTRY_VERIFY(find(app.window, "appShelfGrid"));
+        find(app.window, "appShelfGrid")->forceActiveFocus(); // the search field's blinking cursor is a frame of its own
+        QTest::mouseMove(app.window, QPoint(5, 5));
+        const int frames = framesOnceSettled(app.window);
+        QVERIFY2(frames >= 0, "the shelf never stopped drawing");
+        QCOMPARE(frames, 0);
+        qDeleteAll(app.engine.rootObjects());
+    }
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
@@ -630,42 +677,9 @@ private slots:
 
     // The performance budget (docs/canvas-look.md 20.17, #467): a settled shelf swaps no frame, in the Calm and the Flat look (the moving
     // previews play only when hovered or focused; none is here).
-    void anIdleShelfDoesNotRedraw_data() {
-        QTest::addColumn<QString>("preset");
-        QTest::newRow("calm") << "calm";
-        QTest::newRow("flat") << "flat";
-    }
-    void anIdleShelfDoesNotRedraw() {
-        QFETCH(QString, preset);
-        QTemporaryDir root;
-        makeApp(root.path(), "alpha-app", "Alpha app", false);
-        makeApp(root.path(), "beta-app", "Beta app", true);
-        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
-        Rig rig(app);
-        app.workflows.setTemplateRoots({{root.path(), false}});
-        QElapsedTimer opened;
-        opened.start();
-        QVERIFY(app.open());
-        QCOMPARE(app.settings.applyLookPreset(preset), QString());
-        rig.shelf.setLanding(app.workflows.nothingOpen());
-        QTRY_VERIFY(find(app.window, "appShelfGrid"));
-        qInfo() << "the shelf's first frame after open," << preset << ":" << opened.elapsed() << "ms";
-        find(app.window, "appShelfGrid")->forceActiveFocus(); // the search field's blinking cursor is a frame of its own
-        QTest::mouseMove(app.window, QPoint(5, 5));
-        int frames = 0;
-        const auto connection = connect(app.window, &QQuickWindow::frameSwapped, this, [&frames] { ++frames; });
-        bool quiet = false;
-        for (int i = 0; i < 20 && !quiet; ++i) {
-            frames = 0;
-            QTest::qWait(500);
-            quiet = frames == 0;
-        }
-        QVERIFY2(quiet, "the shelf never stopped drawing");
-        QTest::qWait(600);
-        disconnect(connection);
-        QCOMPARE(frames, 0);
-        qDeleteAll(app.engine.rootObjects());
-    }
+    // One function per look (not a data row), so the two are separate shards.
+    void anIdleShelfDoesNotRedrawCalm() { idleShelfDoesNotRedraw("calm"); }
+    void anIdleShelfDoesNotRedrawFlat() { idleShelfDoesNotRedraw("flat"); }
 
     // The Templates window by keys alone (the epic's keyboard rule, #467): it opens with the search focused, Down enters the grid, Enter
     // opens the card's template, Escape closes it and gives the focus back to what opened it.
@@ -856,5 +870,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestAppShelfWindow)
+FUGUE_TEST_MAIN(TestAppShelfWindow, QGuiApplication)
 #include "test_app_shelf_window.moc"

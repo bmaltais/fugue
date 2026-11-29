@@ -31,11 +31,53 @@ QRectF sceneRect(QQuickItem *item) { return QRectF(item->mapToScene(QPointF(0, 0
 // The Calm look: the window tests' fixture has no gap between cards, these tests measure it.
 void calm(App &app) { QCOMPARE(app.settings.applyLookPreset("calm"), QString()); }
 
+// The performance budget's measure: the window is let to settle (no frame swapped for 300 ms; -1 if it never does within 10 s), then the
+// frames it swaps in the next 500 ms are counted. Polled in 50 ms steps, not in fixed 500 ms windows.
+int framesOnceSettled(QQuickWindow *window) {
+    int frames = 0;
+    const auto connection = QObject::connect(window, &QQuickWindow::frameSwapped, window, [&frames] { ++frames; });
+    QElapsedTimer quietFor;
+    quietFor.start();
+    int seen = 0;
+    bool settled = false;
+    for (int waited = 0; waited < 10000 && !settled; waited += 50) {
+        QTest::qWait(50);
+        if (frames != seen) {
+            seen = frames;
+            quietFor.restart();
+        }
+        settled = quietFor.elapsed() >= 300;
+    }
+    int result = -1;
+    if (settled) {
+        frames = 0;
+        QTest::qWait(500);
+        result = frames;
+    }
+    QObject::disconnect(connection);
+    return result;
+}
+
 
 } // namespace
 
 class TestPanelsKitWindow : public QObject {
     Q_OBJECT
+
+    void idleWindowDoesNotRedraw(const QString &preset) {
+        App app(load(graph));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.applyLookPreset(preset), QString());
+        app.commands.trigger("panel.workflows");
+        QTRY_VERIFY(named(app, "workflowsPanel"));
+        app.commands.trigger("area.split-row");
+        QTRY_VERIFY(named(app, "areaHost"));
+        app.canvas->forceActiveFocus(); // a field's blinking cursor is a frame of its own
+        QTest::mouseMove(app.window, QPoint(500, 500));
+        const int frames = framesOnceSettled(app.window);
+        QVERIFY2(frames >= 0, "the window never stopped drawing");
+        QCOMPARE(frames, 0);
+    }
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
@@ -98,35 +140,9 @@ private slots:
     }
 
     // The performance budget (docs/canvas-look.md 20.17): a settled window with a side panel and an area split open swaps no frame.
-    void anIdleWindowWithPanelsDoesNotRedraw_data() {
-        QTest::addColumn<QString>("preset");
-        QTest::newRow("calm") << "calm";
-        QTest::newRow("flat") << "flat";
-    }
-    void anIdleWindowWithPanelsDoesNotRedraw() {
-        QFETCH(QString, preset);
-        App app(load(graph));
-        QVERIFY(app.open());
-        QCOMPARE(app.settings.applyLookPreset(preset), QString());
-        app.commands.trigger("panel.workflows");
-        QTRY_VERIFY(named(app, "workflowsPanel"));
-        app.commands.trigger("area.split-row");
-        QTRY_VERIFY(named(app, "areaHost"));
-        app.canvas->forceActiveFocus(); // a field's blinking cursor is a frame of its own
-        QTest::mouseMove(app.window, QPoint(500, 500));
-        int frames = 0;
-        const auto connection = connect(app.window, &QQuickWindow::frameSwapped, this, [&frames] { ++frames; });
-        bool quiet = false;
-        for (int i = 0; i < 20 && !quiet; ++i) {
-            frames = 0;
-            QTest::qWait(500);
-            quiet = frames == 0;
-        }
-        QVERIFY2(quiet, "the window never stopped drawing");
-        QTest::qWait(600);
-        disconnect(connection);
-        QCOMPARE(frames, 0);
-    }
+    // One function per look (not a data row), so the two are separate shards (the app's first frame after a change costs about a second here).
+    void anIdleWindowWithPanelsDoesNotRedrawCalm() { idleWindowDoesNotRedraw("calm"); }
+    void anIdleWindowWithPanelsDoesNotRedrawFlat() { idleWindowDoesNotRedraw("flat"); }
 
     // FUGUE_PANELS_SHOTS=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_LOOK="preset=flat"] [QT_QUICK_BACKEND=rhi]: the main window with
     // its panels, an area split and a context menu, at the two sizes of the owner's checks (one theme and look per process).
