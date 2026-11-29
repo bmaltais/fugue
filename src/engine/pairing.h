@@ -88,6 +88,7 @@ struct RemoteState {
     // An existing fugue-helper.service, read from the host.
     bool hasUnit = false;
     QString unitText;
+    QString catText;          // `systemctl --user cat fugue-helper.service`: the unit wherever systemd finds it, and its drop-ins
     QString unitBackend;      // cuda, vulkan, cpu from the binary's name
     QString unitListen;
     int unitPort = 0;
@@ -180,7 +181,7 @@ struct PairPlan {
     QStringList candidates;  // folders to offer when no roots are known (the plan then has no steps)
     bool needsModels = false;
     QString confirmAddress;  // an address off the tailnet: the plan has no steps until the person agrees (PairOptions::allowOtherAddress)
-    PairStep rollback;       // puts the program, libraries and unit back (Remote); empty command: nothing to do
+    PairStep rollback;       // puts back what this run's switch changed, and only that (Remote); empty command: nothing to do
     int rollbackFrom = -1;   // a failure at this step or later runs it
     ProviderInstance provider; // what is written here (the key is added by the run)
     QString unitText;
@@ -234,6 +235,7 @@ struct PairOutcome {
     ProviderInstance provider; // as written, with its key (empty after a removal)
     bool removed = false;
     bool rolledBack = false;
+    QStringList notes;         // things to tell the person that are not errors (a kept setting)
 };
 
 // Runs the steps in order; the first failure stops it and says which step. `providersPath` is the providers.json written.

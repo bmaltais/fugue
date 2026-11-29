@@ -173,8 +173,8 @@ Reply pairHost(const Command &command, Context &context) {
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--from-release and --build are two ways to get the helper: use one.")));
     const bool ssh = command.has("ssh");
     if (command.has("remove") && (command.has("from-release") || command.has("build") || command.has("models") || command.has("port") || command.has("listen") || command.has("dirty") ||
-                                  command.has("jump") || command.has("cache") || command.has("upgrade")))
-        return Reply::failure(makeError(QStringLiteral("usage"), ssh ? QStringLiteral("--ssh --remove takes only --name and --uninstall.")
+                                  (!ssh && command.has("jump")) || command.has("cache") || command.has("upgrade")))
+        return Reply::failure(makeError(QStringLiteral("usage"), ssh ? QStringLiteral("--ssh --remove takes only --name, --jump and --uninstall.")
                                                                       : QStringLiteral("--remove takes only --name, --key-file and --forget-key.")));
     if (ssh && (command.has("listen") || command.has("port") || command.has("key-file") || command.has("forget-key")))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--ssh sets up no unit, address, port or key: Fugue starts the helper itself for each session.")));
@@ -204,21 +204,24 @@ Reply pairHost(const Command &command, Context &context) {
     options.uninstall = command.has("uninstall");
     options.jump = command.value("jump");
     options.cache = command.value("cache");
-    if (ssh) {
-        // Before the host is touched: a name another type holds is refused, an upgrade needs an entry, and the entry's jump host is how to reach it.
+    {
+        // Before the host is touched, on every path (install, upgrade and remove, plain and --ssh): a name another type holds is refused (a
+        // refusal after the host changed would leave it changed), an upgrade needs an entry, and an ssh entry's jump host is how to reach it.
         const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath());
         if (!loaded)
             return Reply::failure(loaded.errors());
-        const QString name = options.name.isEmpty() ? host : options.name;
+        const QString name = !options.name.isEmpty() ? options.name : ssh ? host : shortHostName(host);
+        const QString wanted = ssh ? QStringLiteral("ssh") : QStringLiteral("fugue-helper");
         bool exists = false;
         for (const ProviderInstance &each : loaded.value()) {
             if (each.name != name)
                 continue;
-            if (each.type != QLatin1String("ssh"))
-                return Reply::failure(makeError(QStringLiteral("invalid_document"), QStringLiteral("A provider named \"%1\" exists and is a %2, not an ssh host.").arg(safe(name), safe(each.type)),
-                                                QStringLiteral("Pick another name with --name.")));
+            if (each.type != wanted)
+                return Reply::failure(makeError(QStringLiteral("invalid_document"),
+                                                QStringLiteral("A provider named \"%1\" exists and is a %2, not %3.").arg(safe(name), safe(each.type), ssh ? QStringLiteral("an ssh host") : QStringLiteral("a paired fugue-helper")),
+                                                QStringLiteral("Nothing was changed on %1. Pick another name with --name, or use %2.").arg(safe(host), each.type == QLatin1String("ssh") ? QStringLiteral("--ssh") : QStringLiteral("the command without --ssh"))));
             exists = true;
-            if (options.jump.isEmpty() && !options.remove)
+            if (ssh && options.jump.isEmpty())
                 options.jump = each.settings.value(QStringLiteral("jump")).toString();
         }
         if (command.has("upgrade") && !exists)
@@ -407,6 +410,11 @@ Reply pairHost(const Command &command, Context &context) {
         lines << QStringLiteral("%1: the helper is removed%2.").arg(safe(host), outcome.removed ? QStringLiteral(" and so is the provider \"%1\" here").arg(plan.provider.name) : QString());
         data.insert("removed", true);
     } else {
+        for (const QString &note : outcome.notes) {
+            Error kept = makeError(QStringLiteral("kept_setting"), safe(note));
+            kept.severity = Error::Severity::Warning;
+            warnings << kept;
+        }
         lines << QStringLiteral("%1 is paired as \"%2\" at %3 (%4).").arg(safe(host), outcome.provider.name, outcome.provider.address, plan.mode);
         lines << checkLines;
         for (const Error &each : std::as_const(checkWarnings))

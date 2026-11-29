@@ -71,7 +71,7 @@ private slots:
         script("ssh", "HOME=\"$FAKE_HOST_HOME\" exec /bin/sh -s"); // the script comes on stdin, as to `ssh host /bin/sh -s`
         script("nvidia-smi", "echo 'Fake GPU'");
         script("tailscale", "echo 100.64.0.9");
-        script("systemctl", "exit 0");
+        script("systemctl", "case \"$*\" in *is-active*) exit 3 ;; esac\nexit 0");
         script("loginctl", "echo Linger=no");
         script("nvcc", "echo nvcc");
         script("cmake", "echo cmake");
@@ -91,7 +91,7 @@ private slots:
         for (const QStringList &args : {QStringList{"pair", "gx10", "--ssh", "--listen", "100.64.0.1"}, QStringList{"pair", "gx10", "--ssh", "--port", "9000"},
                                         QStringList{"pair", "gx10", "--ssh", "--key-file", "/k"}, QStringList{"pair", "gx10", "--jump", "bastion"},
                                         QStringList{"pair", "gx10", "--uninstall"}, QStringList{"pair", "gx10", "--ssh", "--jump", "-oProxyCommand=x"},
-                                        QStringList{"pair", "gx10", "--ssh", "--remove", "--jump", "bastion"}, QStringList{"pair", "gx10", "--ssh", "--upgrade"}}) {
+                                        QStringList{"pair", "gx10", "--ssh", "--remove", "--cache", "/c"}, QStringList{"pair", "gx10", "--ssh", "--upgrade"}}) {
             const Outcome outcome = fugue(args);
             QCOMPARE(outcome.exitCode, 1);
             QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("usage"));
@@ -115,6 +115,52 @@ private slots:
         const Outcome upgrade = fugue({"pair", "gx10", "--ssh", "--upgrade"});
         QCOMPARE(upgrade.firstError().value("code").toString(), QStringLiteral("usage"));
         QVERIFY(upgrade.firstError().value("message").toString().contains(QStringLiteral("to upgrade")));
+    }
+
+    void aNameAnotherTypeHoldsIsRefusedBeforeTheHostIsTouchedOnEveryPath() {
+        QDir().mkpath(m_dir.filePath("config/fugue"));
+        QFile file(m_dir.filePath("config/fugue/providers.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"providers\":[{\"name\":\"gx10\",\"type\":\"ssh\",\"address\":\"ssh://gx10\"},{\"name\":\"plain\",\"type\":\"fugue-helper\",\"address\":\"http://100.64.0.3:8765\"}]}");
+        file.close();
+        script("ssh", "echo ssh >> \"$FAKE_HOST_HOME/ssh-was-run\"; exit 255");
+        for (const QStringList &args : {QStringList{"pair", "gx10", "--remove"}, QStringList{"pair", "gx10", "--from-release"}, QStringList{"pair", "gx10", "--build"},
+                                        QStringList{"pair", "plain", "--ssh", "--remove"}, QStringList{"pair", "plain", "--ssh", "--from-release"},
+                                        QStringList{"pair", "plain", "--ssh", "--remove", "--uninstall"}}) {
+            const Outcome outcome = fugue(args);
+            QCOMPARE(outcome.exitCode, 1);
+            QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("invalid_document"));
+            QVERIFY2(!outcome.firstError().value("hint").toString().contains(QStringLiteral("--remove")), "the hint must not send the person to a command that deletes the program");
+        }
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("host/ssh-was-run"))); // never reached the host
+        script("ssh", "HOME=\"$FAKE_HOST_HOME\" exec /bin/sh -s");
+        QFile::remove(m_dir.filePath("config/fugue/providers.json"));
+        QFile::remove(m_dir.filePath("config/fugue/providers.json"));
+    }
+
+    void anSshRemoveUsesTheEntrysJumpHostThroughTheRealPath() {
+        QDir().mkpath(m_dir.filePath("config/fugue"));
+        QFile file(m_dir.filePath("config/fugue/providers.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"providers\":[{\"name\":\"gx10\",\"type\":\"ssh\",\"address\":\"ssh://gx10\",\"jump\":\"me@bastion\"}]}");
+        file.close();
+        QFile::remove(m_dir.filePath("host/ssh.log"));
+        script("ssh", "echo \"$*\" >> \"$FAKE_HOST_HOME/ssh.log\"; HOME=\"$FAKE_HOST_HOME\" exec /bin/sh -s");
+        // No terminal: the host is read (through the jump), then the question needs a person.
+        const Outcome outcome = fugue({"pair", "gx10", "--ssh", "--remove", "--uninstall"});
+        QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("needs_confirmation"));
+        QFile log(m_dir.filePath("host/ssh.log"));
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(log.readAll());
+        QVERIFY2(text.contains(QStringLiteral("-J me@bastion")), qPrintable(text));
+        log.close();
+        // --jump is allowed with --remove, and wins over the entry.
+        QFile::remove(m_dir.filePath("host/ssh.log"));
+        fugue({"pair", "gx10", "--ssh", "--remove", "--uninstall", "--jump", "other"});
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(log.readAll()).contains(QStringLiteral("-J other")));
+        script("ssh", "HOME=\"$FAKE_HOST_HOME\" exec /bin/sh -s");
+        QFile::remove(m_dir.filePath("config/fugue/providers.json"));
     }
 
     void withNoTerminalItAsksNothingAndChangesNothing() {

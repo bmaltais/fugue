@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUuid>
 
 #include <algorithm>
 
@@ -85,7 +86,7 @@ bool offerableRoot(const QString &path, const QString &home) {
 }
 
 struct Paths {
-    QString lib, bin, unit, key, build, stage;
+    QString lib, bin, unit, key, build, stage, marker; // marker: what this run's switch did, for its rollback alone
 };
 
 Paths pathsFor(const RemoteState &state, const QString &backend) {
@@ -95,6 +96,7 @@ Paths pathsFor(const RemoteState &state, const QString &backend) {
     paths.unit = state.home + QStringLiteral("/.config/systemd/user/fugue-helper.service");
     paths.key = state.home + QStringLiteral("/.config/fugue/helper.key");
     paths.stage = paths.lib + QStringLiteral("/.stage");
+    paths.marker = paths.lib + QStringLiteral("/.switch-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     paths.build = state.home + QStringLiteral("/.cache/fugue-pair/build");
     return paths;
 }
@@ -134,66 +136,78 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 }
 
 // Puts the staged program and libraries live. What this run is about to replace is saved first, as `.prev`, after any `.prev` of an
-// earlier run is deleted, so the rollback restores only what this run saved: the program (a hard link), the libraries (moved aside)
-// and the unit's text (a copy; the unit itself is written by the next step).
+// earlier run is deleted. Each thing the switch does is written to this run's marker file as it is done (bin: the program was saved,
+// lib: the libraries were moved aside, unit: the unit's text was copied, created: there was no program before, newlib: no libraries),
+// and the rollback undoes exactly what the marker lists: with no marker the switch never ran, and nothing is touched.
 QString switchScript(const Paths &paths, const QString &backend, bool withUnit = true) {
     const QString stage = shellQuote(paths.stage), bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")),
-                  libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit);
-    return QStringLiteral("set -e\n"
-                          "rm -f %5.prev%6\n"
-                          "rm -rf %3\n"
-                          "if [ -e %5 ]; then ln -f %5 %5.prev; fi\n"
-                          "%7"
-                          "if [ -d %1/lib ]; then\n"
-                          "  if [ -d %2 ]; then mv %2 %3; fi\n"
-                          "  mv %1/lib %2\n"
-                          "fi\n"
-                          "chmod 755 %1/fugue-helper-%4\n"
-                          "mv -f %1/fugue-helper-%4 %5\n"
-                          "rm -rf %1")
-        .arg(stage, lib, libPrev, backend, bin, withUnit ? QStringLiteral(" %1.prev").arg(unit) : QString(),
-             withUnit ? QStringLiteral("if [ -e %1 ]; then cp -p %1 %1.prev; fi\n").arg(unit) : QString());
+                  libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit), marker = shellQuote(paths.marker);
+    QString script = QStringLiteral("set -e\n"
+                                    "m=%1\n"
+                                    "rm -f %2/.switch-*\n"
+                                    ": > \"$m\"\n"
+                                    "rm -f %3.prev\n")
+                         .arg(marker, shellQuote(paths.lib), bin);
+    if (withUnit)
+        script += QStringLiteral("rm -f %1.prev\n").arg(unit);
+    script += QStringLiteral("rm -rf %1\n"
+                             "if [ -e %2 ]; then ln -f %2 %2.prev; echo bin >> \"$m\"; else echo created >> \"$m\"; fi\n")
+                  .arg(libPrev, bin);
+    if (withUnit)
+        script += QStringLiteral("if [ -e %1 ]; then cp -p %1 %1.prev; echo unit >> \"$m\"; fi\n").arg(unit);
+    script += QStringLiteral("if [ -d %1/lib ]; then\n"
+                             "  if [ -d %2 ]; then mv %2 %3; echo lib >> \"$m\"; else echo newlib >> \"$m\"; fi\n"
+                             "  mv %1/lib %2\n"
+                             "fi\n"
+                             "chmod 755 %1/fugue-helper-%4\n"
+                             "mv -f %1/fugue-helper-%4 %5\n"
+                             "rm -rf %1")
+                  .arg(stage, lib, libPrev, backend, bin);
+    return script;
 }
 
-// Puts back what the switch saved (each `.prev` only if it is there), and restarts. With nothing saved this was a first install:
-// the new unit is stopped and disabled instead.
-QString rollbackScript(const Paths &paths) {
-    const QString bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")), unit = shellQuote(paths.unit);
-    return QStringLiteral("set -e\n"
-                          "did=0\n"
-                          "if [ -e %1.prev ]; then\n"
-                          "  if [ %1.prev -ef %1 ]; then rm -f %1.prev; else mv -f %1.prev %1; fi\n"
-                          "  did=1\n"
-                          "fi\n"
-                          "if [ -d %2 ]; then rm -rf %3 && mv %2 %3; did=1; fi\n"
-                          "if [ -e %4.prev ]; then mv -f %4.prev %4; did=1; fi\n"
-                          "if [ $did = 0 ]; then\n"
-                          "  systemctl --user disable --now fugue-helper.service || true\n"
-                          "  echo 'nothing to go back to: this was a first install, so the new helper is stopped and disabled'\n"
-                          "  exit 0\n"
-                          "fi\n"
-                          "systemctl --user daemon-reload\n"
-                          "systemctl --user restart fugue-helper.service")
-        .arg(bin, libPrev, lib, unit);
-}
-
-// The rollback of an ssh host's install: the same, without a service to restart. A first install has nothing to go back to: the
-// program it put there is removed, so a failed install leaves nothing.
-QString sshRollbackScript(const Paths &paths) {
-    const QString bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev"));
-    return QStringLiteral("set -e\n"
-                          "did=0\n"
-                          "if [ -e %1.prev ]; then\n"
-                          "  if [ %1.prev -ef %1 ]; then rm -f %1.prev; else mv -f %1.prev %1; fi\n"
-                          "  did=1\n"
-                          "fi\n"
-                          "if [ -d %2 ]; then rm -rf %3 && mv %2 %3; did=1; fi\n"
-                          "if [ $did = 0 ]; then\n"
-                          "  rm -f %1\n"
-                          "  rm -rf %3\n"
-                          "  echo 'nothing to go back to: this was a first install, so the new helper is removed'\n"
-                          "fi")
-        .arg(bin, libPrev, lib);
+// Puts back what this run's switch did (the marker), and restarts. With no marker the switch never ran: nothing is touched. A first
+// install (`created`) is stopped and disabled; for an ssh host (no service) the program and libraries it put there are removed.
+QString rollbackScript(const Paths &paths, bool withUnit = true) {
+    const QString bin = shellQuote(paths.bin), lib = shellQuote(paths.lib + QStringLiteral("/lib")), libPrev = shellQuote(paths.lib + QStringLiteral("/lib.prev")),
+                  unit = shellQuote(paths.unit), marker = shellQuote(paths.marker);
+    QString script = QStringLiteral("set -e\n"
+                                    "m=%1\n"
+                                    "if [ ! -e \"$m\" ]; then echo 'nothing to go back to: the switch of this run never started'; exit 0; fi\n"
+                                    "did=0\n"
+                                    "if grep -qx bin \"$m\"; then\n"
+                                    "  if [ %2.prev -ef %2 ]; then rm -f %2.prev; else mv -f %2.prev %2; fi\n"
+                                    "  did=1\n"
+                                    "fi\n"
+                                    "if grep -qx lib \"$m\"; then rm -rf %3 && mv %4 %3; did=1; fi\n")
+                         .arg(marker, bin, lib, libPrev);
+    if (withUnit) {
+        script += QStringLiteral("if grep -qx unit \"$m\"; then mv -f %1.prev %1; did=1; fi\n"
+                                 "created=0; if grep -qx created \"$m\"; then created=1; fi\n"
+                                 "rm -f \"$m\"\n"
+                                 "if [ $did = 0 ]; then\n"
+                                 "  if [ $created = 1 ]; then\n"
+                                 "    systemctl --user disable --now fugue-helper.service || true\n"
+                                 "    echo 'nothing to go back to: this was a first install, so the new helper is stopped and disabled'\n"
+                                 "  else\n"
+                                 "    echo 'nothing to go back to: the switch had changed nothing'\n"
+                                 "  fi\n"
+                                 "  exit 0\n"
+                                 "fi\n"
+                                 "systemctl --user daemon-reload\n"
+                                 "systemctl --user restart fugue-helper.service")
+                      .arg(unit);
+    } else {
+        script += QStringLiteral("if grep -qx created \"$m\"; then rm -f %1; first=1; else first=0; fi\n"
+                                 "if grep -qx newlib \"$m\"; then rm -rf %2; fi\n"
+                                 "rm -f \"$m\"\n"
+                                 "if [ $did = 0 ]; then\n"
+                                 "  if [ $first = 1 ]; then echo 'nothing to go back to: this was a first install, so the new helper is removed'\n"
+                                 "  else echo 'nothing to go back to: the switch had changed nothing'; fi\n"
+                                 "fi")
+                      .arg(bin, lib);
+    }
+    return script;
 }
 
 } // namespace
@@ -512,6 +526,7 @@ RemoteState parseDetection(const QString &text) {
         state.unitModels = exec.models;
         state.unitExtra = exec.extra;
     }
+    state.catText = cat;
     // `systemctl --user cat` shows the unit, then each drop-in under a "# /path" header; one that sets ExecStart changes what runs.
     bool first = true;
     QString section;
@@ -645,9 +660,21 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         // --uninstall: the program, its libraries and the build folder, and the entry. A helper service of the host's own that uses the
         // program keeps it: `fugue pair <host> --remove` (without --ssh) is what takes that away.
         plan.mode = QStringLiteral("remove");
-        if (state.hasUnit && state.unitText.contains(paths.bin)) {
-            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("fugue-helper.service on the host runs %1, so it is not removed.").arg(show(paths.bin)),
-                                     QStringLiteral("Drop --uninstall to remove only the entry, or run `fugue pair %1 --remove` to take the service away too.").arg(options.host));
+        // In doubt, refuse: a service that runs now, a unit (in the person's folder or anywhere systemd finds it) whose program is a Fugue
+        // helper or unknown, or a drop-in that sets ExecStart. %h and the other forms of the path are read as systemd reads them.
+        QString reason;
+        const auto looksLikeHelper = [&](const UnitExec &exec) { return exec.binary.isEmpty() || exec.binary.contains(QStringLiteral("fugue-helper")) || exec.binary.startsWith(paths.lib + QLatin1Char('/')); };
+        if (state.serviceActive)
+            reason = QStringLiteral("fugue-helper.service is running on the host");
+        else if (state.dropInExec)
+            reason = QStringLiteral("a drop-in sets ExecStart of fugue-helper.service (%1)").arg(show(state.dropIns.join(QStringLiteral(", "))));
+        else if (state.hasUnit && looksLikeHelper(parseUnitExec(state.unitText, state.home)))
+            reason = QStringLiteral("fugue-helper.service (in ~/.config/systemd/user) runs a Fugue helper");
+        else if (!state.catText.trimmed().isEmpty() && looksLikeHelper(parseUnitExec(state.catText, state.home)))
+            reason = QStringLiteral("systemd has a fugue-helper.service that runs a Fugue helper");
+        if (!reason.isEmpty()) {
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The helper program on %1 is not removed: %2.").arg(show(options.host), reason),
+                                     QStringLiteral("Stop and disable that service on the host first (`systemctl --user disable --now fugue-helper.service`), or drop --uninstall to remove only the entry here."));
             return plan;
         }
         QStringList files;
@@ -655,9 +682,9 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
         if (!files.isEmpty())
             plan.steps << remote(QStringLiteral("Remove the helper program"),
-                                 QStringLiteral("set -e\nrm -f %1\nrm -rf %2 %3 %4\nrmdir %5 2>/dev/null || true")
+                                 QStringLiteral("set -e\nrm -f %1 %6/.switch-*\nrm -rf %2 %3 %4\nrmdir %5 2>/dev/null || true")
                                      .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
-                                          shellQuote(paths.stage), shellQuote(paths.lib)));
+                                          shellQuote(paths.stage), shellQuote(paths.lib), shellQuote(paths.lib)));
         plan.steps << remote(QStringLiteral("Remove the build folder (if there is one)"),
                              QStringLiteral("set -e\nrm -rf %1\nrmdir %2 2>/dev/null || true").arg(shellQuote(paths.build), shellQuote(dirOf(paths.build))));
         PairStep local;
@@ -710,7 +737,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(show(state.os)));
     if (options.ssh && state.serviceActive)
         plan.problems << warning(QStringLiteral("%1 also runs Fugue's helper service; two helpers share its GPU memory").arg(options.host),
-                                 state.hasUnit ? QStringLiteral("The service keeps running its old program until it restarts.") : QString());
+                                 QStringLiteral("The service keeps running its old program until it restarts."));
     if (!options.ssh && !state.systemdUser)
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("`systemctl --user` does not work on the host, so it cannot run the helper as a user service."),
                                  QStringLiteral("Log in on the host once so that a user session exists, then run `fugue pair` again."));
@@ -863,8 +890,15 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.provider.settings.insert(QStringLiteral("jump"), options.jump);
         if (!roots.isEmpty())
             plan.provider.settings.insert(QStringLiteral("models"), roots.join(QLatin1Char(':')));
-        if (!options.cache.isEmpty())
-            plan.provider.settings.insert(QStringLiteral("cache"), options.cache);
+        if (!options.cache.isEmpty()) {
+            const QString cache = expandRoot(options.cache, state.home);
+            if (!cache.startsWith(QLatin1Char('/')) || !safeRoot(cache))
+                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a cache folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = / , not / itself.").arg(show(options.cache)));
+            else
+                plan.provider.settings.insert(QStringLiteral("cache"), cache);
+        }
+        if (hasErrors(plan.problems))
+            return plan;
         plan.steps << remote(QStringLiteral("Make the folders"), QStringLiteral("mkdir -p %1").arg(shellQuote(paths.lib)));
     } else {
         plan.unitText = pairUnitText(paths.bin, listen, port, roots, paths.key);
@@ -903,7 +937,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.rollbackFrom = plan.steps.size();
         plan.steps << remote(QStringLiteral("Switch to the new program (what it replaces is kept as .prev; a failure from here on, or a helper that does not answer, puts it back)"),
                              switchScript(paths, backend, false));
-        plan.rollback = remote(QStringLiteral("Put the previous helper back"), sshRollbackScript(paths));
+        plan.rollback = remote(QStringLiteral("Put the previous helper back"), rollbackScript(paths, false));
     } else {
         plan.steps << remote(QStringLiteral("Make a key if the host has none"),
                              QStringLiteral("if [ -s %1 ]; then echo 'the key file is there'; else\n"
@@ -1073,6 +1107,24 @@ Result<QList<ProviderInstance>> loadForWrite(const QString &path) {
 
 } // namespace
 
+namespace {
+
+// The entry's settings with what this run gives over them. A `helper` path the person set by hand stays (the program was installed at the
+// default place; a note says so), so an upgrade never points the entry somewhere the person did not choose.
+QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes) {
+    for (auto it = given.constBegin(); it != given.constEnd(); ++it) {
+        if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()) {
+            if (notes)
+                *notes << QStringLiteral("The entry's helper path %1 is kept; the program was installed at %2.").arg(kept.value(it.key()).toString(), it.value().toString());
+            continue;
+        }
+        kept.insert(it.key(), it.value());
+    }
+    return kept;
+}
+
+} // namespace
+
 PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const PairCallbacks &callbacks) {
     PairOutcome outcome;
     if (plan.rollback.command.isEmpty())
@@ -1178,9 +1230,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                 if (const Result<QList<ProviderInstance>> existing = loadProviderInstances(providersPath); existing)
                     for (const ProviderInstance &each : existing.value())
                         if (each.name == provider.name) {
-                            candidate.settings = each.settings;
-                            for (auto it = provider.settings.constBegin(); it != provider.settings.constEnd(); ++it)
-                                candidate.settings.insert(it.key(), it.value());
+                            candidate.settings = mergedSettings(each.settings, provider.settings, nullptr);
                         }
                 const Errors verdict = callbacks.verify(candidate);
                 if (hasErrors(verdict)) {
@@ -1216,8 +1266,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                     updated.address = provider.address;
                     updated.key = provider.key;
                     updated.enabled = true;
-                    for (auto it = provider.settings.constBegin(); it != provider.settings.constEnd(); ++it)
-                        updated.settings.insert(it.key(), it.value()); // what was given; the rest of the entry stays
+                    updated.settings = mergedSettings(found->settings, provider.settings, &outcome.notes); // what was given; the rest of the entry stays
                     *found = updated;
                     provider = updated;
                 } else {
