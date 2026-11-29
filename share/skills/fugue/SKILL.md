@@ -82,7 +82,7 @@ fail with `permission_denied`.
 
 | Command | Does |
 | --- | --- |
-| `fugue run <file>` | Start a run (`--wait`, `--first`, `--to`, `--provider`, `--on <name|local|auto>` (where the stage nodes a helper runs go: a paired host or RunPod instance, this computer, or automatic; a host that is down refuses the run, no fallback; a host that lacks models refuses with the list, and `--fetch-missing` has it download the ones with a known source first), `--set`, `--sweep <node>.<input>=v1,v2` (one or two axes; needs `--to` and `--wait`; one sheet of pictures), `--allow-remote <instance>` for this run only when a node would send pictures or prompts to a service off this machine; a missing model whose same weights are on disk is swapped for that file, for this run only, saying so on stderr, unless the setting "When a model is missing but the same model is on disk" is Ask me (the settings key is use_on_disk, with the values use or ask): `--use-on-disk` forces it and `--no-use-on-disk` opts out; `validate` and `app run` take both) |
+| `fugue run <file>` | Start a run (`--wait`, `--first`, `--to`, `--provider`, `--on <name|local|auto>` (where the stage nodes a helper runs go: a paired host or RunPod instance, this computer, or automatic; a host that is down refuses the run, no fallback; a host that lacks models refuses with the list, and `--fetch-missing` has it download the ones with a known source first), `--set`, `--sweep <node>.<input>=v1,v2` (one or two axes; needs `--to` and `--wait`; one sheet of pictures), `--continue-pauses` (a Pause or Choose Images with no stored answer fails the run with `needs_person`, since a command line has no person to ask; this passes every pause through and Choose Images passes every picture), `--allow-remote <instance>` for this run only when a node would send pictures or prompts to a service off this machine; a missing model whose same weights are on disk is swapped for that file, for this run only, saying so on stderr, unless the setting "When a model is missing but the same model is on disk" is Ask me (the settings key is use_on_disk, with the values use or ask): `--use-on-disk` forces it and `--no-use-on-disk` opts out; `validate` and `app run` take both) |
 | `fugue validate <file>` | Compile and report errors and warnings; runs nothing |
 | `fugue compile <file>` | Print the compiled graph |
 | `fugue workflow new <file>` | Write an empty workflow, or a template's (`--template <id>`) |
@@ -167,6 +167,7 @@ Every failure has a stable `code`. Fix by code, not by message text:
   `value_not_in_choices`, `cycle`, `group_recursion`, `unknown_provider`
 - Lists (a list into an input that takes one value runs the node once per item): `list_length_mismatch` (two
   lists of different lengths feed one node), `list_not_mapped` (a list reaches a node that cannot run per item, or a provider node whose items would need different models)
+- Waiting for a person: `needs_person` (a Pause or Choose Images has no stored answer and a command line cannot ask; run it in the window, or add `--continue-pauses`)
 - Warnings (the command still succeeds, in a top-level `warnings` array): `not_part_of_output`,
   `model_missing`, `model_mismatch`, `model_unsupported`, `frozen_result_missing`,
   `pack_update_available`, `workflow_not_embedded`, `node_bad_preview`, `list_items_dropped` (items

@@ -689,6 +689,10 @@ void CanvasModel::layOut(NodeRow &row) const {
     if (m_registry)
         for (const UnusedInput &unused : unusedInputs(m_document.graph.nodes, m_document, *m_registry, node, row.specs))
             notUsed.insert(unused.input);
+    // An internal input (6.1, #784) has no row at all: the node's own controls write it.
+    for (const InputSpec &spec : row.specs)
+        if (spec.internal)
+            notUsed.insert(spec.name);
     const auto run = m_run.constFind(row.id);
     const bool hasThumbnail = run != m_run.constEnd() && !run->thumbnail.isEmpty();
     // A list result shows a strip of its items under the picture (12.7): a row of small squares, 6u high, 1u under the picture.

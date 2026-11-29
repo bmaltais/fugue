@@ -52,6 +52,9 @@ struct InputSpec {
     QString syntax; // a text input's prompt syntax for the text editors to colour: "dynamic-prompt" or "template" (6.1); empty: none
     QString section;
     bool advanced = false;
+    // The node keeps a value here for its own controls or for a run to set (Pause's approval, Choose Images' picks, #784): the face draws
+    // no row for it, though the value is written in the file and reaches the kernel and the key as any input does (6.1).
+    bool internal = false;
     QString role; // "mask" on an image input that takes a mask (6.1, 14.4); empty for none
     QString over; // widget `mask` only: the image input the mask is painted over; empty: the node's own `file` input
     // An integer input with `min` 1 that says how many items each run of the node makes, at the seeds of the seed input it names (6.1, 2.7). Empty: not a Count.

@@ -98,7 +98,7 @@ Reply sweepRun(const Command &command, Context &context) {
         return Reply::failure(allowRemote.errors());
 
     installStopHandlers();
-    const CompileSettings settings{to, command.value("provider"), command.value("on")};
+    const CompileSettings settings{to, command.value("provider"), command.value("on"), command.pauses()};
     QList<CellOutcome> outcomes;
     QStringList files;
     SweepLabels labels = plan->labels;

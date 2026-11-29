@@ -524,6 +524,15 @@ QMap<QString, Bound> Compiler::effective(Scope *scope, const QString &id) const 
             bound.overridden = true;
             result[given.input] = bound;
         }
+    // Pause and Choose Images (#784): what a node with no stored answer does is this compile's, written as the value of `resume`.
+    if (!m_options.pauses.isEmpty()) {
+        const NodeType *type = m_registry.nodeTypeFor(node.type, node.version.major);
+        if (const InputSpec *resume = type ? type->input(QStringLiteral("resume")) : nullptr; resume && resume->internal) {
+            Bound bound{InputValue::literal(m_options.pauses), scope, path, resume->name, {}};
+            bound.overridden = true;
+            result[resume->name] = bound;
+        }
+    }
     return result;
 }
 

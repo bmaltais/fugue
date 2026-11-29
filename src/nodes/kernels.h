@@ -21,6 +21,7 @@ void addToneKernels(Kernels &kernels);            // tone_ops.cpp
 void addDrawTextKernels(Kernels &kernels);        // draw_text.cpp
 void addImageGridKernels(Kernels &kernels);       // image_grid.cpp
 void addCollageKernels(Kernels &kernels);         // collage.cpp
+void addPauseKernels(Kernels &kernels);           // pause.cpp
 void addMediaGenerationKernels(Kernels &kernels); // media_generation.cpp
 void addPixelKernels(Kernels &kernels);           // pixel.cpp
 void addSaveMediaKernels(Kernels &kernels);       // save_media.cpp

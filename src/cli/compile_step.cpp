@@ -25,6 +25,7 @@ Compilation compileDocument(const Document &document, Registry &registry, const 
     request.target = settings.target;
     request.provider = settings.provider;
     request.runOn = settings.runOn;
+    request.pauses = settings.pauses;
     return compileForRun(document, registry, request, runCompileSetup(registerProviders, TrustStore()));
 }
 

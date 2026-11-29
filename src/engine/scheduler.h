@@ -164,6 +164,7 @@ struct RunOutcome {
     QMap<QString, QString> keys;      // the cache key of each node that got one
     QMap<QString, Values> outputs;    // what each finished node produced
     QStringList ran;                  // the nodes whose kernel ran, in finishing order
+    QStringList waiting;              // the Pause and Choose Images nodes the run ended at (`waiting_for_you`, 9.2, #784)
     QMap<QString, NodeRoute> routes;  // the instance each provider node was routed to, and what it sends (cached nodes too)
     // The target a provider node was told to run on (its own pin, else the workflow's Run on for a helper's stage; "local" is this
     // machine), by path id: the nodes a person placed, which a run refuses before it starts when the target is gone (#405).

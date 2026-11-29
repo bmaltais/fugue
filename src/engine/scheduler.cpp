@@ -170,6 +170,7 @@ struct NodeRun {
     Phase phase = Phase::Waiting;
     NodeState state = NodeState::Stale;
     QString reason; // why it was skipped
+    QJsonArray held; // waiting_for_you: the content hashes of what the node holds (Pause: its value, Choose Images: each picture)
     Error error;
 
     Values inputs;
@@ -571,6 +572,8 @@ private:
             }
             if (!n.reason.isEmpty())
                 node.insert("reason", n.reason);
+            if (!n.held.isEmpty())
+                node.insert("held", n.held);
             if (n.state == NodeState::Error)
                 node.insert("error", n.error.toJson());
             nodes.insert(path, node);
@@ -901,6 +904,9 @@ private:
                 const NodeRun &d = *m_nodes.constFind(dep);
                 if (d.state == NodeState::Skipped && d.reason == QLatin1String("upstream_muted"))
                     return skip(n, QStringLiteral("upstream_muted"));
+                // The run ended at a Pause or Choose Images upstream (#784): what follows is not run, and says why, through an optional input too.
+                if (d.state == NodeState::Skipped && d.reason == QLatin1String("waiting_for_you"))
+                    return skip(n, QStringLiteral("waiting_for_you"));
             }
         if (!n.type) {
             Error error = nodeError(QStringLiteral("unknown_node_type"),
@@ -3213,6 +3219,8 @@ private:
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
+        } else if (error.code == QLatin1String("waiting_for_you")) {
+            wait(n, error);
         } else if (error.code == QLatin1String("blob_missing") && remakeKept(n, error)) {
             // the nodes that made its kept inputs run again; it waits for them
         } else {
@@ -3320,6 +3328,19 @@ private:
         n.state = NodeState::Skipped;
         n.reason = reason;
         emitEvent({{"event", "node.skipped"}, {"node", n.path}, {"reason", reason}});
+    }
+
+    // A Pause or Choose Images has no answer (#784): the run ends at the node. It is skipped, not failed, so the run's status stays ok, and
+    // what follows is skipped with the same reason. Nothing is cached for it: its answer, once given, changes its key.
+    void wait(NodeRun &n, const Error &error) {
+        dropLink(n);
+        n.phase = Phase::Finished;
+        n.state = NodeState::Skipped;
+        n.reason = QStringLiteral("waiting_for_you");
+        n.held = error.valid;
+        n.shown = shownBy(n);
+        m_outcome.waiting.append(n.path);
+        emitEvent(withShown({{"event", "node.waiting"}, {"node", n.path}, {"held", n.held}}, n.shown));
     }
 
     void stale(NodeRun &n) {

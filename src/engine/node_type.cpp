@@ -234,6 +234,7 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
     r.string(o, "syntax", input.syntax, where, n);
     r.string(o, "section", input.section, where, n);
     r.boolean(o, "advanced", input.advanced, where, n);
+    r.boolean(o, "internal", input.internal, where, n);
     r.string(o, "role", input.role, where, n);
     r.string(o, "over", input.over, where, n);
     r.string(o, "count_of", input.countOf, where, n);
@@ -249,7 +250,7 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
     r.unknownFields(o,
                     {"name", "type", "label", "description", "default", "optional", "lazy", "takes_list", "list", "min_items",
                      "max_items", "min", "max", "step", "integer", "choices", "widget", "syntax", "section",
-                     "advanced", "role", "over", "shown_when", "count_of"},
+                     "advanced", "internal", "role", "over", "shown_when", "count_of"},
                     where, n);
 
     if (parsed) {
@@ -460,6 +461,7 @@ QJsonObject inputJson(const InputSpec &input) {
     putIf(i, "syntax", input.syntax);
     putIf(i, "section", input.section);
     putIfTrue(i, "advanced", input.advanced);
+    putIfTrue(i, "internal", input.internal);
     putIf(i, "role", input.role);
     putIf(i, "over", input.over);
     putIf(i, "count_of", input.countOf);
