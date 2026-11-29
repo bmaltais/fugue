@@ -157,6 +157,10 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadProviders();
     // A pod that comes up or goes changes its row's status; a new volume is written into the instance's settings.
     connect(&m_runpod, &RunPodModel::upChanged, this, &SettingsModel::providersChanged);
+    connect(&m_runpod, &RunPodModel::keyReplaced, this, [this](const QString &problem) {
+        if (problem.isEmpty())
+            emit providersChanged(); // the key is saved: the rows read it again
+    });
     connect(&m_runpod, &RunPodModel::defaultGpuChosen, this, [this](const QString &name, const QString &gpuId) {
         for (int row = 0; row < m_instances.size(); ++row)
             if (m_instances.at(row).name == name) {

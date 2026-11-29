@@ -195,6 +195,49 @@ private slots:
         QCOMPARE(keyless.state(), QString("refused"));
     }
 
+    // The 403 of a key without pods:read says what to do and quotes RunPod's own words.
+    void aForbiddenKeyIsToldHowToFixIt() {
+        make();
+        m_log->start("pod123");
+        m_wires[0]->calls.errorBody(R"({"title":"Forbidden","detail":"API key does not have access to this resource"})");
+        m_wires[0]->calls.head(403, {});
+        QCOMPARE(m_log->state(), QString("refused"));
+        QVERIFY2(m_log->problem().contains("HTTP 403: the key lacks pods:read"), qPrintable(m_log->problem()));
+        QVERIFY(m_log->problem().contains("Paste a key with read access in Settings > Providers > RunPod."));
+        QVERIFY(m_log->problem().contains("RunPod said: API key does not have access to this resource."));
+        make();
+        m_log->start("pod123");
+        m_wires.last()->calls.head(403, {}); // no body: no quote
+        QVERIFY(!m_log->problem().contains("RunPod said"));
+    }
+
+    // The owner's crash: the real transport, a loopback RunPod that answers 403 with a body. The refusal is reported from inside the
+    // reply's `finished`, and the log lets the transport go there: it must not be destroyed under that handler.
+    void aRefusalOverTheRealTransportDoesNotCrash() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                if (!socket->readAll().contains("\r\n\r\n"))
+                    return;
+                const QByteArray body = R"({"title":"Forbidden","status":403,"detail":"access denied"})";
+                socket->write("HTTP/1.1 403 Forbidden\r\nContent-Type: application/problem+json\r\nContent-Length: " + QByteArray::number(body.size()) +
+                              "\r\n\r\n" + body);
+                socket->flush();
+                socket->disconnectFromHost();
+            });
+        });
+        RunPodLog::Options options;
+        options.apiBase = QStringLiteral("http://127.0.0.1:%1/v2").arg(server.serverPort());
+        options.secretsPath = m_dir.filePath("secrets.json");
+        RunPodLog log(options, [] { return makeRunPodSseTransport(); });
+        log.start("pod123");
+        QTRY_COMPARE(log.state(), QString("refused"));
+        QVERIFY2(log.problem().contains("RunPod said: access denied"), qPrintable(log.problem()));
+        QTest::qWait(50); // the released transport goes after the handler: still alive, nothing touched freed memory
+    }
+
     void stopCancelsAndIgnoresLateCallbacks() {
         make(0);
         m_log->start("pod123");

@@ -10,6 +10,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <tuple>
+
+#include "../engine/fake_http.h"
 #include "canvas/canvas_model.h"
 #include "engine/fugue_home.h"
 #include "engine/json.h"
@@ -18,6 +21,7 @@
 #include "engine/providers.h"
 #include "engine/providers_file.h"
 #include "engine/registry.h"
+#include "engine/runpod.h"
 #include "nodes/builtin.h"
 #include "settings/provider_presets.h"
 #include "settings/settings_model.h"
@@ -393,6 +397,67 @@ private slots:
         const ProviderInstance saved = loadProviderInstances(providersFile()).value().last();
         QCOMPARE(saved.type, QStringLiteral("http"));
         QCOMPARE(saved.settings.value("image_models").toString(), QStringLiteral("gpt-image-1, dall-e-3"));
+    }
+
+    // While a pod is recorded, a new RunPod key is tried against that pod first (Fugue ends the pod with it): saved only on a 200; a 401, 403
+    // or 404 keeps the old key and says why; clearing stays refused. A fake RunPod on loopback, a scratch home: no real key or call.
+    void aNewKeyIsCheckedAgainstTheRecordedPod() {
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/pods/pod123", [](const fugue::test::HttpRequest &request) {
+            const QByteArray key = request.headers.value("authorization");
+            if (key == "Bearer rpa_SAME_ACCOUNT")
+                return fugue::test::HttpResponse{200, R"({"id":"pod123"})"};
+            if (key == "Bearer rpa_OTHER_ACCOUNT")
+                return fugue::test::HttpResponse{404, R"({"detail":"pod not found"})", "application/problem+json"};
+            if (key == "Bearer rpa_NO_SCOPE")
+                return fugue::test::HttpResponse{403, R"({"detail":"forbidden"})", "application/problem+json"};
+            return fugue::test::HttpResponse{401, R"({"detail":"bad key"})", "application/problem+json"};
+        });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        const auto cleanUp = qScopeGuard([] {
+            qunsetenv("FUGUE_RUNPOD_API");
+            QFile::remove(runPodStatePath());
+            RunPodSecrets().setApiKey({});
+        });
+        SettingsModel model;
+        QCOMPARE(model.addPreset("runpod"), QString());
+        const int row = model.providers().size() - 1;
+        const QString name = model.providers().at(row).toMap().value("name").toString();
+        QCOMPARE(model.setProviderField(row, "key", "rpa_OLD"), QString());
+        RunPodState up;
+        up.state = "ready";
+        up.podId = "pod123";
+        QDir().mkpath(QFileInfo(runPodStatePath()).path());
+        QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{name, up.toJson()}}).isEmpty());
+        QVERIFY(model.providers().at(row).toMap().value("podHeld").toBool());
+        QSignalSpy replaced(model.runpod(), &RunPodModel::keyReplaced);
+        const auto tryKey = [&](const QString &key) {
+            replaced.clear();
+            model.runpod()->replaceKey(key);
+            const bool checking = model.runpod()->keyChecking(); // the check shows while it runs
+            replaced.wait(5000);
+            return std::tuple(checking, replaced.size(), replaced.value(0).value(0).toString());
+        };
+        const auto asked = [&](const QString &key) {
+            const auto [checking, answers, problem] = tryKey(key);
+            [&] { QVERIFY(checking); QCOMPARE(answers, 1); QVERIFY(!model.runpod()->keyChecking()); }();
+            return problem;
+        };
+        for (const QString &key : {QStringLiteral("rpa_OTHER_ACCOUNT"), QStringLiteral("rpa_NO_SCOPE")}) {
+            const QString problem = asked(key);
+            QVERIFY2(problem.contains("can't see the running pod " + name) && problem.contains("Stop the pod first"), qPrintable(problem));
+            QCOMPARE(RunPodSecrets().apiKey(), QString("rpa_OLD"));
+        }
+        QVERIFY(asked("rpa_BAD").contains("RunPod refused this key"));
+        QCOMPARE(RunPodSecrets().apiKey(), QString("rpa_OLD"));
+        QCOMPARE(asked("rpa_SAME_ACCOUNT"), QString());
+        QCOMPARE(RunPodSecrets().apiKey(), QString("rpa_SAME_ACCOUNT"));
+        QCOMPARE(runpod.requestsTo("GET", "/v2/pods/pod123").last().headers.value("authorization"), QByteArray("Bearer rpa_SAME_ACCOUNT"));
+        // Clearing, and any other way in, stays blocked while the pod is recorded.
+        QVERIFY(!model.setProviderField(row, "key", "").isEmpty());
+        QVERIFY(!model.setProviderField(row, "key", "rpa_x").isEmpty());
+        QCOMPARE(RunPodSecrets().apiKey(), QString("rpa_SAME_ACCOUNT"));
     }
 
     // A RunPod setting with a default shows it as its value (spec 8.12): typing the default stores nothing, so it follows the build (the
