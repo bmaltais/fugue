@@ -7,7 +7,9 @@ name: Helper tarballs
 # A v* tag adds the four files and their checksum files to the release package.yml makes, and attests each tarball (build provenance, which
 # helper-image.yml verifies before it builds an image from one); release-sums.yml then writes and signs
 # the SHA256SUMS that install.sh and `fugue pair` read;
-# a pull request that changes the script or this file builds them without uploading. A push to main that changes what the cache
+# a pull request that changes the script or this file builds them without uploading (only the CUDA tarball is kept for a day, for
+# `cuda-package`). `cuda-package` repackages the x86_64 CUDA tarball as the pacman package fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst
+# (packaging/fugue-helper-cuda/PKGBUILD, in an Arch container, no second CUDA compile); a v* tag uploads it and its checksum file too. A push to main that changes what the cache
 # holds builds and saves the compiler cache (a warm run, docs/ci.md, with the Vulkan and CPU start check) and, with a manual run on main, publishes
 # the rolling build: the `helper-main` pre-release gets the four tarballs, helper-main.json (the commit and its engine pins) and a
 # signed SHA256SUMS of them, replacing what it had (`fugue pair --from-main`, Fugue's host updates; docs/release.md).
@@ -16,12 +18,12 @@ on:
     tags: ['v*']
     branches: [main]
     # Only for the branch push: a path filter is not evaluated for a tag.
-    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/fugue-helper.service', bin/package-helper, .github/workflows/helper-tarballs.yml]
+    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/fugue-helper.service', bin/package-helper, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps the CUDA build warm.
   schedule:
     - cron: '7 7 * * 1'
   pull_request:
-    paths: [bin/package-helper, helper/fugue-helper.service, .github/workflows/helper-tarballs.yml]
+    paths: [bin/package-helper, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   workflow_dispatch:
 
 # A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
@@ -135,12 +137,13 @@ jobs:
             helper/smoke-http.sh /root/.local/share/fugue/helper/fugue-helper-${{ matrix.backend }}'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        # Also on a push to main: the helper-main job publishes them.
-        if: github.event_name != 'pull_request'
+        # Also on a push to main: the helper-main job publishes them. On a pull request only the CUDA one, which cuda-package repackages.
+        if: github.event_name != 'pull_request' || matrix.backend == 'cuda'
         with:
           name: helper-${{ matrix.backend }}
           path: dist/*
           compression-level: 0 # already zstd
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 0 }} # 0: the repository's default
 
   build-aarch64:
     name: Build the CUDA tarball for aarch64 hosts
@@ -282,6 +285,83 @@ jobs:
           for f in *.tar.zst; do sha256sum "$f" > "$f.sha256"; done
           cat ./*.sha256
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*.tar.zst ./*.sha256
+
+  cuda-package:
+    name: Repackage the CUDA tarball as a pacman package
+    # fugue-helper-cuda for Arch: the tarball above in /usr/lib/fugue (packaging/fugue-helper-cuda/PKGBUILD), so no second CUDA compile
+    # and no GPU machine. It depends on the NVIDIA driver, not on Arch's `cuda`. Built on every run that has the tarball; only a tag
+    # uploads (the other runs keep nothing, and the compiler caches are saved by `build`, on main).
+    needs: [build]
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: write # the release's assets (a tag run only)
+    steps:
+      - name: Install git for the checkout
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: helper-cuda
+          path: parts
+
+      - name: Install the package tools
+        run: pacman -S --noconfirm --needed base-devel github-cli
+
+      - name: Build the package
+        # makepkg will not run as root. The version is the tag without its v and with - as _, as package.yml's `fugue` has it
+        # (v0.1.0-test8 is 0.1.0_test8); a run that is not a tag makes a throwaway one.
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then ver=${GITHUB_REF_NAME#v}; ver=${ver//-/_}; else ver=0.0.0_ci; fi
+          sha=$(sha256sum parts/fugue-helper-cuda-x86_64-linux.tar.zst | cut -d' ' -f1)
+          useradd -m builder
+          mkdir dist
+          chown -R builder .
+          su builder -c "cd packaging/fugue-helper-cuda && FUGUE_VERSION='$ver' FUGUE_TARBALL_SHA256='$sha' \
+            SRCDEST='$GITHUB_WORKSPACE/parts' PKGDEST='$GITHUB_WORKSPACE/dist' makepkg --noconfirm --nodeps -f"
+
+      - name: What is inside
+        run: |
+          cd dist
+          ls -l
+          pacman -Qip -- *.pkg.tar.zst | grep -E '^(Name|Version|Depends On|Licenses|Installed Size)'
+          pacman -Qlp -- *.pkg.tar.zst
+          # The binary finds its libraries through RUNPATH $ORIGIN/lib; the package must hold lib/ beside it, and the licences.
+          list=$(pacman -Qlp -- *.pkg.tar.zst)
+          for f in usr/lib/fugue/fugue-helper-cuda usr/lib/fugue/lib/libcudart.so.12 usr/lib/fugue/lib/libcublas.so.12 \
+            usr/lib/fugue/lib/libcublasLt.so.12 usr/lib/fugue/lib/libgomp.so.1 usr/share/licenses/fugue-helper-cuda/NVIDIA-CUDA-EULA.txt \
+            usr/share/licenses/fugue-helper-cuda/libgomp-copyright.txt; do
+            grep -q " /$f\$" <<<"$list" || { echo "the package lacks /$f"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref_type == 'tag'
+        with:
+          name: cuda-pacman-package
+          path: dist/*
+          compression-level: 0 # already zstd
+
+      - name: Wait for the release, then add the package and its checksum file
+        # package.yml makes the release for the same tag. This only adds its own files: the package and its <name>.sha256.
+        # Nothing here touches SHA256SUMS: release-sums.yml is its one writer (docs/release.md).
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 1 240); do
+            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then found=1; break; fi
+            sleep 30
+          done
+          [[ ${found:-0} == 1 ]] || { echo "no release appeared in two hours (did package.yml fail?)"; exit 1; }
+          cd dist
+          for f in *.pkg.tar.zst; do sha256sum "$f" > "$f.sha256"; done
+          cat ./*.sha256
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*.pkg.tar.zst ./*.sha256
 
   prune-caches:
     name: Drop the superseded compiler caches

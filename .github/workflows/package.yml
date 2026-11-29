@@ -12,7 +12,7 @@ name: Package
 # other job's files (docs/release.md). The aarch64 CUDA helper tarball is helper-tarballs.yml's.
 #
 # Only `fugue` (the Vulkan helper, any GPU) is built here: the CUDA toolkit is too big for a hosted
-# runner, so fugue-helper-cuda is built where there is an NVIDIA card (`makepkg -si` in packaging/).
+# runner, so fugue-helper-cuda is not built here: helper-tarballs.yml repackages its CUDA tarball (packaging/fugue-helper-cuda/PKGBUILD).
 # Caches are saved on main only (docs/ci.md).
 on:
   push:
