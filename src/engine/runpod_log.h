@@ -109,6 +109,7 @@ signals:
 private:
     void connectNow();
     void dropped(const QString &why, int retryAfterMs);
+    void releaseTransport();
     void refuse(const QString &problem);
     void setState(const QString &state, const QString &problem = {});
 

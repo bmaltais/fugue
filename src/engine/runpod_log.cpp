@@ -117,13 +117,14 @@ public:
                 callbacks.data(bytes);
         });
         connect(reply, &QNetworkReply::finished, this, [this, reply, callbacks, announce] {
-            announce(true);
+            // Everything read from the reply first: announce() reports to the owner, which may cancel or let this transport go.
             const bool ours = reply == m_reply;
             const QString error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (ours)
                 m_reply = nullptr;
             reply->deleteLater();
+            announce(true);
             if (ours && status == 200)
                 callbacks.finished(error);
             else if (ours && status == 0)
@@ -172,12 +173,21 @@ void RunPodLog::start(const QString &podId) {
     connectNow();
 }
 
+// The transport is released after the event that is running, never at once: a refusal is reported from inside the reply's own
+// `finished`, and destroying the transport there (with its network manager and the reply) crashed the next line of that handler.
+void RunPodLog::releaseTransport() {
+    if (!m_transport)
+        return;
+    std::shared_ptr<RunPodSseTransport> old(std::move(m_transport));
+    QTimer::singleShot(0, this, [old] {});
+}
+
 void RunPodLog::stop() {
     ++m_generation;
     m_retry.stop();
     if (m_transport)
         m_transport->cancel();
-    m_transport.reset();
+    releaseTransport();
     const bool was = m_running;
     m_running = false;
     if (was || !m_state.isEmpty())
@@ -274,7 +284,7 @@ void RunPodLog::dropped(const QString &why, int retryAfterMs) {
     ++m_generation;
     if (m_transport)
         m_transport->cancel();
-    m_transport.reset();
+    releaseTransport();
     int delay = std::min<qint64>(m_options.maxBackoffMs, qint64(m_options.backoffMs) << std::min(m_attempt, 10));
     delay = std::max(delay, retryAfterMs);
     ++m_attempt;
@@ -287,7 +297,7 @@ void RunPodLog::refuse(const QString &problem) {
     ++m_generation;
     if (m_transport)
         m_transport->cancel();
-    m_transport.reset();
+    releaseTransport();
     m_running = false;
     setState(QStringLiteral("refused"), problem);
 }
