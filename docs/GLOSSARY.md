@@ -24,6 +24,14 @@ _Avoid_: parameter, socket, pin
 An input marked `lazy`: what feeds it is not started until the node asks for it, once its other inputs are in. The If/Else Switch asks only for the side its condition chooses; a node nothing asks for is skipped as `not_chosen`. A source of a lazy input that is muted, or came out empty from a bypass, only empties that input: the node is skipped when it asks for it.
 _Avoid_: conditional input, deferred input
 
+**List** (a **batch**):
+A value of several items of one type, each a value with its own content hash: the pictures of a Sampler with Count 4, or the prompts linked into a list input. A list of one item is a single value. A batch is a list; there is no batched tensor (spec 2.7).
+_Avoid_: batch tensor, array
+
+**Mapped node**:
+A node that runs once per item because a list reached an input that takes one value. Lists of one length go item by item, and a single value goes to every run. Each item has its own cache key, and the node's outputs are lists (spec 2.7).
+_Avoid_: batched node, looped node
+
 **Output**:
 A named, typed slot on a node that carries a value it produced or used, such as the seed it actually ran with. May be optional.
 _Avoid_: result, return value

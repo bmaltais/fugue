@@ -211,8 +211,8 @@ The type system is nominal: the id and version are the type. There is no structu
   a converter node where a safe one exists.
 - **Lists** are a modifier on any type, not separate types. An input or output is declared
   `list: true`. A single value linked into a list input becomes a one-item list. A list input may
-  take several links and literals. A list output cannot feed a non-list input: v0.1 has no
-  implicit iteration (batches and loops are not in v0.1).
+  take several links and literals. A list that reaches an input taking one value runs the node
+  once per item ([2.7](#27-lists-and-mapping-785)); loops are not in v0.1.
 - The canvas checks compatibility during the drag and says why a target is invalid.
 
 ### 2.4 Media handles
@@ -391,6 +391,87 @@ another count to one. `fugue/stitch` (#176, 14.4) is a data type too: a descript
 `fugue/seedvr2-vae` (folder `seedvr2_vae`) come with their nodes: a SeedVR2 file is no general
 diffusion model or VAE (only the Comfy-Org INT8 ConvRot checkpoints load), so Restore Image's pickers list only
 what is in these folders.
+
+### 2.7 Lists and mapping (#785)
+
+A **list** is a value of several items of one type ([2.3](#23-compatibility)). Lists come from a node that makes several
+(the Sampler's Count, [14.3](#143-m5-component-level)), from a mapped node, and into list inputs from their links. A node
+whose input takes one value and gets a list there runs once per item: it is **mapped**. This is ComfyUI's list mapping
+(`execution.py`, `_async_map_node_over_list` and `merge_result_data`, read at 026ed501), with stricter length rules and a
+key per item.
+
+**Which inputs map.**
+
+- An input that takes one value (no `list`) and receives a list of two or more items maps. A list input (`list: true`: Image
+  Grid's images, Edit Image's images, Text Encode's references) and an input that takes a list as it is (`takes_list`: a
+  Switch side, Preview's value) take the whole list, as before; several links into a list input are joined in link order.
+  ComfyUI's `INPUT_IS_LIST` is one flag for the whole node; here it is per input, so a node can map over one input and take
+  another whole.
+- **A list of one item is a single value**, everywhere. No node gives a one-item list on a port, and a one-item list that
+  reaches an input taking one value is that item. So a Sampler with Count 1 sends the request it always sent (its key
+  changes once, with its version, as for any new input), and a Choose Images that keeps one picture passes one picture (#784).
+- An empty list that reaches an input which maps skips the node with `upstream_empty`, as an output that came back empty
+  does ([3.3](#33-outputs)).
+- A node with a lazy input ([3.2](#32-inputs), the If/Else Switch) is never mapped. A list on one of its inputs that takes one
+  value fails the node with `list_not_mapped`: "If/Else Switch chooses one side for the whole run and cannot run once per item."
+  (Its sides take a list as it is.)
+
+**How items are matched.**
+
+- Every input that maps has the same number of items, N. The node runs N times: run k takes item k of each list (zip), and
+  every other input gives its one value to each run.
+- Lists of different lengths fail the node with `list_length_mismatch`, naming both inputs and counts: "Sampler gets 4 latents
+  on Latent and 3 conditionings on Conditioning. Lists linked into one node must have the same number of items, or one."
+  This is a deviation from ComfyUI, which runs the longest list and repeats the last item of the shorter ones without a word
+  (`slice_dict`: `v[i if len(v) > i else -1]`). An item reused in silence hides a wiring mistake.
+- A node makes at most 256 items, Count included. More fails it with `value_out_of_range` before any item runs, so that a slip
+  in a product of lists does not run for hours.
+
+**What a mapped node gives.**
+
+- Each output is the list of the runs' values, in run order. A run that makes a list itself (a Sampler with Count) adds its
+  items in order. Lists stay flat (items are never lists, [2.3](#23-compatibility)). So 2 conditionings into a Sampler with
+  Count 4 give 8 latents: the 4 of the first conditioning, then the 4 of the second. This matches ComfyUI's `OUTPUT_IS_LIST`
+  concatenation and a list of prompts times a latent `batch_size`.
+- An optional output that comes back empty in some runs leaves those items out, and the run warns
+  (`list_items_dropped`, naming the runs). One that is empty in every run is empty.
+- Every item is a value of its own, with its own content hash. A later node, a list input, a Save and Choose Images see items,
+  never a batched tensor. ComfyUI's latent `batch_size` (one tensor of N, `EmptyLatentImage`; noise drawn once for the whole
+  tensor from one seed, `comfy/sample.py` `prepare_noise`) has no counterpart: a batch here is a list.
+
+**Count and seeds.** An integer input declared `count_of: <seed input>` ([6.1](#61-nodejson)) says how many items each run
+of the node makes. The Sampler's `count` is the first ([14.3](#143-m5-component-level)).
+
+- With Count c, each run calls the kernel c times. Call i takes the seed input's value plus i, wrapping past the input's `max`
+  back to its `min`, and every other input unchanged. Count reaches no kernel and no key.
+- A randomized seed (`{"auto": "random"}`) is drawn once per node, before mapping. Every run of a mapped node starts from the
+  same seed, and so does every Count. run.json `auto` records the value drawn, once. So two prompts get the same seeds, and
+  item i of a batch is exactly the single node with seed + i.
+- Increment advances a seed by Count after a run (by 1 when Count is 1), so the next batch is new pictures rather than the
+  last batch shifted by one.
+- Another seed of the node (the Sampler's Variation seed) stays as written for every item. A rule that compares it with the
+  seed (Variation seed equal to Seed counts as Seed + 1) compares it with the item's own seed.
+
+**Keys.** Item i of a mapped node has the key the node would have with that item's inputs alone ([10.1](#101-keys)): the run's
+values, the item's seed, and no Count. So item k of a Count-4 batch is a cache hit for the single node with seed + k, raising
+Count from 4 to 5 runs only the fifth item, and changing one prompt of a list of four runs only that prompt's items. There are
+two exceptions. A node with `deterministic: false` adds the item's index to the run id in the key. A kernel that reads its
+index (Save Image's file name) puts it in its `keyExtra`.
+
+**Kernels** see one item at a time: `NodeContext::inputs` holds the item's values, and `NodeContext::item` holds its index and
+the node's item count (0 and 1 for a node that is not mapped). A kernel may also give what every item of the node shares,
+`NodeKernel::shared(context, cached)`. It is called once, on the scheduler's thread, before the first item that runs. It is
+given the first such item's context and the outputs of the items served from the cache, and it returns JSON that each item
+reads as `NodeContext::shared`. Save Image uses it to read its name tokens once and to claim one file stem for the batch
+([14.1](#141-m1-the-first-twelve)). A command node ([7](#7-command-node-protocol)) is run once per item, as it runs now; its
+messages are unchanged.
+
+**On a paired host, one job per item.** The fork's `batch_count` is a loop that runs one program per image at seed + i
+(`src/api/fugue_stage.cpp` `run_image` and `src/api/generation.cpp` `generate_images` at 51cb9359). It writes every latent of a
+staged sample into one file. One job of N makes the same pictures as N jobs, and no faster, since the helper keeps the model
+loaded between jobs ([8.10](#810-gpu-memory-and-the-helper)). One file of N would lose the key, the hash, the kept blob and the
+partial result of each item. So the helper never gets `batch_count` above 1. The items of a mapped stage go to the one host
+its placement chose ([8.3](#83-selection)), and a batch is not split across hosts.
 
 ---
 
@@ -1075,6 +1156,8 @@ search, versions, groups, caching, the canvas and workflows treat all tiers alik
 | `role` | `mask` on an `image` input that takes a mask: the port is drawn hollow. Changes no compatibility ([14.4](#144-masking-and-inpainting-167)). The only value is `mask`, and only on an image port; anything else disables the node. |
 | `over` | For widget `mask` or `paint`: the image input it is painted over. |
 | `shown_when` | A condition on the node's other inputs; the face hides the row while it does not hold ([6.1.1](#611-rows-that-do-not-apply-shown_when)). |
+| `count_of` | On an integer input with `min` 1: the name of the node's seed input (an integer input with the `seed` widget). The input is how many items each run of the node makes, at seeds seed, seed + 1, and so on. It reaches no kernel and no key ([2.7](#27-lists-and-mapping-785)). Another value disables the node. |
+| `takes_list` | Only on an `any` input of a built-in node: a list arrives as one value, and the node is not mapped over it (a Switch side, Preview's value, [2.7](#27-lists-and-mapping-785)). |
 
 An entry of `inputs` may instead be a **repeating input**, `{"repeat": <name>, "label", "max", "inputs": [...]}`: rows of the same
 inputs, as many as the node is given ([6.1.2](#612-repeating-inputs-repeat-714)).
@@ -2407,7 +2490,13 @@ runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or
   - every node it reads has ended, or is a job on one host (queued or running, or linked itself) whose kernel can predict its output (`keepsOnHost`: Text Encode, Sampler, VAE Encode, VAE Encode Video), and at least one is still to end; a node of this machine, or a stage that is not predictable, between two stages splits the chain: the later stage waits for it and runs per stage, and what comes after it is linked to that one;
   - it has no lazy input and no frozen result, and the same host would be chosen for it by its pin, the workflow's Run on and the models (placement made from the predicted inputs, `Scheduler::placementFor`) with the same engine id as the job it reads;
   - the host's `describe` lists `job_refs` and its `build` matches this Fugue's pin (8.7, version handshake). Otherwise nothing is linked, the run goes stage by stage as before, and one warning `linked_jobs_off` per host names the two builds (and, for a pod, says the image is older; for another host, `fugue pair <name>`); `fugue pair` prints the same;
-  - at most 4 linked jobs wait on one host (it bounds the work thrown away).
+  - at most 4 linked jobs wait on one host (it bounds the work thrown away); a mapped node ([2.7](#27-lists-and-mapping-785)) counts as one, whatever its number of items.
+
+  *Lists (#785).* A mapped stage sends every item's job to its host at once, in item order. The helper runs them back to back,
+  with no round trip between items. A linked reader that is mapped over that list is sent early too: its item k names item k's
+  job output of the node it reads. Each item is taken over, or dropped and run per stage, on its own, by the rules below. Kept
+  outputs are per item: each item's stage file stays on the host as its own blob. A cached item whose blob is gone runs again
+  alone.
 
   *Prediction.* The kernel's own `outputs()` is run on a stand-in result whose files are `{"remote": {"instance", "job", "output"}}` (`jobOutputFile`, `engine/remote_data.h`): the descriptor in the handle's `meta` (size, model, references) is the kernel's, the file is the job's. Such a handle has no hash and no path, `jobFileOf` sends it as `{"job", "output"}`, and the provider turns the id into the host's. Random seeds drawn for the early request are kept for the real one.
 
@@ -3082,6 +3171,14 @@ judged. Each node's row in [14](#14-built-in-nodes) says what its check reports.
 - **Each provider instance** runs one job at a time. A remote instance does not occupy the local
   GPU lane. A paired host also counts as busy, for other nodes, while it has linked jobs waiting
   (8.7, "Linked jobs"): they are in its queue, so a node that would go next waits until they end.
+- **A mapped node** ([2.7](#27-lists-and-mapping-785)): once its inputs are in, its items are made. Each item is keyed and
+  looked up in the cache, the hits are served, and only the misses run. The misses run in item order, one at a time, and the
+  node holds its lane from the first to the last: the GPU lane, or its provider instance, as a node of several jobs does
+  (below). So the model a mapped Sampler loaded stays resident for every item, and no other node's model is loaded between
+  two items ([9.3](#93-residency)). On a paired host the item jobs are queued there at once (8.7, "Lists"). A mapped CPU node
+  takes one CPU slot, and its items run one after another. What reads a mapped node starts once every item has ended, as for
+  any node; items are not streamed to the next node. This is ComfyUI's order (a node maps over its whole list before the next
+  runs). It also keeps one model loaded at a time.
 - **A node of several jobs** (a video through an upscaler a chunk at a time, #138): after each
   finished job the kernel's `next` may return the next job, to the same instance with the node's
   work folder as its output folder; the node holds its lane throughout. A job says which part of
@@ -3116,8 +3213,9 @@ Per-node events go to the canvas and, as JSON lines, to the CLI:
 | `run.queued`, `run.started` | |
 | `node.queued` | `node` (path id) |
 | `node.running` | `node` |
-| `node.progress` | `node`, `value` (0 to 1), `stage`, `message` |
-| `node.preview` | `node`, `image` |
+| `node.progress` | `node`, `value` (0 to 1), `stage`, `message`; for a mapped node also `item` and `items` |
+| `node.preview` | `node`, `image`; for a mapped node also `item` |
+| `node.item` | `node`, `item` (its index), `items` (how many the node makes), `outputs` (the item's), `cached` (served from the cache), `key`, `seconds` (when it ran), `shown` (a sink's) |
 | `node.cached` | `node`, `outputs`, `shown` (a sink's inputs), `frozen` (true when it is the node's frozen result, 10.4) |
 | `node.done` | `node`, `outputs`, `seconds`, `shown` (a sink's inputs) |
 | `node.skipped` | `node`, `reason` (`muted`, `upstream_muted`, `upstream_failed`, `upstream_empty`, `cancelled`) |
@@ -3132,11 +3230,22 @@ The compiler's reason for leaving a node out ([4.8](#48-the-compiled-graph)) is 
 as it is, so a node downstream of a muted one is `upstream_muted`. A node that is only
 `not_part_of_output` gets no event: it is not part of the run.
 
+**A mapped node** ([2.7](#27-lists-and-mapping-785)) has one `node.running` and one `node.done` or `node.cached`, whose
+`outputs` and `shown` hold lists. In between, one `node.item` comes for each item as it is served or ends: first the cached
+items, then each item that runs. A canvas fills a strip, and Choose Images its grid (#784), from these as they come.
+`node.progress` covers the whole node: with M items to run, item j (0-based among them) at p gives (j + p) / M. Its `item` is
+the index of the item running, and `items` is the node's count, so the node can show "2 of 4". The node ends with `node.cached` when every
+item was served from the cache, and with `node.done` when any item ran.
+
 Clients must ignore events and fields they do not know. Sampling previews stream from providers
 that offer them.
 
 ### 9.5 Errors
 
+- A mapped node ([2.7](#27-lists-and-mapping-785)) fails as a whole at its first failed item. The error carries `item`, and
+  its message starts "Item 3 of 8: ". The items after it do not run. The items that ended stay cached, so the next run makes
+  only what is left. A list with an item missing would no longer line up with the lists it is zipped with. ComfyUI also stops
+  at the first failed item, and keeps nothing of the items before it. Out of memory is retried per item (9.3).
 - Errors are per node. Independent branches keep running; nodes downstream of a failed node are
   skipped.
 - Every error names the node by its path id, so a node inside groups is found at once.
@@ -3154,13 +3263,27 @@ Each run has a folder `~/.cache/fugue/runs/<run-id>/`:
 
 | Entry | Holds |
 | --- | --- |
-| `run.json` | The run's state: status, the worker's process id, start and end times, the workflow's path and hash, the resolved `auto` values, providers and models, and the cache key of each node. |
+| `run.json` | The run's state: status, the worker's process id, start and end times, the workflow's path and hash, the resolved `auto` values, providers and models, and the cache key of each node; for a mapped node also its items (below). |
 | `compiled.json` | The compiled graph that ran. |
 | `workflow.json` | The workflow document the run started from (for an App view run, with the `app_take` record of its form, [12.17](#1217-the-app-view-385-epic-397)). |
 | `events.jsonl` | Every event, appended as it happens. |
 | `roots.json` | The folders the run's nodes may read and write ([13.6](#136-safety)), when `fugue run` started it. |
 | `nodes/<path id>/` | Each node's working directory, where it writes its outputs. |
 
+- A mapped node's entry in `nodes` ([2.7](#27-lists-and-mapping-785)) has `outputs` as lists. Its `key` is the node's key
+  ([10.1](#101-keys)). It also has `items`, one per item in order, and `mapped`:
+
+  ```json
+  "g1/sampler": {"state": "cached", "key": "…", "outputs": {"latent": [{…}, {…}, {…}]},
+                 "mapped": {"over": ["conditioning"], "count": 4},
+                 "items": [{"key": "…", "state": "cached", "seed": 41, "from": {"conditioning": 0}},
+                           {"key": "…", "state": "done", "seconds": 4.1, "seed": 42, "from": {"conditioning": 0}}, …]}
+  ```
+
+  An item's `state` is `cached`, `done`, `error` or `not_run` (after an error or a cancel). `seed` is the item's own seed when
+  the node has a Count. `from` names, for each input that maps, the index of the item of the upstream list that this item was
+  made from. So a picture can be traced to the item of each mapped node before it, and to that item's seed. `auto` still
+  records the one seed drawn.
 - A run id is an opaque string of `[a-z0-9-]`, unique and sortable by start time.
 - When a node finishes, the engine records its outputs in the result cache
   ([10](#10-result-cache)): each media or data file is moved into the cache's store and a hard
@@ -3206,7 +3329,7 @@ run worker, prints the run id and returns; `--wait` stays attached and streams e
 
 ### 9.9 Not in v0.1
 
-Loops, batches and several runs in parallel. The engine must not rule out dynamic graph expansion later. Conditionals are in: lazy inputs ([3.2](#32-inputs)) and the If/Else Switch ([14.1](#141-m1-the-first-twelve)), which run only the side that is chosen. Node expansion (a node that returns a sub-graph, ComfyUI's loops) is not.
+Loops and several runs in parallel. Batches are in, as lists ([2.7](#27-lists-and-mapping-785)), and so is a node mapped over a list (#785). There is no For-each or Repeat node beyond that. The engine must not rule out dynamic graph expansion later. Conditionals are in: lazy inputs ([3.2](#32-inputs)) and the If/Else Switch ([14.1](#141-m1-the-first-twelve)), which run only the side that is chosen. Node expansion (a node that returns a sub-graph, ComfyUI's loops) is not.
 
 ---
 
@@ -3227,7 +3350,7 @@ A node's key is the SHA-256 of the canonical JSON of:
 - a lazy input the node did not ask for is not in the key, nor is the node that feeds it: a Switch's key is its condition and the chosen value ([3.2](#32-inputs));
 - for provider nodes, the engine id ([8.11](#811-the-provider-interface)) and the identity of
   the model the provider resolved;
-- for a node with `deterministic: false`, the run id;
+- for a node with `deterministic: false`, the run id (and, for an item of a mapped node, its index);
 - for a Canvas Region, its `canvas` is the id of the Active canvas when it was empty (#246) and its `revision` the full hash that `head` was at when the workflow was compiled ([14.5](#145-the-canvas-revision-store-206-208)), so it is in the key like any literal;
 - for a node that reads data of its own which decides its answer, that data's fingerprint (a
   kernel's `keyExtra`; Enhance Prompt's template, so editing a template is a new result). Absent
@@ -3246,6 +3369,12 @@ Rules:
   invalidates correctly.
 - Because keys use the hashes of upstream outputs, a node whose upstream re-ran but produced the
   same bytes is still a hit.
+- **A mapped node** ([2.7](#27-lists-and-mapping-785)) has a key per item: the key above, made from the item's values alone,
+  with the item's seed and without Count. Each item is its own record in the store. A Count-4 Sampler is four ordinary Sampler
+  records, the same four that four single runs at seed, seed + 1, seed + 2 and seed + 3 would make. The **node's key** is the
+  SHA-256 of the canonical JSON `{"items": [<item keys in order>]}`. When every item has ended, the node also records its
+  whole result (the lists, with the item records' blobs) under the node's key. Freeze ([10.4](#104-freeze)) and `fugue cache`
+  name a mapped node by that key. The record adds no blob of its own.
 
 ### 10.2 Store
 
@@ -3280,7 +3409,7 @@ Freezing a node keeps its current result: it is kept, never evicted, and never i
 upstream changes until unfrozen. The node stores the frozen key (`frozen` in [4.2](#42-graph))
 and shows the frozen state; the cache holds a marker for that key, removed on unfreeze. The
 cache view lists frozen results so one left by a deleted workflow can be released. If the frozen result is missing (the file moved to another machine)
-validation warns and the node runs normally. A valid frozen result is served whatever the inputs are now: a lazy input of the node (a Switch side) that came back muted or empty does not skip it.
+validation warns and the node runs normally. A valid frozen result is served whatever the inputs are now: a lazy input of the node (a Switch side) that came back muted or empty does not skip it. A mapped node freezes its whole list: the frozen key is the node's key ([10.1](#101-keys)), and the frozen result is served whole, whatever the lists reaching it are now.
 
 ### 10.5 Eviction and garbage collection
 
@@ -3460,6 +3589,9 @@ each word capitalized (`io.github.bmaltais.fugue-remove-background` is "Remove B
   typed into a node whose output reaches a file or folder input through links. Layout is
   embedded, so the graph comes back as it looked. A `run` section is added with the values used
   per node (seed, model, engine, and the picked text of a Dynamic Prompt), so a randomized result can be reproduced.
+  A picture that is one item of a list (#785) embeds the workflow as it ran (Count and the seed drawn). Its `run` section also
+  names, for each mapped node upstream, the item it came from and that item's own seed: `run.nodes.<path>.item` =
+  `{"index", "of", "seed"?}`. The picture can be traced, and a later "open just this one" can set Count 1 at that seed.
 - Each Save node has a visible setting: full, without prompts, or none. A global setting decides
   what new Save nodes start with.
 - A first-run notice says the workflow is embedded.
@@ -3915,6 +4047,19 @@ is a `result` node: it shows the image its group makes after a run (its first im
 has no picture slot and is shorter, and its thumbnail is not made (the run is told which nodes to skip,
 `RunRequest::noPictures`; a node that a shown Crop or Paint Mask draws over still gets one). A picture
 shown later than the run that made the results waits for the next run: a cached node gives it at once.
+
+**A list on the node** (#785). A node whose result is a list of pictures ([2.7](#27-lists-and-mapping-785)), whether a mapped
+node, a Sampler's decode with Count, or a Save Image that wrote several, shows the item it has selected in its picture slot.
+Under it is a strip of small thumbnails, one per item: as many as fit, then "+N". A chip reads "2 / 4". The strip fills as
+`node.item` events come, with a placeholder for each item still to run. A click on a thumbnail selects that item. With the node
+selected, the commands `graph.item-previous` and `graph.item-next` ([12.5](#125-command-registry-and-keymap); `[` and `]` by default,
+free in the Graph area) step through the items. Left and Right still move the selection on the canvas. The selected item is the
+canvas's choice only: it is kept in the layout per node (`layout.nodes.<id>.item`) and never in the workflow or a key. A double
+click opens the large view (#73) on the selected item, and there Left and Right (and Page Up and Page Down) step through the
+items. Save Image's chip names the selected item's file. A group card that shows its inner result shows the strip too. A list
+of texts or numbers shows the selected item's excerpt with the same chip. Thumbnails are one per item, by content hash, as
+before. Choose Images (#784) uses the same strip as a grid of picks. In the App view, an output that is a list shows every
+item as a grid of its own, and opening one steps through the others.
 
 ### 12.8 Node search
 
@@ -4752,6 +4897,7 @@ With `--json`, failures are structured, on stdout:
 | `valid` | The valid options, in full and never truncated. |
 | `hint` | How to fix it. |
 | `pack` | On `unknown_node_type` for a type of a pack (not a built-in or `local/` type): the pack's id. The window words the error from it (11.6). |
+| `item` | On an error of a mapped node ([2.7](#27-lists-and-mapping-785)): the index of the item that failed. |
 
 Codes in v0.1:
 
@@ -4770,6 +4916,7 @@ Codes in v0.1:
 | Apps (#392) | `no_app` (`fugue app info\|run`: the workflow or template has no `app` block), `app_not_ready` (`fugue app run`: the app's packs, trust or models are not here; the message says what, the hint names the `prepare` command); `app_not_shareable` (`fugue app export`, Export for sharing, #394: a pack the bundle can neither carry nor fetch, or a model with no download source; one error per item, nothing is written); a missing or unknown input is `missing_input` and `unknown_input`, a block that does not fit its graph `app_invalid` (4.9) |
 | Masks (#167) | `mask_empty`, `mask_unsupported`, `stitch_mismatch`; warnings `mask_full`, `mask_resized` (Paint too) ([14.4](#144-masking-and-inpainting-167)) |
 | Running | `node_failed`, `node_bad_output`, `node_timeout`, `out_of_memory`, `cancelled`, `node_test_failed` (`fugue node test`: an output is not what the test expects) |
+| Lists (#785) | `list_length_mismatch` (lists of different lengths linked into one node, [2.7](#27-lists-and-mapping-785)), `list_not_mapped` (a list on an input of a node that cannot be mapped: one with a lazy input), the warning `list_items_dropped` (an optional output that came back empty in some runs of a mapped node) |
 | Cache | `cache_busy` (a warning: `fugue cache clear` left the results and previews alone because a run is going) |
 | Projects | `project_invalid` (a name or `project.json` that cannot be used, or a folder that holds none), `project_exists` (a registered project has the name, or the folder holds one), `unknown_project`, `project_inherits_ignored` (a warning: a word of `inherits` that is unknown or can never be inherited) |
 | Skill | `skill_modified` (`fugue skill install\|uninstall`: the installed skill is not the one Fugue wrote, so it is left alone) |
@@ -4855,8 +5002,8 @@ merged, its `node.json` is the source of truth.
 | `fugue/number` | `value` | `value` | |
 | `fugue/image-size` | `aspect` (1:1, 16:9, 9:16, 3:2, 2:3, 4:3, 3:4, 5:4, 4:5, 6:5, 5:6, 21:9, 9:21), `megapixels` (default 1), `multiple` (advanced, default 64) | `width`, `height` | The size of that many megapixels in that shape, each side a multiple; the same function sizes Generate Image's start image. |
 | `fugue/load-image` | `file` (file picker) | `image`, `width`, `height` | Keyed by the file's content hash. The image is upright: an EXIF orientation is applied, and `width`, `height` are the size it is seen at. **Also reported before a run** (the kernel's `check`, a warning on the node under validate, [9.1](#91-compile)): a `file` that is not there (`file_not_found` on `file`), and a painted `mask` file that is not there (on `mask`). |
-| `fugue/save-image` 1.1.0 | `image`, `name`, `format` (png, webp), `embed` (full, no-prompts, none), `folder` (optional) | `file` | Sink. Writes to the output folder. `name` may hold `{date}` (yyyy-MM-dd), `{time}` (hh-mm-ss), both local time at the save, and `{model}` (the file name without its extension of the diffusion model used by the nearest upstream node that has one: the model a provider node selected (also when its result is frozen), or the `diffusion_model` a Load Models node holds; never its VAE, text encoder, LoRA or an upscaler; made safe: folders in it are dropped, control characters removed and other characters than letters, digits and `._-+() ` become `_`; `unknown` when no such model is upstream), and `/` to make subfolders: `{date}/{model}_{time}`. The tokens are not part of the node's cache key (the typed name is), so a repeat run of an unchanged Save is a cache hit and writes no second file. Subfolders stay inside the folder saved to: `..`, a part starting with a dot, an empty part (so an absolute name), a backslash, a control character, or a link below the folder that leads out is an error on `name`. The folder is then opened once, folder by folder from the root without following a link (a missing one is made), and the file is written and renamed through that open folder (#360), so a link swapped in for the folder or any folder above it after these checks is refused (`permission_denied`) or has no effect: the file never lands outside. The folders are walked with `O_PATH` descriptors (a folder needs only the search permission of those above it), a part that is `.`, `..` or empty is refused, and the partial file is made exclusively without following a link. Save Video and Save Audio hand ffmpeg `/proc/<pid>/fd/<n>`, the open partial file itself, so this needs `/proc` and a process that may read its own `/proc` entries (not `PR_SET_DUMPABLE 0`; see docs/private-mode-research.md). An ffmpeg error that names that link is shown with the file's own path instead. The saved file is probed through the open folder (`MediaHandle::probeIn`: opened with `O_NOFOLLOW`, then read and hashed as that open file), so a link swapped in afterwards cannot make the node report another file; the handle's path stays the written path, which later nodes read by path. Where the filesystem has no `RENAME_NOREPLACE` (NFS), the name is claimed with `linkat`, and the partial file is closed before its name is unlinked, so no `.nfsXXXX` is left. The leftovers of a save that died (`.<name>.fugue-<pid>-<n>.part` of a gone process, older than ten minutes) are removed by listing the folder through its descriptor, which needs read permission on the folder: in a write-only folder none is removed, and the save itself is unaffected. Load Image, Load Video and Load Audio, when a run has file roots (13.6), read the canonical path the roots allowed through the same link-free folder walk and `probeIn`. Save Video and Save Audio take the same `name` (one shared code; 1.1.0 added the tokens and subfolders, #344, so a template that uses them is not listed by an older Fugue). Never overwrites a file: `<name>.png`, else `<name>-2.png`, `-3`, and so on (the end of a name that is 255 bytes long gives way to the number), also when several Save nodes write one name at once. [11.7](#117-embedding-in-outputs). **Also reported before a run** (the kernel's `check`, a warning on the node under validate, [9.1](#91-compile)): a `name` that cannot be a file name (`node_failed` on `name`; `{model}` counts as a word) and a relative `folder` that leaves the output folder (`permission_denied` on `folder`). Write roots and names already taken are a run's. |
-| `fugue/preview` | `value` (any) | none | Sink. Shows the value on the node; from the CLI it is in the run result. |
+| `fugue/save-image` 1.1.0 | `image`, `name`, `format` (png, webp), `embed` (full, no-prompts, none), `folder` (optional) | `file` | Sink. Writes to the output folder. `name` may hold `{date}` (yyyy-MM-dd), `{time}` (hh-mm-ss), both local time at the save, and `{model}` (the file name without its extension of the diffusion model used by the nearest upstream node that has one: the model a provider node selected (also when its result is frozen), or the `diffusion_model` a Load Models node holds; never its VAE, text encoder, LoRA or an upscaler; made safe: folders in it are dropped, control characters removed and other characters than letters, digits and `._-+() ` become `_`; `unknown` when no such model is upstream), and `/` to make subfolders: `{date}/{model}_{time}`. The tokens are not part of the node's cache key (the typed name is), so a repeat run of an unchanged Save is a cache hit and writes no second file. Subfolders stay inside the folder saved to: `..`, a part starting with a dot, an empty part (so an absolute name), a backslash, a control character, or a link below the folder that leads out is an error on `name`. The folder is then opened once, folder by folder from the root without following a link (a missing one is made), and the file is written and renamed through that open folder (#360), so a link swapped in for the folder or any folder above it after these checks is refused (`permission_denied`) or has no effect: the file never lands outside. The folders are walked with `O_PATH` descriptors (a folder needs only the search permission of those above it), a part that is `.`, `..` or empty is refused, and the partial file is made exclusively without following a link. Save Video and Save Audio hand ffmpeg `/proc/<pid>/fd/<n>`, the open partial file itself, so this needs `/proc` and a process that may read its own `/proc` entries (not `PR_SET_DUMPABLE 0`; see docs/private-mode-research.md). An ffmpeg error that names that link is shown with the file's own path instead. The saved file is probed through the open folder (`MediaHandle::probeIn`: opened with `O_NOFOLLOW`, then read and hashed as that open file), so a link swapped in afterwards cannot make the node report another file; the handle's path stays the written path, which later nodes read by path. Where the filesystem has no `RENAME_NOREPLACE` (NFS), the name is claimed with `linkat`, and the partial file is closed before its name is unlinked, so no `.nfsXXXX` is left. The leftovers of a save that died (`.<name>.fugue-<pid>-<n>.part` of a gone process, older than ten minutes) are removed by listing the folder through its descriptor, which needs read permission on the folder: in a write-only folder none is removed, and the save itself is unaffected. Load Image, Load Video and Load Audio, when a run has file roots (13.6), read the canonical path the roots allowed through the same link-free folder walk and `probeIn`. Save Video and Save Audio take the same `name` (one shared code; 1.1.0 added the tokens and subfolders, #344, so a template that uses them is not listed by an older Fugue). Never overwrites a file: `<name>.png`, else `<name>-2.png`, `-3`, and so on (the end of a name that is 255 bytes long gives way to the number), also when several Save nodes write one name at once. **A list of pictures** (#785): Save Image is mapped ([2.7](#27-lists-and-mapping-785)) and writes one file per item, `<name>_001.png`, `<name>_002.png`, and so on (three digits, 1-based, the item's place in the list). Its `shared` hook reads the name's tokens once for the node, so the items of one batch have one `{date}` and `{time}`. It also claims one stem for the batch: the first of `<name>`, `<name>-2`, `<name>-3` and so on for which no `<stem>_NNN` file of the batch is taken. A second run of the same name then writes `fugue-2_001.png` to `fugue-2_004.png`, so a batch sorts together. Items served from the cache keep their files, and an item that runs beside them takes their stem. A file taken meanwhile by another writer falls back to the per-file rule (`_003-2`). The item's index is in its key (`keyExtra`). A single picture, a one-item list included, is `<name>.png` as before. [11.7](#117-embedding-in-outputs). **Also reported before a run** (the kernel's `check`, a warning on the node under validate, [9.1](#91-compile)): a `name` that cannot be a file name (`node_failed` on `name`; `{model}` counts as a word) and a relative `folder` that leaves the output folder (`permission_denied` on `folder`). Write roots and names already taken are a run's. |
+| `fugue/preview` | `value` (any, `takes_list`) | none | Sink. Shows the value on the node; from the CLI it is in the run result. A list is shown whole, as a strip ([12.7](#127-inspection)); a Preview is never mapped. |
 | `fugue/generate-image` | `prompt`, `negative_prompt`, `model` (optional), `width` (optional), `height` (optional), `steps` (optional), `guidance` (optional), `seed`, `image` (optional start image), `strength`, `mask` (optional, 1.1.0: [14.4](#144-masking-and-inpainting-167)) | `image`, `seed`, `width`, `height`, `model` | Capability `image.generate`. Unset optional inputs use the model's defaults; an unset size is the start image's, else the model's default; a default of 0 (sd-server's "the model's own") is no default, so the server picks. |
 | `fugue/edit-image` | `instruction`, `images` (list, 1 to the model's limit, else 4), `model` (optional), `steps` (optional), `seed` | `image`, `seed`, `width`, `height`, `model` | Capability `image.edit`; `instruction` is sent as its `prompt`. |
 | `fugue/resize` | `image`, `width`, `height`, `fit` (stretch, contain, cover), `method` (nearest, bilinear, bicubic, lanczos, area) | `image` | ComfyUI's resampling. `contain` fits inside the box without padding, so the result can be smaller than the box on one side. A derived side past 16384 (one side 0, the other large) is refused as `value_out_of_range`, by the check and the run alike (#601). |
@@ -5052,6 +5199,14 @@ on the predictor (`generation_image.cpp`, the `increase` list in `image_referenc
 for the model), the target takes time index 0, the references start at 1 (`rope.hpp`, `gen_flux_ids`, `x_index + 1`)
 and each takes `index * ref_index_scale` with the scale 10 for FLUX.2 (`flux.hpp`, the flux2 config), so the
 references get 10, 20, 30 in the order they are sent, as ComfyUI's ReferenceLatent does. No change was needed.
+
+**Count (#785).** The Sampler 1.6.0 has `count`, an integer from 1 to 16, default 1, `count_of: "seed"`
+([2.7](#27-lists-and-mapping-785), [6.1](#61-nodejson)). With Count c, the Sampler makes c latents at seeds seed to
+seed + c - 1. It is one helper job per latent, never the engine's `batch_count` (2.7, "On a paired host"). The output is a
+list when c is above 1. With c at 1 the request is exactly Sampler 1.5.0's (the key changes once, with the version). A latent list from
+the Sampler maps VAE Decode, and the pictures map Save Image (one file per item, [14.1](#141-m1-the-first-twelve)) or go whole
+into Image Grid and Choose Images. Count sits on the face beside Seed, not among the advanced inputs: making four and keeping
+one is the common case. The run bar's total counts items (a Count-4 Sampler counts as four steps of the bar).
 
 **Denoise mode (#359, 2026-11-23; the engine at 3b12781f).** The Sampler's advanced `denoise_mode` (1.4.0) is `noise_level`
 or `schedule_cut`, unset by default; unset or `noise_level` sends what it always did. With `schedule_cut`, a start latent
@@ -5622,6 +5777,7 @@ Each has a confidence and can be overruled; say so on the issue that builds it.
 
 | Choice | Section | Confidence |
 | --- | --- | --- |
+| Lists and batches (#785, 2026-11-29; designed without the owner, each to confirm). (1) A batch is a list of items, each a value with its own content hash, not a batched tensor (high: one key, one hash, one kept blob and one pick per picture; #784 picks by content hash). (2) A list on an input that takes one value maps the node; equal lengths zip, one item goes to every run, other lengths are `list_length_mismatch` (high: the issue's rule; ComfyUI repeats the last item in silence). (3) A list of one item is a single value everywhere (high: Count 1 sends today's request byte for byte, and #784's one pick is one picture). (4) Count is per run of the node, so a list of prompts times Count makes the product, prompt-major (medium-high: ComfyUI's list of prompts times a latent `batch_size` behaves this way; the zip reading would refuse 2 prompts with Count 4). (5) A key per item, the key of the single node with the item's seed and no Count (high: changing Count from 4 to 5 runs one item; a single picture is a hit as an item). (6) One helper job per item, never `batch_count` (high: the fork's `batch_count` is a loop of one program per image at seed + i with every latent in one file, so it makes the same pictures at the same speed, and the one file loses the item's key and blob). (7) A mapped node holds its lane for all its items, and what reads it waits for all of them (high: residency; ComfyUI's order). (8) A random seed is drawn once per node, and Increment steps by Count (high). (9) A mapped node fails at its first failed item, and the items that ended stay cached (medium-high; the other fair answer is to finish the rest and pass on a shorter list, which would break the zip with the lists it meets). (10) Save Image claims one stem per batch, `fugue_001`…, then `fugue-2_001`… (medium; the other fair answer is the per-file rule, `fugue_001-2.png`, which needs no `shared` hook but sorts the batches into each other). (11) A saved picture embeds the workflow as it ran (Count and the drawn seed), with the item it is in the run section (medium; the other fair answer rewrites the embedded copy to Count 1 at the item's seed, which a list of prompts cannot always express). (12) At most 256 items per node (medium). (13) A node with a lazy input is never mapped (medium-high: a per-item Switch would need demand per item). | 2.7, 9.2, 9.4, 9.5, 9.7, 10.1, 12.7, 14.1, 14.3 | medium-high |
 | A sweep (#552, 2026-11-28, decided by the Opus review of 2026-11-25 and built by an agent; each to confirm): each cell is an ordinary run of a bound copy and the sheet is a last run of its own workflow, so a sweep leaves no new kind of run, cache entry or document; cells run one after another (the one GPU); at most two axes and 64 cells; a failed cell is a plain tile made in the sheet's graph and the sheet is still made, with exit 1 and a warning (each cell's status is in the data), but a cancelled sweep makes none; one axis wraps into a near-square sheet and labels each picture, two axes label the columns and rows; the sheet's run is granted read access to exactly the cells' files, not a wider root; the sheet run is recorded under the swept file (its roots and place in History) because its own `workflow.json` already says what it is | 13.1 | medium-high |
 | SHA-256 for all hashes; RFC 8785 canonical JSON for hashing | 1.5 | high |
 | Sorted keys and two-space indent as the on-disk form | 4.6 | high |
@@ -6109,3 +6265,4 @@ Building M4 made these further choices.
 | #402 secrets for pack nodes | 6.4, 6.4.1, 6.7, 7.2, 6.13 |
 | #714 repeating inputs, Apply LoRAs | 6.1, 6.1.2, 4.5, 14.3, Appendix A |
 | #718 Krea 2 Identity Edit / General Edit layout (Text Encode `Krea 2 Edit`) | 14.3, Appendix A |
+| #785 batches: lists map over nodes that take one value; the Sampler's Count | 2.3, 2.7, 6.1, 8.7, 9.2, 9.4, 9.5, 9.7, 9.9, 10.1, 10.4, 12.7, 13.3, 14.1, 14.3, Appendix A |
