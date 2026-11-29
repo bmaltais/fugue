@@ -358,6 +358,9 @@ private:
     // Parses typed text: the value, `unset` for empty text that unsets, or why not.
     QString parse(const Target &target, const QString &text, QJsonValue *value, bool *unsetIt) const;
     QString checkValue(const Target &target, const QJsonValue &value) const;
+    // Why an input cannot be edited here: inside a group, an exposed input of it gives it its value (CanvasModel::groupSet), so a
+    // value written on the node itself would never run. Empty when it can.
+    QString setOnGroup(const QString &node, const QString &input) const;
     // Writes the value (undefined: unset) as one step, or into the open session.
     // `pinned` provider nodes are pinned to `host` in the same undo step (a remote model's pick, #735).
     void write(const QString &node, const QString &input, const QJsonValue &value, const QString &text, const QStringList &pinned = {},

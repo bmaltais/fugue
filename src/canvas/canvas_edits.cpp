@@ -187,6 +187,8 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     // marks inside follow it, so a change refreshes every row of the level (#72).
     const QString level = scopeGroup();
     const QJsonObject faceBefore = level.isEmpty() ? QJsonObject() : faceJson(m_root.group(level));
+    // What the exposed inputs give the level's nodes before the edit: a row follows a change of the instance's value (an undo too).
+    const QHash<QString, QString> heldBefore = groupHeld(m_root);
     // The snapshot is the whole workflow; the canvas shows its level, or the nearest level up
     // that is still there (an undo of the Make group of a group entered since).
     if (!m_scope.isEmpty()) {
@@ -208,6 +210,16 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
         }
     }
     const Document doc = m_scope.isEmpty() ? target.document : *levelOf(m_root, m_scope);
+    const QHash<QString, QString> heldAfter = groupHeld(m_root);
+    QSet<QString> heldChanged;
+    if (heldBefore != heldAfter) {
+        for (auto it = heldAfter.cbegin(); it != heldAfter.cend(); ++it)
+            if (heldBefore.value(it.key()) != it.value())
+                heldChanged.insert(it.key().section(QLatin1Char('.'), 0, 0));
+        for (auto it = heldBefore.cbegin(); it != heldBefore.cend(); ++it)
+            if (!heldAfter.contains(it.key()))
+                heldChanged.insert(it.key().section(QLatin1Char('.'), 0, 0));
+    }
     const Nodes oldNodes = m_document.graph.nodes;
     const QJsonObject oldLayout = m_document.layout;
     const QJsonObject oldEntries = oldLayout.value("nodes").toObject();
@@ -267,7 +279,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     for (int r = 0; r < int(m_rows.size()); ++r) {
         NodeRow &row = m_rows[size_t(r)];
         const QPointF pos = point(newEntries.value(row.id).toObject().value("pos")).value_or(row.pos);
-        if (!sameNode(oldNodes.value(row.id), doc.graph.nodes.value(row.id))
+        if (!sameNode(oldNodes.value(row.id), doc.graph.nodes.value(row.id)) || heldChanged.contains(row.id)
             || ((levelChanged || !changedGroups.isEmpty()) && faceChanged(doc.graph.nodes.value(row.id).type))
             || withoutPos(oldEntries.value(row.id).toObject()) != withoutPos(newEntries.value(row.id).toObject())
             || pinnedSize(newEntries.value(row.id).toObject())

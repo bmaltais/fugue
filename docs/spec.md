@@ -959,6 +959,19 @@ with an id and a version, and it appears in node search.
   section starts with a header row; the Advanced header says how many inputs it folds and a click
   opens or folds it (`layout.nodes.<id>.advanced`). A linked advanced input always shows.
 - Inner inputs that are not exposed keep their values and stay visible inside the group.
+- An exposed input drives its inner inputs: the run gives each the value the instance holds for it (an
+  instance of a group around it that drives that one wins), else the exposed input's default; the value written on
+  the inner node itself is not used (`Compiler::effective`). So inside the group such an inner input shows that value,
+  read only, as "Group: <value>" ("Group: wired" when the card's input is linked; the row's hover help says it is set on the group), in the dimmed, italic look
+  of a linked input; a click leaves the group with its card selected, where the value is set. The value shown is the
+  one of the instance entered, so two instances of one definition show their own. Nothing in the model writes the inner
+  node's value for it: an edit (typed, a seed's Randomize or Lock, a step, Unset) is refused with a reason and
+  changes nothing. When neither the instance nor the exposed input has a value, the inner node's own value runs, and
+  its widget stays editable (`CanvasModel::groupSet`, `WidgetEdit::setOnGroup`). A wire inside onto such an input is
+  not used while the instance (or the default) gives a value, as the compile reads it, so the row shows "Group: <value>"
+  over the wire and its hover help says so. Pasting, dropping and picking a file or model into it are refused with the
+  same reason, which names the card. The rows follow the card's value through undo and redo; Randomize, Lock and the
+  increment flag read and act where the card's input is set.
 - Outputs work the same way, including "values used" outputs.
 
 ### 5.5 Sinks inside a group
