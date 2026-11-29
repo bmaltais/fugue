@@ -169,6 +169,10 @@ jobs:
             appimage-ccache-${{ env.QT_VERSION }}-
             appimage-ccache-
 
+      - name: Zero the compiler cache statistics
+        # ccache's counters live in the restored folder; zero them so "Compiler cache use" shows this run only.
+        run: ccache -z
+
       - name: Check the AppRun and the QML import list (no Qt needed)
         run: |
           packaging/appimage/test-apprun.sh
