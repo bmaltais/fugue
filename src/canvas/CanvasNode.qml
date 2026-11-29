@@ -517,7 +517,7 @@ Item {
                     // A value input's row has its widget (widgets/InputWidget.qml, #48) across it, the
                     // label drawn over the widget's well; a linked one shows where its value comes from.
                     readonly property bool hasWidget: modelData.widget
-                    readonly property bool showsWidget: hasWidget && !modelData.wired
+                    readonly property bool showsWidget: hasWidget && (!modelData.wired || modelData.setOnGroup === true)
                     readonly property bool tall: showsWidget && modelData.widgetType === "multiline"
                     // A folded Advanced input has no row (6.1, 5.4).
                     readonly property bool shown: !modelData.hidden
@@ -534,7 +534,7 @@ Item {
                     ToolTip.visible: (overMe || under) && !face.dragging && face.full && shown
                                      && ((modelData.description || "") !== "" || valueCut || modelData.setOnGroup === true)
                     ToolTip.delay: node.look.tooltipDelay
-                    ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "<br>" + qsTr("Set on the group, not here. Click to go to its card.") : "") + (valueCut ? "<br>" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
+                    ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "<br>" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (valueCut ? "<br>" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
 
                     Loader {
                         id: widgetLoader

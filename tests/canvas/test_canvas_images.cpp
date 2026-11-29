@@ -239,6 +239,28 @@ private slots:
         QVERIFY(app.model.widgets()->useInput("grp", value.literal().toString()));
     }
 
+    // Inside the group, the Load Image's file is the card's: a paste or a drop onto it would write a value nothing runs, so it is refused.
+    void pasteIntoAnInnerLoadImageTheCardSetsIsRefused() {
+        App app(load(groupWithAnImage));
+        QVERIFY(app.open());
+        app.model.select({QStringLiteral("grp")});
+        auto *data = new QMimeData;
+        data->setData("image/png", encoded(picture(Qt::red), "PNG"));
+        putOnClipboard(data);
+        app.key(Qt::Key_V, Qt::ControlModifier); // the card's picture
+        QVERIFY(app.model.groups()->enterGroup("grp"));
+        const Document before = app.model.document();
+        app.model.select({QStringLiteral("load")});
+        const int steps = app.model.undoStack()->count();
+        QStringList said;
+        QObject::connect(app.model.images(), &ImageInputs::message, [&](const QString &text) { said << text; });
+        app.key(Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(app.model.undoStack()->count(), steps);
+        QCOMPARE(app.model.document().toJson(), before.toJson());
+        QVERIFY(!said.isEmpty());
+        QVERIFY(said.first().contains("leave the group"));
+    }
+
     void workflowDataOnTheClipboardIsPastedBeforeAnImage() {
         App app(load(oneLoadImage));
         QVERIFY(app.open());

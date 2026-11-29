@@ -36,7 +36,7 @@ Rectangle {
 
     readonly property string name: port.name
     readonly property string kind: port.widgetType !== undefined ? port.widgetType : ""
-    readonly property bool linked: port.wired
+    readonly property bool linked: port.wired && port.setOnGroup !== true // a wire inside is not used while the group sets the value
     // Inside a group, an input an exposed input drives takes the value set on the group (the instance entered's, else the exposed input's
     // default), so the face shows that, read only; a click goes up to the group's card, where it is set (spec 5.4).
     readonly property bool onGroup: port.setOnGroup === true

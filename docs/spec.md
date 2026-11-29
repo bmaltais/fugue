@@ -967,7 +967,11 @@ with an id and a version, and it appears in node search.
   one of the instance entered, so two instances of one definition show their own. Nothing in the model writes the inner
   node's value for it: an edit (typed, a seed's Randomize or Lock, a step, Unset) is refused with a reason and
   changes nothing. When neither the instance nor the exposed input has a value, the inner node's own value runs, and
-  its widget stays editable (`CanvasModel::groupSet`, `WidgetEdit::setOnGroup`).
+  its widget stays editable (`CanvasModel::groupSet`, `WidgetEdit::setOnGroup`). A wire inside onto such an input is
+  not used while the instance (or the default) gives a value, as the compile reads it, so the row shows "Group: <value>"
+  over the wire and its hover help says so. Pasting, dropping and picking a file or model into it are refused with the
+  same reason, which names the card. The rows follow the card's value through undo and redo; Randomize, Lock and the
+  increment flag read and act where the card's input is set.
 - Outputs work the same way, including "values used" outputs.
 
 ### 5.5 Sinks inside a group

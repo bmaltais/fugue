@@ -568,6 +568,8 @@ private slots:
             };
             QTRY_VERIFY(find());
             QCOMPARE(seed->property("text").toString(), QStringLiteral("Group: 12345"));
+            // The text is the card's value, the one the run is given.
+            QCOMPARE(app.model.document().graph.nodes.value(instance).inputs.value("seed").literal().toDouble(), 12345.0);
             if (!out.isEmpty()) {
                 QDir().mkpath(out);
                 QVERIFY(test_support::grab(app.window).save(QString("%1/inside-group-%2.png").arg(out, each.tag)));

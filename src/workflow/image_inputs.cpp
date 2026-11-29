@@ -622,6 +622,16 @@ bool ImageInputs::take(const QStringList &files, const QString &replace, QPointF
         emit message(tr("The file of this node comes from a link; take the link out to paste an image."));
         return false;
     }
+    // An input a group's card sets takes no value here: nothing would run it.
+    if (!replace.isEmpty()) {
+        QString problem = m_canvas->setOnGroupProblem(replace, replaceInput);
+        if (problem.isEmpty() && !mask.isEmpty())
+            problem = m_canvas->setOnGroupProblem(replace, QStringLiteral("mask"));
+        if (!problem.isEmpty()) {
+            emit message(problem);
+            return false;
+        }
+    }
     // Several images are several nodes, one step in all.
     m_canvas->beginEdit();
     QStringList nodes;

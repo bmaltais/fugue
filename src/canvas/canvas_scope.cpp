@@ -8,6 +8,7 @@
 #include "engine/registry.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 
 #include <algorithm>
@@ -36,15 +37,19 @@ std::optional<QStringList> chainOf(const Document &root, const QStringList &scop
 }
 
 // The value an input of `node`, at level `i` of the scope, takes (see CanvasModel::groupSet); `stored` is what is written on it.
+// `level`, `node` and `input` are where the value is held: the outermost instance input that drives it.
 struct Held {
     InputValue value;
     bool isDefault = false;
     bool set = false; // an exposed input gave it
+    int level = 0;
+    QString node;
+    QString input;
 };
 Held heldAt(const Document &root, const QStringList &scope, const QStringList &chain, const QList<const Nodes *> &levels, int i,
             const QString &node, const QString &input, const InputValue &stored) {
     if (i == 0)
-        return {stored, false, false};
+        return {stored, false, false, 0, node, input};
     const GroupDefinition *group = root.group(chain.at(i - 1));
     const QString &instance = scope.at(i - 1);
     for (const GroupInput &exposed : group->inputs) {
@@ -53,11 +58,11 @@ Held heldAt(const Document &root, const QStringList &scope, const QStringList &c
         const Held outer = heldAt(root, scope, chain, levels, i - 1, instance, exposed.name,
                                   levels.at(i - 1)->value(instance).inputs.value(exposed.name));
         if (!outer.value.isEmpty())
-            return {outer.value, outer.isDefault, true};
+            return {outer.value, outer.isDefault, true, outer.level, outer.node, outer.input};
         if (exposed.defaultValue)
-            return {*exposed.defaultValue, true, true};
+            return {*exposed.defaultValue, true, true, outer.level, outer.node, outer.input};
     }
-    return {stored, false, false};
+    return {stored, false, false, i, node, input};
 }
 
 QJsonArray rectJson(const QRectF &rect) {
@@ -128,20 +133,46 @@ QString CanvasModel::scopeGroup() const {
     return chain ? chain->last() : QString();
 }
 
-std::optional<CanvasModel::GroupSet> CanvasModel::groupSet(const QString &node, const QString &input) const {
+std::optional<CanvasModel::GroupSet> CanvasModel::groupSetIn(const Document &root, const QString &node, const QString &input,
+                                                             const InputValue &stored) const {
     if (m_scope.isEmpty())
         return std::nullopt;
-    const std::optional<QStringList> chain = chainOf(m_root, m_scope);
+    const std::optional<QStringList> chain = chainOf(root, m_scope);
     if (!chain)
         return std::nullopt;
-    QList<const Nodes *> levels{&m_root.graph.nodes};
+    QList<const Nodes *> levels{&root.graph.nodes};
     for (const QString &type : *chain)
-        levels << &m_root.group(type)->nodes;
-    const Held held = heldAt(m_root, m_scope, *chain, levels, int(m_scope.size()), node, input,
-                             m_document.graph.nodes.value(node).inputs.value(input));
+        levels << &root.group(type)->nodes;
+    const Held held = heldAt(root, m_scope, *chain, levels, int(m_scope.size()), node, input, stored);
     if (!held.set)
         return std::nullopt;
-    return GroupSet{held.value, held.isDefault};
+    return GroupSet{held.value, held.isDefault, m_scope.mid(0, held.level), held.node, held.input};
+}
+
+std::optional<CanvasModel::GroupSet> CanvasModel::groupSet(const QString &node, const QString &input) const {
+    return groupSetIn(m_root, node, input, m_document.graph.nodes.value(node).inputs.value(input));
+}
+
+QHash<QString, QString> CanvasModel::groupHeld(const Document &root) const {
+    QHash<QString, QString> held;
+    const std::optional<QStringList> chain = m_scope.isEmpty() ? std::nullopt : chainOf(root, m_scope);
+    if (!chain)
+        return held;
+    for (const GroupInput &exposed : root.group(chain->last())->inputs)
+        for (const PortRef &target : exposed.targets)
+            if (const auto set = groupSetIn(root, target.node, target.port, {}))
+                held.insert(target.toString(), QString::fromUtf8(QJsonDocument(QJsonArray{set->value.toJson()}).toJson(QJsonDocument::Compact))
+                                                   + (set->isDefault ? QStringLiteral("d") : QString()));
+    return held;
+}
+
+QString CanvasModel::setOnGroupProblem(const QString &node, const QString &input) const {
+    if (!groupSet(node, input))
+        return {};
+    const Port *port = findPort(node, input, false);
+    const QVariantList crumbs = breadcrumb();
+    return tr("%1 is set on %2, the card of this group; leave the group to change it.")
+        .arg(port ? port->label : input, crumbs.isEmpty() ? QString() : crumbs.last().toMap().value("title").toString());
 }
 
 QString CanvasModel::inheritedPin() const {

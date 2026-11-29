@@ -90,6 +90,24 @@ QStringList compiledTypes(const Document &doc, const Registry &registry) {
     return types;
 }
 
+// What the run gives `input` of the node at `path` (up to its first instance: the fixtures have no sink after it).
+QString compiledInput(const Document &doc, const Registry &registry, const QString &path, const QString &input) {
+    CompileOptions options;
+    options.from = path.section('/', 0, 0);
+    options.allowUnsetInputs = true;
+    const Compilation compiled = compile(doc, registry, options);
+    if (!compiled.ok())
+        return QStringLiteral("does not compile: ") + compiled.error().message;
+    if (!compiled->nodes.contains(path))
+        return QStringLiteral("no such node");
+    const InputValue value = compiled->nodes.value(path).inputs.value(input);
+    if (value.kind() == InputValue::Kind::Link)
+        return QStringLiteral("link");
+    if (value.kind() == InputValue::Kind::Auto)
+        return QStringLiteral("auto");
+    return value.isEmpty() ? QStringLiteral("unset") : QString::number(value.literal().toDouble());
+}
+
 } // namespace
 
 class TestCanvasGroups : public QObject {
@@ -361,6 +379,7 @@ private slots:
         QVERIFY(!port(canvas, "gen", "seed").value("setOnGroup").toBool());
         QVERIFY(canvas.widgets()->setValue("gen", "seed", 5).isEmpty());
         QCOMPARE(port(canvas, "gen", "seed").value("value").toString(), QStringLiteral("5"));
+        QCOMPARE(compiledInput(canvas.document(), m_registry, instance + "/gen", "seed"), QStringLiteral("5")); // the node's own value runs
 
         // A second instance of the definition, each with its own value on its card.
         canvas.groups()->leaveGroup();
@@ -372,15 +391,7 @@ private slots:
         canvas.commitWhole(whole, QStringLiteral("two instances"));
         QVERIFY(canvas.document().graph.nodes.contains("twin"));
 
-        const auto seedCompiled = [&](const QString &path) {
-            CompileOptions options;
-            options.from = path.section('/', 0, 0); // up to the instance: neither has a sink after it
-            options.allowUnsetInputs = true;
-            const Compilation compiled = compile(canvas.document(), m_registry, options);
-            if (!compiled.ok())
-                return QStringLiteral("does not compile");
-            return QString::number(compiled->nodes.value(path).inputs.value("seed").literal().toDouble());
-        };
+        const auto seedCompiled = [&](const QString &path) { return compiledInput(canvas.document(), m_registry, path, "seed"); };
         for (const auto &[id, seed] : {std::pair{instance, QStringLiteral("11")}, std::pair{QStringLiteral("twin"), QStringLiteral("22")}}) {
             QVERIFY(canvas.groups()->enterGroup(id));
             const QVariantMap shown = port(canvas, "gen", "seed");
@@ -416,6 +427,70 @@ private slots:
         QVERIFY(byDefault.value("setOnGroupDefault").toBool());
         QCOMPARE(byDefault.value("value").toString(), QStringLiteral("40"));
         QCOMPARE(seedCompiled(instance + "/gen"), QStringLiteral("40"));
+    }
+
+    // The face follows the card through undo and redo, a rename of the exposed input, a wired card input and a group inside a group, and
+    // each time shows what the run is given.
+    void theFaceInsideAGroupFollowsTheCardThroughUndoRenameWiresAndNesting() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        canvas.select({"gen"});
+        const QString instance = canvas.groups()->makeGroup();
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        QVERIFY(canvas.groups()->exposeInput("gen", "seed"));
+        QVERIFY(canvas.groups()->leaveGroup());
+        QVERIFY(canvas.widgets()->setValue(instance, "seed", 11).isEmpty());
+        QVERIFY(canvas.widgets()->setValue(instance, "seed", 77).isEmpty());
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        const auto shown = [&] { return port(canvas, "gen", "seed").value("value").toString(); };
+        const auto run = [&] { return compiledInput(canvas.document(), m_registry, instance + "/gen", "seed"); };
+        QCOMPARE(shown(), QStringLiteral("77"));
+        canvas.undoStack()->undo(); // stays inside the group
+        QVERIFY(canvas.inGroup());
+        QCOMPARE(shown(), QStringLiteral("11"));
+        QCOMPARE(run(), QStringLiteral("11"));
+        canvas.undoStack()->redo();
+        QCOMPARE(shown(), QStringLiteral("77"));
+        QCOMPARE(run(), QStringLiteral("77"));
+        // A renamed exposed input keeps the value.
+        QVERIFY(canvas.groups()->editExposedInput("seed", {{"name", "noise"}}));
+        QCOMPARE(shown(), QStringLiteral("77"));
+        QCOMPARE(run(), QStringLiteral("77"));
+        // The card's input wired from outside (the prompt): the face says so, and the run reads the wire.
+        QVERIFY(port(canvas, "gen", "prompt").value("setOnGroup").toBool());
+        QVERIFY(port(canvas, "gen", "prompt").value("setOnGroupLinked").toBool());
+        QCOMPARE(compiledInput(canvas.document(), m_registry, instance + "/gen", "prompt"), QStringLiteral("link"));
+        // A wire inside onto the driven input does not show: the card's value is what runs.
+        Document level = canvas.scopeDocument();
+        level.graph.nodes["gen"].inputs.insert("seed", InputValue::link({"gen", "seed_used"}));
+        canvas.commit(level, QStringLiteral("wire"));
+        QVERIFY(port(canvas, "gen", "seed").value("setOnGroup").toBool());
+        QCOMPARE(shown(), QStringLiteral("77"));
+        QCOMPARE(run(), QStringLiteral("77"));
+    }
+
+    void aGroupInsideAGroupShowsTheOutermostCardsValue() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        canvas.select({"gen"});
+        const QString inner = canvas.groups()->makeGroup();
+        QVERIFY(canvas.groups()->enterGroup(inner));
+        QVERIFY(canvas.groups()->exposeInput("gen", "seed"));
+        QVERIFY(canvas.groups()->leaveGroup());
+        canvas.select({inner});
+        const QString outer = canvas.groups()->makeGroup();
+        QVERIFY2(!outer.isEmpty(), qPrintable(canvas.groups()->problem()));
+        QVERIFY(canvas.groups()->enterGroup(outer));
+        QVERIFY2(canvas.groups()->exposeInput(inner, "seed"), qPrintable(canvas.groups()->problem()));
+        QVERIFY(canvas.widgets()->setValue(inner, "seed", 5).isEmpty()); // the outer group's inside: this card is the inner instance's
+        QVERIFY(canvas.groups()->leaveGroup());
+        QVERIFY(canvas.widgets()->setValue(outer, "seed", 31).isEmpty());
+        QVERIFY(canvas.groups()->enterGroup(outer));
+        QVERIFY(canvas.groups()->enterGroup(inner));
+        const QString path = outer + "/" + inner + "/gen";
+        QCOMPARE(port(canvas, "gen", "seed").value("value").toString(), QStringLiteral("31"));
+        QCOMPARE(compiledInput(canvas.document(), m_registry, path, "seed"), QStringLiteral("31"));
+        QVERIFY(!canvas.widgets()->setValue("gen", "seed", 1).isEmpty());
     }
 
     void anUnresolvedAdvancedInputStaysFoldedOnTheFace() {

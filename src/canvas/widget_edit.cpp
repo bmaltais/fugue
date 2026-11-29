@@ -377,10 +377,7 @@ QString WidgetEdit::checkValue(const Target &t, const QJsonValue &value) const {
 }
 
 QString WidgetEdit::setOnGroup(const QString &node, const QString &input) const {
-    if (!m_canvas->groupSet(node, input))
-        return {};
-    const InputSpec *spec = m_canvas->inputSpec(node, input);
-    return tr("%1 is set on the group; leave the group to change it.").arg(spec ? label(*spec) : input);
+    return m_canvas->setOnGroupProblem(node, input);
 }
 
 QString WidgetEdit::check(const QString &node, const QString &input, const QString &text) const {
@@ -677,6 +674,13 @@ QString WidgetEdit::numberText(double value) {
 QString WidgetEdit::seedMode(const QString &node, const QString &input) const {
     if (target(node, input).widget != QLatin1String("seed"))
         return {};
+    // A group-set seed is the card's: its mode is the one the card's input has, where it is set.
+    if (const auto set = m_canvas->groupSet(node, input)) {
+        if (set->value.kind() == InputValue::Kind::Auto)
+            return QStringLiteral("random");
+        const std::optional<Document> held = CanvasModel::levelOf(m_canvas->m_root, set->level);
+        return held && incrementing(*held, set->node).contains(set->input) ? QStringLiteral("increment") : QStringLiteral("fixed");
+    }
     const InputValue value = m_canvas->m_document.graph.nodes.value(node).inputs.value(input);
     if (value.kind() == InputValue::Kind::Auto)
         return QStringLiteral("random");
@@ -932,7 +936,8 @@ void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
             const Target t = target(it.key(), input);
             const InputValue value = it.value().inputs.value(input);
             if (t.widget != QLatin1String("seed")
-                || (!value.isEmpty() && value.kind() != InputValue::Kind::Literal))
+                || (!value.isEmpty() && value.kind() != InputValue::Kind::Literal)
+                || m_canvas->groupSet(it.key(), input)) // the card's value runs; advancing this one would change nothing
                 continue;
             const double now = value.isEmpty() ? t.spec->defaultValue.toDouble() : value.literal().toDouble();
             double next = now + 1;
@@ -1324,6 +1329,8 @@ QString WidgetEdit::setRemoteModel(const QString &node, const QString &input, co
     const Target t = target(node, input);
     if (t.widget != QLatin1String("model"))
         return tr("%1 cannot be edited here.").arg(input);
+    if (const QString problem = setOnGroup(node, input); !problem.isEmpty())
+        return problem;
     if (m_canvas->scopeDocument().graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link)
         return tr("%1 is linked; take the link out to pick a model.").arg(label(*t.spec));
     const QList<ProviderInstance> helpers = pairedHelpers();
@@ -1387,6 +1394,8 @@ QString WidgetEdit::setDiskModel(const QString &node, const QString &input, cons
     const Target t = target(node, input);
     if (t.widget != QLatin1String("model"))
         return tr("%1 cannot be edited here.").arg(input);
+    if (const QString problem = setOnGroup(node, input); !problem.isEmpty())
+        return problem;
     if (m_canvas->scopeDocument().graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link)
         return tr("%1 is linked; take the link out to pick a model.").arg(label(*t.spec));
     // Only a file the library lists for the input's type: its name is what finds it again.
