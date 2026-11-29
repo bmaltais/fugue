@@ -8,6 +8,12 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
+
 #include "engine/embed.h"
 #include "engine/file_roots.h"
 #include "engine/json.h"
@@ -93,9 +99,21 @@ Result<QString> expandSaveName(const QString &typed, const QDateTime &now, const
     return name;
 }
 
+namespace {
+
+// The moment `{date}` and `{time}` are read: when the node's first item started, so every item of a batch has one
+// name (2.7). A check before a run, or a caller with no clock set, reads the time now.
+QDateTime nameTime(const NodeContext &context) {
+    return context.item.started.isValid() ? context.item.started.toLocalTime() : QDateTime::currentDateTime();
+}
+
+constexpr int kLastNumber = 100000;
+
+} // namespace
+
 Errors saveLocationProblems(const NodeContext &context, const QString &extension) {
     if (context.inputs.contains(QStringLiteral("name")) && !extension.isEmpty()) {
-        const Result<QString> name = expandSaveName(context.input("name").text(), QDateTime::currentDateTime(),
+        const Result<QString> name = expandSaveName(context.input("name").text(), nameTime(context),
                                                     modelLabel(context.upstreamModel), extension);
         if (!name)
             return name.errors();
@@ -109,7 +127,7 @@ Errors saveLocationProblems(const NodeContext &context, const QString &extension
 }
 
 Result<SaveLocation> saveLocation(const NodeContext &context, const QString &extension) {
-    const Result<QString> relative = expandSaveName(context.input("name").text(), QDateTime::currentDateTime(),
+    const Result<QString> relative = expandSaveName(context.input("name").text(), nameTime(context),
                                                     modelLabel(context.upstreamModel), extension);
     if (!relative)
         return relative.errors();
@@ -200,6 +218,14 @@ Result<QByteArray> workflowToEmbed(const NodeContext &context, const QString &em
             entry.remove("prompt");
             it.value() = entry;
         }
+    // A picture that is one item of a mapped node says which (2.7, 11.7). The scheduler records the item of each mapped node
+    // upstream with its seed; this node's own is added when it is not there.
+    if (context.item.count > 1) {
+        QJsonObject entry = used.value(context.node).toObject();
+        if (!entry.contains("item"))
+            entry.insert("item", QJsonObject{{"index", context.item.index}, {"of", context.item.count}});
+        used.insert(context.node, entry);
+    }
     document.insert("run", QJsonObject{{"nodes", used}});
     return compactJson(document);
 }
@@ -219,8 +245,48 @@ QString numberedName(const QString &name, int n, const QString &extension) {
     return stem + tail;
 }
 
-Result<QString> commitAsNew(PartialFile &partial, const QString &folder, const QString &name, const QString &extension) {
-    for (int n = 1; n <= 100000; ++n) {
+namespace {
+
+// The highest number a name already has in `dir`: `<name>.<ext>` is 1, `<name>-N.<ext>` is N, none is 0. The names are read
+// the way numberedName makes them (a long stem is cut), so a cut name counts too. ComfyUI numbers from the highest in the
+// folder, not the first gap (folder_paths.get_save_image_path); the folder is read through its descriptor.
+int highestNumber(const FolderFd &dir, const QString &name, const QString &extension) {
+    const int fd = ::openat(dir.fd(), ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    DIR *handle = ::fdopendir(fd);
+    if (!handle) {
+        ::close(fd);
+        return 0;
+    }
+    const QString suffix = QLatin1Char('.') + extension;
+    int highest = 0;
+    while (const dirent *entry = ::readdir(handle)) {
+        const QString file = QFile::decodeName(entry->d_name);
+        if (!file.endsWith(suffix))
+            continue;
+        if (file == numberedName(name, 1, extension)) {
+            highest = std::max(highest, 1);
+            continue;
+        }
+        const QString stem = file.chopped(suffix.size());
+        const qsizetype dash = stem.lastIndexOf(QLatin1Char('-'));
+        if (dash < 0)
+            continue;
+        bool number = false;
+        const int n = stem.mid(dash + 1).toInt(&number);
+        if (number && n >= 2 && n <= kLastNumber && file == numberedName(name, n, extension))
+            highest = std::max(highest, n);
+    }
+    ::closedir(handle);
+    return highest;
+}
+
+} // namespace
+
+Result<QString> commitAsNew(PartialFile &partial, const FolderFd &dir, const QString &folder, const QString &name, const QString &extension) {
+    // After the highest number in the folder; when another writer takes the number meanwhile, the next one is tried.
+    for (int n = highestNumber(dir, name, extension) + 1; n <= kLastNumber; ++n) {
         const QString target = QDir(folder).filePath(numberedName(name, n, extension));
         const Result<bool> committed = partial.commit(target, Overwrite::Never);
         if (!committed)
@@ -246,7 +312,7 @@ Result<QString> saveAsNew(const SaveLocation &where, const QString &extension, c
     if (const Errors written = partial.write(bytes, QDir(where.folder).filePath(numberedName(where.name, 1, extension)));
         hasErrors(written))
         return written;
-    return commitAsNew(partial, where.folder, where.name, extension);
+    return commitAsNew(partial, *where.dir, where.folder, where.name, extension);
 }
 
 } // namespace fugue::nodes

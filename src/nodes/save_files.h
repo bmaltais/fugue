@@ -2,7 +2,7 @@
 
 // What every Save node shares (Save Image, Save Video, Save Audio; spec 14.1, 14.2): the file name
 // and folder inputs checked and resolved the same way, the workflow text a file may carry, and the
-// rule that a save takes the first free numbered name and never overwrites a file.
+// rule that a save takes the number after the highest one in the folder and never overwrites a file.
 
 #include <memory>
 
@@ -57,15 +57,16 @@ Errors saveLocationProblems(const NodeContext &context, const QString &extension
 // for none, and empty with a warning when the run did not start from a document (a compiled graph).
 Result<QByteArray> workflowToEmbed(const NodeContext &context, const QString &embed, const QString &what);
 
-// The names a save tries in turn: `<name>.<ext>`, then `<name>-2.<ext>`, `-3`, ...
+// The names a save numbers: `<name>.<ext>`, then `<name>-2.<ext>`, `-3`, ...
 QString numberedName(const QString &name, int n, const QString &extension);
 
-// Gives `partial` (already written whole) the first free numbered name in `folder` and returns its
-// path (`folder` names it for the result; the file goes through the folder `partial` was made in). The name is claimed in the same step as the file appears, so a save never overwrites a file
+// Gives `partial` (already written whole) the number after the highest one `name` has in `dir` (an empty folder: the
+// plain name; `x` and `x-3`: `x-4`, ComfyUI's counter, 2.7) and returns its path (`folder` names it for the result;
+// the file goes through `dir`, the folder `partial` was made in). The name is claimed in the same step as the file appears, so a save never overwrites a file
 // (it may be the user's), not even one another Save node wrote a moment before.
-Result<QString> commitAsNew(PartialFile &partial, const QString &folder, const QString &name, const QString &extension);
+Result<QString> commitAsNew(PartialFile &partial, const FolderFd &dir, const QString &folder, const QString &name, const QString &extension);
 
-// Writes `bytes` under the first free numbered name in `where` and returns its path.
+// Writes `bytes` under the next number of the name in `where` and returns its path.
 // ffmpeg names the file it writes by what it was given, `/proc/<pid>/fd/<n>` (PartialFile::path), which
 // means nothing to a person: in each message and hint of `errors`, `opened` is replaced by `shown`, the
 // file the person asked for.
