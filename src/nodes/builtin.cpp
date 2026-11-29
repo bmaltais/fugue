@@ -37,6 +37,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addImageSizeKernels(kernels);
     addDrawTextKernels(kernels);
     addImageGridKernels(kernels);
+    addCollageKernels(kernels);
     addLutKernels(kernels);
     addMaskKernels(kernels);
     addMediaGenerationKernels(kernels);
