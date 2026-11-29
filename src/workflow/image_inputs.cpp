@@ -622,6 +622,21 @@ bool ImageInputs::take(const QStringList &files, const QString &replace, QPointF
         emit message(tr("The file of this node comes from a link; take the link out to paste an image."));
         return false;
     }
+    // An input a group's card sets takes no value here: nothing would run it. The parts that run still apply, and the message names
+    // the part refused.
+    QString fileProblem, maskProblem;
+    if (!replace.isEmpty()) {
+        fileProblem = m_canvas->setOnGroupProblem(replace, replaceInput);
+        if (!mask.isEmpty())
+            maskProblem = m_canvas->setOnGroupProblem(replace, QStringLiteral("mask"));
+        for (const QString &problem : {fileProblem, maskProblem})
+            if (!problem.isEmpty())
+                emit message(problem);
+        const bool maskRuns = !mask.isEmpty() && maskProblem.isEmpty()
+                              && m_canvas->scopeDocument().graph.nodes.value(replace).type == QLatin1String(loadImageType);
+        if (!fileProblem.isEmpty() && !maskRuns)
+            return false;
+    }
     // Several images are several nodes, one step in all.
     m_canvas->beginEdit();
     QStringList nodes;
@@ -636,8 +651,9 @@ bool ImageInputs::take(const QStringList &files, const QString &replace, QPointF
         if (node.isEmpty())
             continue;
         Document document = m_canvas->scopeDocument();
-        document.graph.nodes[node].inputs.insert(input, InputValue::literal(files.at(i)));
-        if (i == 0 && !mask.isEmpty() && document.graph.nodes.value(node).type == QLatin1String(loadImageType))
+        if (i != 0 || fileProblem.isEmpty())
+            document.graph.nodes[node].inputs.insert(input, InputValue::literal(files.at(i)));
+        if (i == 0 && !mask.isEmpty() && maskProblem.isEmpty() && document.graph.nodes.value(node).type == QLatin1String(loadImageType))
             document.graph.nodes[node].inputs.insert(QStringLiteral("mask"), InputValue::literal(mask));
         m_canvas->commit(document, {});
         nodes.append(node);

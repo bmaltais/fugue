@@ -36,8 +36,11 @@ Rectangle {
 
     readonly property string name: port.name
     readonly property string kind: port.widgetType !== undefined ? port.widgetType : ""
-    readonly property bool linked: port.wired
-    readonly property bool editable: kind !== "" && !linked
+    readonly property bool linked: port.wired && port.setOnGroup !== true // a wire inside is not used while the group sets the value
+    // Inside a group, an input an exposed input drives takes the value set on the group (the instance entered's, else the exposed input's
+    // default), so the face shows that, read only; a click goes up to the group's card, where it is set (spec 5.4).
+    readonly property bool onGroup: port.setOnGroup === true
+    readonly property bool editable: kind !== "" && !linked && !onGroup
     // Fields typed into; Tab moves between them.
     readonly property bool typed: ["spin", "slider", "seed", "line", "multiline", "file", "folder", "color"]
                                   .indexOf(kind) >= 0
@@ -87,6 +90,9 @@ Rectangle {
     readonly property string valueText: {
         if (linked)
             return edits.source(nodeId, name)
+        if (onGroup)
+            return port.setOnGroupLinked === true ? qsTr("Group: wired")
+                 : qsTr("Group: %1").arg(port.value !== undefined ? port.value : "")
         if (kind === "canvas" && canvasId === "")
             return qsTr("Active canvas")
         if (kind === "canvas")
@@ -181,12 +187,12 @@ Rectangle {
                ? Text.ElideMiddle : Text.ElideRight
         textFormat: Text.PlainText
         color: root.hashing.error !== undefined || root.canvasMissing ? root.look.error
-               : root.linked || root.isDefault || root.kind === "model" && root.literal === undefined
+               : root.linked || root.onGroup || root.isDefault || root.kind === "model" && root.literal === undefined
                  || root.kind === "canvas" && root.canvasId === ""
                ? root.look.label : root.look.text
         font.pixelSize: root.labelPx
         font.weight: root.tall ? Font.Normal : Font.Medium
-        font.italic: root.linked
+        font.italic: root.linked || root.onGroup
         font.features: { "tnum": 1 }
     }
     // "+N lines" at the right of the caption line while a multiline well cuts its text (#715): MoreLines.qml, made the first time
@@ -266,10 +272,11 @@ Rectangle {
         id: mouse
         objectName: "widgetMouse"
         anchors.fill: parent
-        enabled: root.editable && !root.editingText
-        hoverEnabled: root.kind === "spin" || root.tall
+        enabled: (root.editable || root.onGroup) && !root.editingText
+        hoverEnabled: !root.onGroup && (root.kind === "spin" || root.tall)
         preventStealing: true
-        cursorShape: root.kind === "spin" || root.kind === "slider" ? Qt.SizeHorCursor
+        cursorShape: root.onGroup ? Qt.PointingHandCursor
+                   : root.kind === "spin" || root.kind === "slider" ? Qt.SizeHorCursor
                    : root.typed ? Qt.IBeamCursor : Qt.PointingHandCursor
         property real pressX: 0
         property real startNumber: 0
@@ -293,7 +300,7 @@ Rectangle {
             dragging = false
         }
         onPositionChanged: event => {
-            if (!pressed || (root.kind !== "spin" && root.kind !== "slider"))
+            if (!pressed || root.onGroup || (root.kind !== "spin" && root.kind !== "slider"))
                 return
             if (!dragging && Math.abs(event.x - pressX) < Application.styleHints.startDragDistance)
                 return
@@ -324,6 +331,11 @@ Rectangle {
 
     // x, y: where the press was in the well; a multiline field puts its caret there (a Tab into it has none: the caret goes to the end).
     function clicked(x, y) {
+        if (onGroup) {
+            if (canvasView)
+                canvasView.model.groups.leaveGroup() // up to the group's card, selected
+            return
+        }
         const buttons = pasteable ? pasteWidth + pad : 0
         const atEnd = x > width - glyphZone - buttons && x <= width - buttons
         switch (kind) {

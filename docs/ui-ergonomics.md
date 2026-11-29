@@ -116,6 +116,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-28 An inner input an exposed input drives is read only: "Set on the group" (owner report; decided by the UI agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/canvas/widgets/InputWidget.qml` (`onGroup`), `CanvasModel::groupSet` (`canvas_scope.cpp`), `WidgetEdit::setOnGroup`.
+- Old: inside a group, an inner Sampler's Seed fed by an exposed input showed an editable well with its own stored value (and the dice); the run used the value on the group's card, so an edit inside did nothing and nothing said so (a RunPod run came out the same).
+- New: that row is the linked look (dimmed, italic, no glyph) reading "Group: <value>" (short, so the value is not cut on a narrow card; the hover help says "Set on the group, not here"), the value the run is given (the entered instance's, else the exposed input's default); a click leaves the group with its card selected. Edits, Randomize, Lock and Unset on it are refused with a reason. With no value on the card and no default, the node's own value runs and the widget stays editable.
+- Why read only and not edit-through: one place holds the value (the card), so Randomize, Lock, increment and the run's "seed used" already act on it; edit-through would add a second writer across levels, and an edit in a definition would silently be an edit of one instance. Blender draws a socket linked from the Group Input with no value field (`drawnode.cc`, `is_logically_linked`); ComfyUI's frontend ADR 0056 makes the subgraph boundary edit the entering host's widget and refuses interior defaults ("breaks host isolation"). Both keep one owner for the value.
+- Rules met: Floor (the row keeps its height and the well's 24px+ target), Words (names where the value is set), Contrast (the linked input's colours).
+- Not checked by a person: the click in the real window.
+
 ### 2026-11-29 RunPod GPUs: one summary row and a picker (search, filters, sortable table, ordered choice) (owner report; decided by the UI agent, confidence medium-high, the owner's to overturn)
 
 - Owner (2026-11-29, with RunPod's real catalog): "That list of GPUs is not great... is there not a better way to let the user pick GPU types instead of dumping them all in one place? It is cluttering the settings with no possibility of collapsing the section. Look for best UI practices for a component like this." Then: "Search would also be nice to reduce the list."

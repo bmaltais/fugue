@@ -304,6 +304,19 @@ public:
     QString scopePath() const { return m_scope.join(QLatin1Char('/')); }
     // The id of the group whose inside is shown, empty at the top.
     QString scopeGroup() const;
+    // What the group's exposed inputs do to an inner input of the level shown (spec 5.4, as Compiler::effective reads them): the value
+    // the run gives it is the instance entered's (an outer level's wins over it), else the exposed input's default; what is written on
+    // the inner node itself is not used. Nothing when no exposed input drives it, or none gives a value (the node's own then runs).
+    struct GroupSet {
+        fugue::InputValue value;
+        bool isDefault = false;  // the exposed input's default, not a value an instance holds
+        QStringList level;       // where it is set: the instance ids around the node holding the card input
+        QString node;            // the instance, and the group input on it, that hold the value
+        QString input;
+    };
+    std::optional<GroupSet> groupSet(const QString &node, const QString &input) const;
+    // Why an input of the level shown cannot be edited there (groupSet), in words naming the card; empty when it can.
+    QString setOnGroupProblem(const QString &node, const QString &input) const;
     // Whether an instance of this group of the workflow may be added to the level shown (not
     // when the level is inside it, 5.2).
     bool canAddGroup(const QString &group) const { return canHoldGroup(m_document, group); }
@@ -1013,6 +1026,11 @@ private:
 
     // The whole workflow while a group is entered (its entered level is stale: m_document has
     // it); m_scope the instances entered, m_outerViews the view of each level left behind.
+    // groupSet against another workflow `root`, with `stored` the inner node's own value; and every group-set input of the level shown
+    // (as "node.input" -> its value), to see which rows a change of the instance's values reaches.
+    std::optional<GroupSet> groupSetIn(const fugue::Document &root, const QString &node, const QString &input,
+                                       const fugue::InputValue &stored) const;
+    QHash<QString, QString> groupHeld(const fugue::Document &root) const;
     fugue::Document m_root;
     QStringList m_scope;
     std::vector<QVariantMap> m_outerViews;
