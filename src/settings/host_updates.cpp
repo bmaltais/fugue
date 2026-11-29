@@ -17,11 +17,12 @@ namespace {
 
 // The new helper answers: a describe of the entry as it will be saved. An ssh host's session is started again first, or the helper
 // that answers would be the old program the session still runs.
-void verifyUpdated(const ProviderInstance &candidate, std::function<void(const Errors &)> done) {
+void verifyUpdated(const ProviderInstance &candidate, std::function<void(const Result<Description> &)> done) {
     if (candidate.type == QLatin1String("ssh")) {
         SshSession::forHost(sshHostOf(candidate))->restart();
         checkSshHost(candidate, [done = std::move(done)](const SshCheck &check) {
-            done(check.ok ? Errors() : Errors{makeError(QStringLiteral("provider_unreachable"), check.text, check.hint)});
+            done(check.ok && check.described ? Result<Description>(*check.described)
+                                             : Result<Description>(makeError(QStringLiteral("provider_unreachable"), check.text, check.hint)));
         });
         return;
     }
@@ -31,10 +32,10 @@ void verifyUpdated(const ProviderInstance &candidate, std::function<void(const E
         probePairedHelpers({candidate}, [candidate, done, attempt, tries](const QMap<QString, Description> &answered) {
             if (answered.contains(candidate.name) || tries >= 5) {
                 const auto finish = std::exchange(*attempt, nullptr); // ends the cycle; this callback holds its own copies
-                done(answered.contains(candidate.name) ? Errors()
-                                                       : Errors{makeError(QStringLiteral("provider_unreachable"),
-                                                                          QCoreApplication::translate("fugue::HostUpdates", "The new helper does not answer at %1.").arg(candidate.address),
-                                                                          QCoreApplication::translate("fugue::HostUpdates", "On the host: journalctl --user -u fugue-helper."))});
+                done(answered.contains(candidate.name) ? Result<Description>(answered.value(candidate.name))
+                                                       : Result<Description>(makeError(QStringLiteral("provider_unreachable"),
+                                                                                       QCoreApplication::translate("fugue::HostUpdates", "The new helper does not answer at %1.").arg(candidate.address),
+                                                                                       QCoreApplication::translate("fugue::HostUpdates", "On the host: journalctl --user -u fugue-helper."))));
                 return;
             }
             QTimer::singleShot(5000, [attempt, tries] {
@@ -53,6 +54,8 @@ HostUpdates::HostUpdates(Seams seams, QObject *parent) : QObject(parent), m_seam
         m_seams.known = [](const ProviderInstance &instance) { return rememberedPairedHelperBuild(instance); };
     if (!m_seams.automatic)
         m_seams.automatic = [] { return false; };
+    if (!m_seams.busy)
+        m_seams.busy = [] { return true; };
     if (!m_seams.pins)
         m_seams.pins = thisFugueEnginePins();
     if (!m_seams.source) {
@@ -80,6 +83,11 @@ HostUpdates::~HostUpdates() {
 
 bool HostUpdates::running() const { return !m_running.isEmpty(); }
 
+void HostUpdates::setBusy(std::function<bool()> busy) {
+    m_seams.busy = busy ? std::move(busy) : [] { return true; };
+    refresh();
+}
+
 void HostUpdates::setHost(const QString &name, const QVariantMap &fields) {
     QVariantMap host = m_hosts.value(name).toMap();
     for (auto it = fields.cbegin(); it != fields.cend(); ++it)
@@ -105,11 +113,13 @@ void HostUpdates::refresh() {
             host.insert(QStringLiteral("state"), QString());
         hosts.insert(instance.name, host);
         const QString tried = instance.name + QLatin1Char('|') + (known ? known->engineFork + QLatin1Char('/') + known->engineGgml : QString());
-        if (offer.offered && m_seams.automatic() && !m_running.contains(instance.name) && !m_autoTried.contains(tried)) {
+        if (offer.offered && m_seams.automatic() && m_running.isEmpty() && automatic.isEmpty() && !m_seams.busy() && !m_autoTried.contains(tried)) {
             m_autoTried.insert(tried);
             automatic.append({instance, *managed});
         }
     }
+    if (hosts == m_hosts && automatic.isEmpty())
+        return; // asked often (the run queue's changes): nothing to show again
     m_hosts = hosts;
     emit changed();
     for (const auto &[instance, managed] : std::as_const(automatic))
@@ -129,7 +139,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
     const QString name = instance.name;
     m_running.insert(name);
     setHost(name, {{"state", "running"}, {"text", tr("Checking the signed helper build…")}, {"hint", QString()}});
-    QThread *thread = QThread::create([this, instance, managed, name, seams = m_seams, stopping = m_stopping] {
+    QThread *thread = QThread::create([this, instance, managed, name, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
         const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
         const auto say = [this, name](const QString &text) {
             QMetaObject::invokeMethod(this, [this, name, text] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
@@ -145,12 +155,13 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             callbacks.cancelled = cancelled;
             callbacks.stepStarted = [&say](int index, const PairStep &step) { say(index < 0 ? tr("Putting the previous helper back…") : step.title); };
             // The check runs on the window's thread (its providers and sessions live there); this thread waits for it, or for the quit.
-            callbacks.verify = [this, &seams, &cancelled](const ProviderInstance &candidate) -> Errors {
+            callbacks.verify = [this, &seams, &cancelled, &pins, &name](const ProviderInstance &candidate) -> Errors {
                 auto verdict = std::make_shared<Errors>();
                 auto answered = std::make_shared<QSemaphore>();
-                QMetaObject::invokeMethod(this, [candidate, verdict, answered, verify = seams.verify] {
-                    verify(candidate, [verdict, answered](const Errors &errors) {
-                        *verdict = errors;
+                QMetaObject::invokeMethod(this, [candidate, verdict, answered, verify = seams.verify, pins, name] {
+                    verify(candidate, [verdict, answered, pins, name](const Result<Description> &described) {
+                        // It must answer, and as the build the update installed: another build is a failure, and is put back.
+                        *verdict = described ? updatedBuildProblems(name, described.value(), pins) : described.errors();
                         answered->release();
                     });
                 }, Qt::QueuedConnection);
@@ -159,7 +170,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                         return Errors{makeError(QStringLiteral("cancelled"), tr("Fugue was closed before the new helper answered."))};
                 return *verdict;
             };
-            outcome = updateManagedHelper(helperUpdateOptions(instance, managed, source.value()), *shell, seams.providersPath, callbacks);
+            outcome = updateManagedHelper(instance, helperUpdateOptions(instance, managed, source.value()), *shell, seams.providersPath, callbacks);
         }
         QMetaObject::invokeMethod(this, [this, name, outcome] {
             m_running.remove(name);

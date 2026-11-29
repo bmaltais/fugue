@@ -7,7 +7,9 @@
 // What a host's helper is comes from what it last said (rememberedPairedHelperBuild: a run, a Test, a probe), so opening Settings never
 // opens an ssh session only to ask. An offer is made for a managed, enabled host whose last answer is another engine build; with
 // update_hosts on, refresh() starts the update itself, once per host and build in a process, so a host whose update fails is not
-// tried in a loop.
+// tried in a loop, and only while this Fugue has no run going or waiting (`busy`; until the window says how to know, it is never
+// idle, so nothing starts before the run queue is read). An update holds the host's PairHostLock, so it never overlaps a `fugue
+// pair`, and it counts as done only when the new helper answers with this build's pins; another build is put back.
 
 #include <QObject>
 #include <QSet>
@@ -36,13 +38,14 @@ public:
         std::function<QList<ProviderInstance>()> instances;
         std::function<std::optional<Description>(const ProviderInstance &)> known; // what it last said; default rememberedPairedHelperBuild
         std::function<bool()> automatic;                                            // settings.json's update_hosts
+        std::function<bool()> busy; // a run is going or waiting (any host: the queue does not say which); default: always busy
         // The verified source, on the worker thread; default fetchHelperUpdateSource(thisFugueReleaseTag(), pins).
         std::function<Result<SignedRelease>(const std::function<bool()> &cancelled)> source;
         // The shell for a host, on the worker thread; default an SshShell (BatchMode, the entry's jump host).
         std::function<std::unique_ptr<RemoteShell>(const ManagedHost &, const std::function<bool()> &cancelled)> shell;
-        // Whether the new helper answers, called on the window's thread (it may be asynchronous): default a describe of the entry as it
-        // will be saved (a fresh ssh session for an ssh host), asked for up to a minute.
-        std::function<void(const ProviderInstance &candidate, std::function<void(const Errors &)> done)> verify;
+        // What the new helper answers, called on the window's thread (it may be asynchronous): default a describe of the entry as it
+        // will be saved (a fresh ssh session for an ssh host), asked for up to a minute. Its build must then be `pins`.
+        std::function<void(const ProviderInstance &candidate, std::function<void(const Result<Description> &)> done)> verify;
         QString providersPath; // empty: providersPath()
         std::optional<EnginePins> pins;
     };
@@ -56,6 +59,8 @@ public:
     // Updates the host of this entry now (the person's click). Nothing for an entry that is not managed or already updating.
     Q_INVOKABLE void update(const QString &name);
     bool running() const;
+    // How to tell that a run is going or waiting (the window's run queue); refresh() follows.
+    void setBusy(std::function<bool()> busy);
 
 signals:
     void changed();

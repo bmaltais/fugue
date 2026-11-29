@@ -251,6 +251,10 @@ Reply pairHost(const Command &command, Context &context) {
         checkSources(options);
     }
     installStopHandlers();
+    // One pairing or update of this host at a time on this machine (a window's automatic update takes the same lock).
+    const PairHostLock hostLock(host);
+    if (!hostLock.locked())
+        return Reply::failure(hostLock.busy());
     Errors sourceWarnings;
     if (options.source == PairOptions::Source::Release && !options.remove) {
         const QString tag = !thisFugueReleaseTag().isEmpty() ? thisFugueReleaseTag() : QStringLiteral("v") + QStringLiteral(FUGUE_VERSION);

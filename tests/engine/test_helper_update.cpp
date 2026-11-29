@@ -8,6 +8,7 @@
 #include <QtTest>
 
 #include "engine/helper_update.h"
+#include "engine/providers_file.h"
 #include "pairing_fakes.h"
 
 using namespace fugue;
@@ -166,6 +167,13 @@ private slots:
         QVERIFY(!got.ok() && got.error().message.contains(QStringLiteral("release v9")));
     }
 
+    void anUpdateMustAnswerWithTheExpectedBuild() {
+        QVERIFY(updatedBuildProblems(QStringLiteral("gx10"), built(kPins.fork, kPins.ggml), kPins).isEmpty());
+        const Errors other = updatedBuildProblems(QStringLiteral("gx10"), built(QString(40, QLatin1Char('1')), kPins.ggml), kPins);
+        QVERIFY(!other.isEmpty() && other.first().message.contains(QStringLiteral("1111111")));
+        QVERIFY(!updatedBuildProblems(QStringLiteral("gx10"), Description(), kPins).isEmpty());
+    }
+
     // --- the update on a fake host --------------------------------------------------------------------
 
     void fromMainInstallsThenAnUpdateThatDoesNotAnswerIsPutBack() {
@@ -199,7 +207,7 @@ private slots:
         publishMain(github, QStringLiteral("second"));
         Result<SignedRelease> second = fetchHelperMain(kPins, true, m_signer->publicPem(), {}, github.base(QStringLiteral("helper-main")));
         QVERIFY(second.ok());
-        outcome = updateManagedHelper(helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
+        outcome = updateManagedHelper(entry, helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QCOMPARE(hostProgramSays(), QStringLiteral("second"));
         entry = savedEntry();
@@ -211,7 +219,7 @@ private slots:
         PairCallbacks silent;
         silent.verify = [](const ProviderInstance &) { return Errors{makeError(QStringLiteral("provider_unreachable"), QStringLiteral("no answer"))}; };
         silent.confirmRollback = [] { return false; }; // never asked on an update
-        outcome = updateManagedHelper(helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, silent);
+        outcome = updateManagedHelper(entry, helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, silent);
         QVERIFY(!outcome.ok);
         QVERIFY(outcome.rolledBack);
         QCOMPARE(hostProgramSays(), QStringLiteral("second"));
@@ -222,15 +230,43 @@ private slots:
         QByteArray extra = unit;
         extra.replace("--models", "--weird-flag --models");
         fugue_test::writeExecutable(unitPath, extra);
-        outcome = updateManagedHelper(helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
+        outcome = updateManagedHelper(entry, helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
         QVERIFY(!outcome.ok);
         QCOMPARE(outcome.errors.value(0).code, QStringLiteral("needs_confirmation"));
         QCOMPARE(hostProgramSays(), QStringLiteral("second"));
         fugue_test::writeExecutable(unitPath, unit);
 
+        // An address the person edited here is never undone by an update: it is refused, the host and the entry unchanged.
+        {
+            QList<ProviderInstance> all = loadProviderInstances(m_providers).value();
+            for (ProviderInstance &each : all)
+                if (each.name == entry.name)
+                    each.address = QStringLiteral("http://100.64.0.77:9000");
+            QVERIFY(saveProviderInstances(m_providers, all).isEmpty());
+            const ProviderInstance edited = savedEntry();
+            outcome = updateManagedHelper(edited, helperUpdateOptions(edited, *managedHost(edited), second.value()), shell, m_providers, answers);
+            QVERIFY(!outcome.ok);
+            QVERIFY2(outcome.errors.value(0).message.contains(QStringLiteral("was changed after")), qPrintable(outcome.errors.value(0).message));
+            QCOMPARE(savedEntry().address, QStringLiteral("http://100.64.0.77:9000"));
+            for (ProviderInstance &each : all)
+                if (each.name == entry.name)
+                    each.address = entry.address;
+            QVERIFY(saveProviderInstances(m_providers, all).isEmpty());
+        }
+
+        // Another pairing or update of the host holds its lock: refused before the host is read.
+        {
+            const PairHostLock other(QStringLiteral("gx10"));
+            QVERIFY(other.locked());
+            const int before = shell.seen.size();
+            outcome = updateManagedHelper(entry, helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
+            QCOMPARE(outcome.errors.value(0).code, QStringLiteral("host_busy"));
+            QCOMPARE(shell.seen.size(), before);
+        }
+
         // A tarball swapped on GitHub after signing: the host's check against the signed line refuses it before the switch.
         github.put(QStringLiteral("helper-main"), helperAssetName() + QStringLiteral(".tar.zst"), helperTarball(m_dir.path(), QStringLiteral("evil")));
-        outcome = updateManagedHelper(helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
+        outcome = updateManagedHelper(entry, helperUpdateOptions(entry, *managedHost(entry), second.value()), shell, m_providers, answers);
         QVERIFY(!outcome.ok);
         QCOMPARE(hostProgramSays(), QStringLiteral("second"));
     }

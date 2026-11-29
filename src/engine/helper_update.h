@@ -69,10 +69,16 @@ Result<SignedRelease> fetchHelperUpdateSource(const QString &releaseTag, const E
 // `fugue pair` keeps it.
 PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedHost &managed, const SignedRelease &source);
 
-// Reads the host, plans the upgrade and runs it (runPairing, with `callbacks`: its verify is the check that the new helper answers,
-// and a failure from the switch on, or a helper that does not answer, puts the previous one back; confirmRollback is not asked).
-// Refused before anything changes: a host where the helper is not installed any more, a plan that needs a person (model folders, an
-// address off the tailnet, unit arguments the rewrite would drop), and any plan problem.
-PairOutcome updateManagedHelper(const PairOptions &options, RemoteShell &shell, const QString &providersPath, PairCallbacks callbacks);
+// Reads the host, plans the upgrade of `instance` and runs it (runPairing, with `callbacks`: its verify is the check that the new
+// helper answers with the expected build, and a failure from the switch on, or a verify error, puts the previous one back;
+// confirmRollback is not asked). It holds the host's PairHostLock (`host_busy` when another pairing or update has it). Refused before
+// anything changes: a host where the helper is not installed any more, a plan that needs a person (model folders, an address off the
+// tailnet, unit arguments the rewrite would drop), an entry whose address is not the one the update would write (the person edited it:
+// an update never undoes that; `fugue pair` in a terminal settles it), and any plan problem.
+PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
+                                PairCallbacks callbacks);
+
+// After an update: the helper must report `expected` (an update that answers with another build is a failure, and is put back).
+Errors updatedBuildProblems(const QString &name, const Description &described, const EnginePins &expected);
 
 } // namespace fugue

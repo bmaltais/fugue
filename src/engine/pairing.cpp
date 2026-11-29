@@ -3,7 +3,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QCryptographicHash>
 #include <QHostAddress>
+#include <QLockFile>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 
+#include "engine/paths.h"
 #include "engine/providers_file.h"
 #include "engine/remote_consent.h"
 #include "engine/sandbox.h"
@@ -1328,6 +1331,25 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
     outcome.ok = true;
     outcome.provider = outcome.removed ? ProviderInstance() : provider;
     return outcome;
+}
+
+PairHostLock::PairHostLock(const QString &host) : m_host(host) {
+    const QString dir = stateDir() + QStringLiteral("/pair-locks");
+    QDir().mkpath(dir);
+    const QString name = QString::fromLatin1(QCryptographicHash::hash(host.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+    m_file = std::make_unique<QLockFile>(dir + QLatin1Char('/') + name + QStringLiteral(".lock"));
+    m_file->setStaleLockTime(0); // only a dead process's lock is stale: a pairing can take an hour (a build on the host)
+    m_locked = m_file->tryLock(0);
+}
+
+PairHostLock::~PairHostLock() {
+    if (m_locked)
+        m_file->unlock();
+}
+
+Error PairHostLock::busy() const {
+    return problem(QStringLiteral("host_busy"), QStringLiteral("Another `fugue pair` or update of %1 is running on this machine.").arg(show(m_host)),
+                   QStringLiteral("Nothing was changed. Wait for it to end, then run this again."));
 }
 
 } // namespace fugue

@@ -87,8 +87,9 @@ private slots:
         publish(QStringLiteral("new"));
     }
 
-    void anAutomaticUpdateThatDoesNotAnswerIsPutBackOnceThenTheClickWorks() {
-        bool answers = false;
+    void automaticOnlyWhenOnAndIdleAWrongBuildIsPutBackOnceThenTheClickWorks() {
+        bool automatic = false, busy = true;
+        EnginePins answered{QString(40, QLatin1Char('1')), kPins.ggml}; // the new helper answers, as another build
         int shells = 0;
         HostUpdates::Seams seams;
         seams.instances = [this] { return entries(); };
@@ -99,7 +100,8 @@ private slots:
             old.engineGgml = kPins.ggml;
             return std::optional<Description>(old);
         };
-        seams.automatic = [] { return true; };
+        seams.automatic = [&automatic] { return automatic; };
+        seams.busy = [&busy] { return busy; };
         seams.pins = kPins;
         seams.source = [this](const std::function<bool()> &cancelled) {
             return fetchHelperMain(kPins, true, m_signer->publicPem(), cancelled, m_github->base(QStringLiteral("helper-main")));
@@ -108,20 +110,35 @@ private slots:
             ++shells;
             return managed.host == QLatin1String("gx10") ? std::make_unique<ScratchShell>(m_home, m_bin) : nullptr;
         };
-        seams.verify = [&answers](const ProviderInstance &, std::function<void(const Errors &)> done) {
-            QTimer::singleShot(0, [done, &answers] { done(answers ? Errors() : Errors{makeError(QStringLiteral("provider_unreachable"), QStringLiteral("no answer"))}); });
+        seams.verify = [&answered](const ProviderInstance &, std::function<void(const Result<Description> &)> done) {
+            QTimer::singleShot(0, [done, &answered] {
+                Description said;
+                said.engineFork = answered.fork;
+                said.engineGgml = answered.ggml;
+                done(said);
+            });
         };
         seams.providersPath = m_providers;
         HostUpdates updates(seams);
         QSignalSpy finished(&updates, &HostUpdates::finished);
 
+        // update_hosts off: offered, never started. The hand-made entry is never offered, never touched.
         updates.refresh();
-        // The hand-made entry is never offered, never touched.
         QVERIFY(!updates.hosts().contains(QStringLiteral("box")));
         QVERIFY(updates.hosts().value(QStringLiteral("gx10")).toMap().value("offered").toBool());
+        QVERIFY(!updates.running());
+        // On, but a run is going or waiting: still nothing.
+        automatic = true;
+        updates.refresh();
+        QVERIFY(!updates.running());
+        QCOMPARE(shells, 0);
+        // Idle: it starts. The new helper answers as another build than the update installed: a failure, put back.
+        busy = false;
+        updates.refresh();
+        QVERIFY(updates.running());
         QVERIFY(finished.wait(30000));
         QCOMPARE(finished.first().value(1).toBool(), false);
-        QVariantMap gx10 = updates.hosts().value(QStringLiteral("gx10")).toMap();
+        const QVariantMap gx10 = updates.hosts().value(QStringLiteral("gx10")).toMap();
         QCOMPARE(gx10.value("state").toString(), QStringLiteral("error"));
         QVERIFY2(gx10.value("text").toString().contains(QStringLiteral("put back")), qPrintable(gx10.value("text").toString()));
         QCOMPARE(hostProgramSays(), QStringLiteral("old"));
@@ -129,12 +146,11 @@ private slots:
 
         // Asked again with the same build: the automatic update is not tried in a loop.
         updates.refresh();
-        QTest::qWait(100);
-        QCOMPARE(shells, 1);
         QVERIFY(!updates.running());
+        QCOMPARE(shells, 1);
 
-        // The person's click, with a helper that answers.
-        answers = true;
+        // The person's click, with a helper that answers as this build.
+        answered = kPins;
         updates.update(QStringLiteral("gx10"));
         QVERIFY(updates.running());
         QVERIFY(finished.wait(30000));
@@ -145,6 +161,25 @@ private slots:
         updates.update(QStringLiteral("box"));
         QVERIFY(!updates.running());
         QCOMPARE(shells, 2);
+    }
+
+    // Without a way to tell the window's runs (before the run queue is read), nothing starts on its own.
+    void nothingStartsBeforeTheWindowSaysItIsIdle() {
+        HostUpdates::Seams seams;
+        seams.instances = [this] { return entries(); };
+        seams.known = [](const ProviderInstance &) { return std::optional<Description>(Description()); };
+        seams.automatic = [] { return true; };
+        seams.pins = kPins;
+        int sources = 0;
+        seams.source = [&sources](const std::function<bool()> &) {
+            ++sources;
+            return Result<SignedRelease>(makeError(QStringLiteral("usage"), QStringLiteral("not here")));
+        };
+        HostUpdates updates(seams);
+        updates.refresh();
+        QVERIFY(updates.hosts().value(QStringLiteral("gx10")).toMap().value("offered").toBool());
+        QVERIFY(!updates.running());
+        QCOMPARE(sources, 0);
     }
 };
 

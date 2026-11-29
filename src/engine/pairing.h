@@ -18,6 +18,9 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
+
+class QLockFile;
 
 #include "engine/error.h"
 #include "engine/providers.h"
@@ -248,5 +251,21 @@ struct PairOutcome {
 // when the helper starts but does not answer. `rolledBack` of the outcome is false when there was nothing to go back to.
 PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const PairCallbacks &callbacks = {});
 PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &providersPath, const PairCallbacks &callbacks = {});
+
+// One `fugue pair` or host update (engine/helper_update.h) of a host at a time on this machine, across processes: a lock file in the
+// state folder, by host. Held while the object lives; a lock left by a process that died is taken over.
+class PairHostLock {
+public:
+    explicit PairHostLock(const QString &host);
+    ~PairHostLock();
+    bool locked() const { return m_locked; }
+    // `host_busy`, for a lock that could not be taken.
+    Error busy() const;
+
+private:
+    QString m_host;
+    std::unique_ptr<QLockFile> m_file;
+    bool m_locked = false;
+};
 
 } // namespace fugue

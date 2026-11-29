@@ -119,8 +119,14 @@ PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedH
     return options;
 }
 
-PairOutcome updateManagedHelper(const PairOptions &options, RemoteShell &shell, const QString &providersPath, PairCallbacks callbacks) {
+PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
+                                PairCallbacks callbacks) {
     PairOutcome refused;
+    const PairHostLock lock(options.host);
+    if (!lock.locked()) {
+        refused.errors << lock.busy();
+        return refused;
+    }
     const auto refuse = [&](const QString &message) {
         refused.errors << makeError(QStringLiteral("needs_confirmation"), message,
                                     QStringLiteral("Nothing was changed. Run `fugue pair %1%2` in a terminal to settle it.").arg(options.ssh ? QStringLiteral("--ssh ") : QString(), options.host));
@@ -143,8 +149,21 @@ PairOutcome updateManagedHelper(const PairOptions &options, RemoteShell &shell, 
         return refuse(QStringLiteral("Updating %1 needs a person to choose its model folders or its address.").arg(options.host));
     if (plan.mode != QLatin1String("upgrade"))
         return refuse(QStringLiteral("Fugue's helper is not installed on %1 any more, so there is nothing to update.").arg(options.host));
+    if (plan.provider.address != instance.address)
+        return refuse(QStringLiteral("%1's address here (%2) is not the one an update would write (%3): it was changed after `fugue pair` set it up.")
+                          .arg(instance.name, sandbox::printable(instance.address), plan.provider.address));
     callbacks.confirmRollback = nullptr; // a helper that does not answer is always put back
     return runPairing(plan, shell, providersPath, callbacks);
+}
+
+Errors updatedBuildProblems(const QString &name, const Description &described, const EnginePins &expected) {
+    if (!expected.fork.isEmpty() && described.engineFork == expected.fork && described.engineGgml == expected.ggml)
+        return {};
+    return {makeError(QStringLiteral("setup_failed"),
+                      QStringLiteral("After the update %1's helper reports engine %2 with ggml %3, not %4 with %5.")
+                          .arg(name, described.engineFork.isEmpty() ? QStringLiteral("(none)") : described.engineFork.left(7), described.engineGgml.left(7),
+                               expected.fork.left(7), expected.ggml.left(7)),
+                      QStringLiteral("The previous helper is put back. Run `fugue pair` for the host in a terminal to look at it."))};
 }
 
 } // namespace fugue
