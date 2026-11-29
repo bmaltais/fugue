@@ -135,20 +135,28 @@ void RunPodModel::loadGpus(const QString &name) {
     m_gpusAsked = RunPodSecrets().apiKey() + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud;
     emit gpusChanged();
     pod->gpus([this, name](const Result<QList<RunPodGpu>> &list) {
-        m_gpus.clear();
-        m_catalog.clear();
+        if (!list && m_pickerFor.isEmpty()) { // the picker open keeps what it has; the row shows the failure
+            m_gpus.clear();
+            m_catalog.clear();
+        }
         if (!list) {
             m_gpusState = QStringLiteral("failed");
             say(list.errors().first().message);
             emit gpusChanged();
+            emit dataCentersChanged();
             return;
         }
+        m_gpus.clear();
+        m_catalog.clear();
         m_gpusState.clear();
         m_catalog = list.value();
         for (const RunPodGpu &gpu : list.value())
             m_gpus.append(QVariantMap{{"id", gpu.id}, {"name", gpu.name}, {"memoryGb", gpu.memoryGb}, {"price", gpu.pricePerHour},
                                       {"priceText", tr("%1 per hour").arg(moneyText(gpu.pricePerHour))}, {"availability", gpu.availability}});
         emit gpusChanged();
+        emit dataCentersChanged();
+        if (!m_pickerFor.isEmpty())
+            m_picker.reload(catalogFor(m_pickerFor));
         // A new instance starts with a sensible GPU, so key and Start is the whole setup; once only, so a list cleared on purpose stays empty.
         RunPod *pod = manager(name);
         if (pod && RunPodSettings::fromInstance(pod->instance()).gpus.isEmpty() && !m_defaulted.contains(name)) {
@@ -164,9 +172,103 @@ void RunPodModel::ensureGpus(const QString &name) {
     const QString key = RunPodSecrets().apiKey();
     if (!pod || key.isEmpty() || m_gpusState == QLatin1String("loading"))
         return;
+    if (m_dcAsked != key && m_dcState != QLatin1String("loading"))
+        loadDataCenters(name); // the data centers hold for the key only: any cloud
     if (m_gpusAsked == key + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud)
         return; // loaded, or failed, for this key and cloud: the refresh asks again
     loadGpus(name);
+}
+
+void RunPodModel::loadDataCenters(const QString &name) {
+    RunPod *pod = manager(name);
+    if (!pod)
+        return;
+    m_dcState = QStringLiteral("loading");
+    m_dcAsked = RunPodSecrets().apiKey();
+    emit dataCentersChanged();
+    pod->dataCenters([this](const Result<QList<RunPodDataCenter>> &list) {
+        if (!list) {
+            m_dcState = QStringLiteral("failed");
+            m_dcMessage = list.errors().first().message;
+            if (m_pickerFor.isEmpty())
+                m_dataCenters.clear();
+        } else {
+            m_dcState.clear();
+            m_dcMessage.clear();
+            m_dataCenters = list.value();
+        }
+        emit dataCentersChanged();
+        emit gpusChanged(); // the stock a row's GPU line may show
+        if (!m_pickerFor.isEmpty())
+            m_picker.reload(catalogFor(m_pickerFor));
+    });
+}
+
+const RunPodDataCenter *RunPodModel::dataCenterOf(const QString &name) const {
+    RunPod *pod = manager(name);
+    return pod ? findDataCenter(m_dataCenters, RunPodSettings::fromInstance(pod->instance()).dataCenter) : nullptr;
+}
+
+QList<RunPodGpu> RunPodModel::catalogFor(const QString &name) const { return gpusAt(m_catalog, dataCenterOf(name)); }
+
+QString RunPodModel::pickerProblem() const {
+    QStringList problems;
+    if (m_gpusState == QLatin1String("failed"))
+        problems << m_message;
+    if (m_dcState == QLatin1String("failed"))
+        problems << m_dcMessage;
+    return problems.join(QLatin1Char(' '));
+}
+
+void RunPodModel::refreshPicker(const QString &name) {
+    if (!manager(name) || RunPodSecrets().apiKey().isEmpty())
+        return;
+    if (m_gpusState != QLatin1String("loading"))
+        loadGpus(name);
+    if (m_dcState != QLatin1String("loading"))
+        loadDataCenters(name);
+}
+
+void RunPodModel::closePicker() { m_pickerFor.clear(); }
+
+void RunPodModel::openDataCenterPicker(const QString &name, bool volumeOnly) {
+    RunPod *pod = manager(name);
+    if (!pod)
+        return;
+    const RunPodSettings settings = RunPodSettings::fromInstance(pod->instance());
+    m_dcPicker.open(m_dataCenters, m_catalog, settings.gpus, settings.dataCenter, volumeOnly);
+}
+
+QString RunPodModel::dataCenterLine(const QString &name) const {
+    RunPod *pod = manager(name);
+    if (!pod)
+        return {};
+    const RunPodSettings settings = RunPodSettings::fromInstance(pod->instance());
+    if (settings.dataCenter.isEmpty())
+        return tr("Any data center: RunPod places the pod where a chosen GPU is free");
+    const RunPodDataCenter *dc = findDataCenter(m_dataCenters, settings.dataCenter);
+    if (!dc)
+        return m_dcState == QLatin1String("loading") ? tr("%1 · asking RunPod about it…").arg(settings.dataCenter) : settings.dataCenter;
+    QStringList parts{dc->id};
+    parts << (dc->regionText().isEmpty() ? dc->name : tr("%1, %2").arg(dc->name, dc->regionText()));
+    if (const QString stock = RunPodDataCenterPicker::stockHint(*dc, m_catalog, settings.gpus); !stock.isEmpty())
+        parts << stock;
+    return parts.join(QStringLiteral(" · "));
+}
+
+QString RunPodModel::dataCenterProblem(const QString &name) const {
+    RunPod *pod = manager(name);
+    if (!pod)
+        return {};
+    const RunPodSettings settings = RunPodSettings::fromInstance(pod->instance());
+    if (settings.dataCenter.isEmpty() || m_dataCenters.isEmpty())
+        return {};
+    const RunPodDataCenter *dc = findDataCenter(m_dataCenters, settings.dataCenter);
+    if (!dc)
+        return tr("RunPod does not list the data center %1 now. A start asks for it anyway.").arg(settings.dataCenter);
+    if (!settings.gpus.isEmpty() && outOfStock(dc, settings.gpus).size() == settings.gpus.size())
+        return tr("None of your GPUs has stock in %1 now: a start would be refused. Choose another data center or other GPUs.").arg(dc->id);
+    return {};
 }
 
 QString RunPodModel::gpuSummary(const QString &name) const {
@@ -175,8 +277,10 @@ QString RunPodModel::gpuSummary(const QString &name) const {
 }
 
 void RunPodModel::openPicker(const QString &name) {
-    if (RunPod *pod = manager(name))
-        m_picker.open(m_catalog, RunPodSettings::fromInstance(pod->instance()).gpus);
+    if (RunPod *pod = manager(name)) {
+        m_pickerFor = name;
+        m_picker.open(catalogFor(name), RunPodSettings::fromInstance(pod->instance()).gpus);
+    }
 }
 
 QString RunPodModel::startSummary(const QString &name) const {

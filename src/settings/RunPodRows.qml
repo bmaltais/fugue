@@ -25,6 +25,7 @@ Column {
     signal storageToggled()
     signal advancedToggled()
     signal pickGpus() // Change…: the page opens the picker for this instance
+    signal pickDataCenter(bool volumeOnly) // the data center's Change…, or Create with none: the page opens the picker (DataCenterPickerDialog.qml)
     signal showLog() // Log: the page opens the pod's log (PodLogDialog.qml)
 
     readonly property string podName: provider.name
@@ -43,6 +44,16 @@ Column {
                                          : runpod.gpus.length === 0 ? qsTr("RunPod's list did not come; try the refresh")
                                          : up || held ? qsTr("Stop the pod to change its GPUs")
                                          : confirming ? qsTr("Answer the question below first") : ""
+    readonly property bool hasVolume: fieldValue("volume_id") !== ""
+    readonly property bool dcLocked: hasVolume && fieldValue("datacenter") !== "" // a volume lives in one data center: the pod starts there
+    readonly property string dcLine: { void rows.provider; void rows.runpod.dataCentersState; void rows.runpod.gpus; return rows.runpod.dataCenterLine(rows.podName) }
+    readonly property string dcProblem: { void rows.provider; void rows.runpod.dataCentersState; void rows.runpod.gpus; return rows.runpod.dataCenterProblem(rows.podName) }
+    readonly property string dcRefusal: needsKey ? qsTr("Paste your RunPod key first")
+                                        : dcLocked ? qsTr("Fixed by the network volume; remove the volume to choose another")
+                                        : runpod.dataCentersState === "loading" ? qsTr("Asking RunPod for its data centers…")
+                                        : runpod.dataCenterCount === 0 ? qsTr("RunPod's list did not come; try the refresh")
+                                        : up || held ? qsTr("Stop the pod to change its data center")
+                                        : confirming ? qsTr("Answer the question below first") : ""
     readonly property string summary: { void rows.provider; void rows.runpod.gpus; return rows.runpod.startSummary(rows.podName) }
     // What Start still needs, said where Start is; empty when it can start.
     readonly property string missing: locked ? qsTr("Fix providers.json first")
@@ -108,6 +119,35 @@ Column {
         }
     }
 
+    // --- the data center: Any, or one RunPod lists, with the stock of the chosen GPUs there --------------
+
+    KitRow {
+        objectName: "runpodDataCenterRow"
+        look: rows.look
+        label: qsTr("Data center")
+        hint: rows.needsKey ? qsTr("Any, or one chosen from RunPod's list once the key is in")
+              : rows.dcLocked ? qsTr("%1 · fixed by the network volume").arg(rows.dcLine)
+              : rows.dcLine
+        hintLines: 2
+        KitChip {
+            objectName: "runpodDataCenterChange"
+            look: rows.look
+            text: rows.dcLocked ? qsTr("Fixed") : qsTr("Change…")
+            glyph: rows.dcLocked ? "lock" : ""
+            dimmed: rows.dcRefusal !== ""
+            tip: rows.dcRefusal !== "" ? rows.dcRefusal : qsTr("Choose where the pod starts, with the stock of your GPUs in each")
+            onTapped: if (!dimmed) rows.pickDataCenter(rows.hasVolume)
+        }
+    }
+    KitRow {
+        objectName: "runpodDataCenterProblem"
+        look: rows.look
+        visible: rows.dcProblem !== ""
+        label: qsTr("Data center")
+        hint: rows.dcProblem
+        hintLines: 2
+    }
+
     // --- storage, folded ------------------------------------------------------------------------
 
     KitRow {
@@ -149,22 +189,8 @@ Column {
     KitRow {
         visible: rows.storageOpen
         look: rows.look
-        label: rows.field("datacenter").label
-        hint: rows.field("datacenter").hint
-        hintLines: 2
-        SettingsParts.Field {
-            objectName: "runpodDataCenter"
-            label: rows.field("datacenter").label
-            value: rows.fieldValue("datacenter")
-            placeholder: "EU-RO-1" // an id, not words
-            onCommitted: text => rows.edited("datacenter", text)
-        }
-    }
-    KitRow {
-        visible: rows.storageOpen
-        look: rows.look
         label: qsTr("Make a volume")
-        hint: qsTr("At RunPod, in the data center above: %1 GB is about %2 each month, whether or not a pod runs.").arg(rows.volumeGb).arg(rows.volumeMonthly)
+        hint: qsTr("At RunPod, in the data center chosen above (not Any): %1 GB is about %2 each month, whether or not a pod runs.").arg(rows.volumeGb).arg(rows.volumeMonthly)
         hintLines: 2
         SettingsParts.Field {
             objectName: "runpodVolumeSize"
@@ -177,12 +203,16 @@ Column {
             objectName: "runpodVolumeCreate"
             look: rows.look
             text: rows.confirmVolume ? qsTr("Yes, create for %1 a month").arg(rows.volumeMonthly) : qsTr("Create")
-            dimmed: rows.needsKey || rows.fieldValue("datacenter") === "" || rows.fieldValue("volume_id") !== "" || rows.runpod.volumeBusy
-            tip: rows.needsKey ? qsTr("Paste your RunPod key first") : rows.fieldValue("datacenter") === "" ? qsTr("Fill in the data center first")
-                 : rows.fieldValue("volume_id") !== "" ? qsTr("A volume is set already") : qsTr("Make the volume at RunPod")
+            dimmed: rows.needsKey || rows.hasVolume || rows.runpod.volumeBusy || rows.runpod.dataCentersState === "loading"
+            tip: rows.needsKey ? qsTr("Paste your RunPod key first") : rows.hasVolume ? qsTr("A volume is set already")
+                 : rows.fieldValue("datacenter") === "" ? qsTr("Choose the volume's data center first (not Any)") : qsTr("Make the volume at RunPod")
             onTapped: {
                 if (dimmed)
                     return
+                if (rows.fieldValue("datacenter") === "") {
+                    rows.pickDataCenter(true) // a volume needs a real data center: the picker has no Any
+                    return
+                }
                 if (!rows.confirmVolume) {
                     rows.confirmVolume = true // the first tap names the price; the second makes the volume
                     return

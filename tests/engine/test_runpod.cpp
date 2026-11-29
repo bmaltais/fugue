@@ -50,6 +50,7 @@ struct FakeRunPod {
     QString podStatusOverride;
     int extraPages = 0;      // the list is cursor-paginated: this many more pages follow the first (each with a pod that is a stray)
     bool endlessPages = false; // every page says there is another
+    bool dcCatalog = false;  // GET /v2/catalog/datacenters answers the three data centers below (else 404)
 
     bool start() {
         if (!server.listen())
@@ -115,6 +116,16 @@ struct FakeRunPod {
                 {"id":"NVIDIA A100 80GB PCIe","name":"A100","memory":80,"secure":true,"price":{"secure":1.64},"availability":"LOW"},
                 {"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"},
                 {"id":"NVIDIA H100","name":"H100","memory":80,"secure":false,"price":{"secure":0}}]})"};
+        });
+        server.on("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY", [this](const HttpRequest &) {
+            if (!dcCatalog)
+                return HttpResponse{404, R"({"detail":"no"})"};
+            return HttpResponse{200, R"({"dataCenters":[
+                {"id":"US-KS-2","name":"US Kansas 2","region":"NORTH_AMERICA","globalNetwork":true,"networkVolumeTypes":["STANDARD","HIGH_PERFORMANCE"],"compliance":["SOC_2_TYPE_2"],
+                 "gpuAvailability":[{"id":"NVIDIA A100 80GB PCIe","name":"A100","availability":"LOW"},{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","availability":"LOW"}]},
+                {"id":"EU-RO-1","name":"EU Romania 1","region":"EUROPE","globalNetwork":false,"networkVolumeTypes":["STANDARD"],"compliance":["GDPR"],
+                 "gpuAvailability":[{"id":"NVIDIA A100 80GB PCIe","name":"A100","availability":"NONE"},{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","availability":"HIGH"}]},
+                {"id":"AP-JP-1","name":"Japan 1","region":"ASIA","globalNetwork":false,"networkVolumeTypes":[],"compliance":[]}]})"};
         });
         server.on("POST", "/v2/network-volumes", [](const HttpRequest &) { return HttpResponse{201, R"({"id":"vol9","name":"fugue-models"})"}; });
         return true;
@@ -211,6 +222,7 @@ private slots:
         m_fake.price = 9.99;
         m_fake.createStatus = m_fake.actionCalls = 0;
         m_fake.createMakes = false;
+        m_fake.dcCatalog = false;
         m_fake.idOverride.clear();
         m_fake.actionStatus = 204;
         m_fake.podStatusOverride.clear();
@@ -266,6 +278,93 @@ private slots:
         // The key is kept in the secrets store with the pod id.
         QCOMPARE(RunPodSecrets(secretsPath()).podKey("pod123"), podKey);
         QCOMPARE(loadRunPodState("RunPod", statePath()).describe.value("engine").toString(), QString("fugue-helper"));
+    }
+
+    // listDataCenters (GET /v2/catalog/datacenters?include=GPU_AVAILABILITY): the id, name, region, volume types and the stock of each GPU; a data
+    // center that does not list a GPU does not offer it (NONE), one with no gpuAvailability offers none.
+    void dataCentersCarryRegionVolumesAndPerGpuStock() {
+        m_fake.dcCatalog = true;
+        auto pod = make();
+        std::optional<Result<QList<RunPodDataCenter>>> got;
+        pod->dataCenters([&](const Result<QList<RunPodDataCenter>> &list) { got = list; });
+        QTRY_VERIFY(got.has_value());
+        QVERIFY(got->ok());
+        const QList<RunPodDataCenter> &list = got->value();
+        QCOMPARE(list.size(), 3);
+        QCOMPARE(list.at(0).id, QString("AP-JP-1")); // sorted by id
+        QVERIFY(!list.at(0).supportsVolumes());
+        const RunPodDataCenter *ro = findDataCenter(list, "eu-ro-1");
+        QVERIFY(ro);
+        QCOMPARE(ro->name, QString("EU Romania 1"));
+        QCOMPARE(ro->regionText(), QString("Europe"));
+        QCOMPARE(ro->compliance, QStringList{"GDPR"});
+        QVERIFY(ro->supportsVolumes());
+        QCOMPARE(ro->stockOf("NVIDIA GeForce RTX 4090"), QString("HIGH"));
+        QCOMPARE(ro->stockOf("NVIDIA A100 80GB PCIe"), QString("NONE"));
+        QCOMPARE(ro->stockOf("NVIDIA H100"), QString("NONE")); // not offered
+        QCOMPARE(findDataCenter(list, "US-KS-2")->regionText(), QString("North America"));
+        QVERIFY(findDataCenter(list, "nowhere") == nullptr);
+        // The catalog's availability is replaced by the data center's.
+        const QList<RunPodGpu> at = gpusAt({{"NVIDIA A100 80GB PCIe", "A100", 80, 1.64, "LOW"}, {"NVIDIA GeForce RTX 4090", "RTX 4090", 24, 0.69, "LOW"}}, ro);
+        QCOMPARE(at.at(0).availability, QString("NONE"));
+        QCOMPARE(at.at(1).availability, QString("HIGH"));
+        QCOMPARE(m_fake.server.requestsTo("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY").size(), 1);
+    }
+
+    // With a data center chosen the start skips a GPU that has no stock there, says so, and does not try it.
+    void aStartSkipsGpusWithNoStockInTheChosenDataCenter() {
+        m_fake.dcCatalog = true;
+        m_fake.inStock = {"NVIDIA A100 80GB PCIe", "NVIDIA GeForce RTX 4090"}; // the pool would give the A100: the data center has none
+        auto pod = make();
+        QStringList progress;
+        connect(pod.get(), &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        const Result<QJsonObject> started = start(*pod);
+        QVERIFY2(started.ok(), qPrintable(started.errors().value(0).message));
+        QCOMPARE(started->value("gpu_id").toString(), QString("NVIDIA GeForce RTX 4090"));
+        const QList<HttpRequest> creates = m_fake.server.requestsTo("POST", "/v2/pods");
+        QCOMPARE(creates.size(), 1); // the A100 was never asked for
+        QCOMPARE(QJsonDocument::fromJson(creates.at(0).body).object().value("dataCenterIds").toArray().at(0).toString(), QString("EU-RO-1"));
+        QVERIFY(progress.filter("Skipping NVIDIA A100 80GB PCIe: RunPod has none of it in EU-RO-1").size() == 1);
+    }
+
+    void aStartWithNoStockAnywhereInTheDataCenterAsksForNothing() {
+        m_fake.dcCatalog = true;
+        m_fake.inStock = {"NVIDIA A100 80GB PCIe", "NVIDIA GeForce RTX 4090"};
+        auto pod = make(instance({{"gpus", "NVIDIA A100 80GB PCIe"}}));
+        const Result<QJsonObject> started = start(*pod);
+        QVERIFY(!started.ok());
+        QVERIFY(started.errors().first().message.contains("none of the GPUs"));
+        QVERIFY(started.errors().first().message.contains("EU-RO-1"));
+        QVERIFY(m_fake.server.requestsTo("POST", "/v2/pods").isEmpty());
+        QVERIFY(!pod->busy());
+    }
+
+    // Any data center (empty): no dataCenterIds, and the data centers are not even asked for. A data center RunPod does not list, or a failed
+    // list, is said and the GPUs are tried in order as before.
+    void anyDataCenterSendsNoIdsAndAnUnknownOneIsAskedForAnyway() {
+        m_fake.dcCatalog = true;
+        auto pod = make(instance({{"volume_id", ""}, {"datacenter", ""}}));
+        QVERIFY(start(*pod).ok());
+        const QJsonObject body = QJsonDocument::fromJson(m_fake.server.requestsTo("POST", "/v2/pods").last().body).object();
+        QVERIFY(!body.contains("dataCenterIds"));
+        QVERIFY(m_fake.server.requestsTo("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY").isEmpty());
+
+        init();
+        m_fake.dcCatalog = true;
+        auto other = make(instance({{"volume_id", ""}, {"datacenter", "MARS-1"}}));
+        QStringList progress;
+        connect(other.get(), &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        QVERIFY(start(*other).ok());
+        QVERIFY(!progress.filter("lists no data center MARS-1").isEmpty());
+        QCOMPARE(QJsonDocument::fromJson(m_fake.server.requestsTo("POST", "/v2/pods").last().body).object().value("dataCenterIds").toArray().at(0).toString(), QString("MARS-1"));
+
+        init(); // the list fails (404): the same, said
+        auto failing = make();
+        progress.clear();
+        connect(failing.get(), &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        QVERIFY(start(*failing).ok());
+        QVERIFY(!progress.filter("Could not check the stock in EU-RO-1").isEmpty());
+        QCOMPARE(m_fake.server.requestsTo("POST", "/v2/pods").size(), 2); // the A100 was tried and refused by the pool, as before
     }
 
     // The helper's own idle stop says in describe that it cannot end the pod: the status row and `fugue runpod status` carry it.

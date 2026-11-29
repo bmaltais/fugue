@@ -73,6 +73,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
         {"runpod",
          {{"status", {0, 0, {"provider"}, {}, runpodStatus}},
           {"gpus", {0, 0, {"provider"}, {}, runpodGpus}},
+          {"datacenters", {0, 0, {"provider"}, {}, runpodDataCenters}},
           {"start", {0, 0, {"provider"}, {}, runpodStart}},
           {"stop", {0, 0, {"provider"}, {}, runpodStop}},
           {"terminate", {0, 0, {"provider", "pod"}, {}, runpodStop}}}},

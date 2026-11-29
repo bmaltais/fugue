@@ -15,6 +15,8 @@
 #include "engine/paths.h"
 #include "engine/providers.h"
 #include "engine/runpod.h"
+#include "settings/runpod_dc_picker.h"
+#include "settings/runpod_gpu_picker.h"
 #include "../engine/fake_http.h"
 
 #include <QJsonArray>
@@ -998,6 +1000,198 @@ private slots:
         type(app, NEED(QStringLiteral("providerKey-%1").arg(row)), "rpa_NEWKEY456");
         QTRY_COMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NEWKEY456"));
         QTRY_VERIFY(!find(app.window, "settingsError") || !find(app.window, "settingsError")->isVisible());
+    }
+
+    // RunPod's data centers (spec 8.12, listDataCenters): the row after GPU shows Any by default; Change… opens a picker that lists each data center
+    // with its region and the stock of the chosen GPUs, Any first; a choice is the id in providers.json; the GPU picker then shows that data
+    // center's stock, and its Refresh asks again keeping the choice and the search; a volume fixes the data center and offers only the ones that hold
+    // volumes; a stored id RunPod does not list stays, with a warning. With FUGUE_SETTINGS_SHOTS the pickers are saved as pictures.
+    void runpodDataCenterPicker() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); QVERIFY(fugue::RunPodSecrets().setApiKey("").isEmpty()); }
+        } clean;
+        QVERIFY(fugue::RunPodSecrets().setApiKey("").isEmpty()); // the test before this one left its key
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        bool catalogDown = false;
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [&](const fugue::test::HttpRequest &) {
+            return catalogDown ? fugue::test::HttpResponse{503, R"({"detail":"try later"})"} : fugue::test::HttpResponse{200, realisticCatalog()};
+        });
+        runpod.on("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY", [&](const fugue::test::HttpRequest &) {
+            return catalogDown ? fugue::test::HttpResponse{503, R"({"detail":"try later"})"} : fugue::test::HttpResponse{200, R"({"dataCenters":[
+                {"id":"US-KS-2","name":"US Kansas 2","region":"NORTH_AMERICA","globalNetwork":true,"networkVolumeTypes":["STANDARD","HIGH_PERFORMANCE"],"compliance":["SOC_2_TYPE_2"],
+                 "gpuAvailability":[{"id":"NVIDIA RTX A5000","name":"RTX A5000","availability":"LOW"},{"id":"NVIDIA RTX A6000","name":"RTX A6000","availability":"MEDIUM"}]},
+                {"id":"EU-RO-1","name":"EU Romania 1","region":"EUROPE","globalNetwork":false,"networkVolumeTypes":["STANDARD"],"compliance":["GDPR"],
+                 "gpuAvailability":[{"id":"NVIDIA RTX A6000","name":"RTX A6000","availability":"HIGH"}]},
+                {"id":"AP-JP-1","name":"Japan 1","region":"ASIA","globalNetwork":false,"networkVolumeTypes":[],"compliance":[],
+                 "gpuAvailability":[{"id":"NVIDIA RTX A5000","name":"RTX A5000","availability":"HIGH"}]}]})"};
+        });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const int row = app.settings.providers().size() - 1;
+        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark"));
+        const auto shot = [&](const QString &name, QQuickItem *show = nullptr) {
+            if (out.isEmpty())
+                return;
+            if (show)
+                scrollIntoView(show);
+            QDir().mkpath(out);
+            QTest::qWait(500);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/runpod-dc-%2-%3.png").arg(out, name, tag)));
+        };
+        const auto value = [&](const QString &name) {
+            for (const QVariant &f : app.settings.providers().at(row).toMap().value("fields").toList())
+                if (f.toMap().value("name").toString() == name)
+                    return f.toMap().value("value").toString();
+            return QString();
+        };
+        app.window->resize(1300, 1100);
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(app.window));
+        click(app, NEED("settingsPage-providers"));
+        const QString rowName = QStringLiteral("providerRow-%1").arg(row);
+        click(app, NEED(rowName));
+        QTRY_VERIFY(openAndGrown(app.window, rowName));
+        QVERIFY(NEED("runpodDataCenterChange")->property("dimmed").toBool()); // no key: nothing to ask
+        QCOMPARE(app.settings.setProviderField(row, "key", "rpa_NOTAREALKEY123"), QString());
+        QTRY_COMPARE(NEED("runpodGpus")->property("hint").toString(), QString("1. RTX A5000 24 GB · $0.29 per hour"));
+        QCOMPARE(app.settings.setProviderField(row, "gpus", "NVIDIA RTX A5000,NVIDIA RTX A6000"), QString());
+        QTRY_VERIFY(!NEED("runpodDataCenterChange")->property("dimmed").toBool());
+        QVERIFY(NEED("runpodDataCenterRow")->property("hint").toString().startsWith("Any data center"));
+        QVERIFY(!runpod.requestsTo("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY").isEmpty()); // the catalog came with the key
+        auto *dcs = app.settings.runpod()->dcPicker();
+
+        // The picker: Any first, then each data center with the most chosen GPUs in stock first; a search narrows it.
+        click(app, NEED("runpodDataCenterChange"));
+        QTRY_VERIFY(NEED("runpodDcSearch")->property("hasFocus").toBool());
+        QCOMPARE(dcs->count(), 4);
+        const auto ids = [&] {
+            QStringList list;
+            for (int i = 0; i < dcs->rowCount(); ++i)
+                list << dcs->data(dcs->index(i), fugue::RunPodDataCenterPicker::IdRole).toString();
+            return list;
+        };
+        QCOMPARE(ids(), (QStringList{"", "US-KS-2", "AP-JP-1", "EU-RO-1"}));
+        QCOMPARE(dcs->data(dcs->index(1), fugue::RunPodDataCenterPicker::StockTextRole).toString(), QString("RTX A5000 low · RTX A6000 medium"));
+        QCOMPARE(dcs->data(dcs->index(3), fugue::RunPodDataCenterPicker::StockTextRole).toString(), QString("RTX A5000 none · RTX A6000 high"));
+        QCOMPARE(dcs->data(dcs->index(1), fugue::RunPodDataCenterPicker::RegionRole).toString(), QString("North America"));
+        QCOMPARE(dcs->selected(), QString()); // Any is the default
+        shot("1-picker", NEED("runpodDcList"));
+        QTest::keyClick(app.window, Qt::Key_E);
+        QTest::keyClick(app.window, Qt::Key_U);
+        QTRY_COMPARE(dcs->count(), 1); // "eu": Any and the others no longer match
+        QCOMPARE(ids(), QStringList{"EU-RO-1"});
+        QTest::keyClick(app.window, Qt::Key_Escape); // clears the search
+        QTRY_COMPARE(dcs->count(), 4);
+        // Any is the choice: OK writes an empty id (sends no dataCenterIds), and Cancel leaves a choice alone.
+        QVERIFY(dcs->select("EU-RO-1"));
+        click(app, NEED("runpodDcCancel"));
+        QTRY_VERIFY(!find(app.window, "runpodDcPickerCard"));
+        QCOMPARE(value("datacenter"), QString());
+        click(app, NEED("runpodDataCenterChange"));
+        QTRY_VERIFY(find(app.window, "runpodDcPickerCard"));
+        QVERIFY(dcs->select("EU-RO-1"));
+        click(app, NEED("runpodDcOk"));
+        QTRY_VERIFY(!find(app.window, "runpodDcPickerCard"));
+        QCOMPARE(value("datacenter"), QString("EU-RO-1"));
+        QTRY_COMPARE(NEED("runpodDataCenterRow")->property("hint").toString(), QString("EU-RO-1 · EU Romania 1, Europe · RTX A5000 none · RTX A6000 high"));
+        shot("2-row", NEED("runpodDataCenterRow"));
+
+        // The GPU picker shows that data center's stock (the global one said HIGH for the A5000); Refresh asks again, the choice and search stay.
+        click(app, NEED("runpodGpusChange"));
+        QTRY_VERIFY(NEED("runpodGpuSearch")->property("hasFocus").toBool());
+        auto *gpus = app.settings.runpod()->picker();
+        const auto availability = [&](const QString &id) {
+            for (int i = 0; i < gpus->rowCount(); ++i)
+                if (gpus->data(gpus->index(i), fugue::RunPodGpuPicker::IdRole).toString() == id)
+                    return gpus->data(gpus->index(i), fugue::RunPodGpuPicker::AvailabilityRole).toString();
+            return QStringLiteral("?");
+        };
+        QCOMPARE(availability("NVIDIA RTX A5000"), QString("NONE"));
+        QCOMPARE(availability("NVIDIA RTX A6000"), QString("HIGH"));
+        QCOMPARE(availability("NVIDIA L4"), QString("NONE")); // EU-RO-1 does not offer it
+        QTest::keyClick(app.window, Qt::Key_A);
+        QTest::keyClick(app.window, Qt::Key_6);
+        QTRY_COMPARE(gpus->count(), 1);
+        shot("3-gpu-picker");
+        const int gpuAsks = int(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").size());
+        const int dcAsks = int(runpod.requestsTo("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY").size());
+        click(app, NEED("runpodGpuRefresh"));
+        QTRY_COMPARE(int(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").size()), gpuAsks + 1);
+        QTRY_COMPARE(int(runpod.requestsTo("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY").size()), dcAsks + 1);
+        QTRY_VERIFY(!app.settings.runpod()->pickerBusy());
+        QVERIFY(find(app.window, "runpodGpuPickerCard")); // still open
+        QCOMPARE(NEED("runpodGpuSearch")->property("text").toString(), QString("a6"));
+        QCOMPARE(gpus->count(), 1);
+        QCOMPARE(gpus->chosenIds(), (QStringList{"NVIDIA RTX A5000", "NVIDIA RTX A6000"}));
+        // A refresh that fails says so inside the dialog and keeps the list.
+        catalogDown = true;
+        click(app, NEED("runpodGpuRefresh"));
+        QTRY_VERIFY(!app.settings.runpod()->pickerProblem().isEmpty());
+        QTRY_VERIFY(NEED("runpodGpuStatus")->property("text").toString().contains("RunPod did not give"));
+        QCOMPARE(gpus->total(), 33);
+        QCOMPARE(gpus->chosenIds(), (QStringList{"NVIDIA RTX A5000", "NVIDIA RTX A6000"}));
+        shot("4-gpu-refresh-failed");
+        catalogDown = false;
+        click(app, NEED("runpodGpuRefresh"));
+        QTRY_VERIFY(app.settings.runpod()->pickerProblem().isEmpty());
+        QTest::keyClick(app.window, Qt::Key_Escape); // the search
+        QTest::keyClick(app.window, Qt::Key_Escape); // the dialog
+        QTRY_VERIFY(!find(app.window, "runpodGpuPickerCard"));
+
+        // A network volume fixes the data center: the row says so and Change… is dimmed.
+        QCOMPARE(app.settings.setProviderField(row, "volume_id", "vol1"), QString());
+        QTRY_VERIFY(NEED("runpodDataCenterChange")->property("dimmed").toBool());
+        QVERIFY(NEED("runpodDataCenterRow")->property("hint").toString().contains("fixed by the network volume"));
+        QVERIFY(NEED("runpodDataCenterChange")->property("tip").toString().contains("Fixed by the network volume"));
+        // With a volume and no data center (a volume pasted in) the picker has no Any and only the data centers that hold volumes.
+        QCOMPARE(app.settings.setProviderField(row, "datacenter", ""), QString());
+        QTRY_VERIFY(!NEED("runpodDataCenterChange")->property("dimmed").toBool());
+        click(app, NEED("runpodDataCenterChange"));
+        QTRY_VERIFY(find(app.window, "runpodDcPickerCard"));
+        QVERIFY(dcs->volumeOnly());
+        QCOMPARE(ids(), (QStringList{"US-KS-2", "EU-RO-1"})); // no Any, no Japan (no volumes there)
+        QVERIFY(NEED("runpodDcOk")->property("dimmed").toBool()); // none chosen: a volume needs one
+        shot("5-volume-picker");
+        QVERIFY(dcs->select("US-KS-2"));
+        click(app, NEED("runpodDcOk"));
+        QTRY_VERIFY(!find(app.window, "runpodDcPickerCard"));
+        QCOMPARE(value("datacenter"), QString("US-KS-2"));
+
+        // Making a volume needs a real data center: with none, Create opens the picker without Any.
+        QCOMPARE(app.settings.setProviderField(row, "volume_id", ""), QString());
+        QCOMPARE(app.settings.setProviderField(row, "datacenter", ""), QString());
+        click(app, NEED("runpodStorage"));
+        QTRY_VERIFY(find(app.window, "runpodVolumeCreate"));
+        click(app, NEED("runpodVolumeCreate"));
+        QTRY_VERIFY(find(app.window, "runpodDcPickerCard"));
+        QVERIFY(dcs->volumeOnly());
+        QCOMPARE(dcs->count(), 2);
+        click(app, NEED("runpodDcCancel"));
+        QTRY_VERIFY(!find(app.window, "runpodDcPickerCard"));
+        QCOMPARE(value("datacenter"), QString());
+
+        // A stored id RunPod does not list is kept, shown first with a warning, and the row warns.
+        QCOMPARE(app.settings.setProviderField(row, "datacenter", "MARS-1"), QString());
+        QTRY_VERIFY(find(app.window, "runpodDataCenterProblem"));
+        QVERIFY(NEED("runpodDataCenterProblem")->property("hint").toString().contains("does not list the data center MARS-1"));
+        QVERIFY(NEED("runpodDataCenterRow")->property("hint").toString().startsWith("MARS-1"));
+        click(app, NEED("runpodDataCenterChange"));
+        QTRY_VERIFY(find(app.window, "runpodDcPickerCard"));
+        QCOMPARE(ids().first(), QString("MARS-1"));
+        QVERIFY(!dcs->data(dcs->index(0), fugue::RunPodDataCenterPicker::WarningRole).toString().isEmpty());
+        QCOMPARE(dcs->selected(), QString("MARS-1"));
+        click(app, NEED("runpodDcOk"));
+        QTRY_VERIFY(!find(app.window, "runpodDcPickerCard"));
+        QCOMPARE(value("datacenter"), QString("MARS-1")); // kept, not dropped
+        // No GPU of the choice has stock in the data center: said on the row, before a start fails on it.
+        QCOMPARE(app.settings.setProviderField(row, "datacenter", "AP-JP-1"), QString());
+        QCOMPARE(app.settings.setProviderField(row, "gpus", "NVIDIA RTX A6000"), QString());
+        QTRY_VERIFY(NEED("runpodDataCenterProblem")->property("hint").toString().contains("None of your GPUs has stock in AP-JP-1"));
     }
 
     // The Log chip of a pod that is up opens the pod's log: Fugue's progress lines of the start with the pod's stream, in time order, nothing

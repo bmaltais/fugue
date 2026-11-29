@@ -26,6 +26,7 @@ Popup {
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
     property string instanceName
     property string cloud: "SECURE"
+    property string dataCenter: "" // the instance's data center: the availability column is its stock; empty is RunPod's global one
     signal accepted(string instanceName, string gpus)
 
     closePolicy: Popup.NoAutoClose
@@ -43,16 +44,21 @@ Popup {
 
     property Item opener: null
     // Opens the picker on instance `name`'s choice, the filters cleared.
-    function openFor(name, cloudName) {
+    function openFor(name, cloudName, dataCenterId) {
         instanceName = name
         cloud = cloudName
+        dataCenter = dataCenterId ?? ""
         runpod.openPicker(name)
         priceField.value = ""
         open()
     }
     onAboutToShow: opener = parent ? parent.Window.activeFocusItem : null
     onOpened: search.focusField()
-    onClosed: if (opener) opener.forceActiveFocus()
+    onClosed: {
+        runpod.closePicker()
+        if (opener)
+            opener.forceActiveFocus()
+    }
     function ok() {
         if (picker.chosenIds.length === 0)
             return
@@ -98,8 +104,9 @@ Popup {
                 look: dialog.look
                 tone: card.tone
                 title: qsTr("Choose GPUs")
-                subtitle: qsTr("They are tried in your order until one is free. Prices are per hour in the %1 cloud.")
-                          .arg(dialog.cloud === "COMMUNITY" ? qsTr("Community") : qsTr("Secure"))
+                subtitle: (qsTr("They are tried in your order until one is free. Prices are per hour in the %1 cloud.")
+                           .arg(dialog.cloud === "COMMUNITY" ? qsTr("Community") : qsTr("Secure")))
+                          + (dialog.dataCenter !== "" ? " " + qsTr("Availability is the stock in %1.").arg(dialog.dataCenter) : "")
             }
 
             RowLayout {
@@ -112,15 +119,38 @@ Popup {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
                     spacing: 2 * dialog.u
-                    KitSearch {
-                        id: search
-                        objectName: "runpodGpuSearch"
+                    RowLayout {
                         Layout.fillWidth: true
-                        look: dialog.look
-                        placeholder: qsTr("Search, such as 4090 or A6000")
-                        onTextChanged: dialog.picker.search = text
-                        onDown: table.enter()
-                        onAccepted: dialog.ok()
+                        spacing: 2 * dialog.u
+                        KitSearch {
+                            id: search
+                            objectName: "runpodGpuSearch"
+                            Layout.fillWidth: true
+                            look: dialog.look
+                            placeholder: qsTr("Search, such as 4090 or A6000")
+                            onTextChanged: dialog.picker.search = text
+                            onDown: table.enter()
+                            onAccepted: dialog.ok()
+                        }
+                        KitChip {
+                            objectName: "runpodGpuRefresh"
+                            look: dialog.look
+                            glyph: "refresh-cw"
+                            text: qsTr("Refresh")
+                            dimmed: dialog.runpod.pickerBusy
+                            tip: dialog.runpod.pickerBusy ? qsTr("Asking RunPod…")
+                                 : qsTr("Ask RunPod again for the GPUs, their prices and the data centers' stock. Your choice and search stay.")
+                            onTapped: if (!dimmed) dialog.runpod.refreshPicker(dialog.instanceName)
+                        }
+                    }
+                    Text {
+                        objectName: "runpodGpuStatus"
+                        Layout.fillWidth: true
+                        visible: text !== ""
+                        wrapMode: Text.Wrap
+                        text: dialog.runpod.pickerBusy ? qsTr("Asking RunPod for its GPUs and prices…") : dialog.runpod.pickerProblem
+                        color: dialog.runpod.pickerBusy ? dialog.look.label : dialog.look.error
+                        font.pixelSize: dialog.look.labelSize
                     }
                     Flow {
                         Layout.fillWidth: true

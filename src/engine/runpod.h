@@ -88,6 +88,37 @@ struct RunPodGpu {
     QString availability;    // NONE, LOW, MEDIUM, HIGH or empty
 };
 
+// What one data center says about a GPU type (listDataCenters, include=GPU_AVAILABILITY).
+struct RunPodGpuStock {
+    QString id;
+    QString name;
+    QString availability; // NONE, LOW, MEDIUM or HIGH
+};
+
+// One RunPod data center (spec 8.12; GET /v2/catalog/datacenters, operationId listDataCenters).
+struct RunPodDataCenter {
+    QString id;                       // EU-RO-1: what `datacenter` and dataCenterIds hold
+    QString name;                     // "EU Romania 1"
+    QString region;                   // NORTH_AMERICA, EUROPE, ... as RunPod says it
+    QStringList compliance;
+    QStringList networkVolumeTypes;   // STANDARD, HIGH_PERFORMANCE; empty: no network volumes here
+    bool globalNetwork = false;
+    bool hasStock = false;            // the answer carried gpuAvailability: absent means "not asked", never "no GPUs"
+    QList<RunPodGpuStock> gpus;
+
+    bool supportsVolumes() const { return !networkVolumeTypes.isEmpty(); }
+    // The stock of GPU type `gpuId` here: NONE when the data center does not offer it; empty when the stock was not asked.
+    QString stockOf(const QString &gpuId) const;
+    // "Europe", "North America": the region as words.
+    QString regionText() const;
+};
+// The data center with this id (case-insensitive), or null.
+const RunPodDataCenter *findDataCenter(const QList<RunPodDataCenter> &list, const QString &id);
+// The catalog's GPUs with their availability as data center `dc` has it (null: the global catalog as it is).
+QList<RunPodGpu> gpusAt(QList<RunPodGpu> catalog, const RunPodDataCenter *dc);
+// The GPU ids of `wanted` that `dc` has no stock of (availability NONE, or not offered); empty for a null or an unasked data center.
+QStringList outOfStock(const RunPodDataCenter *dc, const QStringList &wanted);
+
 // The keys. One RunPod account key for every runpod instance; one helper key per pod.
 class RunPodSecrets {
 public:
@@ -177,6 +208,8 @@ public:
 
     // The GPU types of the instance's cloud with VRAM and price, cheapest first. Needs the API key.
     void gpus(std::function<void(const Result<QList<RunPodGpu>> &)> done);
+    // The data centers with their per-GPU stock, by name, region, compliance and network volume types. Needs the API key.
+    void dataCenters(std::function<void(const Result<QList<RunPodDataCenter>> &)> done);
     // Makes a network volume (10 to 4096 GB) and answers its id and data center.
     void createVolume(int sizeGb, const QString &dataCenter, Done done);
 

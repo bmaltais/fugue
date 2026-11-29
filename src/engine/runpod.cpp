@@ -535,6 +535,92 @@ void RunPod::gpus(std::function<void(const Result<QList<RunPodGpu>> &)> done) {
     });
 }
 
+QString RunPodDataCenter::stockOf(const QString &gpuId) const {
+    if (!hasStock)
+        return {};
+    for (const RunPodGpuStock &gpu : gpus)
+        if (gpu.id == gpuId)
+            return gpu.availability;
+    return QStringLiteral("NONE");
+}
+
+QString RunPodDataCenter::regionText() const {
+    QString text = region.toLower().replace(QLatin1Char('_'), QLatin1Char(' '));
+    if (text.isEmpty() || text == QLatin1String("unknown"))
+        return {};
+    bool upper = true;
+    for (QChar &c : text) {
+        if (upper)
+            c = c.toUpper();
+        upper = c == QLatin1Char(' ');
+    }
+    return text;
+}
+
+const RunPodDataCenter *findDataCenter(const QList<RunPodDataCenter> &list, const QString &id) {
+    for (const RunPodDataCenter &dc : list)
+        if (dc.id.compare(id.trimmed(), Qt::CaseInsensitive) == 0)
+            return &dc;
+    return nullptr;
+}
+
+QList<RunPodGpu> gpusAt(QList<RunPodGpu> catalog, const RunPodDataCenter *dc) {
+    if (!dc || !dc->hasStock)
+        return catalog;
+    for (RunPodGpu &gpu : catalog)
+        gpu.availability = dc->stockOf(gpu.id);
+    return catalog;
+}
+
+QStringList outOfStock(const RunPodDataCenter *dc, const QStringList &wanted) {
+    QStringList none;
+    if (dc && dc->hasStock)
+        for (const QString &id : wanted)
+            if (dc->stockOf(id) == QLatin1String("NONE"))
+                none << id;
+    return none;
+}
+
+void RunPod::dataCenters(std::function<void(const Result<QList<RunPodDataCenter>> &)> done) {
+    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+        return QTimer::singleShot(0, this, [this, done] { done(Result<QList<RunPodDataCenter>>(keyMissing().errors())); });
+    api("GET", QStringLiteral("/catalog/datacenters?include=GPU_AVAILABILITY"), {}, [done](const RunPodReply &reply) {
+        if (reply.status != 200)
+            return done(Result<QList<RunPodDataCenter>>(makeError(QStringLiteral("provider_unreachable"),
+                                                                  QStringLiteral("RunPod did not give its data centers (%1).").arg(reply.status ? QStringLiteral("HTTP %1: %2").arg(reply.status).arg(detailOf(reply)) : detailOf(reply)),
+                                                                  reply.status == 401 || reply.status == 403 ? QStringLiteral("Check the API key and that it may read the catalog.") : QString())));
+        const QJsonDocument document = QJsonDocument::fromJson(reply.body);
+        const QJsonArray items = document.isArray() ? document.array() : document.object().value("dataCenters").toArray();
+        const auto strings = [](const QJsonValue &value) {
+            QStringList out;
+            for (const QJsonValue &item : value.toArray())
+                out << item.toString();
+            return out;
+        };
+        QList<RunPodDataCenter> list;
+        for (const QJsonValue &item : items) {
+            const QJsonObject o = item.toObject();
+            RunPodDataCenter dc;
+            dc.id = o.value("id").toString();
+            if (dc.id.isEmpty())
+                continue;
+            dc.name = o.value("name").toString(dc.id);
+            dc.region = o.value("region").toString();
+            dc.compliance = strings(o.value("compliance"));
+            dc.networkVolumeTypes = strings(o.value("networkVolumeTypes"));
+            dc.globalNetwork = o.value("globalNetwork").toBool();
+            dc.hasStock = true; // asked with include=GPU_AVAILABILITY: an answer without the array means the data center offers no GPUs
+            for (const QJsonValue &gpu : o.value("gpuAvailability").toArray()) {
+                const QJsonObject g = gpu.toObject();
+                dc.gpus.append({g.value("id").toString(), g.value("name").toString(g.value("id").toString()), g.value("availability").toString().toUpper()});
+            }
+            list << dc;
+        }
+        std::sort(list.begin(), list.end(), [](const RunPodDataCenter &a, const RunPodDataCenter &b) { return QString::localeAwareCompare(a.id, b.id) < 0; });
+        done(Result<QList<RunPodDataCenter>>(list));
+    });
+}
+
 void RunPod::createVolume(int sizeGb, const QString &dataCenter, Done done) {
     if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
@@ -602,6 +688,8 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
     for (int i = 0; i < quote.gpus.size(); ++i)
         lines << QStringLiteral("%1. %2 (%3 GB), %4 per hour").arg(i + 1).arg(quote.gpus.at(i).id).arg(quote.gpus.at(i).memoryGb).arg(moneyText(quote.gpus.at(i).pricePerHour));
     quote.text = QStringLiteral("Your prompts and pictures go to RunPod. GPUs, tried in this order until one is free: %1. ").arg(lines.join(QStringLiteral("; ")));
+    if (!settings.dataCenter.isEmpty())
+        quote.text += QStringLiteral("The pod is placed in data center %1; a GPU with no stock there is skipped. ").arg(settings.dataCenter);
     if (settings.cloud == QLatin1String("COMMUNITY"))
         quote.text += QStringLiteral("Community hosts are third parties. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
@@ -659,15 +747,44 @@ void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
         attempt->nonce = hexKey().left(12);
         attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), attempt->nonce);
         attempt->done = done;
-        // The intent first: a crash between the request and its answer leaves a record that names the pod it may have made.
-        RunPodState intent = state();
-        intent.state = QStringLiteral("creating");
-        intent.podId.clear();
-        intent.nonce = attempt->nonce;
-        intent.startedAt = now();
-        if (!save(intent))
-            return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
-        create(attempt);
+        const auto begin = [this, done, attempt] {
+            // The intent first: a crash between the request and its answer leaves a record that names the pod it may have made.
+            RunPodState intent = state();
+            intent.state = QStringLiteral("creating");
+            intent.podId.clear();
+            intent.nonce = attempt->nonce;
+            intent.startedAt = now();
+            if (!save(intent))
+                return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
+            create(attempt);
+        };
+        if (m_settings.dataCenter.isEmpty())
+            return begin();
+        // A data center was chosen: the global catalog's stock says nothing about it, so its own is asked, and a GPU it has none of is
+        // skipped before it is tried (a failed create there would only move on, for no reason the person could see).
+        emit progress(QStringLiteral("Checking the stock in %1.").arg(m_settings.dataCenter));
+        dataCenters([this, done, attempt, begin](const Result<QList<RunPodDataCenter>> &list) {
+            const QString where = m_settings.dataCenter;
+            if (!list) {
+                emit progress(QStringLiteral("Could not check the stock in %1 (%2); the GPUs are tried in order.").arg(where, list.errors().first().message));
+                return begin();
+            }
+            const RunPodDataCenter *dc = findDataCenter(list.value(), where);
+            if (!dc) {
+                emit progress(QStringLiteral("RunPod lists no data center %1; asking for it anyway.").arg(where));
+                return begin();
+            }
+            const QStringList none = outOfStock(dc, attempt->candidates);
+            for (const QString &id : none) {
+                emit progress(QStringLiteral("Skipping %1: RunPod has none of it in %2.").arg(id, dc->id));
+                attempt->candidates.removeAll(id);
+            }
+            if (attempt->candidates.isEmpty())
+                return finish(done, failure(QStringLiteral("provider_unreachable"),
+                                            QStringLiteral("RunPod has none of the GPUs you agreed to in %1 right now (%2).").arg(dc->id, none.join(QStringLiteral(", "))),
+                                            QStringLiteral("Choose another data center (or Any), add another GPU type, or try again later.")));
+            begin();
+        });
     });
 }
 

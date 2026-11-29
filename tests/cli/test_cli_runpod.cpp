@@ -89,6 +89,12 @@ private slots:
         m_runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const HttpRequest &) {
             return HttpResponse{200, R"({"gpus":[{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","memory":24,"secure":true,"price":{"secure":0.69},"availability":"HIGH"}]})"};
         });
+        m_runpod.on("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY", [](const HttpRequest &) {
+            return HttpResponse{200, R"({"dataCenters":[
+                {"id":"US-KS-2","name":"US Kansas 2","region":"NORTH_AMERICA","globalNetwork":true,"networkVolumeTypes":["STANDARD"],"compliance":[],
+                 "gpuAvailability":[{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","availability":"MEDIUM"}]},
+                {"id":"EU-RO-1","name":"EU Romania 1","region":"EUROPE","globalNetwork":false,"networkVolumeTypes":[],"compliance":["GDPR"],"gpuAvailability":[]}]})"};
+        });
         m_runpod.on("GET", "/v2/pods/pod123", [](const HttpRequest &) { return HttpResponse{200, R"({"id":"pod123","status":"RUNNING"})"}; });
         m_runpod.on("POST", "/v2/pods/pod123/action", [](const HttpRequest &) { return HttpResponse{204, {}}; });
     }
@@ -130,6 +136,26 @@ private slots:
         QCOMPARE(gpu.value("id").toString(), QString("NVIDIA GeForce RTX 4090"));
         QCOMPARE(gpu.value("memory_gb").toInt(), 24);
         QCOMPARE(gpu.value("price_per_hour").toDouble(), 0.69);
+    }
+
+    // `datacenters` lists the valid ids with region, volume support and the stock of the provider's GPUs; `gpus` shows the chosen data center's stock.
+    void datacentersListTheValidIdsWithStock() {
+        const Outcome outcome = fugue({"runpod", "datacenters"});
+        QCOMPARE(outcome.exitCode, 0);
+        const QJsonArray list = outcome.data().value("datacenters").toArray();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list.at(1).toObject().value("id").toString(), QString("US-KS-2")); // by id
+        QCOMPARE(list.at(1).toObject().value("region").toString(), QString("NORTH_AMERICA"));
+        QCOMPARE(list.at(1).toObject().value("network_volume_types").toArray().size(), 1);
+        QCOMPARE(list.at(1).toObject().value("stock").toObject().value("NVIDIA GeForce RTX 4090").toString(), QString("MEDIUM"));
+        QCOMPARE(list.at(0).toObject().value("stock").toObject().value("NVIDIA GeForce RTX 4090").toString(), QString("NONE")); // not offered there
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
+        QVERIFY(m_runpod.requests().last().path.startsWith("/v2/catalog/datacenters")); // v2, nothing else asked
+        writeProviders(QJsonObject{{"name", "RunPod"}, {"type", "runpod"}, {"gpus", "NVIDIA GeForce RTX 4090"}, {"datacenter", "EU-RO-1"}});
+        const Outcome gpus = fugue({"runpod", "gpus"});
+        QCOMPARE(gpus.exitCode, 0);
+        QCOMPARE(gpus.data().value("datacenter").toString(), QString("EU-RO-1"));
+        QCOMPARE(gpus.data().value("gpus").toArray().at(0).toObject().value("availability").toString(), QString("NONE")); // the global one said HIGH
     }
 
     void statusSaysWhatIsRunningAndCostsSoFar() {

@@ -19,6 +19,7 @@
 
 #include "engine/runpod.h"
 #include "engine/runpod_log.h"
+#include "settings/runpod_dc_picker.h"
 #include "settings/runpod_gpu_picker.h"
 #include "settings/runpod_log_model.h"
 
@@ -41,6 +42,11 @@ class RunPodModel : public QObject {
     Q_PROPERTY(bool volumeBusy READ volumeBusy NOTIFY questionChanged)
     Q_PROPERTY(bool keyChecking READ keyChecking NOTIFY keyCheckChanged) // a new key is being tried against the recorded pod(s)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)  // the last line of progress or the last failure, for the row
+    Q_PROPERTY(QString dataCentersState READ dataCentersState NOTIFY dataCentersChanged) // "", "loading", "failed"
+    Q_PROPERTY(int dataCenterCount READ dataCenterCount NOTIFY dataCentersChanged)
+    Q_PROPERTY(bool pickerBusy READ pickerBusy NOTIFY dataCentersChanged)   // the GPU picker's refresh is asking RunPod
+    Q_PROPERTY(QString pickerProblem READ pickerProblem NOTIFY dataCentersChanged) // what the last refresh could not get, plainly; empty when fine
+    Q_PROPERTY(fugue::RunPodDataCenterPicker *dcPicker READ dcPicker CONSTANT) // the data center picker's list (DataCenterPickerDialog.qml)
     Q_PROPERTY(fugue::RunPodGpuPicker *picker READ picker CONSTANT) // the GPU picker's table and choice (RunPodGpuPicker.qml)
     Q_PROPERTY(fugue::RunPodLogModel *logLines READ logLines CONSTANT)  // the log view's lines: Fugue's progress of this start and the pod's, in time order
     Q_PROPERTY(bool logOpen READ logOpen NOTIFY logChanged)             // the log view is open: only then is the pod's stream read
@@ -67,6 +73,11 @@ public:
     QString podRunningText() const;
     bool volumeBusy() const { return m_volumeBusy; }
     RunPodGpuPicker *picker() { return &m_picker; }
+    RunPodDataCenterPicker *dcPicker() { return &m_dcPicker; }
+    QString dataCentersState() const { return m_dcState; }
+    int dataCenterCount() const { return int(m_dataCenters.size()); }
+    bool pickerBusy() const { return !m_pickerFor.isEmpty() && (m_gpusState == QLatin1String("loading") || m_dcState == QLatin1String("loading")); }
+    QString pickerProblem() const;
     RunPodLogModel *logLines() { return &m_logLines; }
     bool logOpen() const { return !m_logName.isEmpty(); }
     QString logState() const;
@@ -99,8 +110,22 @@ public:
     Q_INVOKABLE QString startSummary(const QString &name) const;
     // The GPU row's line: the chosen GPUs in order with VRAM, and their price range (RunPodGpuPicker::summary).
     Q_INVOKABLE QString gpuSummary(const QString &name) const;
-    // Fills the picker with the catalog and instance `name`'s choice, filters cleared.
+    // Fills the picker with the catalog and instance `name`'s choice, filters cleared. The GPUs' availability is the stock of the instance's data
+    // center when it has one (and RunPod listed it), else RunPod's global one.
     Q_INVOKABLE void openPicker(const QString &name);
+    // The dialog closed: a refresh no longer feeds the picker.
+    Q_INVOKABLE void closePicker();
+    // The dialog's Refresh: asks RunPod again for the GPUs and the data centers' stock, and puts them into the open picker; the choice, the
+    // search and the filters stay. Errors are pickerProblem.
+    Q_INVOKABLE void refreshPicker(const QString &name);
+    // Asks RunPod for the data centers again (with the GPU refresh).
+    Q_INVOKABLE void loadDataCenters(const QString &name);
+    // Fills the data center picker: `volumeOnly` for a volume that is set or being made (no Any, only data centers that hold volumes).
+    Q_INVOKABLE void openDataCenterPicker(const QString &name, bool volumeOnly);
+    // The data center row's line: what is chosen, where, and the stock of the chosen GPUs there.
+    Q_INVOKABLE QString dataCenterLine(const QString &name) const;
+    // A problem with the chosen data center (RunPod does not list it; none of the chosen GPUs has stock there); empty when none.
+    Q_INVOKABLE QString dataCenterProblem(const QString &name) const;
     Q_INVOKABLE void start(const QString &name);
     Q_INVOKABLE void stop(const QString &name);
     Q_INVOKABLE void createVolume(const QString &name, int sizeGb, const QString &dataCenter);
@@ -116,6 +141,7 @@ public:
 signals:
     void ticked();
     void gpusChanged();
+    void dataCentersChanged();
     void messageChanged();
     // A volume was made for `name`: the page writes it into the instance's settings.
     void volumeCreated(const QString &name, const QString &volumeId, const QString &dataCenter);
@@ -135,6 +161,8 @@ private:
     void checkKey(const QString &key, QList<std::pair<QString, QString>> pods, quint64 ask);
     void keyDone(quint64 ask, const QString &problem);
     RunPodHttp *http();
+    QList<RunPodGpu> catalogFor(const QString &name) const; // the GPUs with the stock of the instance's data center
+    const RunPodDataCenter *dataCenterOf(const QString &name) const;
 
     RunPod *manager(const QString &name) const;
     void say(const QString &text);
@@ -154,6 +182,12 @@ private:
     QVariantList m_gpus;
     QList<RunPodGpu> m_catalog; // the same, as the engine gives it
     RunPodGpuPicker m_picker;
+    RunPodDataCenterPicker m_dcPicker;
+    QList<RunPodDataCenter> m_dataCenters;
+    QString m_dcState;
+    QString m_dcAsked;        // the key the data centers were asked with
+    QString m_dcMessage;
+    QString m_pickerFor;      // the instance whose GPU picker is open ("" none): a reload feeds it
     QString m_gpusState;
     QString m_gpusAsked;      // the key and cloud the catalog was asked with: ensureGpus() asks again when either changes
     QSet<QString> m_defaulted; // the instances given their first GPU this session: one that clears its list keeps it empty
