@@ -120,6 +120,8 @@ jobs:
           chown -R builder .
           git config --global --add safe.directory '*'
           su builder -c "git config --global --add safe.directory '*'"
+          # ccache's counters live in the restored folder; zero them so "Compiler cache use" shows this run only.
+          su builder -c "CCACHE_DIR='$CCACHE_DIR' ccache -z"
           if [[ $GITHUB_REF_TYPE == tag ]]; then ref="tag=$GITHUB_REF_NAME"; else
             git branch -f ci-build HEAD; ref="branch=ci-build"; fi
           su builder -c "cd packaging && FUGUE_SKIP_CUDA=1 FUGUE_SRC='$GITHUB_WORKSPACE' FUGUE_REF='$ref' \
@@ -264,6 +266,10 @@ jobs:
             git config --system --add safe.directory "*"
             useradd -m builder
             chown -R builder .'
+
+      - name: Zero the compiler cache statistics
+        # ccache's counters live in the restored folder; zero them so "Compiler cache use" shows this run only.
+        run: docker exec arch su builder -c 'ccache -z'
 
       - name: Build the package
         # The commit is put on a branch so the clone makepkg makes of this checkout has it.

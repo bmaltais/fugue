@@ -98,6 +98,10 @@ jobs:
           sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
           locale-gen
 
+      - name: Zero the compiler cache statistics
+        # ccache's counters live in the restored folder; zero them so "Compiler cache use" shows this run only.
+        run: su tester -c 'ccache -z'
+
       - name: Build
         run: su tester -c bin/build
 
@@ -186,6 +190,10 @@ jobs:
             chown -R tester .
             sed -i "s/^#en_US.UTF-8/en_US.UTF-8/" /etc/locale.gen
             locale-gen'
+
+      - name: Zero the compiler cache statistics
+        # ccache's counters live in the restored folder; zero them so "Compiler cache use" shows this run only.
+        run: docker exec arch su tester -c 'ccache -z'
 
       - name: Build
         run: docker exec arch su tester -c bin/build
