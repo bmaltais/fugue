@@ -34,6 +34,23 @@ QJsonObject workflow() {
     })").object();
 }
 
+// Two pauses in a row after the Sampler.
+QJsonObject twoPauses() {
+    QJsonObject json = workflow();
+    QJsonObject graph = json.value("graph").toObject();
+    QJsonObject nodes = graph.value("nodes").toObject();
+    nodes.insert("pause2", QJsonObject{{"type", "fugue/pause"}, {"version", "1.0.0"},
+                                       {"inputs", QJsonObject{{"value", QJsonObject{{"from", "pause.value"}}}}}});
+    QJsonObject after = nodes.value("after").toObject();
+    QJsonObject inputs = after.value("inputs").toObject();
+    inputs.insert("image", QJsonObject{{"from", "pause2.value"}});
+    after.insert("inputs", inputs);
+    nodes.insert("after", after);
+    graph.insert("nodes", nodes);
+    json.insert("graph", graph);
+    return json;
+}
+
 Document load(const QJsonObject &json) {
     const Result<Document> loaded = Document::fromJson(json);
     if (!loaded)
@@ -63,6 +80,10 @@ class TestAppViewWaiting : public QObject {
                                                   {"auto", QJsonObject{{"sample", QJsonObject{{"seed", 777}}}}}}));
         m_view->onEvent(run, evt("run.done", {{"status", "ok"}}));
         return run;
+    }
+    void waitAt(const QString &run, const QString &node, const QString &hash) {
+        m_view->onEvent(run, evt("node.waiting", {{"node", node}, {"held", QJsonArray{hash}}, {"shown", QJsonObject{{"value", "words"}}}}));
+        m_view->onEvent(run, evt("run.done", {{"status", "ok"}}));
     }
     static QJsonValue overrideOf(const RunRequest &request, const QString &path, const QString &input) {
         for (const InputOverride &given : request.overrides)
@@ -126,6 +147,51 @@ private slots:
         QVERIFY(m_view->waiting().isEmpty()); // the question is answered
         QVERIFY(m_view->continueWaiting().isEmpty()); // and a second press starts nothing
         QCOMPARE(m_started.size(), 2);
+    }
+
+    // The answers are overrides for one run, in no document: the second wait must send the first answer again, or the run stops at the
+    // first pause for ever.
+    void theAnswersGivenInATakeAreSentOnEveryLaterContinue() {
+        m_view->show("a", load(twoPauses()), {});
+        const QString first = m_view->run();
+        m_view->onEvent(first, evt("run.started"));
+        waitAt(first, "pause", "sha256:one");
+        QCOMPARE(m_view->continueWaiting(), QStringLiteral("run2"));
+        QVERIFY(m_started.last().document.graph.nodes.value("pause").inputs.value("approved").isEmpty()); // not written in the document
+        m_view->onEvent("run2", evt("run.started"));
+        waitAt("run2", "pause2", "sha256:two");
+        QCOMPARE(m_view->continueWaiting(), QStringLiteral("run3"));
+        const RunRequest &third = m_started.last();
+        QCOMPARE(third.from, QStringLiteral("pause2"));
+        QCOMPARE(overrideOf(third, "pause", "approved").toString(), QStringLiteral("sha256:one"));
+        QCOMPARE(overrideOf(third, "pause2", "approved").toString(), QStringLiteral("sha256:two"));
+        QCOMPARE(overrideOf(third, "pause2", "resume").toString(), QStringLiteral("stored"));
+        // A run of the person's own starts over.
+        m_view->onEvent("run3", evt("run.done", {{"status", "ok"}}));
+        m_view->run();
+        QVERIFY(overrideOf(m_started.last(), "pause", "approved").isUndefined());
+    }
+
+    // Live: an edit after a pause reruns with the answers of this take and `resume` = `stored`, so a pause whose value is unchanged passes.
+    void aLiveRerunAfterAPauseSendsTheAnswersGiven() {
+        m_view->setLiveMode(QStringLiteral("live")); // its first run
+        QTest::qWait(50);
+        if (m_started.isEmpty())
+            m_view->run();
+        QCOMPARE(m_started.size(), 1);
+        m_view->onEvent("run1", evt("run.started"));
+        waitAt("run1", "pause", "sha256:h");
+        QCOMPARE(m_view->continueWaiting(), QStringLiteral("run2"));
+        m_view->onEvent("run2", evt("run.started"));
+        m_view->onEvent("run2", evt("run.done", {{"status", "ok"}}));
+        QTest::qWait(50);
+        const int before = m_started.size();
+        m_view->setValue("width", 200); // an edit
+        QTRY_VERIFY_WITH_TIMEOUT(m_started.size() > before, 5000); // the Live debounce
+        const RunRequest &live = m_started.last();
+        QVERIFY(live.live);
+        QCOMPARE(overrideOf(live, "pause", "approved").toString(), QStringLiteral("sha256:h"));
+        QCOMPARE(overrideOf(live, "pause", "resume").toString(), QStringLiteral("stored"));
     }
 };
 

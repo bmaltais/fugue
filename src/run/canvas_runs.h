@@ -208,6 +208,9 @@ private:
         QString notice; // a check's word on why the node cannot run now, and the fix (8.5)
         QString runsOn; // "<service> (<host>)" when a check routed the node off this machine (#404)
         QString predictedSize; // "1024 × 1024": the size its picture will have, from the check (#601); empty when not known
+        QJsonObject sent;      // a waiting node: the seed literals (Increment, fixed) the paused run was started with, {node: {input: value}}
+        QJsonObject atPause;   // and the document's seed literals when it paused (after Increment advanced them): unchanged means held
+        QString continuing;    // the run a Continue started from this node, until an event of the node says where it is
         QJsonObject resolved;  // a waiting node (9.10): what the run drew before it, {path: {input: value}} (node.waiting's `auto`)
         QStringList held;      // a waiting node (9.10): the content hashes of what it holds, in item order
         QList<ItemView> items; // the items of a list result, or empty for a single value; the strip needs two or more
@@ -256,6 +259,10 @@ private:
     // The hashes picked on a waiting node, read from its `picks` input.
     QStringList picksOf(const QString &row) const;
     int m_waitingTold = 0;
+    bool m_startingContinue = false;
+    QHash<QString, QJsonObject> m_sentSeeds; // run id -> the seed literals it was started with
+    QSet<QString> m_continueRuns;            // the runs a Continue started
+    QHash<QString, bool> m_continued;         // tab -> the last run there was a Continue that ended ok: its check uses the same answers
     void noteWaiting();
     QString currentTab() const;
     void onEvent(const QString &run, const QJsonObject &event);

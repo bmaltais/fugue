@@ -37,6 +37,7 @@ Item {
         text: row.action.label ?? ""
         glyph: "play"
         bordered: true
+        current: row.ready // the quiet selection fill while it can act, so it reads as enabled on a light theme too (the accent stays the surface's one primary)
         dimmed: !row.ready
         tip: row.ready ? qsTr("Run the rest of the workflow with this") : qsTr("Pick at least one picture first")
         onTapped: if (row.ready) row.continued()

@@ -867,6 +867,17 @@ QString AppView::run() {
     if (!m_takesKey.isEmpty())
         request.document.extra.insert(QLatin1String(app::takeKey), app::takeRecord(m_takesKey, valuesJson, modesJson));
     request.workflow = m_file;
+    // A Live run after a pause (an edit) keeps the answers given in this take: a pause whose value is unchanged passes, one whose value changed
+    // waits. A run of the person's own (Run, Run again) starts over.
+    if (m_liveRun && !state.answers.isEmpty()) {
+        for (auto node = state.answers.begin(); node != state.answers.end(); ++node) {
+            const QJsonObject answer = node.value().toObject();
+            request.overrides.append(InputOverride{node.key(), answer.value("input").toString(), InputValue::literal(answer.value("value"))});
+            request.overrides.append(InputOverride{node.key(), QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))});
+        }
+    } else {
+        state.answers = {};
+    }
     state.waiting = {};
     state.lastSeeds.clear();
     for (const QVariant &field : std::as_const(m_fields))
@@ -1381,7 +1392,18 @@ QString AppView::continueWaiting() {
     RunRequest request;
     request.document = withUses(bound.value(), usesOf(m_tab));
     request.document.graph.runOn = m_workflowRunOn;
-    request.document.extra = waiting.document.extra;
+    // The take record is the form as it is now (the seeds the paused run used), not the paused run's.
+    QJsonObject valuesJson, modesJson;
+    QMap<QString, QString> modes = state.seedModes;
+    for (auto it = given.cbegin(); it != given.cend(); ++it)
+        valuesJson.insert(it.key(), it.value());
+    for (auto seed = waiting.seeds.cbegin(); seed != waiting.seeds.cend(); ++seed)
+        modes.insert(seed.key(), QStringLiteral("fixed"));
+    for (auto it = modes.cbegin(); it != modes.cend(); ++it)
+        modesJson.insert(it.key(), it.value());
+    request.document.extra = bound.value().extra;
+    if (!m_takesKey.isEmpty())
+        request.document.extra.insert(QLatin1String(app::takeKey), app::takeRecord(m_takesKey, valuesJson, modesJson));
     request.workflow = waiting.workflow;
     request.from = waiting.node;
     for (auto node = waiting.resolved.begin(); node != waiting.resolved.end(); ++node) {
@@ -1389,7 +1411,13 @@ QString AppView::continueWaiting() {
         for (auto input = inputs.begin(); input != inputs.end(); ++input)
             request.overrides.append(InputOverride{node.key(), input.key(), InputValue::fromJson(input.value())});
     }
-    request.overrides.append(InputOverride{waiting.node, answerInput, InputValue::literal(answer)});
+    // The answers given in this take are remembered (an overriding value is for one run only), so a second wait further on does not
+    // send the run back to the first: every later Continue writes all of them again.
+    state.answers.insert(waiting.node, QJsonObject{{"input", answerInput}, {"value", answer}});
+    for (auto node = state.answers.begin(); node != state.answers.end(); ++node) {
+        const QJsonObject kept = node.value().toObject();
+        request.overrides.append(InputOverride{node.key(), kept.value("input").toString(), InputValue::literal(kept.value("value"))});
+    }
     request.overrides.append(InputOverride{waiting.node, QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))});
     const QString id = m_start(request);
     state.waiting = {};
@@ -1401,8 +1429,12 @@ QString AppView::continueWaiting() {
     state.liveFrame.clear();
     // The take of the paused run is the one going on: the new run is the same take, so its results fill in beside the first.
     if (!state.takes.isEmpty()) {
-        state.takes.first().run = id;
-        state.takes.first().status = state.status;
+        Take &take = state.takes.first();
+        take.run = id;
+        take.status = state.status;
+        take.values = given; // the take shows the form it was continued with
+        take.seedModes = modes;
+        take.line = inputsLine(given, modes);
     }
     emit runChanged();
     emit progressChanged();

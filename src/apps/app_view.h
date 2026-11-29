@@ -409,6 +409,7 @@ private:
             bool valid() const { return !node.isEmpty(); }
         };
         Waiting waiting;
+        QJsonObject answers; // given in this take: {node path: {"input": "approved"|"picks", "value"}}; every later Continue and Live run sends them
         Document lastDocument; // what run() started: the bound copy, and the file it came from
         QString lastWorkflow;
         QMap<QString, QJsonValue> lastSeeds; // the seeds the last run() bound

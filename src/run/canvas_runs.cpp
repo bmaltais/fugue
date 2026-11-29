@@ -129,6 +129,30 @@ ListOf listOf(const QJsonObject &event, int told) {
 
 } // namespace
 
+namespace {
+// The seed literals of a document's top-level nodes, {node: {input: number}}: what an Increment (or fixed) seed holds, which a run does not
+// record in `auto` (a randomized one it does).
+QJsonObject seedLiterals(const Document &document, const Registry *registry) {
+    QJsonObject all;
+    if (!registry)
+        return all;
+    for (auto it = document.graph.nodes.cbegin(); it != document.graph.nodes.cend(); ++it) {
+        const NodeType *type = registry->nodeTypeFor(it->type, it->version.major);
+        if (!type)
+            continue;
+        QJsonObject inputs;
+        for (const InputSpec &spec : type->inputs) {
+            const InputValue value = it->inputs.value(spec.name);
+            if (spec.widget() == QLatin1String("seed") && value.kind() == InputValue::Kind::Literal && value.literal().isDouble())
+                inputs.insert(spec.name, value.literal());
+        }
+        if (!inputs.isEmpty())
+            all.insert(it.key(), inputs);
+    }
+    return all;
+}
+} // namespace
+
 CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *service, const Registry *registry,
                        QObject *parent)
     : QObject(parent), m_canvas(canvas), m_workflows(workflows), m_service(service), m_registry(registry) {
@@ -349,19 +373,53 @@ QString CanvasRuns::continueNode(const QString &row) {
             return {};
     }
     // Run from here on the node, with the seeds before it held (3.4) and the node told to use the answer written in it, for this run only.
-    // What the paused run drew before the node is written back as overrides too, so the pictures looked at are the ones that go on.
-    QList<InputOverride> given;
+    // What the paused run drew before the node is written back as overrides too, so the pictures looked at are the ones that go on. The
+    // canvas is where the person edits, so only what is still as it was at the pause is held: a randomized seed that is still Auto, a
+    // seed literal (Increment) that has not changed since, and a node that is still there. A seed the person changed takes effect, the
+    // pictures change, and the node waits again.
+    const Document doc = m_canvas->document();
+    const QJsonObject nowSeeds = seedLiterals(doc, m_registry);
+    QJsonObject hold;
+    const auto put = [&](const QString &path, const QString &input, const QJsonValue &value) {
+        QJsonObject inputs = hold.value(path).toObject();
+        inputs.insert(input, value);
+        hold.insert(path, inputs);
+    };
     for (auto node = found->resolved.begin(); node != found->resolved.end(); ++node) {
+        const QString top = node.key().section(QLatin1Char('/'), 0, 0);
+        if (!doc.graph.nodes.contains(top))
+            continue; // the node is gone (grouped, deleted): an override for it would fail the compile
+        const QJsonObject inputs = node.value().toObject();
+        for (auto input = inputs.begin(); input != inputs.end(); ++input) {
+            if (node.key() == top && doc.graph.nodes.value(top).inputs.value(input.key()).kind() != InputValue::Kind::Auto)
+                continue; // no longer randomized: the person's value (or an Increment's, below) is the one
+            put(node.key(), input.key(), input.value());
+        }
+    }
+    for (auto node = found->sent.begin(); node != found->sent.end(); ++node) {
+        const QJsonObject inputs = node.value().toObject();
+        for (auto input = inputs.begin(); input != inputs.end(); ++input) {
+            const QJsonValue then = found->atPause.value(node.key()).toObject().value(input.key());
+            const QJsonValue now = nowSeeds.value(node.key()).toObject().value(input.key());
+            if (!now.isUndefined() && now == then)
+                put(node.key(), input.key(), input.value());
+        }
+    }
+    QList<InputOverride> given;
+    for (auto node = hold.begin(); node != hold.end(); ++node) {
         const QJsonObject inputs = node.value().toObject();
         for (auto input = inputs.begin(); input != inputs.end(); ++input)
             given.append(InputOverride{node.key(), input.key(), InputValue::fromJson(input.value())});
     }
     given.append(InputOverride{key, QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))});
-    const QJsonObject resolved = found->resolved;
-    // The node leaves "waiting" at once: its Continue is gone until the run says where it is (a second press starts nothing).
+    // The node leaves "waiting" at once: its Continue is gone until the run says where it is (a second press starts nothing), and comes
+    // back when the run ends without a word from the node.
     TabRuns &runs = m_tabs[tab];
     runs.nodes[key].state = QStringLiteral("stale");
-    const QString id = startRun({}, false, key, given, resolved, true);
+    m_startingContinue = true;
+    const QString id = startRun({}, false, key, given, hold, true);
+    m_startingContinue = false;
+    runs.nodes[key].continuing = id;
     show(tab, key);
     noteWaiting();
     return id;
@@ -422,6 +480,13 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     request.first = first;
     request.noPictures = noPictures();
     const QString id = m_service->start(request);
+    // The seeds this run was sent: a Continue holds them (an Increment seed is no output and no `auto`), and the check after a
+    // Continue uses its answers.
+    m_sentSeeds.insert(id, seedLiterals(request.document, m_registry));
+    if (m_startingContinue)
+        m_continueRuns.insert(id);
+    else
+        m_continued.remove(tab);
     // The run has the numbers shown; the next one gets the next (spec 6.2).
     m_canvas->widgets()->advanceSeedsExcept(held);
     // The run is newer than any edit so far, the seeds' own included: the check after it
@@ -769,6 +834,16 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 show(tab, level);
             }
         }
+        // A Continue that ended without a word from its node (a compile error, a cancel, a failure before it): the node still waits.
+        for (auto it = runs.nodes.begin(); it != runs.nodes.end(); ++it)
+            if (it->continuing == run) {
+                it->continuing.clear();
+                if (it->state == QLatin1String("stale") || it->state == QLatin1String("running"))
+                    it->state = QStringLiteral("waiting");
+                show(tab, it.key());
+            }
+        if (m_continueRuns.remove(run) && status == QLatin1String("ok"))
+            m_continued.insert(tab, true);
         // Whatever was still running when the run ended would run again.
         for (auto it = runs.nodes.begin(); it != runs.nodes.end(); ++it) {
             bool changedHere = false;
@@ -866,6 +941,12 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         // A run that reaches the node knows better than the last check: it runs, or its error
         // says what is missing.
         view.notice.clear();
+        // The node's own end says where it is and the Continue's pending state is over; running and a cancel's skip do not (a cancelled
+        // Continue leaves the node waiting).
+        if (!inner && (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.waiting")
+                       || kind == QLatin1String("node.error")
+                       || (kind == QLatin1String("node.skipped") && event.value("reason") != QLatin1String("cancelled"))))
+            view.continuing.clear();
         auto setState = [&](const QString &state) {
             if (inner)
                 view.inner.insert(path, state);
@@ -902,6 +983,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             const bool waiting = kind == QLatin1String("node.waiting");
             setState(waiting ? QStringLiteral("waiting") : event.value("frozen").toBool() ? QStringLiteral("frozen") : QStringLiteral("cached"));
             if (!inner) {
+                if (waiting) {
+                    view.sent = m_sentSeeds.value(run);
+                    view.atPause = seedLiterals(m_canvas->document(), m_registry);
+                }
                 view.resolved = event.value("auto").toObject();
                 view.held.clear();
                 for (const QJsonValue &hash : event.value("held").toArray())
@@ -1161,6 +1246,9 @@ void CanvasRuns::checkNow() {
     request.document = m_canvas->document();
     request.workflow = m_workflows->pathOf(m_workflows->current());
     request.entered = m_canvas->scopePath();
+    // After a Continue the nodes show as that run left them: the same answers, so what it made shows done, not stale.
+    if (m_continued.value(tab))
+        request.pauses = QStringLiteral("stored");
     m_service->check(request, ticket);
 }
 

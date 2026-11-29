@@ -262,6 +262,14 @@ private slots:
         QCOMPARE(r.role("rz", NodeList::Items).toList().size(), 2);
         QCOMPARE(r.runs->waitingCount(), 0);
         QVERIFY(r.role("choose", NodeList::ActionRect).toRectF().isEmpty());
+        // The check after a Continue shows what it made as done, not stale (it uses the same answers).
+        {
+            QSignalSpy applied(r.runs.get(), &CanvasRuns::checkApplied);
+            r.runs->checkNow();
+            QVERIFY(applied.wait(5000));
+            QCOMPARE(r.state("choose"), QStringLiteral("cached"));
+            QCOMPARE(r.state("rz"), QStringLiteral("cached"));
+        }
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
@@ -293,6 +301,107 @@ private slots:
         QCOMPARE(r.state("choose"), QStringLiteral("cached")); // not waiting again for new pictures
         QCOMPARE(r.role("rz", NodeList::Items).toList().size(), 2);
         QCOMPARE(r.runs->waitingCount(), 0);
+    }
+
+    // The sampler-shaped graph with an Increment seed (a literal: no `auto`, and no seed output): Continue sends the seed the paused run
+    // was sent, and the seed in the document does not advance again.
+    static QByteArray incrementGraph(const QString &middle) {
+        return QStringLiteral(R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "sam": {"type": "fugue/seeded-picture", "version": "1.0.0", "inputs": {"seed": 100, "count": 4}},
+    %1
+    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "%2"}, "width": 32, "height": 24}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
+  }},
+  "layout": {"nodes": {"sam": {"pos": [0, 0], "increment": ["seed"]}, "rz": {"pos": [700, 0], "picture": "show"}, "show": {"pos": [1000, 0]}}}
+})").arg(middle, middle.contains("pause") ? "mid.value" : "mid.images").toUtf8();
+    }
+    void anIncrementSeedStaysPutAcrossContinueForBothNodes_data() {
+        QTest::addColumn<QString>("middle");
+        QTest::newRow("choose") << R"("mid": {"type": "fugue/choose-images", "version": "1.0.0", "inputs": {"images": {"from": "sam.image"}}},)";
+        QTest::newRow("pause") << R"("mid": {"type": "fugue/pause", "version": "1.0.0", "inputs": {"value": {"from": "sam.image"}}},)";
+    }
+    void anIncrementSeedStaysPutAcrossContinueForBothNodes() {
+        QFETCH(QString, middle);
+        RunApp r(incrementGraph(middle), {});
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(r.state("mid"), QStringLiteral("waiting"));
+        // The run used 100 and the document went on to 104 (Increment advances by Count).
+        QCOMPARE(r.app.model.document().graph.nodes.value("sam").inputs.value("seed").literal().toInt(), 104);
+        if (middle.contains("choose")) {
+            QVERIFY(r.runs->togglePick("mid", 1));
+            QVERIFY(r.runs->togglePick("mid", 2));
+        }
+        QVERIFY(!r.runs->continueNode("mid").isEmpty());
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(r.state("mid"), QStringLiteral("cached")); // the same pictures: not waiting again
+        QCOMPARE(r.runs->waitingCount(), 0);
+        QCOMPARE(r.app.model.document().graph.nodes.value("sam").inputs.value("seed").literal().toInt(), 104); // not advanced twice
+    }
+
+    // A seed the person edits between the pause and Continue takes effect (the canvas is where they edit): the pictures change, the picks
+    // do not match, and the node waits again.
+    void aSeedEditedAfterThePauseIsNotHeld() {
+        RunApp r(incrementGraph(R"("mid": {"type": "fugue/choose-images", "version": "1.0.0", "inputs": {"images": {"from": "sam.image"}}},)"), {});
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(r.runs->togglePick("mid", 0));
+        QVERIFY(r.app.model.widgets()->setText("sam", "seed", "5000").isEmpty());
+        QVERIFY(!r.runs->continueNode("mid").isEmpty());
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(r.state("mid"), QStringLiteral("waiting"));
+    }
+
+    // Deleting an upstream node between the pause and Continue: its drawn seed is dropped, not sent as an override that fails the compile.
+    void aDeletedUpstreamNodeDoesNotFailTheContinue() {
+        const QByteArray graph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "a": {"type": "fugue/seeded-picture", "version": "1.0.0", "inputs": {"seed": {"auto": "random"}}},
+    "b": {"type": "fugue/seeded-picture", "version": "1.0.0", "inputs": {"seed": {"auto": "random"}}},
+    "mid": {"type": "fugue/choose-images", "version": "1.0.0", "inputs": {"images": [{"from": "a.image"}, {"from": "b.image"}]}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "mid.images"}}}
+  }},
+  "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [0, 300]}, "mid": {"pos": [400, 0]}, "show": {"pos": [800, 0]}}}
+})";
+        RunApp r(graph, {});
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(r.state("mid"), QStringLiteral("waiting"));
+        QVERIFY(r.runs->togglePick("mid", 0));
+        r.app.model.select({"b"});
+        r.app.model.deleteSelection();
+        QVERIFY(!r.runs->continueNode("mid").isEmpty());
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(finished.last().at(1).toString(), QStringLiteral("ok")); // no "There is no node b" from the compile
+        QCOMPARE(r.state("mid"), QStringLiteral("cached"));
+    }
+
+    // A Continue that ends without a word from its node (a compile error, a cancel before it began) leaves the node waiting, with its
+    // Continue. The end is fed by hand, before the real run's own events come.
+    void aContinueThatEndsWithoutAWordLeavesTheNodeWaiting() {
+        QTemporaryDir files;
+        RunApp r(kGraph, fourPictures(files.path()));
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(r.runs->togglePick("choose", 1));
+        const QString id = r.runs->continueNode("choose");
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(r.state("choose"), QStringLiteral("stale"));
+        emit r.service->event(id, QJsonObject{{"event", "run.done"}, {"status", "failed"}, {"errors", QJsonArray()}});
+        QCOMPARE(r.state("choose"), QStringLiteral("waiting"));
+        QVERIFY(r.role("choose", NodeList::ActionRect).toRectF().width() > 0);
+        QCOMPARE(r.role("choose", NodeList::Action).toMap().value("enabled").toBool(), true);
     }
 
     // A Choose Images whose picture is hidden (#263) still shows its strip, its checks and its Continue row while it waits.
