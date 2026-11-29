@@ -93,6 +93,8 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case Color: return row.color;
     case Pinned: return row.pinned;
     case ThumbnailRect: return row.thumbnail;
+    case StripRect: return row.strip;
+    case Item: return m_canvas->item(row.id);
     case UpdateAvailable: return m_canvas->updateAvailable(row.id);
     case Category: return row.category;
     case GroupSize: return row.groupSize;
@@ -131,6 +133,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case RunsOn: return run.runsOn;
     case ErrorDetail: return run.errorDetail;
     case ErrorPack: return run.errorPack;
+    case Items: return run.items;
     default: return {};
     }
 }
@@ -145,7 +148,8 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
-            {NodePin, "nodePin"}, {RunCapabilities, "runCapabilities"}};
+            {NodePin, "nodePin"}, {RunCapabilities, "runCapabilities"},
+            {Items, "items"}, {Item, "item"}, {StripRect, "stripRect"}};
 }
 
 LinkList::LinkList(CanvasModel *canvas) : QAbstractListModel(canvas), m_canvas(canvas) {}
@@ -307,6 +311,11 @@ Document CanvasModel::scopeDocument() const {
             if (was.at(0).toDouble() > 0 || was.at(1).toDouble() > 0)
                 entry.remove("size"); // auto again
         }
+        // The item of a list result the card shows: 0 is the default and is not written (12.7).
+        if (row.item > 0)
+            entry.insert("item", row.item);
+        else
+            entry.remove("item");
         nodes.insert(row.id, entry);
     }
     // Entries of nodes that are gone would only confuse a reader.
@@ -483,6 +492,7 @@ CanvasModel::NodeRow CanvasModel::makeRow(const QString &id) const {
     row.pinned = layout.value("pinned").toBool();
     row.advancedOpen = layout.value("advanced").toBool();
     row.picture = pictureOverrideFromName(layout.value("picture").toString());
+    row.item = std::max(0, layout.value("item").toInt());
     layOut(row);
     return row;
 }
@@ -635,6 +645,7 @@ qreal CanvasModel::autoWidth(const NodeRow &row, const Node &node) const {
 // need to the thumbnail, else to the last multiline input.
 void CanvasModel::layOut(NodeRow &row) const {
     row.thumbnail = {};
+    row.strip = {};
     const Node node = m_document.graph.nodes.value(row.id);
     row.width = row.sized ? std::clamp(row.width, minWidth(), maxWidth()) : autoWidth(row, node);
     if (row.collapsed) {
@@ -685,6 +696,8 @@ void CanvasModel::layOut(NodeRow &row) const {
             notUsed.insert(unused.input);
     const auto run = m_run.constFind(row.id);
     const bool hasThumbnail = run != m_run.constEnd() && !run->thumbnail.isEmpty();
+    // A list result shows a strip of its items under the picture (12.7): a row of small squares, 6u high, 1u under the picture.
+    const bool hasStrip = run != m_run.constEnd() && run->items.size() >= 2;
     const qreal maxTall = qRound(40 * unit());
     const qreal textWidth = row.width - 10 * unit(); // the well's inset and padding, both sides
     bool canGrow = hasThumbnail; // an item takes what a pinned height adds
@@ -798,8 +811,16 @@ void CanvasModel::layOut(NodeRow &row) const {
             const qreal height = qRound(width * std::clamp(run->thumbnailAspect, least, 1.0));
             row.thumbnail = QRectF(inset, top + m_padTop, width, height + extra);
             top = row.thumbnail.bottom();
+            if (hasStrip) {
+                row.strip = QRectF(inset, top + unit(), width, qRound(6 * unit()));
+                top = row.strip.bottom();
+            }
             if (row.groupSize > 0)
                 top += m_rowHeight;
+        } else if (hasStrip) {
+            // No picture yet (the first items are still to come): the strip alone, under the rows.
+            row.strip = QRectF(m_thumbInset, top + m_padTop, row.width - 2 * m_thumbInset, qRound(6 * unit()));
+            top = row.strip.bottom();
         } else if (grows && extra > 0) {
             // The last multiline input is taller; what is below it moves down, section headers too.
             grows->rowHeight += extra;
@@ -835,6 +856,7 @@ bool CanvasModel::relayOut(int r, QList<int> roles, bool resized) {
     NodeRow &row = m_rows[size_t(r)];
     const qreal width = row.shownWidth(), height = row.height;
     const QRectF thumbnail = row.thumbnail;
+    const QRectF strip = row.strip;
     QList<qreal> ys;
     for (const Port &port : row.inputs)
         ys << port.y;
@@ -854,10 +876,12 @@ bool CanvasModel::relayOut(int r, QList<int> roles, bool resized) {
         roles << NodeList::Height;
     if (thumbnail != row.thumbnail)
         roles << NodeList::ThumbnailRect;
+    if (strip != row.strip)
+        roles << NodeList::StripRect;
     if (moved)
         roles << NodeList::Inputs << NodeList::Outputs;
     if (resized)
-        roles << NodeList::Width << NodeList::Height << NodeList::ThumbnailRect << NodeList::Inputs << NodeList::Outputs;
+        roles << NodeList::Width << NodeList::Height << NodeList::ThumbnailRect << NodeList::StripRect << NodeList::Inputs << NodeList::Outputs;
     if (roles.isEmpty())
         return false;
     emitNodeChanged(r, roles);
@@ -2047,6 +2071,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.runsOn = state.value("runsOn").toString();
     run.errorDetail = state.value("errorDetail").toString();
     run.errorPack = state.value("errorPack").toMap();
+    run.items = state.value("items").toList();
     const RunInfo before = m_run.value(node);
     const bool previewChanged = before.thumbnail.isEmpty() != run.thumbnail.isEmpty()
                                 || before.thumbnailSize != run.thumbnailSize
@@ -2054,9 +2079,53 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
                  NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::PredictedSize, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect,
-                 NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn});
+                 NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect});
     if (previewChanged)
         emit previewSizeChanged(node);
+}
+
+int CanvasModel::itemCount(const QString &node) const {
+    const auto run = m_run.constFind(node);
+    return run == m_run.constEnd() || run->items.size() < 2 ? 0 : int(run->items.size());
+}
+
+int CanvasModel::item(const QString &node) const {
+    const int r = rowOf(node);
+    if (r < 0)
+        return 0;
+    const int count = itemCount(node);
+    return count == 0 ? 0 : std::clamp(m_rows[size_t(r)].item, 0, count - 1);
+}
+
+void CanvasModel::setItem(const QString &node, int index) {
+    const int r = rowOf(node);
+    if (r < 0)
+        return;
+    const int count = itemCount(node);
+    // Without a list on the node the choice is kept as it is (a layout read before the run), held to the items once they come.
+    const int wanted = count == 0 ? std::max(0, index) : std::clamp(index, 0, count - 1);
+    if (m_rows[size_t(r)].item == wanted)
+        return;
+    m_rows[size_t(r)].item = wanted;
+    emitNodeChanged(r, {NodeList::Item});
+    emit itemChanged(node);
+}
+
+bool CanvasModel::canStepItem(int delta) const {
+    const QStringList ids = selectedIds();
+    if (ids.size() != 1)
+        return false;
+    const int count = itemCount(ids.first());
+    const int now = item(ids.first());
+    return count >= 2 && now + delta >= 0 && now + delta < count;
+}
+
+bool CanvasModel::stepItem(int delta) {
+    if (!canStepItem(delta))
+        return false;
+    const QString node = selectedIds().first();
+    setItem(node, item(node) + delta);
+    return true;
 }
 
 void CanvasModel::setRunProgress(const QString &node, qreal progress) {

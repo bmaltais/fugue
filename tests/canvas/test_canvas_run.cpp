@@ -7,6 +7,7 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QProcess>
@@ -24,6 +25,8 @@
 #include "../disk_pack.h"
 #include "../test_home_guard.h"
 #include "engine/fake_provider.h"
+#include "engine/media.h"
+#include "engine/node_kernel.h"
 #include "engine/pack_loader.h"
 #include "engine/sandbox.h"
 #include "engine/trust_store.h"
@@ -155,6 +158,45 @@ QByteArray png(int width, int height) {
     return bytes;
 }
 
+// A node that makes a list of pictures (the files the test wrote), the way a mapped node's output is one (#785).
+class ManyPictures : public fugue::NodeKernel {
+public:
+    explicit ManyPictures(QList<QJsonObject> pictures) : m_pictures(std::move(pictures)) {}
+    fugue::Result<fugue::Values> run(const fugue::NodeContext &) override {
+        QList<fugue::Value> items;
+        for (const QJsonObject &picture : std::as_const(m_pictures))
+            items.append(fugue::Value(fugue::MediaHandle::fromJson(picture).value()));
+        return fugue::Values{{"items", fugue::Value::list(items)}};
+    }
+
+private:
+    QList<QJsonObject> m_pictures;
+};
+
+void addManyPicturesType(fugue::Registry &registry) {
+    const fugue::Errors errors = registry.addManifest(QJsonDocument::fromJson(
+        R"({"manifest": 1, "id": "fugue/many-pictures", "version": "1.0.0", "name": "Many pictures", "runtime": {"kind": "builtin"},
+            "deterministic": false, "inputs": [], "outputs": [{"name": "items", "type": "image", "list": true}]})").object());
+    Q_ASSERT(errors.isEmpty());
+}
+
+// Four pictures of different sizes in `dir`, as handles.
+QList<QJsonObject> fourPictures(const QString &dir, int count = 4) {
+    QList<QJsonObject> pictures;
+    for (int i = 0; i < count; ++i) {
+        QImage image(40 + 10 * i, 30, QImage::Format_RGB32);
+        image.fill(QColor::fromHsv(i * 360 / count, 200, 220));
+        const QString path = QStringLiteral("%1/picture-%2.png").arg(dir).arg(i);
+        image.save(path, "PNG");
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            qFatal("cannot read %s", qPrintable(path));
+        const QString hash = QStringLiteral("sha256:") + QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+        pictures.append({{"type", "image"}, {"path", path}, {"hash", hash}, {"width", image.width()}, {"height", image.height()}, {"format", "png"}});
+    }
+    return pictures;
+}
+
 fugue::Description imageDescription() {
     fugue::OfferedModel model;
     model.handle = QJsonObject{{"resource", "fugue/image-model"}, {"name", "flux"}};
@@ -213,16 +255,26 @@ struct RunApp {
     std::unique_ptr<fugue::RunQueue> queue;
 
     // `address` makes the one provider instance an http service at that address ("Cloud"), off this machine when it is public (#404).
+    // `extraTypes` and `extraKernels` add the test's own node types after the built-ins, to the window's registry and the run thread's.
     explicit RunApp(const QByteArray &graph, bool slow = false, const fugue::Description &offers = imageDescription(),
-                    const Look &look = {}, const QString &address = {})
+                    const Look &look = {}, const QString &address = {}, std::function<void(fugue::Registry &)> extraTypes = {},
+                    std::function<void(fugue::Kernels &)> extraKernels = {})
         : app(load(graph), {}, look) {
         RunSetup setup;
+        if (extraTypes)
+            extraTypes(app.registry);
         // As main() fills it: the built-ins, then the test's own (XDG) packs folder.
-        setup.addNodeTypes = [](fugue::Registry &registry) {
+        setup.addNodeTypes = [extraTypes](fugue::Registry &registry) {
             fugue::nodes::addBuiltinNodeTypes(registry);
             fugue::loadInstalledPacks(registry);
+            if (extraTypes)
+                extraTypes(registry);
         };
-        setup.addKernels = fugue::nodes::addBuiltinKernels;
+        setup.addKernels = [extraKernels](fugue::Kernels &kernels) {
+            fugue::nodes::addBuiltinKernels(kernels);
+            if (extraKernels)
+                extraKernels(kernels);
+        };
         auto *self = this;
         setup.registerProviders = [self, slow, offers, address](fugue::Registry &registry) {
             if (!self->fake)
@@ -2821,6 +2873,195 @@ echo '{"outputs": {"text": "painted"}}'
             QCOMPARE(item.toMap().value("run").toString(), run);
         click(r, named(r, "workflowsResultsAllRuns"));
         QTRY_VERIFY(!named(r, "workflowsResultsAllRuns")->isVisible());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A list result (#785, spec 12.7): a node whose output is a list shows a strip of its items and the one selected in its slot; a mapped
+    // node (Resize over the list) fills its strip as its items end, and a Preview of the list shows the strip too. The selected item is the
+    // card's own (graph.item-previous and graph.item-next, [ and ]): it is kept in the layout, never in the workflow.
+    void aListResultShowsAStripAndTheCardShowsTheItemSelected() {
+        QTemporaryDir files;
+        const QList<QJsonObject> pictures = fourPictures(files.path());
+        const QByteArray graph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "many": {"type": "fugue/many-pictures", "version": "1.0.0"},
+    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
+  }},
+  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show"}, "show": {"pos": [600, 0]}}}
+})";
+        RunApp r(graph, false, imageDescription(), {}, {}, addManyPicturesType, [pictures](fugue::Kernels &kernels) {
+            kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures));
+        });
+        QVERIFY(r.app.open());
+        QSignalSpy events(r.service.get(), &RunService::event);
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.last().at(1).toString(), QStringLiteral("ok"));
+
+        // Every item of the mapped Resize told itself (cached ones first, then each that ran), in order.
+        QList<int> told;
+        for (const QList<QVariant> &args : events) {
+            const QJsonObject e = args.at(1).toJsonObject();
+            if (e.value("event").toString() == "node.item" && e.value("node").toString() == "rz") {
+                told << e.value("item").toInt();
+                QCOMPARE(e.value("items").toInt(), 4);
+                QVERIFY(!e.value("thumbnails").toObject().value("image").toObject().value("url").toString().isEmpty());
+            }
+        }
+        QCOMPARE(told, (QList<int>{0, 1, 2, 3}));
+        // The end of the node carries one thumbnail for each item of the list, by output.
+        QJsonObject done;
+        for (const QList<QVariant> &args : events)
+            if (args.at(1).toJsonObject().value("event").toString() == "node.done" && args.at(1).toJsonObject().value("node").toString() == "rz")
+                done = args.at(1).toJsonObject();
+        QCOMPARE(done.value("itemThumbnails").toObject().value("image").toArray().size(), 4);
+
+        for (const QString node : {"many", "rz", "show"}) {
+            const QVariantList items = r.role(node, NodeList::Items).toList();
+            QCOMPARE(items.size(), 4);
+            for (const QVariant &item : items)
+                QVERIFY(item.toMap().value("state").toString() == "done" || item.toMap().value("state").toString() == "cached");
+            QVERIFY(r.role(node, NodeList::StripRect).toRectF().width() > 0);
+            QVERIFY(!r.role(node, NodeList::Thumbnail).toString().isEmpty());
+            QCOMPARE(r.role(node, NodeList::Item).toInt(), 0);
+        }
+        // The strip sits under the picture, inside the card.
+        const QRectF picture = r.role("rz", NodeList::ThumbnailRect).toRectF(), strip = r.role("rz", NodeList::StripRect).toRectF();
+        QVERIFY(strip.top() >= picture.bottom());
+        QVERIFY(strip.bottom() <= r.role("rz", NodeList::Height).toReal());
+        QCOMPARE(strip.height(), qreal(qRound(6 * r.app.model.unit())));
+
+        // [ and ] by default; stepping shows another item's picture, stops at the ends, and is kept in the layout.
+        QCOMPARE(r.app.commands.keys("graph.item-next"), QStringList{"]"});
+        QCOMPARE(r.app.commands.keys("graph.item-previous"), QStringList{"["});
+        r.app.model.select({"rz"});
+        const QString first = r.role("rz", NodeList::Thumbnail).toString();
+        QVERIFY(r.app.commands.trigger("graph.item-next"));
+        QCOMPARE(r.role("rz", NodeList::Item).toInt(), 1);
+        QVERIFY(r.role("rz", NodeList::Thumbnail).toString() != first);
+        QVERIFY(r.app.commands.trigger("graph.item-next"));
+        QVERIFY(r.app.commands.trigger("graph.item-next"));
+        QCOMPARE(r.role("rz", NodeList::Item).toInt(), 3);
+        QVERIFY(!r.app.model.canStepItem(1));
+        QVERIFY(r.app.model.canStepItem(-1));
+        QCOMPARE(r.app.model.document().layout.value("nodes").toObject().value("rz").toObject().value("item").toInt(), 3);
+        QCOMPARE(r.app.model.document().layout.value("nodes").toObject().value("many").toObject().value("item").toInt(), 0);
+        QVERIFY(!r.app.model.document().layout.value("nodes").toObject().value("many").toObject().contains("item"));
+        // The large view and Copy act on the item shown.
+        QVERIFY(r.runs->imageFile("rz").endsWith(".png"));
+        const QString shownFile = r.runs->imageFile("rz");
+        r.app.model.setItem("rz", 0);
+        QVERIFY(r.runs->imageFile("rz") != shownFile);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Not a check: with FUGUE_SHOT_DIR set, saves the card of a list result (the strip, its chip and "+N") done and at work, dark and
+    // light, as <dir>/strip-<theme>-done.png, -many.png and -running.png (#785).
+    void savesTheItemStripWhenAsked() {
+        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
+        const QByteArray graph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "many": {"type": "fugue/many-pictures", "version": "1.0.0"},
+    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
+  }},
+  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show", "item": 1}, "show": {"pos": [600, 0]}}}
+})";
+        for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
+            for (const int count : {4, 14}) {
+                QTemporaryDir files;
+                const QList<QJsonObject> pictures = fourPictures(files.path(), count);
+                RunApp r(graph, false, imageDescription(), Look{theme, -1}, {}, addManyPicturesType, [pictures](fugue::Kernels &kernels) {
+                    kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures));
+                });
+                QVERIFY(r.app.open());
+                QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+                r.app.key(Qt::Key_Return, Qt::ControlModifier);
+                QTRY_COMPARE(finished.size(), 1);
+                QTRY_COMPARE(r.role("rz", NodeList::Items).toList().size(), count);
+                r.app.model.setItem("rz", count == 4 ? 1 : 9);
+                QTest::qWait(300);
+                QQuickItem *card = item(r.app.window->contentItem(), "node-rz");
+                QVERIFY(card);
+                const QPoint at = card->mapToScene(QPointF(0, 0)).toPoint();
+                const QImage window = test_support::grab(r.app.window);
+                QVERIFY(window.copy(QRect(at - QPoint(20, 20), QSize(card->width() + 40, card->height() + 40)))
+                            .save(QStringLiteral("%1/strip-%2-%3.png").arg(dir, theme, count == 4 ? "done" : "many")));
+            }
+        }
+        // At work: item 2 of 4 running, the first two made (one from the cache), the slot showing the one selected.
+        RunApp r(kChain, false, imageDescription(), Look{QStringLiteral("tokyo-night"), -1});
+        QVERIFY(r.app.open());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QTemporaryDir files;
+        const QList<QJsonObject> pictures = fourPictures(files.path());
+        const QString run = r.runs->runs().first();
+        const auto thumbnailOf = [&](int i) {
+            return QJsonObject{{"url", QUrl::fromLocalFile(pictures.at(i).value("path").toString()).toString()}, {"width", pictures.at(i).value("width")},
+                               {"height", 30}, {"source", pictures.at(i).value("path")}, {"type", "image"}};
+        };
+        for (int i = 0; i < 2; ++i)
+            emit r.service->event(run, {{"event", "node.item"}, {"node", "gen"}, {"item", i}, {"items", 4}, {"cached", i == 0},
+                                        {"outputs", QJsonObject{{"image", pictures.at(i)}}}, {"thumbnails", QJsonObject{{"image", thumbnailOf(i)}}}});
+        emit r.service->event(run, {{"event", "node.progress"}, {"node", "gen"}, {"value", 0.625}, {"item", 2}, {"items", 4}});
+        r.app.model.setItem("gen", 1);
+        QTest::qWait(400);
+        QQuickItem *card = item(r.app.window->contentItem(), "node-gen");
+        QVERIFY(card);
+        const QPoint at = card->mapToScene(QPointF(0, 0)).toPoint();
+        QVERIFY(test_support::grab(r.app.window).copy(QRect(at - QPoint(20, 20), QSize(card->width() + 40, card->height() + 40)))
+                    .save(QStringLiteral("%1/strip-tokyo-night-running.png").arg(dir)));
+    }
+
+    // A mapped node at work (#785, spec 9.4): its progress says the item it is on, the strip marks it, the pill reads "item 2 of 4", and
+    // each item that ends fills its cell (scripted events on a real run that waits on the fake provider).
+    void aMappedNodeAtWorkMarksItsItemAndTheRunBarCountsItems() {
+        RunApp r(kChain);
+        QVERIFY(r.app.open());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.jobs().size(), 1); // gen waits on the fake provider: the run is registered and going
+        const QString run = r.runs->runs().first();
+        const auto feed = [&](const QJsonObject &event) { emit r.service->event(run, event); };
+        const auto states = [&] {
+            QStringList list;
+            for (const QVariant &item : r.role("gen", NodeList::Items).toList())
+                list << item.toMap().value("state").toString();
+            return list;
+        };
+        // The node's bar covers every item: with four to run, item 1 at half is 3/8 of the node (the scheduler's numbers).
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.375}, {"item", 1}, {"items", 4}});
+        QCOMPARE(r.runs->activeItem(), 1);
+        QCOMPARE(r.runs->activeItems(), 4);
+        QCOMPARE(r.runs->progress(), 0.375);
+        QCOMPARE(states(), (QStringList{"pending", "running", "pending", "pending"}));
+        QCOMPARE(r.role("gen", NodeList::Progress).toReal(), 0.375);
+        // An item that ended: its thumbnail comes with it; one served from the cache is "cached".
+        QTemporaryDir files;
+        const QList<QJsonObject> pictures = fourPictures(files.path());
+        const auto thumbnailOf = [&](int i) {
+            return QJsonObject{{"url", QUrl::fromLocalFile(pictures.at(i).value("path").toString()).toString()}, {"width", pictures.at(i).value("width")},
+                               {"height", 30}, {"source", pictures.at(i).value("path")}, {"type", "image"}};
+        };
+        feed({{"event", "node.item"}, {"node", "gen"}, {"item", 0}, {"items", 4}, {"cached", true}, {"outputs", QJsonObject{{"image", pictures.at(0)}}},
+              {"thumbnails", QJsonObject{{"image", thumbnailOf(0)}}}});
+        feed({{"event", "node.item"}, {"node", "gen"}, {"item", 1}, {"items", 4}, {"cached", false}, {"outputs", QJsonObject{{"image", pictures.at(1)}}},
+              {"thumbnails", QJsonObject{{"image", thumbnailOf(1)}}}});
+        QCOMPARE(states(), (QStringList{"cached", "done", "pending", "pending"}));
+        QCOMPARE(r.role("gen", NodeList::Item).toInt(), 0);
+        QVERIFY(r.role("gen", NodeList::Thumbnail).toString().contains("picture-0"));
+        r.app.model.setItem("gen", 1);
+        QVERIFY(r.role("gen", NodeList::Thumbnail).toString().contains("picture-1"));
+        // Item 2 is the one running: its cell is the running one, and the slot of a selected item not made yet keeps the picture before.
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.625}, {"item", 2}, {"items", 4}});
+        QCOMPARE(states(), (QStringList{"cached", "done", "running", "pending"}));
+        QCOMPARE(r.runs->activeItem(), 2);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 };

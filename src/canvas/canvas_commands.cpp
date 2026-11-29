@@ -82,6 +82,9 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
             emit model->textEditRequested(node);
     });
     commands.setHandler("node.pin", [model] { model->togglePinned(); });
+    // A node whose result is a list shows one item of it; these step through them (12.7). The keys are [ and ], free in the Graph.
+    commands.setHandler("graph.item-previous", [model] { model->stepItem(-1); });
+    commands.setHandler("graph.item-next", [model] { model->stepItem(1); });
     commands.setHandler("node.picture-show", [model] { model->setPictureOverride(QStringLiteral("show")); });
     commands.setHandler("node.picture-hide", [model] { model->setPictureOverride(QStringLiteral("hide")); });
     commands.setHandler("node.picture-default", [model] { model->setPictureOverride({}); });

@@ -116,6 +116,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-29 A list result on the canvas: the item strip, `[` and `]`, the large view's paging and the App view's grid (#785 slice 6; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/canvas/ItemStrip.qml` (new; `objectName` `itemStrip`, cells `stripItem<n>`, chip `stripChip`) loaded by `CanvasNode.qml` under the picture at `stripRect` (`CanvasModel`, `NodeList::Items`, `Item`, `StripRect`); the commands `graph.item-previous` and `graph.item-next` (`[`, `]`, context `canvas`); `ImageDialog.qml` and `apps/AppResultDialog.qml` (Left, Right, Page Up, Page Down); `apps/AppStage.qml` (`appResultGrid`, cells `appResultItem<n>`); the run pill and the header caption ("2 of 4").
+- Old: a node whose result was a list showed no picture, or a stale one; the large view and the App view knew one result at most.
+- New: two or more items show a strip of square thumbnails under the picture with "2 / 4" at its end; a click on a cell shows that item; `[` and `]` step the selected node; the large view steps with the arrows and Page keys; the App view draws the items as a grid whose pick the toolbar acts on.
+- Why: a strip is the contact-sheet pattern (Lightroom's filmstrip, Blender's image-editor frame stepping, ComfyUI's batch preview): the items stay in view as they fill, and the one big picture stays the node's. Paging keys the Graph had none for (Fitts: the cell is the target; the keys spare a trip across the card). The same strip serves Choose Images (#784).
+- Rules met: Floor (a cell is 6u, 24 px at the default text size; "+N" is a cell of the same size), Primary (none: the current item's ring is `text`, the accent stays the node's selection and a pick's), Gaps (0.5u inside the strip, 1u to the picture), Glyphs (`loader-circle` for the item running, meaning "running" as on the pill), States (hover not drawn on a cell; the focus belongs to the node, as for its other parts), Keys (`[` and `]` checked against the registry: the Canvas view's brush and the layers panel use them in contexts of their own, which win while active; the mask editor is a window of its own), Tokens (no literal colour but the veil, `look.light`-based), Words ("Item 2 of 4", "Previous item", "Next item"), Components (the App grid reuses the well, `popup` fill and `smallCorner` of the stage; `LargeViewDialog` and `CompareView` are unchanged).
+- Not checked by a person: the strip with a real pointer and a real GPU run; a narrow card (the strip drops to "+N"); right-to-left.
+
 ### 2026-11-29 Update <host> on a managed host's row, and "Update my hosts" (owner request; decided by the agent, confidence medium-high, the owner's to overturn)
 
 - Control: `src/settings/ProvidersPage.qml` (a "Helper" row with the chip `providerUpdate-<n>`, "Update <name>", and its "What to do" row, after the ssh Test rows), `src/settings/SettingsPanel.qml` (the General toggle `updateHosts`, after Get new templates), `HostUpdates` (`settings/host_updates.{h,cpp}`).

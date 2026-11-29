@@ -970,31 +970,55 @@ private:
             const QString dir = m_activeFolder ? m_activeFolder->path() + QStringLiteral("/previews") : m_thumbnails;
             if (const QJsonObject t = thumbnailOf(image, dir); !t.isEmpty())
                 thumbnails.insert("preview", t);
-        } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
+        } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.item")) {
             // A sink with outputs (Compare Images) shows its inputs beside them: those thumbnails
             // come as `inputThumbnails`, so they never stand in for an output's.
             QJsonObject inputThumbnails;
+            // A list result (2.7): one thumbnail per item, in item order, as `itemThumbnails.<output>`; an item that has none
+            // (a text, a number) is an empty object, so the positions stay.
+            QJsonObject itemThumbnails;
             const bool hasOutputs = !e.value("outputs").toObject().isEmpty();
             for (const char *part : {"outputs", "shown"}) {
                 const QJsonObject values = e.value(QLatin1String(part)).toObject();
-                QJsonObject &into = hasOutputs && QLatin1String(part) == QLatin1String("shown") ? inputThumbnails : thumbnails;
+                const bool inputs = hasOutputs && QLatin1String(part) == QLatin1String("shown");
+                QJsonObject &into = inputs ? inputThumbnails : thumbnails;
                 for (auto it = values.begin(); it != values.end(); ++it) {
-                    QJsonObject t = isImage(it.value()) ? thumbnailOf(it.value().toObject(), m_thumbnails)
-                                                        : mediaLabel(it.value().toObject());
+                    if (it.value().isArray()) {
+                        const QJsonArray list = it.value().toArray();
+                        QJsonArray each;
+                        bool any = false;
+                        for (const QJsonValue &item : list) {
+                            const QJsonObject t = itemThumbnail(item);
+                            any = any || !t.isEmpty();
+                            each.append(t);
+                        }
+                        if (any && !inputs)
+                            itemThumbnails.insert(it.key(), each);
+                        continue;
+                    }
+                    QJsonObject t = itemThumbnail(it.value());
                     if (t.isEmpty())
                         continue;
-                    // The file a sink wrote (Save Image): its name goes under the picture.
-                    if (it.value().toObject().contains("path"))
-                        t.insert("file", QFileInfo(it.value().toObject().value("path").toString()).fileName());
                     into.insert(it.key(), t);
                 }
             }
             if (!inputThumbnails.isEmpty())
                 e.insert("inputThumbnails", inputThumbnails);
+            if (!itemThumbnails.isEmpty())
+                e.insert("itemThumbnails", itemThumbnails);
         }
         if (!thumbnails.isEmpty())
             e.insert("thumbnails", thumbnails);
         return e;
+    }
+
+    // The thumbnail of one value that is a picture, a video or a sound; empty for any other.
+    QJsonObject itemThumbnail(const QJsonValue &value) {
+        QJsonObject t = isImage(value) ? thumbnailOf(value.toObject(), m_thumbnails) : mediaLabel(value.toObject());
+        // The file a sink wrote (Save Image): its name goes under the picture.
+        if (!t.isEmpty() && value.toObject().contains("path"))
+            t.insert("file", QFileInfo(value.toObject().value("path").toString()).fileName());
+        return t;
     }
 
     void checkNow() {

@@ -21,6 +21,10 @@ Item {
     height: box.height + (list.visible ? list.height + u : 0)
     onErrorCountChanged: if (errorCount === 0) listOpen = false
 
+    // A mapped node going (2.7): " 2 of 4", the item it is on.
+    function itemText() {
+        return runs.activeItems >= 2 && runs.activeItem >= 0 ? " " + qsTr("%1 of %2").arg(runs.activeItem + 1).arg(runs.activeItems) : ""
+    }
     function percent(p) { return p >= 0 ? " " + Math.round(p * 100) + "%" : "" }
 
     Shadow {
@@ -65,7 +69,7 @@ Item {
                 // The provider's own words while it says what it does (an upload: "Sending 245 MB to RunPod… 40%").
                 text: pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)
                                            : pill.runs.activeNode !== ""
-                                           ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.percent(pill.runs.progress)
+                                           ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.itemText() + pill.percent(pill.runs.progress)
                                            : qsTr("Running"))
                       : pill.runs.busy ? qsTr("Waiting for the GPU")
                       : qsTr("%n errors", "", pill.errorCount)

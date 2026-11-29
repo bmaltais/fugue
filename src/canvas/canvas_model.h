@@ -151,6 +151,9 @@ public:
         RunsOn,          // a node routed to a service off this machine: "<instance> (<host>)" (8.2, #404), else empty
         NodePin,         // the node's own provider pin (Node.provider, #405), else empty
         RunCapabilities, // the capabilities its type asks a provider for (a group's: every inner node's), empty for a node no provider serves: the nodes "Run on" can place
+        Items,           // a list result's items (2.7): [{state ("pending", "running", "cached" or "done"), thumbnail, text}], else empty
+        Item,            // the item the card has selected (layout.nodes.<id>.item), 0-based
+        StripRect,       // where the strip of thumbnails sits in the node, from its top left; empty without a list
     };
 
     explicit NodeList(CanvasModel *canvas);
@@ -473,6 +476,17 @@ public:
     // now; default: one has an override.
     bool pictureCommandApplies(fugue::PictureOverride value) const;
 
+    // A list result on a node (2.7, 12.7): the item the card shows, 0-based, kept in the layout (layout.nodes.<id>.item). It is the canvas's
+    // choice only: no undo step, no unsaved mark, never in the workflow or a key. Held to the items the node has now; 0 without a list.
+    Q_INVOKABLE int item(const QString &node) const;
+    Q_INVOKABLE void setItem(const QString &node, int index);
+    // How many items the node's list result has now; 0 when it has none (a single value shows no strip).
+    Q_INVOKABLE int itemCount(const QString &node) const;
+    // graph.item-previous and graph.item-next: the selected node, one item back or forward (no wrap). False when nothing moved.
+    Q_INVOKABLE bool stepItem(int delta);
+    // Whether the selected node has an item to step to in that direction.
+    bool canStepItem(int delta) const;
+
     // Removes the selected nodes and every link into or out of them.
     Q_INVOKABLE void deleteSelection();
     // Bypass or mute (3.5) the selection, `mode` being "bypass" or "mute": every selected
@@ -750,6 +764,8 @@ signals:
     void selectionChanged();
     void linksHiddenChanged();
     void pictureModeChanged();
+    // A node's selected item changed (setItem, stepItem): the run's view of the node shows that item.
+    void itemChanged(const QString &node);
     // An edit changed the document (not a selection or a viewport change), undo and redo
     // included.
     void edited();
@@ -845,6 +861,8 @@ private:
         QString category;          // the top level of the node type's category, empty for a group or a placeholder
         int groupSize = 0;         // a group instance: its definition's node count, shown on a row of its own
         QRectF thumbnail;   // where the run's thumbnail goes, empty without one
+        QRectF strip;       // the thumbnail strip of a list result, under the thumbnail, empty without one
+        int item = 0;       // the item of a list result the card shows (layout.nodes.<id>.item); a choice of the canvas, never in a key
         std::vector<Port> inputs;
         std::vector<Port> outputs;
         // A group instance's exposed inputs as the group narrows them (compiler.h's
@@ -891,6 +909,7 @@ private:
         QString runsOn;
         QString errorDetail;
         QVariantMap errorPack;
+        QVariantList items; // a list result's items (see NodeList::Items); two or more, else empty
     };
 
     Snapshot snapshot() const;

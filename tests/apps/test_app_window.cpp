@@ -469,6 +469,65 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
+    // A list result (#785, spec 12.7) is a grid in the stage in place of the picture: a click picks one, the arrow keys move the pick, the
+    // size line names it, and the large view opens on it and steps with the arrows. FUGUE_SHOT_DIR=<dir> also takes a picture.
+    void anOutputThatIsAListShowsAGridAndTheLargeViewStepsThroughIt() {
+        App app(load(appWorkflow));
+        Rig rig(app);
+        RunService &service = rig.service;
+        QVERIFY(app.open());
+        QVERIFY(app.commands.run("run.start"));
+        QTRY_VERIFY(find(app.window, "appCancel"));
+        QJsonArray pictures, thumbnails;
+        for (int i = 0; i < 6; ++i) {
+            QImage image(48 + 4 * i, 36, QImage::Format_RGB32);
+            image.fill(QColor::fromHsv(i * 60, 200, 220));
+            const QString file = app.dir.path() + QStringLiteral("/item%1.png").arg(i);
+            QVERIFY(image.save(file));
+            pictures.append(QJsonObject{{"type", "image"}, {"path", file}});
+            thumbnails.append(QJsonObject{{"url", QUrl::fromLocalFile(file).toString()}, {"source", file}, {"width", image.width()}, {"height", 36}, {"type", "image"}});
+        }
+        emit service.event("r1", {{"event", "node.done"}, {"node", "save"}, {"outputs", QJsonObject{{"file", pictures}}},
+                                  {"itemThumbnails", QJsonObject{{"file", thumbnails}}}});
+        emit service.event("r1", {{"event", "run.done"}, {"status", "ok"}});
+        QTRY_VERIFY(find(app.window, "appResultGrid"));
+        QTRY_VERIFY(find(app.window, "appResultGrid")->isVisible());
+        QQuickItem *single = find(app.window, "appResultViewer");
+        QVERIFY(!single || !single->isVisible()); // the grid stands in for the one picture
+        QTRY_COMPARE(find(app.window, "appResultGrid")->property("count").toInt(), 6);
+        QTRY_VERIFY(find(app.window, "appSizeLine")->property("text").toString().startsWith(QStringLiteral("Item 1 of 6")));
+        QQuickItem *stage = find(app.window, "appStage");
+        QVERIFY(stage);
+        tap(app.window, find(app.window, "appResultItem3"));
+        QCOMPARE(stage->property("itemIndex").toInt(), 3);
+        QTRY_VERIFY(find(app.window, "appSizeLine")->property("text").toString().startsWith(QStringLiteral("Item 4 of 6 · 60 × 36")));
+        stage->forceActiveFocus();
+        QTest::keyClick(app.window, Qt::Key_Right);
+        QCOMPARE(stage->property("itemIndex").toInt(), 4);
+        QTest::keyClick(app.window, Qt::Key_Left);
+        QTest::keyClick(app.window, Qt::Key_Left);
+        QCOMPARE(stage->property("itemIndex").toInt(), 2);
+        if (const QByteArray dir = qgetenv("FUGUE_SHOT_DIR"); !dir.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/app-grid.png"));
+        }
+        // The large view opens on the pick and Left, Right and the Page keys step through the others, stopping at the ends.
+        QMetaObject::invokeMethod(stage, "openLarge");
+        QObject *large = app.window->findChild<QObject *>("appResultDialog");
+        QVERIFY(large);
+        QTRY_VERIFY(large->property("opened").toBool());
+        QCOMPARE(large->property("index").toInt(), 2);
+        QTest::keyClick(app.window, Qt::Key_PageDown);
+        QTRY_COMPARE(large->property("index").toInt(), 3);
+        QTest::keyClick(app.window, Qt::Key_Right);
+        QTest::keyClick(app.window, Qt::Key_Right);
+        QTest::keyClick(app.window, Qt::Key_Right); // the end: it stays
+        QTRY_COMPARE(large->property("index").toInt(), 5);
+        QTest::keyClick(app.window, Qt::Key_Left);
+        QTRY_COMPARE(large->property("index").toInt(), 4);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void anAppOpensAsTheFormRunsAndGoesToTheGraphAndBack() {
         App app(load(appWorkflow));
         Rig rig(app);

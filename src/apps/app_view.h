@@ -97,6 +97,9 @@ class AppView : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY runChanged)       // a run of this tab waits or goes
     Q_PROPERTY(bool canRun READ canRun NOTIFY runChanged)
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged) // of the step going, 0 to 1, or -1
+    // A mapped node going (2.7): the item it is on (0-based) and how many it has, else -1 and 0 ("item 2 of 4").
+    Q_PROPERTY(int progressItem READ progressItem NOTIFY progressChanged)
+    Q_PROPERTY(int progressItems READ progressItems NOTIFY progressChanged)
     Q_PROPERTY(QString error READ error NOTIFY runChanged)
     // [{message, hint}] of the last run, the quiet Details.
     Q_PROPERTY(QVariantList details READ details NOTIFY runChanged)
@@ -184,6 +187,8 @@ public:
     bool busy() const;
     bool canRun() const { return m_app && m_problem.isEmpty() && !busy(); }
     qreal progress() const { return m_state.value(m_tab).progress; }
+    int progressItem() const { return m_state.value(m_tab).item; }
+    int progressItems() const { return m_state.value(m_tab).items; }
     QString error() const { return m_state.value(m_tab).error; }
     QVariantList details() const { return m_state.value(m_tab).details; }
     QVariantList results() const { return m_state.value(m_tab).results; }
@@ -374,6 +379,8 @@ private:
         QString run; // waiting or active
         QString status = QStringLiteral("idle");
         qreal progress = -1;
+        int item = -1;  // the item a mapped node is on, and its count (progressItem, progressItems)
+        int items = 0;
         QString error;
         QVariantList details;
         QVariantList results;
@@ -425,6 +432,8 @@ private:
     int waitFor(const QString &key); // a ticket for this tab's field
     QString tabOfRun(const QString &run) const;
     static void addResult(const QList<app::AppOutput> &outputs, QVariantList &list, const QJsonObject &event);
+    // The items of a list result as the stage draws them, empty for a single value (2.7, 12.7).
+    static QVariantList itemsOf(const QJsonObject &event);
     static void addDetail(TabState &state, const QString &message, const QString &hint);
     void end(const QString &tab, const QString &status);
 
