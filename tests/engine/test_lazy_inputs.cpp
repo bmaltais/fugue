@@ -454,16 +454,17 @@ private slots:
         QCOMPARE(ran.outcome.outputs.value("sw").value("value").items().size(), 2);
     }
 
-    void aSwitchOfListsIsNotASingleValue() {
+    // #785: a list into an input that takes one value maps; a Switch of lists feeding one makes the reader run once per item.
+    void aSwitchOfListsMapsASingleValueReader() {
         World world;
         addTypes(world);
         addListTypes(world);
         const Compilation compiled = compileOf(
             world, "{'n': {'type': 'fugue/names'}, 'sw': {'type': 'fugue/pick', 'inputs': {'condition': true, 'on_true': {'from': 'n.items'}}},"
                    " 'out': {'type': 'fugue/takes-text', 'inputs': {'text': {'from': 'sw.value'}}}}");
-        QVERIFY(!compiled.ok());
-        QCOMPARE(compiled.errors().first().code, QStringLiteral("type_mismatch"));
-        QCOMPARE(compiled.errors().first().node, QStringLiteral("out"));
+        QVERIFY2(compiled.ok(), qPrintable(compiled.errors().isEmpty() ? QString() : compiled.errors().first().message));
+        const Ran ran = world.run(*compiled);
+        QVERIFY2(ran.outcome.status == RunStatus::Ok, qPrintable(ran.outcome.errors.isEmpty() ? QString() : ran.outcome.errors.first().message));
     }
 
     void aListOnOneSideAndASingleValueOnTheOtherIsATypeMismatch() {
