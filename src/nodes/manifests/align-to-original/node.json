@@ -1,0 +1,33 @@
+{
+  "manifest": 1,
+  "id": "fugue/align-to-original",
+  "version": "1.0.0",
+  "name": "Align to Original",
+  "description": "Undo the small shift and zoom an edit model puts on a picture, so the edit lines up with the picture it was made from. The shift and zoom are measured on many small parts of both pictures; parts that changed are left out (a mask of the changed area helps). When too few parts agree, or what is found is larger than Max shift or Max scale (a real reframing), the edit is passed through unchanged with a warning. Both pictures must be one size.",
+  "category": "Image/Adjust",
+  "keywords": ["align", "register", "registration", "drift", "pixel drift", "shift", "zoom", "offset", "edit", "line up", "stabilize", "match"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "image", "type": "image", "label": "Image",
+     "description": "The edit: the picture an edit model made."},
+    {"name": "original", "type": "image", "label": "Original",
+     "description": "The picture the edit was made from, at the edit's size."},
+    {"name": "mask", "type": "image", "role": "mask", "label": "Mask", "optional": true,
+     "description": "White where the edit changed the picture: that area is left out of the measure."},
+    {"name": "max_shift", "type": "number", "label": "Max shift", "default": 24, "min": 0, "max": 512, "step": 1,
+     "description": "The largest shift, in pixels, that is undone. A larger one is taken for a real reframing and left as it is."},
+    {"name": "max_scale", "type": "number", "label": "Max scale", "default": 0.03, "min": 0, "max": 0.5, "step": 0.005,
+     "description": "The largest zoom that is undone, across or down, as a fraction: 0.03 is 3% larger or smaller. A larger one is left as it is."}
+  ],
+  "outputs": [
+    {"name": "image", "type": "image", "label": "Image"},
+    {"name": "dx", "type": "number", "label": "Shift x",
+     "description": "How far the edit had moved right, in pixels (left is negative), against the original."},
+    {"name": "dy", "type": "number", "label": "Shift y",
+     "description": "How far the edit had moved down, in pixels (up is negative)."},
+    {"name": "scale_x", "type": "number", "label": "Scale x",
+     "description": "How much wider the edit was drawn (1 is the same, 0.99 is 1% narrower)."},
+    {"name": "scale_y", "type": "number", "label": "Scale y",
+     "description": "How much taller the edit was drawn (1 is the same, 0.99 is 1% shorter)."}
+  ]
+}
