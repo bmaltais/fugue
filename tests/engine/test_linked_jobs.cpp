@@ -494,7 +494,8 @@ private slots:
                 ++warnings;
                 QVERIFY2(error.message.contains(said), qPrintable(error.message));
                 QVERIFY(error.severity == Error::Severity::Warning);
-                QVERIFY(error.hint.contains(QLatin1String("fugue pair gx10")));
+                // The host here was not set up by `fugue pair`: the hint says to upgrade it by hand (a managed one names the command).
+                QVERIFY2(error.hint.contains(QLatin1String("by hand")), qPrintable(error.hint));
             }
         QCOMPARE(warnings, 1); // said once for the host, not once for each chain
     }

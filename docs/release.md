@@ -4,11 +4,43 @@
 workflows add assets to one `v*` tag's release, so none of them edits that file: a download, edit and upload by two jobs at
 once loses lines (found in review of #599).
 
-- `package.yml` creates the release with the packages and the aarch64 helper tarball, each with a `<asset>.sha256` beside it.
-- `appimage.yml` and `helper-tarballs.yml` wait for the release, then upload their assets and `<asset>.sha256` files. Nothing else.
+- `package.yml` creates the release with the packages, each with a `<asset>.sha256` beside it.
+- `appimage.yml` and `helper-tarballs.yml` (the three x86_64 helper tarballs and the aarch64 CUDA one) wait for the release, then
+  upload their assets and `<asset>.sha256` files. Nothing else.
 - `release-sums.yml` is the one writer. It polls the release until every glob in `packaging/release-assets.txt` has an asset and
-  its checksum file, builds `SHA256SUMS` with `packaging/release-sums.sh`, and uploads it once. After about five and a half hours (a hosted job dies at six) it fails and lists
-  what is missing. When a job failed, fix it, and rerun `release-sums.yml` by hand on the tag.
+  its checksum file, builds `SHA256SUMS` with `packaging/release-sums.sh`, signs it (`SHA256SUMS.sig`, below), and uploads both
+  once. After about five and a half hours (a hosted job dies at six) it fails and lists what is missing. When a job failed, fix it,
+  and rerun `release-sums.yml` by hand on the tag (it signs again).
+
+## The signature, and what Fugue checks
+
+`fugue pair --from-release`, `--from-main` and the host updates (spec 8.7) trust a helper tarball only through a signed
+`SHA256SUMS`: Fugue downloads `SHA256SUMS` and `SHA256SUMS.sig` itself, verifies the signature with the public key compiled into it
+(`packaging/release-signing-public.pem`), and only then gives the host the line of its asset to check the download against. No
+ordering problem (the app needs no hash of a tarball of its own release), and an asset swapped on GitHub is caught.
+
+- **The key.** Ed25519, made once by the owner with OpenSSL (`openssl genpkey -algorithm ed25519`). The private key is the repo
+  secret `FUGUE_RELEASE_SIGNING_KEY` (the PEM) and the owner's backup; the public PEM is the file above. A new key means a new file
+  and a Fugue release: builds that carry the old key refuse everything signed with the new one.
+- **Signing** is `packaging/sign-sums.sh <SHA256SUMS>`: the key from the environment into a 0600 file in a 0700 folder, removed at
+  once and never printed; `openssl pkeyutl -sign -rawin`; the 64-byte signature checked against the committed public key (a secret
+  that is not the trusted key fails here, not on every host); `SHA256SUMS.sig` is its base64. Only a signing step has the secret in
+  its environment; a pull request never runs one (and a fork's gets no secrets). `tests/sign_sums.sh` (CTest `sign_sums`) runs the
+  script with test keys; `test_release_signing` signs with the script and verifies with Fugue's code, so the two formats cannot drift.
+- **By hand** (a rerun of a release's sums, a hand asset): rerun `release-sums.yml` on the tag, which signs again. Never upload a
+  `SHA256SUMS` or `.sig` made elsewhere.
+
+## The rolling build: `helper-main`
+
+On a push to main that changes the helper (the paths of `helper-tarballs.yml`) and on a manual run on main, `helper-tarballs.yml`
+builds the four helper tarballs and its `helper-main` job replaces the files of the pre-release `helper-main`: the tarballs,
+`helper-main.json` (`{"commit", "fork", "ggml", "date"}`: the commit and the fork and ggml pins of its `helper/CMakeLists.txt`) and a
+`SHA256SUMS` of all five, signed as above. The tag `helper-main` is moved to the commit (a push by the job's token starts no
+workflow). The tarballs and the manifest go up first and the signed `SHA256SUMS` last: a download between the two finds a tarball the
+old `SHA256SUMS` does not list, and Fugue refuses it (try again a minute later). The weekly run does not publish. `fugue pair
+<host> --from-main` installs from it (a warning when its pins are not the running Fugue's), and a development build's host updates
+take it only when its pins are the build's. What cannot be checked before a real push to main: the `gh release` and tag calls
+themselves (actionlint checks the workflow's shape).
 
 A new asset kind: add its glob to `packaging/release-assets.txt` and have its job upload `<asset>.sha256`.
 

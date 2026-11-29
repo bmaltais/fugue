@@ -1,0 +1,150 @@
+#include "engine/helper_update.h"
+
+#include <QJsonObject>
+
+#include "engine/sandbox.h"
+#include "engine/ssh_session.h"
+#include "fugue_version.h"
+
+namespace fugue {
+
+std::optional<ManagedHost> managedHost(const ProviderInstance &instance) {
+    if (instance.type != QLatin1String("fugue-helper") && instance.type != QLatin1String("ssh"))
+        return std::nullopt;
+    const QJsonObject mark = instance.settings.value(QStringLiteral("managed")).toObject();
+    if (mark.value("by").toString() != QLatin1String("fugue pair"))
+        return std::nullopt;
+    ManagedHost managed;
+    managed.host = mark.value("host").toString();
+    managed.ssh = instance.type == QLatin1String("ssh");
+    if (managed.ssh)
+        managed.jump = instance.settings.value(QStringLiteral("jump")).toString();
+    // The host is checked as `fugue pair` checks it: a mark that names something ssh would take for an option is no mark.
+    if (managed.host.isEmpty() || !SshShell::validHost(managed.host) || (managed.ssh && !validSshDestination(managed.host)))
+        return std::nullopt;
+    return managed;
+}
+
+EnginePins thisFugueEnginePins() { return {QStringLiteral(FUGUE_ENGINE_FORK), QStringLiteral(FUGUE_ENGINE_GGML)}; }
+
+HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Description *described, const EnginePins &pins) {
+    HelperUpdateOffer offer;
+    const std::optional<ManagedHost> managed = managedHost(instance);
+    if (!managed) {
+        offer.reason = QStringLiteral("%1 was not set up by `fugue pair`, so Fugue leaves its helper alone.").arg(instance.name);
+        return offer;
+    }
+    if (!instance.enabled) {
+        offer.reason = QStringLiteral("%1 is turned off.").arg(instance.name);
+        return offer;
+    }
+    if (pins.fork.isEmpty()) {
+        offer.reason = QStringLiteral("This Fugue build does not know its engine build, so it cannot tell whether %1 differs.").arg(instance.name);
+        return offer;
+    }
+    if (!described) {
+        offer.reason = QStringLiteral("%1 has not answered yet, so its helper's build is not known.").arg(instance.name);
+        return offer;
+    }
+    if (described->engineFork == pins.fork && described->engineGgml == pins.ggml) {
+        offer.reason = QStringLiteral("%1's helper is this Fugue's engine build.").arg(instance.name);
+        return offer;
+    }
+    offer.offered = true;
+    if (described->engineFork.isEmpty())
+        offer.reason = QStringLiteral("%1's helper is older than this Fugue (it reports no engine build).").arg(instance.name);
+    else if (described->engineFork != pins.fork)
+        offer.reason = QStringLiteral("%1's helper is engine build %2; this Fugue expects %3.").arg(instance.name, described->engineFork.left(7), pins.fork.left(7));
+    else
+        offer.reason = QStringLiteral("%1's helper is built with ggml %2; this Fugue expects %3.").arg(instance.name, described->engineGgml.left(7), pins.ggml.left(7));
+    return offer;
+}
+
+QString helperUpdateHint(const ProviderInstance &instance) {
+    const std::optional<ManagedHost> managed = managedHost(instance);
+    if (!managed)
+        return QStringLiteral("Upgrade its helper by hand: %1 was not set up by `fugue pair`, so Fugue does not change it.").arg(instance.name);
+    if (managed->ssh)
+        return QStringLiteral("Run `fugue pair --ssh %1 --upgrade`, or Update %2 in Settings > Providers.").arg(managed->host, instance.name);
+    return QStringLiteral("Run `fugue pair %1`, or Update %2 in Settings > Providers.").arg(managed->host, instance.name);
+}
+
+Result<SignedRelease> fetchHelperMain(const EnginePins &pins, bool requireMatch, const QByteArray &publicKeyPem, const std::function<bool()> &cancelled, const QString &base) {
+    Result<SignedRelease> main = fetchSignedRelease(base.isEmpty() ? releaseDownloadBase(QString::fromLatin1(kHelperMainTag)) : base,
+                                                    QStringLiteral("helper-main pre-release"), true, publicKeyPem, cancelled);
+    if (!main)
+        return main;
+    SignedRelease release = main.value();
+    const HelperMainManifest &built = *release.main;
+    release.label = QStringLiteral("helper-main pre-release (commit %1)").arg(built.commit.left(7));
+    if (!pins.fork.isEmpty() && built.fork == pins.fork && built.ggml == pins.ggml)
+        return release;
+    Error differs = makeError(QStringLiteral("usage"),
+                              QStringLiteral("helper-main (commit %1) is engine %2 with ggml %3; this Fugue expects %4 with %5.")
+                                  .arg(built.commit.left(7), built.fork.left(7), built.ggml.left(7), pins.fork.left(7).isEmpty() ? QStringLiteral("(unknown)") : pins.fork.left(7),
+                                       pins.ggml.left(7)),
+                              QStringLiteral("Wait for the helper-main build of this Fugue's commit, or build on the host: `fugue pair <host> --build`."));
+    if (requireMatch)
+        return Result<SignedRelease>(differs);
+    differs.message += QStringLiteral(" Linked jobs stay off with it.");
+    differs.severity = Error::Severity::Warning;
+    return Result<SignedRelease>(release, Errors{differs});
+}
+
+Result<SignedRelease> fetchHelperUpdateSource(const QString &releaseTag, const EnginePins &pins, const QByteArray &publicKeyPem, const std::function<bool()> &cancelled,
+                                              const QString &mainBase, const QString &releaseBase) {
+    if (!releaseTag.isEmpty())
+        return fetchSignedRelease(releaseBase.isEmpty() ? releaseDownloadBase(releaseTag) : releaseBase, QStringLiteral("release %1").arg(releaseTag), false, publicKeyPem, cancelled);
+    return fetchHelperMain(pins, true, publicKeyPem, cancelled, mainBase);
+}
+
+QString thisFugueReleaseTag() {
+    if (!FUGUE_RELEASE_BUILD_FLAG)
+        return {};
+    const QString tag = QStringLiteral(FUGUE_RELEASE_TAG);
+    return tag.isEmpty() ? QStringLiteral("v") + QStringLiteral(FUGUE_VERSION) : tag;
+}
+
+PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedHost &managed, const SignedRelease &source) {
+    PairOptions options;
+    options.host = managed.host;
+    options.name = instance.name;
+    options.ssh = managed.ssh;
+    options.jump = managed.jump;
+    options.source = PairOptions::Source::Release;
+    options.releaseBase = source.base;
+    options.releaseLabel = source.label;
+    options.assetSha256 = source.sha256;
+    options.builtInSha256 = parseAssetHashes(QStringLiteral(FUGUE_HELPER_ASSET_SHA256));
+    return options;
+}
+
+PairOutcome updateManagedHelper(const PairOptions &options, RemoteShell &shell, const QString &providersPath, PairCallbacks callbacks) {
+    PairOutcome refused;
+    const auto refuse = [&](const QString &message) {
+        refused.errors << makeError(QStringLiteral("needs_confirmation"), message,
+                                    QStringLiteral("Nothing was changed. Run `fugue pair %1%2` in a terminal to settle it.").arg(options.ssh ? QStringLiteral("--ssh ") : QString(), options.host));
+        return refused;
+    };
+    const Result<RemoteState> detected = detectRemote(shell, {});
+    if (!detected) {
+        refused.errors = detected.errors();
+        return refused;
+    }
+    const RemoteState &state = detected.value();
+    if (!options.ssh && !state.unitExtra.isEmpty())
+        return refuse(QStringLiteral("The unit on %1 has arguments `fugue pair` does not keep: %2.").arg(options.host, sandbox::printable(state.unitExtra.join(QLatin1Char(' ')))));
+    const PairPlan plan = planPairing(options, state);
+    if (!plan.ok()) {
+        refused.errors = plan.problems;
+        return refused;
+    }
+    if (plan.needsModels || !plan.confirmAddress.isEmpty())
+        return refuse(QStringLiteral("Updating %1 needs a person to choose its model folders or its address.").arg(options.host));
+    if (plan.mode != QLatin1String("upgrade"))
+        return refuse(QStringLiteral("Fugue's helper is not installed on %1 any more, so there is nothing to update.").arg(options.host));
+    callbacks.confirmRollback = nullptr; // a helper that does not answer is always put back
+    return runPairing(plan, shell, providersPath, callbacks);
+}
+
+} // namespace fugue

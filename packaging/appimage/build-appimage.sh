@@ -141,6 +141,9 @@ export LINUXDEPLOY_OUTPUT_VERSION=$version
 find "$appdir/usr/lib" -maxdepth 2 \( -name 'libvulkan*' -o -name 'libGL.so*' -o -name 'libGLX*' -o -name 'libEGL.so*' \
   -o -name 'libOpenGL.so*' -o -name 'libGLESv2.so*' -o -name 'libgbm.so*' -o -name 'libdrm*' -o -name 'libnvidia*' \
   -o -name 'libcuda*' -o -name 'libva*' -o -name 'libvdpau*' -o -name 'libLLVM*' -o -name 'libwayland-*' \) -print -delete
+# OpenSSL is the host's (docs/appimage.md): Qt's TLS backend loads the host's libssl.so.3 at run time, which needs the host's
+# libcrypto.so.3, not the build's older one that `fugue` (the signature check of a helper download) would otherwise bring.
+find "$appdir/usr/lib" -maxdepth 2 \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print -delete
 
 # --- checks: a missing piece fails the build here rather than on a user's machine -------------------------------
 missing=0

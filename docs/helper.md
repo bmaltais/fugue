@@ -72,9 +72,11 @@ and packs:
   for any other card on first use (an A100, an H100: it works, with a slow first start). Pascal and older are not supported
   (CUDA 12.9 can build for them, but each architecture adds compile time and the file grows). Adding 80 and 90 for the data-centre
   cards is a one-line change to `cuda_archs`.
-- **CI.** `.github/workflows/helper-tarballs.yml` runs the script on a hosted runner for each of the three backends. A `v*` tag
-  adds the files and their `.sha256` files to the release `package.yml` makes (`release-sums.yml` writes `SHA256SUMS`, [release.md](release.md)); a pull request that changes the script or the
-  workflow builds them without uploading; by hand (Run workflow) keeps them as artifacts. The CPU and Vulkan tarballs are also
+- **CI.** `.github/workflows/helper-tarballs.yml` runs the script on a hosted runner for each of the three backends, and for the
+  aarch64 CUDA tarball on an arm runner. A `v*` tag
+  adds the files and their `.sha256` files to the release `package.yml` makes (`release-sums.yml` writes and signs `SHA256SUMS`, [release.md](release.md)); a pull request that changes the script or the
+  workflow builds them without uploading; a push to main that changes the helper, and a manual run on main, publish them to the
+  rolling `helper-main` pre-release with a signed `SHA256SUMS` (`fugue pair --from-main`). The CPU and Vulkan tarballs are also
   unpacked in a clean `ubuntu:22.04` container and checked with `helper/smoke-http.sh`. The compiler cache (`.ccache`, with the
   downloaded tools; the workflow sets `CCACHE_DIR` and the output folder `dist` itself) is cached per backend.
 - **Locally**: `bin/package-helper --container cuda` needs about 16 GB of disk for the image and a cold build takes the time under

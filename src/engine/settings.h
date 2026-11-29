@@ -58,6 +58,10 @@
 // | fetch_templates  | true or false: fetch new templates from   | true                     |
 // |                  | fugue-workflows on its own (11.10, #699); |                          |
 // |                  | off: bundled and your own only            |                          |
+// | update_hosts     | true or false: update the helper of a host| false                    |
+// |                  | `fugue pair` set up when it is another    |                          |
+// |                  | engine build (8.7); off: Settings offers  |                          |
+// |                  | Update <host>                             |                          |
 // | cache_results_gb | size limit of the result cache in GB;    | 10                       |
 // |                  | 0: none (10.5, #141)                     |                          |
 // | cache_thumbnails_gb | size limit of the picture previews in | 1                        |
@@ -102,6 +106,7 @@ struct Settings {
     double lookSpacing = 0.5; // the kit's gaps and padding, 0 to 1; 0.5 as designed
     bool hoverMagnifier = false; // the hover magnifier (#74), off unless set (#123)
     bool fetchTemplates = true;  // fetch new templates from fugue-workflows on its own (#699)
+    bool updateHosts = false;    // update a managed host's helper on its own when its build differs (8.7)
     bool restoreTabs = true;     // reopen the last session's saved tabs at start (#212)
     // The cache limits (#141); the cache manager turns them into bytes. 0 is no limit.
     static constexpr double maxCacheGb = 100000;

@@ -6,11 +6,10 @@ name: Package
 # the package and its checksum, and by hand. Not on pull requests: it is slow. Tests are test.yml's job,
 # so makepkg skips them here (and does not compile them).
 #
-# Two more jobs run on an arm runner: fugue-helper-cuda-aarch64-linux.tar.zst (the CUDA helper for a DGX
-# Spark) and the aarch64 package (`package-aarch64`, built in an Arch Linux ARM container like test.yml's
+# One more job runs on an arm runner: the aarch64 package (`package-aarch64`, built in an Arch Linux ARM container like test.yml's
 # test-aarch64; its file name carries the arch, fugue-*-aarch64.pkg.tar.zst, so it cannot collide with the x86 one).
-# The release gets both packages, the helper tarball and a checksum file for each; release-sums.yml writes the one
-# SHA256SUMS from them (docs/release.md).
+# The release gets both packages and a checksum file for each; release-sums.yml writes the one SHA256SUMS from them and every
+# other job's files (docs/release.md). The aarch64 CUDA helper tarball is helper-tarballs.yml's.
 #
 # Only `fugue` (the Vulkan helper, any GPU) is built here: the CUDA toolkit is too big for a hosted
 # runner, so fugue-helper-cuda is built where there is an NVIDIA card (`makepkg -si` in packaging/).
@@ -20,7 +19,7 @@ on:
     tags: ['v*']
     branches: [main]
     # Only for the branch push: a path filter is not evaluated for a tag.
-    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/fugue-helper.service', CMakeLists.txt, 'bin/build*', bin/package-helper, packaging/PKGBUILD, .github/workflows/package.yml]
+    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/fugue-helper.service', CMakeLists.txt, 'bin/build*', packaging/PKGBUILD, .github/workflows/package.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps them warm for the release.
   schedule:
     - cron: '37 6 * * 1'
@@ -33,7 +32,7 @@ on:
 # cancelled. (llama.cpp's expression; docs/ci-research in the workbench.)
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
-  # A CUDA build takes over an hour: on main a newer merge queues behind the running build (GitHub keeps only the newest
+  # A cold package build takes about an hour: on main a newer merge queues behind the running build (GitHub keeps only the newest
   # pending run) instead of cancelling it, so the build finishes and saves a whole compiler cache. Elsewhere it cancels.
   cancel-in-progress: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
@@ -43,12 +42,10 @@ permissions:
 jobs:
   changes:
     name: What the push changed
-    # A warm run builds only what the changed files can change: the CUDA aarch64 helper ignores the app's CMakeLists.txt
-    # and bin/build*, and the packages ignore bin/package-helper. A tag, the weekly run and a manual run build everything.
+    # A warm run builds only what the changed files can change. A tag, the weekly run and a manual run build everything.
     runs-on: ubuntu-latest
     outputs:
       package: ${{ steps.what.outputs.package }}
-      helper: ${{ steps.what.outputs.helper }}
     steps:
       - name: Which jobs does this push need
         id: what
@@ -56,21 +53,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
         run: |
-          package=true helper=true
+          package=true
           if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == branch && $BEFORE =~ [1-9a-f] ]] &&
             files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --paginate --jq '.files[].filename'); then
-            package=false helper=false
+            package=false
             while IFS= read -r f; do
               case $f in helper/*.md|helper/smoke-http.sh|helper/fugue-helper.service) continue ;; esac
               case $f in
-                helper/*|.github/workflows/package.yml) package=true helper=true ;;
-                bin/package-helper) helper=true ;;
-                CMakeLists.txt|bin/build*|packaging/PKGBUILD) package=true ;;
+                helper/*|.github/workflows/package.yml|CMakeLists.txt|bin/build*|packaging/PKGBUILD) package=true ;;
               esac
             done <<<"$files"
           fi
           echo "package=$package" >> "$GITHUB_OUTPUT"
-          echo "helper=$helper" >> "$GITHUB_OUTPUT"
 
   package:
     name: Build the package
@@ -160,60 +154,6 @@ jobs:
         if: github.event_name != 'push' || github.ref_type == 'tag'
         with:
           name: package
-          path: dist/*
-
-  helper-aarch64:
-    name: CUDA helper for aarch64 hosts
-    needs: changes
-    if: needs.changes.outputs.helper == 'true'
-    # A DGX Spark (Ubuntu aarch64, CUDA 13, sm_121) cannot take the Arch x86 package. nvcc compiles
-    # without a GPU, so a hosted arm runner builds the portable binary (bin/package-helper).
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 360
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1500M
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install the build tools and the CUDA 13 toolkit (compiler and libraries only)
-        run: |
-          wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/sbsa/cuda-keyring_1.1-1_all.deb
-          sudo dpkg -i cuda-keyring_1.1-1_all.deb
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ccache g++ zstd \
-            cuda-nvcc-13-0 cuda-cudart-dev-13-0 libcublas-dev-13-0
-          sudo ln -sfn /usr/local/cuda-13.0 /usr/local/cuda
-
-      - name: Restore the compiler cache
-        uses: actions/cache/restore@v6
-        with:
-          path: .ccache
-          key: helper-aarch64-ccache-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
-          restore-keys: |
-            helper-aarch64-ccache-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-
-            helper-aarch64-ccache-
-
-      - name: Build the helper
-        run: bin/package-helper dist
-
-      - name: Save the compiler cache
-        # Saved on main only (a push, the weekly run or a manual run there). A pull request and a tag only restore:
-        # a cache saved on a branch is read by that branch alone and can evict main's from the repo's 10 GB (docs/ci.md).
-        if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: .ccache
-          key: helper-aarch64-ccache-${{ hashFiles('helper/CMakeLists.txt', 'bin/package-helper') }}-${{ github.sha }}
-
-      - name: Compiler cache use
-        if: always()
-        run: ccache -s || true
-
-      - uses: actions/upload-artifact@v7
-        if: github.event_name != 'push' || github.ref_type == 'tag'
-        with:
-          name: helper-aarch64
           path: dist/*
 
   package-aarch64:
@@ -330,7 +270,7 @@ jobs:
 
   release:
     name: Make the release
-    needs: [package, package-aarch64, helper-aarch64]
+    needs: [package, package-aarch64]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -344,7 +284,7 @@ jobs:
         run: |
           mkdir dist
           # The package file names carry the arch (-x86_64, -aarch64), so the two sets do not collide.
-          cp parts/package/*.pkg.tar.zst parts/package-aarch64/*.pkg.tar.zst parts/helper-aarch64/*.tar.zst dist/
+          cp parts/package/*.pkg.tar.zst parts/package-aarch64/*.pkg.tar.zst dist/
           # One <asset>.sha256 each; release-sums.yml writes the SHA256SUMS from them once every job's files are there.
           (cd dist && for f in *.tar.zst; do [[ -e $f.sha256 ]] || sha256sum "$f" > "$f.sha256"; done)
       - name: Create the GitHub release
@@ -357,7 +297,7 @@ jobs:
 
   prune-caches:
     name: Drop the superseded compiler caches
-    needs: [package, package-aarch64, helper-aarch64]
+    needs: [package, package-aarch64]
     # Main only: it is the one place that saves. Each main run saves a new entry per key, and the repo's 10 GB evicts
     # the least recently used entry of any workflow, so the entries this run superseded are deleted (docs/ci.md).
     if: always() && github.ref == 'refs/heads/main'
@@ -370,7 +310,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PKG: ${{ needs.package.result }}
           PKGARM: ${{ needs.package-aarch64.result }}
-          HELPER: ${{ needs.helper-aarch64.result }}
         run: |
           prune() { # key prefix: delete every entry of main's but the newest
             gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$1" --sort created_at --order desc \
@@ -382,7 +321,4 @@ jobs:
           fi
           if [[ $PKGARM == success ]]; then
             prune package-aarch64-ccache-
-          fi
-          if [[ $HELPER == success ]]; then
-            prune helper-aarch64-ccache-
           fi

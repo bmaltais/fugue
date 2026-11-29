@@ -133,15 +133,19 @@ struct PairOptions {
     bool addLinkTargets = false; // also add the folders the links under the roots point to
     QString listen;              // an address to bind when there is no tailnet; never 0.0.0.0
     enum class Source { Release, Build } source = Source::Release;
-    QString releaseBase;         // https://github.com/<repo>/releases/download/<tag>; a test gives a file:// folder
+    QString releaseBase;         // https://github.com/<repo>/releases/download/<tag> (or .../helper-main); a test gives a file:// folder
+    QString releaseLabel;        // what the plan calls it: "release v0.1.0", "helper-main pre-release"; empty: "release"
     QString sourceRoot;          // a checkout, for Build: helper/ and bin/build-helper
     bool remove = false;
     bool forgetKey = false;      // with remove: the key file goes too
     bool enableLinger = false;   // asked and agreed by the person
     bool jobsNice = true;
     QString keyFile;             // an absolute path (or ~/...) on the host; else the unit's, else ~/.config/fugue/helper.key
-    // The sha256 of each release asset this Fugue build carries, by file name. A release install needs the one of its asset.
+    // The sha256 of each asset of the release, by file name, from its SHA256SUMS after its signature was verified here
+    // (engine/release_signing.h, fetchSignedRelease). A release install needs the line of its asset.
     QMap<QString, QString> assetSha256;
+    // The ones this Fugue build carries (FUGUE_HELPER_ASSET_SHA256), when it carries any: an extra check, which must agree.
+    QMap<QString, QString> builtInSha256;
     bool allowOtherAddress = false; // the person agreed to an address that is not on the tailnet or this host
     bool sourceDirty = false;       // helper/ or bin/build-helper differ from HEAD (the caller checks)
     bool sourceIsGit = false;

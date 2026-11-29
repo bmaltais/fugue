@@ -101,8 +101,9 @@ GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). The
 The Arch package cannot serve a paired host that runs Ubuntu on aarch64 (CUDA 13, sm_121). A release
 carries `fugue-helper-cuda-aarch64-linux.tar.zst` for it: the binary (it links the host's CUDA
 runtime and cuBLAS dynamically; unsigned) and `fugue-helper.service`, with its line in `SHA256SUMS`.
-`package.yml` builds it on an arm runner (`helper-aarch64`) for each `v*` tag, next to the
-aarch64 Arch package (`package-aarch64`; it holds the Vulkan helper). By hand, on the host,
+`helper-tarballs.yml` builds it on an arm runner (`build-aarch64`) for each `v*` tag and for the rolling `helper-main`
+pre-release (each push to main that changes the helper; [docs/release.md](../docs/release.md)), beside the x86_64 tarballs; the
+aarch64 Arch package (`package.yml`'s `package-aarch64`) holds the Vulkan helper. By hand, on the host,
 from a checkout of the tag, with the same script (portable settings: no `-march=native`; sm_121 code plus PTX):
 
 ```sh
@@ -112,7 +113,7 @@ bin/package-helper cuda dist             # about 40 minutes cold, ccache after; 
 gh release upload vX dist/fugue-helper-cuda-aarch64-linux.tar.zst dist/fugue-helper-cuda-aarch64-linux.tar.zst.sha256 --clobber
 ```
 
-Do not upload a `SHA256SUMS`: `release-sums.yml` builds it from each asset's `.sha256` file ([docs/release.md](../docs/release.md);
+Do not upload a `SHA256SUMS`: `release-sums.yml` builds and signs it from each asset's `.sha256` file ([docs/release.md](../docs/release.md);
 rerun it on the tag by hand after a manual upload). Without the `dist` argument the script writes to
 `~/.cache/fugue-package-helper/dist`, shared by every worktree; runs at once wait for each other (a lock in that folder). On the host:
 unpack, put the binary at `~/.local/lib/fugue/fugue-helper-cuda`, and follow the paired-host steps below.
@@ -204,7 +205,7 @@ It reads the host first (arch, NVIDIA GPU, `tailscale ip -4`, `systemctl --user`
 installs the program in `~/.local/lib/fugue/fugue-helper-cuda` in one rename (the old one stays as `.prev`), makes
 `~/.config/fugue/helper.key` (0600) if there is none and reads it back into `providers.json`, writes
 `~/.config/systemd/user/fugue-helper.service` bound to the tailnet address (`0.0.0.0` is refused; with no tailnet name an address with
-`--listen`), enables and restarts it, adds or updates the provider here and checks `describe`. A release asset is checked on the host against the sha256 compiled into this Fugue build before anything is installed; a build that carries none uses `--build`. A failed restart or a helper that does not answer puts the previous program (`.prev`) back. Run it again to upgrade: the key, port and folders are kept.
+`--listen`), enables and restarts it, adds or updates the provider here and checks `describe`. A release asset (`--from-release`, or the rolling build with `--from-main`) is checked on the host against the line of the release's `SHA256SUMS`, whose Ed25519 signature Fugue verifies first with the key it carries ([docs/release.md](../docs/release.md)); a release without a valid signature is refused, and `--build` builds on the host instead. A host set up this way is *managed*: Settings > Providers offers Update when its helper is another engine build than Fugue's (or does it alone with "Update my hosts"). A failed restart or a helper that does not answer puts the previous program (`.prev`) back. Run it again to upgrade: the key, port and folders are kept.
 Links under the model folders that leave them are warned about (the helper refuses them); it offers to add their folders.
 `loginctl enable-linger` is run only if you say yes. Specification: [spec 8.7](../docs/spec.md#87-shipped-providers); code: `src/engine/pairing.*`.
 

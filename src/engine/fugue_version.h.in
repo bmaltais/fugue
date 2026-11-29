@@ -11,8 +11,12 @@
 // 1 in a release build (CMake option FUGUE_RELEASE_BUILD, set by packaging), 0 in a development build.
 #define FUGUE_RELEASE_BUILD_FLAG @FUGUE_RELEASE_BUILD_FLAG@
 
-// "<asset file name>=<sha256>;..." for the helper assets of this version, empty when the build does not carry them: then
-// `fugue pair` cannot install from a release and builds on the host instead.
+// The v* tag of a release build (FUGUE_RELEASE_TAG, else the tag the checkout was exactly at), empty in a development build: the
+// release a host update downloads the helper from (engine/helper_update.h).
+#define FUGUE_RELEASE_TAG "@FUGUE_RELEASE_TAG_VALUE@"
+
+// "<asset file name>=<sha256>;..." for the helper assets of this version, empty when the build does not carry them. An extra check:
+// a release install trusts the release's signed SHA256SUMS (engine/release_signing.h), and these, when present, must agree with it.
 #define FUGUE_HELPER_ASSET_SHA256 "@FUGUE_HELPER_ASSET_SHA256@"
 
 // The engine build a helper must report to take linked jobs (spec 8.7): the commits of stable-diffusion.cpp's fugue branch and of ggml that

@@ -347,6 +347,20 @@ Popup {
                     }
                     SettingsParts.Setting {
                         visible: panel.page === "general"
+                        title: qsTr("Update my hosts")
+                        key: "update_hosts"
+                        origin: panel.model.origins["update_hosts"] ?? ""
+                        onUseDefaultRequested: panel.apply(panel.model.useDefault("update_hosts"))
+                        note: qsTr("A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed.")
+                        head: SettingsParts.Toggle {
+                            objectName: "updateHosts"
+                            text: qsTr("Update my hosts")
+                            on: panel.model.updateHosts
+                            onToggled: value => panel.apply(panel.model.set("update_hosts", value))
+                        }
+                    }
+                    SettingsParts.Setting {
+                        visible: panel.page === "general"
                         title: qsTr("Language")
                         key: "language"
                         origin: panel.model.origins["language"] ?? ""

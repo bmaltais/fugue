@@ -17,9 +17,11 @@
 #include <QProcess>
 #include <algorithm>
 #include <QTimer>
+#include "engine/helper_update.h"
 #include "engine/host_models.h"
 #include "engine/pairing.h"
 #include "engine/providers.h"
+#include "engine/release_signing.h"
 #include "engine/ssh_check.h"
 #include "engine/ssh_session.h"
 
@@ -141,7 +143,7 @@ QJsonObject checkHost(const ProviderInstance &instance, QStringList &lines, Erro
     // Linked jobs (spec 8.7) need this helper to be this Fugue's engine build: say so when they would be off.
     if (const QString off = description.linkedJobsOffReason(instance.name); !off.isEmpty()) {
         result.insert("linked_jobs", false);
-        lines << QStringLiteral("Linked jobs are off: %1. Its stages run one at a time; `fugue pair %2` upgrades it.").arg(off, instance.name);
+        lines << QStringLiteral("Linked jobs are off: %1. Its stages run one at a time. %2").arg(off, helperUpdateHint(instance));
     } else {
         result.insert("linked_jobs", true);
     }
@@ -169,10 +171,10 @@ Reply pairHost(const Command &command, Context &context) {
     if (!SshShell::validHost(host))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("\"%1\" is not a host name ssh would take.").arg(host),
                                         QStringLiteral("Use the name your ssh config gives it, such as `gx10`.")));
-    if (command.has("from-release") && command.has("build"))
-        return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--from-release and --build are two ways to get the helper: use one.")));
+    if (int(command.has("from-release")) + int(command.has("from-main")) + int(command.has("build")) > 1)
+        return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--from-release, --from-main and --build are ways to get the helper: use one.")));
     const bool ssh = command.has("ssh");
-    if (command.has("remove") && (command.has("from-release") || command.has("build") || command.has("models") || command.has("port") || command.has("listen") || command.has("dirty") ||
+    if (command.has("remove") && (command.has("from-release") || command.has("from-main") || command.has("build") || command.has("models") || command.has("port") || command.has("listen") || command.has("dirty") ||
                                   (!ssh && command.has("jump")) || command.has("cache") || command.has("upgrade")))
         return Reply::failure(makeError(QStringLiteral("usage"), ssh ? QStringLiteral("--ssh --remove takes only --name, --jump and --uninstall.")
                                                                       : QStringLiteral("--remove takes only --name, --key-file and --forget-key.")));
@@ -187,7 +189,7 @@ Reply pairHost(const Command &command, Context &context) {
                                         QStringLiteral("Use ssh's -J syntax: host, user@host or a comma list.")));
     if (ssh && !validSshDestination(host))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("\"%1\" is not a destination ssh would take.").arg(host)));
-    if (command.has("dirty") && command.has("from-release"))
+    if (command.has("dirty") && (command.has("from-release") || command.has("from-main")))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--dirty is for --build.")));
     if (command.has("forget-key") && !command.has("remove"))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("--forget-key goes with --remove.")));
@@ -236,19 +238,36 @@ Reply pairHost(const Command &command, Context &context) {
     }
     for (const QString &value : command.options.value("models"))
         options.models << value.split(QLatin1Char(':'), Qt::SkipEmptyParts);
-    // One version source (fugue_version.h). A release install needs this build to carry the helper assets' checksums (the
-    // packaging fills them in a release build); a development build builds on the host, and --from-release says why it cannot.
-    options.assetSha256 = parseAssetHashes(QStringLiteral(FUGUE_HELPER_ASSET_SHA256));
-    options.source = command.has("from-release") ? PairOptions::Source::Release
-                     : command.has("build")      ? PairOptions::Source::Build
-                     : !options.assetSha256.isEmpty() ? PairOptions::Source::Release
-                                                      : PairOptions::Source::Build;
-    options.releaseBase = QStringLiteral("https://github.com/bmaltais/fugue/releases/download/v") + QStringLiteral(FUGUE_VERSION);
+    // Where the program comes from (fugue_version.h is the one version source). A release (this build's tag) or the rolling helper-main
+    // build: its SHA256SUMS is downloaded here and its signature verified with the key compiled in before the plan is made; the host
+    // then checks the tarball against its line. A release build installs from its release by default, a development build builds.
+    options.builtInSha256 = parseAssetHashes(QStringLiteral(FUGUE_HELPER_ASSET_SHA256));
+    const bool fromMain = command.has("from-main");
+    options.source = command.has("from-release") || fromMain ? PairOptions::Source::Release
+                     : command.has("build")                  ? PairOptions::Source::Build
+                     : FUGUE_RELEASE_BUILD_FLAG || !options.builtInSha256.isEmpty() ? PairOptions::Source::Release
+                                                                                   : PairOptions::Source::Build;
     if (options.source == PairOptions::Source::Build && !options.remove) {
         options.sourceRoot = sourceCheckout();
         checkSources(options);
     }
     installStopHandlers();
+    Errors sourceWarnings;
+    if (options.source == PairOptions::Source::Release && !options.remove) {
+        const QString tag = !thisFugueReleaseTag().isEmpty() ? thisFugueReleaseTag() : QStringLiteral("v") + QStringLiteral(FUGUE_VERSION);
+        if (context.log)
+            context.log(fromMain ? QStringLiteral("Checking the signature of the helper-main build's SHA256SUMS...")
+                                 : QStringLiteral("Checking the signature of release %1's SHA256SUMS...").arg(tag));
+        const Result<SignedRelease> signedSums = fromMain ? fetchHelperMain(thisFugueEnginePins(), false, releasePublicKeyPem(), [] { return stopRequested(); })
+                                                          : fetchSignedRelease(releaseDownloadBase(tag), QStringLiteral("release %1").arg(tag), false, releasePublicKeyPem(),
+                                                                               [] { return stopRequested(); });
+        if (!signedSums)
+            return Reply::failure(signedSums.errors());
+        sourceWarnings = signedSums.warnings();
+        options.releaseBase = signedSums.value().base;
+        options.releaseLabel = signedSums.value().label;
+        options.assetSha256 = signedSums.value().sha256;
+    }
     SshShell shell(host, [] { return stopRequested(); }, options.jump);
     const auto showRead = [&context](const QString &script) {
         if (context.log)
@@ -311,7 +330,7 @@ Reply pairHost(const Command &command, Context &context) {
     if (plan.needsModels || !plan.confirmAddress.isEmpty() || (!options.remove && plan.steps.isEmpty()))
         return Reply::failure(makeError(QStringLiteral("usage"), QStringLiteral("The plan could not be settled: the answers keep changing what it needs."),
                                         QStringLiteral("Name the folders (--models) and the address (--listen) explicitly.")));
-    Errors warnings = plan.problems; // only warnings are left
+    Errors warnings = sourceWarnings + plan.problems; // only warnings are left
 
     // Lingering is its own question (it lets the helper run with nobody logged in), asked before the plan so the plan shows it.
     if (!ssh && !options.remove && !state.linger && onTerminal()) {
@@ -321,7 +340,7 @@ Reply pairHost(const Command &command, Context &context) {
             plan = planPairing(options, state);
             if (!plan.ok())
                 return Reply::failure(plan.problems);
-            warnings = plan.problems;
+            warnings = sourceWarnings + plan.problems;
         }
     }
 

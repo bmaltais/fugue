@@ -1,0 +1,78 @@
+#pragma once
+
+// Keeping the hosts `fugue pair` set up on this Fugue's engine build (spec 8.7, "Keeping managed hosts up to date").
+//
+// A host is *managed* when `fugue pair` installed its helper: the provider entry (a paired `fugue-helper` or an `ssh` host) carries
+// `"managed": {"by": "fugue pair", "host": <ssh host>}`. Only a managed host is ever updated; a hand-made entry is never touched.
+// When the helper's build (the #772 handshake: describe's `build`) differs from the engine pins this Fugue was built with, Settings
+// offers "Update <host>" and the CLI's hints name `fugue pair`. The update takes a prebuilt helper, verified like any release
+// (engine/release_signing.h): this Fugue's own release when it is a release build, else the rolling `helper-main` build when its
+// manifest's pins are this build's. It runs pairing's own plan (an upgrade, with the per-run rollback marker, the unit's flags kept),
+// never asks a question, and refuses what would need a person.
+
+#include <QString>
+
+#include <optional>
+
+#include "engine/pairing.h"
+#include "engine/provider.h"
+#include "engine/providers.h"
+#include "engine/release_signing.h"
+
+namespace fugue {
+
+// The entry's mark, when `fugue pair` made it: the ssh host to reach it with and whether it is an ssh host (else a paired unit).
+struct ManagedHost {
+    QString host;
+    bool ssh = false;
+    QString jump; // an ssh host's jump host (-J), from the entry
+};
+std::optional<ManagedHost> managedHost(const ProviderInstance &instance);
+
+// The engine build a helper must be to match: the fork and ggml commits pinned in helper/CMakeLists.txt.
+struct EnginePins {
+    QString fork;
+    QString ggml;
+    bool operator==(const EnginePins &other) const { return fork == other.fork && ggml == other.ggml; }
+};
+EnginePins thisFugueEnginePins();
+
+// Whether to offer an update, and why (or why not), as a sentence for a person.
+struct HelperUpdateOffer {
+    bool offered = false;
+    QString reason;
+};
+// `described` is what the helper last said (null: unknown, nothing is offered). Offered only for a managed, enabled entry whose
+// helper reports another build than `pins` (or none: older than the handshake).
+HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Description *described, const EnginePins &pins);
+
+// The hint for a helper of another build (the scheduler's linked_jobs_off, `fugue pair`'s check): the command that updates it when it
+// is managed, else what to do by hand.
+QString helperUpdateHint(const ProviderInstance &instance);
+
+// The helper-main pre-release, verified (its SHA256SUMS signature, then helper-main.json against its line). When the manifest's pins
+// are not `pins`: an error with `requireMatch` (an update), else a warning beside the value (`fugue pair --from-main` asked for it).
+Result<SignedRelease> fetchHelperMain(const EnginePins &pins, bool requireMatch, const QByteArray &publicKeyPem = releasePublicKeyPem(),
+                                      const std::function<bool()> &cancelled = {}, const QString &base = {});
+
+// This Fugue's release tag (FUGUE_RELEASE_TAG, else v<version>) in a release build; empty in a development build.
+QString thisFugueReleaseTag();
+
+// Where a host update downloads from, verified: the release `releaseTag` when it is set (a release build), else the helper-main
+// pre-release when its manifest's pins are `pins`; otherwise an error that says so (no prebuilt helper of this build exists yet).
+// `mainBase` and `releaseBase` (empty: GitHub's) and `publicKeyPem` are for tests.
+Result<SignedRelease> fetchHelperUpdateSource(const QString &releaseTag, const EnginePins &pins, const QByteArray &publicKeyPem = releasePublicKeyPem(),
+                                              const std::function<bool()> &cancelled = {}, const QString &mainBase = {}, const QString &releaseBase = {});
+
+// The pairing options of an update of `instance` from `source`: its name, host, transport and jump host, a release install from the
+// verified sums (and the sums this build carries, as the extra check). The rest comes from the host and the entry, as a rerun of
+// `fugue pair` keeps it.
+PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedHost &managed, const SignedRelease &source);
+
+// Reads the host, plans the upgrade and runs it (runPairing, with `callbacks`: its verify is the check that the new helper answers,
+// and a failure from the switch on, or a helper that does not answer, puts the previous one back; confirmRollback is not asked).
+// Refused before anything changes: a host where the helper is not installed any more, a plan that needs a person (model folders, an
+// address off the tailnet, unit arguments the rewrite would drop), and any plan problem.
+PairOutcome updateManagedHelper(const PairOptions &options, RemoteShell &shell, const QString &providersPath, PairCallbacks callbacks);
+
+} // namespace fugue

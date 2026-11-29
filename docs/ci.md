@@ -13,10 +13,13 @@ every scope, so a cache saved by a pull request is read by that branch alone and
   `fugue-helper.service` where noted):
   - `test.yml`: `helper/**` (the stable-diffusion.cpp pin is in `helper/CMakeLists.txt`), `CMakeLists.txt`, `bin/build*`, `packaging/PKGBUILD`.
   - `package.yml`: `helper/**` (minus `.md`, `smoke-http.sh`, `fugue-helper.service`), `CMakeLists.txt`, `bin/build*`,
-    `bin/package-helper`, `packaging/PKGBUILD`. A `changes` job reads the push's files and skips what they cannot change:
-    the CUDA aarch64 helper ignores `CMakeLists.txt`, `bin/build*` and the PKGBUILD, and the two packages ignore `bin/package-helper`.
+    `packaging/PKGBUILD`. A `changes` job reads the push's files and skips the packages when none of those changed (the
+    workflow's own file alone, say).
   - `helper.yml`: `helper/**` (minus `.md`), `bin/build-helper`, `packaging/PKGBUILD`.
-  - `helper-tarballs.yml`: `helper/**` (minus `.md`, `smoke-http.sh`, `fugue-helper.service`), `bin/package-helper`.
+  - `helper-tarballs.yml`: `helper/**` (minus `.md`, `smoke-http.sh`, `fugue-helper.service`), `bin/package-helper`. It builds the
+    x86_64 tarballs and the aarch64 CUDA one (`build-aarch64`, an arm runner; it was `package.yml`'s `helper-aarch64` until
+    2026-11-29). **The one warm run that uploads:** its `helper-main` job publishes the build to the `helper-main` pre-release
+    (docs/release.md), so the artifacts are kept on a push to main too; the start check is still skipped.
   - `appimage.yml`: `packaging/appimage/**` (minus `.md`), `CMakeLists.txt`, `bin/build*`.
 
   A change under `src/**` or `tests/**` starts no warm run: ccache is content-addressed, so a tag may start from a cache up to a
@@ -42,7 +45,7 @@ every scope, so a cache saved by a pull request is read by that branch alone and
 |---|---|---|
 | ccache, `test.yml` (x86, aarch64) | `test[-aarch64]-ccache-<hash PKGBUILD, helper/CMakeLists.txt>-<sha>` | same without `<sha>`, then `test[-aarch64]-ccache-` |
 | ccache, `package.yml` (x86, aarch64) | `package[-aarch64]-ccache-<same hash>-<sha>` | the same two |
-| ccache, CUDA helper aarch64 (`package.yml`) | `helper-aarch64-ccache-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
+| ccache, CUDA helper aarch64 (`helper-tarballs.yml`, `build-aarch64`) | `helper-aarch64-ccache-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
 | ccache, `helper-tarballs.yml` (cuda, vulkan, cpu) | `helper-tarball-<backend>-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
 | tool downloads (CMake, Vulkan SDK), `helper-tarballs.yml` | `helper-tools-<backend>-<hash of the pinned versions and checksums in bin/package-helper>` | none: saved once when missing |
 | `helper-image.yml`, a manual run from main | restores the two `helper-tarball-cuda-` and `helper-tools-cuda-` rows above with the same keys and never saves them (only `helper-tarballs.yml` does) | the same |
@@ -68,7 +71,7 @@ Checking it: a PR log shows `Cache restored from key: ...` and no `Cache saved`;
 
 ## The CUDA caches (2026-11-28)
 
-The CUDA builds (the x86 helper tarball, the aarch64 CUDA helper in package.yml) take over an hour cold, so their caches are kept
+The CUDA builds (the x86 helper tarball, the aarch64 CUDA helper, both in helper-tarballs.yml) take over an hour cold, so their caches are kept
 first:
 - On main, `helper-tarballs.yml` and `package.yml` do not cancel a running build when a newer merge arrives: the new run queues
   (GitHub keeps only the newest pending one), so the build finishes and saves a whole cache. Other workflows still cancel.

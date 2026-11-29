@@ -6,9 +6,20 @@ project(fugue VERSION 0.1.0 LANGUAGES CXX)
 set(FUGUE_VERSION_SUFFIX "" CACHE STRING "Pre-release part of the version, from the tag")
 option(FUGUE_RELEASE_BUILD "A release build (packaging sets it): the RunPod default image is the release tag, not :main" OFF)
 set(FUGUE_HELPER_ASSET_SHA256 "" CACHE STRING "name=sha256;... of the helper release assets of this version")
+set(FUGUE_RELEASE_TAG "" CACHE STRING "The v* tag of a release build; empty: the tag the checkout is exactly at (git describe)")
 set(FUGUE_RELEASE_BUILD_FLAG 0)
+set(FUGUE_RELEASE_TAG_VALUE "${FUGUE_RELEASE_TAG}")
 if(FUGUE_RELEASE_BUILD)
   set(FUGUE_RELEASE_BUILD_FLAG 1)
+  # The release `fugue pair` and the host updates download the helper from (engine/helper_update.h): the tag itself, so a pre-release
+  # tag (v0.1.0-test7) is found even though the version is only project(VERSION).
+  if(NOT FUGUE_RELEASE_TAG_VALUE)
+    execute_process(COMMAND git describe --exact-match --tags --match "v*" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    OUTPUT_VARIABLE fugue_described_tag OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE fugue_describe_result)
+    if(fugue_describe_result EQUAL 0)
+      set(FUGUE_RELEASE_TAG_VALUE "${fugue_described_tag}")
+    endif()
+  endif()
 endif()
 # The engine build this app expects of a helper (docs/spec.md 8.7): the fork and ggml commits pinned in helper/CMakeLists.txt, the one place they
 # are written. A helper that reports other ones gets no linked jobs and its results are another engine's in the cache. Empty when the folder is
@@ -50,6 +61,9 @@ pkg_check_modules(VIPS REQUIRED IMPORTED_TARGET vips-cpp)
 pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 find_package(Vulkan REQUIRED) # free GPU memory by device type (spec 8.10); no device is created
 find_package(ZLIB REQUIRED) # the PSD reader inflates channel data into a buffer of exactly the promised size (engine/psd_file.cpp)
+# Ed25519 checks of the signed SHA256SUMS of a helper download (engine/release_signing.cpp, spec 8.7). Only libcrypto; Qt's TLS
+# backend is its own business.
+find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
 
 # Development builds (bin/build) pass -DFUGUE_SHARED_LIBS=ON: the four libraries below become shared objects, so
 # an edit to one of their sources relinks one library instead of every program that holds a copy of it (#373).
@@ -68,7 +82,7 @@ endif()
 file(GLOB fugue_engine_sources CONFIGURE_DEPENDS src/engine/*.cpp src/engine/*.h)
 add_library(fugue_engine ${fugue_lib_type} ${fugue_engine_sources})
 target_include_directories(fugue_engine PUBLIC src ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(fugue_engine PUBLIC Qt6::Core Qt6::Network PkgConfig::VIPS PRIVATE Vulkan::Vulkan PkgConfig::ARCHIVE ZLIB::ZLIB)
+target_link_libraries(fugue_engine PUBLIC Qt6::Core Qt6::Network PkgConfig::VIPS PRIVATE Vulkan::Vulkan PkgConfig::ARCHIVE ZLIB::ZLIB OpenSSL::Crypto)
 target_compile_options(fugue_engine PUBLIC -Wall -Wextra)
 # vips.h pulls in vips7compat.h, whose `#define Rect VipsRect` breaks fugue::crop::Rect in any file that includes a vips
 # header first. Fugue uses only the vips8 API.
@@ -89,6 +103,9 @@ foreach(prompts ${fugue_prompt_files})
   list(APPEND fugue_prompt_sources src/prompts/${prompts})
 endforeach()
 qt_add_resources(fugue_engine fugue_prompts PREFIX /fugue/prompts FILES ${fugue_prompt_sources})
+# The public key a helper download's SHA256SUMS.sig is checked with (engine/release_signing.h, docs/release.md): one file in the repo.
+set_source_files_properties(packaging/release-signing-public.pem PROPERTIES QT_RESOURCE_ALIAS release-signing-public.pem)
+qt_add_resources(fugue_engine fugue_release_key PREFIX /fugue FILES packaging/release-signing-public.pem)
 
 # Everything else but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -527,6 +544,7 @@ endforeach()
 add_test(NAME packaging_pins COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pins.sh ${CMAKE_SOURCE_DIR})
 # Release and install scripts, against fake folders (no network, scratch HOME): docs/release.md, docs/helper.md.
 add_test(NAME release_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_sums.sh ${CMAKE_SOURCE_DIR})
+add_test(NAME sign_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sign_sums.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME install_helper COMMAND bash ${CMAKE_SOURCE_DIR}/tests/install_helper.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME package_helper_lock COMMAND bash ${CMAKE_SOURCE_DIR}/tests/package_helper_lock.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME apprun COMMAND bash ${CMAKE_SOURCE_DIR}/packaging/appimage/test-apprun.sh)

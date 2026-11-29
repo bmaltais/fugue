@@ -350,6 +350,8 @@ ColumnLayout {
                 readonly property bool runpod: modelData.runpod === true // RunPodRows lays out all of its settings, ending in Start
                 readonly property bool ssh: modelData.ssh === true // an ssh host: a destination instead of an address, no key, and a Test
                 readonly property var test: page.model.providerTests[modelData.name] ?? null
+                // A host `fugue pair` set up (spec 8.7): an offer to update its helper to this Fugue's engine build, and how it went.
+                readonly property var hostUpdate: page.model.hostUpdates.hosts[modelData.name] ?? null
                 readonly property bool podHeld: modelData.podHeld === true // a RunPod pod is recorded: key, name and Remove wait for Stop
                 readonly property var plainFields: runpod ? [] : modelData.fields.filter(f => !f.advanced)
                 readonly property var advancedFields: runpod ? [] : modelData.fields.filter(f => f.advanced)
@@ -616,6 +618,31 @@ ColumnLayout {
                     label: qsTr("What to do")
                     hintLines: 3
                     hint: row.test ? row.test.hint : ""
+                }
+                // A managed host whose helper is another engine build: one click installs the signed prebuilt helper of this Fugue's
+                // build (a release, or helper-main), with pairing's rollback. The line is the step that runs, then how it ended.
+                KitRow {
+                    look: page.look
+                    visible: row.hostUpdate !== null && (row.hostUpdate.offered || row.hostUpdate.state !== "")
+                    label: qsTr("Helper")
+                    hintLines: 3
+                    hint: row.hostUpdate === null ? "" : row.hostUpdate.state !== "" ? row.hostUpdate.text : row.hostUpdate.reason
+                    KitChip {
+                        objectName: "providerUpdate-" + row.index
+                        look: page.look
+                        visible: row.hostUpdate !== null && row.hostUpdate.offered
+                        text: qsTr("Update %1").arg(row.modelData.name)
+                        dimmed: row.hostUpdate !== null && row.hostUpdate.state === "running"
+                        tip: dimmed ? qsTr("The update is running") : qsTr("Installs this Fugue's helper build on the host; a helper that does not answer is put back")
+                        onTapped: if (!dimmed) page.model.hostUpdates.update(row.modelData.name)
+                    }
+                }
+                KitRow {
+                    look: page.look
+                    visible: row.hostUpdate !== null && row.hostUpdate.state === "error" && row.hostUpdate.hint !== ""
+                    label: qsTr("What to do")
+                    hintLines: 3
+                    hint: row.hostUpdate ? row.hostUpdate.hint : ""
                 }
                 KitRow {
                     look: page.look

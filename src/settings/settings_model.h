@@ -23,6 +23,7 @@
 #include "engine/place_policy.h"
 #include "engine/providers.h"
 #include "settings/cache_model.h"
+#include "settings/host_updates.h"
 #include "settings/model_setup.h"
 #include "settings/packs_model.h"
 #include "settings/runpod_model.h"
@@ -120,6 +121,10 @@ class SettingsModel : public QObject {
     // The Cache page: sizes, Clear and the automatic cleaning (#141).
     Q_PROPERTY(fugue::RunPodModel *runpod READ runpod CONSTANT)
     Q_PROPERTY(fugue::CacheModel *cache READ cache CONSTANT)
+    // "Update <host>" of the hosts `fugue pair` set up (spec 8.7): an offer, its progress and how it ended, by instance name.
+    Q_PROPERTY(fugue::HostUpdates *hostUpdates READ hostUpdates CONSTANT)
+    // settings.json's update_hosts: such a host is updated on its own when its helper is another engine build.
+    Q_PROPERTY(bool updateHosts READ updateHosts NOTIFY changed)
     // The first-run model folder setup, and Settings > Folders > Find model folders… (spec 8.9, #619).
     Q_PROPERTY(fugue::ModelSetup *modelSetup READ modelSetup CONSTANT)
 
@@ -248,6 +253,8 @@ public:
     // matches this Fugue, or why not (engine/ssh_check.h). Nothing else changes.
     Q_INVOKABLE void testProvider(const QString &name);
     QVariantMap providerTests() const { return m_tests; }
+    HostUpdates *hostUpdates() { return &m_hostUpdates; }
+    bool updateHosts() const { return m_effective.settings.updateHosts; }
     Q_INVOKABLE QString removeProvider(int row);
     Q_INVOKABLE QString moveProvider(int row, int to);
 
@@ -268,6 +275,7 @@ private:
     void pushLive();
     QString saveProviders(const QList<ProviderInstance> &instances);
     QByteArray providersSnapshot() const;
+    HostUpdates::Seams hostUpdateSeams();
 
     PacksModel m_packs;
     CacheModel m_cache;
@@ -279,6 +287,7 @@ private:
     EffectiveSettings m_effective;  // m_file layered over m_base (spec 1.4.2)
     QList<ProviderInstance> m_instances;
     RunPodModel m_runpod{[this] { return m_instances; }, this}; // after m_instances: it reads them
+    HostUpdates m_hostUpdates{hostUpdateSeams(), this};           // after m_instances and m_providersPath, which its seams read
     bool m_providersSaved = false;
     // What m_instances was read from (providersSnapshot()), to tell an edit made outside
     // the panel since.

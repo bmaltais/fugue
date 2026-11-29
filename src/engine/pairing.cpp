@@ -24,6 +24,8 @@ constexpr const char *kKeyMarker = "FUGUE-PAIR-KEY";
 
 Error problem(const QString &code, const QString &message, const QString &hint = {}) { return makeError(code, message, hint); }
 
+QString releaseLabel(const PairOptions &options) { return options.releaseLabel.isEmpty() ? QStringLiteral("release") : options.releaseLabel; }
+
 Error warning(const QString &message, const QString &hint = {}) {
     Error error = makeError(QStringLiteral("usage"), message, hint);
     error.severity = Error::Severity::Warning;
@@ -113,12 +115,16 @@ PairStep remote(const QString &title, const QString &command, bool changes = tru
 
 // The curl of a download: https only (also after a redirect), a time limit and a few retries. A test's file:// release uses file.
 QString curlCommand(const QString &base) {
-    const QString proto = base.startsWith(QLatin1String("file://")) ? QStringLiteral("=file") : QStringLiteral("=https");
+    // A test's fake GitHub is plain http on loopback (fetchSignedRelease takes only that, too); everything else is https.
+    static const QRegularExpression loopback(QStringLiteral("^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?/"));
+    const QString proto = base.startsWith(QLatin1String("file://")) ? QStringLiteral("=file")
+                          : loopback.match(base).hasMatch()         ? QStringLiteral("=http")
+                                                                    : QStringLiteral("=https");
     return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time 1800 --retry 3 -fsSL").arg(proto);
 }
 
-// Downloads the asset, checks its sha256 against the literal this Fugue build carries and unpacks it into the stage folder. Nothing
-// live is touched.
+// Downloads the asset, checks its sha256 against the literal from the release's signed SHA256SUMS (verified here before the plan) and
+// unpacks it into the stage folder. Nothing live is touched.
 QString releaseStageScript(const PairOptions &options, const QString &asset, const QString &sha256, const Paths &paths, const QString &backend) {
     const QString quotedAsset = shellQuote(asset);
     QString script;
@@ -807,9 +813,14 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("There is no release to take the helper from."));
         } else {
             sha256 = options.assetSha256.value(asset);
+            const QString builtIn = options.builtInSha256.value(asset);
             if (sha256.isEmpty())
-                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("This Fugue build carries no checksum for %1, so it cannot tell a real release asset from another file.").arg(asset),
-                                         QStringLiteral("Use --build, or a Fugue release build."));
+                plan.problems << problem(QStringLiteral("release_unverified"), QStringLiteral("The signed SHA256SUMS of the %1 lists no %2.").arg(releaseLabel(options), asset),
+                                         QStringLiteral("Nothing was changed. The asset may not be built yet; use --build to build it on the host."));
+            else if (!builtIn.isEmpty() && builtIn != sha256)
+                plan.problems << problem(QStringLiteral("release_unverified"),
+                                         QStringLiteral("The signed SHA256SUMS of the %1 and this Fugue build disagree on %2 (%3... and %4...).").arg(releaseLabel(options), asset, sha256.left(12), builtIn.left(12)),
+                                         QStringLiteral("Nothing was changed. Report it: one of the two is not the release's."));
         }
         for (const QString &tool : {QStringLiteral("curl"), QStringLiteral("zstd"), QStringLiteral("tar")}) {
             const bool have = tool == QLatin1String("curl") ? state.curl : tool == QLatin1String("zstd") ? state.zstd : state.tar;
@@ -923,8 +934,11 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.steps << remote(QStringLiteral("Make the folders"),
                              QStringLiteral("mkdir -p %1 %2 && (umask 077 && mkdir -p %3)").arg(shellQuote(paths.lib), shellQuote(dirOf(paths.unit)), shellQuote(dirOf(paths.key))));
     }
+    // `fugue pair` installed it, so Fugue may keep it up to date (engine/helper_update.h); a hand-made entry has no such mark and is
+    // never touched. The ssh host is how to reach it again (a paired entry's address is the helper's, not ssh's).
+    plan.provider.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"}, {"host", options.host}});
     if (options.source == PairOptions::Source::Release) {
-        PairStep stageStep = remote(QStringLiteral("Download %1 and check it is the release's (sha256 %2)").arg(asset, sha256.left(12) + QStringLiteral("...")),
+        PairStep stageStep = remote(QStringLiteral("Download %1 from the %2 and check it against its signed SHA256SUMS (sha256 %3)").arg(asset, releaseLabel(options), sha256.left(12) + QStringLiteral("...")),
                                     releaseStageScript(options, asset, sha256, paths, backend));
         stageStep.showOutput = true;
         plan.steps << stageStep;

@@ -3,10 +3,10 @@
 # package.yml
 fugue-[0-9]*-x86_64.pkg.tar.zst
 fugue-[0-9]*-aarch64.pkg.tar.zst
-fugue-helper-cuda-aarch64-linux.tar.zst
 # appimage.yml
 Fugue-*-x86_64.AppImage
 # helper-tarballs.yml
 fugue-helper-cuda-x86_64-linux.tar.zst
 fugue-helper-vulkan-x86_64-linux.tar.zst
 fugue-helper-cpu-x86_64-linux.tar.zst
+fugue-helper-cuda-aarch64-linux.tar.zst
