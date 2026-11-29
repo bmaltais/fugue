@@ -211,6 +211,33 @@ private slots:
         QVERIFY(!m_log->problem().contains("RunPod said"));
     }
 
+    // The owner's crash: the real transport, a loopback RunPod that answers 403 with a body. The refusal is reported from inside the
+    // reply's `finished`, and the log lets the transport go there: it must not be destroyed under that handler.
+    void aRefusalOverTheRealTransportDoesNotCrash() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                if (!socket->readAll().contains("\r\n\r\n"))
+                    return;
+                const QByteArray body = R"({"title":"Forbidden","status":403,"detail":"access denied"})";
+                socket->write("HTTP/1.1 403 Forbidden\r\nContent-Type: application/problem+json\r\nContent-Length: " + QByteArray::number(body.size()) +
+                              "\r\n\r\n" + body);
+                socket->flush();
+                socket->disconnectFromHost();
+            });
+        });
+        RunPodLog::Options options;
+        options.apiBase = QStringLiteral("http://127.0.0.1:%1/v2").arg(server.serverPort());
+        options.secretsPath = m_dir.filePath("secrets.json");
+        RunPodLog log(options, [] { return makeRunPodSseTransport(); });
+        log.start("pod123");
+        QTRY_COMPARE(log.state(), QString("refused"));
+        QVERIFY2(log.problem().contains("RunPod said: access denied"), qPrintable(log.problem()));
+        QTest::qWait(50); // the released transport goes after the handler: still alive, nothing touched freed memory
+    }
+
     void stopCancelsAndIgnoresLateCallbacks() {
         make(0);
         m_log->start("pod123");
