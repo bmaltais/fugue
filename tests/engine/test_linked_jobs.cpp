@@ -52,6 +52,8 @@ struct FakeHelper {
     QList<Job> jobs;                     // id = index + 1
     QHash<QString, QByteArray> blobs;    // sha256 hex -> bytes
     QStringList log;                     // "submit:<capability>", "result:<job>", "cancel:<job>" in the order they came
+    qint64 failSeed = -1;                // a sample of this seed fails (node_failed)
+    QSet<int> stalled;                   // these jobs stay queued (the host does not get to them) until they are cancelled
     QString failCapability;              // jobs of this capability fail (node_failed)
     QString oomOnce;                     // the first job of this capability fails with out_of_memory
     bool loseBlobsOnce = false;          // the first sample that reads a blob finds the store empty (blob_missing)
@@ -161,6 +163,8 @@ struct FakeHelper {
                 job.state = QStringLiteral("running");
                 return;
             }
+            if (stalled.contains(id))
+                continue;
             run(job);
         }
     }
@@ -201,6 +205,12 @@ struct FakeHelper {
         if (loseBlobsOnce && capability == QLatin1String("latent.sample") && job.body.value("inputs").toObject().value("conditioning").toObject().contains("blob")) {
             loseBlobsOnce = false;
             blobs.clear();
+        }
+        if (failSeed >= 0 && capability == QLatin1String("latent.sample") && job.body.value("params").toObject().value("seed").toInteger() == failSeed) {
+            job.state = QStringLiteral("error");
+            job.code = QStringLiteral("node_failed");
+            job.message = QStringLiteral("boom");
+            return;
         }
         if (capability == failCapability) {
             job.state = QStringLiteral("error");
@@ -266,6 +276,8 @@ public:
             request.inputs.insert(m_input, jobFileOf(context.input(m_input)));
             if (const Value seed = context.input("seed"); !seed.isEmpty())
                 request.params.insert("seed", seed.json().toInteger());
+            if (const QString ctx = context.input("ctx").text(); !ctx.isEmpty())
+                request.params.insert("context", ctx); // the model context of the stage (8.10)
             if (m_tag)
                 request.params.insert("tag", context.input(m_input).json().toObject().value("hash").toString());
         }
@@ -305,10 +317,10 @@ class TestLinkedJobs : public QObject {
         m_host = std::make_unique<FakeHelper>();
         World &world = *m_world;
         world.type("fugue/t-encode", "'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'note', 'type': 'text', 'default': ''}], 'outputs': [{'name': 'conditioning', 'type': 'fugue/latent'}]", nullptr);
-        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}, {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999, 'default': 0},"
+        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}, {'name': 'ctx', 'type': 'text', 'default': ''}, {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999, 'default': 0},"
                                "{'name': 'count', 'type': 'number', 'integer': true, 'min': 1, 'max': 16, 'default': 1, 'count_of': 'seed'}],"
                                "'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
-        world.type("fugue/t-decode", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}],"
+        world.type("fugue/t-decode", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}, {'name': 'ctx', 'type': 'text', 'default': ''}],"
                                "'outputs': [{'name': 'text', 'type': 'text'}]", nullptr);
         world.kernels.add("fugue/t-encode", std::make_shared<StageKernel>("text.encode", "prompt", "conditioning"));
         world.kernels.add("fugue/t-sample", std::make_shared<StageKernel>("latent.sample", "conditioning", "latent", tagSample));
@@ -388,31 +400,195 @@ private slots:
     }
 
 
-    // A mapped node (a Count above 1) is not sent early, and what reads its list waits for every item (2.7): one job per item, per stage.
-    void aMappedNodeIsNotLinkedAndItsReaderWaitsForEveryItem() {
+    static QJsonObject countedChain(int count, int seed = 1, const QString &sampleContext = {}, const QString &decodeContext = {}) {
         QJsonObject graph = chain();
         QJsonObject sample = graph.value("sample").toObject();
         QJsonObject inputs = sample.value("inputs").toObject();
-        inputs.insert("count", 2);
-        inputs.insert("seed", 1); // the items are latents of seeds 1 and 2, which the helper tells apart
+        inputs.insert("count", count);
+        inputs.insert("seed", seed); // the items are latents of seeds seed, seed + 1, ..., which the helper tells apart
+        inputs.insert("ctx", sampleContext);
         sample.insert("inputs", inputs);
         graph.insert("sample", sample);
-        m_host->held = 1; // the encode runs for a while: a node that could be linked is sent in that time
-        QTimer::singleShot(250, [this] { m_host->held = 0; });
-        const Ran ran = m_world->run(m_world->graph(graph));
+        QJsonObject decode = graph.value("decode").toObject();
+        QJsonObject decodeInputs = decode.value("inputs").toObject();
+        decodeInputs.insert("ctx", decodeContext);
+        decode.insert("inputs", decodeInputs);
+        graph.insert("decode", decode);
+        return graph;
+    }
+    QStringList capabilitiesFrom(int first) const {
+        QStringList out;
+        for (int i = first; i < m_host->jobs.size(); ++i)
+            out << m_host->jobs.at(i).body.value("capability").toString();
+        return out;
+    }
+    QList<qint64> seedsFrom(int first) const {
+        QList<qint64> out;
+        for (int i = first; i < m_host->jobs.size(); ++i)
+            if (m_host->jobs.at(i).body.value("capability").toString() == QLatin1String("latent.sample"))
+                out << m_host->jobs.at(i).body.value("params").toObject().value("seed").toInteger();
+        return out;
+    }
+    static QStringList texts(const Ran &ran, const QString &node) {
+        QStringList out;
+        for (const Value &item : ran.outcome.outputs.value(node).value("text").items())
+            out << item.text();
+        return out;
+    }
+
+    // Batches (2.7, slice 7): a Count-2 Sampler and the Decode behind it go to the host while the encode runs, item k of the decode reading
+    // item k of the sampler, and the sampler's two items reading the one encode. All five jobs queue at once; no latent comes back between.
+    void aMappedChainIsLinkedItemByItem() {
+        m_host->held = 1;
+        m_host->atSubmit = 5;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran ran = m_world->run(m_world->graph(countedChain(2)));
         QCOMPARE(ran.outcome.status, RunStatus::Ok);
-        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.sample", "latent.decode", "latent.decode"}));
-        for (const FakeHelper::Job &job : m_host->jobs)
-            for (const QJsonValue &input : job.body.value("inputs").toObject())
-                QVERIFY(!input.toObject().contains("job"));
-        const QStringList texts = [&] {
-            QStringList out;
-            for (const Value &item : ran.outcome.outputs.value("decode").value("text").items())
-                out << item.text();
-            return out;
-        }();
-        QCOMPARE(texts, (QStringList{"I(L1(C(a fox)))", "I(L2(C(a fox)))"})); // each decode read its own item
+        QCOMPARE(texts(ran, "decode"), (QStringList{"I(L1(C(a fox)))", "I(L2(C(a fox)))"})); // each decode read its own item
+        QVERIFY2(m_host->capabilities() == (QStringList{"text.encode", "latent.sample", "latent.sample", "latent.decode", "latent.decode"}), qPrintable(m_host->log.join(' ')));
+        QCOMPARE(m_host->log.mid(0, 5).filter("submit:").size(), 5); // none of them waited for a result
+        QCOMPARE(m_host->inputOf(2, "conditioning"), (QJsonObject{{"job", "1"}, {"output", "conditioning"}}));
+        QCOMPARE(m_host->inputOf(3, "conditioning"), (QJsonObject{{"job", "1"}, {"output", "conditioning"}}));
+        QCOMPARE(m_host->inputOf(4, "latent"), (QJsonObject{{"job", "2"}, {"output", "latent"}}));
+        QCOMPARE(m_host->inputOf(5, "latent"), (QJsonObject{{"job", "3"}, {"output", "latent"}}));
+        QCOMPARE(m_host->gets("/fugue/v1/result/"), 2); // only the decodes' texts came here
+        QCOMPARE(m_host->gets("/fugue/v1/blob/"), 0);
+        const QStringList lines = trace(ran.events);
+        QVERIFY2(lines.contains("node.done decode"), qPrintable(lines.join('\n')));
         QVERIFY(!warned(ran, "linked_jobs_off"));
+    }
+
+    // Cancel while the early item jobs wait on the host behind the encode: every one of them is cancelled there.
+    void cancellingWhileTheEarlyItemJobsAreStillGoingCancelsThem() {
+        m_host->held = 1; // the encode runs, so the early jobs wait behind it
+        m_host->atSubmit = 3; // the encode and two of the three samples are on the host
+        std::atomic<bool> cancel{false};
+        m_host->onSubmits = [&cancel] { cancel.store(true); };
+        const RunFolder folder = m_world->folder();
+        const RunOutcome outcome = runGraph(m_world->graph(countedChain(3)), folder, m_world->environment(), {}, &cancel);
+        QCOMPARE(outcome.status, RunStatus::Cancelled);
+        QVERIFY(m_host->jobs.size() >= 3); // those sent before the cancel was seen; each of them was still queued behind the held encode
+        const auto allCancelled = [this] {
+            return std::all_of(m_host->jobs.cbegin(), m_host->jobs.cend(), [](const FakeHelper::Job &job) { return job.state == QLatin1String("cancelled"); });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(allCancelled(), 3000);
+        // Exactly the jobs that were sent were cancelled, each once, and the encode first in the order they came.
+        QSet<int> cancelled;
+        int cancels = 0;
+        for (const QString &line : std::as_const(m_host->log))
+            if (line.startsWith("cancel:")) {
+                cancelled.insert(line.mid(7).toInt());
+                ++cancels;
+            }
+        QSet<int> sent;
+        for (int id = 1; id <= m_host->jobs.size(); ++id)
+            sent.insert(id);
+        QCOMPARE(cancelled, sent);
+        QCOMPARE(cancels, int(m_host->jobs.size()));
+    }
+
+    // A failed item stops the node there: the items before it stay cached (the next run makes only what is left), and the jobs of the items
+    // after it that were queued are cancelled.
+    void aFailedItemKeepsTheItemsBeforeItInTheCache() {
+        m_host->failSeed = 2;
+        m_host->stalled = {4, 5, 6, 7}; // the third sample and the decodes stay queued on the host, behind the failed item
+        m_host->held = 1;
+        m_host->atSubmit = 7; // the encode, the three samples and the three decodes are all on the host
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran first = m_world->run(m_world->graph(countedChain(3)));
+        QCOMPARE(first.outcome.status, RunStatus::Failed);
+        const QStringList lines = trace(first.events);
+        QVERIFY2(lines.contains("node.error sample node_failed"), qPrintable(lines.join('\n')));
+        QVERIFY2(lines.contains("node.skipped decode upstream_failed"), qPrintable(lines.join('\n')));
+        QCOMPARE(first.outcome.errors.first().item, 1);
+        QVERIFY(first.outcome.errors.first().message.startsWith("Item 2 of 3:"));
+        // The third sample and the decodes were still queued behind the failed one: they are cancelled, not left to run.
+        const auto behindCancelled = [this] {
+            for (int id = 4; id <= 7; ++id)
+                if (m_host->jobs.at(id - 1).state != QLatin1String("cancelled"))
+                    return false;
+            return true;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(behindCancelled(), 3000);
+        // The decode node does not run when its list's producer failed (it reads the whole list), so no decode item of it is made or cached;
+        // the first sample item, which ended before the failure, is cached.
+        QVERIFY(!lines.contains("node.item decode"));
+        QVERIFY(lines.contains("node.item sample"));
+        const int before = int(m_host->jobs.size());
+        m_host->failSeed = -1;
+        const Ran second = m_world->run(m_world->graph(countedChain(3)));
+        QCOMPARE(second.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(second, "decode"), (QStringList{"I(L1(C(a fox)))", "I(L2(C(a fox)))", "I(L3(C(a fox)))"}));
+        QStringList made;
+        for (int i = before; i < m_host->jobs.size(); ++i)
+            made << m_host->jobs.at(i).body.value("capability").toString();
+        QCOMPARE(made.filter("latent.sample").size(), 2); // seeds 2 and 3: seed 1 was kept
+    }
+
+    // Raising Count runs the new item alone, and its decode alone is sent early; the items already made are served from the cache.
+    void aRaisedCountSendsOnlyTheNewItem() {
+        const Ran first = m_world->run(m_world->graph(countedChain(2)));
+        QCOMPARE(first.outcome.status, RunStatus::Ok);
+        const int before = int(m_host->jobs.size());
+        const Ran second = m_world->run(m_world->graph(countedChain(3)));
+        QCOMPARE(second.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(second, "decode"), (QStringList{"I(L1(C(a fox)))", "I(L2(C(a fox)))", "I(L3(C(a fox)))"}));
+        QStringList made;
+        for (int i = before; i < m_host->jobs.size(); ++i)
+            made << m_host->jobs.at(i).body.value("capability").toString();
+        QCOMPARE(made, (QStringList{"latent.sample", "latent.decode"}));
+    }
+
+    // The headline case: the sampler runs item by item (its encode is cached), and the decode behind it is sent as each sample item's job
+    // is: the host's queue holds sample 0, decode 0, sample 1, decode 1.
+    void aReaderIsSentAsEachItemOfARunningProducerIsSent() {
+        QCOMPARE(m_world->run(m_world->graph(countedChain(1))).outcome.status, RunStatus::Ok); // the encode is cached
+        const int before = int(m_host->jobs.size());
+        m_host->held = before + 1; // the first sample runs until its decode is on the host
+        m_host->atSubmit = before + 2;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const Ran ran = m_world->run(m_world->graph(countedChain(3, 10)));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(ran, "decode"), (QStringList{"I(L10(C(a fox)))", "I(L11(C(a fox)))", "I(L12(C(a fox)))"}));
+        const QStringList made = capabilitiesFrom(before);
+        QCOMPARE(made.mid(0, 3), (QStringList{"latent.sample", "latent.decode", "latent.sample"})); // sample 0, decode 0, sample 1
+        QCOMPARE(made.filter("latent.sample").size(), 3);
+        QCOMPARE(made.filter("latent.decode").size(), 3);
+        QCOMPARE(m_host->inputOf(before + 2, "latent"), (QJsonObject{{"job", QString::number(before + 1)}, {"output", "latent"}})); // decode 0 reads sample 0
+        QCOMPARE(m_host->gets("/fugue/v1/blob/"), 0);
+    }
+
+    // A reader whose model context is not its producer's is not interleaved with it (the helper would swap contexts about twice per item):
+    // it runs per stage, after every item of the producer.
+    void aReaderWithAnotherContextRunsAfterTheProducersItems() {
+        QCOMPARE(m_world->run(m_world->graph(countedChain(1, 1, "a", "b"))).outcome.status, RunStatus::Ok);
+        const int before = int(m_host->jobs.size());
+        const Ran ran = m_world->run(m_world->graph(countedChain(3, 10, "a", "b")));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(ran, "decode"), (QStringList{"I(L10(C(a fox)))", "I(L11(C(a fox)))", "I(L12(C(a fox)))"}));
+        QCOMPARE(capabilitiesFrom(before), (QStringList{"latent.sample", "latent.sample", "latent.sample", "latent.decode", "latent.decode", "latent.decode"}));
+        for (int id = before + 1; id <= m_host->jobs.size(); ++id)
+            QVERIFY(!m_host->inputOf(id, "latent").contains("job") && !m_host->inputOf(id, "conditioning").contains("job"));
+    }
+
+    // The same context links item by item (the headline test above); a producer's item that runs out of memory is made again alone, the
+    // reader sent early to it is dropped and runs per stage, and no job is sent twice for the same item.
+    void anOutOfMemoryItemIsMadeAgainAndItsReaderRunsPerStage() {
+        m_world->models.put(QStringLiteral("another resident model")); // something to drop, so the retry is made
+        QCOMPARE(m_world->run(m_world->graph(countedChain(1))).outcome.status, RunStatus::Ok);
+        const int before = int(m_host->jobs.size());
+        m_host->held = before + 1;
+        m_host->atSubmit = before + 2; // sample 0 and its decode are on the host
+        m_host->onSubmits = [this] {
+            m_host->oomOnce = QStringLiteral("latent.sample");
+            m_host->held = 0;
+        };
+        const Ran ran = m_world->run(m_world->graph(countedChain(2, 10)));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(texts(ran, "decode"), (QStringList{"I(L10(C(a fox)))", "I(L11(C(a fox)))"}));
+        QCOMPARE(seedsFrom(before), (QList<qint64>{10, 10, 11})); // item 0 twice (its first try ran out of memory), item 1 once
+        // The early decode of item 0, then a decode of each item per stage.
+        QCOMPARE(capabilitiesFrom(before).filter("latent.decode").size(), 3);
     }
 
     // The same bytes and the same cache keys as stage by stage: a helper that takes no job refs is the other mode.
