@@ -160,7 +160,7 @@ check "a mask of the request's size passes the mask check" no "$(maskjob "$mask4
 
 # The listing of the models (`models`, read-only): the files under the roots with their sizes, never one that a link leads out
 # with, a sha256 only once the hash is known, and hashing on request.
-check "describe advertises the models and upload operations" "models upload" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["operations"]))' "$describe")"
+check "describe advertises the models and upload operations" "models upload blob" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["operations"]))' "$describe")"
 check "models without the key: 401" 401 "$(code -X POST -d '{}' "$url/models")"
 listing="$(curl -s "${auth[@]}" -X POST -d '{}' "$url/models")"
 lister() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(" ".join(sorted(m["name"] for m in d["models"])))' "$1"; }
@@ -208,7 +208,7 @@ curl_url="http://127.0.0.1:$cport/fugue/v1"
   --fetch-test-base "http://127.0.0.1:$fport" 2>"$work/log2" &
 cpid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "$curl_url/describe" && break; sleep 0.1; done
-check "--cache: describe lists fetch" "models fetch upload" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
+check "--cache: describe lists fetch" "models fetch upload blob" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
 check "--cache: models says it can fetch" True "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["fetch"]["enabled"])')"
 check "fetch without the key: 401" 401 "$(code -X POST -d '{}' "$curl_url/fetch")"
 fetchbody() { echo "{\"name\":\"$1\",\"source\":\"$2\",\"sha256\":\"$3\",\"size\":$4}"; }

@@ -52,13 +52,20 @@ std::string readAll(const std::string &path) {
 }
 
 // The helper's server with its door and the upload routes, on a free loopback port.
+// A plain http client (no TLS one is made) with the key, when there is one.
+void keyed(httplib::ClientImpl &client, const std::string &key) {
+    if (!key.empty())
+        client.set_bearer_token_auth(key);
+}
+
 struct Helper {
     BlobStore store;
     httplib::Server server;
     std::thread thread;
     int port = 0;
 
-    Helper(BlobConfig config, IdleStop *idle = nullptr) : store(std::move(config)) {
+    Helper(BlobConfig config, IdleStop *idle = nullptr, BlobStore::Clock clock = [] { return steady_clock::now(); })
+        : store(std::move(config), std::move(clock)) {
         server.set_pre_routing_handler(keyedGate(kKey, idle, store.chunkMost()));
         installUploadRoutes(server, store);
         port = server.bind_to_any_port("127.0.0.1");
@@ -70,11 +77,6 @@ struct Helper {
         thread.join();
     }
 
-    // A plain http client (no TLS one is made) with the key, when there is one.
-    void keyed(httplib::ClientImpl &client, const std::string &key) const {
-        if (!key.empty())
-            client.set_bearer_token_auth(key);
-    }
     // A JSON operation: {status, body}.
     std::pair<int, json> post(const std::string &op, const json &body, const std::string &key = kKey) const {
         httplib::ClientImpl c("127.0.0.1", port);
@@ -248,6 +250,123 @@ int main() {
         expect(waited && !idle.refusing(), "each upload chunk restarts the idle clock: a pod never ends under an upload");
         expect(countsAsActivity("upload_begin") && countsAsActivity("upload_chunk") && countsAsActivity("upload_status") && countsAsActivity("upload_end"),
                "the upload operations are activity");
+    }
+    {
+        TempDir dir;
+        Helper helper(config(dir.path));
+        const std::string bytes = bytesOf(5000, 'h');
+        const std::string sha = shaOf(bytes);
+        helper.post("upload_begin", {{"sha256", sha}, {"size", 5000}});
+        helper.chunk(sha, 0, bytes.substr(0, 4096));
+        expect(code(helper.chunk(sha, 4096, bytes.substr(4096) + "extra").second) == "upload_size", "a chunk past the size begun with is refused");
+        expect(code(helper.post("upload_begin", {{"sha256", sha}, {"size", 6000}}).second) == "input_invalid", "begin again with another size is refused");
+        expect(helper.chunk("../../etc/passwd", 0, "x").first == 404 && helper.post("upload_status", {{"id", "../x"}}).first == 404 &&
+                   helper.post("upload_status", {{"id", 5}}).first == 400 && helper.post("upload_end", {{"id", json::array()}}).first == 400 &&
+                   helper.post("upload_cancel", {{"id", nullptr}}).first == 400,
+               "a hostile or mistyped id is 404 or 400, never a 500");
+        expect(helper.post("upload_begin", {{"sha256", 7}, {"size", 5}}).first == 400 && helper.post("upload_begin", {{"sha256", sha}, {"size", "5"}}).first == 400 &&
+                   helper.post("upload_begin", {{"sha256", sha}, {"size", 5}, {"kind", 3}}).first == 400,
+               "a begin with fields of the wrong type is 400");
+        expect(code(helper.chunk(sha, 0, "x").second) == "upload_offset" && helper.chunk(sha, 0, "x").first == 409, "the offset is checked");
+        {
+            httplib::ClientImpl c("127.0.0.1", helper.port);
+            keyed(c, kKey);
+            const auto res = c.Post("/fugue/v1/upload_chunk?id=" + sha + "&offset=4096x", "abc", "application/octet-stream");
+            expect(res && res->status == 400, "a non-numeric offset is 400");
+            const auto chunked = c.Post(
+                "/fugue/v1/upload_chunk?id=" + sha + "&offset=4096",
+                [](size_t, httplib::DataSink &sink) {
+                    sink.write("abc", 3);
+                    sink.done();
+                    return true;
+                },
+                "application/octet-stream");
+            expect(chunked && chunked->status == 411, "a chunk without a Content-Length is refused (411) before its body is read");
+        }
+        expect(helper.store.acquire("../" + sha.substr(3)).empty() && helper.store.acquire("../../x").empty() && blobDigest("..%2f" + sha).empty(),
+               "a job's {\"blob\"} that is not a sha256 names no file");
+        helper.post("upload_cancel", {{"id", sha}});
+        expect(helper.chunk(sha, 4096, bytes.substr(4096)).first == 404, "a chunk after cancel is 404");
+    }
+    {
+        TempDir dir;
+        steady_clock::time_point now = steady_clock::now();
+        BlobConfig two = config(dir.path);
+        two.openMost = 2;
+        two.idleSlot = std::chrono::minutes(5);
+        Helper helper(two, nullptr, [&now] { return now; });
+        const std::string a = bytesOf(6000, 'i'), b = bytesOf(6000, 'j'), c = bytesOf(6000, 'k');
+        for (const std::string *each : {&a, &b}) {
+            helper.post("upload_begin", {{"sha256", shaOf(*each)}, {"size", 6000}});
+            helper.chunk(shaOf(*each), 0, each->substr(0, 4096));
+            now += minutes(1); // a is idle longer than b
+        }
+        expect(code(helper.post("upload_begin", {{"sha256", shaOf(c)}, {"size", 6000}}).second) == "upload_busy" &&
+                   helper.post("upload_begin", {{"sha256", shaOf(c)}, {"size", 6000}}).first == 429,
+               "with every slot taken by uploads that go, a new one is busy (429)");
+        now += minutes(6); // the two are abandoned (a cancelled run never sends upload_cancel)
+        expect(helper.post("upload_begin", {{"sha256", shaOf(c)}, {"size", 6000}}).second.value("state", "") == "receiving",
+               "an upload idle for minutes gives its slot to a new one");
+        expect(helper.chunk(shaOf(a), 4096, a.substr(4096)).first == 404, "the one that lost its slot is no longer under way");
+        const auto resumed = helper.post("upload_begin", {{"sha256", shaOf(a)}, {"size", 6000}});
+        expect(resumed.second.value("received", 0) == 4096, "... and a begin of it again resumes its part");
+        helper.chunk(shaOf(a), 4096, a.substr(4096));
+        expect(helper.post("upload_end", {{"id", shaOf(a)}}).second.value("blob", "") == shaOf(a), "the resumed upload ends whole");
+        expect(helper.store.info().value("used_bytes", 0) == 6000 + 4096, "the bytes count: the blob, and the part of b, which lost its slot to a");
+    }
+    {
+        TempDir dir;
+        steady_clock::time_point now = steady_clock::now();
+        BlobConfig stale = config(dir.path);
+        stale.stale = std::chrono::seconds(60);
+        Helper helper(stale, nullptr, [&now] { return now; });
+        const std::string a = bytesOf(6000, 'l');
+        helper.post("upload_begin", {{"sha256", shaOf(a)}, {"size", 6000}});
+        helper.chunk(shaOf(a), 0, a.substr(0, 4096));
+        now += minutes(2);
+        helper.post("upload_begin", {{"sha256", std::string(64, '4')}, {"size", 10}}); // any begin sweeps
+        expect(helper.post("upload_status", {{"id", shaOf(a)}}).first == 404 && !fs::exists(dir.path / ".parts" / (shaOf(a) + ".part")),
+               "an upload untouched for longer than the stale time is removed, with its part");
+    }
+    {
+        TempDir dir;
+        fs::create_directories(dir.path / ".parts");
+        const fs::path old = dir.path / ".parts" / (std::string(64, '5') + ".part");
+        std::ofstream(old, std::ios::binary) << std::string(3000, 'x');
+        fs::last_write_time(old, fs::file_time_type::clock::now() - std::chrono::hours(2));
+        const fs::path fresh = dir.path / ".parts" / (std::string(64, '6') + ".part");
+        std::ofstream(fresh, std::ios::binary) << std::string(2000, 'y');
+        Helper helper(config(dir.path, 5000));
+        expect(!fs::exists(old) && helper.store.info().value("used_bytes", 0) == 2000, "after a restart a stale part is removed and not counted");
+        const std::string bytes = bytesOf(4000, 'm');
+        expect(helper.send(bytes, 4096).first == 200 && !fs::exists(fresh), "a part no upload owns is removed to make room, before any blob");
+    }
+    {
+        TempDir dir, work;
+        steady_clock::time_point now = steady_clock::now();
+        Helper helper(config(dir.path, 10000), nullptr, [&now] { return now; });
+        const std::string bytes = bytesOf(4000, 'n');
+        const fs::path output = work.path / "latent.bin";
+        std::ofstream(output, std::ios::binary) << bytes;
+        const std::string sha = helper.store.adopt(output);
+        expect(sha == shaOf(bytes) && readAll(helper.store.blobFile(sha)) == bytes, "a kept output becomes a blob of its content");
+        expect(helper.store.adopt(output) == sha && helper.store.info().value("used_bytes", 0) == 4000, "kept twice, it is one blob");
+        const auto kept = helper.post("blob_keep", {{"blobs", {sha, std::string(64, '7')}}, {"minutes", 60}});
+        expect(kept.second["have"] == json::array({sha}) && kept.second["missing"] == json::array({std::string(64, '7')}), "blob_keep says which are here");
+        expect(helper.post("blob_keep", {{"blobs", {"../x"}}}).first == 400 && helper.post("blob_keep", {{"blobs", "x"}}).first == 400, "blob_keep takes sha256 only");
+        httplib::ClientImpl c("127.0.0.1", helper.port);
+        keyed(c, kKey);
+        const auto got = c.Get("/fugue/v1/blob/" + sha);
+        expect(got && got->status == 200 && got->body == bytes, "GET blob/<sha> streams the bytes");
+        expect(c.Get("/fugue/v1/blob/" + std::string(64, '7'))->status == 404, "an unknown blob is 404");
+        httplib::ClientImpl keyless("127.0.0.1", helper.port);
+        expect(keyless.Get("/fugue/v1/blob/" + sha)->status == 401, "a blob without the key: 401");
+        // The quota is 10000: two more uploads of 4000 need the kept output's room, which its lease keeps.
+        helper.send(bytesOf(4000, 'o'), 4096);
+        helper.store.acquire(shaOf(bytesOf(4000, 'o'))); // a job holds it: only the kept output could make room
+        expect(code(helper.send(bytesOf(4000, 'p'), 4096).second) == "upload_quota", "a leased output is not evicted");
+        now += minutes(61);
+        expect(helper.send(bytesOf(4000, 'p'), 4096).first == 200 && helper.store.blobFile(sha).empty(), "after its lease it is evicted like any blob");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

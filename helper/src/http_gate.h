@@ -22,13 +22,14 @@ inline bool sameBytes(const std::string &a, const std::string &b) {
     return diff == 0;
 }
 
-// The operation a path names: "/fugue/v1/<op>" is <op>, "/fugue/v1/result/<job>/<i>" is "result"; empty for any other path.
+// The operation a path names: "/fugue/v1/<op>" is <op>, "/fugue/v1/result/<job>/<i>" is "result", "/fugue/v1/blob/<sha>" is "blob";
+// empty for any other path.
 inline std::string operationOf(const std::string &path) {
     const std::string root = "/fugue/v1/";
     if (path.compare(0, root.size(), root) != 0)
         return {};
     const std::string op = path.substr(root.size());
-    return op.compare(0, 7, "result/") == 0 ? "result" : op;
+    return op.compare(0, 7, "result/") == 0 ? "result" : op.compare(0, 5, "blob/") == 0 ? "blob" : op;
 }
 
 inline void replyJson(httplib::Response &res, const nlohmann::json &body, int status) {
@@ -54,8 +55,13 @@ inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop 
             return httplib::Server::HandlerResponse::Handled;
         }
         if (op == "upload_chunk") {
+            // A chunk says its length: without one (chunked encoding) the body would be read up to the server's 512 MB before the size check.
             const std::string length = req.get_header_value("Content-Length");
-            if (!length.empty() && (length.size() > 19 || length.find_first_not_of("0123456789") != std::string::npos || std::stoull(length) > chunkMost)) {
+            if (length.empty()) {
+                replyJson(res, gateError("upload_length_required", "a chunk needs a Content-Length"), 411);
+                return httplib::Server::HandlerResponse::Handled;
+            }
+            if ((length.size() > 19 || length.find_first_not_of("0123456789") != std::string::npos || std::stoull(length) > chunkMost)) {
                 replyJson(res, gateError("upload_too_large", "a chunk is at most " + std::to_string(chunkMost) + " bytes"), 413);
                 return httplib::Server::HandlerResponse::Handled;
             }

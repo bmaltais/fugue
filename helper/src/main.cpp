@@ -1792,6 +1792,7 @@ private:
         json resolved = json::array(); // HTTP: the model handles it named, and the files they became
         std::vector<PendingModel> pending; // HTTP: handles with a sha256, resolved when the job starts
         std::vector<std::string> blobs; // HTTP: the uploaded blobs its inputs name, held in the store until it ends
+        bool keep = false; // HTTP: "keep_outputs": its stage files stay as blobs, and the result names them
         uint64_t finishedSeq = 0;
         std::chrono::steady_clock::time_point finishedAt;
         std::string stage;
@@ -1808,8 +1809,10 @@ private:
         json ops = json::array({"models"});
         if (m_fetcher && m_fetcher->enabled())
             ops.push_back("fetch");
-        if (m_blobs && m_blobs->enabled())
+        if (m_blobs && m_blobs->enabled()) {
             ops.push_back("upload");
+            ops.push_back("blob"); // keep_outputs, blob_keep and GET blob/<sha>
+        }
         return ops;
     }
 
@@ -2173,6 +2176,7 @@ private:
         job.resolved = resolved;
         job.pending = pending;
         job.blobs = blobs;
+        job.keep = m_blobs && message.contains("keep_outputs") && message["keep_outputs"].is_boolean() && message["keep_outputs"].get<bool>();
         m_jobs[id] = job;
         m_queue.push_back(id);
         m_wake.notify_one();
@@ -2185,6 +2189,7 @@ private:
             std::string id;
             json request;
             std::vector<PendingModel> pending;
+            bool keep = false;
             {
                 std::unique_lock<std::mutex> lock(m_mutex);
                 m_wake.wait(lock, [this] { return !m_queue.empty(); });
@@ -2198,6 +2203,7 @@ private:
                 m_current = id;
                 request = job.request;
                 pending = job.pending;
+                keep = job.keep;
                 if (!pending.empty())
                     job.stage = "models";
                 say(statusOf(id, job));
@@ -2257,6 +2263,15 @@ private:
                 };
                 return run(request, contexts, hooks);
             });
+            // A stage file the client asked to keep here (its next stage runs here too) becomes a blob, hashed on this worker, and the
+            // result names it, so the client neither downloads it nor sends it back (upload.h adopt).
+            std::map<std::string, std::string> kept; // path -> sha256
+            if (keep && m_blobs && m_blobs->enabled() && !reply.contains("error") && reply.contains("outputs"))
+                for (const json &output : reply["outputs"])
+                    for (const auto &[name, path] : output.items())
+                        if ((name == "conditioning" || name == "latent") && path.is_string())
+                            if (const std::string sha = m_blobs->adopt(path.get<std::string>()); !sha.empty())
+                                kept[path.get<std::string>()] = sha;
             std::lock_guard<std::mutex> lock(m_mutex);
             Job &job = m_jobs[id];
             m_running = nullptr;
@@ -2276,6 +2291,8 @@ private:
                             file = {{"file", job.files.size()},
                                     {"format", name == "image" ? "png" : name == "video" ? "y4m" : name},
                                     {"size", fs::file_size(path.get<std::string>(), ignored)}};
+                            if (const auto blob = kept.find(path.get<std::string>()); blob != kept.end())
+                                file["blob"] = blob->second;
                             job.files.push_back(path.get<std::string>());
                         }
                         if (!job.outputs.contains(name))
