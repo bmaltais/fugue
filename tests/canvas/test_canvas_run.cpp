@@ -25,6 +25,7 @@
 #include "../test_home_guard.h"
 #include "engine/fake_provider.h"
 #include "engine/pack_loader.h"
+#include "engine/sandbox.h"
 #include "engine/trust_store.h"
 #include "engine/queue.h"
 #include "engine/embed.h"
@@ -2243,6 +2244,8 @@ private slots:
     // #70: a pack installed between two runs is what the next run runs, with no restart, and so
     // is its update (a new version, trusted again): the run thread reloads between runs.
     void aReloadBetweenTwoRunsRunsTheNewTypes() {
+        if (!fugue::sandbox::available())
+            QSKIP("a pack's program runs in the sandbox, and bubblewrap or user namespaces are not available here");
         const QString packs = fugue::packsDir();
         FUGUE_REQUIRE_TEST_HOME(packs);
         QDir(packs).removeRecursively();
@@ -2310,6 +2313,8 @@ private slots:
     // its result has no picture, so the preview stays. When it runs again, that picture is the
     // last run's and is drawn at half strength until the new run's preview comes.
     void aCommandNodesPreviewShowsOnTheNodeWhileItRuns() {
+        if (!fugue::sandbox::available())
+            QSKIP("a pack's program runs in the sandbox, and bubblewrap or user namespaces are not available here");
         const QString packs = fugue::packsDir();
         FUGUE_REQUIRE_TEST_HOME(packs);
         QDir(packs).removeRecursively();

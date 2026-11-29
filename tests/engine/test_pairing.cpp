@@ -41,6 +41,14 @@ PairOptions releaseOptions() {
     return options;
 }
 
+// The asset the scratch host asks for: detectRemote reads `uname -m` of this machine, so it is aarch64 on an arm64 runner.
+QString helperAssetName() {
+    QProcess uname;
+    uname.start(QStringLiteral("uname"), {QStringLiteral("-m")});
+    uname.waitForFinished();
+    return QStringLiteral("fugue-helper-cuda-%1-linux").arg(QString::fromUtf8(uname.readAllStandardOutput()).trimmed());
+}
+
 bool hasCode(const Errors &errors, const QString &code, const QString &part = {}) {
     for (const Error &error : errors)
         if (error.code == code && (part.isEmpty() || error.message.contains(part) || error.hint.contains(part)))
@@ -118,7 +126,7 @@ class TestPairing : public QObject {
 
     // A release folder with one asset and its SHA256SUMS: a program that says `version`.
     void makeRelease(const QString &version, bool corruptSums = false) {
-        const QString name = QStringLiteral("fugue-helper-cuda-x86_64-linux");
+        const QString name = helperAssetName();
         const QString stage = m_dir.path() + QStringLiteral("/stage/") + name;
         QDir(m_dir.path() + QStringLiteral("/stage")).removeRecursively();
         writeFile(stage + QStringLiteral("/fugue-helper-cuda"), ("#!/bin/sh\necho " + version + "\n").toUtf8(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
@@ -139,7 +147,7 @@ class TestPairing : public QObject {
         options.host = QStringLiteral("gx10.example.ts.net");
         options.releaseBase = QStringLiteral("file://") + m_release;
         options.models = {m_home + QStringLiteral("/models")};
-        options.assetSha256.insert(QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"), m_sha);
+        options.assetSha256.insert(helperAssetName() + QStringLiteral(".tar.zst"), m_sha);
         return options;
     }
 
@@ -923,7 +931,7 @@ private slots:
         ScratchShell shell(home, m_bin);
         makeRelease(QStringLiteral("one"));
         PairOptions opts = optionsFor(home, QStringLiteral("sum"));
-        opts.assetSha256.insert(QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"), QString(64, QLatin1Char('1')));
+        opts.assetSha256.insert(helperAssetName() + QStringLiteral(".tar.zst"), QString(64, QLatin1Char('1')));
         const PairOutcome outcome = pair(shell, opts);
         QVERIFY(!outcome.ok);
         QVERIFY(hasCode(outcome.errors, QStringLiteral("setup_failed"), QStringLiteral("sha256")));

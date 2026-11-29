@@ -329,12 +329,15 @@ private slots:
 
     void grantsAreAnAllowlist() {
         QDir().mkpath(home() + "/snap/firefox");
-        const QStringList readBad{"~/snap", "~/snap/firefox", "/var", "/home", outputDir(), outputDir() + "/Out","~/.ssh", "~/.ssh/id_rsa", "~/.gnupg", "~/.config/fugue", "~/.local/share/uv/credentials", "~/.local/share/keyrings",
+        // "/home" is refused because it holds the home folder's denied paths: true only where the home folder is in /home (not in a build folder under /__w).
+        QStringList readBad{"~/snap", "~/snap/firefox", "/var", outputDir(), outputDir() + "/Out","~/.ssh", "~/.ssh/id_rsa", "~/.gnupg", "~/.config/fugue", "~/.local/share/uv/credentials", "~/.local/share/keyrings",
                                   "~", "/", "/etc", "~/Documents/../.ssh", "relative/path", "~/.cache/huggingface/token", "~/.git-credentials",
                                   "~/.claude", "~/.mozilla/firefox", "~/.config/chromium", "~/.bashrc", "~/.local/bin", "~/.config/systemd/user",
                                   "~/.config/hypr", "~/.local/share/applications", "~/.anything-with-a-dot/inside", "/tmp/tmux-1000", "/var/tmp",
                                   "/run/user/1000", "/dev", "/proc", "/sys", "/boot", "/root", configDir(), secretsFile(), stateDir() + "/trust.json",
                                   dataDir() + "/packs", cacheDir(), baseConfigDir(), baseDataDir() + "/projects"};
+        if (home().startsWith("/home/"))
+            readBad << "/home";
         for (const QString &bad : readBad)
             QVERIFY2(!sandbox::parseNeeds({{"files", QJsonObject{{"read", QJsonArray{bad}}}}}).ok(), qPrintable("read " + bad));
         // No write grant in v1, not even in the output folder: a program returns files as outputs.

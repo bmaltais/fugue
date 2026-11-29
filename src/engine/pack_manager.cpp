@@ -595,8 +595,13 @@ QString installInterpreter(const QStringList &command, const QString &folder, co
 ProcessResult runSetupCommand(const QStringList &command, const QString &folder, const QString &packId, bool sandboxed, const PackPrompts &prompts) {
     if (const QString why = uvLockProblem(command, folder); !why.isEmpty())
         return ProcessResult{false, -1, why};
-    if (!sandboxed)
+    if (!sandboxed) {
+        // The tests' stand-in for a machine with no sandbox (sandbox::runSetupUnsandboxedForTest): the sandboxed run makes the
+        // environment folder before the command, and the commands of the tests write into it.
+        if (sandbox::setupUnsandboxedForTest())
+            QDir().mkpath(folder + QStringLiteral("/.venv"));
         return runProgram(command.first(), command.mid(1), folder, prompts.log, false, prompts.cancelled, true);
+    }
     if (const QString why = installInterpreter(command, folder, prompts); !why.isEmpty())
         return ProcessResult{false, -1, QStringLiteral("The Python the pack asks for could not be installed: ") + why};
     const QString environment = folder + QStringLiteral("/.venv");
