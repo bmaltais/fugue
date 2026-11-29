@@ -63,6 +63,10 @@ jobs:
             helper-vulkan-${{ hashFiles('helper/CMakeLists.txt', 'bin/build-helper') }}-
             helper-vulkan-
 
+      - name: Zero the compiler cache statistics
+        # ccache's counters live in the restored folder; zero them so "Compiler cache use" shows this run only.
+        run: ccache -z
+
       - name: Build
         run: bin/build-helper vulkan
 
