@@ -2,6 +2,8 @@
 // network: FUGUE_RUNPOD_API and FUGUE_RUNPOD_PROXY point at the server (honoured at loopback hosts only), and no real key is used.
 
 #include <QDir>
+#include <QEventLoop>
+#include <QTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -169,9 +171,18 @@ class TestRunPod : public QObject {
     }
 
     Result<QJsonObject> run(const std::function<void(RunPod::Done)> &call) {
+        // An event loop that the reply ends at once: qWaitFor sleeps up to 10 ms between looks, 20 ms or more per loopback request.
         std::optional<Result<QJsonObject>> got;
-        call([&](const Result<QJsonObject> &outcome) { got = outcome; });
-        if (!QTest::qWaitFor([&] { return got.has_value(); }, 5000))
+        QEventLoop loop;
+        call([&](const Result<QJsonObject> &outcome) {
+            got = outcome;
+            loop.quit();
+        });
+        if (!got.has_value()) {
+            QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+            loop.exec();
+        }
+        if (!got.has_value())
             return Result<QJsonObject>(makeError(QStringLiteral("internal"), QStringLiteral("No reply.")));
         return *got;
     }
