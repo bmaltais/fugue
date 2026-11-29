@@ -6,6 +6,8 @@
 #include <QDesktopServices>
 #include <QCommandLineOption>
 #include <QGuiApplication>
+
+#include "engine/ssh_session.h"
 #include <QIcon>
 #include <QKeySequence>
 #include <QLoggingCategory>
@@ -91,6 +93,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
     fugue::remote::installClearTextRuleForApplication(); // an http:// request never goes through a proxy (spec 8.7)
+    fugue::sshResolveInBackground(true); // the window never waits on `ssh -G` (an ssh host's consent question): it asks on a pool thread
     app.setApplicationVersion(QStringLiteral(FUGUE_VERSION));
     // Qt Multimedia's FFmpeg backend prints ffmpeg's whole stream dump to stderr for every file a
     // player opens (the player on a video or song node, #116), which drowns the real messages.

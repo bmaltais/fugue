@@ -43,6 +43,7 @@ struct SshHost {
     QString name;        // the instance's name, in messages only
     QString destination; // as the person's ssh config names it: an alias or user@host
     QString jump;        // ssh's -J syntax; empty for none
+    QString hostName;    // the HostName consent judged, passed as -o HostName so ssh connects to exactly that (empty: the configuration's)
     QString helper;      // the program on the host; empty: the first installed fugue-helper-{cuda,vulkan,cpu}
     QString models;      // folders on the host, separated by ':'; empty: the usual ones that exist
     QString cache;       // --cache on the host; empty for none
@@ -63,9 +64,23 @@ bool validSshDestination(const QString &destination);
 bool validSshJump(const QString &jump);
 // The program: $FUGUE_SSH (tests), else "ssh".
 QString sshProgram();
-// The `HostName` ssh would connect to (`ssh -G`, which reads the configuration and does not connect), memoized per destination and
-// ~/.ssh/config's time. Empty when ssh cannot say. Used for the consent question (engine/remote_consent.h).
-QString sshResolvedHost(const QString &destination);
+// What `ssh -G` says of a destination (it reads the configuration and does not connect): the `HostName` ssh would connect to, and whether
+// it goes through another host (ProxyJump or ProxyCommand), which makes a private or loopback HostName the proxy's network, not the person's.
+struct SshResolved {
+    QString host;         // empty when ssh cannot say (a failure or a timeout)
+    bool proxied = false; // ProxyJump or ProxyCommand other than none
+};
+// Memoized per destination, ssh program and ~/.ssh/config's time (a failure or timeout for a minute). Blocks for at most 2 s (a `Match exec`
+// is the person's own command): the command line and the session use it. Used for the consent question (engine/remote_consent.h).
+SshResolved sshResolve(const QString &destination);
+// The same without ever waiting: what is memoized, else {} while the answer is asked for on a pool thread (`sshResolvedChanged` is emitted when it
+// comes). The window uses this (its redraws must not wait on ssh), after sshResolveInBackground(true).
+SshResolved sshResolveCached(const QString &destination);
+void sshResolveInBackground(bool on);
+QObject *sshResolvedNotifier(); // signal `changed()` when a background answer arrived
+QString sshResolvedHost(const QString &destination); // sshResolve(...).host, or the cached one in the window
+// Whether the consent rule must treat this instance's host as the jump's network: a jump setting, or a proxy in ssh's configuration.
+bool sshGoesThroughAProxy(const ProviderInstance &instance);
 
 // ssh's arguments for a session whose local end is `socketPath` and whose helper listens on the host's `port`.
 QStringList sshArguments(const SshHost &host, const QString &socketPath, int port);
@@ -105,7 +120,8 @@ public:
 
     const SshHost &host() const { return m_host; }
 
-    // Starts the session when it is not up, and calls `ready` on `context`'s thread when it is (or could not start). Any thread.
+    // Starts the session when it is not up, and calls `ready` on `context`'s thread when it is (or could not start). Any thread. The answer
+    // comes by a queued signal connection, which is safe against `context` being destroyed meanwhile on its own thread.
     void acquire(QObject *context, Ready ready);
     // Job activity: the idle stop counts from here. Any thread.
     void touch();
@@ -116,15 +132,12 @@ public:
     SshProblem lastProblem() const;
 
 signals:
+    void acquired(quint64 ticket, const SshTunnel &tunnel, const Error &error); // the answer to an acquire (internal)
     // A generation that was up has ended: `why` is empty for the idle stop and the quit, else the plain reason. From the session's thread.
     void ended(quint64 generation, const QString &why);
 
 private:
     enum class State { Idle, Starting, Up, Stopping };
-    struct Waiter {
-        QPointer<QObject> context;
-        Ready ready;
-    };
 
     explicit SshSession(const SshHost &host);
     void begin();
@@ -144,7 +157,7 @@ private:
     SshHost m_host;
     State m_state = State::Idle;
     QProcess *m_process = nullptr;
-    QList<Waiter> m_waiters;
+    QList<quint64> m_waiters; // tickets
     SshTunnel m_tunnel;       // of the attempt that is starting or up
     int m_port = 0;
     int m_attempts = 0;       // starts for one acquire round ("cannot listen": another port)

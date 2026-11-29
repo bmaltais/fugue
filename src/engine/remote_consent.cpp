@@ -123,6 +123,10 @@ Placement placementOf(const ProviderInstance &instance) {
         if (destination.isEmpty())
             return Placement::ThisMachine; // no destination yet: nothing is sent anywhere
         const QString host = sshResolvedHost(destination);
+        // Through a jump (the setting, or ProxyJump or ProxyCommand in ssh's configuration) a private or loopback HostName is the jump's network,
+        // not the person's: `HostName 10.0.0.4` behind a bastion in the cloud, or `localhost` behind a rented box. It asks, as any off-machine host.
+        if (host.isEmpty() || sshGoesThroughAProxy(instance))
+            return Placement::OffMachine;
         return host.isEmpty() ? Placement::OffMachine : placementOfHost(instance, host);
     }
     const Placement placement = placementOfHost(instance, hostOf(instance));

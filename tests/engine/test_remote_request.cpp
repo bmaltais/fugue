@@ -164,6 +164,9 @@ private slots:
         QCOMPARE(remote::keyMayGoInClearWithoutLookup(socket), std::optional<bool>(true));
         QCOMPARE(remote::proxyForUrlUnderClearTextRule(socket).type(), QNetworkProxy::NoProxy);
         QVERIFY(!remote::keyTransportOk(QUrl(QStringLiteral("ssh://gx10"))));
+        // Only the tunnel's own URLs, not any unix+http one (another provider type's address).
+        QVERIFY(!remote::keyTransportOk(QUrl(QStringLiteral("unix+http://other/fugue/v1/describe"))));
+        QCOMPARE(remote::keyMayGoInClearWithoutLookup(QUrl(QStringLiteral("unix+http://other/x"))), std::optional<bool>(false));
     }
     // The verdict for a URL, resolving names through a fake resolver (name -> addresses).
     static bool clearOk(const QString &url, const QHash<QString, QStringList> &names = {}) {

@@ -169,6 +169,7 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadSettings();
     loadProviders();
     // A pod that comes up or goes changes its row's status; a new volume is written into the instance's settings.
+    connect(sshResolvedNotifier(), SIGNAL(changed()), this, SIGNAL(providersChanged())); // an ssh host's place on the network came in
     connect(&m_runpod, &RunPodModel::upChanged, this, &SettingsModel::providersChanged);
     connect(&m_runpod, &RunPodModel::keyReplaced, this, [this](const QString &problem) {
         if (problem.isEmpty())
@@ -294,6 +295,9 @@ void SettingsModel::loadProviders() {
     const Result<QList<ProviderInstance>> loaded = loadProviderInstances(m_providersPath);
     if (loaded) {
         m_instances = loaded.value();
+        for (const ProviderInstance &instance : std::as_const(m_instances))
+            if (instance.type == QLatin1String("ssh"))
+                sshResolveCached(sshDestinationOf(instance.address)); // asked now (off this thread), so a run's consent question has its answer
         m_runpod.refresh();
         return;
     }

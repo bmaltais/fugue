@@ -7,13 +7,17 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalServer>
 #include <QProcess>
+#include <QScopeGuard>
+#include <QSignalSpy>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <csignal>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "engine/providers.h"
 #include "engine/remote_consent.h"
@@ -106,11 +110,11 @@ class TestSshSession : public QObject {
     }
     int starts(const QString &dest) const {
         int count = 0;
-        const QStringList lines = readLogs(m_root, QStringLiteral("ssh")).split(QLatin1Char('\n'));
-        for (qsizetype i = 0; i + 1 < lines.size(); ++i)
-            if (lines.at(i) == QLatin1String("ssh") && lines.mid(i, 40).contains(QStringLiteral("arg:%1").arg(dest)) && lines.mid(i, 40).contains(QStringLiteral("arg:/bin/sh -s")))
-                ++count;
-        return count;
+        for (int n = 0;; ++n) {
+            if (argumentsOf(dest, n).isEmpty())
+                return count;
+            ++count;
+        }
     }
     // The arguments of the n-th start of ssh (n from 0) for `dest`.
     QStringList argumentsOf(const QString &dest, int n = 0) const {
@@ -409,6 +413,116 @@ private slots:
         QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("error"));
     }
 
+    // The helper numbers its jobs from 1 in each process: a finished job of the first session and a new job of the second are both "1" on their
+    // hosts. The provider's ids name the generation, so the new one never takes the old one's place, and a job that reads the old one is refused.
+    void idsNeverCollideAcrossSessionsAndALinkToAnEndedSessionIsRefused() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/submit", [](const HttpRequest &) { return HttpResponse{200, json({{"job", "1"}})}; });
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(first.ok(), qPrintable(why(first)));
+        QCOMPARE(first.value(), QStringLiteral("s1-1"));
+        QTRY_COMPARE_WITH_TIMEOUT(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done"), 5000);
+
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        ::kill(pids.first().toInt(), SIGKILL);
+        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(second.ok(), qPrintable(why(second)));
+        QCOMPARE(second.value(), QStringLiteral("s2-1")); // the host's "1" again, another job
+        QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done")); // not replaced
+
+        JobRequest reads = sample();
+        reads.inputs.insert("latent", QJsonObject{{"job", first.value()}, {"output", "latent"}});
+        const Result<QString> linked = await<QString>([&](Reply<QString> r) { provider->submit(reads, r); });
+        QVERIFY2(linked.ok(), qPrintable(why(linked)));
+        QVERIFY(linked->startsWith(QStringLiteral("link-")));
+        QTRY_VERIFY_WITH_TIMEOUT(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(linked.value(), r); }).value().isTerminal(), 3000);
+        const JobStatus refused = await<JobStatus>([&](Reply<JobStatus> r) { provider->status(linked.value(), r); }).value();
+        QCOMPARE(refused.state, QStringLiteral("error"));
+        QCOMPARE(refused.error.code, QStringLiteral("blob_missing"));
+        QCOMPARE(host.server.requestsTo("POST", "/fugue/v1/submit").size(), qsizetype(2)); // the link never reached the host
+    }
+
+    // A request of a job whose session ended goes nowhere: it fails as unreachable at once (a blob download, a chunk, a result file).
+    void aBlobDownloadAfterTheSessionEndedFailsAtOnce() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        ::kill(pids.first().toInt(), SIGKILL);
+        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
+        const int before = int(host.server.requests().size());
+        const Result<QString> got = await<QString>([&](Reply<QString> r) { provider->downloadBlob(QString(64, QLatin1Char('a')), 10, path(QStringLiteral("out/x")), r); });
+        QVERIFY(!got.ok());
+        QCOMPARE(got.error().code, QStringLiteral("provider_unreachable"));
+        QVERIFY2(got.error().message.contains(QStringLiteral("ssh session ended")), qPrintable(got.error().message));
+        QCOMPARE(int(host.server.requests().size()), before);
+        QCOMPARE(starts(QStringLiteral("gx10")), 1); // it did not start another session
+    }
+
+    // --- folders: a planted link, a killed Fugue, a session that is still up, leftovers on the host ---
+
+    void aPlantedSymlinkInTheRuntimeFolderIsNeverFollowedOrSwept() {
+        QDir().mkpath(path(QStringLiteral("victim/ssh-old")));
+        ::symlink(QFile::encodeName(path(QStringLiteral("victim"))).constData(), QFile::encodeName(path(QStringLiteral("run/fugue"))).constData());
+        QProcess::execute(QStringLiteral("touch"), {QStringLiteral("-d"), QStringLiteral("10 days ago"), path(QStringLiteral("victim/ssh-old"))});
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY2(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok(), "it still works, with a folder of mkdtemp");
+        QVERIFY(QFileInfo::exists(path(QStringLiteral("victim/ssh-old")))); // not swept
+        QCOMPARE(QDir(path(QStringLiteral("victim"))).entryList(QStringList{QStringLiteral("ssh-*")}, QDir::Dirs).size(), 1); // and nothing made there
+        const QStringList arguments = argumentsOf(QStringLiteral("gx10"));
+        const QString forward = arguments.at(arguments.indexOf(QStringLiteral("-L")) + 1);
+        QVERIFY2(forward.startsWith(QDir::tempPath() + QStringLiteral("/fugue-ssh-")), qPrintable(forward));
+    }
+
+    void aFolderOfAKilledFugueIsSweptButNotOneWhoseSocketIsListening() {
+        QDir().mkpath(path(QStringLiteral("run/fugue")));
+        ::chmod(QFile::encodeName(path(QStringLiteral("run/fugue"))).constData(), 0700);
+        QDir().mkpath(path(QStringLiteral("run/fugue/ssh-dead")));
+        QDir().mkpath(path(QStringLiteral("run/fugue/ssh-live")));
+        QDir().mkpath(path(QStringLiteral("run/fugue/ssh-fresh")));
+        QLocalServer live; // a session of another process (idle time 0, up for days)
+        QVERIFY(live.listen(path(QStringLiteral("run/fugue/ssh-live/s"))));
+        for (const char *name : {"ssh-dead", "ssh-live"})
+            QProcess::execute(QStringLiteral("touch"), {QStringLiteral("-d"), QStringLiteral("10 days ago"), path(QStringLiteral("run/fugue/") + QLatin1String(name))});
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("run/fugue/ssh-dead"))));
+        QVERIFY(QFileInfo::exists(path(QStringLiteral("run/fugue/ssh-live"))));
+        QVERIFY(QFileInfo::exists(path(QStringLiteral("run/fugue/ssh-fresh")))); // less than a day old
+    }
+
+    void theHostSweepsItsLeftoversButNotAFolderWhoseShellIsAlive() {
+        addHost(QStringLiteral("gx10"));
+        const QString home = path(QStringLiteral("gx10/home"));
+        const QString tmp = path(QStringLiteral("gx10/tmp"));
+        const QString me = QString::number(QCoreApplication::applicationPid()); // a process that is alive
+        for (const QString &folder : {home + QStringLiteral("/.cache/fugue/ssh-uploads/dead"), home + QStringLiteral("/.cache/fugue/ssh-uploads/live"),
+                                      tmp + QStringLiteral("/fugue-ssh.dead"), tmp + QStringLiteral("/fugue-ssh.live"), tmp + QStringLiteral("/fugue-ssh.new")})
+            QDir().mkpath(folder);
+        for (const QString &folder : {home + QStringLiteral("/.cache/fugue/ssh-uploads/live"), tmp + QStringLiteral("/fugue-ssh.live")})
+            writeText(folder + QStringLiteral("/pid"), me);
+        for (const QString &folder : {home + QStringLiteral("/.cache/fugue/ssh-uploads/dead"), tmp + QStringLiteral("/fugue-ssh.dead")})
+            writeText(folder + QStringLiteral("/pid"), QStringLiteral("999999999"));
+        for (const QString &folder : {home + QStringLiteral("/.cache/fugue/ssh-uploads/dead"), home + QStringLiteral("/.cache/fugue/ssh-uploads/live"), tmp + QStringLiteral("/fugue-ssh.dead"),
+                                      tmp + QStringLiteral("/fugue-ssh.live")})
+            QProcess::execute(QStringLiteral("touch"), {QStringLiteral("-d"), QStringLiteral("5 days ago"), folder});
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.cache/fugue/ssh-uploads/dead")));
+        QVERIFY(!QFileInfo::exists(tmp + QStringLiteral("/fugue-ssh.dead")));
+        QVERIFY(QFileInfo::exists(home + QStringLiteral("/.cache/fugue/ssh-uploads/live")));
+        QVERIFY(QFileInfo::exists(tmp + QStringLiteral("/fugue-ssh.live")));
+        QVERIFY(QFileInfo::exists(tmp + QStringLiteral("/fugue-ssh.new"))); // under a day
+    }
+
     // --- the idle stop ---
 
     void aSessionThatRanNoJobStopsEarlyAndStartsAgainOnDemand() {
@@ -594,6 +708,57 @@ private slots:
         QVERIFY2(consentFingerprint(instance).contains(hostname.toLower()), qPrintable(consentFingerprint(instance)));
         QVERIFY(consentFingerprint(instance).startsWith(QStringLiteral("ssh|ssh://")));
         QVERIFY2(hostOf(instance).contains(hostname) && hostOf(instance).startsWith(dest), qPrintable(hostOf(instance))); // the question names the machine
+    }
+
+    // The HostName behind a jump is on the jump's network: a private or loopback one is not the person's own, so a bastion in the cloud in front of
+    // 10.0.0.4, or a rented box in front of `localhost`, asks. The jump is the setting, or ProxyJump or ProxyCommand in ssh's configuration.
+    void aJumpMakesAPrivateOrLoopbackHostOffMachine() {
+        const QString suffix = QString::number(QRandomGenerator::global()->generate(), 16);
+        const QString a = QStringLiteral("behind") + suffix, b = QStringLiteral("cmd") + suffix, c = QStringLiteral("none") + suffix, d = QStringLiteral("set") + suffix;
+        writeText(path(a + QStringLiteral("/hostname")), QStringLiteral("10.0.0.4"));
+        writeText(path(a + QStringLiteral("/proxyjump")), QStringLiteral("root@ssh5.vast.ai"));
+        writeText(path(b + QStringLiteral("/hostname")), QStringLiteral("127.0.0.1"));
+        writeText(path(b + QStringLiteral("/proxycommand")), QStringLiteral("nc -X 5 proxy %h %p"));
+        writeText(path(c + QStringLiteral("/hostname")), QStringLiteral("10.0.0.4"));
+        writeText(path(c + QStringLiteral("/proxycommand")), QStringLiteral("none")); // none is no proxy
+        writeText(path(d + QStringLiteral("/hostname")), QStringLiteral("localhost"));
+        QCOMPARE(int(placementOf(instanceFor(a))), int(Placement::OffMachine));
+        QCOMPARE(int(placementOf(instanceFor(b))), int(Placement::OffMachine));
+        QCOMPARE(int(placementOf(instanceFor(c))), int(Placement::OwnHost));
+        QCOMPARE(int(placementOf(instanceFor(d))), int(Placement::ThisMachine));
+        ProviderInstance jumped = instanceFor(d);
+        jumped.settings.insert("jump", QStringLiteral("root@ssh5.vast.ai"));
+        QCOMPARE(int(placementOf(jumped)), int(Placement::OffMachine));
+    }
+
+    // The window never waits on `ssh -G`: it gets nothing at first, asks on a pool thread, and is told when the answer is in.
+    void theWindowResolvesOffItsThread() {
+        const QString dest = QStringLiteral("bg") + QString::number(QRandomGenerator::global()->generate(), 16);
+        writeText(path(dest + QStringLiteral("/hostname")), QStringLiteral("192.168.5.5"));
+        sshResolveInBackground(true);
+        const auto back = qScopeGuard([] { sshResolveInBackground(false); });
+        QSignalSpy arrived(sshResolvedNotifier(), SIGNAL(changed()));
+        QVERIFY(sshResolveCached(dest).host.isEmpty()); // asked, not waited for
+        QTRY_VERIFY_WITH_TIMEOUT(arrived.size() >= 1, 5000);
+        QCOMPARE(sshResolveCached(dest).host, QStringLiteral("192.168.5.5"));
+        QCOMPARE(arrived.size(), 1); // and not asked again
+    }
+
+    void everyHopOfAJumpIsCheckedAsADestinationIs() {
+        QVERIFY(validSshJump(QStringLiteral("me@bastion,second:2222")));
+        QVERIFY(!validSshJump(QStringLiteral("a,-Efoo")));
+        QVERIFY(!validSshJump(QStringLiteral("a,,b")));
+        QVERIFY(!validSshJump(QStringLiteral("-oProxyCommand=x")));
+        QVERIFY(!validSshJump(QString()));
+    }
+
+    // Consent judged one host; ssh connects to that one (not whatever the configuration says when ssh reads it).
+    void sshIsToldTheHostNameConsentJudged() {
+        addHost(QStringLiteral("alias1"));
+        writeText(path(QStringLiteral("alias1/hostname")), QStringLiteral("192.168.7.7"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("alias1")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        QVERIFY(argumentsOf(QStringLiteral("alias1")).contains(QStringLiteral("HostName=192.168.7.7")));
     }
 
     void aHostSshCannotResolveCountsAsOffMachine() {

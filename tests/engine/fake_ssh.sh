@@ -3,6 +3,7 @@
 # on the network: it links the local end of the tunnel (-L <socket>:...) to a socket of a test server and runs the real remote script,
 # in a scratch home, as the host's /bin/sh would. Each destination `d` has a folder $FAKE_SSH_DIR/d with
 #   target  the path of the test server's socket (a symlink to it is made at -L's local socket: an AF_UNIX connect follows it)
+#   hostname, proxyjump, proxycommand  what `-G` says
 #   fail    a line to print on stderr instead, then exit 255 (a host key, a login, a forward...)
 # `-G` answers `hostname <FAKE_SSH_HOSTNAME or the file $FAKE_SSH_DIR/d/hostname>`. Every start is logged in a file of its own, one argument per line.
 dir=${FAKE_SSH_DIR:?}
@@ -12,6 +13,8 @@ if [ "$1" = "-G" ]; then
   for last; do :; done
   if [ -f "$dir/$last/nog" ]; then exit 255; fi
   printf 'user nobody\nhostname %s\n' "$(cat "$dir/$last/hostname" 2>/dev/null || echo "$last")"
+  if [ -f "$dir/$last/proxyjump" ]; then printf 'proxyjump %s\n' "$(cat "$dir/$last/proxyjump")"; fi
+  if [ -f "$dir/$last/proxycommand" ]; then printf 'proxycommand %s\n' "$(cat "$dir/$last/proxycommand")"; fi
   exit 0
 fi
 local=; prev=; dest=

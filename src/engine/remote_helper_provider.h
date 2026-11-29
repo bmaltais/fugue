@@ -129,6 +129,7 @@ private:
         JobResult result;
         bool polling = false;   // a status request is out, or the result is being fetched
         int failures = 0;       // polls in a row that did not reach the host
+        quint64 generation = 0; // an ssh host: the session generation the host's id belongs to (the helper numbers jobs from 1 in each process)
     };
 
     using Answer = std::function<void(const Result<QJsonObject> &)>;
@@ -182,6 +183,16 @@ private:
     Error clearKeyRefused() const;
     bool launched() const { return !m_options.program.isEmpty() && m_instance.address.isEmpty(); }
     bool tunneled() const { return m_options.ssh != nullptr; }
+    // An ssh host whose session (the generation this provider uses) has ended: a request would go nowhere.
+    // A provider that has not asked yet joins the generation that is up.
+    bool tunnelDown() {
+        if (!tunneled())
+            return false;
+        if (!m_tunnel.valid() && !m_tunnelLost)
+            if (const std::optional<SshTunnel> current = m_options.ssh->current())
+                m_tunnel = *current;
+        return !(m_tunnel.valid() && m_options.ssh->isCurrent(m_tunnel.generation));
+    }
     // The session ended under this provider's jobs (or it was stopped): they fail, and the next describe or submit starts it again.
     void sessionEnded(const QString &why);
     using Ready = std::function<void(const QString &why)>;

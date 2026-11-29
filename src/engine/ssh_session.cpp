@@ -7,11 +7,18 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QThread>
+#include <QThreadPool>
+#include <QLocalSocket>
 
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include "engine/sandbox.h"
+
+#include <QSet>
+#include <cstring>
 
 namespace fugue {
 
@@ -52,39 +59,53 @@ QString hexOf(int bytes) {
     return QString::fromLatin1(raw.toHex());
 }
 
-// A folder of mode 0700 owned by this user, made when it is not there; empty when it cannot be one.
+// A folder of mode 0700 owned by this user, made when it is not there. Never a symbolic link, never another user's or a wider one: it is
+// looked at with lstat and not changed (a folder of someone else's in a predictable place must not be followed or fixed up).
 bool privateFolder(const QString &path) {
-    if (::mkdir(QFile::encodeName(path).constData(), 0700) != 0 && errno != EEXIST)
+    const QByteArray name = QFile::encodeName(path);
+    if (::mkdir(name.constData(), 0700) != 0 && errno != EEXIST)
         return false;
     struct stat info {};
-    if (::stat(QFile::encodeName(path).constData(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != ::getuid())
-        return false;
-    if ((info.st_mode & 077) != 0 && ::chmod(QFile::encodeName(path).constData(), 0700) != 0)
-        return false;
-    return true;
+    return ::lstat(name.constData(), &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == ::getuid() && (info.st_mode & 07777) == 0700;
 }
 
-// The folder of one session's local socket: $XDG_RUNTIME_DIR/fugue/ssh-<16 hex> (0700; ssh makes the socket in it 0600), else the same
-// under the temporary folder. Empty when none can be made.
+// Whether something listens on the Unix socket (a session of another Fugue process is up there).
+bool listening(const QString &path) {
+    const QByteArray name = QFile::encodeName(path);
+    sockaddr_un address {};
+    if (name.size() >= int(sizeof(address.sun_path)))
+        return false;
+    address.sun_family = AF_UNIX;
+    ::memcpy(address.sun_path, name.constData(), size_t(name.size()));
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return true; // cannot tell: not removed
+    const int rc = ::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+    const int why = errno;
+    ::close(fd);
+    return rc == 0 || why == EINPROGRESS || why == EAGAIN;
+}
+
+// The folder of one session's local socket (the socket is made in it by ssh, mode 0600): $XDG_RUNTIME_DIR/fugue/ssh-<16 hex> (0700), else a
+// folder of mkdtemp under the temporary folder (0700, a name nobody can plant). Empty when none can be made.
 QString makeSocketFolder() {
-    QStringList bases;
-    if (const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR"); !runtime.isEmpty())
-        bases << QDir::cleanPath(runtime) + QStringLiteral("/fugue");
-    bases << QDir::tempPath() + QStringLiteral("/fugue-%1").arg(::getuid());
-    for (const QString &base : std::as_const(bases)) {
+    if (const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR"); !runtime.isEmpty()) {
+        const QString base = QDir::cleanPath(runtime) + QStringLiteral("/fugue");
         const QString leaf = base + QStringLiteral("/ssh-") + hexOf(8);
-        if (base.contains(QLatin1Char(':')) || (leaf + QStringLiteral("/s")).toUtf8().size() > kSocketPathMost)
-            continue;
-        if (!privateFolder(base))
-            continue;
-        // A Fugue that was killed leaves its folder (and a socket in it): those a week old are removed. A session ends within minutes of its last job.
-        const QDateTime stale = QDateTime::currentDateTime().addDays(-7);
-        for (const QFileInfo &old : QDir(base).entryInfoList(QStringList{QStringLiteral("ssh-*")}, QDir::Dirs | QDir::NoDotAndDotDot))
-            if (old.lastModified() < stale)
-                QDir(old.absoluteFilePath()).removeRecursively();
-        if (::mkdir(QFile::encodeName(leaf).constData(), 0700) == 0)
-            return leaf;
+        if (!base.contains(QLatin1Char(':')) && (leaf + QStringLiteral("/s")).toUtf8().size() <= kSocketPathMost && privateFolder(base)) {
+            // A Fugue that was killed leaves its folder and a socket nobody listens on: a day old and dead, it is removed. A session of another
+            // process (even one that never idles out) listens, so it stays.
+            const QDateTime stale = QDateTime::currentDateTime().addDays(-1);
+            for (const QFileInfo &old : QDir(base).entryInfoList(QStringList{QStringLiteral("ssh-*")}, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))
+                if (old.lastModified() < stale && !listening(old.absoluteFilePath() + QStringLiteral("/s")))
+                    QDir(old.absoluteFilePath()).removeRecursively();
+            if (::mkdir(QFile::encodeName(leaf).constData(), 0700) == 0)
+                return leaf;
+        }
     }
+    QByteArray pattern = QFile::encodeName(QDir::tempPath() + QStringLiteral("/fugue-ssh-XXXXXX"));
+    if (::mkdtemp(pattern.data()) && (QString::fromLocal8Bit(pattern) + QStringLiteral("/s")).toUtf8().size() <= kSocketPathMost)
+        return QString::fromLocal8Bit(pattern);
     return {};
 }
 
@@ -119,8 +140,9 @@ bool validSshDestination(const QString &destination) {
 }
 
 bool validSshJump(const QString &jump) {
-    static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@:,-]*$"));
-    return ok.match(jump).hasMatch();
+    // Every hop by the rule of a destination: `a,-Efoo` is a hop that ssh would read as an option.
+    const QStringList hops = jump.split(QLatin1Char(','));
+    return !hops.isEmpty() && std::all_of(hops.cbegin(), hops.cend(), [](const QString &hop) { return validSshDestination(hop); });
 }
 
 namespace {
@@ -150,43 +172,135 @@ QString sshProgram() {
     return program.isEmpty() ? QStringLiteral("ssh") : program;
 }
 
-QString sshResolvedHost(const QString &destination) {
+namespace {
+
+struct Memo {
+    SshResolved answer;
+    qint64 expires = 0; // ms since epoch; 0 never (a success: its key holds the configuration's time)
+};
+QMutex &resolveLock() {
     static QMutex lock;
-    static QHash<QString, QString> memo;
-    if (!validSshDestination(destination))
-        return {};
-    const QString key = destination + QChar(0x1f) + sshProgram() + QChar(0x1f) +
-                        QString::number(QFileInfo(QDir::homePath() + QStringLiteral("/.ssh/config")).lastModified().toMSecsSinceEpoch());
-    {
-        QMutexLocker locker(&lock);
-        const auto found = memo.constFind(key);
-        if (found != memo.constEnd())
-            return *found;
-    }
-    QProcess process; // `ssh -G` reads the configuration (and runs its `Match exec`, as ssh would); it does not connect
+    return lock;
+}
+QHash<QString, Memo> &resolveMemo() {
+    static QHash<QString, Memo> memo;
+    return memo;
+}
+QSet<QString> &resolving() {
+    static QSet<QString> set;
+    return set;
+}
+std::atomic<bool> &resolveInBackground() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
+QString resolveKey(const QString &destination) {
+    return destination + QChar(0x1f) + sshProgram() + QChar(0x1f) +
+           QString::number(QFileInfo(QDir::homePath() + QStringLiteral("/.ssh/config")).lastModified().toMSecsSinceEpoch());
+}
+
+class Notifier : public QObject {
+    Q_OBJECT
+signals:
+    void changed();
+};
+
+// Runs `ssh -G`: waits at most 2 s for it (it may run the person's `Match exec`).
+SshResolved askSsh(const QString &destination) {
+    SshResolved resolved;
+    QProcess process;
     process.setProcessChannelMode(QProcess::SeparateChannels);
     process.start(sshProgram(), {QStringLiteral("-G"), QStringLiteral("--"), destination});
-    if (!process.waitForStarted(2000) || !process.waitForFinished(4000)) {
+    if (!process.waitForStarted(1000) || !process.waitForFinished(2000)) {
         process.kill();
-        process.waitForFinished(1000);
-        return {};
+        process.waitForFinished(500);
+        return resolved;
     }
-    QString host;
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        QMutexLocker locker(&lock);
-        memo.insert(key, host);
-        return {};
-    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return resolved;
     for (const QByteArray &line : process.readAllStandardOutput().split('\n')) {
         const QString text = QString::fromUtf8(line).trimmed();
-        if (text.startsWith(QLatin1String("hostname "), Qt::CaseInsensitive)) {
-            host = text.mid(9).trimmed();
-            break;
-        }
+        const QString lower = text.toLower();
+        const auto value = [&](int key) { return text.mid(key).trimmed(); };
+        if (lower.startsWith(QLatin1String("hostname ")) && resolved.host.isEmpty())
+            resolved.host = value(9);
+        else if (lower.startsWith(QLatin1String("proxyjump ")) && !value(10).isEmpty() && value(10).compare(QLatin1String("none"), Qt::CaseInsensitive) != 0)
+            resolved.proxied = true;
+        else if (lower.startsWith(QLatin1String("proxycommand ")) && !value(13).isEmpty() && value(13).compare(QLatin1String("none"), Qt::CaseInsensitive) != 0)
+            resolved.proxied = true;
     }
-    QMutexLocker locker(&lock);
-    memo.insert(key, host); // an answer that is "none" too: Settings asks on every redraw, and the configuration's time moves the key
-    return host;
+    return resolved;
+}
+
+SshResolved resolveNow(const QString &destination) {
+    const QString key = resolveKey(destination);
+    {
+        QMutexLocker locker(&resolveLock());
+        const auto found = resolveMemo().constFind(key);
+        if (found != resolveMemo().constEnd() && (found->expires == 0 || found->expires > QDateTime::currentMSecsSinceEpoch()))
+            return found->answer;
+    }
+    const SshResolved answer = askSsh(destination);
+    QMutexLocker locker(&resolveLock());
+    // An answer is kept (the configuration's time is in the key); a failure or a timeout for a minute, so a slow `Match exec` is not run on every redraw.
+    resolveMemo().insert(key, {answer, answer.host.isEmpty() ? QDateTime::currentMSecsSinceEpoch() + 60000 : 0});
+    return answer;
+}
+
+} // namespace
+
+QObject *sshResolvedNotifier() {
+    static Notifier *notifier = [] {
+        auto *made = new Notifier; // lives for the process; its signal is for the thread the application is on
+        if (QCoreApplication::instance())
+            made->moveToThread(QCoreApplication::instance()->thread());
+        return made;
+    }();
+    return notifier;
+}
+
+void sshResolveInBackground(bool on) { resolveInBackground().store(on); }
+
+SshResolved sshResolve(const QString &destination) {
+    if (!validSshDestination(destination))
+        return {};
+    return resolveNow(destination);
+}
+
+SshResolved sshResolveCached(const QString &destination) {
+    if (!validSshDestination(destination))
+        return {};
+    if (!resolveInBackground().load())
+        return resolveNow(destination);
+    const QString key = resolveKey(destination);
+    {
+        QMutexLocker locker(&resolveLock());
+        const auto found = resolveMemo().constFind(key);
+        if (found != resolveMemo().constEnd() && (found->expires == 0 || found->expires > QDateTime::currentMSecsSinceEpoch()))
+            return found->answer;
+        if (resolving().contains(key))
+            return {};
+        resolving().insert(key);
+    }
+    sshResolvedNotifier(); // made here, on the calling (window) thread
+    QThreadPool::globalInstance()->start([destination, key] {
+        resolveNow(destination);
+        {
+            QMutexLocker locker(&resolveLock());
+            resolving().remove(key);
+        }
+        QMetaObject::invokeMethod(sshResolvedNotifier(), "changed", Qt::QueuedConnection);
+    });
+    return {};
+}
+
+QString sshResolvedHost(const QString &destination) { return sshResolveCached(destination).host; }
+
+bool sshGoesThroughAProxy(const ProviderInstance &instance) {
+    if (!instance.settings.value(QStringLiteral("jump")).toString().trimmed().isEmpty())
+        return true;
+    return sshResolveCached(sshDestinationOf(instance.address)).proxied;
 }
 
 // --- the command and the script --------------------------------------------------------------
@@ -197,6 +311,8 @@ QStringList sshArguments(const SshHost &host, const QString &socketPath, int por
                                "StreamLocalBindUnlink=yes", "StreamLocalBindMask=0177", "ControlPath=none", "RemoteCommand=none", "ForwardAgent=no",
                                "ForwardX11=no", "LogLevel=ERROR"})
         arguments << QStringLiteral("-o") << QLatin1String(option);
+    if (!host.hostName.isEmpty()) // the machine consent judged, not whatever the configuration says by the time ssh reads it
+        arguments << QStringLiteral("-o") << QStringLiteral("HostName=") + host.hostName;
     if (!host.jump.isEmpty())
         arguments << QStringLiteral("-J") << host.jump;
     arguments << QStringLiteral("-L") << QStringLiteral("%1:127.0.0.1:%2").arg(socketPath).arg(port);
@@ -220,7 +336,14 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
     add(QStringLiteral("d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-ssh.XXXXXX\") || exit 5"));
     add(QStringLiteral("u=\"$HOME/.cache/fugue/ssh-uploads/${d##*/}\""));
     add(QStringLiteral("mkdir -p \"$u\" || exit 5"));
-    add(QStringLiteral("find \"$HOME/.cache/fugue/ssh-uploads\" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} + 2>/dev/null || :"));
+    add(QStringLiteral("echo $$ > \"$d/pid\"; echo $$ > \"$u/pid\""));
+    // Leftovers of a session that was killed (SIGKILL runs no trap): the person's own folders, over a day old, whose shell is gone. A session
+    // that has run for days (idle time 0) is alive and stays.
+    add(QStringLiteral("for x in \"$HOME\"/.cache/fugue/ssh-uploads/* \"${TMPDIR:-/tmp}\"/fugue-ssh.*; do"));
+    add(QStringLiteral("  if [ -L \"$x\" ] || [ ! -d \"$x\" ] || [ ! -O \"$x\" ] || [ \"$x\" = \"$d\" ] || [ \"$x\" = \"$u\" ]; then continue; fi"));
+    add(QStringLiteral("  p=$(cat \"$x/pid\" 2>/dev/null) || p=; case $p in ''|*[!0-9]*) ;; *) if kill -0 \"$p\" 2>/dev/null; then continue; fi ;; esac"));
+    add(QStringLiteral("  if [ -n \"$(find \"$x\" -maxdepth 0 -mtime +1 2>/dev/null)\" ]; then rm -rf \"$x\"; fi"));
+    add(QStringLiteral("done"));
     add(QStringLiteral("printf '%s\\n' '") + QString::fromLatin1(key) + QStringLiteral("' > \"$d/key\""));
     if (host.helper.isEmpty()) {
         add(QStringLiteral("helper=\"$HOME/.local/lib/fugue/fugue-helper-cuda\""));
@@ -349,6 +472,9 @@ std::shared_ptr<SshSession> SshSession::forHost(const SshHost &host) {
     if (!reg.quitHooked && QCoreApplication::instance()) {
         reg.quitHooked = true;
         QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, QCoreApplication::instance(), [] { SshSession::stopAll(); });
+        // The command line never runs an event loop, so there is no aboutToQuit: the application's destructor ends the sessions, while the
+        // registry and the thread are still there (the static registry is destroyed after it).
+        qAddPostRoutine([] { SshSession::stopAll(); });
     }
     std::shared_ptr<SshSession> session(new SshSession(host));
     session->moveToThread(reg.thread);
@@ -375,8 +501,20 @@ void SshSession::stopAll() {
 }
 
 void SshSession::acquire(QObject *context, Ready ready) {
-    QMetaObject::invokeMethod(this, [this, guard = QPointer<QObject>(context), ready = std::move(ready)]() mutable {
-        m_waiters.append({guard, std::move(ready)});
+    static std::atomic<quint64> tickets{0};
+    const quint64 ticket = ++tickets;
+    // The answer is a signal to `context` over a queued connection: Qt makes that safe when `context` is destroyed on its own thread meanwhile
+    // (a QPointer read here, on the session's thread, would not be). The connection is made before the request is posted.
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = connect(this, &SshSession::acquired, context,
+                          [connection, ticket, ready = std::move(ready)](quint64 answered, const SshTunnel &tunnel, const Error &error) {
+                              if (answered != ticket)
+                                  return;
+                              QObject::disconnect(*connection);
+                              ready(tunnel, error);
+                          }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, ticket] {
+        m_waiters.append(ticket);
         begin();
     }, Qt::QueuedConnection);
 }
@@ -448,9 +586,14 @@ void SshSession::attempt() {
     do {
         m_port = 20000 + int(QRandomGenerator::system()->bounded(40961));
     } while (m_port == 8765);
+    // The host consent judged is the host ssh connects to: asked again here (memoized, so the same answer) and given as -o HostName.
+    m_host.hostName.clear();
+    if (const QString resolved = sshResolve(m_host.destination).host; !resolved.isEmpty() && !resolved.startsWith(QLatin1Char('-')) && !hasControl(resolved) &&
+                                                                      !resolved.contains(QLatin1Char(' ')))
+        m_host.hostName = resolved;
     m_tunnel = {};
     m_tunnel.socket = m_dir + QStringLiteral("/s");
-    m_tunnel.authority = QFileInfo(m_dir).fileName();
+    m_tunnel.authority = QStringLiteral("ssh-") + hexOf(8); // sshTunnelUrl's form, whatever the folder is called
     m_tunnel.key = hexOf(32).toLatin1();
     m_tunnel.generation = ++m_generations;
     m_process = new QProcess(this);
@@ -526,13 +669,10 @@ void SshSession::becameUp() {
 }
 
 void SshSession::settle(const Error &error) {
-    const QList<Waiter> waiters = std::exchange(m_waiters, {});
+    const QList<quint64> waiters = std::exchange(m_waiters, {});
     const SshTunnel tunnel = error.code.isEmpty() ? m_tunnel : SshTunnel{};
-    for (const Waiter &waiter : waiters) {
-        if (!waiter.context)
-            continue;
-        QMetaObject::invokeMethod(waiter.context.data(), [ready = waiter.ready, tunnel, error] { ready(tunnel, error); }, Qt::QueuedConnection);
-    }
+    for (const quint64 ticket : waiters)
+        emit acquired(ticket, tunnel, error);
 }
 
 void SshSession::cleanup() {
@@ -636,3 +776,5 @@ void SshSession::shutdownNow() {
 }
 
 } // namespace fugue
+
+#include "ssh_session.moc"
