@@ -222,7 +222,7 @@ Popup {
         width: ListView.view ? ListView.view.width : 0
         height: 11 * dialog.u
         Accessible.role: Accessible.RadioButton
-        Accessible.name: dcId === "" ? name : qsTr("%1, %2, %3").arg(dcId).arg(name).arg(stock)
+        Accessible.name: dcId === "" ? name : name === "" ? qsTr("%1, %2").arg(dcId).arg(stock) : qsTr("%1, %2, %3").arg(dcId).arg(name).arg(stock)
         Accessible.checkable: true
         Accessible.checked: selected
         Rectangle {
@@ -249,6 +249,7 @@ Popup {
                 Text {
                     width: parent.width
                     text: dcRow.dcId === "" ? dcRow.name
+                          : dcRow.name === "" ? (dcRow.region !== "" ? qsTr("%1, %2").arg(dcRow.dcId).arg(dcRow.region) : dcRow.dcId)
                           : dcRow.region !== "" ? qsTr("%1 · %2, %3").arg(dcRow.dcId).arg(dcRow.name).arg(dcRow.region)
                           : qsTr("%1 · %2").arg(dcRow.dcId).arg(dcRow.name)
                     elide: Text.ElideRight

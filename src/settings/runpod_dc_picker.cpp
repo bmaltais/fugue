@@ -65,7 +65,7 @@ void RunPodDataCenterPicker::open(const QList<RunPodDataCenter> &catalog, const 
             continue;
         Row row;
         row.id = dc.id;
-        row.name = dc.name;
+        row.name = dc.name.compare(dc.id, Qt::CaseInsensitive) == 0 ? QString() : dc.name; // RunPod's live list names each one by its id: shown once
         row.region = dc.regionText();
         row.volumes = dc.supportsVolumes();
         row.stock = stockHint(dc, gpus, gpuIds, &row.level);
@@ -79,8 +79,7 @@ void RunPodDataCenterPicker::open(const QList<RunPodDataCenter> &catalog, const 
         rows.append({QString(), tr("Any data center"), QString(), tr("RunPod places the pod where a chosen GPU is free"), QStringLiteral("unknown"), QString(), false});
     if (!m_selected.isEmpty() && !findDataCenter(catalog, m_selected)) {
         Row row;
-        row.id = m_selected;
-        row.name = m_selected;
+        row.id = m_selected; // its name is its id, shown once
         row.level = QStringLiteral("unknown");
         row.warning = tr("RunPod does not list this data center now; it is kept as it is");
         rows.prepend(row);

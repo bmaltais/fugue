@@ -164,6 +164,17 @@ private slots:
         QCOMPARE(ids(picker), QStringList{"AP-JP-1"}); // by region
     }
 
+    // RunPod's live list names each data center by its id: the name is not shown a second time.
+    void aNameThatIsTheIdIsShownOnce() {
+        QList<fugue::RunPodDataCenter> live = centers();
+        for (fugue::RunPodDataCenter &dc : live)
+            dc.name = dc.id;
+        fugue::RunPodDataCenterPicker picker;
+        picker.open(live, catalog(), {"NVIDIA GeForce RTX 4090"}, "", false);
+        for (int row = 1; row < picker.rowCount(); ++row)
+            QCOMPARE(picker.data(picker.index(row), fugue::RunPodDataCenterPicker::NameRole).toString(), QString());
+    }
+
     // Four or more GPUs: counts, not a line each.
     void manyGpusAreCounted() {
         QString level;
