@@ -195,6 +195,22 @@ private slots:
         QCOMPARE(keyless.state(), QString("refused"));
     }
 
+    // The 403 of a key without pods:read says what to do and quotes RunPod's own words.
+    void aForbiddenKeyIsToldHowToFixIt() {
+        make();
+        m_log->start("pod123");
+        m_wires[0]->calls.errorBody(R"({"title":"Forbidden","detail":"API key does not have access to this resource"})");
+        m_wires[0]->calls.head(403, {});
+        QCOMPARE(m_log->state(), QString("refused"));
+        QVERIFY2(m_log->problem().contains("HTTP 403: the key lacks pods:read"), qPrintable(m_log->problem()));
+        QVERIFY(m_log->problem().contains("Paste a key with read access in Settings > Providers > RunPod."));
+        QVERIFY(m_log->problem().contains("RunPod said: API key does not have access to this resource."));
+        make();
+        m_log->start("pod123");
+        m_wires.last()->calls.head(403, {}); // no body: no quote
+        QVERIFY(!m_log->problem().contains("RunPod said"));
+    }
+
     void stopCancelsAndIgnoresLateCallbacks() {
         make(0);
         m_log->start("pod123");

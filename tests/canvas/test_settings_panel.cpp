@@ -843,6 +843,10 @@ private slots:
         runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
             return fugue::test::HttpResponse{200, realisticCatalog()};
         });
+        runpod.on("GET", "/v2/pods/pod123", [](const fugue::test::HttpRequest &request) { // only the account of rpa_NEWKEY456 knows the pod
+            return request.headers.value("authorization") == "Bearer rpa_NEWKEY456" ? fugue::test::HttpResponse{200, R"({"id":"pod123"})"}
+                                                                                    : fugue::test::HttpResponse{404, R"({"detail":"pod not found"})"};
+        });
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
         App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
         QVERIFY(app.open());
@@ -974,7 +978,8 @@ private slots:
         QTRY_VERIFY(find(app.window, "runpodStop"));
         QVERIFY(!find(app.window, "runpodStart"));
         QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
-        QTRY_VERIFY(!NEED(QStringLiteral("providerKey-%1").arg(row))->isEnabled()); // the key waits until the pod is stopped
+        QTRY_VERIFY(NEED(QStringLiteral("providerKeyClear-%1").arg(row))->property("dimmed").toBool()); // clearing the key waits until the pod is stopped
+        QVERIFY(NEED(QStringLiteral("providerKey-%1").arg(row))->isEnabled()); // a new one does not: it is checked against the pod first
         QVERIFY(NEED(QStringLiteral("providerRemove-%1").arg(row))->property("dimmed").toBool());
         QVERIFY(NEED("runpodGpusChange")->property("dimmed").toBool()); // and the GPUs
         QVERIFY(NEED("runpodGpusChange")->property("tip").toString().contains("Stop the pod"));
@@ -984,6 +989,15 @@ private slots:
         QVERIFY(!app.settings.setProviderField(row, "key", "rpa_another").isEmpty());
         QVERIFY(!app.settings.removeProvider(row).isEmpty());
         QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
+        // Typing a new key in the field: RunPod is asked for the pod with it. A key it does not know the pod for is refused (the panel says why,
+        // the old key stays); one it does is saved.
+        type(app, NEED(QStringLiteral("providerKey-%1").arg(row)), "rpa_OTHERACCOUNT");
+        QTRY_VERIFY(app.settings.runpod()->keyChecking() || !runpod.requestsTo("GET", "/v2/pods/pod123").isEmpty());
+        QTRY_VERIFY(NEED("settingsError")->property("text").toString().contains("can't see the running pod"));
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
+        type(app, NEED(QStringLiteral("providerKey-%1").arg(row)), "rpa_NEWKEY456");
+        QTRY_COMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NEWKEY456"));
+        QTRY_VERIFY(!find(app.window, "settingsError") || !find(app.window, "settingsError")->isVisible());
     }
 
     // The Log chip of a pod that is up opens the pod's log: Fugue's progress lines of the start with the pod's stream, in time order, nothing
