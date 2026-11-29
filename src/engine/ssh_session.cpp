@@ -305,7 +305,7 @@ bool sshGoesThroughAProxy(const ProviderInstance &instance) {
 
 // --- the command and the script --------------------------------------------------------------
 
-QStringList sshArguments(const SshHost &host, const QString &socketPath, int port) {
+QStringList sshArguments(const SshHost &host, const QString &socketPath, int port, const QString &localUnix, const QString &unixDir) {
     QStringList arguments{QStringLiteral("-T"), QStringLiteral("-e"), QStringLiteral("none")};
     for (const char *option : {"BatchMode=yes", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4", "ExitOnForwardFailure=yes",
                                "StreamLocalBindUnlink=yes", "StreamLocalBindMask=0177", "ControlPath=none", "RemoteCommand=none", "ForwardAgent=no",
@@ -316,13 +316,19 @@ QStringList sshArguments(const SshHost &host, const QString &socketPath, int por
     if (!host.jump.isEmpty())
         arguments << QStringLiteral("-J") << host.jump;
     arguments << QStringLiteral("-L") << QStringLiteral("%1:127.0.0.1:%2").arg(socketPath).arg(port);
+    // OpenSSH's Unix-to-Unix forward (-L local_socket:remote_socket). It does not touch the host until a request comes, so it is harmless when
+    // the helper turns out to serve on TCP, and ExitOnForwardFailure only judges the local end.
+    if (!unixDir.isEmpty() && !localUnix.isEmpty())
+        arguments << QStringLiteral("-L") << QStringLiteral("%1:%2/sock").arg(localUnix, unixDir);
     arguments << QStringLiteral("--") << host.destination << QStringLiteral("/bin/sh -s");
     return arguments;
 }
 
 QString sshServingLine(int port) { return QStringLiteral("fugue-helper: serving http://127.0.0.1:%1/fugue/v1/").arg(port); }
 
-QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
+QString sshServingUnixLine(const QString &unixDir) { return QStringLiteral("fugue-helper: serving unix:%1/sock").arg(unixDir); }
+
+QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const QString &unixDir) {
     // A function, so the shell has read all of it before the first command runs: the watcher below reads the rest of stdin, which must
     // not be script text. Single quotes everywhere a person's value goes in.
     QString text;
@@ -330,14 +336,16 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
     add(QStringLiteral("fugue_ssh_main() {"));
     add(QStringLiteral("umask 077"));
     add(QStringLiteral("exec 3<&0")); // stdin of the session: a background job gets /dev/null instead, so the watcher is given it by number
-    add(QStringLiteral("h=; w=; d=; u="));
-    add(QStringLiteral("cleanup() { [ -z \"$h\" ] || kill \"$h\" 2>/dev/null || :; [ -z \"$w\" ] || kill \"$w\" 2>/dev/null || :; rm -rf \"$d\" \"$u\"; }"));
+    add(QStringLiteral("h=; w=; d=; u=; us=; eof="));
+    add(QStringLiteral("cleanup() { [ -z \"$h\" ] || kill \"$h\" 2>/dev/null || :; [ -z \"$w\" ] || kill \"$w\" 2>/dev/null || :; rm -rf \"$d\" \"$u\" \"$us\"; }"));
     add(QStringLiteral("trap cleanup EXIT HUP INT TERM"));
     add(QStringLiteral("d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-ssh.XXXXXX\") || exit 5"));
     add(QStringLiteral("echo $$ > \"$d/pid\""));
     // Leftovers of a session that was killed (SIGKILL runs no trap): the person's own folders, over a day old, whose shell is gone. A session
     // that has run for days (idle time 0) is alive and stays.
-    add(QStringLiteral("for x in \"$HOME\"/.cache/fugue/ssh-uploads/* \"${TMPDIR:-/tmp}\"/fugue-ssh.*; do"));
+    // (the Unix socket's folders are fugue-ssh-<hex> in `unixDir`'s parent: they hold a pid file too)
+    const QString unixSweep = unixDir.isEmpty() ? QString() : QLatin1Char(' ') + shellWord(QFileInfo(unixDir).path()) + QStringLiteral("/fugue-ssh-*");
+    add(QStringLiteral("for x in \"$HOME\"/.cache/fugue/ssh-uploads/* \"${TMPDIR:-/tmp}\"/fugue-ssh.*") + unixSweep + QStringLiteral("; do"));
     add(QStringLiteral("  if [ -L \"$x\" ] || [ ! -d \"$x\" ] || [ ! -O \"$x\" ] || [ \"$x\" = \"$d\" ] || [ \"$x\" = \"$u\" ]; then continue; fi"));
     add(QStringLiteral("  p=$(cat \"$x/pid\" 2>/dev/null) || p=; case $p in ''|*[!0-9]*) ;; *) if kill -0 \"$p\" 2>/dev/null; then continue; fi ;; esac"));
     add(QStringLiteral("  if [ -n \"$(find \"$x\" -maxdepth 0 -mtime +1 2>/dev/null)\" ]; then rm -rf \"$x\"; fi"));
@@ -363,7 +371,16 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
     // helper older than --upload-dir is used as it is, and then keeps the default uploads folder, which this session neither makes nor removes.
     add(QStringLiteral("usage=$(\"$helper\" --serve-http </dev/null 2>&1 || :)"));
     add(QStringLiteral("has_option() { printf '%s\\n' \"$usage\" | tr -s ' []|,' '\\n' | grep -qxF -- \"$1\"; }"));
-    add(QStringLiteral("set -- --serve-http --listen 127.0.0.1 --port %1 --key-file \"$d/key\" --models \"$models\"").arg(port));
+    // On the helper's own Unix socket (--socket) in a folder this script makes (mkdir fails when the name is taken: then TCP), else on loopback TCP.
+    // The folder is `unixDir`, the one the forward's remote end names.
+    const QString listenTcp = QStringLiteral("set -- --serve-http --listen 127.0.0.1 --port %1 --key-file \"$d/key\" --models \"$models\"").arg(port);
+    if (!unixDir.isEmpty()) {
+        const QString dir = shellWord(unixDir);
+        add(QStringLiteral("if has_option --socket && mkdir -m 700 ") + dir + QStringLiteral(" 2>/dev/null; then us=") + dir +
+            QStringLiteral("; echo $$ > \"$us/pid\"; set -- --serve-http --socket \"$us/sock\" --key-file \"$d/key\" --models \"$models\"; else ") + listenTcp + QStringLiteral("; fi"));
+    } else {
+        add(listenTcp);
+    }
     add(QStringLiteral("if has_option --upload-dir; then u=\"$HOME/.cache/fugue/ssh-uploads/${d##*/}\"; mkdir -p \"$u\" || exit 5; echo $$ > \"$u/pid\"; set -- \"$@\" --upload-dir \"$u\"; fi"));
     if (!host.cache.isEmpty()) {
         QString cache = QStringLiteral("if has_option --cache; then set -- \"$@\" --cache ") + shellWord(host.cache);
@@ -371,11 +388,18 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
             cache += QStringLiteral(" --cache-max %1").arg(host.cacheMaxGb);
         add(cache + QStringLiteral("; fi"));
     }
-    QString command = QStringLiteral("\"$helper\" \"$@\"");
-    add(command + QStringLiteral(" </dev/null 3<&- &"));
+    // The idle exit is a safety net behind Fugue's own idle stop (a black-holed network keeps the host's sshd, and so this script, for hours): a
+    // minute later than that stop, so Fugue's wins when it can.
+    if (host.idleMs > 0)
+        add(QStringLiteral("if has_option --idle-exit; then set -- \"$@\" --idle-exit %1; fi").arg(host.idleMs / 1000 + 60));
+    // A helper that ends itself when its stdin closes is given the session's stdin (fd 3). An older one is kept from it and a watcher reads fd 3.
+    add(QStringLiteral("if has_option --exit-on-stdin-eof; then eof=1; set -- \"$@\" --exit-on-stdin-eof; fi"));
+    add(QStringLiteral("if [ -n \"$eof\" ]; then \"$helper\" \"$@\" <&3 3<&- & else \"$helper\" \"$@\" </dev/null 3<&- & fi"));
     add(QStringLiteral("h=$!"));
     // Stdin ends when Fugue closes it, exits or dies, or when ssh does: the helper is ended and the key and uploads removed, even if this shell was killed.
-    add(QStringLiteral("( cat <&3 >/dev/null; kill \"$h\" 2>/dev/null; rm -rf \"$d\" \"$u\" ) >/dev/null 2>&1 &"));
+    // With --exit-on-stdin-eof the helper ends itself and the watcher only waits for it (it must not read the stdin the helper has).
+    add(QStringLiteral("if [ -n \"$eof\" ]; then ( while kill -0 \"$h\" 2>/dev/null; do sleep 1; done; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 &"));
+    add(QStringLiteral("else ( cat <&3 >/dev/null; kill \"$h\" 2>/dev/null; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 & fi"));
     add(QStringLiteral("w=$!"));
     add(QStringLiteral("rc=0; wait \"$h\" || rc=$?"));
     add(QStringLiteral("exit \"$rc\""));
@@ -602,6 +626,9 @@ void SshSession::attempt() {
     do {
         m_port = 20000 + int(QRandomGenerator::system()->bounded(40961));
     } while (m_port == 8765);
+    // A folder name nobody else can guess, in /tmp: the remote end of the Unix forward must be known before the script runs, so the script
+    // makes this folder itself (mode 700, and fails when the name exists) instead of mktemp.
+    m_unixDir = qEnvironmentVariable("FUGUE_SSH_REMOTE_TMP", QStringLiteral("/tmp")) + QStringLiteral("/fugue-ssh-") + hexOf(16); // the variable: a test seam
     // The host consent judged is the host ssh connects to: asked again here (memoized, so the same answer) and given as -o HostName.
     m_host.hostName.clear();
     if (const QString resolved = sshResolve(m_host.destination).host; !resolved.isEmpty() && !resolved.startsWith(QLatin1Char('-')) && !hasControl(resolved) &&
@@ -631,10 +658,10 @@ void SshSession::attempt() {
     });
     connect(process, &QProcess::started, this, [this, process] {
         if (process == m_process) {
-            process->write(sshScript(m_host, m_tunnel.key, m_port)); // the key travels here, never in argv
+            process->write(sshScript(m_host, m_tunnel.key, m_port, m_unixDir)); // the key travels here, never in argv
         }
     });
-    process->start(sshProgram(), sshArguments(m_host, m_tunnel.socket, m_port));
+    process->start(sshProgram(), sshArguments(m_host, m_tunnel.socket, m_port, m_dir + QStringLiteral("/u"), m_unixDir));
     m_startLimit->start(m_host.startTimeoutMs);
 }
 
@@ -663,6 +690,10 @@ void SshSession::line(const QString &raw) {
         m_log.removeFirst();
     if (m_state == State::Starting && text.startsWith(sshServingLine(m_port)))
         return becameUp();
+    if (m_state == State::Starting && text.startsWith(sshServingUnixLine(m_unixDir))) { // the helper serves on its Unix socket: the other forward
+        m_tunnel.socket = m_dir + QStringLiteral("/u");
+        return becameUp();
+    }
     if (text == QLatin1String("fugue-ssh: service-active")) {
         QMutexLocker locker(&m_lock);
         m_notice = QStringLiteral("%1 also runs Fugue's helper service; two helpers share its GPU memory").arg(m_host.destination);

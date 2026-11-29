@@ -217,12 +217,20 @@ is today's `--serve-http`, unchanged: only this wrapper is new. The contract the
 
 - **A per-session key.** The script writes it (64 hex digits, new for each session, never in a command line) to a 0600 file in a
   0700 folder made by `mktemp -d` and gives that file as `--key-file`. The helper refuses a key file others can read.
-- **Loopback only.** `--listen 127.0.0.1 --port <random 20000-60999>`; the port is reached only through the tunnel.
-- **The serving line.** Fugue sends nothing until the helper prints `fugue-helper: serving http://127.0.0.1:<port>/fugue/v1/` (it
-  does, after its bind succeeded: `fugue-helper: cannot listen on ...` makes Fugue try another port, three times).
-- **It ends with the session.** The script holds stdin (as fd 3, because a background job's stdin is /dev/null) in a watcher: when it
-  reaches the end (Fugue closed it, exited or died, or ssh did), the watcher kills the helper and removes the key folder and the uploads
-  folder. The script's own trap does the same when the helper exits by itself.
+- **Loopback or a private socket only.** A helper that lists `--socket` gets `--socket /tmp/fugue-ssh-<32 hex>/sock`, in a folder the
+  script makes with `mkdir -m 700` (a name that is taken is never used: then it is TCP), and ssh carries it with a second forward,
+  `-L <local>/u:<that socket>` (OpenSSH's Unix-to-Unix form, beside the TCP one, which costs nothing until a request goes through it).
+  An older helper gets `--listen 127.0.0.1 --port <random 20000-60999>`; the port is reached only through the tunnel.
+- **The serving line.** Fugue sends nothing until the helper prints `fugue-helper: serving http://127.0.0.1:<port>/fugue/v1/` (or
+  `fugue-helper: serving unix:<socket>`, which also says which forward carries the session). It does, after its bind succeeded:
+  `fugue-helper: cannot listen on ...` makes Fugue try another port, three times; a bind that fails ends the helper at once.
+- **It ends with the session.** A helper that lists `--exit-on-stdin-eof` is given the session's stdin and ends itself when it closes
+  (Fugue closed it, exited or died, or ssh did); the script only waits for it and removes the key, uploads and socket folders. An older
+  helper gets no stdin, and the script holds the session's stdin (as fd 3, because a background job's stdin is /dev/null) in a
+  watcher: when it reaches the end, the watcher kills the helper and removes the folders. The script's own trap does the same when the
+  helper exits by itself.
+- **A safety net behind that.** A helper that lists `--idle-exit` is given `--idle-exit <idle_timeout_s + 60>` (none when the setting is 0, never): a
+  black-holed network keeps sshd, and so the session, for hours.
 - **Only the options the helper lists.** The script runs `<helper> --serve-http` alone and reads its usage (as the image's entrypoint does), and gives `--upload-dir`, `--cache` and `--cache-max` only when they are listed: a helper installed before them is used as it is, with its default uploads folder (which the session does not remove).
 - **Per-session uploads.** `--upload-dir ~/.cache/fugue/ssh-uploads/<session>` (older ones, over a day, are removed at the start), so two
   helpers of one user never share a blob store. The fetch `--cache` (`cache`, `cache_max_gb`) is shared on purpose.
@@ -231,8 +239,23 @@ is today's `--serve-http`, unchanged: only this wrapper is new. The contract the
 
 The helper is the `helper` setting, else the first executable of `~/.local/lib/fugue/fugue-helper-{cuda,vulkan,cpu}` (where
 `fugue pair` installs it); the models are the `models` setting, else the usual folders that exist
-(`~/ComfyUI/models`, `~/fugue-models`, `~/.local/share/omarchy/agent-local/models`). Later (not done): `--listen unix:PATH`, exit on
-stdin end and exit when idle in the helper itself, so the wrapper and the TCP port go away.
+(`~/ComfyUI/models`, `~/fugue-models`, `~/.local/share/omarchy/agent-local/models`).
+
+### Options for a session someone else starts (`src/serve_flags.h`)
+
+Listed in `--serve-http`'s usage, so the script's probe finds them. They reach a host only with a helper built from this change: the
+RunPod image and a helper installed earlier get them after an image rebuild or `fugue pair --ssh <host> --upgrade`; until then the script's old path (TCP and the stdin watcher) runs.
+
+| Option | What it does |
+| --- | --- |
+| `--exit-on-stdin-eof` | The helper ends, as on SIGTERM (jobs die with it, the work folder and the socket are removed), when its stdin reaches the end. It reads stdin only to learn that, and drops what comes: no job data goes in that way. |
+| `--idle-exit SECONDS` | Ends after that long with no job queued or running, no download, and no request that counts as activity (the idle stop's rule: `countsAsActivity`, so `describe`, `models`, `fetch_status` and `shutdown` do not). It only exits; it never calls RunPod. The clock starts at launch. |
+| `--socket PATH` | In place of `--listen` and `--port`: serves on a Unix socket, created 0600 and removed on exit. The folder must exist, be the user's own and mode exactly 0700, and not be a link; a path that exists, a relative path or one too long for a socket is refused. |
+
+Every TCP listener now leaves out SO_REUSEPORT (cpp-httplib sets it by default): a second helper on a port that is taken fails with
+`cannot listen on ...` instead of sharing it. Tests: `helper/test/serve_flags_test.cpp`
+(`cmake --build build-helper-cpu --target fugue-helper-serve-flags-test && ctest --test-dir build-helper-cpu`), and
+`tests/engine/test_ssh_session.cpp` for the script.
 
 ## Fetching models (`--cache`, #735)
 

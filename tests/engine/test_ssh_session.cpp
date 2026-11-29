@@ -305,7 +305,7 @@ class TestSshSession : public QObject {
 private slots:
     void initTestCase() {
         QVERIFY(m_dir.isValid());
-        for (const char *name : {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR"})
+        for (const char *name : {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR", "FUGUE_SSH_REMOTE_TMP"})
             m_oldEnv << qEnvironmentVariable(name);
     }
 
@@ -317,6 +317,8 @@ private slots:
         qputenv("FUGUE_SSH", QFINDTESTDATA("fake_ssh.sh").toUtf8());
         qputenv("FAKE_SSH_DIR", m_root.toUtf8());
         qputenv("XDG_RUNTIME_DIR", (m_root + QStringLiteral("/run")).toUtf8());
+        QDir().mkpath(m_root + QStringLiteral("/rtmp"));
+        qputenv("FUGUE_SSH_REMOTE_TMP", (m_root + QStringLiteral("/rtmp")).toUtf8()); // where the Unix socket's folder on the "host" is made (not the real /tmp)
     }
 
     void cleanup() {
@@ -326,14 +328,15 @@ private slots:
     }
 
     void cleanupTestCase() {
-        const char *names[] = {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR"};
-        for (int i = 0; i < 3; ++i)
+        const char *names[] = {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR", "FUGUE_SSH_REMOTE_TMP"};
+        for (int i = 0; i < 4; ++i)
             m_oldEnv.at(i).isEmpty() ? qunsetenv(names[i]) : qputenv(names[i], m_oldEnv.at(i).toUtf8());
     }
 
     // --- connect, and what the command is ---
 
     void connectsDescribesAndKeepsTheKeyOutOfEveryArgument() {
+        writeText(path(QStringLiteral("helper-prev")), QStringLiteral("1")); // the TCP path, as before the session options; the newer helper's is tested below
         Host &host = addHost(QStringLiteral("gx10"));
         const ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
         const auto provider = providerFor(instance);
@@ -769,7 +772,81 @@ private slots:
         QCOMPARE(starts(QStringLiteral("gx10")), 1);
     }
 
+    // A helper that lists --socket, --exit-on-stdin-eof and --idle-exit is given them: a Unix socket in a 0700 folder the script makes (reached by a
+    // Unix-to-Unix forward beside the TCP one), the session's stdin, and an idle exit a minute after Fugue's own idle stop.
+    void aNewHelperGetsTheUnixSocketTheStdinExitAndTheIdleExit() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("idle_timeout_s", QStringLiteral("300"));
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(described.ok(), qPrintable(why(described)));
+        const QStringList arguments = argumentsOf(QStringLiteral("gx10"));
+        QStringList forwards;
+        for (qsizetype i = 0; i + 1 < arguments.size(); ++i)
+            if (arguments.at(i) == QLatin1String("-L"))
+                forwards << arguments.at(i + 1);
+        QCOMPARE(forwards.size(), 2); // the TCP one stays (it is the forward before the helper is known), then the Unix one
+        QVERIFY(arguments.contains(QStringLiteral("ExitOnForwardFailure=yes")) && arguments.contains(QStringLiteral("BatchMode=yes")));
+        const QRegularExpression unixForward(QStringLiteral("^(%1/run/fugue/ssh-[0-9a-f]{16})/u:(%2/rtmp/fugue-ssh-[0-9a-f]{32})/sock$")
+                                                 .arg(QRegularExpression::escape(m_root), QRegularExpression::escape(m_root)));
+        const QRegularExpressionMatch match = unixForward.match(forwards.at(1));
+        QVERIFY2(match.hasMatch(), qPrintable(forwards.join(QLatin1Char(' '))));
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(log.contains(QStringLiteral("--serve-http --socket %1/sock --key-file ").arg(match.captured(2))), qPrintable(log));
+        QVERIFY2(!log.contains(QStringLiteral("--listen")) && !log.contains(QStringLiteral("--port")), qPrintable(log));
+        QVERIFY2(log.contains(QStringLiteral(" --idle-exit 360 --exit-on-stdin-eof")), qPrintable(log)); // 300 s + a minute
+        QVERIFY(log.contains(QStringLiteral("socket-folder-mode: 700")));
+        QVERIFY(QFileInfo::exists(match.captured(2)));
+        // The tunnel is the Unix forward's local socket, and it reaches the test server.
+        QCOMPARE(host.server.requests().size(), 1);
+        SshSession::stopAll();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(path(QStringLiteral("helper-stdin-closed"))), 5000); // the helper had the stdin and saw it close
+        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(match.captured(2)), 5000); // and the folder of its socket is gone
+    }
+
+    // The same host with an idle time of 0 (never) is given no --idle-exit, and the session still works.
+    void noIdleExitIsGivenWhenTheSessionNeverIdles() {
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("idle_timeout_s", QStringLiteral("0"));
+        const auto provider = providerFor(instance);
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(!log.contains(QStringLiteral("--idle-exit")) && log.contains(QStringLiteral("--exit-on-stdin-eof")), qPrintable(log));
+    }
+
+    // A helper of the release before those options lists none of them: it gets TCP on loopback and no stdin, and the fd-3 watcher ends it.
+    void aHelperThatListsNoneOfTheSessionOptionsKeepsTheOldPath() {
+        writeText(path(QStringLiteral("helper-prev")), QStringLiteral("1"));
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(log.contains(QStringLiteral("--serve-http --listen 127.0.0.1 --port ")), qPrintable(log));
+        QVERIFY2(!log.contains(QStringLiteral("--socket")) && !log.contains(QStringLiteral("--idle-exit")) && !log.contains(QStringLiteral("--exit-on-stdin-eof")), qPrintable(log));
+        QVERIFY(!QDir(path(QStringLiteral("rtmp"))).entryList(QStringList{QStringLiteral("fugue-ssh-*")}, QDir::Dirs).size()); // no Unix folder was made
+        SshSession::stopAll();
+        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 5000); // the watcher read fd 3, saw it close and ended the helper
+    }
+
+    // A folder name that is taken on the host (the name is Fugue's, so only a squatter has it) is never used: the helper serves on TCP instead.
+    void aTakenSocketFolderFallsBackToTcp() {
+        addHost(QStringLiteral("gx10"));
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        QObject listener;
+        std::optional<SshTunnel> tunnel;
+        // Every folder name is taken: the remote base is a file, so mkdir of anything in it fails.
+        QDir().rmdir(path(QStringLiteral("rtmp")));
+        writeText(path(QStringLiteral("rtmp")), QStringLiteral("not a folder"));
+        session->acquire(&listener, [&](const SshTunnel &t, const Error &error) { QVERIFY2(error.code.isEmpty(), qPrintable(error.message)); tunnel = t; });
+        QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 5000);
+        QVERIFY(tunnel->socket.endsWith(QStringLiteral("/s")));
+        QVERIFY2(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--listen 127.0.0.1 --port ")), qPrintable(readLogs(m_root, QStringLiteral("helper"))));
+    }
+
     void aBusyPortIsRetriedOnAnotherAndGivenUpAfterThree() {
+        writeText(path(QStringLiteral("helper-prev")), QStringLiteral("1"));
         writeText(path(QStringLiteral("helper-mode")), QStringLiteral("busy-once"));
         addHost(QStringLiteral("gx10"));
         const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
@@ -967,7 +1044,7 @@ private slots:
         QVERIFY(run.check.text.contains(QStringLiteral("helper 0.1.0")));
         QVERIFY(run.check.text.contains(QStringLiteral("matches this Fugue")));
         QVERIFY(run.check.warning.isEmpty());
-        QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--serve-http --listen 127.0.0.1")));
+        QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--serve-http --socket ")));
         const ProviderInstance written = entry(QStringLiteral("spark"));
         QCOMPARE(written.type, QStringLiteral("ssh"));
         QCOMPARE(written.address, QStringLiteral("ssh://spark"));

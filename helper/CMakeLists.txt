@@ -156,6 +156,18 @@ endif()
 target_compile_options(fugue-helper-idle-test PRIVATE -Wall -Wextra)
 add_test(NAME idle-stop COMMAND fugue-helper-idle-test)
 
+# The options for a session someone else starts (src/serve_flags.h): stdin EOF, idle exit, the Unix socket, no shared port. No engine: not built by default.
+add_executable(fugue-helper-serve-flags-test EXCLUDE_FROM_ALL test/serve_flags_test.cpp src/serve_flags.h src/runpod_idle.h)
+target_include_directories(fugue-helper-serve-flags-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-serve-flags-test PRIVATE src)
+target_link_libraries(fugue-helper-serve-flags-test PRIVATE Threads::Threads)
+if(OpenSSL_FOUND)
+  target_compile_definitions(fugue-helper-serve-flags-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+  target_link_libraries(fugue-helper-serve-flags-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+target_compile_options(fugue-helper-serve-flags-test PRIVATE -Wall -Wextra)
+add_test(NAME serve-flags COMMAND fugue-helper-serve-flags-test)
+
 # The chunked upload (src/upload.h) behind the helper's door (src/http_gate.h), on loopback: no engine.
 add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp src/upload.h src/http_gate.h src/runpod_idle.h src/sha256.h)
 target_include_directories(fugue-helper-upload-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)

@@ -4,24 +4,29 @@
 # and makes the file `served` just before it says so), else serves.
 dir=${FAKE_SSH_DIR:?}
 # `--serve-http` alone is how the script asks which options there are: the usage, and a failure, as the real helper does. A helper of an earlier
-# release (the file helper-old) has no --upload-dir and refuses it as unknown.
+# release (the file helper-old) has no --upload-dir and refuses it as unknown; one of the release before the session options (helper-prev) has
+# --upload-dir but not --socket, --exit-on-stdin-eof and --idle-exit.
 old=; [ -f "$dir/helper-old" ] && old=1
+prev_release=; [ -f "$dir/helper-prev" ] && prev_release=1
 if [ $# -eq 1 ]; then
-  if [ -n "$old" ]; then
-    echo "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]" >&2
-  else
-    echo "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB]" >&2
+  base="usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]"
+  if [ -n "$old" ]; then echo "$base" >&2
+  elif [ -n "$prev_release" ]; then echo "$base [--upload-dir DIR] [--upload-max GB]" >&2
+  else echo "$base [--upload-dir DIR] [--upload-max GB] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]" >&2
   fi
   exit 2
 fi
 for a in "$@"; do
   if [ -n "$old" ] && [ "$a" = "--upload-dir" ]; then echo "fugue-helper: unknown option --upload-dir" >&2; exit 2; fi
+  if { [ -n "$old" ] || [ -n "$prev_release" ]; } && { [ "$a" = "--socket" ] || [ "$a" = "--exit-on-stdin-eof" ] || [ "$a" = "--idle-exit" ]; }; then echo "fugue-helper: unknown option $a" >&2; exit 2; fi
 done
-port=; keyfile=
+port=; keyfile=; socket=; eof=
 prev=
 for a in "$@"; do
   [ "$prev" = "--port" ] && port=$a
   [ "$prev" = "--key-file" ] && keyfile=$a
+  [ "$prev" = "--socket" ] && socket=$a
+  [ "$a" = "--exit-on-stdin-eof" ] && eof=1
   prev=$a
 done
 # One file per start (helper.<time>.<pid>.log), so two helpers started at once do not interleave their lines.
@@ -30,13 +35,17 @@ done
   echo "key-mode: $(stat -c %a "$keyfile")"
   echo "key: $(cat "$keyfile")"
   echo "pid: $$"
+  echo "socket-folder-mode: $(stat -c %a "${socket%/*}" 2>/dev/null)"
 } > "$dir/helper.$(date +%s%N).$$.log"
 mode=$(cat "$dir/helper-mode" 2>/dev/null || echo serve)
 case $mode in
   busy) echo "fugue-helper: cannot listen on 127.0.0.1:$port" >&2; exit 1 ;;
   busy-once) if [ ! -f "$dir/helper-busy-done" ]; then : > "$dir/helper-busy-done"; echo "fugue-helper: cannot listen on 127.0.0.1:$port" >&2; exit 1; fi ;;
-  silent) exec sleep 600 ;;
+  silent) if [ -n "$eof" ]; then exec cat >/dev/null; fi; exec sleep 600 ;; # never serves, but ends with its stdin when it has it
   slow) sleep 0.4; : > "$dir/served" ;;
 esac
-echo "fugue-helper: serving http://127.0.0.1:$port/fugue/v1/ (models: 1 roots)" >&2
+if [ -n "$socket" ]; then echo "fugue-helper: serving unix:$socket (models: 1 roots)" >&2
+else echo "fugue-helper: serving http://127.0.0.1:$port/fugue/v1/ (models: 1 roots)" >&2; fi
+# --exit-on-stdin-eof: the helper has the session's stdin and ends when it closes (it reads and drops what comes).
+if [ -n "$eof" ]; then cat >/dev/null; echo "stdin closed" > "$dir/helper-stdin-closed"; exit 0; fi
 exec sleep 600
