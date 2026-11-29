@@ -113,9 +113,13 @@ private slots:
         }
         QCOMPARE(templates.find("music")->family, QString("audio"));
         // Describe Image's own family (#194) stays out of Enhance Prompt's list, and the reverse.
-        for (const QString id : {"image-prompt", "caption", "detailed-description", "tag-list"})
+        for (const QString id : {"image-prompt", "caption", "style", "detailed-description", "tag-list"})
             QCOMPARE(templates.find(id)->family, QString("describe"));
         QVERIFY(!templates.ids(promptFamilies()).contains("caption"));
+        // The style template (Describe Image 1.1.0) is a describe choice and never names a subject.
+        QVERIFY(templates.ids({"describe"}).contains("style"));
+        QVERIFY(!templates.ids(promptFamilies()).contains("style"));
+        QVERIFY(templates.find("style")->system.contains("Never name or describe the subject"));
         QVERIFY(templates.ids(promptFamilies()).contains("detailed"));
         QCOMPARE(templates.ids({"describe"}).first(), QString("image-prompt"));
         QVERIFY(!styleSummary(templates, promptFamilies()).contains("tag-list"));

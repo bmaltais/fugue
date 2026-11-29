@@ -568,7 +568,9 @@ There is one list of named inputs per node type and no separate "parameter" kind
 Node types use semver:
 
 - patch: no change to inputs, outputs or results.
-- minor: a new optional input with a default, or a new output.
+- minor: a new optional input with a default, or a new output; also a new choice of a text input that
+  templates may use (Describe Image's `style` list, 1.1.0), so that an older Fugue leaves such a template out
+  ([11.10](#1110-templates)) instead of failing it as invalid.
 - major: a renamed or removed input or output, a changed type, or changed results for the same
   inputs.
 
@@ -5140,7 +5142,7 @@ once and stops on close). Zoomed out, the slot is the label ("Video · 0:04") as
   Advanced a language, model, seed; outputs the answer as `text`, with `seed` and `model`), a thin node
   on `text.generate` with the image (8.1), the same kernel as Enhance Prompt: the style is a prompt
   template of the family `describe` (`src/prompts/describe.json`: `image-prompt`, `caption`,
-  `detailed-description`, `tag-list` and `song-prompt` (the music that suits a picture, for Generate Song); a file in the data folder's prompts folder with `"family":
+  `style` (only the visual style as one short phrase, never the subject; since node version 1.1.0), `detailed-description`, `tag-list` and `song-prompt` (the music that suits a picture, for Generate Song); a file in the data folder's prompts folder with `"family":
   "describe"` adds one), the question sent with the picture is fixed ("Describe this picture."), the
   answer is stripped to the bare text as Enhance Prompt's is, and it never thinks. Enhance Prompt lists the
   families image, video and audio, Describe Image only `describe`; a style of the other node's family
