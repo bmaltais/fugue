@@ -1,0 +1,26 @@
+{
+  "manifest": 1,
+  "id": "fugue/choose-images",
+  "version": "1.0.0",
+  "name": "Choose Images",
+  "description": "Stops the run here and shows the pictures in a grid. Click the ones you want and press Continue: only those go on, as a list (one picture when you pick one). Everything before it comes from the cache, so Continue runs only what follows, with the same seeds. Picks are remembered by picture content: a rerun that makes the same pictures keeps them, and a changed picture is not picked. Bypassed, it passes every picture on. From the command line it fails with needs_person unless --continue-pauses is given, which passes every picture on.",
+  "category": "Image",
+  "keywords": ["choose", "pick", "select", "images", "chooser", "picker", "filter", "pause", "approve", "batch", "continue"],
+  "sink": true,
+  "view_only": true,
+  "shows": ["images"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "images", "type": "image", "label": "Images", "list": true, "min_items": 1,
+     "description": "The pictures to choose from: one picture, a list, or several links (joined in link order)."},
+    {"name": "mode", "type": "text", "label": "Mode", "default": "Always pause", "choices": ["Always pause", "Keep last pick"],
+     "description": "Always pause stops every run until you press Continue. Keep last pick passes on the pictures you picked, without stopping, while they are still among the pictures it gets."},
+    {"name": "picks", "type": "text", "label": "Picks", "default": "[]", "internal": true,
+     "description": "The content hashes of the picked pictures (a JSON list), set by clicking them."},
+    {"name": "resume", "type": "text", "label": "Resume", "default": "", "internal": true,
+     "description": "Set by a run: continue (pass everything on), stored (use the stored answer) or fail (needs_person)."}
+  ],
+  "outputs": [
+    {"name": "images", "type": "image", "label": "Images", "list": true}
+  ]
+}

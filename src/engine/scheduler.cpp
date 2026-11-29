@@ -170,6 +170,7 @@ struct NodeRun {
     Phase phase = Phase::Waiting;
     NodeState state = NodeState::Stale;
     QString reason; // why it was skipped
+    QJsonArray held; // waiting_for_you: the content hashes of what the node holds (Pause: its value, Choose Images: each picture)
     Error error;
 
     Values inputs;
@@ -571,6 +572,8 @@ private:
             }
             if (!n.reason.isEmpty())
                 node.insert("reason", n.reason);
+            if (!n.held.isEmpty())
+                node.insert("held", n.held);
             if (n.state == NodeState::Error)
                 node.insert("error", n.error.toJson());
             nodes.insert(path, node);
@@ -901,6 +904,9 @@ private:
                 const NodeRun &d = *m_nodes.constFind(dep);
                 if (d.state == NodeState::Skipped && d.reason == QLatin1String("upstream_muted"))
                     return skip(n, QStringLiteral("upstream_muted"));
+                // The run ended at a Pause or Choose Images upstream (#784): what follows is not run, and says why, through an optional input too.
+                if (d.state == NodeState::Skipped && d.reason == QLatin1String("waiting_for_you"))
+                    return skip(n, QStringLiteral("waiting_for_you"));
             }
         if (!n.type) {
             Error error = nodeError(QStringLiteral("unknown_node_type"),
@@ -2187,7 +2193,9 @@ private:
     Value resolveValue(NodeRun &n, const InputSpec &spec, const InputValue &written, bool &unknown) {
         switch (written.kind()) {
         case InputValue::Kind::Literal:
-            if (n.node->overridden.contains(spec.name)) // a held seed: the value this node used, as a drawn one is (CompiledNode::overridden)
+            // A held seed: the value this node used, as a drawn one is (CompiledNode::overridden). A node's own answer (Pause's approved and
+            // resume, Choose Images' picks) is not a drawn or held value: run.json does not record it (#784).
+            if (n.node->overridden.contains(spec.name) && !spec.internal)
                 n.autoValues.insert(spec.name, written.literal());
             return Value(written.literal());
         case InputValue::Kind::Resource:
@@ -3143,7 +3151,13 @@ private:
     // What a sink shows: its inputs as resolved (Preview's whole result; Compare Images' A and B
     // beside its outputs). Other nodes show nothing of their own (their outputs are what they have).
     static QJsonObject shownBy(const NodeRun &n) {
-        return n.node && n.node->sink ? valuesJson(n.inputs) : QJsonObject();
+        if (!n.node || !n.node->sink)
+            return {};
+        Values shown = n.inputs;
+        if (n.type && !n.type->shows.isEmpty())
+            for (auto it = shown.begin(); it != shown.end();)
+                it = n.type->shows.contains(it.key()) ? std::next(it) : shown.erase(it);
+        return valuesJson(shown);
     }
 
     bool checkOutputs(const NodeRun &n, Values &outputs, Error &bad) const {
@@ -3213,6 +3227,8 @@ private:
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
+        } else if (error.code == QLatin1String("waiting_for_you")) {
+            wait(n, error);
         } else if (error.code == QLatin1String("blob_missing") && remakeKept(n, error)) {
             // the nodes that made its kept inputs run again; it waits for them
         } else {
@@ -3320,6 +3336,37 @@ private:
         n.state = NodeState::Skipped;
         n.reason = reason;
         emitEvent({{"event", "node.skipped"}, {"node", n.path}, {"reason", reason}});
+    }
+
+    // A Pause or Choose Images has no answer (#784): the run ends at the node. It is skipped, not failed, so the run's status stays ok, and
+    // what follows is skipped with the same reason. Nothing is cached for it: its answer, once given, changes its key.
+    void wait(NodeRun &n, const Error &error) {
+        dropLink(n);
+        n.phase = Phase::Finished;
+        n.state = NodeState::Skipped;
+        n.reason = QStringLiteral("waiting_for_you");
+        n.held = error.valid;
+        n.shown = shownBy(n);
+        m_outcome.waiting.append(n.path);
+        // What this run drew for the nodes before it (a randomized seed, run.json `auto`): a client that resumes writes these back as
+        // overrides, so Continue makes the pictures that were looked at and not new ones.
+        QJsonObject resolved;
+        QSet<QString> seen;
+        QStringList pending = n.dependencies; // the node's own values (its answer) are not what was drawn before it
+        while (!pending.isEmpty()) {
+            const QString path = pending.takeLast();
+            if (seen.contains(path))
+                continue;
+            seen.insert(path);
+            const NodeRun &at = m_nodes[path];
+            if (!at.autoValues.isEmpty())
+                resolved.insert(path, at.autoValues);
+            pending += at.dependencies;
+        }
+        QJsonObject event{{"event", "node.waiting"}, {"node", n.path}, {"held", n.held}};
+        if (!resolved.isEmpty())
+            event.insert("auto", resolved);
+        emitEvent(withShown(event, n.shown));
     }
 
     void stale(NodeRun &n) {

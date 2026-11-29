@@ -559,7 +559,7 @@ Reply appRun(const Command &command, Context &context) {
     if (!allowRemote)
         return Reply::failure(allowRemote.errors());
     installStopHandlers();
-    const Result<RunFolder> folder = startBoundRun(*bound, loaded->file, context, *allowRemote);
+    const Result<RunFolder> folder = startBoundRun(*bound, loaded->file, context, *allowRemote, CompileSettings{{}, {}, {}, command.pauses()});
     if (!folder)
         return Reply::failure(folder.errors());
     const canvas::BatchRunResult result = waitForRun(*folder, context, [&context](const QJsonObject &event) {

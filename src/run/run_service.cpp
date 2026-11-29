@@ -752,7 +752,7 @@ public:
         const Result<RunFolder> folder = RunFolder::open(m_context.runsRoot, id);
         if (!folder)
             return;
-        static const QStringList kinds{"node.done", "node.cached", "node.skipped", "node.error", "run.done"};
+        static const QStringList kinds{"node.done", "node.cached", "node.waiting", "node.skipped", "node.error", "run.done"};
         for (const QJsonObject &e : folder->events())
             if (kinds.contains(e.value("event").toString()))
                 emit event(id, withThumbnails(e));
@@ -833,7 +833,7 @@ private:
     // into the registry runs do not use, so a run under way keeps its providers.
     Compilation compileRequest(const RunRequest &request) {
         refill(m_compileRegistry, m_compileTypes);
-        return compileForRun(request.document, m_compileRegistry, {request.target, {}, request.entered, request.from, request.overrides, {}},
+        return compileForRun(request.document, m_compileRegistry, {request.target, {}, request.entered, request.from, request.overrides, {}, request.pauses},
                              runCompileSetup(m_setup.registerProviders, m_trust, m_setup.activeCanvas));
     }
 
@@ -962,7 +962,8 @@ private:
             m_itemThumbs.clear();
         QJsonObject thumbnails;
         // A live frame is made for a hidden picture too: the card shows it while the node runs.
-        if (kind != QLatin1String("node.preview") && skip.contains(e.value("node").toString()))
+        // A node waiting for you shows its pictures whatever the picture mode says: they are what is picked from (#784).
+        if (kind != QLatin1String("node.preview") && kind != QLatin1String("node.waiting") && skip.contains(e.value("node").toString()))
             return e;
         if (kind == QLatin1String("node.preview")) {
             QJsonObject image = e.value("image").toObject();
@@ -972,7 +973,8 @@ private:
             const QString dir = m_activeFolder ? m_activeFolder->path() + QStringLiteral("/previews") : m_thumbnails;
             if (const QJsonObject t = thumbnailOf(image, dir); !t.isEmpty())
                 thumbnails.insert("preview", t);
-        } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.item")) {
+        } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.item") ||
+                   kind == QLatin1String("node.waiting")) { // a waiting node shows what it holds (9.10)
             // A sink with outputs (Compare Images) shows its inputs beside them: those thumbnails
             // come as `inputThumbnails`, so they never stand in for an output's.
             QJsonObject inputThumbnails;

@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import Fugue
-import "../kit"
 
 // Where a node runs (#405, spec 8.3), as a mark in its header's meta row (docs/ui-ergonomics.md 2026-11-28 "Run on from the node's header"): the
 // kind's glyph, `monitor` this computer, `server` a paired host, `cloud` a RunPod pod or a service (never `pin`: that means Pin in place). It

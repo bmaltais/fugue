@@ -1,0 +1,25 @@
+{
+  "manifest": 1,
+  "id": "fugue/pause",
+  "version": "1.0.0",
+  "name": "Pause",
+  "description": "Stops the run here so you can look at a value before the rest of the workflow runs. The node shows what it holds; press Continue and it passes the value on unchanged. Everything before it comes from the cache, so Continue runs only what follows, with the same seeds. If the value changes (an edit upstream) the node pauses again. Bypassed, it passes its input on. From the command line it fails with needs_person unless --continue-pauses is given.",
+  "category": "Basic",
+  "keywords": ["pause", "stop", "wait", "approve", "continue", "check", "look", "review", "gate", "breakpoint"],
+  "sink": true,
+  "view_only": true,
+  "shows": ["value"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "value", "type": "any", "label": "Value", "takes_list": true},
+    {"name": "mode", "type": "text", "label": "Mode", "default": "Always pause", "choices": ["Always pause", "Keep last approval"],
+     "description": "Always pause stops every run until you press Continue. Keep last approval passes the value on without stopping while it is the one you approved, and stops when it changes."},
+    {"name": "approved", "type": "text", "label": "Approved", "default": "", "internal": true,
+     "description": "The content hash of the value you approved, set by Continue."},
+    {"name": "resume", "type": "text", "label": "Resume", "default": "", "internal": true,
+     "description": "Set by a run: continue (pass everything on), stored (use the stored answer) or fail (needs_person)."}
+  ],
+  "outputs": [
+    {"name": "value", "type": "any", "label": "Value", "follows": ["value"]}
+  ]
+}

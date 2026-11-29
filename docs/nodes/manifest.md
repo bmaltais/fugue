@@ -54,6 +54,7 @@ what you need to write one.
 | `description`, `keywords`, `aliases` | Search. `aliases` are old ids this node answers to after a rename. |
 | `sink` | The node is an end of a graph (it saves or shows something). Default false. |
 | `view_only` | Needs `sink`. The sink only shows (Compare Images) and writes nothing. Inside a group such a sink is kept as a plain node when a node that stays reads one of its outputs; any other sink inside a group is dropped, and what read its outputs sees them as empty (spec 5.5). Default false. |
+| `shows` | A sink: the inputs it reports as what it shows (`shown` in the events and run.json), by name; empty is all of them. Pause and Choose Images show only the value they hold. |
 | `deterministic` | Default true: the same inputs give the same outputs, so a result is cached. Set false when the answer changes (a clock, a counter, the web); Fugue then runs it every time. |
 | `runtime` | `{"kind": "command", "entry": "./run.sh"}` plus `mode`, `idle_timeout_s`, `timeout_s` ([persistent](persistent.md), [protocol](protocol.md)). |
 | `inputs`, `outputs` | Lists; may be empty. |
@@ -78,6 +79,7 @@ and in `fugue pack list`. It never stops Fugue.
 | `choices` | Allowed values of a `text` input; it becomes a choice. |
 | `widget` | One of the set below. |
 | `section`, `advanced` | Group inputs on the node face; `advanced` ones start folded. |
+| `internal` | Built-in nodes only. The face draws no row for the input: the node's own controls or a run write it (Pause's `approved`, Choose Images' `picks`). The value is kept in the file and reaches the kernel and the key like any input. |
 | `over` | With widget `mask` or `paint`: the name of the `image` input of this node it is painted over. |
 | `role` | `"mask"` on an `image` input that takes a mask (a one-channel image, 1 is the part to change). Only marks the port; an image still connects to it. Any other value is an error. |
 

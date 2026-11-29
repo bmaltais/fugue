@@ -39,6 +39,9 @@ struct Command {
 
     bool has(const QString &option) const { return options.contains(option); }
     QString value(const QString &option) const { return options.value(option).value(0); }
+    // What a Pause or Choose Images with no stored answer does in this command's runs (CompileOptions::pauses, #784): a command line has
+    // no person to wait for, so it fails with `needs_person`, unless --continue-pauses passes everything on.
+    QString pauses() const { return has("continue-pauses") ? QStringLiteral("continue") : QStringLiteral("fail"); }
 };
 
 // A command that has a handler, as the table of 13.1 holds it: its canonical name and the options

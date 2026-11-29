@@ -118,6 +118,9 @@ class AppView : public QObject {
     // The shown take's results (the same shape as `results`) and its quiet line of inputs.
     Q_PROPERTY(QVariantList shownResults READ shownResults NOTIFY runChanged)
     Q_PROPERTY(QString shownInputs READ shownInputs NOTIFY runChanged)
+    // The run ended at a Pause or Choose Images (9.10), waiting for you: {node (path id), kind ("pause" or "choose"), text (what Pause holds,
+    // when it is text), items [{url, picked}] (Choose Images' pictures), say (what it asks), enabled (Continue can act)}; empty otherwise.
+    Q_PROPERTY(QVariantMap waiting READ waiting NOTIFY runChanged)
     // The newest step picture of the run going ("" when none): what a Sampler's preview gives while it works.
     Q_PROPERTY(QString liveFrame READ liveFrame NOTIFY progressChanged)
     // Something is shown of a finished run (results, an error) or the strip has takes, and no run of this tab goes: Clear can act.
@@ -197,6 +200,11 @@ public:
     QVariantList shownResults() const;
     QString shownInputs() const;
     QString liveFrame() const { return m_state.value(m_tab).liveFrame; }
+    QVariantMap waiting() const;
+    // A click on picture `index` of the waiting Choose Images: picks it, or takes the pick back (the pick lives in this tab, for the next Continue).
+    Q_INVOKABLE bool togglePick(int index);
+    // Continue: the same run again from the waiting node, with the answer and what the run drew before it (9.10); returns the run id, or empty.
+    Q_INVOKABLE QString continueWaiting();
     bool canClear() const;
     bool canRepeat() const;
     bool repeatWaits() const;
@@ -387,6 +395,24 @@ private:
         QList<Take> takes; // newest first, at most maxTakes
         QString pinned;    // the run the person picked, or empty to follow the newest
         QString liveFrame;
+        // The run ended at a Pause or Choose Images (9.10): the request that run was started with (Continue starts it again from the node),
+        // what the node holds and which pictures are picked.
+        struct Waiting {
+            QString node, kind, text;
+            QStringList held;
+            QStringList urls;
+            QStringList picked;
+            QJsonObject resolved; // node.waiting's `auto`
+            Document document; // the bound copy the run was started with (its `extra` is kept for the take); Continue binds the form again
+            QString workflow;
+            QMap<QString, QJsonValue> seeds; // the seeds the run used, by form key: Continue binds those, not new ones
+            bool valid() const { return !node.isEmpty(); }
+        };
+        Waiting waiting;
+        QJsonObject answers; // given in this take: {node path: {"input": "approved"|"picks", "value"}}; every later Continue and Live run sends them
+        Document lastDocument; // what run() started: the bound copy, and the file it came from
+        QString lastWorkflow;
+        QMap<QString, QJsonValue> lastSeeds; // the seeds the last run() bound
         QString live = QStringLiteral("off"); // Live (#471): "off", "live" or "repeat"
         bool liveDirty = false;               // an input changed (or the last run ended in Repeat) and a run is owed
         QString storedFor;                    // the file the takes of History were read for

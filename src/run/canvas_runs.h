@@ -84,6 +84,8 @@ class CanvasRuns : public QObject {
     Q_PROPERTY(QVariantMap downloadQuestion READ downloadQuestion NOTIFY downloadQuestionChanged)
     // How many runs one start makes, 1 to maxBatch (#60).
     Q_PROPERTY(int batch READ batch WRITE setBatch NOTIFY batchChanged)
+    // How many nodes of the shown workflow the last run ended at (Pause, Choose Images: waiting for you, 9.10); the run pill says so.
+    Q_PROPERTY(int waitingCount READ waitingCount NOTIFY waitingChanged)
 
 public:
     // `registry` tells which inputs are image files (a Load Image's) for their thumbnails.
@@ -102,6 +104,7 @@ public:
     int activeItems() const { return m_activeItems; }
     QString activeMessage() const { return m_activeMessage; }
     QStringList runningNodes() const;
+    int waitingCount() const;
     QVariantList runningWires() const;
     QVariantList errors() const;
     QString lastStatus() const;
@@ -126,6 +129,14 @@ public:
     Q_INVOKABLE QString runToSelected();
     // Run from here (spec 3.4): the selected node and the sinks after it, the nodes before it held as their shown results.
     Q_INVOKABLE QString runFromSelected();
+    // A click on picture `index` of a waiting Choose Images node's strip (#784): picks it, or takes the pick back. The pick is written in the
+    // node (`picks`, by the picture's content hash), so it is in the file and a rerun that makes the same pictures keeps it. False when
+    // the node is not waiting or has no such picture.
+    Q_INVOKABLE bool togglePick(const QString &node, int index);
+    // Continue (9.10): the answer is written in the waiting node (Pause: the hash of what it shows; Choose Images: the picks, or the one
+    // picture there is), and Run from here is queued on it with the answer used for that run. Everything before the node is the cache, and
+    // the seeds before it are held at the values they had. Returns the run id; empty when the node is not waiting or has no answer.
+    Q_INVOKABLE QString continueNode(const QString &node);
     Q_INVOKABLE void cancel();
     // Shows the results of a run that ended on the nodes of the shown workflow, as they were when it
     // ended (the Queue area's history): `workflow` is the file the run started from. False,
@@ -171,6 +182,7 @@ signals:
     void finished(const QString &run, const QString &status);
     void checkApplied();
     void inputPreviewed(const QString &node);
+    void waitingChanged();
 
 private:
     // One item of a node whose result is a list (2.7, 12.7): what its thumbnail strip and its slot show.
@@ -180,6 +192,7 @@ private:
         QString imagePath;  // the full file behind it
         QString file;       // the file a sink wrote for it, named under the picture
         QString text;       // a text, a number or a media label, when it has no picture
+        QString hash;       // its content hash, when the node it belongs to is waiting (what a pick is written as)
         int width = 0;
         int height = 0;
         QVariantMap media;  // a video or a sound: its player
@@ -195,6 +208,11 @@ private:
         QString notice; // a check's word on why the node cannot run now, and the fix (8.5)
         QString runsOn; // "<service> (<host>)" when a check routed the node off this machine (#404)
         QString predictedSize; // "1024 × 1024": the size its picture will have, from the check (#601); empty when not known
+        QJsonObject sent;      // a waiting node: the seed literals (Increment, fixed) the paused run was started with, {node: {input: value}}
+        QJsonObject atPause;   // and the document's seed literals when it paused (after Increment advanced them): unchanged means held
+        QString continuing;    // the run a Continue started from this node, until an event of the node says where it is
+        QJsonObject resolved;  // a waiting node (9.10): what the run drew before it, {path: {input: value}} (node.waiting's `auto`)
+        QStringList held;      // a waiting node (9.10): the content hashes of what it holds, in item order
         QList<ItemView> items; // the items of a list result, or empty for a single value; the strip needs two or more
         bool itemsStale = false; // `items` are the last run's: the first item event or progress of this run makes them placeholders
         int runningItem = -1;    // the item being made now, or -1
@@ -234,9 +252,18 @@ private:
     QString rowFor(const QString &key) const;
     QString keyFor(const QString &node) const;
     static qreal progressOf(const NodeView &view);
-    QString startRun(const QString &target, bool first, const QString &from = {});
+    QString startRun(const QString &target, bool first, const QString &from = {}, const QList<fugue::InputOverride> &extra = {},
+                     const QJsonObject &resolved = {}, bool once = false);
     QString startOne(const QString &tab, const QString &target, bool first, const QString &from,
-                     const WidgetEdit::HeldSeeds &toHold);
+                     const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {});
+    // The hashes picked on a waiting node, read from its `picks` input.
+    QStringList picksOf(const QString &row) const;
+    int m_waitingTold = 0;
+    bool m_startingContinue = false;
+    QHash<QString, QJsonObject> m_sentSeeds; // run id -> the seed literals it was started with
+    QSet<QString> m_continueRuns;            // the runs a Continue started
+    QHash<QString, bool> m_continued;         // tab -> the last run there was a Continue that ended ok: its check uses the same answers
+    void noteWaiting();
     QString currentTab() const;
     void onEvent(const QString &run, const QJsonObject &event);
     void onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors);
@@ -283,6 +310,7 @@ private:
         QString labelA, labelB;   // what produced A and B: the linked node's title
         QString imageFile;        // the image file its file input names
         QString resultFrom;       // a group instance: the path id of the inner node whose image output it shows
+        QString waits;            // Pause ("pause") or Choose Images ("choose"): the run can end at it (#784)
         bool crops = false;       // Crop: its slot shows the picture arriving at its input, under the frame (#73)
         QString paintsOver;       // a node with a mask widget over an image input (Paint Mask): that input's name
         QString cropFrom;         // the path id of the node that feeds the followed input, if one does

@@ -63,7 +63,7 @@ QString humanError(const Error &error) {
 
 const char *helpText =
     "usage: fugue <command> [--json]\n"
-    "  run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--on <name|local|auto>] [--fetch-missing] [--allow-remote <provider>] [--set <node>.<input>=<value>]\n"
+    "  run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--on <name|local|auto>] [--fetch-missing] [--continue-pauses] [--allow-remote <provider>] [--set <node>.<input>=<value>]\n"
     "  validate <file> | compile <file>\n"
     "  workflow new <file> [--template <id>] | workflow describe|export|run|validate|compile <file> | workflow prepare <file> [--on <name>]\n"
     "  runs list | runs status|events|result|cancel <run-id>\n"
@@ -88,7 +88,7 @@ const char *helpText =
     "      | canvas layer move <id> <layer>... --to <position> | canvas undo|redo <id>   (a layer is its position, 0 the bottom, or its name)\n"
     "  canvas resize <id> --to <x>,<y>,<w>,<h> [--fill edge-blur|edge|gray|transparent] [--blur <px>]   (grow, shift or cut the canvas; the rectangle is in the old canvas's pixels)\n"
     "  skill install|uninstall [--target agents|claude|all] [--dry-run] [--force]\n"
-    "  app list | app info <id|file> | app run <id|file> [--input <key>=<value>|<key>=@<file>]... [--out <dir>]   (an app: a workflow with an app block; prints the files it made)\n"
+    "  app list | app info <id|file> | app run <id|file> [--input <key>=<value>|<key>=@<file>]... [--out <dir>] [--continue-pauses]   (an app: a workflow with an app block; prints the files it made)\n"
     "  app export <id|file> <file.fugueapp>   (the app as a bundle: its packs and sample files in it, models as references)\n"
     "  cache status | cache clear [--kind results|thumbnails|runs|all] [--workflow <file>] [--node <id>]\n"
     "      [--older-than <age, 30d>] [--dry-run]\n"

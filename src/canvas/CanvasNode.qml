@@ -31,7 +31,7 @@ Item {
     required property var outputs
     required property string color // layout color: a theme role, or empty
     required property bool pinned
-    required property string runState // "", cached, stale, running, frozen, error, skipped
+    required property string runState // "", cached, stale, running, frozen, error, skipped, waiting
     required property real progress
     required property real seconds
     required property string error
@@ -50,6 +50,8 @@ Item {
     required property var items            // a list result's items (2.7): [{state, thumbnail, text}], two or more, else empty
     required property int item             // the item the card shows, 0-based (layout.nodes.<id>.item)
     required property rect stripRect       // where the strip of items sits, from the node's top left
+    required property rect actionRect      // where the row of a node the run ended at sits (Continue, 9.10), from the node's top left
+    required property var action           // that row: {text, label, enabled}, else empty
     required property string thumbnailText // in the image's place (a shown text, a label)
     required property bool thumbnailDim    // half strength: a placeholder, or the last run's while running
     required property var compare          // Compare Images: its result's pictures (#62), else empty
@@ -210,6 +212,7 @@ Item {
                                                : node.runState === "running" ? "loader-circle"
                                                : node.runState === "frozen" ? "snowflake"
                                                : node.runState === "error" ? "triangle-alert"
+                                               : node.runState === "waiting" ? "pause"
                                                : node.runState === "skipped" ? "skip-forward" : ""
             readonly property string caption: node.missing ? ""
                                             : bypassed ? qsTr("Bypassed")
@@ -219,6 +222,7 @@ Item {
                                             : node.runState === "cached" && node.seconds >= 0
                                               ? formatSeconds(node.seconds)
                                             : node.runState === "frozen" ? qsTr("Frozen")
+                                            : node.runState === "waiting" ? qsTr("Waiting for you")
                                             : node.runState === "skipped" ? qsTr("Skipped")
                                             : node.runState === "error" ? ""
                                             : node.predictedSize
@@ -264,7 +268,7 @@ Item {
                 }
             }
             onCompactChanged: syncCompact()
-            Component.onCompleted: { syncCompact(); syncStrip() }
+            Component.onCompleted: { syncCompact(); syncStrip(); syncAction() }
             // Under the card: its soft shadow (the look's level 1, 2 selected), a 9-slice made once.
             Component {
                 id: underParts
@@ -749,8 +753,36 @@ Item {
                     items: node.items
                     current: node.item
                     full: face.full
+                    // A node the run ended at (Choose Images, 9.10): the check in a cell's corner picks it; a click elsewhere on the cell shows it.
+                    pickable: node.runState === "waiting" && node.items.length > 0 && node.items[0].picked !== undefined
                     onSelected: index => node.canvasModel.setItem(node.nodeId, index)
+                    onPickToggled: index => App.runs.togglePick(node.nodeId, index)
                     onPressed: node.canvasModel.select([node.nodeId])
+                }
+            }
+            // The run ended at this node (9.10): what it asks of you and Continue, under the picture and its strip. Made only for such a node.
+            property Item actionRow: null
+            readonly property bool hasAction: node.runState === "waiting" && node.actionRect.width > 0 && !node.collapsed
+            function syncAction() {
+                if (hasAction && !actionRow) {
+                    actionRow = actionComponent.createObject(face)
+                } else if (!hasAction && actionRow) {
+                    actionRow.destroy()
+                    actionRow = null
+                }
+            }
+            onHasActionChanged: syncAction()
+            Component {
+                id: actionComponent
+                NodeAction {
+                    objectName: "nodeAction"
+                    x: node.actionRect.x
+                    y: node.actionRect.y
+                    width: node.actionRect.width
+                    height: node.actionRect.height
+                    look: node.look
+                    action: node.action
+                    onContinued: App.runs.continueNode(node.nodeId)
                 }
             }
             // The resize marks (#49, #63): every corner resizes, and all four show their mark while

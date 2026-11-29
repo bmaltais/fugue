@@ -16,7 +16,9 @@ Item {
     readonly property int errorCount: runs.errors.length
     property bool listOpen: false
 
-    visible: runs.busy || errorCount > 0
+    // The run ended at a Pause or Choose Images (9.10): not busy, not failed, waiting for you.
+    readonly property bool waiting: !runs.busy && errorCount === 0 && runs.waitingCount > 0
+    visible: runs.busy || errorCount > 0 || waiting
     width: box.width
     height: box.height + (list.visible ? list.height + u : 0)
     onErrorCountChanged: if (errorCount === 0) listOpen = false
@@ -51,8 +53,8 @@ Item {
                 id: pillMark
                 anchors.verticalCenter: parent.verticalCenter
                 look: pill.look
-                name: pill.runs.busy ? "loader-circle" : "triangle-alert"
-                color: pill.runs.busy ? pill.look.accent : pill.look.error
+                name: pill.runs.busy ? "loader-circle" : pill.waiting ? "pause" : "triangle-alert"
+                color: pill.runs.busy || pill.waiting ? pill.look.accent : pill.look.error
                 RotationAnimator on rotation {
                     running: pill.runs.running
                     // A stopped animator leaves the angle it reached: the warning that follows would stay tilted.
@@ -72,6 +74,7 @@ Item {
                                            ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.itemText() + pill.percent(pill.runs.progress)
                                            : qsTr("Running"))
                       : pill.runs.busy ? qsTr("Waiting for the GPU")
+                      : pill.waiting ? qsTr("Waiting for you")
                       : qsTr("%n errors", "", pill.errorCount)
                 textFormat: Text.PlainText
                 color: pill.look.text

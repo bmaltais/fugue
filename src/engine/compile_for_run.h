@@ -52,6 +52,7 @@ struct RunCompileRequest {
     QString from;     // "run from here": a path id (CompileOptions::from)
     QList<InputOverride> overrides; // CompileOptions::overrides
     QString runOn;    // `--on`: replaces the workflow's "Run on" (graph.run_on) for this compile; "auto" clears it
+    QString pauses;   // CompileOptions::pauses
 };
 
 // `registry` gets the providers (Registry::setProviders), so pass one a run does not use at

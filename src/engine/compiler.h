@@ -177,6 +177,10 @@ struct CompileOptions {
     // is the error `usage`, and an input the node does not have (nor a group instance exposes) `unknown_input`, as in the
     // document.
     QList<InputOverride> overrides;
+    // What a Pause or Choose Images that has no stored answer does (spec 14.1, #784): "" waits for a person (the run ends at the node,
+    // `waiting_for_you`), "fail" fails it with `needs_person` (the command line), "continue" passes everything on. It is the value of the
+    // node's internal `resume` input for this compile only; the document is not changed.
+    QString pauses;
 };
 
 // What compiling gives: the compiled graph with the warnings found, or, when

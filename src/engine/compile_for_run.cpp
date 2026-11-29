@@ -28,6 +28,7 @@ Compilation compileForRun(const Document &document, Registry &registry, const Ru
     options.provider = request.provider;
     options.runOn = request.runOn;
     options.entered = request.entered;
+    options.pauses = request.pauses;
     options.overrides = request.overrides;
     if (setup.registerProviders)
         options.providers = registry.providerNames(); // without providers, a pin is not checked

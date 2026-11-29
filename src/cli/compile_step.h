@@ -22,6 +22,7 @@ struct CompileSettings {
     QString target;
     QString provider;
     QString runOn; // `--on <name|local|auto>`: replaces the workflow's "Run on" for this compile
+    QString pauses = QStringLiteral("fail"); // CompileOptions::pauses: a command line has no person to wait for (`--continue-pauses` says "continue")
 };
 
 // compileForRun (engine/compile_for_run.h) with the configured providers (registerProviders) and

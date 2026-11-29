@@ -19,7 +19,7 @@ struct Spec {
     Handler handler = nullptr; // null: a later milestone, parsed but not run
 };
 
-const Spec runSpec{1, 1, {"to", "provider", "on", "set", "sweep", "allow-remote"}, {"wait", "first", "fetch-missing", "use-on-disk", "no-use-on-disk"}, startRun};
+const Spec runSpec{1, 1, {"to", "provider", "on", "set", "sweep", "allow-remote"}, {"wait", "first", "fetch-missing", "use-on-disk", "no-use-on-disk", "continue-pauses"}, startRun};
 const Spec validateSpec{1, 1, {}, {"use-on-disk", "no-use-on-disk"}, validateWorkflow};
 const Spec compileSpec{1, 1, {}, {}, compileWorkflow};
 
@@ -65,7 +65,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
         {"app",
          {{"list", {0, 0, {}, {}, appList}},
           {"info", {1, 1, {}, {}, appInfo}},
-          {"run", {1, 1, {"input", "out", "allow-remote"}, {"use-on-disk", "no-use-on-disk"}, appRun}},
+          {"run", {1, 1, {"input", "out", "allow-remote"}, {"use-on-disk", "no-use-on-disk", "continue-pauses"}, appRun}},
           {"export", {2, 2, {}, {}, appExport}}}},
         {"cache",
          {{"status", {0, 0, {}, {}, cacheStatus}},

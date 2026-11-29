@@ -200,7 +200,7 @@ Plan graphToRun(const Command &command, Context &context) {
         *document = useOnDisk(*document, context);
     else
         notes = onDiskNotes(*document, context);
-    return {compileDocument(*document, context.registry, {command.value("to"), command.value("provider"), command.value("on")}),
+    return {compileDocument(*document, context.registry, {command.value("to"), command.value("provider"), command.value("on"), command.pauses()}),
             document->toJson(), notes};
 }
 
@@ -286,7 +286,7 @@ Reply startRun(const Command &command, Context &context) {
         if (!swapped)
             return Reply::failure(swapped.errors());
         const Document changed = withUses(*swapped, replacements);
-        ran = compileDocument(changed, context.registry, {command.value("to"), command.value("provider"), command.value("on")});
+        ran = compileDocument(changed, context.registry, {command.value("to"), command.value("provider"), command.value("on"), command.pauses()});
         if (!ran.ok())
             return Reply::failure(ran.errors());
         ranDocument = changed.toJson();

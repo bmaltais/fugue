@@ -94,6 +94,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case Pinned: return row.pinned;
     case ThumbnailRect: return row.thumbnail;
     case StripRect: return row.strip;
+    case ActionRect: return row.action;
     case Item: return m_canvas->item(row.id);
     case UpdateAvailable: return m_canvas->updateAvailable(row.id);
     case Category: return row.category;
@@ -134,6 +135,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case ErrorDetail: return run.errorDetail;
     case ErrorPack: return run.errorPack;
     case Items: return run.items;
+    case Action: return run.action;
     default: return {};
     }
 }
@@ -149,7 +151,7 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
             {NodePin, "nodePin"}, {RunCapabilities, "runCapabilities"},
-            {Items, "items"}, {Item, "item"}, {StripRect, "stripRect"}};
+            {Items, "items"}, {Item, "item"}, {StripRect, "stripRect"}, {ActionRect, "actionRect"}, {Action, "action"}};
 }
 
 LinkList::LinkList(CanvasModel *canvas) : QAbstractListModel(canvas), m_canvas(canvas) {}
@@ -641,6 +643,7 @@ qreal CanvasModel::autoWidth(const NodeRow &row, const Node &node) const {
 void CanvasModel::layOut(NodeRow &row) const {
     row.thumbnail = {};
     row.strip = {};
+    row.action = {};
     const Node node = m_document.graph.nodes.value(row.id);
     row.width = row.sized ? std::clamp(row.width, minWidth(), maxWidth()) : autoWidth(row, node);
     if (row.collapsed) {
@@ -689,10 +692,18 @@ void CanvasModel::layOut(NodeRow &row) const {
     if (m_registry)
         for (const UnusedInput &unused : unusedInputs(m_document.graph.nodes, m_document, *m_registry, node, row.specs))
             notUsed.insert(unused.input);
+    // An internal input (6.1, #784) has no row at all: the node's own controls write it.
+    for (const InputSpec &spec : row.specs)
+        if (spec.internal)
+            notUsed.insert(spec.name);
     const auto run = m_run.constFind(row.id);
     const bool hasThumbnail = run != m_run.constEnd() && !run->thumbnail.isEmpty();
     // A list result shows a strip of its items under the picture (12.7): a row of small squares, 6u high, 1u under the picture.
     const bool hasStrip = run != m_run.constEnd() && run->items.size() >= 2;
+    // The strip is 6u high; one with checks to pick by (Choose Images waiting, #784) is 12u, so a cell holds a 6u check and still shows the picture.
+    const auto stripUnits = [&](const QHash<QString, RunInfo>::const_iterator &at) {
+        return at != m_run.constEnd() && !at->action.isEmpty() && !at->items.isEmpty() && at->items.first().toMap().contains("picked") ? 12 : 6;
+    };
     const qreal maxTall = qRound(40 * unit());
     const qreal textWidth = row.width - 10 * unit(); // the well's inset and padding, both sides
     bool canGrow = hasThumbnail; // an item takes what a pinned height adds
@@ -807,14 +818,14 @@ void CanvasModel::layOut(NodeRow &row) const {
             row.thumbnail = QRectF(inset, top + m_padTop, width, height + extra);
             top = row.thumbnail.bottom();
             if (hasStrip) {
-                row.strip = QRectF(inset, top + unit(), width, qRound(6 * unit()));
+                row.strip = QRectF(inset, top + unit(), width, qRound(stripUnits(run) * unit()));
                 top = row.strip.bottom();
             }
             if (row.groupSize > 0)
                 top += m_rowHeight;
         } else if (hasStrip) {
             // No picture yet (the first items are still to come): the strip alone, under the rows.
-            row.strip = QRectF(m_thumbInset, top + m_padTop, row.width - 2 * m_thumbInset, qRound(6 * unit()));
+            row.strip = QRectF(m_thumbInset, top + m_padTop, row.width - 2 * m_thumbInset, qRound(stripUnits(run) * unit()));
             top = row.strip.bottom();
         } else if (grows && extra > 0) {
             // The last multiline input is taller; what is below it moves down, section headers too.
@@ -832,6 +843,11 @@ void CanvasModel::layOut(NodeRow &row) const {
                     below = true;
             }
             top += extra;
+        }
+        // The run ended at this node (Pause, Choose Images, #784): its count and Continue, in a row of their own under what it shows, 1u clear.
+        if (run != m_run.constEnd() && !run->action.isEmpty()) {
+            row.action = QRectF(m_thumbInset, top + unit(), row.width - 2 * m_thumbInset, qRound(8 * unit()));
+            top = row.action.bottom();
         }
         row.height = top + m_padBottom + (hasThumbnail || grows ? 0 : extra);
     };
@@ -852,6 +868,7 @@ bool CanvasModel::relayOut(int r, QList<int> roles, bool resized) {
     const qreal width = row.shownWidth(), height = row.height;
     const QRectF thumbnail = row.thumbnail;
     const QRectF strip = row.strip;
+    const QRectF action = row.action;
     QList<qreal> ys;
     for (const Port &port : row.inputs)
         ys << port.y;
@@ -873,6 +890,8 @@ bool CanvasModel::relayOut(int r, QList<int> roles, bool resized) {
         roles << NodeList::ThumbnailRect;
     if (strip != row.strip)
         roles << NodeList::StripRect;
+    if (action != row.action)
+        roles << NodeList::ActionRect;
     if (moved)
         roles << NodeList::Inputs << NodeList::Outputs;
     if (resized)
@@ -2067,6 +2086,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.errorDetail = state.value("errorDetail").toString();
     run.errorPack = state.value("errorPack").toMap();
     run.items = state.value("items").toList();
+    run.action = state.value("action").toMap();
     const RunInfo before = m_run.value(node);
     const bool previewChanged = before.thumbnail.isEmpty() != run.thumbnail.isEmpty()
                                 || before.thumbnailSize != run.thumbnailSize
@@ -2074,7 +2094,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
                  NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::PredictedSize, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect,
-                 NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect});
+                 NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
 }
