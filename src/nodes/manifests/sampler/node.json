@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/sampler",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "name": "Sampler",
   "description": "Denoises a latent with the model, following the conditioning: from noise for an Empty Latent or an Empty Video Latent (a clip), else from the latent given (a picture from VAE Encode, a clip from VAE Encode Video, or a sampled one), by the amount Denoise sets. A latent from VAE Encode with a mask is redrawn only where the mask is white; with Soft mask, gray in the mask is a strength.",
   "category": "Diffusion",
@@ -14,6 +14,8 @@
     {"name": "latent", "type": "fugue/latent", "label": "Latent"},
     {"name": "seed", "type": "number", "label": "Seed", "default": 0, "integer": true, "min": 0,
      "max": 9007199254740991, "widget": "seed"},
+    {"name": "count", "type": "number", "label": "Count", "default": 1, "integer": true, "min": 1, "max": 16, "count_of": "seed",
+     "description": "How many latents to make. Each is one run at Seed, Seed + 1, and so on, as a list: one picture each after VAE Decode. Raising it makes only the new ones."},
     {"name": "steps", "type": "number", "label": "Steps", "default": 20, "integer": true, "min": 1, "max": 200},
     {"name": "guidance", "type": "number", "label": "Guidance", "default": 1, "min": 0, "max": 30, "step": 0.1,
      "description": "How closely to follow the prompt (CFG). 1 for distilled models such as Z-Image Turbo and FLUX.2 Klein, which also skips the negative prompt; about 5 to 8 for SDXL and SD 1.5."},

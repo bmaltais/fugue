@@ -20,6 +20,7 @@
 #include "engine/error.h"
 #include "engine/file_roots.h"
 #include "engine/input_binding.h"
+#include "engine/list_map.h"
 #include "engine/paths.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
@@ -872,9 +873,21 @@ QString AppView::run() {
         const QVariant now = valueOf(key);
         if (!input || !now.isValid())
             continue;
-        double next = now.toDouble() + 1;
-        if (input->max && next > *input->max)
-            next = input->min.value_or(0);
+        // By the Count of the node the seed is on, when it has one: the run made that many items from it (2.7).
+        int step = 1;
+        for (const PortRef &target : input->targets) {
+            const Node node = bound.value().graph.nodes.value(target.node); // as the run was bound: a Count the form sets counts
+            const NodeType *type = m_registry ? m_registry->nodeTypeFor(node.type, node.version.major) : nullptr;
+            const InputSpec *count = type ? type->countFor(target.port) : nullptr;
+            if (!count)
+                continue;
+            const InputValue written = node.inputs.value(count->name);
+            const QJsonValue number = written.isEmpty() ? count->defaultValue : written.kind() == InputValue::Kind::Literal ? written.literal() : QJsonValue();
+            if (number.isDouble())
+                step = std::max(step, int(std::clamp(number.toDouble(), 1.0, double(kMaxMappedItems))));
+        }
+        const double next = double(wrapSeed(qint64(now.toDouble()), step, input->min ? qint64(*input->min) : 0,
+                                            input->max ? qint64(*input->max) : (1LL << 53) - 1));
         state.values.insert(key, next);
         emit valueChanged(key);
     }

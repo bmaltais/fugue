@@ -473,6 +473,16 @@ loaded between jobs ([8.10](#810-gpu-memory-and-the-helper)). One file of N woul
 partial result of each item. So the helper never gets `batch_count` above 1. The items of a mapped stage go to the one host
 its placement chose ([8.3](#83-selection)), and a batch is not split across hosts.
 
+A mapped provider node is one node with one placement, made from its first item: its items run one after another as one job each (a node
+of several jobs, [9.2](#92-scheduling), makes its jobs for each item in turn), and the node holds its instance (and the GPU lane on this
+machine) from the first item to the last, so the model stays loaded and no other node of that instance runs between two items. Progress,
+previews and cancel are the item's job's: Cancel ends the job in flight and starts no other. A result kept on a paired host
+([8.7](#87-shipped-providers)) is kept per item: each cached item is asked of the host (one question for the node), and only an item the
+host lost runs again, with the warning `kept_result_missing` ("Item 2 of 3: ..."). An item that runs out of memory is tried again alone,
+after a resident model is dropped. A mapped node is not sent early as a linked job, and what reads its list waits until every item has ended
+(per item linked jobs are a later step). Items that would need different models or properties, because a list of models or of such values
+reaches the node, cannot share the one placement: the node fails with `list_not_mapped`.
+
 ---
 
 ## 3. Nodes
@@ -4917,7 +4927,7 @@ Codes in v0.1:
 | Apps (#392) | `no_app` (`fugue app info\|run`: the workflow or template has no `app` block), `app_not_ready` (`fugue app run`: the app's packs, trust or models are not here; the message says what, the hint names the `prepare` command); `app_not_shareable` (`fugue app export`, Export for sharing, #394: a pack the bundle can neither carry nor fetch, or a model with no download source; one error per item, nothing is written); a missing or unknown input is `missing_input` and `unknown_input`, a block that does not fit its graph `app_invalid` (4.9) |
 | Masks (#167) | `mask_empty`, `mask_unsupported`, `stitch_mismatch`; warnings `mask_full`, `mask_resized` (Paint too) ([14.4](#144-masking-and-inpainting-167)) |
 | Running | `node_failed`, `node_bad_output`, `node_timeout`, `out_of_memory`, `cancelled`, `node_test_failed` (`fugue node test`: an output is not what the test expects) |
-| Lists (#785) | `list_length_mismatch` (lists of different lengths linked into one node, [2.7](#27-lists-and-mapping-785)), `list_not_mapped` (a list on an input of a node that cannot be mapped: one with a lazy input), the warning `list_items_dropped` (an optional output that came back empty in some runs of a mapped node) |
+| Lists (#785) | `list_length_mismatch` (lists of different lengths linked into one node, [2.7](#27-lists-and-mapping-785)), `list_not_mapped` (a list on an input of a node that cannot be mapped: one with a lazy input, or a provider node whose items would ask for different models), the warning `list_items_dropped` (an optional output that came back empty in some runs of a mapped node) |
 | Cache | `cache_busy` (a warning: `fugue cache clear` left the results and previews alone because a run is going) |
 | Projects | `project_invalid` (a name or `project.json` that cannot be used, or a folder that holds none), `project_exists` (a registered project has the name, or the folder holds one), `unknown_project`, `project_inherits_ignored` (a warning: a word of `inherits` that is unknown or can never be inherited) |
 | Skill | `skill_modified` (`fugue skill install\|uninstall`: the installed skill is not the one Fugue wrote, so it is left alone) |

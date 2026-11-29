@@ -456,6 +456,54 @@ private slots:
         QVERIFY(m_view->valueOf("seed").toInt() >= 0 && m_view->valueOf("seed").toInt() <= 10);
     }
 
+    // The run made Count items from the seed shown (2.7): Increment moves the form's seed past all of them, wrapping in the form's range.
+    void anIncrementingSeedStepsByTheSamplersCount() {
+        QJsonObject json = mediaWorkflow();
+        QJsonObject graph = json.value("graph").toObject();
+        QJsonObject nodes = graph.value("nodes").toObject();
+        QJsonObject sample = nodes.value("sample").toObject();
+        QJsonObject inputs = sample.value("inputs").toObject();
+        inputs.insert("count", 3);
+        sample.insert("inputs", inputs);
+        sample.insert("version", "1.6.0");
+        nodes.insert("sample", sample);
+        graph.insert("nodes", nodes);
+        json.insert("graph", graph);
+        m_view->show("a", load(json), {});
+        m_view->setSeedMode("seed", "increment");
+        m_view->setValue("seed", 4);
+        m_view->run();
+        QCOMPARE(m_view->valueOf("seed").toInt(), 7);
+        m_view->onEvent("run1", evt("run.done", {{"status", "ok"}}));
+        m_view->setValue("seed", 9);
+        m_view->run(); // 9, 10 and 0 were made: the next starts at 1
+        QCOMPARE(m_view->valueOf("seed").toInt(), 1);
+    }
+
+    // The Count counted is the one the run was bound with, which the form may set.
+    void anIncrementingSeedStepsByTheCountTheFormSet() {
+        QJsonObject json = mediaWorkflow();
+        QJsonObject app = json.value("app").toObject();
+        QJsonArray inputs = app.value("inputs").toArray();
+        inputs.append(QJsonObject{{"name", "howmany"}, {"targets", QJsonArray{"sample.count"}}, {"label", "How many"}});
+        app.insert("inputs", inputs);
+        json.insert("app", app);
+        QJsonObject graph = json.value("graph").toObject();
+        QJsonObject nodes = graph.value("nodes").toObject();
+        QJsonObject sample = nodes.value("sample").toObject();
+        sample.insert("version", "1.6.0");
+        nodes.insert("sample", sample);
+        graph.insert("nodes", nodes);
+        json.insert("graph", graph);
+        m_view->show("a", load(json), {});
+        m_view->setSeedMode("seed", "increment");
+        m_view->setValue("seed", 2);
+        m_view->setValue("howmany", 4);
+        m_view->run();
+        QCOMPARE(inputOf(m_started.last().document, "sample", "count"), QJsonValue(4));
+        QCOMPARE(m_view->valueOf("seed").toInt(), 6);
+    }
+
     void fixedKeepsAConcreteNumberAndEveryRunUsesIt() {
         // A workflow whose seed is left to chance has no number: Fixed picks one, shows it and keeps it for every run.
         m_view->show("a", load(workflow()), {});

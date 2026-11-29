@@ -54,6 +54,8 @@ struct InputSpec {
     bool advanced = false;
     QString role; // "mask" on an image input that takes a mask (6.1, 14.4); empty for none
     QString over; // widget `mask` only: the image input the mask is painted over; empty: the node's own `file` input
+    // An integer input with `min` 1 that says how many items each run of the node makes, at the seeds of the seed input it names (6.1, 2.7). Empty: not a Count.
+    QString countOf;
     // `shown_when` (6.1, #429): the face hides the row while this does not hold. Empty: always shown.
     ShownWhen shownWhen;
 
@@ -158,6 +160,8 @@ struct NodeType {
 
     // A declared input, or a row's input (`lora_2`); null for a name the type does not have.
     const InputSpec *input(const QString &name) const;
+    // The input that says how many items each run makes at the seeds of `seedInput` (InputSpec::countOf, 2.7), or null.
+    const InputSpec *countFor(const QString &seedInput) const;
     const OutputSpec *output(const QString &name) const;
 
     // `<item>_<row>`.

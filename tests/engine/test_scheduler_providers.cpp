@@ -5,6 +5,7 @@
 // whose jobs move only when the test moves them, and the ResidentModels of
 // the environment.
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -95,6 +96,151 @@ public:
         Requirement requirement = FakeGenerateKernel::requirement(type, inputs);
         requirement.model = {};
         return requirement;
+    }
+};
+
+
+// --- lists and Count on provider nodes (spec 2.7, 8.7, #785) ---
+
+Value textList(const QStringList &names) {
+    QList<Value> items;
+    for (const QString &name : names)
+        items.append(Value(name));
+    return Value::list(items);
+}
+
+// fugue/many: a list of texts a test changes between runs.
+std::shared_ptr<QStringList> addMany(World &world, const QStringList &items) {
+    auto held = std::make_shared<QStringList>(items);
+    world.type("fugue/many", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]",
+               [held](const NodeContext &) -> Result<Values> { return Values{{"items", textList(*held)}}; });
+    return held;
+}
+
+// A Sampler-like provider node: a prompt, a seed (widget seed, 0 to 20) and a Count, whose jobs carry the seed.
+class CountedKernel : public FakeGenerateKernel {
+public:
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> made = FakeGenerateKernel::request(context, selection);
+        made.value().params.insert("seed", qint64(context.input("seed").number()));
+        made.value().params.insert("has_count", context.inputs.contains("count"));
+        return made;
+    }
+    bool keepsOnHost() const override { return m_keeps; }
+    bool m_keeps = false;
+};
+
+void addCounted(World &world) {
+    world.type("fugue/counted",
+               "'inputs': [{'name': 'prompt', 'type': 'text', 'default': 'p'},"
+               " {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 20, 'default': 0},"
+               " {'name': 'count', 'type': 'number', 'integer': true, 'min': 1, 'max': 16, 'default': 1, 'count_of': 'seed'}],"
+               " 'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]",
+               nullptr);
+    world.kernels.add("fugue/counted", std::make_shared<CountedKernel>());
+}
+
+QStringList seedsOf(const FakeProvider &provider) {
+    QStringList seeds;
+    for (const QString &job : provider.jobs())
+        seeds << QString::number(provider.submitted(job).params.value("seed").toInteger());
+    return seeds;
+}
+
+QStringList promptsOf(const FakeProvider &provider) {
+    QStringList prompts;
+    for (const QString &job : provider.jobs())
+        prompts << provider.submitted(job).params.value("prompt").toString();
+    return prompts;
+}
+
+QStringList texts(const Value &list) {
+    QStringList out;
+    for (const Value &item : list.items())
+        out << item.text();
+    return out;
+}
+
+// Runs to the end, finishing each job as it is submitted with the text "<prompt>@<seed>". Gives the outcome.
+RunOutcome runFinishing(Run &run, FakeProvider &provider) {
+    run.start();
+    int done = 0;
+    while (!run.isFinished()) {
+        QTest::qWait(5);
+        const QStringList jobs = provider.jobs();
+        for (; done < jobs.size(); ++done) {
+            const JobRequest sent = provider.submitted(jobs.at(done));
+            provider.finish(jobs.at(done), {{"result.txt", (sent.params.value("prompt").toString() + "@" + QString::number(sent.params.value("seed").toInteger())).toUtf8()}});
+        }
+    }
+    return run.outcome();
+}
+
+QList<QJsonObject> eventsOf(const QList<QJsonObject> &events, const QString &name, const QString &id) {
+    QList<QJsonObject> found;
+    for (const QJsonObject &event : events)
+        if (event.value("event").toString() == name && event.value("node").toString() == id)
+            found.append(event);
+    return found;
+}
+
+const char *manyGenerate = "{'m': {'type': 'fugue/many'},"
+                           " 'g': {'type': 'fugue/generate', 'inputs': {'prompt': {'from': 'm.items'}}},"
+                           " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}";
+
+
+// A paired helper that keeps stage files: it answers keepBlobs with the blobs in `gone` as the ones it no longer has.
+class KeepingProvider : public FakeProvider {
+public:
+    using FakeProvider::FakeProvider;
+    void keepBlobs(const QStringList &blobs, Reply<QStringList> reply) override {
+        asked.append(blobs);
+        QStringList missing;
+        for (const QString &blob : blobs)
+            if (gone.contains(blob))
+                missing.append(blob);
+        reply(Result<QStringList>(missing));
+    }
+    QList<QStringList> asked;
+    QStringList gone;
+};
+
+// fugue/kept: a provider node whose latent output stays on the host (a remote data handle whose blob is the sha256 of the job's text).
+class KeptKernel : public FakeGenerateKernel {
+public:
+    Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &result) override {
+        QFile file(result.outputs.value("result").toObject().value("path").toString());
+        if (!file.open(QIODevice::ReadOnly))
+            return makeError(QStringLiteral("node_bad_output"), QStringLiteral("The job gave no result.txt."));
+        const QString blob = sha256Hex(file.readAll());
+        return Values{{"latent", QJsonObject{{"data", "fugue/latent"}, {"hash", "sha256:" + blob},
+                                             {"remote", QJsonObject{{"instance", "gx10"}, {"blob", blob}, {"size", 4}}}}}};
+    }
+    static QString sha256Hex(const QByteArray &bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
+};
+
+// A paired helper (gx10) that keeps stage files, in `world`.
+std::shared_ptr<KeepingProvider> keepingHelper(World &world) {
+    const auto helper = std::make_shared<KeepingProvider>(imageDescription({"any"}));
+    Description description = imageDescription({"any"});
+    description.sharesFilesystem = false;
+    description.engine = QStringLiteral("fake@gx10");
+    helper->setDescription(description);
+    ProviderInstance instance;
+    instance.name = QStringLiteral("gx10");
+    instance.type = QStringLiteral("fugue-helper");
+    instance.address = QStringLiteral("http://gx10.example.ts.net:8787");
+    world.providers.append(ProviderEntry{instance, helper});
+    return helper;
+}
+
+// fugue/readkept: a provider node that reads a kept latent (its request names the latent's hash) and gives text.
+class ReadKeptKernel : public FakeGenerateKernel {
+public:
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> made = FakeGenerateKernel::request(context, selection);
+        made.value().params = QJsonObject{{"read", context.input("latent").json().toObject().value("hash").toString()}};
+        return made;
     }
 };
 
@@ -1277,6 +1423,403 @@ private slots:
         QCOMPARE(error.code, QStringLiteral("provider_unreachable"));
         QVERIFY(error.message.contains("gx10"));
         QCOMPARE(error.node, QStringLiteral("g"));
+    }
+
+
+    // --- a provider node mapped over a list (2.7, 8.7): one job per item, the instance held for all ---
+
+    void aListIntoAProviderNodeSubmitsOneJobPerItemInOrder() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addMany(world, {"a", "b", "c"});
+        const RunFolder folder = world.folder();
+        Run run(world.graph(manyGenerate), folder, world.environment());
+        run.start();
+
+        // One job at a time: the next goes in when the one before it ends.
+        QTRY_COMPARE(provider->jobs().size(), 1);
+        QTest::qWait(30);
+        QCOMPARE(provider->jobs().size(), 1);
+        QCOMPARE(provider->submitted(provider->jobs().at(0)).outputDir, folder.path() + "/nodes/g/item-0");
+        provider->progress(provider->jobs().at(0), 0.5, "sampling");
+        provider->finish(provider->jobs().at(0), {{"result.txt", "A"}});
+        QTRY_COMPARE(provider->jobs().size(), 2);
+        QCOMPARE(provider->submitted(provider->jobs().at(1)).outputDir, folder.path() + "/nodes/g/item-1");
+        provider->finish(provider->jobs().at(1), {{"result.txt", "B"}});
+        QTRY_COMPARE(provider->jobs().size(), 3);
+        provider->finish(provider->jobs().at(2), {{"result.txt", "C"}});
+        QTRY_VERIFY(run.isFinished());
+
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+        QCOMPARE(promptsOf(*provider), (QStringList{"a", "b", "c"}));
+        QCOMPARE(texts(run.outcome().outputs.value("g").value("text")), (QStringList{"A", "B", "C"}));
+        const QList<QJsonObject> events = folder.events();
+        const QList<QJsonObject> items = eventsOf(events, "node.item", "g");
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(items.at(2).value("item").toInt(), 2);
+        QCOMPARE(eventsOf(events, "node.running", "g").size(), 1);
+        // The progress of the first job is the first item's: (0 + 0.5) / 3.
+        const QList<QJsonObject> bars = eventsOf(events, "node.progress", "g");
+        QCOMPARE(bars.size(), 1);
+        QCOMPARE(bars.first().value("item").toInt(), 0);
+        QCOMPARE(bars.first().value("items").toInt(), 3);
+        QVERIFY(qAbs(bars.first().value("value").toDouble() - 0.5 / 3) < 1e-9);
+        const QJsonObject record = folder.state().value("nodes").toObject().value("g").toObject();
+        QCOMPARE(record.value("items").toArray().size(), 3);
+        QCOMPARE(record.value("items").toArray().at(1).toObject().value("state").toString(), QStringLiteral("done"));
+        // One selection for the node.
+        QCOMPARE(folder.state().value("providers").toObject().value("g").toObject().value("instance").toString(), QStringLiteral("This machine"));
+    }
+
+    void aMappedProviderNodeHoldsItsInstanceForEveryItem() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addMany(world, {"a", "b", "c"});
+        // A second node on the same instance: it waits for every item of the first, whichever of the two starts first.
+        QJsonObject nodes = json(manyGenerate);
+        nodes.insert("h", node("fugue/generate", {{"prompt", "other"}}));
+        nodes.insert("t", node("fugue/save", {{"value", from("h.text")}}));
+        Run run(world.graph(nodes), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QCOMPARE(outcome.status, RunStatus::Ok);
+        const QStringList prompts = promptsOf(*provider);
+        QCOMPARE(prompts.size(), 4);
+        QVERIFY2(prompts == (QStringList{"other", "a", "b", "c"}) || prompts == (QStringList{"a", "b", "c", "other"}), qPrintable(prompts.join(",")));
+    }
+
+    void aSecondRunServesEveryProviderItemAndAChangedItemRunsAlone() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        const auto source = addMany(world, {"a", "b", "c"});
+        const CompiledGraph graph = world.graph(manyGenerate);
+        {
+            Run run(graph, world.folder(), world.environment());
+            QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        }
+        QCOMPARE(provider->jobs().size(), 3);
+        {
+            Run run(graph, world.folder(), world.environment());
+            const RunOutcome again = runFinishing(run, *provider);
+            QCOMPARE(again.status, RunStatus::Ok);
+            QCOMPARE(texts(again.outputs.value("g").value("text")), (QStringList{"a@0", "b@0", "c@0"}));
+        }
+        QCOMPARE(provider->jobs().size(), 3); // all served from the cache
+        *source = QStringList{"a", "B", "c"};
+        Run run(graph, world.folder(), world.environment());
+        const RunOutcome changed = runFinishing(run, *provider);
+        QCOMPARE(provider->jobs().size(), 4);
+        QCOMPARE(promptsOf(*provider).last(), QStringLiteral("B"));
+        QCOMPARE(texts(changed.outputs.value("g").value("text")), (QStringList{"a@0", "B@0", "c@0"}));
+    }
+
+    void aFailedProviderItemStopsTheNodeAndTheRerunStartsThere() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addMany(world, {"a", "b", "c"});
+        const CompiledGraph graph = world.graph(manyGenerate);
+        {
+            Run run(graph, world.folder(), world.environment());
+            run.start();
+            QTRY_COMPARE(provider->jobs().size(), 1);
+            provider->finish(provider->jobs().at(0), {{"result.txt", "A"}});
+            QTRY_COMPARE(provider->jobs().size(), 2);
+            provider->fail(provider->jobs().at(1), makeError("node_failed", "the engine broke"));
+            QTRY_VERIFY(run.isFinished());
+            QCOMPARE(run.outcome().status, RunStatus::Failed);
+            const Error error = run.outcome().errors.first();
+            QCOMPARE(error.item, 1);
+            QVERIFY2(error.message.startsWith("Item 2 of 3:"), qPrintable(error.message));
+            QCOMPARE(provider->jobs().size(), 2); // item 3 never started
+        }
+        Run run(graph, world.folder(), world.environment());
+        run.start();
+        QTRY_COMPARE(provider->jobs().size(), 3); // item 1 is cached: the rerun starts at item 2
+        QCOMPARE(promptsOf(*provider).at(2), QStringLiteral("b"));
+        provider->finish(provider->jobs().at(2), {{"result.txt", "B"}});
+        QTRY_COMPARE(provider->jobs().size(), 4);
+        provider->finish(provider->jobs().at(3), {{"result.txt", "C"}});
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+    }
+
+    void cancellingAMappedProviderNodeCancelsTheItemInFlightAndStartsNoMore() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addMany(world, {"a", "b", "c"});
+        Run run(world.graph(manyGenerate), world.folder(), world.environment());
+        run.start();
+        QTRY_COMPARE(provider->jobs().size(), 1);
+        provider->finish(provider->jobs().at(0), {{"result.txt", "A"}});
+        QTRY_COMPARE(provider->jobs().size(), 2);
+        run.cancel();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Cancelled);
+        QCOMPARE(provider->jobs().size(), 2);
+        QCOMPARE(run.outcome().states.value("g"), NodeState::Skipped);
+        // The provider was told to cancel the job in flight, and the one that ended stays done.
+        QString inFlight, ended;
+        provider->status(provider->jobs().at(1), [&](const Result<JobStatus> &status) { inFlight = status ? status->state : QString(); });
+        provider->status(provider->jobs().at(0), [&](const Result<JobStatus> &status) { ended = status ? status->state : QString(); });
+        QTRY_COMPARE(inFlight, QStringLiteral("cancelled"));
+        QTRY_COMPARE(ended, QStringLiteral("done"));
+    }
+
+    void aListOfModelsIntoAProviderNodeIsRefused() {
+        World world;
+        world.provider("This machine", {"flux", "dev"});
+        world.type("fugue/models", "'inputs': [], 'outputs': [{'name': 'model', 'type': 'fugue/image-model', 'list': true}]",
+                   [](const NodeContext &) -> Result<Values> {
+                       return Values{{"model", Value::list({Value(model("flux")), Value(model("dev"))})}};
+                   });
+        Run run(world.graph("{'m': {'type': 'fugue/models'}, 'g': {'type': 'fugue/generate', 'inputs': {'prompt': 'x', 'model': {'from': 'm.model'}}},"
+                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"),
+                world.folder(), world.environment());
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QVERIFY(!run.outcome().errors.isEmpty());
+        QCOMPARE(run.outcome().errors.first().code, QStringLiteral("list_not_mapped"));
+    }
+
+
+    void everyKeptItemIsCheckedAndOnlyTheOnesTheHostLostRunAgain() {
+        World world;
+        const auto helper = keepingHelper(world);
+        addMany(world, {"a", "b", "c"});
+        world.type("fugue/kept", "'sink': true, 'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.kernels.add("fugue/kept", std::make_shared<KeptKernel>());
+        const CompiledGraph graph = world.graph("{'m': {'type': 'fugue/many'}, 'k': {'type': 'fugue/kept', 'inputs': {'prompt': {'from': 'm.items'}}}}");
+        {
+            Run run(graph, world.folder(), world.environment());
+            const RunOutcome made = runFinishing(run, *helper);
+            QVERIFY2(made.status == RunStatus::Ok, qPrintable(World::dump(made.errors)));
+        }
+        QCOMPARE(helper->jobs().size(), 3);
+        QVERIFY(helper->asked.isEmpty());
+
+        // The host still has all three: one question for the node, no job.
+        {
+            Run run(graph, world.folder(), world.environment());
+            QCOMPARE(runFinishing(run, *helper).status, RunStatus::Ok);
+        }
+        QCOMPARE(helper->jobs().size(), 3);
+        QCOMPARE(helper->asked.size(), 1);
+        QCOMPARE(helper->asked.first().size(), 3);
+
+        // It lost the second: that item alone runs again, with the warning.
+        helper->gone = {KeptKernel::sha256Hex("b@0")};
+        Run run(graph, world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *helper);
+        QCOMPARE(outcome.status, RunStatus::Ok);
+        QCOMPARE(helper->jobs().size(), 4);
+        QCOMPARE(promptsOf(*helper).last(), QStringLiteral("b"));
+        QStringList warned;
+        for (const Error &error : outcome.errors)
+            if (error.code == QLatin1String("kept_result_missing"))
+                warned << error.message;
+        QCOMPARE(warned.size(), 1);
+        QVERIFY2(warned.first().startsWith("Item 2 of 3:"), qPrintable(warned.first()));
+        QCOMPARE(outcome.outputs.value("k").value("latent").items().size(), 3);
+    }
+
+
+    void aLostKeptBlobRemakesOnlyTheItemOfTheReaderInFlightAndEachItemOnce() {
+        World world;
+        const auto helper = keepingHelper(world);
+        addMany(world, {"a", "b", "c"});
+        world.type("fugue/kept", "'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.kernels.add("fugue/kept", std::make_shared<KeptKernel>());
+        world.type("fugue/readkept", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}], 'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]", nullptr);
+        world.kernels.add("fugue/readkept", std::make_shared<ReadKeptKernel>());
+        // Both nodes are pinned to the host, so the latents stay on it.
+        const char *graph = "{'m': {'type': 'fugue/many'}, 'k': {'type': 'fugue/kept', 'provider': 'gx10', 'inputs': {'prompt': {'from': 'm.items'}}},"
+                            " 'r': {'type': 'fugue/readkept', 'provider': 'gx10', 'inputs': {'latent': {'from': 'k.latent'}}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        run.start();
+        int done = 0, reads = 0;
+        while (!run.isFinished()) {
+            QTest::qWait(5);
+            const QStringList jobs = helper->jobs();
+            for (; done < jobs.size(); ++done) {
+                const JobRequest sent = helper->submitted(jobs.at(done));
+                if (sent.params.contains("read")) {
+                    ++reads;
+                    if (reads == 2 || reads == 4) // item 2 of the reader loses its latent, and later item 3 does
+                        helper->fail(jobs.at(done), makeError("blob_missing", "No such blob."));
+                    else
+                        helper->finish(jobs.at(done), {{"result.txt", "read"}});
+                } else {
+                    helper->finish(jobs.at(done), {{"result.txt", sent.params.value("prompt").toString().toUtf8()}});
+                }
+            }
+        }
+        QVERIFY2(run.outcome().status == RunStatus::Ok, qPrintable(World::dump(run.outcome().errors)));
+        QStringList made;
+        for (const QString &job : helper->jobs())
+            if (helper->submitted(job).params.contains("prompt"))
+                made << helper->submitted(job).params.value("prompt").toString();
+        QCOMPARE(made, (QStringList{"a", "b", "c", "b", "c"})); // the lost ones only, once each
+        QCOMPARE(reads, 5);
+    }
+
+    void anItemOutOfMemoryIsTriedAgainAloneAndTheNodeKeepsItsInstance() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addMany(world, {"a", "b", "c"});
+        world.models.put("old"); // something to drop
+        QJsonObject nodes = json(manyGenerate);
+        nodes.insert("h", node("fugue/generate", {{"prompt", "other"}}));
+        nodes.insert("t", node("fugue/save", {{"value", from("h.text")}}));
+        Run run(world.graph(nodes), world.folder(), world.environment());
+        run.start();
+        int done = 0;
+        bool failedOnce = false;
+        while (!run.isFinished()) {
+            QTest::qWait(5);
+            const QStringList jobs = provider->jobs();
+            for (; done < jobs.size(); ++done) {
+                const QString prompt = provider->submitted(jobs.at(done)).params.value("prompt").toString();
+                if (prompt == QLatin1String("b") && !failedOnce) {
+                    failedOnce = true;
+                    provider->fail(jobs.at(done), makeError("out_of_memory", "The GPU ran out of memory."));
+                } else {
+                    provider->finish(jobs.at(done), {{"result.txt", prompt.toUtf8()}});
+                }
+            }
+        }
+        QVERIFY2(run.outcome().status == RunStatus::Ok, qPrintable(World::dump(run.outcome().errors)));
+        const QStringList prompts = promptsOf(*provider);
+        // Item a once, item b twice (the retry), item c: and no other node's job in between.
+        QVERIFY2(prompts == (QStringList{"other", "a", "b", "b", "c"}) || prompts == (QStringList{"a", "b", "b", "c", "other"}), qPrintable(prompts.join(",")));
+        QVERIFY(!world.models.contains("old"));
+    }
+
+    void aListOfSeedsCountsUpFromEachSeed() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        world.type("fugue/seeds", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'seeds', 'type': 'number', 'list': true}]",
+                   [](const NodeContext &) -> Result<Values> { return Values{{"seeds", Value::list({Value(10), Value(15)})}}; });
+        const char *graph = "{'q': {'type': 'fugue/seeds'}, 'c': {'type': 'fugue/counted', 'inputs': {'seed': {'from': 'q.seeds'}, 'count': 2}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QVERIFY2(outcome.status == RunStatus::Ok, qPrintable(World::dump(outcome.errors)));
+        QCOMPARE(seedsOf(*provider), (QStringList{"10", "11", "15", "16"}));
+    }
+
+    // --- Count (2.7, 14.3): items at seed, seed + 1, ... ---
+
+    void aCountMakesOneJobPerSeedAndNoCountReachesTheKernelOrTheKey() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        const char *three = "{'c': {'type': 'fugue/counted', 'inputs': {'seed': 5, 'count': 3}}, 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run run(world.graph(three), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QVERIFY2(outcome.status == RunStatus::Ok, qPrintable(World::dump(outcome.errors)));
+        QCOMPARE(seedsOf(*provider), (QStringList{"5", "6", "7"}));
+        QCOMPARE(texts(outcome.outputs.value("c").value("text")), (QStringList{"p@5", "p@6", "p@7"}));
+        for (const QString &job : provider->jobs())
+            QVERIFY(!provider->submitted(job).params.value("has_count").toBool());
+
+        // Count 1 is the node as it was: one job, no list, and the key of an item of the batch is the single node's key.
+        const char *single = "{'c': {'type': 'fugue/counted', 'inputs': {'seed': 6, 'count': 1}}, 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run alone(world.graph(single), world.folder(), world.environment());
+        const RunOutcome one = runFinishing(alone, *provider);
+        QCOMPARE(provider->jobs().size(), 3); // the item at seed 6 was a cache hit
+        QVERIFY(!one.outputs.value("c").value("text").isList());
+        QCOMPARE(one.outputs.value("c").value("text").text(), QStringLiteral("p@6"));
+    }
+
+    void raisingCountMakesOnlyTheNewItemsAndASingleRunFirstMakesItAHit() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        const auto graphOf = [&](int count, int seed) {
+            return world.graph(QJsonObject{{"c", node("fugue/counted", {{"seed", seed}, {"count", count}})},
+                                           {"s", node("fugue/save", {{"value", from("c.text")}})}});
+        };
+        {
+            Run run(graphOf(1, 3), world.folder(), world.environment()); // a single run at seed 3
+            QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        }
+        {
+            Run run(graphOf(4, 2), world.folder(), world.environment()); // seeds 2, 3, 4, 5: the one at 3 is a hit
+            QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        }
+        QCOMPARE(seedsOf(*provider), (QStringList{"3", "2", "4", "5"}));
+        {
+            Run run(graphOf(5, 2), world.folder(), world.environment()); // 4 to 5: one job
+            const RunOutcome outcome = runFinishing(run, *provider);
+            QCOMPARE(texts(outcome.outputs.value("c").value("text")), (QStringList{"p@2", "p@3", "p@4", "p@5", "p@6"}));
+        }
+        QCOMPARE(seedsOf(*provider), (QStringList{"3", "2", "4", "5", "6"}));
+    }
+
+    void aCountWrapsItsSeedsPastTheSeedsMaximum() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        Run run(world.graph(QJsonObject{{"c", node("fugue/counted", {{"seed", 19}, {"count", 3}})}, {"s", node("fugue/save", {{"value", from("c.text")}})}}),
+                world.folder(), world.environment());
+        runFinishing(run, *provider);
+        QCOMPARE(seedsOf(*provider), (QStringList{"19", "20", "0"}));
+    }
+
+    void aRandomSeedIsDrawnOncePerNodeAndRecorded() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        world.nextSeed = 11;
+        const RunFolder folder = world.folder();
+        Run run(world.graph(QJsonObject{{"c", node("fugue/counted", {{"seed", QJsonObject{{"auto", "random"}}}, {"count", 3}})},
+                                        {"s", node("fugue/save", {{"value", from("c.text")}})}}),
+                folder, world.environment());
+        runFinishing(run, *provider);
+        QCOMPARE(seedsOf(*provider), (QStringList{"11", "12", "13"}));
+        QCOMPARE(folder.state().value("auto").toObject().value("c").toObject().value("seed").toInt(), 11);
+        QCOMPARE(world.nextSeed, qint64(12)); // drawn once
+    }
+
+    void countMultipliesAListOfPromptsRunMajor() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        addMany(world, {"x", "y"});
+        const char *graph = "{'m': {'type': 'fugue/many'}, 'c': {'type': 'fugue/counted', 'inputs': {'prompt': {'from': 'm.items'}, 'seed': 1, 'count': 2}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QCOMPARE(outcome.status, RunStatus::Ok);
+        QCOMPARE(promptsOf(*provider), (QStringList{"x", "x", "y", "y"}));
+        QCOMPARE(seedsOf(*provider), (QStringList{"1", "2", "1", "2"}));
+        QCOMPARE(texts(outcome.outputs.value("c").value("text")), (QStringList{"x@1", "x@2", "y@1", "y@2"}));
+    }
+
+    void theItemRecordOfACountNamesItsIndexAndSeedDownTheLinks() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        auto seen = std::make_shared<QList<QJsonObject>>();
+        auto lock = std::make_shared<QMutex>();
+        world.type("fugue/after", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [seen, lock](const NodeContext &context) -> Result<Values> {
+                       QMutexLocker guard(lock.get());
+                       seen->append(context.usedUpstream.value("c").toObject().value("item").toObject());
+                       return Values{{"text", context.input("text")}};
+                   });
+        const char *graph = "{'c': {'type': 'fugue/counted', 'inputs': {'seed': 4, 'count': 3}},"
+                            " 'd': {'type': 'fugue/after', 'inputs': {'text': {'from': 'c.text'}}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'd.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        QCOMPARE(seen->size(), 3);
+        for (int k = 0; k < 3; ++k) {
+            QCOMPARE(seen->at(k).value("index").toInt(), k); // each call of Count gives one value: its item is its index
+            QCOMPARE(seen->at(k).value("of").toInt(), 3);
+            QCOMPARE(seen->at(k).value("seed").toInt(), 4 + k);
+        }
     }
 
 private:

@@ -9,6 +9,7 @@
 #include "engine/compiler.h"
 #include "engine/file_hashes.h"
 #include "engine/group_library.h"
+#include "engine/list_map.h"
 #include "engine/model_download.h"
 #include "engine/model_family.h"
 #include "engine/model_inspect.h"
@@ -64,6 +65,21 @@ double clamped(double value, const InputSpec &spec) {
     if (spec.max)
         value = std::min(value, *spec.max);
     return value;
+}
+
+// How far a seed advances after a run: the node's Count when it has one on that seed (2.7: the run made Count items at seed to seed + Count - 1),
+// else 1. A Count that is linked or not a number is taken as 1: the next run is at least new.
+int seedStep(const NodeType *type, const Node &node, const QString &seedInput) {
+    const InputSpec *count = type ? type->countFor(seedInput) : nullptr;
+    if (!count)
+        return 1;
+    const InputValue value = node.inputs.value(count->name);
+    const QJsonValue number = value.isEmpty() ? count->defaultValue : value.kind() == InputValue::Kind::Literal ? value.literal() : QJsonValue();
+    return number.isDouble() ? int(std::clamp(number.toDouble(), 1.0, double(kMaxMappedItems))) : 1;
+}
+
+double advancedSeed(double now, int step, const InputSpec &seed) {
+    return double(wrapSeed(qint64(now), step, seed.min ? qint64(*seed.min) : 0, seed.max ? qint64(*seed.max) : (1LL << 53) - 1));
 }
 
 // The increment list of a node's layout entry (6.2's increment seeds).
@@ -948,9 +964,7 @@ void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
                 || m_canvas->groupSet(it.key(), input)) // the card's value runs; advancing this one would change nothing
                 continue;
             const double now = value.isEmpty() ? t.spec->defaultValue.toDouble() : value.literal().toDouble();
-            double next = now + 1;
-            if (t.spec->max && next > *t.spec->max)
-                next = t.spec->min.value_or(0);
+            const double next = advancedSeed(now, seedStep(m_registry->nodeTypeFor(it->type, it->version.major), it.value(), input), *t.spec);
             it.value().inputs.insert(input, InputValue::literal(next));
         }
         if (const int row = m_canvas->rowOf(it.key()); row >= 0 && !m_canvas->scope().isEmpty())
@@ -985,9 +999,8 @@ void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
         const InputValue value = node.inputs.value(card.input);
         if (!value.isEmpty() && value.kind() != InputValue::Kind::Literal)
             continue;
-        double next = (value.isEmpty() ? card.spec->defaultValue.toDouble() : value.literal().toDouble()) + 1;
-        if (card.spec->max && next > *card.spec->max)
-            next = card.spec->min.value_or(0);
+        const double next = advancedSeed(value.isEmpty() ? card.spec->defaultValue.toDouble() : value.literal().toDouble(),
+                                         seedStep(m_registry->nodeTypeFor(node.type, node.version.major), node, card.input), *card.spec);
         node.inputs.insert(card.input, InputValue::literal(next));
         advanced = true;
     }

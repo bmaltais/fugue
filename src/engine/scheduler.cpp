@@ -192,6 +192,7 @@ struct NodeRun {
     bool holdsGpu = false;
     bool holdsInstance = false;
     bool remade = false; // a blob_missing made the nodes of its kept inputs run again (once a run)
+    QSet<int> remadeItems; // the same for a mapped node, once for each of its items
 
     // Mapping (2.7): the node runs once per item of a list. `key` is then the hash of the item keys, and the node holds its lane for every item.
     bool mapped = false;
@@ -906,20 +907,30 @@ private:
                 if (planned->value().skipEmpty)
                     return skip(n, QStringLiteral("upstream_empty"));
                 plan = planned->value();
-                if (plan.mapped() && n.providerKernel)
-                    return fail(n, nodeError(QStringLiteral("list_not_mapped"),
-                                             QStringLiteral("%1 runs on a provider, and a provider node cannot run once per item yet.").arg(n.type->name),
-                                             QStringLiteral("Link one value into %1, or take the items one at a time.").arg(plan.over.join(QStringLiteral(", ")))));
+                if (plan.mapped() && n.providerKernel) {
+                    // One placement serves every item: items that would ask for different models or hosts cannot share it.
+                    if (const QString differs = placementDiffers(n, plan); !differs.isEmpty())
+                        return fail(n, nodeError(QStringLiteral("list_not_mapped"),
+                                                 QStringLiteral("%1 runs on a provider, and its items would need different %2.").arg(n.type->name, differs),
+                                                 QStringLiteral("Link one value into %1, or take the items one at a time.").arg(plan.over.join(QStringLiteral(", ")))));
+                    dropLink(n); // a node sent early was built for one item (a mapped node is never linked, 2.7)
+                }
             }
         }
         // What the node's own checks and key parts see is one item's inputs (the first), never a whole list on an input that takes one
         // value: the canvas shows no error a run will not meet. prepareMapped puts the whole back and reads each item's.
+        // Count says how many items a run makes and reaches no kernel and no key (2.7): a node with Count 1 keys as it would with none.
+        QJsonObject keyInputs = resolved.keyInputs;
+        if (const QString counted = countInput(n); !counted.isEmpty()) {
+            n.inputs.remove(counted);
+            keyInputs.remove(counted);
+        }
         const Values wholeInputs = n.inputs;
         if (plan.mapped())
             n.inputs = plan.calls.first().values;
         const auto restoreInputs = qScopeGuard([&] { n.inputs = wholeInputs; });
         KeyParts parts;
-        parts.inputs = resolved.keyInputs;
+        parts.inputs = keyInputs;
         QString secretsKeyPart;
         bool secretsUnreadable = false; // the pack's secret store could not be read: no result is kept under this key
 
@@ -1025,7 +1036,7 @@ private:
         }
         if (plan.mapped()) {
             n.inputs = wholeInputs;
-            return prepareMapped(n, parts, secretsKeyPart, plan, resolved.keyInputs);
+            return prepareMapped(n, parts, secretsKeyPart, plan, keyInputs, hostGone);
         }
         n.key = cacheKey(parts);
 
@@ -1044,7 +1055,16 @@ private:
 
     // --- mapping (2.7) ---
 
-    // What the lists that reached the node's inputs make of it, or nothing when none reached an input that takes one value.
+    // The node's Count input (an input declared `count_of`, 6.1), or empty.
+    static QString countInput(const NodeRun &n) {
+        for (const InputSpec &spec : n.type->inputs)
+            if (!spec.countOf.isEmpty())
+                return spec.name;
+        return {};
+    }
+
+    // What the lists that reached the node's inputs and its Count make of it, or nothing when none reached an input that takes one value
+    // and the Count is 1.
     std::optional<Result<MapPlan>> planMap(const NodeRun &n) const {
         MapRequest request;
         request.title = n.type->name;
@@ -1052,9 +1072,16 @@ private:
         bool any = false;
         for (const InputSpec &spec : n.type->inputs)
             request.hasLazyInput = request.hasLazyInput || spec.lazy;
+        const QString counted = countInput(n);
+        if (!counted.isEmpty()) {
+            const InputSpec *count = n.type->input(counted);
+            const InputSpec *seed = n.type->input(count->countOf);
+            request.count = MapCount{counted, seed->name, seed->min ? qint64(*seed->min) : 0, seed->max ? qint64(*seed->max) : maxSeed};
+            any = n.inputs.value(counted).number() != 1;
+        }
         // The inputs the node has, a repeat's rows among them (3.2).
         for (const InputSpec *spec : n.type->inputsOf(n.inputs)) {
-            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name))
+            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name) || spec->name == counted)
                 continue;
             const QString id = spec->type.type.id.mid(spec->type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
             request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s')});
@@ -1063,6 +1090,20 @@ private:
         if (!any)
             return std::nullopt;
         return planMapping(request);
+    }
+
+    // What the items of a mapped provider node would ask the provider for differently from the first (a model, a property), or empty:
+    // the node is placed once, from the first item, and every item runs there.
+    QString placementDiffers(const NodeRun &n, const MapPlan &plan) const {
+        const Requirement first = n.providerKernel->requirement(*n.type, plan.calls.first().values);
+        for (const MapCall &call : plan.calls) {
+            const Requirement other = n.providerKernel->requirement(*n.type, call.values);
+            if (other.capability != first.capability || other.model != first.model)
+                return QStringLiteral("models");
+            if (other.properties != first.properties || other.preferred != first.preferred)
+                return QStringLiteral("model properties");
+        }
+        return {};
     }
 
     static QStringList outputNames(const NodeType &type) {
@@ -1092,7 +1133,8 @@ private:
     }
 
     // Keys every item, serves the ones the cache has and, when some are missing, readies the node to make them (spec 2.7, 9.2, 10.1).
-    void prepareMapped(NodeRun &n, const KeyParts &parts, const QString &secretsKeyPart, const MapPlan &plan, const QJsonObject &keyInputs) {
+    void prepareMapped(NodeRun &n, const KeyParts &parts, const QString &secretsKeyPart, const MapPlan &plan, const QJsonObject &keyInputs,
+                       const std::optional<Errors> &hostGone) {
         const Values whole = n.inputs;
         n.mapped = true;
         n.mapOver = plan.over;
@@ -1101,6 +1143,8 @@ private:
         n.announced = false;
         n.ranItems = 0;
         n.cursor = -1;
+        const QString counted = countInput(n);
+        const QString seedInput = counted.isEmpty() ? QString() : n.type->input(counted)->countOf;
         QJsonArray keys;
         for (const MapCall &call : plan.calls) {
             ItemRun item;
@@ -1109,6 +1153,9 @@ private:
             item.seed = call.seed;
             KeyParts itemParts = parts;
             itemParts.inputs = keyInputs;
+            // The item's own seed: its key is the single node's at that seed (2.7).
+            if (call.seed)
+                itemParts.inputs.insert(seedInput, call.values.value(seedInput).identity());
             for (const QString &name : plan.over) {
                 const InputSpec *spec = n.type->input(name);
                 Value value = item.inputs.value(name);
@@ -1133,7 +1180,7 @@ private:
             }
             // What else decides the item's answer is read from the item's own inputs.
             n.inputs = item.inputs;
-            itemParts.extra = (n.kernel ? n.kernel->keyExtraFor(checkContext(n)) : QString()) + secretsKeyPart;
+            itemParts.extra = (n.providerKernel ? n.providerKernel->keyExtraFor(checkContext(n)) : n.kernel ? n.kernel->keyExtraFor(checkContext(n)) : QString()) + secretsKeyPart;
             n.inputs = whole;
             if (!parts.run.isEmpty())
                 itemParts.run = parts.run + QLatin1Char('#') + QString::number(call.index); // not deterministic: the index is in the key (2.7)
@@ -1144,25 +1191,102 @@ private:
         n.key = canonicalHash(QJsonObject{{"items", keys}});
 
         n.toRun = 0;
-        for (ItemRun &item : n.items) {
+        QList<int> kept; // the items whose cached result stays on the host that made it (engine/remote_data.h): that host is asked
+        QList<QList<QJsonObject>> keptHandles;
+        for (int i = 0; i < n.items.size(); ++i) {
+            ItemRun &item = n.items[i];
             const std::optional<Values> cached = m_dry ? m_env.cache->peek(item.key, *m_env.hashes)
                                                        : m_env.cache->lookup(item.key, usedBy(n), *m_env.hashes);
-            QList<QJsonObject> kept;
+            QList<QJsonObject> handles;
             if (cached)
                 for (const Value &value : *cached)
-                    remoteHandles(value, kept);
-            if (cached && (kept.isEmpty() || m_dry)) { // a result kept on a host is made again (nothing on this machine keeps one)
+                    remoteHandles(value, handles);
+            if (cached && (handles.isEmpty() || m_dry)) {
                 item.state = ItemState::Cached;
                 item.outputs = *cached;
                 item.shown = shownOf(n, item);
+            } else if (cached && n.providerKernel && n.selection) { // asked below, with one question for every item
+                item.outputs = *cached;
+                kept.append(i);
+                keptHandles.append(handles);
             } else {
                 ++n.toRun;
             }
         }
+        if (kept.isEmpty())
+            return settleMapped(n, hostGone);
+        QStringList blobs;
+        QList<QPair<int, QStringList>> asked; // each item still to be checked and its blobs
+        for (int k = 0; k < kept.size(); ++k) {
+            const int index = kept.at(k);
+            if (hostGone) {
+                keptAgain(n, index, QStringLiteral("The result of %1 was kept on %2, which is not answering.").arg(n.path, n.selection->instance));
+                continue;
+            }
+            QStringList itemBlobs;
+            bool elsewhere = false;
+            for (const QJsonObject &handle : keptHandles.at(k)) {
+                const QJsonObject remote = handle.value(QStringLiteral("remote")).toObject();
+                elsewhere = elsewhere || remote.value(QStringLiteral("engine")).toString() != n.selection->engine ||
+                            remote.value(QStringLiteral("instance")).toString() != n.selection->instance;
+                itemBlobs.append(remote.value(QStringLiteral("blob")).toString());
+            }
+            if (elsewhere) {
+                keptAgain(n, index, QStringLiteral("The result of %1 was kept on another host (or another pod) than %2.").arg(n.path, n.selection->instance));
+                continue;
+            }
+            blobs += itemBlobs;
+            asked.append({index, itemBlobs});
+        }
+        if (asked.isEmpty())
+            return settleMapped(n, hostGone);
+        n.phase = Phase::Checking;
+        const QPointer<Scheduler> self(this);
+        const QString path = n.path;
+        m_providers.at(n.instance).provider->keepBlobs(blobs, [self, path, asked, hostGone](const Result<QStringList> &missing) {
+            if (!self)
+                return;
+            NodeRun &node = self->m_nodes[path];
+            if (node.phase != Phase::Checking)
+                return;
+            node.phase = Phase::Waiting;
+            if (self->m_cancel->load()) {
+                self->skip(node, QStringLiteral("cancelled"));
+                return self->advance();
+            }
+            for (const auto &[index, itemBlobs] : asked) {
+                const bool gone = !missing || std::any_of(itemBlobs.cbegin(), itemBlobs.cend(), [&](const QString &blob) { return missing->contains(blob); });
+                if (!gone) {
+                    node.items[index].state = ItemState::Cached;
+                    node.items[index].shown = self->shownOf(node, node.items.at(index));
+                    continue;
+                }
+                const QString why = !missing ? QStringLiteral("Cannot ask %1 for the result of %2 it kept: %3").arg(node.selection->instance, path, missing.error().message)
+                                             : QStringLiteral("%1 no longer has the result of %2 (it was removed to make room).").arg(node.selection->instance, path);
+                self->keptAgain(node, index, why);
+            }
+            self->settleMapped(node, hostGone);
+            self->advance();
+        });
+    }
+
+    // Item `index` of mapped node `n` was kept on a host that no longer has it: it runs again, with the warning kept_result_missing.
+    void keptAgain(NodeRun &n, int index, const QString &why) {
+        Error warning = nodeError(QStringLiteral("kept_result_missing"), QStringLiteral("Item %1 of %2: %3").arg(index + 1).arg(n.items.size()).arg(why),
+                                  QStringLiteral("The item runs again."));
+        warning.severity = Error::Severity::Warning;
+        warning.node = n.path;
+        m_outcome.errors.append(warning);
+        n.items[index].outputs.clear();
+        ++n.toRun;
+    }
+
+    // Every item is keyed and the cache has been asked for each: the node is served whole, or readied to make the items it lacks.
+    void settleMapped(NodeRun &n, const std::optional<Errors> &hostGone) {
         if (n.toRun > 0) {
             if (m_dry)
                 return stale(n);
-            return missed(n, std::nullopt);
+            return missed(n, hostGone);
         }
         // Every item is in the cache: the node's own record is made if it is not there (it is what Freeze and `fugue cache` name).
         const Result<Values> joined = joinItems(n);
@@ -1264,7 +1388,8 @@ private:
 
     // The job a node of this run reads from: its provider's id of it, once it has one. A running node whose job is not over, or a linked one.
     QString linkableJob(const NodeRun &d) const {
-        if (!d.providerKernel || !d.providerKernel->keepsOnHost() || !d.selection || d.instance < 0)
+        // A mapped node makes a job per item and is read whole when its items have ended: no linked job reads it yet (2.7, slice 7).
+        if (d.mapped || !d.providerKernel || !d.providerKernel->keepsOnHost() || !d.selection || d.instance < 0)
             return {};
         if (d.phase == Phase::Running && !d.jobOver)
             return d.job;
@@ -1349,6 +1474,10 @@ private:
         c.autoValues = keptAuto;
         if (resolved.problem || !resolved.skipReason.isEmpty() || resolved.unknown)
             return;
+        // A node that lists or a Count make run once per item is not sent early (2.7): it runs per stage, item by item, when what it reads is made.
+        if (const std::optional<Result<MapPlan>> planned = planMap(c); planned)
+            if (!planned->ok() || planned->value().mapped())
+                return;
         const Need placed = placementFor(c);
         const Result<Selection> selection = selectProvider(m_candidates, placed.requirement);
         if (!selection || selection->instance != m_providers.at(instance).instance.name || selection->sharesFilesystem ||
@@ -1969,7 +2098,7 @@ private:
             if (n->phase != Phase::Ready)
                 continue;
             const bool gpu = usesGpuLane(*n);
-            if (gpu && m_gpuBusy)
+            if (gpu && m_gpuBusy && !n->holdsGpu) // a mapped node keeps its lane across an out-of-memory retry
                 continue;
             if (n->providerKernel) {
                 if (!n->holdsInstance) { // a linked node holds its host from the moment it was sent (linkReady)
@@ -1978,7 +2107,7 @@ private:
                     ++m_busy[n->instance];
                     n->holdsInstance = true;
                 }
-            } else if (!gpu) {
+            } else if (!gpu && !n->holdsCpu) {
                 if (m_cpuRunning >= m_cpuSlots)
                     continue;
                 ++m_cpuRunning;
@@ -2350,6 +2479,15 @@ private:
         n.items[next].started = now();
         const NodeContext context = contextFor(n, next);
         const QString path = n.path;
+        if (n.providerKernel) { // its job is submitted to the provider the node holds, and its result comes back through returned()
+            const auto kernel = n.providerKernel;
+            const Selection selection = *n.selection;
+            m_pool.start([this, kernel, context, selection, path] {
+                const Result<JobRequest> request = guarded<JobRequest>([&] { return kernel->request(context, selection); });
+                later([this, path, request] { submit(path, request); });
+            });
+            return;
+        }
         const auto kernel = n.kernel;
         FileHashes *hashes = m_env.hashes;
         m_pool.start([this, kernel, context, path, next, hashes] {
@@ -2390,8 +2528,12 @@ private:
         if (!stored)
             return failed(n, itemError(n, index, stored.error()));
         if (m_env.models)
-            for (const QString &model : std::as_const(n.models))
-                m_env.models->touch(model);
+            for (const QString &model : std::as_const(n.models)) {
+                if (n.providerKernel) // a provider's server now holds this model
+                    m_env.models->put(model);
+                else
+                    m_env.models->touch(model);
+            }
         item.state = ItemState::Done;
         item.outputs = stored.value();
         dropImages(item.outputs); // the files stay; the node's result is made from them
@@ -2399,6 +2541,7 @@ private:
         item.seconds = item.started.msecsTo(now()) / 1000.0;
         ++n.ranItems;
         emitEvent(itemEvent(n, index));
+        n.cursor = -1; // no item is in flight: an error of the node's own (its record) is not the item's
         launchItem(n);
     }
 
@@ -2461,7 +2604,7 @@ private:
         if (m_cancel->load())
             return failed(n, nodeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")));
         JobRequest request = made.value();
-        request.outputDir = n.workDir;
+        request.outputDir = n.mapped ? itemDir(n, n.cursor) : n.workDir;
         request.keepOutputs = keepsOutputs(n);
         if (n.link) { // sent early (linked jobs): taken over when it is the request these inputs make, else dropped and sent again
             if (n.link->built && !n.link->job.isEmpty() && n.selection && n.link->selection.instance == n.selection->instance &&
@@ -2542,9 +2685,9 @@ private:
             return;
         if (!status.isTerminal()) {
             if (status.state == QLatin1String("running"))
-                progress(path, n.progressFrom + n.progressSpan * status.progress, status.stage, status.message);
+                progress(path, n.progressFrom + n.progressSpan * status.progress, status.stage, status.message, n.mapped ? n.cursor : -1);
             if (!status.preview.isEmpty()) {
-                const QString file = n.workDir + QStringLiteral("/preview.png");
+                const QString file = (n.mapped ? itemDir(n, n.cursor) : n.workDir) + QStringLiteral("/preview.png");
                 QFile preview(file);
                 const bool written = preview.open(QIODevice::WriteOnly) && preview.write(status.preview) == status.preview.size();
                 preview.close(); // flushed before anyone reads the file
@@ -2575,7 +2718,7 @@ private:
         if (!result)
             return failed(n, result.error());
         const auto kernel = n.providerKernel;
-        const NodeContext context = contextFor(n);
+        const NodeContext context = contextFor(n, n.mapped ? n.cursor : -1);
         const Selection selection = *n.selection;
         const JobResult job = result.value();
         FileHashes *hashes = m_env.hashes;
@@ -2615,6 +2758,8 @@ private:
     // A kernel or a provider phase came back.
     void returned(const QString &path, const Result<Values> &result) {
         NodeRun &n = m_nodes[path];
+        if (n.mapped)
+            return returnedItem(path, n.cursor, result);
         if (!result)
             return failed(n, result.error());
         // A kernel's warnings are the run's, on this node (run.done, run.json).
@@ -2697,11 +2842,15 @@ private:
     }
 
     // A running node came back with an error.
-    void failed(NodeRun &n, const Error &error) {
+    void failed(NodeRun &n, Error error) {
+        // The item in flight is the one that failed (2.7): the error names it, once.
+        if (n.mapped && n.cursor >= 0 && error.item < 0)
+            error = itemError(n, n.cursor, error);
         if (n.providerKernel && !n.workDir.isEmpty())
-            n.providerKernel->abandon(contextFor(n));
+            n.providerKernel->abandon(contextFor(n, n.mapped ? n.cursor : -1));
         const bool lane = n.holdsGpu || n.holdsInstance;
         const bool gpu = n.holdsGpu;
+        const bool heldCpu = n.holdsCpu, heldInstance = n.holdsInstance;
         release(n);
         if (m_cancel->load()) {
             skip(n, QStringLiteral("cancelled"));
@@ -2710,6 +2859,20 @@ private:
             // try again.
             producerRunsAgain(n);
             n.resume = n.mapped && n.started.isValid();
+            if (n.mapped) { // the node keeps its lane across the retry: nothing else runs between two of its items (2.7)
+                if (heldCpu) {
+                    ++m_cpuRunning;
+                    n.holdsCpu = true;
+                }
+                if (gpu) {
+                    m_gpuBusy = true;
+                    n.holdsGpu = true;
+                }
+                if (heldInstance) {
+                    ++m_busy[n.instance];
+                    n.holdsInstance = true;
+                }
+            }
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
@@ -2725,10 +2888,12 @@ private:
     // made those files run again in this run, once, and this node waits for them, with the warning kept_result_missing. False when
     // no node of this run made them (the error stands).
     bool remakeKept(NodeRun &n, const Error &error) {
-        if (n.remade)
+        // A mapped node reads one item's inputs at a time: the item in flight is the one that lost its file, and each item is remade once.
+        const bool ofItem = n.mapped && n.cursor >= 0 && n.cursor < n.items.size();
+        if (ofItem ? n.remadeItems.contains(n.cursor) : n.remade)
             return false;
         QList<QJsonObject> kept;
-        for (const Value &value : std::as_const(n.inputs))
+        for (const Value &value : std::as_const(ofItem ? n.items.at(n.cursor).inputs : n.inputs))
             remoteHandles(value, kept);
         QStringList blobs;
         for (const QJsonObject &handle : std::as_const(kept))
@@ -2750,7 +2915,10 @@ private:
             if (d.phase != Phase::Finished || !d.selection || d.instance < 0 || !d.providerKernel)
                 return false;
         }
-        n.remade = true;
+        if (ofItem)
+            n.remadeItems.insert(n.cursor);
+        else
+            n.remade = true;
         for (const QString &maker : std::as_const(makers)) {
             NodeRun &d = m_nodes[maker];
             Error warning = nodeError(QStringLiteral("kept_result_missing"),
@@ -2759,9 +2927,27 @@ private:
             warning.severity = Error::Severity::Warning;
             warning.node = maker;
             m_outcome.errors.append(warning);
-            d.phase = Phase::Ready;
             d.state = NodeState::Stale;
             d.outputs.clear();
+            // A mapped maker makes again the items whose files are gone, and no other (2.7).
+            for (ItemRun &item : d.items) {
+                QList<QJsonObject> made;
+                for (const Value &value : item.outputs)
+                    remoteHandles(value, made);
+                const bool gone = std::any_of(made.cbegin(), made.cend(), [&](const QJsonObject &handle) {
+                    return blobs.contains(handle.value(QStringLiteral("remote")).toObject().value(QStringLiteral("blob")).toString());
+                });
+                if (gone) {
+                    item.state = ItemState::Pending;
+                    item.outputs.clear();
+                }
+            }
+            if (d.mapped) {
+                d.toRun = int(std::count_if(d.items.cbegin(), d.items.cend(), [](const ItemRun &item) { return item.state == ItemState::Pending; }));
+                d.ranItems = 0;
+                d.cursor = -1;
+            }
+            d.phase = Phase::Ready;
             producerRunsAgain(d);
         }
         producerRunsAgain(n);
@@ -2788,6 +2974,7 @@ private:
 
     void skip(NodeRun &n, const QString &reason) {
         dropLink(n);
+        release(n); // a mapped node cancelled while it waits to retry still holds its lane
         for (ItemRun &item : n.items)
             if (item.state == ItemState::Pending)
                 item.state = ItemState::NotRun;

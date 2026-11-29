@@ -236,6 +236,7 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
     r.boolean(o, "advanced", input.advanced, where, n);
     r.string(o, "role", input.role, where, n);
     r.string(o, "over", input.over, where, n);
+    r.string(o, "count_of", input.countOf, where, n);
     readCondition(r, o, "shown_when", input.shownWhen, where, n, {});
     if (o.contains("choices")) {
         QStringList choices;
@@ -248,7 +249,7 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
     r.unknownFields(o,
                     {"name", "type", "label", "description", "default", "optional", "lazy", "takes_list", "list", "min_items",
                      "max_items", "min", "max", "step", "integer", "choices", "widget", "syntax", "section",
-                     "advanced", "role", "over", "shown_when"},
+                     "advanced", "role", "over", "shown_when", "count_of"},
                     where, n);
 
     if (parsed) {
@@ -279,6 +280,8 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
             r.fail(where + QStringLiteral(" has \"min_items\" above \"max_items\"."), n);
         if (!input.over.isEmpty() && input.widgetName != QLatin1String("mask") && input.widgetName != QLatin1String("paint"))
             r.fail(where + QStringLiteral(" has \"over\", which only applies to the widgets \"mask\" and \"paint\"."), n);
+        if (!input.countOf.isEmpty() && (!isNumber || !input.integer || !input.min || *input.min != 1))
+            r.fail(where + QStringLiteral(" has \"count_of\", which only applies to an integer input with \"min\" 1."), n);
         if (!input.syntax.isEmpty()) {
             if (input.syntax != QLatin1String("dynamic-prompt") && input.syntax != QLatin1String("template"))
                 r.fail(where + QStringLiteral(" has the syntax \"%1\"; the syntaxes are \"dynamic-prompt\" and \"template\".").arg(input.syntax), n);
@@ -344,7 +347,7 @@ std::optional<RepeatSpec> readRepeat(Reader &r, const QJsonObject &o, int positi
             r.fail(at + QStringLiteral("ends in _ and a number, as the inputs of its rows do."), item->name);
         if (item->type.list || item->lazy)
             r.fail(at + QStringLiteral("is a list or lazy; a row's input takes one value, always read."), item->name);
-        if (item->holdsInputFile() || item->widget() == QLatin1String("seed"))
+        if (item->holdsInputFile() || item->widget() == QLatin1String("seed") || !item->countOf.isEmpty())
             r.fail(at + QStringLiteral("holds an input file or a seed; a row's input cannot."), item->name);
         if (!item->shownWhen.isEmpty() || !item->over.isEmpty())
             r.fail(at + QStringLiteral("has \"shown_when\" or \"over\"; a row's input cannot."), item->name);
@@ -459,6 +462,7 @@ QJsonObject inputJson(const InputSpec &input) {
     putIfTrue(i, "advanced", input.advanced);
     putIf(i, "role", input.role);
     putIf(i, "over", input.over);
+    putIf(i, "count_of", input.countOf);
     if (!input.shownWhen.isEmpty())
         i.insert("shown_when", input.shownWhen.raw);
     return i;
@@ -486,6 +490,13 @@ QString InputSpec::widget() const {
 bool InputSpec::holdsInputFile() const {
     const QString w = widget();
     return w == QLatin1String("file") || w == QLatin1String("mask") || w == QLatin1String("paint");
+}
+
+const InputSpec *NodeType::countFor(const QString &seedInput) const {
+    for (const InputSpec &each : inputs)
+        if (each.countOf == seedInput)
+            return &each;
+    return nullptr;
 }
 
 const InputSpec *NodeType::input(const QString &name) const {
@@ -698,6 +709,21 @@ std::optional<NodeType> readManifest(const QJsonObject &manifest, Errors &errors
             r.fail(QStringLiteral("input %1 is painted \"over\" %2, which is not an image input of this node.")
                        .arg(input.name, input.over),
                    input.name);
+    }
+
+    // A Count steps the seed input it names (2.7): one per node, and the seed an integer input with the seed widget.
+    const InputSpec *counting = nullptr;
+    for (const InputSpec &input : std::as_const(type.inputs)) {
+        if (input.countOf.isEmpty())
+            continue;
+        const InputSpec *seed = type.input(input.countOf);
+        if (!seed || seed->widget() != QLatin1String("seed") || !seed->integer)
+            r.fail(QStringLiteral("input %1 is the count of %2, which is not an integer input with the widget \"seed\" of this node.")
+                       .arg(input.name, input.countOf),
+                   input.name);
+        if (counting)
+            r.fail(QStringLiteral("input %1 is a second \"count_of\" input; a node has one.").arg(input.name), input.name);
+        counting = &input;
     }
 
     // A condition reads other inputs of the same node, never its own row.
