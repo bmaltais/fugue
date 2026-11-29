@@ -144,7 +144,9 @@ Placement placementOfHost(const ProviderInstance &instance, const QString &host)
         return Placement::ThisMachine;
     // An omarchy instance is a host omarchy-local-ai paired with (8.7); a fugue-helper has no pairing step, so it is judged by its
     // address like any other service. The person's own network includes their tailnet's *.ts.net names.
-    if (instance.type == QLatin1String("omarchy") || isLocalHost(host) || host.endsWith(QLatin1String(".ts.net"), Qt::CaseInsensitive))
+    // A bare name with no dot (`gx10`, a MagicDNS short name or a search-domain name) is resolved by the person's own DNS: it is on their network.
+    const bool bareName = !host.contains(QLatin1Char('.')) && !host.contains(QLatin1Char(':'));
+    if (instance.type == QLatin1String("omarchy") || isLocalHost(host) || bareName || host.endsWith(QLatin1String(".ts.net"), Qt::CaseInsensitive))
         return Placement::OwnHost;
     return Placement::OffMachine;
 }

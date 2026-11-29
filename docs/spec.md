@@ -1867,7 +1867,8 @@ A provider instance is a configured use of a provider module, stored in
   a loopback one), *an own host* (an `omarchy` instance with an address, a host omarchy-local-ai paired with; or any
   other instance, a `fugue-helper` included (it has no pairing step), at a private (RFC 1918, unique local), link-local or CGNAT
   (Tailscale) address or a `.local`, `.internal` or `.ts.net` name: the test the `http` provider applies to the pictures a
-  service may make Fugue fetch, 8.7, plus the tailnet's names, so there is one idea of "local"), or *off-machine* (any
+  service may make Fugue fetch, 8.7, plus the tailnet's names, so there is one idea of "local"; or a bare name with no dot, such as a
+  MagicDNS short name an ssh alias resolves to (`HostName gx10`), which only the person's own DNS can resolve), or *off-machine* (any
   other type at any other address: a cloud service). The address is the one the provider really uses: an http provider
   module's default `address` (8.8) when the instance has none, `https://queue.fal.run` for a `fal` instance, `https://generativelanguage.googleapis.com` for a `gemini` instance, `https://api.replicate.com` for a `replicate` one and `https://api.cloudflare.com` for a `cloudflare` one. Nothing is asked for the first two: the person typed the
   address in and it is their own network. **The limit:** a stdio provider module is a program that runs here, so it counts as
