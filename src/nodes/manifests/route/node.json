@@ -1,0 +1,18 @@
+{
+  "manifest": 1,
+  "id": "fugue/route",
+  "version": "1.0.0",
+  "name": "Route",
+  "description": "Sends one value out on one of two paths, chosen by a condition: the inverse of the If/Else Switch. The other path comes back empty, so what only it feeds is skipped, not failed. A list goes through whole. Bypassed, it passes the value on both paths.",
+  "category": "Basic",
+  "keywords": ["route", "if", "else", "condition", "branch", "split", "send", "logic", "inverse switch"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "value", "type": "any", "label": "Value", "lazy": true, "takes_list": true},
+    {"name": "condition", "type": "boolean", "label": "Condition"}
+  ],
+  "outputs": [
+    {"name": "if_true", "type": "any", "label": "If true", "optional": true, "follows": ["value"]},
+    {"name": "if_false", "type": "any", "label": "If false", "optional": true, "follows": ["value"]}
+  ]
+}
