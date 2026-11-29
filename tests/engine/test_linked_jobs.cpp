@@ -302,7 +302,8 @@ class TestLinkedJobs : public QObject {
         m_host = std::make_unique<FakeHelper>();
         World &world = *m_world;
         world.type("fugue/t-encode", "'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'note', 'type': 'text', 'default': ''}], 'outputs': [{'name': 'conditioning', 'type': 'fugue/latent'}]", nullptr);
-        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}, {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999, 'default': 0}],"
+        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}, {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999, 'default': 0},"
+                               "{'name': 'count', 'type': 'number', 'integer': true, 'min': 1, 'max': 16, 'default': 1, 'count_of': 'seed'}],"
                                "'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
         world.type("fugue/t-decode", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}],"
                                "'outputs': [{'name': 'text', 'type': 'text'}]", nullptr);
@@ -380,6 +381,33 @@ private slots:
             QVERIFY2(lines.contains("node.done " + node), qPrintable(lines.join('\n')));
         }
         QVERIFY(lines.indexOf("node.done encode") < lines.indexOf("node.done sample") && lines.indexOf("node.done sample") < lines.indexOf("node.done decode"));
+        QVERIFY(!warned(ran, "linked_jobs_off"));
+    }
+
+
+    // A mapped node (a Count above 1) is not sent early, and what reads its list waits for every item (2.7): one job per item, per stage.
+    void aMappedNodeIsNotLinkedAndItsReaderWaitsForEveryItem() {
+        QJsonObject graph = chain();
+        QJsonObject sample = graph.value("sample").toObject();
+        QJsonObject inputs = sample.value("inputs").toObject();
+        inputs.insert("count", 2);
+        sample.insert("inputs", inputs);
+        graph.insert("sample", sample);
+        m_host->held = 1; // the encode runs for a while: a node that could be linked is sent in that time
+        QTimer::singleShot(250, [this] { m_host->held = 0; });
+        const Ran ran = m_world->run(m_world->graph(graph));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.sample", "latent.decode", "latent.decode"}));
+        for (const FakeHelper::Job &job : m_host->jobs)
+            for (const QJsonValue &input : job.body.value("inputs").toObject())
+                QVERIFY(!input.toObject().contains("job"));
+        const QStringList texts = [&] {
+            QStringList out;
+            for (const Value &item : ran.outcome.outputs.value("decode").value("text").items())
+                out << item.text();
+            return out;
+        }();
+        QCOMPARE(texts, (QStringList{"I(L(C(a fox)))", "I(L(C(a fox)))"}));
         QVERIFY(!warned(ran, "linked_jobs_off"));
     }
 

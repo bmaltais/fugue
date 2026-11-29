@@ -294,6 +294,25 @@ private slots:
         QCOMPARE(f.stored("all", "seed"), QJsonValue(1234));
     }
 
+    // A node with a Count made Count items from its seed (2.7): the next run starts after them, wrapping at the seed's maximum.
+    void incrementStepsBySeedsCount() {
+        Fixture f;
+        f.canvas.setDocument(document(R"({
+          "fugue": 1,
+          "graph": {"nodes": {"smp": {"type": "fugue/sampler", "version": "1.6.0", "inputs": {"seed": 10, "count": 4}}}},
+          "layout": {"nodes": {"smp": {"pos": [0, 0], "increment": ["seed"]}}}
+        })"));
+        f.edits.advanceSeeds();
+        QCOMPARE(f.stored("smp", "seed"), QJsonValue(14));
+        QCOMPARE(f.edits.setText("smp", "count", "1"), QString());
+        f.edits.advanceSeeds();
+        QCOMPARE(f.stored("smp", "seed"), QJsonValue(15));
+        QCOMPARE(f.edits.setText("smp", "count", "3"), QString());
+        QCOMPARE(f.edits.setText("smp", "seed", "9007199254740990"), QString());
+        f.edits.advanceSeeds();
+        QCOMPARE(f.stored("smp", "seed"), QJsonValue(1)); // the run made ...990, ...991 and 0: the next starts at 1
+    }
+
     void seedsAreFixedRandomOrIncrement() {
         Fixture f;
         QCOMPARE(f.edits.seedMode("all", "seed"), QString("fixed"));

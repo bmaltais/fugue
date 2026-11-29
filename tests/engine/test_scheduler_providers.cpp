@@ -117,6 +117,36 @@ std::shared_ptr<QStringList> addMany(World &world, const QStringList &items) {
     return held;
 }
 
+// A Sampler-like provider node: a prompt, a seed (widget seed, 0 to 20) and a Count, whose jobs carry the seed.
+class CountedKernel : public FakeGenerateKernel {
+public:
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> made = FakeGenerateKernel::request(context, selection);
+        made.value().params.insert("seed", qint64(context.input("seed").number()));
+        made.value().params.insert("has_count", context.inputs.contains("count"));
+        return made;
+    }
+    bool keepsOnHost() const override { return m_keeps; }
+    bool m_keeps = false;
+};
+
+void addCounted(World &world) {
+    world.type("fugue/counted",
+               "'inputs': [{'name': 'prompt', 'type': 'text', 'default': 'p'},"
+               " {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 20, 'default': 0},"
+               " {'name': 'count', 'type': 'number', 'integer': true, 'min': 1, 'max': 16, 'default': 1, 'count_of': 'seed'}],"
+               " 'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]",
+               nullptr);
+    world.kernels.add("fugue/counted", std::make_shared<CountedKernel>());
+}
+
+QStringList seedsOf(const FakeProvider &provider) {
+    QStringList seeds;
+    for (const QString &job : provider.jobs())
+        seeds << QString::number(provider.submitted(job).params.value("seed").toInteger());
+    return seeds;
+}
+
 QStringList promptsOf(const FakeProvider &provider) {
     QStringList prompts;
     for (const QString &job : provider.jobs())
@@ -1567,6 +1597,120 @@ private slots:
         QCOMPARE(warned.size(), 1);
         QVERIFY2(warned.first().startsWith("Item 2 of 3:"), qPrintable(warned.first()));
         QCOMPARE(outcome.outputs.value("k").value("latent").items().size(), 3);
+    }
+
+    // --- Count (2.7, 14.3): items at seed, seed + 1, ... ---
+
+    void aCountMakesOneJobPerSeedAndNoCountReachesTheKernelOrTheKey() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        const char *three = "{'c': {'type': 'fugue/counted', 'inputs': {'seed': 5, 'count': 3}}, 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run run(world.graph(three), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QVERIFY2(outcome.status == RunStatus::Ok, qPrintable(World::dump(outcome.errors)));
+        QCOMPARE(seedsOf(*provider), (QStringList{"5", "6", "7"}));
+        QCOMPARE(texts(outcome.outputs.value("c").value("text")), (QStringList{"p@5", "p@6", "p@7"}));
+        for (const QString &job : provider->jobs())
+            QVERIFY(!provider->submitted(job).params.value("has_count").toBool());
+
+        // Count 1 is the node as it was: one job, no list, and the key of an item of the batch is the single node's key.
+        const char *single = "{'c': {'type': 'fugue/counted', 'inputs': {'seed': 6, 'count': 1}}, 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run alone(world.graph(single), world.folder(), world.environment());
+        const RunOutcome one = runFinishing(alone, *provider);
+        QCOMPARE(provider->jobs().size(), 3); // the item at seed 6 was a cache hit
+        QVERIFY(!one.outputs.value("c").value("text").isList());
+        QCOMPARE(one.outputs.value("c").value("text").text(), QStringLiteral("p@6"));
+    }
+
+    void raisingCountMakesOnlyTheNewItemsAndASingleRunFirstMakesItAHit() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        const auto graphOf = [&](int count, int seed) {
+            return world.graph(QJsonObject{{"c", node("fugue/counted", {{"seed", seed}, {"count", count}})},
+                                           {"s", node("fugue/save", {{"value", from("c.text")}})}});
+        };
+        {
+            Run run(graphOf(1, 3), world.folder(), world.environment()); // a single run at seed 3
+            QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        }
+        {
+            Run run(graphOf(4, 2), world.folder(), world.environment()); // seeds 2, 3, 4, 5: the one at 3 is a hit
+            QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        }
+        QCOMPARE(seedsOf(*provider), (QStringList{"3", "2", "4", "5"}));
+        {
+            Run run(graphOf(5, 2), world.folder(), world.environment()); // 4 to 5: one job
+            const RunOutcome outcome = runFinishing(run, *provider);
+            QCOMPARE(texts(outcome.outputs.value("c").value("text")), (QStringList{"p@2", "p@3", "p@4", "p@5", "p@6"}));
+        }
+        QCOMPARE(seedsOf(*provider), (QStringList{"3", "2", "4", "5", "6"}));
+    }
+
+    void aCountWrapsItsSeedsPastTheSeedsMaximum() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        Run run(world.graph(QJsonObject{{"c", node("fugue/counted", {{"seed", 19}, {"count", 3}})}, {"s", node("fugue/save", {{"value", from("c.text")}})}}),
+                world.folder(), world.environment());
+        runFinishing(run, *provider);
+        QCOMPARE(seedsOf(*provider), (QStringList{"19", "20", "0"}));
+    }
+
+    void aRandomSeedIsDrawnOncePerNodeAndRecorded() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        world.nextSeed = 11;
+        const RunFolder folder = world.folder();
+        Run run(world.graph(QJsonObject{{"c", node("fugue/counted", {{"seed", QJsonObject{{"auto", "random"}}}, {"count", 3}})},
+                                        {"s", node("fugue/save", {{"value", from("c.text")}})}}),
+                folder, world.environment());
+        runFinishing(run, *provider);
+        QCOMPARE(seedsOf(*provider), (QStringList{"11", "12", "13"}));
+        QCOMPARE(folder.state().value("auto").toObject().value("c").toObject().value("seed").toInt(), 11);
+        QCOMPARE(world.nextSeed, qint64(12)); // drawn once
+    }
+
+    void countMultipliesAListOfPromptsRunMajor() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        addMany(world, {"x", "y"});
+        const char *graph = "{'m': {'type': 'fugue/many'}, 'c': {'type': 'fugue/counted', 'inputs': {'prompt': {'from': 'm.items'}, 'seed': 1, 'count': 2}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QCOMPARE(outcome.status, RunStatus::Ok);
+        QCOMPARE(promptsOf(*provider), (QStringList{"x", "x", "y", "y"}));
+        QCOMPARE(seedsOf(*provider), (QStringList{"1", "2", "1", "2"}));
+        QCOMPARE(texts(outcome.outputs.value("c").value("text")), (QStringList{"x@1", "x@2", "y@1", "y@2"}));
+    }
+
+    void theItemRecordOfACountNamesItsIndexAndSeedDownTheLinks() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        auto seen = std::make_shared<QList<QJsonObject>>();
+        auto lock = std::make_shared<QMutex>();
+        world.type("fugue/after", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [seen, lock](const NodeContext &context) -> Result<Values> {
+                       QMutexLocker guard(lock.get());
+                       seen->append(context.usedUpstream.value("c").toObject().value("item").toObject());
+                       return Values{{"text", context.input("text")}};
+                   });
+        const char *graph = "{'c': {'type': 'fugue/counted', 'inputs': {'seed': 4, 'count': 3}},"
+                            " 'd': {'type': 'fugue/after', 'inputs': {'text': {'from': 'c.text'}}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'd.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        QCOMPARE(seen->size(), 3);
+        for (int k = 0; k < 3; ++k) {
+            QCOMPARE(seen->at(k).value("index").toInt(), k); // each call of Count gives one value: its item is its index
+            QCOMPARE(seen->at(k).value("of").toInt(), 3);
+            QCOMPARE(seen->at(k).value("seed").toInt(), 4 + k);
+        }
     }
 
 private:

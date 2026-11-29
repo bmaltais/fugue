@@ -474,6 +474,39 @@ private slots:
         QVERIFY(hasErrors(registry.add(packPreview)));
     }
 
+    // `count_of` (a Sampler's Count, 2.7): an integer input with min 1 that names the node's seed input.
+    void countOfNamesTheSeedAndIsRead() {
+        const auto manifest = [](const QByteArray &inputs) {
+            return object("{\"manifest\": 1, \"id\": \"fugue/counter\", \"version\": \"1.0.0\", \"name\": \"N\","
+                          "\"description\": \"N.\", \"category\": \"Text\", \"runtime\": {\"kind\": \"builtin\"},"
+                          "\"inputs\": [" + inputs + "], \"outputs\": [{\"name\": \"out\", \"type\": \"text\"}]}");
+        };
+        const QByteArray seed = "{\"name\": \"seed\", \"type\": \"number\", \"integer\": true, \"widget\": \"seed\"}";
+        const auto count = [](const QByteArray &fields) { return "{\"name\": \"count\", \"type\": \"number\", " + fields + "}"; };
+        const Result<NodeType> good = NodeType::fromJson(manifest(seed + "," + count("\"integer\": true, \"min\": 1, \"max\": 16, \"default\": 1, \"count_of\": \"seed\"")));
+        QVERIFY2(good.ok(), qPrintable(dump(good.errors())));
+        QCOMPARE(good->input("count")->countOf, QStringLiteral("seed"));
+        QCOMPARE(good->countFor("seed")->name, QStringLiteral("count"));
+        QVERIFY(!good->countFor("count"));
+        QCOMPARE(good->toJson().value("inputs").toArray().at(1).toObject().value("count_of").toString(), QStringLiteral("seed")); // kept when written out
+
+        const char *fields = "\"integer\": true, \"min\": 1, \"default\": 1, \"count_of\": ";
+        const QList<QJsonObject> bad = {
+            manifest(seed + "," + count(QByteArray(fields) + "\"nothing\"")),                                    // not an input
+            manifest(seed + "," + count("\"integer\": true, \"min\": 1, \"count_of\": \"count\"")),            // not a seed
+            manifest(seed + "," + count("\"min\": 1, \"count_of\": \"seed\"")),                                 // not an integer
+            manifest(seed + "," + count("\"integer\": true, \"min\": 0, \"count_of\": \"seed\"")),            // min is not 1
+            manifest(seed + "," + count("\"integer\": true, \"count_of\": \"seed\"")),                          // no min
+            manifest("{\"name\": \"seed\", \"type\": \"number\", \"integer\": true}," + count(QByteArray(fields) + "\"seed\"")), // no seed widget
+            manifest(seed + "," + count(QByteArray(fields) + "\"seed\"") + "," + "{\"name\": \"n2\", \"type\": \"number\", " + QByteArray(fields) + "\"seed\"}"), // two
+        };
+        for (const QJsonObject &one : bad) {
+            const Result<NodeType> refused = NodeType::fromJson(one);
+            QVERIFY2(!refused.ok(), qPrintable(QString::fromUtf8(QJsonDocument(one).toJson(QJsonDocument::Compact))));
+            QVERIFY2(dump(refused.errors()).contains("count"), qPrintable(dump(refused.errors())));
+        }
+    }
+
     // `takes_list` (a Switch side takes a list as one value) is for a single-value "any" input of a built-in node.
     void takesListIsOnlyForBuiltInAnyInputs() {
         const auto manifest = [](const char *id, const char *input) {

@@ -918,7 +918,12 @@ private:
         }
         // What the node's own checks and key parts see is one item's inputs (the first), never a whole list on an input that takes one
         // value: the canvas shows no error a run will not meet. prepareMapped puts the whole back and reads each item's.
-        const QJsonObject keyInputs = resolved.keyInputs;
+        // Count says how many items a run makes and reaches no kernel and no key (2.7): a node with Count 1 keys as it would with none.
+        QJsonObject keyInputs = resolved.keyInputs;
+        if (const QString counted = countInput(n); !counted.isEmpty()) {
+            n.inputs.remove(counted);
+            keyInputs.remove(counted);
+        }
         const Values wholeInputs = n.inputs;
         if (plan.mapped())
             n.inputs = plan.calls.first().values;
@@ -1049,7 +1054,16 @@ private:
 
     // --- mapping (2.7) ---
 
-    // What the lists that reached the node's inputs make of it, or nothing when none reached an input that takes one value.
+    // The node's Count input (an input declared `count_of`, 6.1), or empty.
+    static QString countInput(const NodeRun &n) {
+        for (const InputSpec &spec : n.type->inputs)
+            if (!spec.countOf.isEmpty())
+                return spec.name;
+        return {};
+    }
+
+    // What the lists that reached the node's inputs and its Count make of it, or nothing when none reached an input that takes one value
+    // and the Count is 1.
     std::optional<Result<MapPlan>> planMap(const NodeRun &n) const {
         MapRequest request;
         request.title = n.type->name;
@@ -1057,9 +1071,16 @@ private:
         bool any = false;
         for (const InputSpec &spec : n.type->inputs)
             request.hasLazyInput = request.hasLazyInput || spec.lazy;
+        const QString counted = countInput(n);
+        if (!counted.isEmpty()) {
+            const InputSpec *count = n.type->input(counted);
+            const InputSpec *seed = n.type->input(count->countOf);
+            request.count = MapCount{counted, seed->name, seed->min ? qint64(*seed->min) : 0, seed->max ? qint64(*seed->max) : maxSeed};
+            any = n.inputs.value(counted).number() != 1;
+        }
         // The inputs the node has, a repeat's rows among them (3.2).
         for (const InputSpec *spec : n.type->inputsOf(n.inputs)) {
-            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name))
+            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name) || spec->name == counted)
                 continue;
             const QString id = spec->type.type.id.mid(spec->type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
             request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s')});
@@ -1121,6 +1142,8 @@ private:
         n.announced = false;
         n.ranItems = 0;
         n.cursor = -1;
+        const QString counted = countInput(n);
+        const QString seedInput = counted.isEmpty() ? QString() : n.type->input(counted)->countOf;
         QJsonArray keys;
         for (const MapCall &call : plan.calls) {
             ItemRun item;
@@ -1129,6 +1152,9 @@ private:
             item.seed = call.seed;
             KeyParts itemParts = parts;
             itemParts.inputs = keyInputs;
+            // The item's own seed: its key is the single node's at that seed (2.7).
+            if (call.seed)
+                itemParts.inputs.insert(seedInput, call.values.value(seedInput).identity());
             for (const QString &name : plan.over) {
                 const InputSpec *spec = n.type->input(name);
                 Value value = item.inputs.value(name);
