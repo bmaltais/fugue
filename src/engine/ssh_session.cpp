@@ -401,8 +401,11 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const
     add(QStringLiteral("if [ -n \"$eof\" ]; then \"$helper\" \"$@\" <&3 3<&- & else \"$helper\" \"$@\" </dev/null 3<&- & fi"));
     add(QStringLiteral("h=$!"));
     // Stdin ends when Fugue closes it, exits or dies, or when ssh does: the helper is ended and the key and uploads removed, even if this shell was killed.
-    // With --exit-on-stdin-eof the helper ends itself and the watcher only waits for it (it must not read the stdin the helper has).
-    add(QStringLiteral("if [ -n \"$eof\" ]; then ( while kill -0 \"$h\" 2>/dev/null; do sleep 1; done; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 &"));
+    // With --exit-on-stdin-eof the helper ends itself and the watcher only waits for it (it must not read the stdin the helper has). A helper
+    // that ended after this shell was killed is a zombie until PID 1 reaps it, and a container's PID 1 (`sleep infinity`, no --init) never
+    // does: kill -0 still finds it, so its state in /proc (Z) counts as ended too.
+    add(QStringLiteral("if [ -n \"$eof\" ]; then ( while kill -0 \"$h\" 2>/dev/null; do s=$(cat \"/proc/$h/stat\" 2>/dev/null) || s=; s=${s##*\\) }; "
+                       "[ \"${s%% *}\" != Z ] || break; sleep 1; done; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 &"));
     add(QStringLiteral("else ( cat <&3 >/dev/null; kill \"$h\" 2>/dev/null; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 & fi"));
     add(QStringLiteral("w=$!"));
     add(QStringLiteral("rc=0; wait \"$h\" || rc=$?"));

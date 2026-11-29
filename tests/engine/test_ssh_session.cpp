@@ -192,22 +192,24 @@ class TestSshSession : public QObject {
         return request;
     }
 
+    // The fake helpers that still run. One that ended after its shell was killed is a zombie until PID 1 reaps it, and a container's PID 1
+    // (`sleep infinity` in the aarch64 job, no --init) never does: its /proc entry stays, with the state Z after the name.
     int helperPids() const {
         int alive = 0;
-        for (const QString &line : readLogs(m_root, QStringLiteral("helper")).split(QLatin1Char('\n')))
-            if (line.startsWith(QLatin1String("pid: ")) && QFile::exists(QStringLiteral("/proc/%1").arg(line.mid(5).trimmed())))
+        for (const QString &line : readLogs(m_root, QStringLiteral("helper")).split(QLatin1Char('\n'))) {
+            if (!line.startsWith(QLatin1String("pid: ")))
+                continue;
+            const QString stat = readText(QStringLiteral("/proc/%1/stat").arg(line.mid(5).trimmed()));
+            if (!stat.isEmpty() && !stat.mid(stat.lastIndexOf(QLatin1Char(')')) + 2).startsWith(QLatin1Char('Z')))
                 ++alive;
+        }
         return alive;
     }
 
     // --- `fugue pair --ssh` (spec 13.1): the install over the fake ssh, then a real session as the check ---
 
-    static QString assetName() {
-        QProcess uname;
-        uname.start(QStringLiteral("uname"), {QStringLiteral("-m")});
-        uname.waitForFinished();
-        return QStringLiteral("fugue-helper-cuda-%1-linux").arg(QString::fromUtf8(uname.readAllStandardOutput()).trimmed());
-    }
+    // The asset of the fake host, a DGX Spark whatever machine runs the test: prepareHost gives it its own uname and nvidia-smi.
+    static QString assetName() { return QStringLiteral("fugue-helper-cuda-aarch64-linux"); }
 
     // A release folder whose helper is the fake one, with `marker` appended so a rerun can tell it from the first. Returns the asset's sha256.
     QString makeRelease(const QString &marker) {
@@ -294,11 +296,18 @@ class TestSshSession : public QObject {
             list.append(value);
         writeText(path(QStringLiteral("providers.json")), QString::fromUtf8(QJsonDocument(QJsonObject{{"providers", list}}).toJson()));
     }
-    // A host `dest`: a folder of model files, and a systemctl that says whether a fugue-helper service runs.
+    // A host `dest`: a folder of model files, a systemctl that says whether a fugue-helper service runs, and the uname and nvidia-smi of a
+    // DGX Spark (aarch64, an NVIDIA GPU), so the plan never depends on the machine that runs the test (a runner has no GPU).
     void prepareHost(const QString &dest, bool serviceActive = false) {
         QDir().mkpath(path(dest + QStringLiteral("/home/fugue-models")));
-        writeText(path(dest + QStringLiteral("/bin/systemctl")), QStringLiteral("#!/bin/sh\nexit %1\n").arg(serviceActive ? 0 : 3));
-        QFile::setPermissions(path(dest + QStringLiteral("/bin/systemctl")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const auto program = [&](const QString &name, const QString &body) {
+            const QString file = path(dest + QStringLiteral("/bin/") + name);
+            writeText(file, QStringLiteral("#!/bin/sh\n") + body + QLatin1Char('\n'));
+            QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        program(QStringLiteral("systemctl"), QStringLiteral("exit %1").arg(serviceActive ? 0 : 3));
+        program(QStringLiteral("uname"), QStringLiteral("case \"$1\" in -m) echo aarch64 ;; *) echo Linux ;; esac"));
+        program(QStringLiteral("nvidia-smi"), QStringLiteral("case \"$*\" in *query-gpu*) echo 'NVIDIA GB10' ;; *) echo '| NVIDIA-SMI 580 Driver 580 CUDA Version: 13.0 |' ;; esac"));
     }
     QString installedHelper(const QString &dest) const { return path(dest + QStringLiteral("/home/.local/lib/fugue/fugue-helper-cuda")); }
 
