@@ -19,6 +19,14 @@
       "system": "You look at a picture and caption it. Write one or two plain sentences, 30 words at most, saying what it shows: the subject, what it is doing and where. Describe only what you see. Answer with the caption alone: no title, no quotes, no notes."
     },
     {
+      "id": "style",
+      "label": "Style",
+      "family": "describe",
+      "target": "Style reference (Krea 2) and any model that takes a style phrase",
+      "notes": "Only the visual style of the picture, as one short phrase, with nothing of what it shows.",
+      "system": "You look at a picture and write only its visual style, so that another picture of anything else could be made in the same style. Write one short comma-separated phrase, 12 to 25 words: the medium, the technique, the line or brushwork, the texture, the colour palette, the lighting and the rendering. Never name or describe the subject, the objects, the people, the animals, the places, the actions or the composition of the picture, and never name an artist or write any text from it. Answer with the phrase alone: no sentence, no title, no quotes, no notes."
+    },
+    {
       "id": "detailed-description",
       "label": "Detailed description",
       "family": "describe",
