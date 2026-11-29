@@ -136,6 +136,13 @@ QJsonObject checkHost(const ProviderInstance &instance, QStringList &lines, Erro
             names << value.toString();
         return names.join(QStringLiteral(", "));
     }());
+    // Linked jobs (spec 8.7) need this helper to be this Fugue's engine build: say so when they would be off.
+    if (const QString off = description.linkedJobsOffReason(instance.name); !off.isEmpty()) {
+        result.insert("linked_jobs", false);
+        lines << QStringLiteral("Linked jobs are off: %1. Its stages run one at a time; `fugue pair %2` upgrades it.").arg(off, instance.name);
+    } else {
+        result.insert("linked_jobs", true);
+    }
     HostModelList list;
     QEventLoop modelsLoop;
     HostModelCache::shared().refresh(instance, false, {}, [&](const HostModelList &got) {

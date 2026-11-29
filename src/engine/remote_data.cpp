@@ -27,8 +27,20 @@ bool isRemoteData(const QJsonObject &handle) {
 
 bool isRemoteData(const Value &value) { return value.isData() && isRemoteData(value.json().toObject()); }
 
+bool isJobOutput(const QJsonObject &handle) {
+    return isRemoteData(handle) && !handle.value(QStringLiteral("remote")).toObject().value(QStringLiteral("job")).toString().isEmpty();
+}
+
+QJsonObject jobOutputFile(const QString &instance, const QString &job, const QString &output) {
+    return QJsonObject{{"remote", QJsonObject{{"instance", instance}, {"job", job}, {"output", output}}}, {"format", output}};
+}
+
 QJsonObject jobFileOf(const Value &data) {
     const QJsonObject handle = data.json().toObject();
+    if (isJobOutput(handle)) {
+        const QJsonObject remote = handle.value(QStringLiteral("remote")).toObject();
+        return QJsonObject{{"job", remote.value(QStringLiteral("job")).toString()}, {"output", remote.value(QStringLiteral("output")).toString()}};
+    }
     if (isRemoteData(handle))
         return QJsonObject{{"blob", handle.value(QStringLiteral("remote")).toObject().value(QStringLiteral("blob")).toString()}};
     return QJsonObject{{"path", handle.value(QStringLiteral("path")).toString()}};
@@ -40,6 +52,8 @@ Result<QJsonObject> dataFromResult(const JobResult &result, const QString &outpu
     if (const QJsonObject remote = file.value(QStringLiteral("remote")).toObject(); !remote.value(QStringLiteral("blob")).toString().isEmpty()) {
         handle.insert(QStringLiteral("remote"), remote);
         handle.insert(QStringLiteral("hash"), QStringLiteral("sha256:") + remote.value(QStringLiteral("blob")).toString());
+    } else if (const QJsonObject remote = file.value(QStringLiteral("remote")).toObject(); !remote.value(QStringLiteral("job")).toString().isEmpty()) {
+        handle.insert(QStringLiteral("remote"), remote); // a file that a job queued on the host will make: no hash yet (linked jobs)
     } else if (const QString path = file.value(QStringLiteral("path")).toString(); !path.isEmpty()) {
         handle.insert(QStringLiteral("path"), path);
     } else {
