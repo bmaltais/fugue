@@ -47,6 +47,7 @@ Error hostError(const QJsonObject &error) {
     // These keep their codes (8.5, 8.8, 9.5); everything else the host says is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
         code == QLatin1String("model_missing") || code == QLatin1String("not_found") || // not_found: a host too old for an operation
+        code == QLatin1String("blob_missing") || // a kept or uploaded file the host no longer has: the scheduler makes it again
         code.startsWith(QLatin1String("fetch_"))) // the host's own refusals to fetch a model by source (its --cache, allow-list, quota)
         return makeError(code, message);
     return makeError(QStringLiteral("node_failed"), message);
@@ -87,7 +88,11 @@ Result<QJsonValue> dataOf(const QString &input, const QJsonValue &value, const Q
         }
         return QJsonValue(items);
     }
-    const QJsonObject object = value.toObject();
+    QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("blob")) && !object.contains(QStringLiteral("format"))) { // a file kept on the host (remote_data.h)
+        object.insert(QStringLiteral("format"), formatOf(input, {}));
+        return QJsonValue(object);
+    }
     if (!object.contains(QStringLiteral("path")))
         return value;
     const QString path = object.value(QStringLiteral("path")).toString();

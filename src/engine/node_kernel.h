@@ -217,6 +217,11 @@ public:
     virtual Result<std::optional<JobRequest>> next(const NodeContext &context, const Selection &selection,
                                                    const JobResult &result);
 
+    // Whether the node's outputs are its job's stage files exactly as the provider names them (one job, dataFromResult), so they may
+    // stay on a paired host that its readers run on too (#735, JobRequest::keepOutputs). A kernel that reads a file of its own jobs
+    // here (one of several, through next()) or makes its outputs from them must not: the default is no.
+    virtual bool keepsOnHost() const { return false; }
+
     // The node ended with an error or a cancel, after request() was called: remove what the jobs
     // left in context.workDir besides results (the scheduler never removes files). Quick; called on
     // the scheduler's thread.

@@ -34,6 +34,7 @@ struct FakeHelper {
     QList<QJsonObject> submits;       // in order
     QHash<QString, QJsonObject> results; // job -> outputs
     QHash<QString, QByteArray> files;    // job -> its output file's bytes
+    bool loseLatentOnce = false;         // the first decode finds the latent gone (its lease ended, room was made)
 
     FakeHelper() {
         server.listen();
@@ -58,6 +59,10 @@ struct FakeHelper {
                 output = QStringLiteral("conditioning");
                 bytes = "C(" + body.value("params").toObject().value("prompt").toString().toUtf8() + ")";
             } else {
+                if (capability == QLatin1String("latent.decode") && loseLatentOnce) {
+                    loseLatentOnce = false;
+                    blobs.remove(body.value("inputs").toObject().value("latent").toObject().value("blob").toString());
+                }
                 const std::optional<QByteArray> read = input(capability == QLatin1String("latent.sample") ? QStringLiteral("conditioning") : QStringLiteral("latent"));
                 if (!read)
                     return "!blob_missing";
@@ -138,6 +143,8 @@ public:
             request.inputs.insert(m_input, jobFileOf(context.input(m_input)));
         return request;
     }
+    bool keepsOnHost() const override { return true; } // one job, its file as the helper wrote it
+
     Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &result) override {
         if (m_output == QLatin1String("text")) {
             QFile file(result.outputs.value("result").toObject().value("path").toString());
@@ -153,6 +160,40 @@ public:
 
 private:
     QString m_capability, m_input, m_output;
+};
+
+// Detail Regions' shape: several jobs in turn, the second made from a file of the first read here (next()), so it keeps nothing on the
+// host (keepsOnHost is false): an encode, then a sample of that conditioning, the sample's latent the node's output.
+class TwoJobKernel : public ProviderKernel {
+public:
+    Requirement requirement(const NodeType &, const Values &) const override {
+        Requirement requirement;
+        requirement.capability = QStringLiteral("text.encode");
+        return requirement;
+    }
+    Result<JobRequest> request(const NodeContext &context, const Selection &) override {
+        JobRequest request;
+        request.capability = QStringLiteral("text.encode");
+        request.params = QJsonObject{{"prompt", context.input("prompt").text()}};
+        return request;
+    }
+    Result<std::optional<JobRequest>> next(const NodeContext &, const Selection &, const JobResult &result) override {
+        const QString conditioning = result.outputs.value("conditioning").toObject().value("path").toString();
+        if (!result.outputs.contains("conditioning"))
+            return std::optional<JobRequest>();
+        if (conditioning.isEmpty() || !QFile::exists(conditioning))
+            return makeError(QStringLiteral("node_failed"), QStringLiteral("The first job's file is not here."));
+        JobRequest sample;
+        sample.capability = QStringLiteral("latent.sample");
+        sample.inputs.insert("conditioning", QJsonObject{{"path", conditioning}});
+        return std::optional<JobRequest>(sample);
+    }
+    Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &result) override {
+        const Result<QJsonObject> handle = dataFromResult(result, QStringLiteral("latent"), QStringLiteral("fugue/latent"));
+        if (!handle)
+            return handle.errors();
+        return Values{{"latent", Value(handle.value())}};
+    }
 };
 
 } // namespace
@@ -175,6 +216,8 @@ class TestRemoteResults : public QObject {
         world.kernels.add("fugue/t-encode", std::make_shared<StageKernel>("text.encode", "prompt", "conditioning"));
         world.kernels.add("fugue/t-sample", std::make_shared<StageKernel>("latent.sample", "conditioning", "latent"));
         world.kernels.add("fugue/t-decode", std::make_shared<StageKernel>("latent.decode", "latent", "text"));
+        world.type("fugue/t-two", "'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.kernels.add("fugue/t-two", std::make_shared<TwoJobKernel>());
         ProviderInstance instance;
         instance.name = QStringLiteral("gx10");
         instance.type = QStringLiteral("fugue-helper");
@@ -212,8 +255,8 @@ private slots:
         QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode"}));
         QVERIFY(sent.at(0).value("keep_outputs").toBool() && sent.at(1).value("keep_outputs").toBool());
         QVERIFY(!sent.at(2).contains("keep_outputs")); // decode's text comes here: a sink reads it
-        QCOMPARE(sent.at(1).value("inputs").toObject().value("conditioning").toObject(), (QJsonObject{{"blob", shaHex("C(a fox)")}}));
-        QCOMPARE(sent.at(2).value("inputs").toObject().value("latent").toObject(), (QJsonObject{{"blob", shaHex("L(C(a fox))")}}));
+        QCOMPARE(sent.at(1).value("inputs").toObject().value("conditioning").toObject(), (QJsonObject{{"blob", shaHex("C(a fox)")}, {"format", "conditioning"}}));
+        QCOMPARE(sent.at(2).value("inputs").toObject().value("latent").toObject(), (QJsonObject{{"blob", shaHex("L(C(a fox))")}, {"format", "latent"}}));
         for (const QJsonObject &body : sent) // no stage file inline, either way
             QVERIFY(!QJsonDocument(body).toJson().contains("\"data\""));
         QCOMPARE(m_host->gets("/fugue/v1/result/"), 1); // only decode's text was downloaded
@@ -246,7 +289,7 @@ private slots:
         const Ran ran = m_world->run(chain(QStringLiteral("again")));
         QCOMPARE(ran.outcome.status, RunStatus::Ok);
         QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.sample", "latent.decode"}));
-        QCOMPARE(m_host->submits.at(3).value("inputs").toObject().value("conditioning").toObject(), (QJsonObject{{"blob", shaHex("C(a fox)")}}));
+        QCOMPARE(m_host->submits.at(3).value("inputs").toObject().value("conditioning").toObject().value("blob").toString(), shaHex("C(a fox)"));
         bool warned = false;
         for (const Error &error : ran.outcome.errors)
             warned = warned || (error.code == QLatin1String("kept_result_missing") && error.node == QLatin1String("sample"));
@@ -267,13 +310,40 @@ private slots:
                  QStringLiteral("sdcpp@pod-b"));
     }
 
+    // A kernel of several jobs that reads its first job's file here keeps nothing on the host, also in a chain all on it (#735 review).
+    void aKernelOfSeveralJobsKeepsNothingOnTheHost() {
+        const QJsonObject nodes{
+            {"two", QJsonObject{{"type", "fugue/t-two"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"prompt", "a fox"}}}}},
+            {"decode", QJsonObject{{"type", "fugue/t-decode"}, {"provider", "gx10"}, {"inputs", QJsonObject{{"latent", QJsonObject{{"from", "two.latent"}}}}}}},
+            {"save", QJsonObject{{"type", "fugue/save"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "decode.text"}}}}}}}};
+        const Ran ran = m_world->run(m_world->graph(nodes));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode"}));
+        for (const QJsonObject &body : m_host->submits)
+            QVERIFY(!body.contains("keep_outputs"));
+    }
+
+    // The kept latent is gone when the decode comes (a lease ended in a long wait): the Sampler runs again in the same run.
+    void aKeptFileGoneMidRunIsMadeAgainInTheRun() {
+        m_host->loseLatentOnce = true;
+        const Ran ran = m_world->run(chain());
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.sample", "latent.decode"}));
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        bool warned = false;
+        for (const Error &error : ran.outcome.errors)
+            warned = warned || (error.code == QLatin1String("kept_result_missing") && error.node == QLatin1String("sample"));
+        QVERIFY(warned);
+    }
+
     // What reads a kept file keeps its cache key: the content hash is the blob's, the same as a downloaded file's.
     void aKeptFileHasTheIdentityOfTheSameFileHere() {
         const QJsonObject kept{{"data", "fugue/latent"}, {"hash", "sha256:ab"}, {"remote", QJsonObject{{"instance", "gx10"}, {"blob", "ab"}}}};
         const QJsonObject here{{"data", "fugue/latent"}, {"hash", "sha256:ab"}, {"path", "/tmp/latent.bin"}};
         QCOMPARE(Value(kept).identity(), Value(here).identity());
         QVERIFY(isRemoteData(Value(kept)) && !isRemoteData(Value(here)));
-        QCOMPARE(jobFileOf(Value(kept)), (QJsonObject{{"blob", "ab"}}));
+        QCOMPARE(jobFileOf(Value(kept)), (QJsonObject{{"blob", "ab"}})); // the provider adds the format, as for an upload
     }
 };
 

@@ -138,6 +138,7 @@ struct NodeRun {
     bool holdsCpu = false;
     bool holdsGpu = false;
     bool holdsInstance = false;
+    bool remade = false; // a blob_missing made the nodes of its kept inputs run again (once a run)
 
     QString workDir;
     QDateTime started;
@@ -1722,7 +1723,8 @@ private:
     // or no reader at all keeps the files coming here, as before. A guess about a reader that ends elsewhere costs a download, never a
     // wrong result (startNode fetches a kept file for a job that does not run on its host).
     bool keepsOutputs(const NodeRun &n) const {
-        if (!n.selection || n.selection->sharesFilesystem || n.instance < 0 || m_providers.at(n.instance).instance.address.isEmpty())
+        if (!n.providerKernel || !n.providerKernel->keepsOnHost() || !n.selection || n.selection->sharesFilesystem || n.instance < 0 ||
+            m_providers.at(n.instance).instance.address.isEmpty())
             return false;
         bool any = false;
         for (const NodeRun &reader : m_nodes) {
@@ -1934,10 +1936,59 @@ private:
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
+        } else if (error.code == QLatin1String("blob_missing") && remakeKept(n, error)) {
+            // the nodes that made its kept inputs run again; it waits for them
         } else {
             fail(n, error);
         }
         advance();
+    }
+
+    // A job's host no longer has a stage file it kept for this node (its lease ended in a long wait, or room was made): the nodes that
+    // made those files run again in this run, once, and this node waits for them, with the warning kept_result_missing. False when
+    // no node of this run made them (the error stands).
+    bool remakeKept(NodeRun &n, const Error &error) {
+        if (n.remade)
+            return false;
+        QList<QJsonObject> kept;
+        for (const Value &value : std::as_const(n.inputs))
+            remoteHandles(value, kept);
+        QStringList blobs;
+        for (const QJsonObject &handle : std::as_const(kept))
+            blobs.append(handle.value(QStringLiteral("remote")).toObject().value(QStringLiteral("blob")).toString());
+        QStringList makers;
+        for (const QString &dep : std::as_const(n.dependencies)) {
+            const NodeRun &d = *m_nodes.constFind(dep);
+            QList<QJsonObject> made;
+            for (const Value &value : d.outputs)
+                remoteHandles(value, made);
+            for (const QJsonObject &handle : std::as_const(made))
+                if (blobs.contains(handle.value(QStringLiteral("remote")).toObject().value(QStringLiteral("blob")).toString()) && !makers.contains(dep))
+                    makers.append(dep);
+        }
+        if (makers.isEmpty())
+            return false;
+        for (const QString &maker : std::as_const(makers)) {
+            const NodeRun &d = *m_nodes.constFind(maker);
+            if (d.phase != Phase::Finished || !d.selection || d.instance < 0 || !d.providerKernel)
+                return false;
+        }
+        n.remade = true;
+        for (const QString &maker : std::as_const(makers)) {
+            NodeRun &d = m_nodes[maker];
+            Error warning = nodeError(QStringLiteral("kept_result_missing"),
+                                      QStringLiteral("%1 no longer has the result of %2 that %3 reads (%4).").arg(d.selection->instance, maker, n.path, error.message),
+                                      QStringLiteral("The node runs again."));
+            warning.severity = Error::Severity::Warning;
+            warning.node = maker;
+            m_outcome.errors.append(warning);
+            d.phase = Phase::Ready;
+            d.state = NodeState::Stale;
+            d.outputs.clear();
+        }
+        n.phase = Phase::Waiting; // prepared again once they are done: its inputs are their new files
+        n.job.clear();
+        return true;
     }
 
     void fail(NodeRun &n, Error error) {

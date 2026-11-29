@@ -291,7 +291,9 @@ store when the job ends: hard-linked from the job's work dir, or copied and hash
 and `size`, and Fugue does not download it: the next stage on this host names it as `{"blob"}`. A kept output is leased for 30 minutes
 against eviction; `blob_keep` renews the lease and says which blobs are still here (Fugue asks before it serves a cached result that
 names one, and runs the node again for a missing one). `GET blob/<sha>` hands a kept output over when a node on Fugue's machine needs it.
-`describe` lists `blob` in `operations` for these three.
+`describe` lists `blob` in `operations` for these three. An output of a cancelled job is not kept. An adopt's temporary file (`.parts/adopt-<pid>-<n>.tmp`) left by a
+crash is counted at start and removed like an orphan part. An uploaded blob is leased for 15 minutes from `upload_end`, so a slow second
+file of the same job does not push the first out before the submit; blob renames are followed by an fsync of the store's folder.
 
 - **Storage:** `--upload-dir DIR` (default `$XDG_CACHE_HOME/fugue/helper-uploads`, else `~/.cache/fugue/helper-uploads`; in the
   container that is the container's own disk, not the volume), a folder of its own (refused when it is, holds or lies in a `--models`

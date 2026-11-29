@@ -2322,7 +2322,11 @@ private:
             // A stage file the client asked to keep here (its next stage runs here too) becomes a blob, hashed on this worker, and the
             // result names it, so the client neither downloads it nor sends it back (upload.h adopt).
             std::map<std::string, std::string> kept; // path -> sha256
-            if (keep && m_blobs && m_blobs->enabled() && !reply.contains("error") && reply.contains("outputs"))
+            const bool cancelled = [this, &id] {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                return m_jobs[id].cancel;
+            }();
+            if (keep && !cancelled && m_blobs && m_blobs->enabled() && !reply.contains("error") && reply.contains("outputs"))
                 for (const json &output : reply["outputs"])
                     for (const auto &[name, path] : output.items())
                         if ((name == "conditioning" || name == "latent") && path.is_string())

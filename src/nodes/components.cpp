@@ -1068,6 +1068,8 @@ private:
 class TextEncodeKernel : public StageKernel {
 public:
     TextEncodeKernel() : StageKernel(QStringLiteral("text.encode")) {}
+    // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
+    bool keepsOnHost() const override { return true; }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Result<ModelFiles> files = modelInput(context, selection);
@@ -1167,6 +1169,8 @@ constexpr const char *kScheduleCut = "schedule_cut";
 class SamplerKernel : public StageKernel {
 public:
     SamplerKernel() : StageKernel(QStringLiteral("latent.sample")) {}
+    // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
+    bool keepsOnHost() const override { return true; }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Result<ModelFiles> files = modelInput(context, selection);
@@ -1356,6 +1360,8 @@ private:
 class VaeEncodeKernel : public StageKernel {
 public:
     VaeEncodeKernel() : StageKernel(QStringLiteral("latent.encode")) {}
+    // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
+    bool keepsOnHost() const override { return true; }
 
     // The size step is not an input: a model that resolves later is another size (#711).
     QString keyExtraFor(const NodeContext &context) const override { return sizeStepKey(context); }
@@ -1829,6 +1835,8 @@ std::optional<ClipFile> clipFileOf(const QString &path) {
 class VaeEncodeVideoKernel : public StageKernel {
 public:
     VaeEncodeVideoKernel() : StageKernel(QStringLiteral("latent.encode")) {}
+    // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
+    bool keepsOnHost() const override { return true; }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Result<ModelFiles> files = modelInput(context, selection);

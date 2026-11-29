@@ -44,6 +44,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,7 @@ struct BlobConfig {
     std::chrono::seconds stale{24 * 3600};         // a part untouched this long is removed
     std::chrono::seconds idleSlot{120};            // an upload untouched this long gives its slot to a new one (its part stays)
     std::chrono::minutes keptLease{30};            // how long a kept output is safe from eviction, unless blob_keep renews it
+    std::chrono::minutes uploadLease{15};          // how long an uploaded blob is safe, for the submit that names it to come
     std::chrono::minutes leaseMost{24 * 60};       // the longest lease blob_keep gives
 };
 
@@ -106,7 +108,7 @@ public:
             if (ours(it->path()))
                 m_used += fileSize(it->path());
         for (fs::directory_iterator it(m_config.dir / ".parts", ec), end; !ec && it != end; it.increment(ec))
-            if (it->path().extension() == ".part")
+            if (it->path().extension() == ".part" || it->path().extension() == ".tmp")
                 m_used += fileSize(it->path());
     }
 
@@ -266,7 +268,10 @@ public:
             removeFile(part);
             return error("upload_failed", "cannot put the blob in place" + (ec ? ": " + ec.message() : std::string()));
         }
+        syncFile(m_config.dir); // the rename itself on the disk
         touch(blobPath(upload->sha));
+        // Kept until the submit that names it comes (a slow second file must not push it out): a job holds it from there.
+        lease(upload->sha, m_config.uploadLease);
         return {{"id", *id}, {"state", "done"}, {"blob", upload->sha}, {"size", upload->size}};
     }
 
@@ -340,7 +345,8 @@ public:
             if (!makeRoom(size))
                 return {};
             m_reserved += size;
-            temp = (m_config.dir / ".parts" / ("adopt-" + std::to_string(++m_adopted) + ".tmp")).string();
+            temp = (m_config.dir / ".parts" / ("adopt-" + std::to_string(::getpid()) + "-" + std::to_string(++m_adopted) + ".tmp")).string();
+            m_adopting.insert(fs::path(temp).filename().string()); // not an orphan while it is written
         }
         std::string sha;
         std::error_code ec;
@@ -354,6 +360,7 @@ public:
         }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_reserved -= std::min<uint64_t>(m_reserved, size);
+        m_adopting.erase(fs::path(temp).filename().string());
         if (!sha.empty() && fileSize(blobPath(sha)) == size) { // that content is here already
             fs::remove(temp, ec);
         } else if (sha.empty() || fileSize(temp) != size || (fs::rename(temp, blobPath(sha), ec), ec)) {
@@ -361,6 +368,7 @@ public:
             return {};
         } else {
             m_used += size;
+            syncFile(m_config.dir);
         }
         touch(blobPath(sha));
         lease(sha, m_config.keptLease);
@@ -555,7 +563,10 @@ private:
 
     // Under m_mutex: a blob is safe from eviction until at least `time` from now.
     void lease(const std::string &sha, std::chrono::minutes time) {
-        const auto until = m_clock() + time;
+        const auto now = m_clock();
+        for (auto it = m_leases.begin(); it != m_leases.end();) // the ended ones go (a lease is short: the map stays small)
+            it = it->second <= now ? m_leases.erase(it) : std::next(it);
+        const auto until = now + time;
         auto &held = m_leases[sha];
         held = std::max(held, until);
     }
@@ -595,7 +606,9 @@ private:
         for (fs::directory_iterator it(m_config.dir / ".parts", ec), end; !ec && it != end; it.increment(ec)) {
             const fs::path path = it->path();
             std::error_code e2;
-            const bool part = path.extension() == ".part" && !blobDigest(path.stem().string()).empty() && !m_uploads.count(path.stem().string());
+            const std::string name = path.filename().string();
+            const bool part = (path.extension() == ".part" && !blobDigest(path.stem().string()).empty() && !m_uploads.count(path.stem().string())) ||
+                              (name.compare(0, 6, "adopt-") == 0 && path.extension() == ".tmp" && !m_adopting.count(name)); // a crash mid-adopt
             const auto when = fs::last_write_time(path, e2);
             if (part && !e2 && fs::is_regular_file(fs::symlink_status(path, e2)))
                 parts.emplace_back(when, path);
@@ -665,6 +678,7 @@ private:
     uint64_t m_used = 0;                                        // bytes of blobs and parts on disk
     uint64_t m_reserved = 0;                                    // bytes the uploads under way (and adopts) have still to write
     uint64_t m_adopted = 0;                                     // names the adopts' temporary files
+    std::set<std::string> m_adopting;                           // the temporary files of the adopts under way
 };
 
 // The blob operations on the helper's server (after keyedGate). The answers are the store's; an error's HTTP status follows its code.

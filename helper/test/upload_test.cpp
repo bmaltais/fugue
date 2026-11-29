@@ -129,6 +129,7 @@ BlobConfig config(const fs::path &dir, uint64_t quota = 1u << 20) {
     made.maxBytes = quota;
     made.reserveBytes = 0;
     made.chunkMost = 4096;
+    made.uploadLease = std::chrono::minutes(0); // the quota tests evict uploaded blobs at once; the lease has its own test
     return made;
 }
 
@@ -367,6 +368,27 @@ int main() {
         expect(code(helper.send(bytesOf(4000, 'p'), 4096).second) == "upload_quota", "a leased output is not evicted");
         now += minutes(61);
         expect(helper.send(bytesOf(4000, 'p'), 4096).first == 200 && helper.store.blobFile(sha).empty(), "after its lease it is evicted like any blob");
+    }
+    {
+        TempDir dir;
+        steady_clock::time_point now = steady_clock::now();
+        BlobConfig leased = config(dir.path, 10000);
+        leased.uploadLease = minutes(15);
+        Helper helper(leased, nullptr, [&now] { return now; });
+        const std::string a = bytesOf(6000, 'q');
+        helper.send(a, 4096);
+        expect(code(helper.send(bytesOf(6000, 'r'), 4096).second) == "upload_quota", "an uploaded blob is kept until the submit that names it comes");
+        now += minutes(16);
+        expect(helper.send(bytesOf(6000, 'r'), 4096).first == 200 && helper.store.blobFile(shaOf(a)).empty(), "... for a short lease, not for ever");
+    }
+    {
+        TempDir dir;
+        fs::create_directories(dir.path / ".parts");
+        const fs::path left = dir.path / ".parts" / "adopt-1-1.tmp"; // a helper that died mid-adopt
+        std::ofstream(left, std::ios::binary) << std::string(3000, 'z');
+        Helper helper(config(dir.path, 5000));
+        expect(helper.store.info().value("used_bytes", 0) == 3000, "an adopt's leftover is counted");
+        expect(helper.send(bytesOf(4000, 's'), 4096).first == 200 && !fs::exists(left), "... and removed to make room, as an orphan part");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
