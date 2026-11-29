@@ -1,0 +1,32 @@
+{
+  "manifest": 1,
+  "id": "fugue/collage",
+  "version": "1.0.0",
+  "name": "Collage",
+  "description": "Lay pictures of mixed shapes out as one picture of a chosen aspect ratio. Pictures keep their own shape (none is cropped or stretched), sit in justified rows or columns (whichever pads less) and the space left over is filled with the background. At most 64 pictures; a side over 16384 pixels is an error.",
+  "category": "Image/Adjust",
+  "keywords": ["collage", "montage", "mosaic", "justified", "layout", "grid", "aspect", "ratio", "sheet", "pack"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "images", "type": "image", "label": "Images", "list": true, "min_items": 1, "max_items": 64,
+     "description": "The pictures, in the order of their links."},
+    {"name": "aspect", "type": "text", "label": "Aspect", "default": "2:3",
+     "choices": ["1:1", "2:3", "3:2", "4:5", "9:16", "16:9", "custom"],
+     "description": "The shape of the result, width:height. custom uses Custom aspect."},
+    {"name": "custom_aspect", "type": "text", "label": "Custom aspect", "default": "1:1", "advanced": true,
+     "description": "Width:height, two numbers above 0 such as 5:7. Used when Aspect is custom."},
+    {"name": "width", "type": "number", "label": "Width", "default": 2048, "min": 1, "max": 16384, "step": 1, "integer": true,
+     "description": "The long side of the result in pixels; the other side follows the aspect."},
+    {"name": "gap", "type": "number", "label": "Gap", "default": 8, "min": 0, "max": 1000, "step": 1, "integer": true,
+     "description": "Pixels between pictures and around the edge."},
+    {"name": "background", "type": "text", "label": "Background", "default": "#ffffff", "widget": "color",
+     "description": "The color of the gaps and of the space left over. The result is opaque: the alpha of a #rrggbbaa is ignored."},
+    {"name": "order", "type": "text", "label": "Order", "default": "keep", "choices": ["keep", "best fit"],
+     "description": "keep lays the pictures out in the order of their links. best fit may reorder them to leave less padding."},
+    {"name": "align", "type": "text", "label": "Align", "default": "center", "choices": ["center", "top", "bottom"],
+     "description": "Where the padding goes: split around the pictures, or all below (top) or above (bottom). In columns top means left and bottom right."}
+  ],
+  "outputs": [
+    {"name": "image", "type": "image", "label": "Image"}
+  ]
+}
