@@ -469,6 +469,28 @@ private slots:
         QCOMPARE(run(), QStringLiteral("77"));
     }
 
+    // A run started from inside the group advances the card's Increment seed (the one the run uses), in one step.
+    void aRunFromInsideAGroupAdvancesTheCardsIncrementSeed() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        canvas.select({"gen"});
+        const QString instance = canvas.groups()->makeGroup();
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        QVERIFY(canvas.groups()->exposeInput("gen", "seed"));
+        QVERIFY(canvas.groups()->leaveGroup());
+        QVERIFY(canvas.widgets()->setValue(instance, "seed", 5).isEmpty());
+        canvas.widgets()->setSeedMode(instance, "seed", "increment");
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        QCOMPARE(canvas.widgets()->seedMode("gen", "seed"), QStringLiteral("increment"));
+        const int steps = canvas.undoStack()->count();
+        canvas.widgets()->advanceSeeds();
+        QCOMPARE(canvas.undoStack()->count(), steps + 1);
+        QVERIFY(canvas.inGroup());
+        QCOMPARE(canvas.document().graph.nodes.value(instance).inputs.value("seed").literal().toDouble(), 6.0);
+        QCOMPARE(port(canvas, "gen", "seed").value("value").toString(), QStringLiteral("6"));
+        QCOMPARE(compiledInput(canvas.document(), m_registry, instance + "/gen", "seed"), QStringLiteral("6"));
+    }
+
     void aGroupInsideAGroupShowsTheOutermostCardsValue() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(chain));

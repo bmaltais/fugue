@@ -261,6 +261,35 @@ private slots:
         QVERIFY(said.first().contains("leave the group"));
     }
 
+    // Only the mask is the card's: the picture, which runs, is applied, and the message names the mask.
+    void aGroupSetMaskIsRefusedAndTheFileStillApplies() {
+        App app(load(R"({"fugue": 1,
+          "groups": {"local/pic": {"version": "1.0.0", "name": "Picture",
+            "inputs": [{"name": "m", "targets": ["load.mask"]}],
+            "outputs": [{"name": "image", "from": "load.image"}],
+            "nodes": {"load": {"type": "fugue/load-image", "version": "1.0.0"}}}},
+          "graph": {"nodes": {"grp": {"type": "local/pic", "version": "1.0.0", "inputs": {"m": "inputs/x.png"}}}},
+          "layout": {"nodes": {"grp": {"pos": [100, 100]}}, "view": {"center": [480, 340], "zoom": 1}}})"));
+        QVERIFY(app.open());
+        QVERIFY(app.model.groups()->enterGroup("grp"));
+        app.model.select({QStringLiteral("load")});
+        QStringList said;
+        QObject::connect(app.model.images(), &ImageInputs::message, [&](const QString &text) { said << text; });
+        QImage gray(16, 10, QImage::Format_Grayscale8);
+        gray.fill(255);
+        auto *data = new QMimeData;
+        data->setImageData(picture(Qt::red));
+        data->setData(QString::fromLatin1(clipboardMaskType), encoded(gray, "PNG"));
+        putOnClipboard(data);
+        app.key(Qt::Key_V, Qt::ControlModifier);
+        const Node load = app.model.scopeDocument().graph.nodes.value("load");
+        QVERIFY(load.inputs.value("file").kind() == InputValue::Kind::Literal);
+        QVERIFY(load.inputs.value("mask").isEmpty());
+        QCOMPARE(said.size(), 1);
+        QVERIFY2(said.first().contains("is set on"), qPrintable(said.first()));
+        QVERIFY2(!said.first().startsWith("File"), qPrintable(said.first())); // names the mask, not the picture
+    }
+
     void workflowDataOnTheClipboardIsPastedBeforeAnImage() {
         App app(load(oneLoadImage));
         QVERIFY(app.open());

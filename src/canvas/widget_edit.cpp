@@ -929,6 +929,14 @@ void WidgetEdit::advanceSeeds() { advanceSeedsExcept({}); }
 
 void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
     Document document = m_canvas->scopeDocument();
+    // A seed a group's card sets takes the card's value, so the card's input is what advances (when it is on Increment), at the level
+    // the card is, whichever level is shown; in the same step as the seeds of the level shown.
+    struct Card {
+        QStringList level;
+        QString node, input;
+        const InputSpec *spec;
+    };
+    QList<Card> cards;
     for (auto it = document.graph.nodes.begin(); it != document.graph.nodes.end(); ++it) {
         for (const QString &input : incrementing(document, it.key())) {
             if (held.contains(it.key() + QLatin1Char('/') + input))
@@ -945,8 +953,48 @@ void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
                 next = t.spec->min.value_or(0);
             it.value().inputs.insert(input, InputValue::literal(next));
         }
+        if (const int row = m_canvas->rowOf(it.key()); row >= 0 && !m_canvas->scope().isEmpty())
+            for (const CanvasModel::Port &port : m_canvas->m_rows[size_t(row)].inputs) {
+                const Target t = target(it.key(), port.name);
+                if (t.widget != QLatin1String("seed") || held.contains(it.key() + QLatin1Char('/') + port.name))
+                    continue;
+                if (const auto set = m_canvas->groupSet(it.key(), port.name))
+                    cards << Card{set->level, set->node, set->input, t.spec};
+            }
     }
-    m_canvas->commit(document, tr("Increment seeds"));
+    Document whole = m_canvas->scope().isEmpty() ? document : m_canvas->merged(document);
+    bool advanced = false;
+    QSet<QString> done;
+    for (const Card &card : std::as_const(cards)) {
+        const QString key = card.level.join(QLatin1Char('/')) + QLatin1Char('|') + card.node + QLatin1Char('|') + card.input;
+        const std::optional<Document> levelDoc = CanvasModel::levelOf(whole, card.level);
+        if (done.contains(key) || !levelDoc || !incrementing(*levelDoc, card.node).contains(card.input))
+            continue;
+        done.insert(key);
+        Nodes *nodes = &whole.graph.nodes;
+        for (const QString &instance : card.level) {
+            const auto at = nodes->find(instance);
+            const auto group = at == nodes->end() ? whole.groups.end() : whole.groups.find(at->type);
+            nodes = group == whole.groups.end() ? nullptr : &group->nodes;
+            if (!nodes)
+                break;
+        }
+        if (!nodes || !nodes->contains(card.node))
+            continue;
+        Node &node = (*nodes)[card.node];
+        const InputValue value = node.inputs.value(card.input);
+        if (!value.isEmpty() && value.kind() != InputValue::Kind::Literal)
+            continue;
+        double next = (value.isEmpty() ? card.spec->defaultValue.toDouble() : value.literal().toDouble()) + 1;
+        if (card.spec->max && next > *card.spec->max)
+            next = card.spec->min.value_or(0);
+        node.inputs.insert(card.input, InputValue::literal(next));
+        advanced = true;
+    }
+    if (advanced)
+        m_canvas->commitWhole(whole, tr("Increment seeds"));
+    else
+        m_canvas->commit(document, tr("Increment seeds"));
 }
 
 // --- the model picker ----------------------------------------------------------
