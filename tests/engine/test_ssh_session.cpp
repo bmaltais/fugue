@@ -1,0 +1,655 @@
+// The ssh host provider (spec 8.7 "An SSH host", epic #735): SshSession and the `ssh` provider type, offscreen, in milliseconds.
+//
+// Seam: FUGUE_SSH names a fake ssh (fake_ssh.sh) that links the local end of the tunnel to a test server's Unix socket and runs the real
+// remote script (sshScript) in a scratch home against a fake helper (fake_ssh_helper.sh). Nothing here runs a real ssh or touches ~/.ssh.
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <csignal>
+#include <sys/stat.h>
+
+#include "engine/providers.h"
+#include "engine/remote_consent.h"
+#include "engine/remote_helper_provider.h"
+#include "engine/run_targets.h"
+#include "engine/ssh_session.h"
+#include "fake_http.h"
+#include "fugue_version.h"
+#include "provider_support.h"
+
+using namespace fugue;
+using fugue::test::await;
+using fugue::test::FakeHttpServer;
+using fugue::test::HttpRequest;
+using fugue::test::HttpResponse;
+
+namespace {
+
+QByteArray json(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+
+template <typename T> QString why(const Result<T> &result) { return result.ok() ? QString() : result.error().message + QStringLiteral(" / ") + result.error().hint; }
+
+// The logs of the fake ssh and helper: a file per start (ssh.*.log), read in the order they were made.
+QString readLogs(const QString &root, const QString &prefix) {
+    QString text;
+    QStringList names = QDir(root).entryList(QStringList{prefix + QStringLiteral(".*.log")}, QDir::Files);
+    names.sort();
+    for (const QString &name : std::as_const(names)) {
+        QFile file(root + QLatin1Char('/') + name);
+        if (file.open(QIODevice::ReadOnly))
+            text += QString::fromUtf8(file.readAll());
+    }
+    return text;
+}
+
+QString readText(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+void writeText(const QString &path, const QString &text) {
+    QDir().mkpath(QFileInfo(path).path());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(text.toUtf8());
+}
+
+QJsonObject describeBody() {
+    return QJsonObject{{"protocol", 1}, {"engine", "sdcpp"}, {"shares_filesystem", false}, {"backend", "cuda"},
+                       {"capabilities", QJsonArray{"text.encode", "latent.sample", "latent.decode", "latent.encode"}},
+                       {"host", "gx10"}, {"gpu", "NVIDIA GB10"},
+                       {"build", QJsonObject{{"helper", "0.1.0"}, {"fork", QStringLiteral(FUGUE_ENGINE_FORK)}, {"ggml", QStringLiteral(FUGUE_ENGINE_GGML)}, {"cutlass", QJsonValue::Null}, {"backend", "cuda"}}},
+                       {"operations", QJsonArray{"models", "upload", "blob", "job_refs"}}};
+}
+
+} // namespace
+
+class TestSshSession : public QObject {
+    Q_OBJECT
+
+    // One host as a test sees it: its fake ssh folder and the server behind its tunnel.
+    struct Host {
+        QString dest;
+        QString sock;
+        FakeHttpServer server;
+        int early = 0;     // requests that came before the helper said it was serving
+        int rejected = 0;  // requests with another key than the one the helper was given
+        QString root;
+    };
+
+    QTemporaryDir m_dir;
+    QString m_root;
+    QStringList m_oldEnv;
+    std::vector<std::unique_ptr<Host>> m_hosts;
+
+    QString path(const QString &relative) const { return m_root + QLatin1Char('/') + relative; }
+
+    // The key the helper of `dest` was given (the last start).
+    QString keyOf(const QString &dest) const {
+        QString key;
+        const QStringList lines = readLogs(m_root, QStringLiteral("helper")).split(QLatin1Char('\n'));
+        QString current;
+        for (const QString &line : lines) {
+            if (line.startsWith(QLatin1String("args:")))
+                current = line.contains(QStringLiteral("/%1/tmp/").arg(dest)) ? dest : QString();
+            else if (line.startsWith(QLatin1String("key: ")) && current == dest)
+                key = line.mid(5);
+        }
+        return key;
+    }
+    int starts(const QString &dest) const {
+        int count = 0;
+        const QStringList lines = readLogs(m_root, QStringLiteral("ssh")).split(QLatin1Char('\n'));
+        for (qsizetype i = 0; i + 1 < lines.size(); ++i)
+            if (lines.at(i) == QLatin1String("ssh") && lines.mid(i, 40).contains(QStringLiteral("arg:%1").arg(dest)) && lines.mid(i, 40).contains(QStringLiteral("arg:/bin/sh -s")))
+                ++count;
+        return count;
+    }
+    // The arguments of the n-th start of ssh (n from 0) for `dest`.
+    QStringList argumentsOf(const QString &dest, int n = 0) const {
+        const QStringList lines = readLogs(m_root, QStringLiteral("ssh")).split(QLatin1Char('\n'));
+        int seen = 0;
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            if (lines.at(i) != QLatin1String("ssh"))
+                continue;
+            QStringList arguments;
+            qsizetype j = i + 1;
+            for (; j < lines.size() && lines.at(j) != QLatin1String("end"); ++j)
+                arguments << lines.at(j).mid(4);
+            if (arguments.contains(QStringLiteral("-L")) && arguments.contains(dest) && seen++ == n)
+                return arguments;
+            i = j;
+        }
+        return {};
+    }
+
+    Host &addHost(const QString &dest) {
+        auto host = std::make_unique<Host>();
+        host->dest = dest;
+        host->root = path(dest);
+        host->sock = path(QStringLiteral("srv-%1.sock").arg(dest));
+        if (!host->server.listenLocal(host->sock))
+            qFatal("cannot listen on %s", qPrintable(host->sock));
+        writeText(path(dest + QStringLiteral("/target")), host->sock);
+        Host *raw = host.get();
+        const auto guarded = [this, raw](std::function<HttpResponse(const HttpRequest &)> inner) {
+            return [this, raw, inner](const HttpRequest &request) {
+                if (!QFile::exists(path(QStringLiteral("served"))) && readText(path(QStringLiteral("helper-mode"))).trimmed() == QLatin1String("slow"))
+                    ++raw->early;
+                if (request.headers.value("authorization") != "Bearer " + keyOf(raw->dest).toLatin1()) {
+                    ++raw->rejected;
+                    return HttpResponse{401, json({{"error", QJsonObject{{"code", "unauthorized"}, {"message", "Bad key."}}}})};
+                }
+                return inner(request);
+            };
+        };
+        QJsonObject body = describeBody();
+        body.insert("host", dest);
+        raw->server.on("POST", "/fugue/v1/describe", guarded([body](const HttpRequest &) { return HttpResponse{200, json(body)}; }));
+        raw->server.on("POST", "/fugue/v1/submit", guarded([](const HttpRequest &) { return HttpResponse{200, json({{"job", "j1"}})}; }));
+        raw->server.on("POST", "/fugue/v1/status", guarded([](const HttpRequest &) { return HttpResponse{200, json({{"state", "running"}, {"progress", 0.1}})}; }));
+        raw->server.on("GET", "/fugue/v1/blob/" + QByteArray(64, 'a'), guarded([](const HttpRequest &) { return HttpResponse{200, QByteArray(3 << 20, 'b'), "application/octet-stream"}; }));
+        m_hosts.push_back(std::move(host));
+        return *m_hosts.back();
+    }
+
+    ProviderInstance instanceFor(const QString &dest, const QString &name = {}) const {
+        ProviderInstance instance;
+        instance.name = name.isEmpty() ? dest : name;
+        instance.type = QStringLiteral("ssh");
+        instance.address = QStringLiteral("ssh://") + dest;
+        instance.settings.insert("helper", QString::fromUtf8(QFINDTESTDATA("fake_ssh_helper.sh").toUtf8()));
+        instance.settings.insert("models", path(QStringLiteral("models")));
+        return instance;
+    }
+
+    std::shared_ptr<Provider> providerFor(const ProviderInstance &instance) const {
+        const Result<std::shared_ptr<Provider>> made = createProvider(instance);
+        return made ? made.value() : nullptr;
+    }
+
+    JobRequest sample() const {
+        JobRequest request;
+        request.capability = QStringLiteral("latent.sample");
+        request.params = QJsonObject{{"seed", 7}};
+        request.outputDir = path(QStringLiteral("out"));
+        QDir().mkpath(request.outputDir);
+        return request;
+    }
+
+    int helperPids() const {
+        int alive = 0;
+        for (const QString &line : readLogs(m_root, QStringLiteral("helper")).split(QLatin1Char('\n')))
+            if (line.startsWith(QLatin1String("pid: ")) && QFile::exists(QStringLiteral("/proc/%1").arg(line.mid(5).trimmed())))
+                ++alive;
+        return alive;
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(m_dir.isValid());
+        for (const char *name : {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR"})
+            m_oldEnv << qEnvironmentVariable(name);
+    }
+
+    void init() {
+        m_root = m_dir.filePath(QString::number(QRandomGenerator::global()->generate(), 16));
+        QDir().mkpath(m_root + QStringLiteral("/run"));
+        QDir().mkpath(m_root + QStringLiteral("/models"));
+        ::chmod(QFile::encodeName(m_root + QStringLiteral("/run")).constData(), 0700);
+        qputenv("FUGUE_SSH", QFINDTESTDATA("fake_ssh.sh").toUtf8());
+        qputenv("FAKE_SSH_DIR", m_root.toUtf8());
+        qputenv("XDG_RUNTIME_DIR", (m_root + QStringLiteral("/run")).toUtf8());
+    }
+
+    void cleanup() {
+        SshSession::stopAll();
+        m_hosts.clear();
+        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000); // the remote script ended every helper, as it does when ssh ends
+    }
+
+    void cleanupTestCase() {
+        const char *names[] = {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR"};
+        for (int i = 0; i < 3; ++i)
+            m_oldEnv.at(i).isEmpty() ? qunsetenv(names[i]) : qputenv(names[i], m_oldEnv.at(i).toUtf8());
+    }
+
+    // --- connect, and what the command is ---
+
+    void connectsDescribesAndKeepsTheKeyOutOfEveryArgument() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        const ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        const auto provider = providerFor(instance);
+        QVERIFY(provider);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(described.ok(), qPrintable(why(described)));
+        QCOMPARE(described->gpu, QStringLiteral("NVIDIA GB10"));
+        QCOMPARE(described->engine.left(6), QStringLiteral("sdcpp-")); // per the build, "@gx10" for the host
+        QVERIFY(described->engine.endsWith(QStringLiteral("@gx10")));
+        QCOMPARE(host.rejected, 0);
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
+
+        const QString key = keyOf(QStringLiteral("gx10"));
+        QCOMPARE(key.size(), 64);
+        for (const QString &argument : argumentsOf(QStringLiteral("gx10")))
+            QVERIFY2(!argument.contains(key), "the key is in ssh's arguments");
+        QVERIFY(instance.key.isEmpty());
+
+        const QStringList arguments = argumentsOf(QStringLiteral("gx10"));
+        QVERIFY(arguments.contains(QStringLiteral("BatchMode=yes")));
+        QVERIFY(arguments.contains(QStringLiteral("ExitOnForwardFailure=yes")));
+        QVERIFY(arguments.contains(QStringLiteral("ControlPath=none")));
+        QVERIFY(arguments.contains(QStringLiteral("ForwardAgent=no")));
+        QVERIFY(!arguments.contains(QStringLiteral("-J")));
+        const qsizetype dashes = arguments.indexOf(QStringLiteral("--"));
+        QVERIFY(dashes > 0);
+        QCOMPARE(arguments.at(dashes + 1), QStringLiteral("gx10")); // after `--`: a destination can never be read as an option
+        QCOMPARE(arguments.at(dashes + 2), QStringLiteral("/bin/sh -s"));
+        const QString forward = arguments.at(arguments.indexOf(QStringLiteral("-L")) + 1);
+        const QRegularExpression pattern(QStringLiteral("^(%1/run/fugue/ssh-[0-9a-f]{16}/s):127\\.0\\.0\\.1:(\\d+)$").arg(QRegularExpression::escape(m_root)));
+        const QRegularExpressionMatch match = pattern.match(forward);
+        QVERIFY2(match.hasMatch(), qPrintable(forward));
+        const int port = match.captured(2).toInt();
+        QVERIFY(port >= 20000 && port <= 60999 && port != 8765);
+        // The socket's folders are the person's alone.
+        struct stat info {};
+        QCOMPARE(::stat(QFile::encodeName(QFileInfo(match.captured(1)).path()).constData(), &info), 0);
+        QCOMPARE(int(info.st_mode & 0777), 0700);
+        QCOMPARE(::stat(QFile::encodeName(path(QStringLiteral("run/fugue"))).constData(), &info), 0);
+        QCOMPARE(int(info.st_mode & 0777), 0700);
+
+        // The helper was started as the design says: loopback, a 0600 key file, the models, a per-session upload folder.
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(log.contains(QStringLiteral("--serve-http --listen 127.0.0.1 --port %1 --key-file ").arg(port)), qPrintable(log));
+        QVERIFY(log.contains(QStringLiteral("--models %1").arg(path(QStringLiteral("models")))));
+        QVERIFY(log.contains(QStringLiteral("--upload-dir ")));
+        QVERIFY(log.contains(QStringLiteral("key-mode: 600")));
+        QVERIFY(!log.contains(QStringLiteral("--cache")));
+    }
+
+    void nothingIsSentBeforeTheHelperSaysItServes() {
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("slow"));
+        Host &host = addHost(QStringLiteral("slowbox"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("slowbox")));
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(described.ok(), qPrintable(why(described)));
+        QVERIFY(QFile::exists(path(QStringLiteral("served"))));
+        QCOMPARE(host.early, 0);
+        QCOMPARE(host.rejected, 0);
+        QCOMPARE(host.server.requests().size(), 1);
+    }
+
+    void providersOfOneHostShareOneSession() {
+        addHost(QStringLiteral("gx10"));
+        const auto a = providerFor(instanceFor(QStringLiteral("gx10")));
+        const auto b = providerFor(instanceFor(QStringLiteral("gx10"), QStringLiteral("gx10 again"))); // another name, the same host: a throwaway provider
+        int answered = 0;
+        a->describe([&](const Result<Description> &r) { answered += r.ok(); });
+        b->describe([&](const Result<Description> &r) { answered += r.ok(); });
+        QTRY_COMPARE_WITH_TIMEOUT(answered, 2, 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
+        QCOMPARE(helperPids(), 1);
+    }
+
+    void twoHostsAtOnceHaveTheirOwnSessionsAndKeys() {
+        Host &one = addHost(QStringLiteral("alpha"));
+        Host &two = addHost(QStringLiteral("beta"));
+        const auto a = providerFor(instanceFor(QStringLiteral("alpha")));
+        const auto b = providerFor(instanceFor(QStringLiteral("beta")));
+        QString engineA, engineB;
+        a->describe([&](const Result<Description> &r) { engineA = r.ok() ? r->engine : QStringLiteral("failed"); });
+        b->describe([&](const Result<Description> &r) { engineB = r.ok() ? r->engine : QStringLiteral("failed"); });
+        QTRY_VERIFY_WITH_TIMEOUT(!engineA.isEmpty() && !engineB.isEmpty(), 5000);
+        QVERIFY(engineA.endsWith(QStringLiteral("@alpha")) && engineB.endsWith(QStringLiteral("@beta")));
+        QCOMPARE(one.rejected + two.rejected, 0);
+        QCOMPARE(one.server.requests().size(), 1);
+        QCOMPARE(two.server.requests().size(), 1);
+        QVERIFY(keyOf(QStringLiteral("alpha")) != keyOf(QStringLiteral("beta")));
+        QVERIFY2(starts(QStringLiteral("alpha")) + starts(QStringLiteral("beta")) == 2, qPrintable(readLogs(m_root, QStringLiteral("ssh"))));
+    }
+
+    void aJumpHostIsPassedAsMinusJ() {
+        addHost(QStringLiteral("inner"));
+        ProviderInstance instance = instanceFor(QStringLiteral("inner"));
+        instance.settings.insert("jump", QStringLiteral("me@bastion,second"));
+        instance.settings.insert("cache", path(QStringLiteral("cache dir")));
+        instance.settings.insert("cache_max_gb", QStringLiteral("50"));
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(described.ok(), qPrintable(why(described)));
+        const QStringList arguments = argumentsOf(QStringLiteral("inner"));
+        const qsizetype jump = arguments.indexOf(QStringLiteral("-J"));
+        QVERIFY(jump > 0);
+        QCOMPARE(arguments.at(jump + 1), QStringLiteral("me@bastion,second"));
+        QVERIFY(jump < arguments.indexOf(QStringLiteral("--")));
+        // A cache folder with a space reaches the helper as one argument, with its limit.
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(log.contains(QStringLiteral("--cache %1 --cache-max 50").arg(path(QStringLiteral("cache dir")))), qPrintable(log));
+    }
+
+    void anOptionLookingJumpOrDestinationNeverReachesSsh() {
+        for (const QString &bad : {QStringLiteral("-oProxyCommand=touch x"), QStringLiteral("a b"), QStringLiteral("")}) {
+            ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+            instance.address = QStringLiteral("ssh://") + bad;
+            const auto provider = providerFor(instance);
+            if (!provider)
+                continue; // an empty destination is refused at once
+            const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+            QVERIFY(!described.ok());
+            QCOMPARE(described.error().code, QStringLiteral("provider_unreachable"));
+        }
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("jump", QStringLiteral("-oProxyCommand=x"));
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY(!described.ok());
+        QCOMPARE(readLogs(m_root, QStringLiteral("ssh")), QString()); // ssh was never started
+    }
+
+    // --- ssh dies, and comes back ---
+
+    void sshDyingMidJobFailsTheJobAndTheNextOneReconnects() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(job.ok(), qPrintable(why(job)));
+        JobStatus last;
+        QObject::connect(provider.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { last = status; });
+        QTRY_VERIFY_WITH_TIMEOUT(host.server.requestsTo("POST", "/fugue/v1/status").size() >= 1, 5000);
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        QCOMPARE(pids.size(), 1);
+        ::kill(pids.first().toInt(), SIGKILL); // the network goes
+        QTRY_VERIFY_WITH_TIMEOUT(last.isTerminal(), 5000);
+        QCOMPARE(last.state, QStringLiteral("error"));
+        QCOMPARE(last.error.code, QStringLiteral("provider_unreachable"));
+        QVERIFY2(last.error.message.contains(QStringLiteral("ssh session")), qPrintable(last.error.message));
+        QVERIFY2(last.error.message.contains(QStringLiteral("gx10")), qPrintable(last.error.message));
+        // The remote script ended the helper and removed its key and uploads when its stdin closed.
+        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(QDir(path(QStringLiteral("gx10/tmp"))).entryList(QStringList{QStringLiteral("fugue-ssh.*")}, QDir::Dirs).isEmpty(), 3000);
+
+        // A job's operation of the ended generation is refused at once; it does not start a session (only describe, submit, models and fetch do).
+        const Result<QStringList> kept = await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); });
+        QVERIFY(!kept.ok());
+        QCOMPARE(kept.error().code, QStringLiteral("provider_unreachable"));
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
+
+        // The next job starts a second session: another key, another socket.
+        const QString firstKey = keyOf(QStringLiteral("gx10"));
+        const Result<QString> again = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(again.ok(), qPrintable(why(again)));
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+        QVERIFY(keyOf(QStringLiteral("gx10")) != firstKey);
+        QVERIFY(argumentsOf(QStringLiteral("gx10"), 0).at(argumentsOf(QStringLiteral("gx10"), 0).indexOf(QStringLiteral("-L")) + 1) !=
+                argumentsOf(QStringLiteral("gx10"), 1).at(argumentsOf(QStringLiteral("gx10"), 1).indexOf(QStringLiteral("-L")) + 1));
+        QCOMPARE(host.rejected, 0);
+    }
+
+    void aJobFromAnEndedGenerationIsNeverPolledOnTheNewOne() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(job.ok());
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        ::kill(pids.first().toInt(), SIGKILL);
+        QTRY_VERIFY_WITH_TIMEOUT(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().isTerminal(), 5000);
+        // Another provider of the host starts generation 2; this one's old job stays failed, and its status is not asked of the new helper.
+        const auto other = providerFor(instanceFor(QStringLiteral("gx10"), QStringLiteral("other")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { other->describe(r); }).ok());
+        const int before = int(host.server.requestsTo("POST", "/fugue/v1/status").size());
+        QTest::qWait(900); // two poll periods of an old job: it is terminal, nothing is sent
+        QCOMPARE(int(host.server.requestsTo("POST", "/fugue/v1/status").size()), before);
+        QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("error"));
+    }
+
+    // --- the idle stop ---
+
+    void aSessionThatRanNoJobStopsEarlyAndStartsAgainOnDemand() {
+        addHost(QStringLiteral("gx10"));
+        SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));
+        host.firstIdleMs = 250;
+        host.idleMs = 5000;
+        const auto session = SshSession::forHost(host);
+        QList<quint64> ended;
+        QObject listener;
+        QObject::connect(session.get(), &SshSession::ended, &listener, [&](quint64 generation, const QString &) { ended << generation; });
+        std::optional<SshTunnel> first, second;
+        session->acquire(&listener, [&](const SshTunnel &tunnel, const Error &error) { QVERIFY(error.code.isEmpty()); first = tunnel; });
+        QTRY_VERIFY_WITH_TIMEOUT(first.has_value(), 5000);
+        QVERIFY(session->isCurrent(first->generation));
+        QTRY_COMPARE_WITH_TIMEOUT(ended.size(), 1, 5000); // the idle stop: stdin closed, the helper ended on the host
+        QCOMPARE(ended.first(), first->generation);
+        QVERIFY(!session->isCurrent(first->generation));
+        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(QFileInfo(first->socket).path()), 3000); // Fugue's socket folder is gone
+        session->acquire(&listener, [&](const SshTunnel &tunnel, const Error &) { second = tunnel; });
+        QTRY_VERIFY_WITH_TIMEOUT(second.has_value(), 5000);
+        QCOMPARE(second->generation, first->generation + 1);
+        QVERIFY(second->key != first->key);
+    }
+
+    void activityKeepsASessionAliveAndStopsItAfterTheIdleTime() {
+        addHost(QStringLiteral("gx10"));
+        SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));
+        host.firstIdleMs = 300;
+        host.idleMs = 600;
+        const auto session = SshSession::forHost(host);
+        QObject listener;
+        int ended = 0;
+        QObject::connect(session.get(), &SshSession::ended, &listener, [&](quint64, const QString &) { ++ended; });
+        bool up = false;
+        session->acquire(&listener, [&](const SshTunnel &, const Error &) { up = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(up, 5000);
+        for (int i = 0; i < 8; ++i) { // 8 x 150 ms of activity: longer than firstIdleMs, and longer than idleMs in all
+            session->touch();
+            QTest::qWait(150);
+        }
+        QCOMPARE(ended, 0);
+        QTRY_COMPARE_WITH_TIMEOUT(ended, 1, 5000);
+    }
+
+    void aSessionThatNeverServesTimesOutWithItsOutput() {
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("silent"));
+        addHost(QStringLiteral("gx10"));
+        SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));
+        host.startTimeoutMs = 400;
+        const auto session = SshSession::forHost(host);
+        QObject listener;
+        Error error;
+        bool done = false;
+        session->acquire(&listener, [&](const SshTunnel &, const Error &e) { error = e; done = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        QCOMPARE(error.code, QStringLiteral("provider_unreachable"));
+        QVERIFY2(error.message.contains(QStringLiteral("did not answer")), qPrintable(error.message));
+    }
+
+    // --- errors: what ssh and the script say, in plain words ---
+
+    void everyStartupErrorSaysWhatToDo_data() {
+        QTest::addColumn<QString>("said");
+        QTest::addColumn<QString>("message");
+        QTest::addColumn<QString>("hint");
+        QTest::newRow("unknown host key") << QStringLiteral("No ED25519 host key is known for gx10 and you have requested strict checking.\nHost key verification failed.")
+                                          << QStringLiteral("host key of gx10 is not known") << QStringLiteral("ssh gx10");
+        QTest::newRow("changed host key") << QStringLiteral("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.")
+                                          << QStringLiteral("host key of gx10 has changed") << QStringLiteral("known_hosts");
+        QTest::newRow("passphrase and no agent") << QStringLiteral("bernard@gx10: Permission denied (publickey,password).")
+                                                 << QStringLiteral("could not log in") << QStringLiteral("ssh-add");
+        QTest::newRow("the forward fails") << QStringLiteral("channel 0: open failed: administratively prohibited: open failed")
+                                           << QStringLiteral("would not let ssh forward") << QStringLiteral("AllowTcpForwarding");
+        QTest::newRow("not reachable") << QStringLiteral("ssh: Could not resolve hostname gx10: Name or service not known")
+                                       << QStringLiteral("cannot reach gx10") << QStringLiteral("works in a terminal");
+    }
+
+    void everyStartupErrorSaysWhatToDo() {
+        QFETCH(QString, said);
+        QFETCH(QString, message);
+        QFETCH(QString, hint);
+        addHost(QStringLiteral("gx10"));
+        writeText(path(QStringLiteral("gx10/fail")), said + QLatin1Char('\n'));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY(!described.ok());
+        const Error error = described.error();
+        QCOMPARE(error.code, QStringLiteral("provider_unreachable"));
+        QVERIFY2(error.message.contains(message), qPrintable(error.message));
+        QVERIFY2(error.message.contains(QStringLiteral("ssh said: ")), qPrintable(error.message)); // ssh's own line, trimmed
+        QVERIFY2(error.hint.contains(hint), qPrintable(error.hint));
+    }
+
+    void aHelperMissingAtThePathIsSaidByTheScript() {
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("helper", QStringLiteral("~/nowhere/fugue-helper"));
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY(!described.ok());
+        QVERIFY2(described.error().message.contains(QStringLiteral("no Fugue helper on gx10")), qPrintable(why(described)));
+        QVERIFY2(described.error().message.contains(path(QStringLiteral("gx10/home/nowhere/fugue-helper"))), qPrintable(why(described))); // ~ is the host's home
+        QVERIFY2(described.error().hint.contains(QStringLiteral("Helper path")), qPrintable(why(described)));
+    }
+
+    void noModelFoldersIsSaidByTheScript() {
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.remove("models");
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY(!described.ok());
+        QVERIFY2(described.error().message.contains(QStringLiteral("none of the usual model folders")), qPrintable(why(described)));
+        // With one of the usual folders on the host it starts.
+        QDir().mkpath(path(QStringLiteral("gx10/home/ComfyUI/models")));
+        const Result<Description> second = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(second.ok(), qPrintable(why(second)));
+        QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--models %1").arg(path(QStringLiteral("gx10/home/ComfyUI/models")))));
+    }
+
+    void aBusyPortIsRetriedOnAnotherAndGivenUpAfterThree() {
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("busy-once"));
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY2(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok(), "the second port serves");
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("busy"));
+        addHost(QStringLiteral("gx11"));
+        const auto busy = providerFor(instanceFor(QStringLiteral("gx11")));
+        const Result<Description> failed = await<Description>([&](Reply<Description> r) { busy->describe(r); });
+        QVERIFY(!failed.ok());
+        QCOMPARE(starts(QStringLiteral("gx11")), 3);
+        QVERIFY2(failed.error().message.contains(QStringLiteral("could not listen")), qPrintable(why(failed)));
+    }
+
+    void theModelListStartsASessionAndAHostWithoutItsRouteIsNotASshError() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/models", [this](const HttpRequest &request) {
+            return request.headers.value("authorization") == "Bearer " + keyOf(QStringLiteral("gx10")).toLatin1() ? HttpResponse{200, json({{"models", QJsonArray()}})}
+                                                                                                              : HttpResponse{401, json({})};
+        });
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        const Result<QJsonObject> models = await<QJsonObject>([&](Reply<QJsonObject> r) { static_cast<RemoteHelperProvider *>(provider.get())->listModels(false, {}, r); });
+        QVERIFY2(models.ok(), qPrintable(why(models)));
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
+    }
+
+    void aBlobStreamsDownThroughTheTunnel() {
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        const QString target = path(QStringLiteral("out/blob.bin"));
+        QDir().mkpath(path(QStringLiteral("out")));
+        const Result<QString> got = await<QString>([&](Reply<QString> r) { provider->downloadBlob(QString(64, QLatin1Char('a')), qint64(3) << 20, target, r); });
+        QVERIFY2(got.ok(), qPrintable(why(got)));
+        QCOMPARE(QFileInfo(target).size(), qint64(3) << 20);
+    }
+
+    // --- consent, types and placement ---
+
+    void anSshHostIsJudgedByTheHostNameSshResolves_data() {
+        QTest::addColumn<QString>("hostname");
+        QTest::addColumn<int>("placement");
+        QTest::newRow("a private address") << QStringLiteral("192.168.1.20") << int(Placement::OwnHost);
+        QTest::newRow("a tailnet address") << QStringLiteral("100.84.169.13") << int(Placement::OwnHost);
+        QTest::newRow("a tailnet name") << QStringLiteral("spark.tail1234.ts.net") << int(Placement::OwnHost);
+        QTest::newRow("a .local name") << QStringLiteral("gx10.local") << int(Placement::OwnHost);
+        QTest::newRow("a public address") << QStringLiteral("203.0.113.9") << int(Placement::OffMachine);
+        QTest::newRow("a rented box by name") << QStringLiteral("ssh5.vast.ai") << int(Placement::OffMachine);
+        QTest::newRow("this machine") << QStringLiteral("127.0.0.1") << int(Placement::ThisMachine);
+    }
+
+    void anSshHostIsJudgedByTheHostNameSshResolves() {
+        QFETCH(QString, hostname);
+        QFETCH(int, placement);
+        const QString dest = QStringLiteral("alias") + QString::number(QRandomGenerator::global()->generate(), 16); // the alias says nothing
+        writeText(path(dest + QStringLiteral("/hostname")), hostname);
+        const ProviderInstance instance = instanceFor(dest);
+        QCOMPARE(int(placementOf(instance)), placement);
+        QVERIFY2(consentFingerprint(instance).contains(hostname.toLower()), qPrintable(consentFingerprint(instance)));
+        QVERIFY(consentFingerprint(instance).startsWith(QStringLiteral("ssh|ssh://")));
+    }
+
+    void aHostSshCannotResolveCountsAsOffMachine() {
+        const QString dest = QStringLiteral("nog") + QString::number(QRandomGenerator::global()->generate(), 16);
+        writeText(path(dest + QStringLiteral("/nog")), QStringLiteral("1"));
+        QCOMPARE(int(placementOf(instanceFor(dest))), int(Placement::OffMachine));
+        ProviderInstance empty = instanceFor(dest);
+        empty.address.clear();
+        QCOMPARE(int(placementOf(empty)), int(Placement::ThisMachine)); // not set up yet: nothing goes anywhere
+    }
+
+    void everyInstanceIsAPairedHelperEvenAtLocalhost() {
+        QVERIFY(isPairedHelper(instanceFor(QStringLiteral("localhost"))));
+        QVERIFY(isPairedHelper(instanceFor(QStringLiteral("gx10"))));
+        ProviderInstance none = instanceFor(QStringLiteral("gx10"));
+        none.address.clear();
+        QVERIFY(!isPairedHelper(none));
+        QCOMPARE(targetKind(instanceFor(QStringLiteral("gx10"))), QStringLiteral("host"));
+        QCOMPARE(pairedHelperName({instanceFor(QStringLiteral("gx10"), QStringLiteral("one")), instanceFor(QStringLiteral("gx11"), QStringLiteral("two"))}), QStringLiteral("one"));
+    }
+
+    void sshHostsShowInRunOnAndPlacement() {
+        addHost(QStringLiteral("alpha"));
+        addHost(QStringLiteral("beta"));
+        const QList<ProviderInstance> instances{instanceFor(QStringLiteral("alpha"), QStringLiteral("alpha (ssh)")), instanceFor(QStringLiteral("beta"), QStringLiteral("beta (ssh)"))};
+        QList<Candidate> answered;
+        bool done = false;
+        describeCandidates(instances, [&](const QList<Candidate> &candidates) { answered = candidates; done = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        QCOMPARE(answered.size(), 2);
+        for (const Candidate &candidate : std::as_const(answered)) {
+            QVERIFY2(candidate.description.ok(), qPrintable(why(candidate.description)));
+            QCOMPARE(targetState(candidate), QStringLiteral("ready"));
+        }
+        QStringList names;
+        for (const RunTarget &target : workflowTargets(answered))
+            if (target.kind == QLatin1String("host"))
+                names << target.name;
+        QCOMPARE(names, (QStringList{QStringLiteral("alpha (ssh)"), QStringLiteral("beta (ssh)")}));
+        QStringList forNode;
+        for (const RunTarget &target : nodeTargets(answered, QStringLiteral("latent.sample")))
+            forNode << target.name;
+        QVERIFY(forNode.contains(QStringLiteral("alpha (ssh)")) && forNode.contains(QStringLiteral("beta (ssh)")));
+        // A node whose model files are elsewhere is placed on one of them, never on this machine.
+        Requirement requirement;
+        requirement.capability = QStringLiteral("latent.sample");
+        requirement.modelsElsewhere = true;
+        const Result<Selection> chosen = selectProvider(answered, requirement);
+        QVERIFY2(chosen.ok(), qPrintable(why(chosen)));
+        QVERIFY2(chosen->instance.endsWith(QStringLiteral("(ssh)")), qPrintable(chosen->instance));
+        // An instance that was never asked still offers the stage capabilities of a helper.
+        Candidate silent;
+        silent.instance = instances.first();
+        silent.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Not asked.")));
+        QVERIFY(canRunCapability(silent, QStringLiteral("latent.sample")));
+    }
+};
+
+QTEST_MAIN(TestSshSession)
+#include "test_ssh_session.moc"

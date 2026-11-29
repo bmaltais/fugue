@@ -46,6 +46,7 @@
 
 #include "engine/providers.h"
 #include "engine/remote_request.h"
+#include "engine/ssh_session.h"
 
 class QNetworkReply;
 
@@ -70,6 +71,11 @@ struct RemoteProviderOptions {
     QString addressTemplate;
     int idleMs = 0;
     int startTimeoutMs = 30000;
+
+    // An `ssh` instance (engine/ssh_session.h): the helper runs on the host and its HTTP server is reached through the session's local Unix
+    // socket (`unix+http`), with the session's own key. The session is shared by every provider of that host; describe, submit, models
+    // and fetch start it, and a job belongs to the generation it began in: when that ends its jobs fail as provider_unreachable.
+    std::shared_ptr<SshSession> ssh;
 };
 
 class RemoteHelperProvider : public Provider {
@@ -175,6 +181,9 @@ private:
     bool keyVerified() const; // no lookup is left to do
     Error clearKeyRefused() const;
     bool launched() const { return !m_options.program.isEmpty() && m_instance.address.isEmpty(); }
+    bool tunneled() const { return m_options.ssh != nullptr; }
+    // The session ended under this provider's jobs (or it was stopped): they fail, and the next describe or submit starts it again.
+    void sessionEnded(const QString &why);
     using Ready = std::function<void(const QString &why)>;
     void whenUp(Ready ready);
     void probe();
@@ -217,6 +226,8 @@ private:
     QProcess *m_process = nullptr;
     bool m_up = false;       // it answered describe
     bool m_starting = false;
+    SshTunnel m_tunnel;      // the session generation this provider uses (tunneled())
+    bool m_tunnelLost = false; // its generation ended: only describe, submit, models and fetch start another
     remote::ClearKeyGate m_gate; // the host passed the own-network check (remote_request.h)
     QString m_runAddress;    // addressTemplate with its port
     QList<Ready> m_waiters;  // operations that wait for it to be up

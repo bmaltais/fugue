@@ -93,7 +93,8 @@ bool wholeUrl(const QUrl &url);
 QString originOf(const QUrl &url);
 // localhost, *.localhost and loopback addresses.
 bool loopbackHost(const QString &host);
-// Whether a key may be sent to this URL: https, or a loopback host (a fake in a test, a service on this machine).
+// Whether a key may be sent to this URL: https, a loopback host (a fake in a test, a service on this machine), or `unix+http`, the
+// local socket of an ssh host's tunnel (ssh_session.h; the socket is Fugue's own, 0600 in a 0700 folder).
 bool keyTransportOk(const QUrl &url);
 // The fugue-helper's wider rule (a helper on a paired host is reached over a tailnet or a LAN, #735): a key may go in clear
 // over http only to the person's own network. A name is never trusted by its shape: it is resolved just before the first

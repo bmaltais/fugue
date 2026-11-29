@@ -19,7 +19,7 @@ namespace fugue {
 namespace {
 
 bool isHelperKind(const ProviderInstance &instance) {
-    return instance.type == QLatin1String("fugue-helper") || instance.type == QLatin1String("runpod");
+    return instance.type == QLatin1String("fugue-helper") || instance.type == QLatin1String("runpod") || instance.type == QLatin1String("ssh");
 }
 
 const Description *known(const Candidate &candidate) {

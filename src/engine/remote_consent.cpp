@@ -7,6 +7,7 @@
 #include "engine/gemini_provider.h"
 #include "engine/replicate_provider.h"
 #include "engine/runpod.h"
+#include "engine/ssh_session.h"
 #include "engine/remote_request.h"
 #include "engine/json.h"
 #include "engine/node_type.h"
@@ -109,6 +110,15 @@ Placement placementOfHost(const ProviderInstance &instance, const QString &host)
 Placement placementOf(const ProviderInstance &instance) {
     if (instance.type == QLatin1String("runpod"))
         return Placement::OffMachine; // a rented pod at RunPod, up or not
+    if (instance.type == QLatin1String("ssh")) {
+        // An ssh host is judged like a paired helper, by where its data really goes: the HostName ssh resolves for the destination (`ssh -G`,
+        // which reads the configuration and does not connect), not the alias the person typed. A host ssh cannot resolve counts as off-machine.
+        const QString destination = sshDestinationOf(instance.address);
+        if (destination.isEmpty())
+            return Placement::ThisMachine; // no destination yet: nothing is sent anywhere
+        const QString host = sshResolvedHost(destination);
+        return host.isEmpty() ? Placement::OffMachine : placementOfHost(instance, host);
+    }
     const Placement placement = placementOfHost(instance, hostOf(instance));
     // A fal instance's key and pictures also go to its storage host: the more remote of the two decides.
     if (instance.type == QLatin1String("fal"))
@@ -139,6 +149,9 @@ QString consentFingerprint(const ProviderInstance &instance) {
         const RunPodSettings settings = RunPodSettings::fromInstance(instance);
         address += QLatin1Char('|') + settings.cloud.toLower() + QLatin1Char('|') + settings.gpus.value(0).toLower() + QLatin1Char('|') + settings.image.toLower(); // another image is another program
     }
+    // For an ssh host what was agreed to is the machine its destination resolves to now: a changed ssh config that moves the alias asks again.
+    if (instance.type == QLatin1String("ssh"))
+        address += QLatin1Char('|') + sshResolvedHost(sshDestinationOf(instance.address)).toLower();
     // The storage host of a fal instance is part of what was agreed to.
     if (instance.type == QLatin1String("fal"))
         address += QLatin1Char('|') + falRestAddress(instance).toLower();

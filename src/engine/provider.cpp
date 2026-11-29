@@ -105,6 +105,7 @@ Description parseDescription(const QJsonObject &reply, const QString &defaultEng
     // never answers from, or for, an entry made by another machine's engine (the cache key has the engine). A pod is its GPU type, not
     // the random name of its container: pods of one type and one engine build share what they made.
     const QString gpu = reply.value("gpu").toString().trimmed();
+    description.gpu = gpu;
     if (description.pod && !gpu.isEmpty())
         description.engine += QStringLiteral("@runpod/") + gpu;
     else if (const QString host = reply.value("host").toString(); !host.isEmpty())

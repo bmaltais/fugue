@@ -1,0 +1,27 @@
+#!/bin/sh
+# A stand-in for ssh in the tests of the ssh provider (tests/engine/test_ssh_session.cpp; FUGUE_SSH names it). It changes nothing
+# on the network: it links the local end of the tunnel (-L <socket>:...) to a socket of a test server and runs the real remote script,
+# in a scratch home, as the host's /bin/sh would. Each destination `d` has a folder $FAKE_SSH_DIR/d with
+#   target  the path of the test server's socket (a symlink to it is made at -L's local socket: an AF_UNIX connect follows it)
+#   fail    a line to print on stderr instead, then exit 255 (a host key, a login, a forward...)
+# `-G` answers `hostname <FAKE_SSH_HOSTNAME or the file $FAKE_SSH_DIR/d/hostname>`. Every start is logged in a file of its own, one argument per line.
+dir=${FAKE_SSH_DIR:?}
+# One file per start (ssh.<time>.<pid>.log): two sshs started at once never interleave their lines.
+{ echo "ssh"; for a in "$@"; do printf 'arg:%s\n' "$a"; done; echo "end"; } > "$dir/ssh.$(date +%s%N).$$.log"
+if [ "$1" = "-G" ]; then
+  for last; do :; done
+  if [ -f "$dir/$last/nog" ]; then exit 255; fi
+  printf 'user nobody\nhostname %s\n' "$(cat "$dir/$last/hostname" 2>/dev/null || echo "$last")"
+  exit 0
+fi
+local=; prev=; dest=
+for a in "$@"; do
+  if [ "$prev" = "-L" ]; then local=${a%%:*}; fi
+  if [ "$a" = "--" ]; then dest=next; elif [ "$dest" = next ]; then dest=$a; fi
+  prev=$a
+done
+if [ -f "$dir/$dest/fail" ]; then cat "$dir/$dest/fail" >&2; exit 255; fi
+if [ -f "$dir/$dest/target" ] && [ -n "$local" ]; then ln -s "$(cat "$dir/$dest/target")" "$local"; fi
+echo "$$" >> "$dir/$dest/ssh.pids"
+mkdir -p "$dir/$dest/home" "$dir/$dest/tmp"
+HOME="$dir/$dest/home" TMPDIR="$dir/$dest/tmp" exec /bin/sh -s
