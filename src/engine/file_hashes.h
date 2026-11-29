@@ -21,13 +21,27 @@
 
 #include <QHash>
 #include <QMutex>
+#include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
 #include "engine/hash.h"
 
 namespace fugue {
+
+// Said after a FileHashes of this process wrote its store with hashes the store did not have (a run's, a download's, a file
+// chosen in place of a model): the store and those files' paths (as the store keys them, canonical). Emitted on the thread that
+// saved; the window's cached template cards are read again when one is in a model folder (Workflows).
+class HashStoreEvents : public QObject {
+    Q_OBJECT
+public:
+    static HashStoreEvents &instance();
+
+signals:
+    void saved(const QString &storePath, const QStringList &paths);
+};
 
 class FileHashes {
 public:

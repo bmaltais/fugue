@@ -165,6 +165,8 @@ int main(int argc, char *argv[]) {
     appSettings.registerCommands(commands, [](const QUrl &url) { QDesktopServices::openUrl(url); });
     // The first-run model folder setup (#619): a yes changes what the templates and the banner find on disk.
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, &workflows, &fugue::Workflows::modelFoldersChanged);
+    // The Settings Folders page, the folder kinds and "Use my file" (the first-run setup says applied too).
+    QObject::connect(&appSettings, &fugue::SettingsModel::changed, &workflows, &fugue::Workflows::settingsChanged);
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, workflows.readiness(), &fugue::ReadinessSheet::refresh);
     // The cache is kept within its limits at start and while idle, never during a run (10.6, #141).
     appSettings.cache()->startAutomatic();
@@ -360,6 +362,13 @@ int main(int argc, char *argv[]) {
             QObject::disconnect(*warm);
             *warm = {};
             QTimer::singleShot(1000, &workflows, [&workflows] { workflows.refreshTemplates(); });
+        });
+        // Once the cards are in, the Templates dialog itself is made ahead, between frames (Main.qml), so the first click does
+        // not make it.
+        auto prepare = std::make_shared<QMetaObject::Connection>();
+        *prepare = QObject::connect(&workflows, &fugue::Workflows::templateCardsChanged, window, [prepare, window] {
+            QObject::disconnect(*prepare);
+            QMetaObject::invokeMethod(window, "prepareTemplatesDialog");
         });
     }
 

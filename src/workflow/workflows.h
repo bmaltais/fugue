@@ -204,8 +204,10 @@ public:
     // the window is up.
     Q_INVOKABLE QVariantList cachedTemplates() const { return m_templateCards; }
     bool templatesKnown() const { return m_templatesKnown; }
-    bool templatesReading() const { return m_templateRead || m_templateReadWanted; } // a read of the cache is under way
-    // Reads the cache again in the background (a read under way goes on): templates and model folders change outside Fugue.
+    // A read of the cache is under way or due.
+    bool templatesReading() const { return m_templateRead || m_templateReadWanted || m_templateReadAgain || m_templateRestart.isActive(); }
+    // Reads the cache again in the background: templates and model folders change outside Fugue. Asked during a read, the read
+    // ends and another starts, so nothing changed meanwhile is lost.
     Q_INVOKABLE void refreshTemplates();
     // Whether a template of templates() satisfies what was typed in the Templates window's search
     // (word starts over title, description, category, tags, id, source, families; `tag:`, `source:`, `family:`).
@@ -406,6 +408,9 @@ public:
     }
     // The model folders changed (the first-run setup, #619): the templates' and the banner's missing models are read again, and `notice` is said when not empty.
     void modelFoldersChanged(const QString &notice);
+    // The settings changed (SettingsModel::changed, main.cpp): when the model folders did (the Settings Folders page, the model
+    // folder kinds, the download folder), as modelFoldersChanged; when only "Use my file" did, the cards are read again.
+    void settingsChanged();
 
 signals:
     // What templates() says changed: the paired hosts' models arrived.
@@ -577,10 +582,14 @@ private:
     struct TemplateRead;
     std::unique_ptr<TemplateRead> m_templateRead;
     bool m_templateReadWanted = false; // a read is to start at the next slice
+    bool m_templateReadAgain = false;  // asked for, or changed, during the read under way: another read follows it
     QTimer m_templateSlice;
+    QTimer m_templateRestart; // the changes of 100 ms are one read again (templatesChanged may come in bursts)
+    QByteArray m_folderSettings, m_useSetting; // what settingsChanged() saw last
     QVariantList m_templateCards;
     bool m_templatesKnown = false;
-    void restartTemplateRead(); // what the cards say may have changed: a read under way started before it, so read from the start
+    void restartTemplateRead(); // what the cards say may have changed: read again, within 100 ms
+    void requestTemplateRead(); // a read now, or after the one under way
     void readTemplateSlice();
     // "<pack id> <version>" the person answered "not now" for: a reload does not ask again.
     QSet<QString> m_trustDismissed;

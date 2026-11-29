@@ -245,11 +245,14 @@ bool FileHashes::save(const LockWait &waiting, int timeoutMs) {
         ours = m_entries;
     }
     QHash<QString, Entry> merged = read(m_storePath, nullptr);
+    QStringList fresh; // what the store learns from this save (HashStoreEvents)
     for (auto it = ours.constBegin(); it != ours.constEnd(); ++it) {
         // One of ours the file has moved past does not replace another process's newer entry.
         const std::optional<Stat> stat = statFile(it.key());
         if (merged.contains(it.key()) && (!stat || stat->size != it->size || stat->mtimeNs != it->mtimeNs))
             continue;
+        if (const auto stored = merged.constFind(it.key()); stored == merged.constEnd() || stored->hash != it->hash)
+            fresh << it.key();
         merged.insert(it.key(), it.value());
     }
     QJsonObject files;
@@ -267,14 +270,23 @@ bool FileHashes::save(const LockWait &waiting, int timeoutMs) {
         return false;
     // The store now holds what this one knew and what the others saved: keep the same, with
     // anything remembered while it was written.
-    QMutexLocker lock(&m_mutex);
-    for (auto it = m_entries.constBegin(); it != m_entries.constEnd(); ++it)
-        if (!ours.contains(it.key()) || ours.value(it.key()).hash != it->hash)
-            merged.insert(it.key(), it.value());
-    m_entries = std::move(merged);
-    m_stamp = stampOf(m_storePath);
-    m_knownByPath.clear();
+    {
+        QMutexLocker lock(&m_mutex);
+        for (auto it = m_entries.constBegin(); it != m_entries.constEnd(); ++it)
+            if (!ours.contains(it.key()) || ours.value(it.key()).hash != it->hash)
+                merged.insert(it.key(), it.value());
+        m_entries = std::move(merged);
+        m_stamp = stampOf(m_storePath);
+        m_knownByPath.clear();
+    }
+    if (!fresh.isEmpty())
+        emit HashStoreEvents::instance().saved(m_storePath, fresh);
     return true;
+}
+
+HashStoreEvents &HashStoreEvents::instance() {
+    static HashStoreEvents events;
+    return events;
 }
 
 } // namespace fugue

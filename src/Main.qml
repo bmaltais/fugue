@@ -468,6 +468,8 @@ ApplicationWindow {
         target: App.commands
         function onWindowRequested(id) {
             if (id === "file.templates") {
+                if (!win.templatesDialog && win.templatesIncubator)
+                    win.templatesIncubator.forceCompletion() // made ahead, not done yet: done now
                 if (!win.templatesDialog)
                     win.templatesDialog = templatesComponent.createObject(win.contentItem)
                 win.templatesDialog.open()
@@ -521,8 +523,30 @@ ApplicationWindow {
         id: appsComponent
         AppsDialog {}
     }
-    // The Templates dialog (#83), made the first time file.templates asks for it.
+    // The Templates dialog (#83), made the first time file.templates asks for it, or ahead: main.cpp calls
+    // prepareTemplatesDialog() once the start is over and the template cards are read, and it is made in the time between
+    // frames (an asynchronous incubation), so the first click does not make it.
     property var templatesDialog: null
+    property var templatesIncubator: null
+    function prepareTemplatesDialog() {
+        if (win.templatesDialog || win.templatesIncubator)
+            return
+        const incubator = templatesComponent.incubateObject(win.contentItem, {}, Qt.Asynchronous)
+        if (!incubator)
+            return
+        const done = () => {
+            if (incubator.status === Component.Ready && !win.templatesDialog)
+                win.templatesDialog = incubator.object
+            if (incubator.status !== Component.Loading)
+                win.templatesIncubator = null
+        }
+        if (incubator.status !== Component.Loading) {
+            done()
+            return
+        }
+        win.templatesIncubator = incubator
+        incubator.onStatusChanged = done
+    }
     Component {
         id: templatesComponent
         TemplatesDialog {}

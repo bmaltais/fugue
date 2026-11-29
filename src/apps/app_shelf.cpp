@@ -149,10 +149,27 @@ bool AppShelf::duplicate(const QString &id) {
     const auto card = std::find_if(m_apps.cbegin(), m_apps.cend(), [&id](const QVariant &c) { return c.toMap().value("id") == id; });
     if (!m_duplicate || card == m_apps.cend())
         return false;
-    const QString made = m_duplicate(id, tr("%1 copy").arg(card->toMap().value("title").toString()));
+    const QString title = tr("%1 copy").arg(card->toMap().value("title").toString());
+    const QString made = m_duplicate(id, title);
     if (made.isEmpty())
         return false;
-    refresh();
+    // The copy is shown at once, as the person's own: the source's list is read again in the background (Workflows) and its
+    // cards replace this when they come.
+    QVariantList templates = m_templates;
+    for (const QVariant &entry : std::as_const(m_templates))
+        if (entry.toMap().value("id") == id) {
+            QVariantMap copy = entry.toMap();
+            copy.insert("id", made);
+            copy.insert("title", title);
+            copy.insert("own", true);
+            copy.insert("inherited", false);
+            copy.insert("community", false);
+            copy.insert("communityAuthor", QString());
+            copy.insert("communityUrl", QString());
+            templates.prepend(copy);
+            break;
+        }
+    rebuild(templates);
     return choose(made);
 }
 
@@ -162,7 +179,15 @@ bool AppShelf::rename(const QString &id, const QString &title) {
         return false;
     if (!m_rename(id, title.trimmed()))
         return false;
-    refresh();
+    // The new title at once; the list read again in the background brings the rest.
+    QVariantList templates = m_templates;
+    for (QVariant &entry : templates)
+        if (entry.toMap().value("id") == id) {
+            QVariantMap renamed = entry.toMap();
+            renamed.insert("title", title.trimmed());
+            entry = renamed;
+        }
+    rebuild(templates);
     return true;
 }
 

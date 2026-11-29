@@ -128,6 +128,19 @@ QString downloadSize(const QList<MissingModel> &missing) {
     return count ? ModelDownloads::sizeText(bytes) : QString();
 }
 
+// The settings that say where models are, to tell a change of them from another setting's (settingsChanged).
+QByteArray folderSettingsKey(const Settings &settings) {
+    QJsonObject kinds;
+    for (auto it = settings.modelFolderKinds.cbegin(); it != settings.modelFolderKinds.cend(); ++it)
+        kinds.insert(it.key(), it.value());
+    return QJsonDocument(QJsonObject{{"paths", QJsonArray::fromStringList(settings.modelPaths)},
+                                     {"inherited", QJsonArray::fromStringList(settings.inheritedModelPaths)},
+                                     {"inherits", settings.inheritsModels},
+                                     {"kinds", kinds},
+                                     {"download", settings.downloadFolder}})
+        .toJson(QJsonDocument::Compact);
+}
+
 // Whether two answers of the providers list the same models.
 bool sameModels(const QList<ListedModel> &a, const QList<ListedModel> &b) {
     return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(), [](const ListedModel &x, const ListedModel &y) {
@@ -330,8 +343,29 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
     m_templateSlice.setSingleShot(true);
     m_templateSlice.setInterval(0);
     connect(&m_templateSlice, &QTimer::timeout, this, &Workflows::readTemplateSlice);
+    m_templateRestart.setSingleShot(true);
+    m_templateRestart.setInterval(100);
+    connect(&m_templateRestart, &QTimer::timeout, this, &Workflows::requestTemplateRead);
     connect(this, &Workflows::templatesChanged, this, &Workflows::restartTemplateRead);
     connect(m_downloads, &ModelDownloads::finished, this, &Workflows::restartTemplateRead);
+    // A hash a run (or anything in this process) saved for a file in the model folders: a model may be here now under another
+    // name. Saves come from the run's thread, queued here.
+    connect(&HashStoreEvents::instance(), &HashStoreEvents::saved, this, [this](const QString &store, const QStringList &paths) {
+        if (store != FileHashes::defaultPath() || (!m_templatesKnown && !templatesReading()))
+            return;
+        QStringList roots;
+        for (const QString &root : ModelLibrary::current(m_registry).roots())
+            roots << QDir::cleanPath(root) + QLatin1Char('/') << QFileInfo(root).canonicalFilePath() + QLatin1Char('/');
+        if (std::any_of(paths.cbegin(), paths.cend(), [&roots](const QString &path) {
+                return std::any_of(roots.cbegin(), roots.cend(), [&path](const QString &root) { return root.size() > 1 && path.startsWith(root); });
+            }))
+            restartTemplateRead();
+    });
+    {
+        const Settings settings = currentSettings();
+        m_folderSettings = folderSettingsKey(settings);
+        m_useSetting = settings.useOnDisk.toUtf8();
+    }
     // The banner says what arrived, or what went wrong; what is still missing comes back.
     connect(m_downloads, &ModelDownloads::finished, this, [this](int arrived, const Errors &all) {
         refreshMissing(false);
@@ -1220,19 +1254,24 @@ QVariantList Workflows::templates() const {
 
 Workflows::~Workflows() = default; // here, where TemplateRead is whole
 
-void Workflows::refreshTemplates() {
-    if (m_templateRead || m_templateReadWanted)
-        return; // the read under way, or about to start, is fresh enough
+void Workflows::refreshTemplates() { requestTemplateRead(); }
+
+void Workflows::requestTemplateRead() {
+    if (m_templateRead) {
+        m_templateReadAgain = true; // it may have read the folders before the change: it ends, then another
+        return;
+    }
     m_templateReadWanted = true;
     m_templateSlice.start();
 }
 
 void Workflows::restartTemplateRead() {
-    if (!m_templateRead && !m_templateReadWanted && !m_templatesKnown)
+    if (!m_templatesKnown && !templatesReading())
         return; // nothing has asked for the cards yet: the first refreshTemplates() reads them as they are then
-    m_templateRead.reset();
-    m_templateReadWanted = true;
-    m_templateSlice.start();
+    // Not restarted by each change: a burst of them is one read, and changes coming faster than a read never starve it (a read
+    // under way is finished and shown, then read again).
+    if (!m_templateRestart.isActive())
+        m_templateRestart.start();
 }
 
 void Workflows::readTemplateSlice() {
@@ -1247,20 +1286,35 @@ void Workflows::readTemplateSlice() {
     }
     QElapsedTimer clock;
     clock.start();
-    do
+    while (!m_templateRead->done() && clock.elapsed() < kSliceMs)
         m_templateRead->step();
-    while (!m_templateRead->done() && clock.elapsed() < kSliceMs);
     if (!m_templateRead->done()) {
         m_templateSlice.start();
         return;
     }
     QVariantList cards = std::move(m_templateRead->cards);
     m_templateRead.reset();
+    if (m_templateReadAgain) {
+        m_templateReadAgain = false;
+        requestTemplateRead();
+    }
     if (m_templatesKnown && cards == m_templateCards)
         return; // the same cards: the dialog is not made again under the pointer
     m_templateCards = std::move(cards);
     m_templatesKnown = true;
     emit templateCardsChanged();
+}
+
+void Workflows::settingsChanged() {
+    const Settings settings = currentSettings();
+    const QByteArray folders = folderSettingsKey(settings), use = settings.useOnDisk.toUtf8();
+    const bool foldersMoved = folders != m_folderSettings, useMoved = use != m_useSetting;
+    m_folderSettings = folders;
+    m_useSetting = use;
+    if (foldersMoved)
+        modelFoldersChanged(QString());
+    else if (useMoved)
+        restartTemplateRead();
 }
 
 bool Workflows::templateMatches(const QString &query, const QVariantMap &templ) const {

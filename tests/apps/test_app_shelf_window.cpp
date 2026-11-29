@@ -139,7 +139,7 @@ void makeCloudApp(const QString &root, const QString &id, const QString &title) 
     write(root + "/" + id + "/workflow.fugue", flow);
 }
 
-// What main.cpp makes: the App view (nothing runs here) and the shelf over the window's templates and its open.
+// What main.cpp makes: the App view (nothing runs here) and the shelf over the window's cached template cards and its open.
 struct Rig {
     RunSetup setup;
     RunService service;
@@ -161,7 +161,7 @@ struct Rig {
     explicit Rig(App &app)
         : setup(setupIn(app.dir.path())), service(setup), runs(&app.model, &app.workflows, &service, &app.registry),
           view([](const RunRequest &) { return QString(); }, [](const QString &) {}, &app.registry),
-          shelf([&app] { return app.workflows.templates(); }, [&app](const QString &id) { return app.workflows.openTemplateById(id); }) {
+          shelf([&app] { return app.workflows.cachedTemplates(); }, [&app](const QString &id) { return app.workflows.openTemplateById(id); }) {
         runs.registerCommands(app.commands);
         app.runs = &runs;
         bindAppView(view, app.workflows, app.model, service, app.commands, runs);
@@ -866,6 +866,23 @@ private slots:
         QVERIFY(find(app.window, "canvas"));
         QVERIFY(!find(app.window, "appsHome"));
         QCOMPARE(reads, 0);
+        qDeleteAll(app.engine.rootObjects());
+    }
+
+    // The shelf shows the window's cached cards (main.cpp's source): until their first read is done it says nothing (not "No apps
+    // here yet"), then it says so when there are none.
+    void anEmptyShelfSaysSoOnlyOnceTheCardsAreRead() {
+        QTemporaryDir root;
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        Rig rig(app);
+        app.workflows.setTemplateRoots({{root.path(), false}});
+        QVERIFY(app.open());
+        QVERIFY(!app.workflows.templatesKnown());
+        rig.shelf.setLanding(app.workflows.nothingOpen());
+        QVERIFY(find(app.window, "appsHome"));
+        QVERIFY(!find(app.window, "appShelfEmpty"));
+        QTRY_VERIFY(find(app.window, "appShelfEmpty"));
+        QVERIFY(app.workflows.templatesKnown());
         qDeleteAll(app.engine.rootObjects());
     }
 };

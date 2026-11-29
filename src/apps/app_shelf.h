@@ -12,7 +12,8 @@
 //    in `apps`, with a `bookmarked` flag on its card; Duplicate makes the app the person's own copy (Workflows::duplicateTemplate)
 //    and opens it in the App view; Rename changes the title of one of the person's own apps only (`canRename`).
 //  - The list is read only by refresh(), which the shelf's window calls when it is made or shown. A window that is given a
-//    workflow on the command line, or reopens its last tabs, never makes the shelf, so it costs nothing there.
+//    workflow on the command line, or reopens its last tabs, never makes the shelf, so it costs nothing there. Duplicate and
+//    Rename show their result at once on the list they have (the copy, the new title); the next refresh() brings the source's.
 //  - Landing: the window tells whether it has nothing open (setLanding). `atHome` is true while it has nothing open and the
 //    person has not said "Start blank" (dismiss) in this session: the shelf takes the canvas's place until then.
 //  - Choosing an app opens it as its template is opened anywhere (Workflows::openTemplateById): an app that is ready lands
