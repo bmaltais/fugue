@@ -17,7 +17,10 @@
 #include <QTcpSocket>
 #include <QtTest>
 
+#include <memory>
+
 #include "../test_paths.h"
+#include "../test_shard.h"
 #include "engine/share_package.h"
 
 namespace {
@@ -159,19 +162,24 @@ class TestCliApp : public QObject {
 
     QString path(const QString &name) const { return m_dir.filePath(name); }
 
-    Outcome fugue(const QStringList &args) const {
+    // A `fugue` started with the root folder `root` (FUGUE_HOME); finished by finish().
+    std::unique_ptr<QProcess> startFugue(const QStringList &args, const QString &root = QStringLiteral("root")) const {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         for (const char *variable : {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "FUGUE_PROJECT",
                                      "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"})
             env.remove(QString::fromLatin1(variable));
         env.insert("HOME", path("home"));
-        env.insert("FUGUE_HOME", path("root"));
+        env.insert("FUGUE_HOME", path(root));
         env.insert("FUGUE_TEMPLATES", path("templates"));
         env.insert("FUGUE_HELPER", "");
-        QProcess process;
-        process.setProcessEnvironment(env);
-        process.setWorkingDirectory(path("work"));
-        process.start(fugueBinary(), args);
+        auto process = std::make_unique<QProcess>();
+        process->setProcessEnvironment(env);
+        process->setWorkingDirectory(path("work"));
+        process->start(fugueBinary(), args);
+        return process;
+    }
+
+    static Outcome finish(QProcess &process) {
         Outcome outcome;
         if (!process.waitForFinished(60000)) {
             process.kill();
@@ -182,6 +190,11 @@ class TestCliApp : public QObject {
         outcome.out = process.readAllStandardOutput();
         outcome.err = process.readAllStandardError();
         return outcome;
+    }
+
+    Outcome fugue(const QStringList &args) const {
+        const std::unique_ptr<QProcess> process = startFugue(args);
+        return finish(*process);
     }
 
     void write(const QString &file, const QByteArray &bytes) const {
@@ -199,7 +212,7 @@ class TestCliApp : public QObject {
     }
 
     // A Z-Image Turbo file (a header alone: Lumina 2's text projection and 16-channel patch embedding) in the model folder of the home.
-    void zImage(const QString &name) const {
+    void zImage(const QString &name, const QString &root = QStringLiteral("root")) const {
         const auto tensor = [](const char *shape) {
             return QByteArray("{\"dtype\": \"F16\", \"shape\": ") + shape + ", \"data_offsets\": [0, 0]}";
         };
@@ -207,7 +220,7 @@ class TestCliApp : public QObject {
         QByteArray out;
         for (int i = 0; i < 8; ++i)
             out.append(char((quint64(json.size()) >> (8 * i)) & 0xff));
-        write(path("root/data/fugue/models/diffusion_models/" + name), out + json);
+        write(path(root + "/data/fugue/models/diffusion_models/" + name), out + json);
     }
 
     // Under the home folder: the one place a run may read from besides its own (13.6).
@@ -277,34 +290,46 @@ private slots:
     // hash). It now says who it waits for after a second, as a line, or as an event on stderr with --json (stdout stays the envelope),
     // and goes on when the holder lets go (the 10 s deadline of FileHashes::save ends it with a warning; read from the code, not run here).
     void validateSaysWhoHoldsTheHashStoreInsteadOfWaitingSilently() {
-        write(path("root/data/fugue/models/text_encoders/t.safetensors"), "abc");
-        write(path("root/data/fugue/models/vae/v.safetensors"), "abc");
-        zImage("z_image_turbo_bf16.safetensors");
         QVERIFY(QFile::copy(fugueSourceDir() + "/templates/z-image-turbo/workflow.fugue", path("work/zit-wait.fugue")));
-        const QString lock = path("root/state/fugue/hashes.json.lock");
-        for (const bool json : {false, true}) {
-            QFile::remove(lock);
-            // A live process that is not Fugue, named in the lock as QLockFile writes it; it ends, and the lock is stale, after 2 s.
-            QProcess holder;
-            holder.start("sleep", {"2"});
-            QVERIFY(holder.waitForStarted());
-            write(lock, QStringLiteral("%1\nsleep\n%2\n%3\n%4\n")
-                            .arg(holder.processId()).arg(QSysInfo::machineHostName(), QString::fromUtf8(QSysInfo::machineUniqueId()),
-                                                         QString::fromUtf8(QSysInfo::bootUniqueId())).toUtf8());
+        // The two forms wait at the same time, each in a root of its own (a lock of its own): 2 s together, not 4.
+        struct Waiter {
+            QString root;
+            bool json = false;
+            QProcess holder; // a live process that is not Fugue, named in the lock as QLockFile writes it; it ends, and the lock is stale, after 2 s
+            std::unique_ptr<QProcess> process;
             QElapsedTimer timer;
-            timer.start();
-            const Outcome checked = fugue(json ? QStringList{"validate", "zit-wait.fugue", "--json"} : QStringList{"validate", "zit-wait.fugue"});
+        };
+        Waiter waiters[2];
+        waiters[0].root = QStringLiteral("root");
+        waiters[1].root = QStringLiteral("root-json");
+        waiters[1].json = true;
+        for (Waiter &waiter : waiters) {
+            write(path(waiter.root + "/data/fugue/models/text_encoders/t.safetensors"), "abc");
+            write(path(waiter.root + "/data/fugue/models/vae/v.safetensors"), "abc");
+            zImage("z_image_turbo_bf16.safetensors", waiter.root);
+            const QString lock = path(waiter.root + "/state/fugue/hashes.json.lock");
+            QFile::remove(lock);
+            waiter.holder.start("sleep", {"2"});
+            QVERIFY(waiter.holder.waitForStarted());
+            write(lock, QStringLiteral("%1\nsleep\n%2\n%3\n%4\n")
+                            .arg(waiter.holder.processId()).arg(QSysInfo::machineHostName(), QString::fromUtf8(QSysInfo::machineUniqueId()),
+                                                                QString::fromUtf8(QSysInfo::bootUniqueId())).toUtf8());
+            waiter.timer.start();
+            waiter.process = startFugue(waiter.json ? QStringList{"validate", "zit-wait.fugue", "--json"} : QStringList{"validate", "zit-wait.fugue"}, waiter.root);
+        }
+        for (Waiter &waiter : waiters) {
+            const Outcome checked = finish(*waiter.process);
             QVERIFY2(checked.exitCode == 0, checked.out + checked.err);
-            QVERIFY2(timer.elapsed() >= 1000 && timer.elapsed() < 8000, qPrintable(QString::number(timer.elapsed())));
-            const QByteArray said = json ? QByteArray("\"event\":\"waiting\"") : "Waiting for another Fugue (pid " + QByteArray::number(holder.processId()) +
-                                                                                    ") to finish reading model hashes";
+            QVERIFY2(waiter.timer.elapsed() >= 1000 && waiter.timer.elapsed() < 8000, qPrintable(QString::number(waiter.timer.elapsed())));
+            const QByteArray said = waiter.json ? QByteArray("\"event\":\"waiting\"") : "Waiting for another Fugue (pid " + QByteArray::number(waiter.holder.processId()) +
+                                                                                           ") to finish reading model hashes";
             QVERIFY2(checked.err.contains(said), checked.err);
-            if (json) {
+            if (waiter.json) {
                 QVERIFY(checked.err.contains("\"for\":\"model_hash_cache\""));
                 QVERIFY(!checked.json().isEmpty()); // stdout is still the one envelope
             }
-            holder.kill();
-            holder.waitForFinished();
+            waiter.holder.kill();
+            waiter.holder.waitForFinished();
         }
     }
 
@@ -723,5 +748,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(TestCliApp)
+FUGUE_TEST_MAIN(TestCliApp, QCoreApplication)
 #include "test_cli_app.moc"
