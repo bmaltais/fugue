@@ -404,7 +404,7 @@ private slots:
         const auto other = providerFor(instanceFor(QStringLiteral("gx10"), QStringLiteral("other")));
         QVERIFY(await<Description>([&](Reply<Description> r) { other->describe(r); }).ok());
         const int before = int(host.server.requestsTo("POST", "/fugue/v1/status").size());
-        QTest::qWait(900); // two poll periods of an old job: it is terminal, nothing is sent
+        QTest::qWait(600); // longer than a poll period (500 ms): the old job is terminal, nothing is sent for it
         QCOMPARE(int(host.server.requestsTo("POST", "/fugue/v1/status").size()), before);
         QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("error"));
     }
@@ -593,6 +593,7 @@ private slots:
         QCOMPARE(int(placementOf(instance)), placement);
         QVERIFY2(consentFingerprint(instance).contains(hostname.toLower()), qPrintable(consentFingerprint(instance)));
         QVERIFY(consentFingerprint(instance).startsWith(QStringLiteral("ssh|ssh://")));
+        QVERIFY2(hostOf(instance).contains(hostname) && hostOf(instance).startsWith(dest), qPrintable(hostOf(instance))); // the question names the machine
     }
 
     void aHostSshCannotResolveCountsAsOffMachine() {

@@ -75,7 +75,14 @@ QString makeSocketFolder() {
         const QString leaf = base + QStringLiteral("/ssh-") + hexOf(8);
         if (base.contains(QLatin1Char(':')) || (leaf + QStringLiteral("/s")).toUtf8().size() > kSocketPathMost)
             continue;
-        if (privateFolder(base) && ::mkdir(QFile::encodeName(leaf).constData(), 0700) == 0)
+        if (!privateFolder(base))
+            continue;
+        // A Fugue that was killed leaves its folder (and a socket in it): those a week old are removed. A session ends within minutes of its last job.
+        const QDateTime stale = QDateTime::currentDateTime().addDays(-7);
+        for (const QFileInfo &old : QDir(base).entryInfoList(QStringList{QStringLiteral("ssh-*")}, QDir::Dirs | QDir::NoDotAndDotDot))
+            if (old.lastModified() < stale)
+                QDir(old.absoluteFilePath()).removeRecursively();
+        if (::mkdir(QFile::encodeName(leaf).constData(), 0700) == 0)
             return leaf;
     }
     return {};
@@ -164,9 +171,12 @@ QString sshResolvedHost(const QString &destination) {
         process.waitForFinished(1000);
         return {};
     }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return {};
     QString host;
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        QMutexLocker locker(&lock);
+        memo.insert(key, host);
+        return {};
+    }
     for (const QByteArray &line : process.readAllStandardOutput().split('\n')) {
         const QString text = QString::fromUtf8(line).trimmed();
         if (text.startsWith(QLatin1String("hostname "), Qt::CaseInsensitive)) {
@@ -174,10 +184,8 @@ QString sshResolvedHost(const QString &destination) {
             break;
         }
     }
-    if (!host.isEmpty()) {
-        QMutexLocker locker(&lock);
-        memo.insert(key, host);
-    }
+    QMutexLocker locker(&lock);
+    memo.insert(key, host); // an answer that is "none" too: Settings asks on every redraw, and the configuration's time moves the key
     return host;
 }
 

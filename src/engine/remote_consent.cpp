@@ -100,6 +100,12 @@ QString hostOf(const ProviderInstance &instance) {
             .arg(gpus.isEmpty() ? QStringLiteral("a GPU of your choice") : gpus.first(), community ? QStringLiteral(", on third-party Community hosts") : QString());
     }
     const QString address = effectiveAddress(instance).trimmed();
+    // The question for an ssh host names the machine its data goes to: the alias as typed, and the HostName ssh resolves for it when that is another name.
+    if (instance.type == QLatin1String("ssh") && !address.isEmpty()) {
+        const QString alias = urlOf(address).host();
+        const QString resolved = sshResolvedHost(sshDestinationOf(address));
+        return resolved.isEmpty() || resolved.compare(alias, Qt::CaseInsensitive) == 0 ? alias : QStringLiteral("%1 (%2)").arg(alias, resolved);
+    }
     return address.isEmpty() ? QString() : urlOf(address).host();
 }
 
