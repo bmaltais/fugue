@@ -3881,7 +3881,19 @@ list`, and copied out by opening one or by `fugue workflow new <file> --template
   "DA workflow" and no longer "update". `tag:`, `source:` (name or author) and `family:` limit a word to one field; a
   value with spaces is quoted, `family:"klein 9b"`. `fugue template list` gives `source` and `families` for each.
 - The dialog shows categories, a search over title, description and tags, and cards with the
-  preview and what this machine lacks (models, packs; a check, reading no model file). A click
+  preview and what this machine lacks (models, packs; a check, reading no model file). The cards are read in the
+  background and kept (`Workflows::cachedTemplates`, shared with the apps shelf): once the window has drawn its first frame and
+  a second has passed, again after each opening of the dialog (templates and model folders change outside Fugue), and when
+  what they say may have changed (a paired host's different answer, the fetched templates, a copy or a rename, the model
+  folders, set in the first-run setup or on the Settings Folders page, "Use my file", a download that ended, a hash this
+  process saved for a file in a model folder); the changes of 100 ms are one read, and a change during a read starts another
+  when it ends, so none is lost and none throws a read away. A read takes a template per slice of a few milliseconds of the
+  event loop (the scan of the template folders is one slice), so a click shows the kept cards at once and never waits on the
+  model folders; a read that finds the same cards changes nothing on screen. Opened before the first read is done, the dialog
+  shows its cards when it ends (no "no templates" line meanwhile; the apps shelf likewise). Once the first read is in, the
+  dialog itself is made ahead, between frames (an asynchronous incubation), so the first click does not make it; the shelf's
+  Duplicate and Rename show the copy or the new title at once, before the read brings them. One read walks each model type's folders once and asks each file's remembered
+  hash once (`FileHashes::setOnePass`). A click
   on a card, or Enter on it, opens it; a small "i" at the picture's bottom right corner (I or Space on the
   focused card) shows its details first (Open and Cancel at the foot, Escape closes them, then the dialog).
   Opening one makes a new unsaved tab named after it, its samples taken into the inputs folder as a

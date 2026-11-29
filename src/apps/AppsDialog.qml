@@ -35,22 +35,22 @@ Popup {
         NumberAnimation { property: "opacity"; to: 0; duration: dialog.look.params.durColor * 0.9; easing.type: Easing.OutCubic }
     }
     KitFocusKeep { popup: dialog }
-    // Read each time it opens: models and folders change outside Fugue.
+    // The cards as last read, at once; read again in the background once it is open: models and folders change outside Fugue.
     onAboutToShow: {
-        App.workflows.loadHostModels()
         App.appShelf.refresh()
+        if (!App.workflows.templatesKnown)
+            App.workflows.refreshTemplates()
         shelf.clearSearch()
     }
-    onOpened: shelf.focusSearch()
+    onOpened: {
+        shelf.focusSearch()
+        App.workflows.loadHostModels()
+        App.workflows.refreshTemplates()
+    }
     Connections {
         target: App.workflows
         enabled: dialog.visible
-        function onTemplatesChanged() { App.appShelf.refresh() }
-    }
-    Connections {
-        target: App.workflows.downloads
-        enabled: dialog.visible
-        function onFinished() { App.appShelf.refresh() }
+        function onTemplateCardsChanged() { App.appShelf.refresh() }
     }
     // A copy made here opens too, and the dialog goes with it.
     Connections {

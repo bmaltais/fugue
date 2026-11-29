@@ -5,6 +5,7 @@
 // node types; Workflows::openTemplate for the window.
 
 #include <QDir>
+#include <algorithm>
 #include <memory>
 #include <QFile>
 #include <QFileInfo>
@@ -1151,8 +1152,17 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, openButton->mapToScene(QPointF(openButton->width() / 2, openButton->height() / 2)).toPoint());
         QTRY_COMPARE(workflows.tabs().at(workflows.current()).toMap().value("title").toString(), QString("Talk"));
         QTRY_VERIFY(!window->findChild<QObject *>("templatesDialog")->property("visible").toBool());
-        // A click on a card opens it at once.
+        // Opened again it shows the cards it has at once, read before; a template added since comes with the read after it opened.
+        makeTemplate(f.bundled.filePath("late"), {{"title", "Late"}, {"category", "text"}});
         QVERIFY(commands.run("file.templates"));
+        const auto listed = [&](const QString &id) {
+            const QVariantList cards = window->findChild<QObject *>("templatesDialog")->property("templates").toList();
+            return std::any_of(cards.cbegin(), cards.cend(), [&](const QVariant &t) { return t.toMap().value("id") == id; });
+        };
+        QVERIFY(listed("gen"));
+        QVERIFY(!listed("late"));
+        QTRY_VERIFY(item(window->contentItem(), "templateCard-late"));
+        // A click on a card opens it at once.
         QTRY_VERIFY(window->findChild<QObject *>("templatesDialog")->property("opened").toBool());
         card = item(window->contentItem(), "templateCard-gen");
         reveal(window->contentItem(), card);
@@ -2776,6 +2786,162 @@ private slots:
         QCOMPARE(t.value("dark").value("offlineHosts").toStringList(), QStringList{"spark"});
         QVERIFY(t.value("plain").value("ready").toBool());
         QVERIFY(!t.value("plain").value("local").toBool());
+    }
+
+    // The cards of the Templates dialog and the apps shelf (cachedTemplates) are read in the background, a template per slice, and
+    // kept: a click shows them at once, the same as templates(). A read that finds the same cards says nothing; one after a change
+    // brings them, also a change Fugue makes (templatesChanged). The paired hosts asked again with the same answer change nothing:
+    // every opening of the dialog asks them.
+    void theCardsAreReadInTheBackgroundAndKeptUntilTheyChange() {
+        Fixture f;
+        makeTemplate(f.bundled.filePath("one"), {{"title", "One"}});
+        CanvasModel canvas(&f.registry);
+        CommandRegistry commands;
+        QTemporaryDir state;
+        WorkflowLocations locations;
+        locations.recoveryDir = state.filePath("recovery");
+        locations.trustPath = state.filePath("trust.json");
+        locations.templateRoots = {{f.own.path(), true}, {f.bundled.path(), false}};
+        Workflows workflows(&canvas, &f.registry, &commands, locations);
+        QList<ListedModel> answer;
+        workflows.setModelSource([&](const QString &, const QStringList &, std::function<void(QList<ListedModel>)> done) { done(answer); });
+        QSignalSpy cards(&workflows, &Workflows::templateCardsChanged);
+        QSignalSpy changed(&workflows, &Workflows::templatesChanged);
+        const auto ids = [&] {
+            QStringList out;
+            for (const QVariant &t : workflows.cachedTemplates())
+                out << t.toMap().value("id").toString();
+            return out;
+        };
+
+        QVERIFY(!workflows.templatesKnown());
+        workflows.refreshTemplates();
+        QVERIFY(workflows.cachedTemplates().isEmpty()); // not read on the spot
+        QTRY_COMPARE(cards.size(), 1);
+        QVERIFY(workflows.templatesKnown());
+        QCOMPARE(workflows.cachedTemplates(), workflows.templates());
+
+        workflows.refreshTemplates();
+        QTRY_VERIFY(!workflows.templatesReading());
+        QCOMPARE(cards.size(), 1);
+
+        makeTemplate(f.bundled.filePath("two"), {{"title", "Two"}}); // outside Fugue
+        workflows.refreshTemplates();
+        QCOMPARE(ids(), QStringList{"one"}); // the cache, at once
+        QTRY_COMPARE(cards.size(), 2);
+        QCOMPARE(ids(), (QStringList{"one", "two"}));
+
+        const QString copy = workflows.duplicateTemplate("one", "One copy");
+        QVERIFY(!copy.isEmpty());
+        QTRY_COMPARE(cards.size(), 3);
+        QVERIFY(ids().contains(copy));
+
+        changed.clear();
+        workflows.loadHostModels(); // the same answer (none)
+        QCOMPARE(changed.size(), 0);
+        answer = {servedBy("gx10", "fugue/diffusion-model", "model b", "b.gguf")};
+        workflows.loadHostModels();
+        QCOMPARE(changed.size(), 1);
+        workflows.loadHostModels();
+        QCOMPARE(changed.size(), 1);
+    }
+
+    // No templates at all: the read ends, with no cards, and they are known (the dialog then says there are none).
+    void anEmptyLibraryIsReadToNoCards() {
+        QTemporaryDir none, state;
+        Fixture f;
+        CanvasModel canvas(&f.registry);
+        CommandRegistry commands;
+        WorkflowLocations locations;
+        locations.recoveryDir = state.filePath("recovery");
+        locations.trustPath = state.filePath("trust.json");
+        locations.templateRoots = {{none.path(), false}};
+        Workflows workflows(&canvas, &f.registry, &commands, locations);
+        QSignalSpy cards(&workflows, &Workflows::templateCardsChanged);
+        workflows.refreshTemplates();
+        QTRY_VERIFY(workflows.templatesKnown());
+        QVERIFY(!workflows.templatesReading());
+        QVERIFY(workflows.cachedTemplates().isEmpty());
+        QCOMPARE(cards.size(), 1);
+    }
+
+    // A change while a read is under way (its folders already scanned) is not lost: another read follows, whatever said it
+    // (a refresh, a download that ended, new roots, the model folders).
+    void aChangeDuringAReadIsReadAfterIt() {
+        for (const QString &trigger : QStringList{"refresh", "download", "roots", "folders"}) {
+            Fixture f;
+            makeTemplate(f.bundled.filePath("one"), {{"title", "One"}});
+            CanvasModel canvas(&f.registry);
+            CommandRegistry commands;
+            QTemporaryDir state;
+            WorkflowLocations locations;
+            locations.recoveryDir = state.filePath("recovery");
+            locations.trustPath = state.filePath("trust.json");
+            locations.templateRoots = {{f.own.path(), true}, {f.bundled.path(), false}};
+            Workflows workflows(&canvas, &f.registry, &commands, locations);
+            workflows.refreshTemplates();
+            QCoreApplication::processEvents(); // the first slice: the folders are scanned
+            QVERIFY(workflows.templatesReading());
+            makeTemplate(f.bundled.filePath("late"), {{"title", "Late"}});
+            if (trigger == "refresh")
+                workflows.refreshTemplates();
+            else if (trigger == "download")
+                emit workflows.downloads()->finished(0, {});
+            else if (trigger == "roots")
+                workflows.setTemplateRoots(locations.templateRoots);
+            else
+                workflows.modelFoldersChanged(QString());
+            QTRY_VERIFY(!workflows.templatesReading());
+            QStringList ids;
+            for (const QVariant &t : workflows.cachedTemplates())
+                ids << t.toMap().value("id").toString();
+            QVERIFY2(ids.contains("late"), qPrintable(trigger));
+        }
+    }
+
+    // Read again when the model folders' contents or the settings that place models change outside the dialog: a hash saved for a
+    // file in a model folder (a run read it: the template's model is here under another name), and "Use my file"; another setting
+    // does not.
+    void aSavedHashAndTheModelSettingsReadTheCardsAgain() {
+        forgetDownloads();
+        Fixture f;
+        QTemporaryDir models, state;
+        QDir().mkpath(models.filePath("diffusion_models"));
+        QVERIFY(changeSetting(settingsPath(), "model_paths", QJsonArray{models.path()}).isEmpty());
+        makeTemplateNeeding(f.bundled.filePath("gen"), "Gen", "the weights", "https://x/m", "wanted.gguf");
+        CanvasModel canvas(&f.registry);
+        CommandRegistry commands;
+        WorkflowLocations locations;
+        locations.recoveryDir = state.filePath("recovery");
+        locations.trustPath = state.filePath("trust.json");
+        locations.templateRoots = {{f.bundled.path(), false}};
+        Workflows workflows(&canvas, &f.registry, &commands, locations);
+        const auto ready = [&] { return workflows.cachedTemplates().value(0).toMap().value("ready").toBool(); };
+        workflows.refreshTemplates();
+        QTRY_VERIFY(workflows.templatesKnown() && !workflows.templatesReading());
+        QVERIFY(!ready());
+
+        const QString file = models.filePath("diffusion_models/renamed.gguf");
+        writeFile(file, "the weights");
+        {
+            FileHashes hashes(FileHashes::defaultPath());
+            QVERIFY(!hashes.hash(file).isEmpty());
+            QVERIFY(hashes.save());
+        }
+        QVERIFY(workflows.templatesReading());
+        QTRY_VERIFY(ready());
+
+        QTRY_VERIFY(!workflows.templatesReading());
+        workflows.settingsChanged(); // nothing changed
+        QVERIFY(!workflows.templatesReading());
+        QVERIFY(changeSetting(settingsPath(), "use_on_disk", "ask").isEmpty());
+        workflows.settingsChanged();
+        QVERIFY(workflows.templatesReading());
+        QTRY_VERIFY(!workflows.templatesReading());
+        QVERIFY(changeSetting(settingsPath(), "model_paths", QJsonArray{state.path()}).isEmpty());
+        workflows.settingsChanged(); // the Settings Folders page: the model is no longer in a model folder
+        QTRY_VERIFY(!ready());
+        forgetDownloads();
     }
 
     // #164 in the window: the badges on the cards, their tooltips, the Ready to run chip, and

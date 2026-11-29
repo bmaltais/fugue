@@ -15,19 +15,17 @@ Item {
     readonly property real u: look.unit
     readonly property real gap: look.params.areaLayout === "panes" ? 0 : look.params.areaGap * u
 
-    // Read when it is made, and again when the catalog's models change (a download ended, a host answered).
+    // The cards as last read when it is made, read again in the background; again when the catalog's cards change (a download
+    // ended, a host answered).
     Component.onCompleted: {
         App.workflows.loadHostModels()
         App.appShelf.refresh()
+        App.workflows.refreshTemplates()
         view.focusSearch()
     }
     Connections {
         target: App.workflows
-        function onTemplatesChanged() { App.appShelf.refresh() }
-    }
-    Connections {
-        target: App.workflows.downloads
-        function onFinished() { App.appShelf.refresh() }
+        function onTemplateCardsChanged() { App.appShelf.refresh() }
     }
 
     AppShelfView {

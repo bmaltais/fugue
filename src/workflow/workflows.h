@@ -72,6 +72,7 @@ class Workflows : public QObject {
     QML_UNCREATABLE("made in C++, read through App")
     // One map per tab: id, title, path, unsaved, current, color (an index into the look's tabColors).
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
+    Q_PROPERTY(bool templatesKnown READ templatesKnown NOTIFY templateCardsChanged) // cachedTemplates() has been read once
     Q_PROPERTY(int current READ current WRITE setCurrent NOTIFY currentChanged)
     Q_PROPERTY(bool unsaved READ unsaved NOTIFY tabsChanged) // any tab
     Q_PROPERTY(QString windowTitle READ windowTitle NOTIFY tabsChanged)
@@ -119,6 +120,7 @@ class Workflows : public QObject {
 public:
     Workflows(CanvasModel *canvas, const Registry *registry, CommandRegistry *commands,
               WorkflowLocations locations = {}, QObject *parent = nullptr);
+    ~Workflows() override;
 
     QVariantList tabs() const;
     int current() const { return m_current; }
@@ -193,7 +195,20 @@ public:
     // Each also says where its models are (#164, engine/model_places.h): `ready` (every model
     // is on this machine or answering from a paired host; true with no models), `local`, `hosts`
     // `offlineHosts` (host names) and `clouds` (names of the off-machine provider instances that offer a model, never a guess). A host's models are those the last loadHostModels() found.
+    // Read now, on the spot: a slow read for a click (the Templates dialog and the apps shelf take cachedTemplates()).
     Q_INVOKABLE QVariantList templates() const;
+    // templates() as last read, at once: what a click shows. Empty until the first read is done (templatesKnown). The cache is
+    // read again in the background, a template per slice of the event loop, when refreshTemplates() asks and whenever what
+    // templates() says may have changed (templatesChanged: the paired hosts' models, the fetched templates, a copy or a rename,
+    // the model folders; a download that ended); templateCardsChanged follows only when the cards differ. main.cpp warms it once
+    // the window is up.
+    Q_INVOKABLE QVariantList cachedTemplates() const { return m_templateCards; }
+    bool templatesKnown() const { return m_templatesKnown; }
+    // A read of the cache is under way or due.
+    bool templatesReading() const { return m_templateRead || m_templateReadWanted || m_templateReadAgain || m_templateRestart.isActive(); }
+    // Reads the cache again in the background: templates and model folders change outside Fugue. Asked during a read, the read
+    // ends and another starts, so nothing changed meanwhile is lost.
+    Q_INVOKABLE void refreshTemplates();
     // Whether a template of templates() satisfies what was typed in the Templates window's search
     // (word starts over title, description, category, tags, id, source, families; `tag:`, `source:`, `family:`).
     Q_INVOKABLE bool templateMatches(const QString &query, const QVariantMap &templ) const;
@@ -208,7 +223,10 @@ public:
     // bar's actions, #231), and the roots they come from (a test, or a project switch, may change them).
     QList<Template> templateList() const;
     QList<TemplateRoot> templateRoots() const { return m_templateRoots; }
-    void setTemplateRoots(const QList<TemplateRoot> &roots) { m_templateRoots = roots; }
+    void setTemplateRoots(const QList<TemplateRoot> &roots) {
+        m_templateRoots = roots;
+        restartTemplateRead();
+    }
     // The standard roots again, after the templates the feed fetched or the switch for them changed (#699); the lists follow.
     void refreshTemplateRoots();
     // A workflow file as a new tab with no file, named `title` (an action's, #231 Edit workflow): saving asks where, so the
@@ -390,10 +408,15 @@ public:
     }
     // The model folders changed (the first-run setup, #619): the templates' and the banner's missing models are read again, and `notice` is said when not empty.
     void modelFoldersChanged(const QString &notice);
+    // The settings changed (SettingsModel::changed, main.cpp): when the model folders did (the Settings Folders page, the model
+    // folder kinds, the download folder), as modelFoldersChanged; when only "Use my file" did, the cards are read again.
+    void settingsChanged();
 
 signals:
     // What templates() says changed: the paired hosts' models arrived.
     void templatesChanged();
+    // cachedTemplates() has new cards.
+    void templateCardsChanged();
     void tabsChanged();
     void currentChanged(int from, int to);
     void tabClosed(const QString &id);
@@ -555,6 +578,19 @@ private:
     QString m_readyTabId; // the tab the Get ready sheet was opened for
     ModelSource m_source; // empty: listOfferedModels
     QList<ListedModel> m_served; // what the providers offered at the last loadHostModels()
+    // The cache of cachedTemplates() and its read in slices (TemplateRead, workflows.cpp).
+    struct TemplateRead;
+    std::unique_ptr<TemplateRead> m_templateRead;
+    bool m_templateReadWanted = false; // a read is to start at the next slice
+    bool m_templateReadAgain = false;  // asked for, or changed, during the read under way: another read follows it
+    QTimer m_templateSlice;
+    QTimer m_templateRestart; // the changes of 100 ms are one read again (templatesChanged may come in bursts)
+    QByteArray m_folderSettings, m_useSetting; // what settingsChanged() saw last
+    QVariantList m_templateCards;
+    bool m_templatesKnown = false;
+    void restartTemplateRead(); // what the cards say may have changed: read again, within 100 ms
+    void requestTemplateRead(); // a read now, or after the one under way
+    void readTemplateSlice();
     // "<pack id> <version>" the person answered "not now" for: a reload does not ask again.
     QSet<QString> m_trustDismissed;
 };

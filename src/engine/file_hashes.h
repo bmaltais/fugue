@@ -21,13 +21,27 @@
 
 #include <QHash>
 #include <QMutex>
+#include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
 #include "engine/hash.h"
 
 namespace fugue {
+
+// Said after a FileHashes of this process wrote its store with hashes the store did not have (a run's, a download's, a file
+// chosen in place of a model): the store and those files' paths (as the store keys them, canonical). Emitted on the thread that
+// saved; the window's cached template cards are read again when one is in a model folder (Workflows).
+class HashStoreEvents : public QObject {
+    Q_OBJECT
+public:
+    static HashStoreEvents &instance();
+
+signals:
+    void saved(const QString &storePath, const QStringList &paths);
+};
 
 class FileHashes {
 public:
@@ -64,6 +78,11 @@ public:
     // The remembered hash of the file at `path` while its size and modification time are
     // unchanged; empty otherwise. Never reads the file.
     QString known(const QString &path);
+
+    // One pass over many files (the Templates dialog's read of every template's models, where one model folder's files are asked
+    // about for each model of each template): while on, known() answers each path once and keeps the answer until a hash is made
+    // or told here. Off by default: a store kept for long must see a file that changed on disk.
+    void setOnePass(bool on);
 
     // For a file held open: its hash, with the identity (`size`, `mtimeNs`, from fstat of the open file)
     // taken from the open file, not from a path. The remembered hash of `shown` when those match; else
@@ -113,6 +132,8 @@ private:
     QMutex m_mutex;
     QHash<QString, Entry> m_entries;
     StoreStamp m_stamp; // the store file as last read or written
+    bool m_onePass = false;
+    QHash<QString, QString> m_knownByPath; // known()'s answers in one pass, by the path asked
 };
 
 } // namespace fugue

@@ -210,7 +210,7 @@ Item {
         objectName: "appShelfEmpty"
         anchors.centerIn: parent
         width: parent.width - 16 * grid.u
-        visible: grid.apps.length === 0
+        visible: grid.apps.length === 0 && (!App.workflows || App.workflows.templatesKnown) // not while the first read is under way
         spacing: 2 * grid.u
         Text {
             objectName: "appShelfEmptyText"

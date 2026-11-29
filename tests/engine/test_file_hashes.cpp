@@ -77,6 +77,26 @@ private slots:
         QCOMPARE(hashes.hash(path), sha256("HELLO!"));
     }
 
+    // One pass (the Templates dialog's read, which asks about a model folder's files for every model of every template): each path
+    // is answered once; a hash told or made is seen at once; off again, a changed file is not trusted.
+    void onePassAnswersEachFileOnceAndSeesWhatItIsTold() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("a.bin"), other = dir.filePath("b.bin");
+        writeFile(path, "hello");
+        writeFile(other, "other");
+        FileHashes hashes(dir.filePath("hashes.json"));
+        hashes.remember(path, planted);
+        hashes.setOnePass(true);
+        QCOMPARE(hashes.known(path), planted);
+        QVERIFY(hashes.known(other).isEmpty());
+        writeFile(path, "hello, changed"); // within the pass: the answer already given
+        QCOMPARE(hashes.known(path), planted);
+        hashes.remember(other, planted);
+        QCOMPARE(hashes.known(other), planted);
+        hashes.setOnePass(false);
+        QVERIFY(hashes.known(path).isEmpty());
+    }
+
     void savedHashesAreRememberedByTheNextProcess() {
         QTemporaryDir dir;
         const QString path = dir.filePath("a.bin");

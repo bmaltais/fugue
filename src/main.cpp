@@ -165,6 +165,8 @@ int main(int argc, char *argv[]) {
     appSettings.registerCommands(commands, [](const QUrl &url) { QDesktopServices::openUrl(url); });
     // The first-run model folder setup (#619): a yes changes what the templates and the banner find on disk.
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, &workflows, &fugue::Workflows::modelFoldersChanged);
+    // The Settings Folders page, the folder kinds and "Use my file" (the first-run setup says applied too).
+    QObject::connect(&appSettings, &fugue::SettingsModel::changed, &workflows, &fugue::Workflows::settingsChanged);
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, workflows.readiness(), &fugue::ReadinessSheet::refresh);
     // The cache is kept within its limits at start and while idle, never during a run (10.6, #141).
     appSettings.cache()->startAutomatic();
@@ -214,7 +216,7 @@ int main(int argc, char *argv[]) {
         commands.setHandler(QStringLiteral("app.quit"), [] { QCoreApplication::quit(); });
     // The apps shelf (#388): the catalog's apps for a window with nothing open, and File > Apps…. It reads nothing until the
     // window shows it, so a window started on a file or on the last session's tabs pays nothing for it.
-    fugue::AppShelf appShelf([&workflows] { return workflows.templates(); },
+    fugue::AppShelf appShelf([&workflows] { return workflows.cachedTemplates(); }, // read in the background, never on a click
                              [&workflows](const QString &id) { return workflows.openTemplateById(id); });
     appShelf.setOpenThen([&workflows](const QString &id, std::function<void(bool)> opened) { return workflows.openTemplateByIdThen(id, std::move(opened)); });
     appShelf.setBookmarksFile(fugue::stateDir() + "/app-bookmarks.json"); // pinned apps, per user (#470)
@@ -348,6 +350,27 @@ int main(int argc, char *argv[]) {
         workflows.openStartup(parser.positionalArguments());
     }
     appShelf.setLanding(workflows.currentIsPristine()); // after the files and tabs are in: a window with something open never shows it
+
+    // The Templates dialog's and the apps shelf's cards are read once the window has drawn its first frame and the start has
+    // settled, in the background (Workflows::refreshTemplates), so the first click on Templates shows them at once.
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
+        // frameSwapped comes from the render thread, queued here: a second frame may be queued before the first is seen.
+        auto warm = std::make_shared<QMetaObject::Connection>();
+        *warm = QObject::connect(window, &QQuickWindow::frameSwapped, &workflows, [warm, &workflows] {
+            if (!*warm)
+                return;
+            QObject::disconnect(*warm);
+            *warm = {};
+            QTimer::singleShot(1000, &workflows, [&workflows] { workflows.refreshTemplates(); });
+        });
+        // Once the cards are in, the Templates dialog itself is made ahead, between frames (Main.qml), so the first click does
+        // not make it.
+        auto prepare = std::make_shared<QMetaObject::Connection>();
+        *prepare = QObject::connect(&workflows, &fugue::Workflows::templateCardsChanged, window, [prepare, window] {
+            QObject::disconnect(*prepare);
+            QMetaObject::invokeMethod(window, "prepareTemplatesDialog");
+        });
+    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
