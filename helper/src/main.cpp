@@ -98,6 +98,7 @@
 #include <fcntl.h>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <chrono>
 #include <condition_variable>
@@ -1731,7 +1732,9 @@ public:
 
     // A listener that could not be made ends the process at once: returning from main would wait for the worker thread, so a session's
     // "cannot listen" (which tries another port) would otherwise hang.
-    [[noreturn]] static void bindFailed() {
+    [[noreturn]] void bindFailed() {
+        std::error_code ignored;
+        fs::remove_all(m_base, ignored); // the work folder of this process (a retry would leave one each time)
         std::fflush(stderr);
         std::_Exit(1);
     }
@@ -2572,7 +2575,7 @@ int serveHttp(int argc, char **argv) {
     std::string address, keyFile, models, cache, fetchHosts, fetchTestBase, blobDir, socketPath;
     fugue_helper::IdleConfig idleConfig;
     bool exitOnStdinEof = false;
-    int idleExitSeconds = 0;
+    long idleExitSeconds = 0;
     double cacheMaxGb = 0;
     double blobMaxGb = -1;
     int port = 0;
@@ -2610,7 +2613,15 @@ int serveHttp(int argc, char **argv) {
         else if (flag == "--socket")
             socketPath = value;
         else if (flag == "--idle-exit")
-            idleExitSeconds = std::atoi(value.c_str());
+        {
+            char *end = nullptr;
+            errno = 0;
+            idleExitSeconds = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end != '\0' || errno != 0 || idleExitSeconds < 1 || idleExitSeconds > 31536000) {
+                std::fprintf(stderr, "fugue-helper: --idle-exit needs a whole number of seconds from 1 to 31536000, not \"%s\"\n", value.c_str());
+                return 2;
+            }
+        }
         else if (flag == "--idle-terminate-minutes")
             idleConfig.idleMinutes = std::atoi(value.c_str());
         else if (flag == "--runpod-key-file")
@@ -2628,10 +2639,6 @@ int serveHttp(int argc, char **argv) {
     const bool listenOk = onSocket ? address.empty() && port == 0 : !address.empty() && port > 0 && port <= 65535;
     if (!listenOk || keyFile.empty() || models.empty()) {
         std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
-        return 2;
-    }
-    if (idleExitSeconds < 0) {
-        std::fprintf(stderr, "fugue-helper: --idle-exit needs a positive number of seconds\n");
         return 2;
     }
     if (onSocket) {
@@ -2807,8 +2814,8 @@ int serveHttp(int argc, char **argv) {
         // Never freed: its thread looks at it (and at server and fetcher, which main's return would free) until the process ends.
         auto *idleExit = new fugue_helper::IdleExit(std::chrono::seconds(idleExitSeconds), [&server, &fetcher] { return server.busy() || fetcher.working(); });
         server.setIdleExit(idleExit);
-        idleExit->start(std::chrono::milliseconds(std::min(1000, idleExitSeconds * 250)), [finish, idleExitSeconds] {
-            std::fprintf(stderr, "fugue-helper: idle for %d seconds: exiting\n", idleExitSeconds);
+        idleExit->start(std::chrono::milliseconds(std::min<long>(1000, idleExitSeconds * 250)), [finish, idleExitSeconds] {
+            std::fprintf(stderr, "fugue-helper: idle for %ld seconds: exiting\n", idleExitSeconds);
             finish();
         });
     }

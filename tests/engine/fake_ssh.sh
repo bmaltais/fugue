@@ -17,15 +17,22 @@ if [ "$1" = "-G" ]; then
   if [ -f "$dir/$last/proxycommand" ]; then printf 'proxycommand %s\n' "$(cat "$dir/$last/proxycommand")"; fi
   exit 0
 fi
-locals=; prev=; dest=
+locals=; unixlocal=; prev=; dest=
 for a in "$@"; do
-  if [ "$prev" = "-L" ]; then locals="$locals ${a%%:*}"; fi
+  if [ "$prev" = "-L" ]; then locals="$locals ${a%%:*}"; case ${a#*:} in /*) unixlocal=${a%%:*} ;; esac; fi
   if [ "$a" = "--" ]; then dest=next; elif [ "$dest" = next ]; then dest=$a; fi
   prev=$a
 done
 if [ -f "$dir/$dest/fail" ]; then cat "$dir/$dest/fail" >&2; exit 255; fi
 # Each -L's local end (the TCP one, and the Unix one when the session offers it) leads to the test server.
-if [ -f "$dir/$dest/target" ]; then for local in $locals; do ln -s "$(cat "$dir/$dest/target")" "$local"; done; fi
+# A host whose sshd forbids Unix socket forwarding (`nounix`, or `unix-target`: another server for it, to tell the routes apart) leads the Unix end nowhere.
+if [ -f "$dir/$dest/target" ]; then
+  for local in $locals; do
+    if [ "$local" = "$unixlocal" ] && [ -f "$dir/$dest/nounix" ]; then ln -s /nonexistent/fugue-sock "$local"
+    elif [ "$local" = "$unixlocal" ] && [ -f "$dir/$dest/unix-target" ]; then ln -s "$(cat "$dir/$dest/unix-target")" "$local"
+    else ln -s "$(cat "$dir/$dest/target")" "$local"; fi
+  done
+fi
 echo "$$" >> "$dir/$dest/ssh.pids"
 mkdir -p "$dir/$dest/home" "$dir/$dest/tmp" "$dir/$dest/bin"
 # The host's `systemctl --user is-active fugue-helper.service`: inactive unless a test puts its own systemctl in $dir/<dest>/bin.

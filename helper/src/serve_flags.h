@@ -34,6 +34,13 @@ inline void watchForEof(int fd, std::function<void()> onEof) {
     std::thread([fd, onEof = std::move(onEof)] {
         char buffer[4096];
         for (;;) {
+            // poll first: a non-blocking stdin answers read with EAGAIN at once, which would spin.
+            pollfd waiting{fd, POLLIN, 0};
+            if (::poll(&waiting, 1, -1) < 0) {
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
             const ssize_t got = ::read(fd, buffer, sizeof buffer);
             if (got > 0)
                 continue;
@@ -131,15 +138,14 @@ inline bool checkSocketPath(const std::string &path, std::string &why) {
     return true;
 }
 
-// Binds `server` to a new Unix socket at `path`, mode 0600 from the first moment (the umask is narrowed around the bind). False with why.
+// Binds `server` to a new Unix socket at `path`, mode 0600. False with why.
 inline bool bindUnixSocket(httplib::Server &server, const std::string &path, std::string &why) {
     if (!checkSocketPath(path, why))
         return false;
     server.set_address_family(AF_UNIX);
-    const mode_t before = ::umask(0177);
     // The port is not used for AF_UNIX, but 0 means "any port" to the library, which then reads one from the socket's address and fails.
+    // (Not narrowing the process's umask for the bind: the folder is 0700, so no one else gets to the socket before the chmod.)
     const bool bound = server.bind_to_port(path, 1);
-    ::umask(before);
     if (!bound) {
         ::unlink(path.c_str());
         why = "cannot listen on " + path;

@@ -396,7 +396,7 @@ private slots:
         QVERIFY(QFile::exists(path(QStringLiteral("served"))));
         QCOMPARE(host.early, 0);
         QCOMPARE(host.rejected, 0);
-        QCOMPARE(host.server.requests().size(), 1);
+        QCOMPARE(host.server.requests().size(), 2); // the probe of the Unix forward (no key, after the serving line), and the describe
     }
 
     void providersOfOneHostShareOneSession() {
@@ -422,8 +422,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!engineA.isEmpty() && !engineB.isEmpty(), 5000);
         QVERIFY(engineA.endsWith(QStringLiteral("@alpha")) && engineB.endsWith(QStringLiteral("@beta")));
         QCOMPARE(one.rejected + two.rejected, 0);
-        QCOMPARE(one.server.requests().size(), 1);
-        QCOMPARE(two.server.requests().size(), 1);
+        QCOMPARE(one.server.requests().size(), 2); // each: the probe of the Unix forward, and the describe
+        QCOMPARE(two.server.requests().size(), 2);
         QVERIFY(keyOf(QStringLiteral("alpha")) != keyOf(QStringLiteral("beta")));
         QVERIFY2(starts(QStringLiteral("alpha")) + starts(QStringLiteral("beta")) == 2, qPrintable(readLogs(m_root, QStringLiteral("ssh"))));
     }
@@ -778,9 +778,18 @@ private slots:
         Host &host = addHost(QStringLiteral("gx10"));
         ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
         instance.settings.insert("idle_timeout_s", QStringLiteral("300"));
-        const auto provider = providerFor(instance);
+        // The session itself, to see which forward carries it: the Unix one (a socket named u), not the TCP one (s).
+        const auto session = SshSession::forHost(sshHostOf(instance));
+        QObject listener;
+        std::optional<SshTunnel> tunnel;
+        session->acquire(&listener, [&](const SshTunnel &t, const Error &error) { QVERIFY2(error.code.isEmpty(), qPrintable(error.message)); tunnel = t; });
+        QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 5000);
+        QVERIFY2(tunnel->socket.endsWith(QStringLiteral("/u")), qPrintable(tunnel->socket));
+        QVERIFY(session->notice().isEmpty());
+        const auto provider = providerFor(instance); // the same session (the same settings)
         const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
         QVERIFY2(described.ok(), qPrintable(why(described)));
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
         const QStringList arguments = argumentsOf(QStringLiteral("gx10"));
         QStringList forwards;
         for (qsizetype i = 0; i + 1 < arguments.size(); ++i)
@@ -799,7 +808,7 @@ private slots:
         QVERIFY(log.contains(QStringLiteral("socket-folder-mode: 700")));
         QVERIFY(QFileInfo::exists(match.captured(2)));
         // The tunnel is the Unix forward's local socket, and it reaches the test server.
-        QCOMPARE(host.server.requests().size(), 1);
+        QVERIFY(host.server.requests().size() >= 2); // the probe of the forward, and the describe
         SshSession::stopAll();
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(path(QStringLiteral("helper-stdin-closed"))), 5000); // the helper had the stdin and saw it close
         QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(match.captured(2)), 5000); // and the folder of its socket is gone
@@ -843,6 +852,33 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 5000);
         QVERIFY(tunnel->socket.endsWith(QStringLiteral("/s")));
         QVERIFY2(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--listen 127.0.0.1 --port ")), qPrintable(readLogs(m_root, QStringLiteral("helper"))));
+    }
+
+    // sshd with AllowStreamLocalForwarding no (or Dropbear): the helper serves on its socket but the forward to it leads nowhere. Fugue sees it
+    // before it says the session is up, starts again on TCP, says so once, and does not try the Unix socket on that host again.
+    void aHostThatRefusesTheUnixForwardIsUsedOverTcp() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        writeText(path(QStringLiteral("gx10/nounix")), QStringLiteral("1"));
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        QObject listener;
+        std::optional<SshTunnel> tunnel;
+        session->acquire(&listener, [&](const SshTunnel &t, const Error &error) { QVERIFY2(error.code.isEmpty(), qPrintable(error.message)); tunnel = t; });
+        QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 15000);
+        QVERIFY2(tunnel->socket.endsWith(QStringLiteral("/s")), qPrintable(tunnel->socket));
+        QCOMPARE(starts(QStringLiteral("gx10")), 2); // the Unix start, then TCP
+        QVERIFY2(session->notice().contains(QStringLiteral("AllowStreamLocalForwarding")), qPrintable(session->notice()));
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(log.contains(QStringLiteral("--socket ")) && log.contains(QStringLiteral("--listen 127.0.0.1 --port ")), qPrintable(log));
+        QCOMPARE(host.rejected, 0);
+        // The same host later (another session: its idle time differs): straight to TCP.
+        ProviderInstance other = instanceFor(QStringLiteral("gx10"));
+        other.settings.insert("idle_timeout_s", QStringLiteral("500"));
+        const auto second = SshSession::forHost(sshHostOf(other));
+        std::optional<SshTunnel> again;
+        second->acquire(&listener, [&](const SshTunnel &t, const Error &) { again = t; });
+        QTRY_VERIFY_WITH_TIMEOUT(again.has_value(), 15000);
+        QVERIFY(again->socket.endsWith(QStringLiteral("/s")));
+        QCOMPARE(starts(QStringLiteral("gx10")), 3);
     }
 
     void aBusyPortIsRetriedOnAnotherAndGivenUpAfterThree() {

@@ -53,6 +53,10 @@ QString shellPath(const QString &value) {
     return words.join(QLatin1Char(':'));
 }
 
+// Hosts whose sshd or ssh server refused the Unix-to-Unix forward (AllowStreamLocalForwarding no or remote, Dropbear): TCP is used there.
+QMutex g_noUnixLock;
+QSet<QString> g_noUnix;
+
 QString hexOf(int bytes) {
     QByteArray raw(bytes, 0);
     QRandomGenerator::system()->fillRange(reinterpret_cast<quint32 *>(raw.data()), bytes / 4);
@@ -436,7 +440,10 @@ SshProblem sshProblem(const QString &log, const SshHost &host) {
         {{QStringLiteral("administratively prohibited"), QStringLiteral("Could not request local forwarding"), QStringLiteral("open failed"),
           QStringLiteral("forwarding is not allowed"), QStringLiteral("Address already in use")},
          QStringLiteral("%1 would not let ssh forward the port Fugue needs.").arg(where),
-         QStringLiteral("Its sshd needs AllowTcpForwarding yes (and your ssh config must not forbid forwarding).")},
+         QStringLiteral("Its sshd needs AllowTcpForwarding yes (Dropbear: no -j or -k), and your ssh config must not forbid forwarding.")},
+        {{QStringLiteral("streamlocal")},
+         QStringLiteral("%1 would not let ssh forward a Unix socket.").arg(where),
+         QStringLiteral("Its sshd needs AllowStreamLocalForwarding yes (the default); Dropbear cannot do it.")},
         {{QStringLiteral("cannot listen on")},
          QStringLiteral("the helper on %1 could not listen on its port, three times.").arg(where),
          QStringLiteral("Try again.")},
@@ -629,6 +636,8 @@ void SshSession::attempt() {
     // A folder name nobody else can guess, in /tmp: the remote end of the Unix forward must be known before the script runs, so the script
     // makes this folder itself (mode 700, and fails when the name exists) instead of mktemp.
     m_unixDir = qEnvironmentVariable("FUGUE_SSH_REMOTE_TMP", QStringLiteral("/tmp")) + QStringLiteral("/fugue-ssh-") + hexOf(16); // the variable: a test seam
+    if (const QMutexLocker locker(&g_noUnixLock); g_noUnix.contains(noUnixKey()))
+        m_unixDir.clear(); // this host refused the Unix forward before
     // The host consent judged is the host ssh connects to: asked again here (memoized, so the same answer) and given as -o HostName.
     m_host.hostName.clear();
     if (const QString resolved = sshResolve(m_host.destination).host; !resolved.isEmpty() && !resolved.startsWith(QLatin1Char('-')) && !hasControl(resolved) &&
@@ -690,9 +699,9 @@ void SshSession::line(const QString &raw) {
         m_log.removeFirst();
     if (m_state == State::Starting && text.startsWith(sshServingLine(m_port)))
         return becameUp();
-    if (m_state == State::Starting && text.startsWith(sshServingUnixLine(m_unixDir))) { // the helper serves on its Unix socket: the other forward
+    if (m_state == State::Starting && !m_probe && !m_unixDir.isEmpty() && text.startsWith(sshServingUnixLine(m_unixDir))) { // its Unix socket: the other forward
         m_tunnel.socket = m_dir + QStringLiteral("/u");
-        return becameUp();
+        return probeUnix();
     }
     if (text == QLatin1String("fugue-ssh: service-active")) {
         QMutexLocker locker(&m_lock);
@@ -705,6 +714,52 @@ void SshSession::line(const QString &raw) {
         QMutexLocker locker(&m_lock);
         m_problem = problem;
     }
+}
+
+// ssh listens on the local socket whether or not the host lets it forward, so only a request shows. Any answer (the helper's 401 for a
+// request with no key) means the forward works; the connection closed with nothing, or no answer in time, means it does not.
+void SshSession::probeUnix() {
+    auto *socket = new QLocalSocket(this);
+    m_probe = socket;
+    const auto refused = [this, socket] {
+        if (socket == m_probe)
+            unixRefused();
+    };
+    connect(socket, &QLocalSocket::connected, socket, [socket] { socket->write("GET /fugue/v1/ HTTP/1.0\r\nHost: probe\r\n\r\n"); });
+    connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
+        if (socket != m_probe)
+            return;
+        dropProbe();
+        becameUp();
+    });
+    connect(socket, &QLocalSocket::errorOccurred, this, [refused](QLocalSocket::LocalSocketError) { refused(); });
+    connect(socket, &QLocalSocket::disconnected, this, refused);
+    QTimer::singleShot(5000, socket, refused);
+    socket->connectToServer(m_dir + QStringLiteral("/u"));
+}
+
+// The host, not the session's settings (a changed idle time is the same sshd); and where its socket folder would be (a test's scratch folder).
+QString SshSession::noUnixKey() const { return m_host.destination + QLatin1Char('|') + m_host.jump + QLatin1Char('|') + QFileInfo(m_unixDir).path(); }
+
+void SshSession::dropProbe() {
+    if (QLocalSocket *socket = std::exchange(m_probe, nullptr)) {
+        socket->disconnect();
+        socket->abort();
+        socket->deleteLater();
+    }
+}
+
+void SshSession::unixRefused() {
+    dropProbe();
+    {
+        QMutexLocker locker(&g_noUnixLock);
+        g_noUnix.insert(noUnixKey());
+    }
+    endProcess();
+    m_attempts = 0;
+    attempt();
+    QMutexLocker locker(&m_lock);
+    m_notice = QStringLiteral("%1 does not let ssh forward Unix sockets (sshd AllowStreamLocalForwarding), so Fugue uses a TCP port there").arg(m_host.destination);
 }
 
 void SshSession::becameUp() {
@@ -736,6 +791,7 @@ void SshSession::cleanup() {
 
 // The process is over or must be: forgets it (killing it when it still runs) and removes the socket's folder.
 void SshSession::endProcess() {
+    dropProbe();
     m_startLimit->stop();
     m_grace->stop();
     m_idle->stop();

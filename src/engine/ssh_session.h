@@ -27,6 +27,8 @@
 #include <QStringList>
 #include <QTimer>
 
+class QLocalSocket;
+
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -152,6 +154,10 @@ private:
     void read();
     void line(const QString &text);
     void becameUp();
+    void probeUnix();       // the helper serves on its Unix socket: is the forward to it allowed? (sshd AllowStreamLocalForwarding, Dropbear)
+    void dropProbe();
+    QString noUnixKey() const;
+    void unixRefused();     // it is not: this host is remembered, and the session starts again on TCP
     void failed(const SshProblem &problem);
     void finished();
     void stop();
@@ -167,6 +173,7 @@ private:
     QList<quint64> m_waiters; // tickets
     SshTunnel m_tunnel;       // of the attempt that is starting or up
     int m_port = 0;
+    QLocalSocket *m_probe = nullptr; // the probe of the Unix forward, while it runs
     QString m_unixDir;        // the folder on the host for the helper's Unix socket, if it can use one
     int m_attempts = 0;       // starts for one acquire round ("cannot listen": another port)
     quint64 m_generations = 0;
