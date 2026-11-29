@@ -102,10 +102,6 @@ Result<MapPlan> planMapping(const MapRequest &request) {
         return error;
     }
 
-    qint64 baseSeed = 0;
-    if (request.count)
-        baseSeed = qint64(request.values.value(request.count->seedInput).number());
-
     for (const Mapping &m : mapping)
         plan.over << m.input.name;
     plan.count = count;
@@ -121,7 +117,9 @@ Result<MapPlan> planMapping(const MapRequest &request) {
                 call.from.insert(m.input.name, run);
             }
             if (request.count) {
-                call.seed = wrapSeed(baseSeed, i, request.count->seedMin, request.count->seedMax);
+                // The run's own seed: a list of seeds maps like any other, so each run counts up from its item's.
+                const qint64 base = qint64(call.values.value(request.count->seedInput).number());
+                call.seed = wrapSeed(base, i, request.count->seedMin, request.count->seedMax);
                 call.values.insert(request.count->seedInput, Value(*call.seed));
             }
             plan.calls.append(call);

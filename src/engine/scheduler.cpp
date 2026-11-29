@@ -192,6 +192,7 @@ struct NodeRun {
     bool holdsGpu = false;
     bool holdsInstance = false;
     bool remade = false; // a blob_missing made the nodes of its kept inputs run again (once a run)
+    QSet<int> remadeItems; // the same for a mapped node, once for each of its items
 
     // Mapping (2.7): the node runs once per item of a list. `key` is then the hash of the item keys, and the node holds its lane for every item.
     bool mapped = false;
@@ -1214,22 +1215,12 @@ private:
         }
         if (kept.isEmpty())
             return settleMapped(n, hostGone);
-        // Which of those the host still has, with the warning kept_result_missing for each item it has not (a result made again; only that item).
-        const auto again = [this, &n](int index, const QString &why) {
-            Error warning = nodeError(QStringLiteral("kept_result_missing"), QStringLiteral("Item %1 of %2: %3").arg(index + 1).arg(n.items.size()).arg(why),
-                                      QStringLiteral("The item runs again."));
-            warning.severity = Error::Severity::Warning;
-            warning.node = n.path;
-            m_outcome.errors.append(warning);
-            n.items[index].outputs.clear();
-            ++n.toRun;
-        };
         QStringList blobs;
         QList<QPair<int, QStringList>> asked; // each item still to be checked and its blobs
         for (int k = 0; k < kept.size(); ++k) {
             const int index = kept.at(k);
             if (hostGone) {
-                again(index, QStringLiteral("The result of %1 was kept on %2, which is not answering.").arg(n.path, n.selection->instance));
+                keptAgain(n, index, QStringLiteral("The result of %1 was kept on %2, which is not answering.").arg(n.path, n.selection->instance));
                 continue;
             }
             QStringList itemBlobs;
@@ -1241,7 +1232,7 @@ private:
                 itemBlobs.append(remote.value(QStringLiteral("blob")).toString());
             }
             if (elsewhere) {
-                again(index, QStringLiteral("The result of %1 was kept on another host (or another pod) than %2.").arg(n.path, n.selection->instance));
+                keptAgain(n, index, QStringLiteral("The result of %1 was kept on another host (or another pod) than %2.").arg(n.path, n.selection->instance));
                 continue;
             }
             blobs += itemBlobs;
@@ -1272,17 +1263,22 @@ private:
                 }
                 const QString why = !missing ? QStringLiteral("Cannot ask %1 for the result of %2 it kept: %3").arg(node.selection->instance, path, missing.error().message)
                                              : QStringLiteral("%1 no longer has the result of %2 (it was removed to make room).").arg(node.selection->instance, path);
-                Error warning = nodeError(QStringLiteral("kept_result_missing"), QStringLiteral("Item %1 of %2: %3").arg(index + 1).arg(node.items.size()).arg(why),
-                                          QStringLiteral("The item runs again."));
-                warning.severity = Error::Severity::Warning;
-                warning.node = path;
-                    self->m_outcome.errors.append(warning);
-                node.items[index].outputs.clear();
-                ++node.toRun;
+                self->keptAgain(node, index, why);
             }
             self->settleMapped(node, hostGone);
             self->advance();
         });
+    }
+
+    // Item `index` of mapped node `n` was kept on a host that no longer has it: it runs again, with the warning kept_result_missing.
+    void keptAgain(NodeRun &n, int index, const QString &why) {
+        Error warning = nodeError(QStringLiteral("kept_result_missing"), QStringLiteral("Item %1 of %2: %3").arg(index + 1).arg(n.items.size()).arg(why),
+                                  QStringLiteral("The item runs again."));
+        warning.severity = Error::Severity::Warning;
+        warning.node = n.path;
+        m_outcome.errors.append(warning);
+        n.items[index].outputs.clear();
+        ++n.toRun;
     }
 
     // Every item is keyed and the cache has been asked for each: the node is served whole, or readied to make the items it lacks.
@@ -2102,7 +2098,7 @@ private:
             if (n->phase != Phase::Ready)
                 continue;
             const bool gpu = usesGpuLane(*n);
-            if (gpu && m_gpuBusy)
+            if (gpu && m_gpuBusy && !n->holdsGpu) // a mapped node keeps its lane across an out-of-memory retry
                 continue;
             if (n->providerKernel) {
                 if (!n->holdsInstance) { // a linked node holds its host from the moment it was sent (linkReady)
@@ -2111,7 +2107,7 @@ private:
                     ++m_busy[n->instance];
                     n->holdsInstance = true;
                 }
-            } else if (!gpu) {
+            } else if (!gpu && !n->holdsCpu) {
                 if (m_cpuRunning >= m_cpuSlots)
                     continue;
                 ++m_cpuRunning;
@@ -2545,6 +2541,7 @@ private:
         item.seconds = item.started.msecsTo(now()) / 1000.0;
         ++n.ranItems;
         emitEvent(itemEvent(n, index));
+        n.cursor = -1; // no item is in flight: an error of the node's own (its record) is not the item's
         launchItem(n);
     }
 
@@ -2853,6 +2850,7 @@ private:
             n.providerKernel->abandon(contextFor(n, n.mapped ? n.cursor : -1));
         const bool lane = n.holdsGpu || n.holdsInstance;
         const bool gpu = n.holdsGpu;
+        const bool heldCpu = n.holdsCpu, heldInstance = n.holdsInstance;
         release(n);
         if (m_cancel->load()) {
             skip(n, QStringLiteral("cancelled"));
@@ -2861,6 +2859,20 @@ private:
             // try again.
             producerRunsAgain(n);
             n.resume = n.mapped && n.started.isValid();
+            if (n.mapped) { // the node keeps its lane across the retry: nothing else runs between two of its items (2.7)
+                if (heldCpu) {
+                    ++m_cpuRunning;
+                    n.holdsCpu = true;
+                }
+                if (gpu) {
+                    m_gpuBusy = true;
+                    n.holdsGpu = true;
+                }
+                if (heldInstance) {
+                    ++m_busy[n.instance];
+                    n.holdsInstance = true;
+                }
+            }
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
@@ -2876,10 +2888,12 @@ private:
     // made those files run again in this run, once, and this node waits for them, with the warning kept_result_missing. False when
     // no node of this run made them (the error stands).
     bool remakeKept(NodeRun &n, const Error &error) {
-        if (n.remade)
+        // A mapped node reads one item's inputs at a time: the item in flight is the one that lost its file, and each item is remade once.
+        const bool ofItem = n.mapped && n.cursor >= 0 && n.cursor < n.items.size();
+        if (ofItem ? n.remadeItems.contains(n.cursor) : n.remade)
             return false;
         QList<QJsonObject> kept;
-        for (const Value &value : std::as_const(n.inputs))
+        for (const Value &value : std::as_const(ofItem ? n.items.at(n.cursor).inputs : n.inputs))
             remoteHandles(value, kept);
         QStringList blobs;
         for (const QJsonObject &handle : std::as_const(kept))
@@ -2901,7 +2915,10 @@ private:
             if (d.phase != Phase::Finished || !d.selection || d.instance < 0 || !d.providerKernel)
                 return false;
         }
-        n.remade = true;
+        if (ofItem)
+            n.remadeItems.insert(n.cursor);
+        else
+            n.remade = true;
         for (const QString &maker : std::as_const(makers)) {
             NodeRun &d = m_nodes[maker];
             Error warning = nodeError(QStringLiteral("kept_result_missing"),
@@ -2957,6 +2974,7 @@ private:
 
     void skip(NodeRun &n, const QString &reason) {
         dropLink(n);
+        release(n); // a mapped node cancelled while it waits to retry still holds its lane
         for (ItemRun &item : n.items)
             if (item.state == ItemState::Pending)
                 item.state = ItemState::NotRun;

@@ -216,7 +216,10 @@ struct FakeHelper {
             if (!read)
                 return;
             job.output = capability == QLatin1String("latent.sample") ? QStringLiteral("latent") : QStringLiteral("result");
-            job.bytes = (job.output == QLatin1String("latent") ? "L(" : "I(") + *read + ")";
+            // A sample's seed tells its latents apart when it is above 0 (the default's bytes stay what they were).
+            const qint64 seed = job.body.value("params").toObject().value("seed").toInteger();
+            const QByteArray tag = job.output == QLatin1String("latent") && seed > 0 ? QByteArray::number(seed) : QByteArray();
+            job.bytes = (job.output == QLatin1String("latent") ? "L" + tag + "(" : QByteArray("I(")) + *read + ")";
         }
         job.state = QStringLiteral("done");
     }
@@ -391,6 +394,7 @@ private slots:
         QJsonObject sample = graph.value("sample").toObject();
         QJsonObject inputs = sample.value("inputs").toObject();
         inputs.insert("count", 2);
+        inputs.insert("seed", 1); // the items are latents of seeds 1 and 2, which the helper tells apart
         sample.insert("inputs", inputs);
         graph.insert("sample", sample);
         m_host->held = 1; // the encode runs for a while: a node that could be linked is sent in that time
@@ -407,7 +411,7 @@ private slots:
                 out << item.text();
             return out;
         }();
-        QCOMPARE(texts, (QStringList{"I(L(C(a fox)))", "I(L(C(a fox)))"}));
+        QCOMPARE(texts, (QStringList{"I(L1(C(a fox)))", "I(L2(C(a fox)))"})); // each decode read its own item
         QVERIFY(!warned(ran, "linked_jobs_off"));
     }
 

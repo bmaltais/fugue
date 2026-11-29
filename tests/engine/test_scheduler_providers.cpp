@@ -219,6 +219,31 @@ public:
     static QString sha256Hex(const QByteArray &bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
 };
 
+// A paired helper (gx10) that keeps stage files, in `world`.
+std::shared_ptr<KeepingProvider> keepingHelper(World &world) {
+    const auto helper = std::make_shared<KeepingProvider>(imageDescription({"any"}));
+    Description description = imageDescription({"any"});
+    description.sharesFilesystem = false;
+    description.engine = QStringLiteral("fake@gx10");
+    helper->setDescription(description);
+    ProviderInstance instance;
+    instance.name = QStringLiteral("gx10");
+    instance.type = QStringLiteral("fugue-helper");
+    instance.address = QStringLiteral("http://gx10.example.ts.net:8787");
+    world.providers.append(ProviderEntry{instance, helper});
+    return helper;
+}
+
+// fugue/readkept: a provider node that reads a kept latent (its request names the latent's hash) and gives text.
+class ReadKeptKernel : public FakeGenerateKernel {
+public:
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> made = FakeGenerateKernel::request(context, selection);
+        made.value().params = QJsonObject{{"read", context.input("latent").json().toObject().value("hash").toString()}};
+        return made;
+    }
+};
+
 // A paired helper: a remote instance that does not share this machine's files.
 std::shared_ptr<FakeProvider> pairedHelper(World &world, const QString &name) {
     const auto helper = world.provider(name, {"any"}, "http://gx10.example.ts.net:8787");
@@ -1531,6 +1556,12 @@ private slots:
         QCOMPARE(run.outcome().status, RunStatus::Cancelled);
         QCOMPARE(provider->jobs().size(), 2);
         QCOMPARE(run.outcome().states.value("g"), NodeState::Skipped);
+        // The provider was told to cancel the job in flight, and the one that ended stays done.
+        QString inFlight, ended;
+        provider->status(provider->jobs().at(1), [&](const Result<JobStatus> &status) { inFlight = status ? status->state : QString(); });
+        provider->status(provider->jobs().at(0), [&](const Result<JobStatus> &status) { ended = status ? status->state : QString(); });
+        QTRY_COMPARE(inFlight, QStringLiteral("cancelled"));
+        QTRY_COMPARE(ended, QStringLiteral("done"));
     }
 
     void aListOfModelsIntoAProviderNodeIsRefused() {
@@ -1552,16 +1583,7 @@ private slots:
 
     void everyKeptItemIsCheckedAndOnlyTheOnesTheHostLostRunAgain() {
         World world;
-        const auto helper = std::make_shared<KeepingProvider>(imageDescription({"any"}));
-        Description description = imageDescription({"any"});
-        description.sharesFilesystem = false;
-        description.engine = QStringLiteral("fake@gx10");
-        helper->setDescription(description);
-        ProviderInstance instance;
-        instance.name = QStringLiteral("gx10");
-        instance.type = QStringLiteral("fugue-helper");
-        instance.address = QStringLiteral("http://gx10.example.ts.net:8787");
-        world.providers.append(ProviderEntry{instance, helper});
+        const auto helper = keepingHelper(world);
         addMany(world, {"a", "b", "c"});
         world.type("fugue/kept", "'sink': true, 'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
         world.kernels.add("fugue/kept", std::make_shared<KeptKernel>());
@@ -1597,6 +1619,93 @@ private slots:
         QCOMPARE(warned.size(), 1);
         QVERIFY2(warned.first().startsWith("Item 2 of 3:"), qPrintable(warned.first()));
         QCOMPARE(outcome.outputs.value("k").value("latent").items().size(), 3);
+    }
+
+
+    void aLostKeptBlobRemakesOnlyTheItemOfTheReaderInFlightAndEachItemOnce() {
+        World world;
+        const auto helper = keepingHelper(world);
+        addMany(world, {"a", "b", "c"});
+        world.type("fugue/kept", "'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.kernels.add("fugue/kept", std::make_shared<KeptKernel>());
+        world.type("fugue/readkept", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}], 'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]", nullptr);
+        world.kernels.add("fugue/readkept", std::make_shared<ReadKeptKernel>());
+        // Both nodes are pinned to the host, so the latents stay on it.
+        const char *graph = "{'m': {'type': 'fugue/many'}, 'k': {'type': 'fugue/kept', 'provider': 'gx10', 'inputs': {'prompt': {'from': 'm.items'}}},"
+                            " 'r': {'type': 'fugue/readkept', 'provider': 'gx10', 'inputs': {'latent': {'from': 'k.latent'}}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        run.start();
+        int done = 0, reads = 0;
+        while (!run.isFinished()) {
+            QTest::qWait(5);
+            const QStringList jobs = helper->jobs();
+            for (; done < jobs.size(); ++done) {
+                const JobRequest sent = helper->submitted(jobs.at(done));
+                if (sent.params.contains("read")) {
+                    ++reads;
+                    if (reads == 2 || reads == 4) // item 2 of the reader loses its latent, and later item 3 does
+                        helper->fail(jobs.at(done), makeError("blob_missing", "No such blob."));
+                    else
+                        helper->finish(jobs.at(done), {{"result.txt", "read"}});
+                } else {
+                    helper->finish(jobs.at(done), {{"result.txt", sent.params.value("prompt").toString().toUtf8()}});
+                }
+            }
+        }
+        QVERIFY2(run.outcome().status == RunStatus::Ok, qPrintable(World::dump(run.outcome().errors)));
+        QStringList made;
+        for (const QString &job : helper->jobs())
+            if (helper->submitted(job).params.contains("prompt"))
+                made << helper->submitted(job).params.value("prompt").toString();
+        QCOMPARE(made, (QStringList{"a", "b", "c", "b", "c"})); // the lost ones only, once each
+        QCOMPARE(reads, 5);
+    }
+
+    void anItemOutOfMemoryIsTriedAgainAloneAndTheNodeKeepsItsInstance() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addMany(world, {"a", "b", "c"});
+        world.models.put("old"); // something to drop
+        QJsonObject nodes = json(manyGenerate);
+        nodes.insert("h", node("fugue/generate", {{"prompt", "other"}}));
+        nodes.insert("t", node("fugue/save", {{"value", from("h.text")}}));
+        Run run(world.graph(nodes), world.folder(), world.environment());
+        run.start();
+        int done = 0;
+        bool failedOnce = false;
+        while (!run.isFinished()) {
+            QTest::qWait(5);
+            const QStringList jobs = provider->jobs();
+            for (; done < jobs.size(); ++done) {
+                const QString prompt = provider->submitted(jobs.at(done)).params.value("prompt").toString();
+                if (prompt == QLatin1String("b") && !failedOnce) {
+                    failedOnce = true;
+                    provider->fail(jobs.at(done), makeError("out_of_memory", "The GPU ran out of memory."));
+                } else {
+                    provider->finish(jobs.at(done), {{"result.txt", prompt.toUtf8()}});
+                }
+            }
+        }
+        QVERIFY2(run.outcome().status == RunStatus::Ok, qPrintable(World::dump(run.outcome().errors)));
+        const QStringList prompts = promptsOf(*provider);
+        // Item a once, item b twice (the retry), item c: and no other node's job in between.
+        QVERIFY2(prompts == (QStringList{"other", "a", "b", "b", "c"}) || prompts == (QStringList{"a", "b", "b", "c", "other"}), qPrintable(prompts.join(",")));
+        QVERIFY(!world.models.contains("old"));
+    }
+
+    void aListOfSeedsCountsUpFromEachSeed() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        world.type("fugue/seeds", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'seeds', 'type': 'number', 'list': true}]",
+                   [](const NodeContext &) -> Result<Values> { return Values{{"seeds", Value::list({Value(10), Value(15)})}}; });
+        const char *graph = "{'q': {'type': 'fugue/seeds'}, 'c': {'type': 'fugue/counted', 'inputs': {'seed': {'from': 'q.seeds'}, 'count': 2}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}";
+        Run run(world.graph(graph), world.folder(), world.environment());
+        const RunOutcome outcome = runFinishing(run, *provider);
+        QVERIFY2(outcome.status == RunStatus::Ok, qPrintable(World::dump(outcome.errors)));
+        QCOMPARE(seedsOf(*provider), (QStringList{"10", "11", "15", "16"}));
     }
 
     // --- Count (2.7, 14.3): items at seed, seed + 1, ... ---

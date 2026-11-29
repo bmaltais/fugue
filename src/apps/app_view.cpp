@@ -876,7 +876,7 @@ QString AppView::run() {
         // By the Count of the node the seed is on, when it has one: the run made that many items from it (2.7).
         int step = 1;
         for (const PortRef &target : input->targets) {
-            const Node node = m_document.graph.nodes.value(target.node);
+            const Node node = bound.value().graph.nodes.value(target.node); // as the run was bound: a Count the form sets counts
             const NodeType *type = m_registry ? m_registry->nodeTypeFor(node.type, node.version.major) : nullptr;
             const InputSpec *count = type ? type->countFor(target.port) : nullptr;
             if (!count)

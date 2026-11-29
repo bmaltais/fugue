@@ -131,6 +131,24 @@ private slots:
         QVERIFY(!plan->calls.at(0).values.contains("count")); // Count reaches no call
     }
 
+    void aListOfSeedsCountsUpFromEachItemsOwnSeed() {
+        MapRequest request = sampler();
+        request.count = MapCount{"count", "seed", 0, 100};
+        request.inputs.append({"seed", "Seed", "seeds"});
+        request.values = {{"seed", Value::list({Value(10), Value(20), Value(30)})}, {"count", Value(1)}};
+        Result<MapPlan> plan = planMapping(request);
+        QVERIFY(plan.ok());
+        QCOMPARE(plan->calls.size(), 3);
+        QCOMPARE(*plan->calls.at(1).seed, qint64(20));
+        request.values.insert("count", Value(2));
+        plan = planMapping(request);
+        QVERIFY(plan.ok());
+        QList<qint64> seeds;
+        for (const MapCall &call : plan->calls)
+            seeds << *call.seed;
+        QCOMPARE(seeds, (QList<qint64>{10, 11, 20, 21, 30, 31}));
+    }
+
     void countOneIsNotMapped() {
         MapRequest request = sampler();
         request.count = MapCount{"count", "seed", 0, 100};
