@@ -2509,7 +2509,14 @@ runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or
   it reads (the item's `from` follows the link: item k to item k, or every item to the one job of a node that is not mapped), and it
   goes to the host as soon as that job has an id, so with a mapped reader and a mapped producer the host's queue holds producer item 0,
   reader item 0, producer item 1, and so on. A reader whose producer is sent early itself (a single producer feeding a Sampler with
-  Count feeding a Decode) has all its items on the host at once. A reader item that reads no job (the item it reads was cached or has
+  Count feeding a Decode) has all its items on the host at once.
+  *Same model context only.* A reader is linked item by item to a mapped producer only when its jobs carry the producer's model context
+  (the `context` of the request, [8.10](#810-gpu-memory-and-the-helper); the stages of one Load Models share one). The helper keeps
+  one engine context per set of context options and swaps them when two do not both fit, and the queue holds producer and reader items
+  alternately, so a reader with another context (a refiner Sampler with another model) would reload about 2N times instead of once. Such
+  a reader is not sent early: it runs per stage after the producer's items. (Decided 2026-11-29, high; helper/src/main.cpp.)
+  A reader is also taken over only if the file it really reads is the one the very job it was sent to read made: another item's file, or
+  a producer that ran again, runs it per stage. An item whose job is over or failed (an out-of-memory retry) is not read. A reader item that reads no job (the item it reads was cached or has
   ended) is sent when it comes to run, as any item. Each item is taken over when it comes to run, or dropped and run per stage, on its
   own, by the rules below; an item that was cached after all has its early job cancelled. Kept outputs are per item: each item's stage
   file stays on the host as its own blob. A cached item whose blob is gone runs again alone. A failed item stops the node there:
