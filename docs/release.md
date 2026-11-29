@@ -5,7 +5,7 @@ workflows add assets to one `v*` tag's release, so none of them edits that file:
 once loses lines (found in review of #599).
 
 - `package.yml` creates the release with the packages, each with a `<asset>.sha256` beside it.
-- `appimage.yml` and `helper-tarballs.yml` (the three x86_64 helper tarballs and the aarch64 CUDA one) wait for the release, then
+- `appimage.yml` and `helper-tarballs.yml` (the three x86_64 helper tarballs, the aarch64 CUDA one and the x86_64 CUDA pacman package) wait for the release, then
   upload their assets and `<asset>.sha256` files. Nothing else.
 - `release-sums.yml` is the one writer. It polls the release until every glob in `packaging/release-assets.txt` has an asset and
   its checksum file, builds `SHA256SUMS` with `packaging/release-sums.sh`, signs it (`SHA256SUMS.sig`, below), and uploads both
@@ -39,7 +39,7 @@ publishing job signs the files it built itself, in the same job.
 - **Recommended hardening (the owner's setting, not done):** put `FUGUE_RELEASE_SIGNING_KEY` in a GitHub Environment limited to
   `main` and `v*` tags (Settings > Environments, deployment branches and tags), and give the two signing jobs `environment:` that
   name, so no other ref's workflow can read the secret even if a workflow file is changed on a branch.
-- **By hand** (a rerun of a release's sums, a hand asset): rerun `release-sums.yml` on the tag, which signs again. Never upload a
+- **By hand** (a rerun of a release's sums): rerun `release-sums.yml` on the tag, which signs again. Never upload a
   `SHA256SUMS` or `.sig` made elsewhere.
 
 ## The rolling build: `helper-main`
@@ -64,16 +64,27 @@ AppImage; a workflow whose paths the commit did not touch has no run). Then tag.
 `tests/release_sums.sh` (CTest `release_sums`) runs the script against a fake asset folder: complete, missing, upload not
 finished, disagreeing and malformed parts. The workflows themselves can only be exercised by a tag.
 
-## A hand asset: the x86_64 CUDA pacman package
+## The x86_64 CUDA pacman package
 
-`fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst` is built on a machine with an NVIDIA card (the CUDA toolkit is too big for a
-hosted runner) and uploaded by hand. It is **not** in `packaging/release-assets.txt`, so nothing waits on it. Upload it with its
-checksum file, never by editing `SHA256SUMS`:
+`fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst` is made by the `cuda-package` job of `helper-tarballs.yml`: it repackages the CUDA
+tarball the same workflow built (no second CUDA compile, no GPU machine) with `packaging/fugue-helper-cuda/PKGBUILD` in an Arch
+container, and on a tag uploads it and its `.sha256` to the release. It is in `packaging/release-assets.txt`, so `release-sums.yml`
+waits for it and signs its line. `<ver>` is the tag without its `v` and with `-` as `_`, `pkgrel` is 1: the same version as the `fugue`
+package, so `pacman -Syu` upgrades both.
+
+It installs `/usr/lib/fugue/fugue-helper-cuda` (where the app looks, `<app>/../lib/fugue`) and the tarball's `lib/` (libcudart,
+libcublas, libcublasLt, libgomp, unmodified: the CUDA licence forbids stripping them) next to it in `/usr/lib/fugue/lib/`, where the
+binary's RUNPATH `$ORIGIN/lib` finds them; the CUDA EULA notes and libgomp's copyright are in `/usr/share/licenses/fugue-helper-cuda/`.
+It depends on `fugue`, `nvidia-utils` (libcuda.so.1), `openssl` and `gcc-libs`, not on Arch's `cuda`. The source `packaging/PKGBUILD`
+still builds a `fugue-helper-cuda` from source against Arch's `cuda` for people who build themselves.
+
+By hand (a lost job, or a check on a changed PKGBUILD), from a release's tarball:
 
 ```sh
-sha256sum fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst > fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst.sha256
-gh release upload <tag> fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst.sha256 --clobber
-gh workflow run release-sums.yml -R bmaltais/fugue --ref <tag>   # only if release-sums already ran
+gh release download <tag> -p fugue-helper-cuda-x86_64-linux.tar.zst -D /tmp/tb
+cd packaging/fugue-helper-cuda
+SRCDEST=/tmp/tb FUGUE_VERSION=<ver> FUGUE_TARBALL_SHA256=$(sha256sum /tmp/tb/*.tar.zst | cut -d' ' -f1) makepkg -f --nodeps
 ```
 
-`release-sums.sh` includes every `.sha256` part whose asset is on the release, expected or not, so the rerun adds the line.
+To redo the job for a tag, rerun `helper-tarballs.yml` on it; `gh release upload ... --clobber` replaces the files, and then rerun
+`release-sums.yml`.

@@ -7,7 +7,7 @@
 # Two packages: fugue, with the helper built for Vulkan (any GPU), and
 # fugue-helper-cuda, the faster helper for NVIDIA cards (spec 8.10). The helper's
 # stable-diffusion.cpp sources are the pin of helper/CMakeLists.txt: move both
-# together.
+# together. The released fugue-helper-cuda is not this build: it repackages the CUDA tarball (packaging/fugue-helper-cuda/PKGBUILD, docs/release.md).
 
 # Environment (all optional; CI sets them, see .github/workflows/package.yml):
 #   FUGUE_SKIP_CUDA=1  build only `fugue`: no CUDA toolkit, no fugue-helper-cuda
