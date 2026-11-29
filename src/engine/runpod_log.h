@@ -49,6 +49,7 @@ class RunPodSseTransport {
 public:
     struct Callbacks {
         std::function<void(int status, const QByteArray &retryAfter)> head;
+        std::function<void(const QByteArray &)> errorBody; // optional: the body of a non-200 answer (RunPod's problem+json), just before its head()
         std::function<void(const QByteArray &)> data;
         std::function<void(const QString &error)> finished;
     };
@@ -122,6 +123,7 @@ private:
     QByteArray m_lastId;
     bool m_running = false;
     bool m_got200 = false;
+    QByteArray m_errorBody; // the body of a 401 or 403, read just before its head
     int m_attempt = 0;
     int m_connections = 0;
     quint64 m_generation = 0; // a late callback of a closed connection is ignored

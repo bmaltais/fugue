@@ -54,6 +54,8 @@ public:
     virtual ~RunPodHttp() = default;
     virtual void send(const QByteArray &method, const QUrl &url, const QByteArray &body, const QByteArray &bearer, Done done) = 0;
 };
+// What RunPod says about a failed reply: the `detail` of its problem+json, else `title`, else the start of the body.
+QString runPodDetail(const RunPodReply &reply);
 // The Qt one: https only (or loopback), no redirect followed, 30 s without an answer is status 0.
 std::unique_ptr<RunPodHttp> makeRunPodHttp();
 

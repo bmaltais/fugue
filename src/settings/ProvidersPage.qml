@@ -488,22 +488,31 @@ ColumnLayout {
                 KitRow {
                     look: page.look
                     label: qsTr("Key")
-                    hint: row.podHeld ? qsTr("Stop the pod to change the key")
+                    hint: row.runpod && page.model.runpod.keyChecking ? qsTr("Checking the new key against the pod…")
+                          : row.podHeld ? qsTr("Saved. A new key is checked against the running pod first")
                           : row.modelData.keySet ? qsTr("Saved")
                           : !row.modelData.keyRequired ? qsTr("Optional")
                           : row.modelData.enabled ? qsTr("Needed before %1 can run").arg(row.modelData.name) : ""
                     SettingsParts.Field {
                         id: keyField
                         objectName: "providerKey-" + row.index
-                        enabled: !row.podHeld
+                        enabled: !(row.runpod && page.model.runpod.keyChecking) // a held pod still takes a new key, after a check
                         secret: true
                         reveal: row.reveal
                         label: qsTr("Key")
                         placeholder: row.modelData.keySet ? "••••••••••••" : row.cloud ? qsTr("Paste your %1 key").arg(row.modelData.name) : qsTr("No key")
                         onCommitted: text => {
                             row.reveal = false
-                            if (text !== "")
+                            if (text === "")
+                                return
+                            if (row.runpod && row.podHeld)
+                                page.model.runpod.replaceKey(text) // the answer comes as keyReplaced (below)
+                            else
                                 page.edit(() => page.model.setProviderField(row.index, "key", text))
+                        }
+                        Connections {
+                            target: row.runpod ? page.model.runpod : null
+                            function onKeyReplaced(problem) { page.host.apply(problem) }
                         }
                         adornment: Item { // the eye: shows what is being typed, inside the well (as KitSearch holds its clear button)
                             id: eye

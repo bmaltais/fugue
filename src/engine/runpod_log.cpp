@@ -9,6 +9,7 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <utility>
 
 #include "engine/pack_secrets.h"
 #include "engine/remote_request.h"
@@ -91,24 +92,32 @@ public:
         m_reply = m_network.get(request);
         QNetworkReply *reply = m_reply;
         auto announced = std::make_shared<bool>(false);
-        const auto announce = [reply, callbacks, announced] {
+        auto failure = std::make_shared<QByteArray>(); // the body of a non-200 answer: it is small, and says why
+        const auto announce = [reply, callbacks, announced, failure](bool finished = false) {
             if (*announced)
                 return;
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (status == 0)
+            if (status == 0 || (status != 200 && !finished)) // a refusal waits for its body
                 return;
             *announced = true;
+            if (status != 200 && callbacks.errorBody)
+                callbacks.errorBody(*failure + reply->readAll());
             callbacks.head(status, reply->rawHeader("Retry-After"));
         };
         connect(reply, &QNetworkReply::metaDataChanged, this, announce);
-        connect(reply, &QNetworkReply::readyRead, this, [reply, callbacks, announce, announced] {
+        connect(reply, &QNetworkReply::readyRead, this, [reply, callbacks, announce, announced, failure] {
             announce();
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) {
+                if (!*announced && failure->size() < 4096)
+                    failure->append(reply->readAll().left(4096));
+                return;
+            }
             const QByteArray bytes = reply->readAll();
-            if (*announced && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && !bytes.isEmpty())
+            if (*announced && !bytes.isEmpty())
                 callbacks.data(bytes);
         });
         connect(reply, &QNetworkReply::finished, this, [this, reply, callbacks, announce] {
-            announce();
+            announce(true);
             const bool ours = reply == m_reply;
             const QString error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -202,6 +211,11 @@ void RunPodLog::connectNow() {
     const quint64 generation = ++m_generation;
     m_transport = m_factory();
     RunPodSseTransport::Callbacks callbacks;
+    m_errorBody.clear();
+    callbacks.errorBody = [this, generation](const QByteArray &body) {
+        if (generation == m_generation)
+            m_errorBody = body;
+    };
     callbacks.head = [this, generation](int status, const QByteArray &retryAfter) {
         if (generation != m_generation)
             return;
@@ -213,7 +227,13 @@ void RunPodLog::connectNow() {
         const auto stopHere = [this] { ++m_generation; if (m_transport) m_transport->cancel(); };
         if (status == 401 || status == 403) {
             stopHere();
-            refuse(QStringLiteral("RunPod refused the API key for this pod's log (HTTP %1). Check that the key may read pods.").arg(status));
+            QString detail = runPodDetail(RunPodReply{status, std::exchange(m_errorBody, {}), {}}).simplified();
+            if (detail.size() > 120)
+                detail = detail.left(119) + QStringLiteral("…");
+            const QString said = detail.isEmpty() ? QString() : QStringLiteral(" RunPod said: %1").arg(detail.endsWith(QLatin1Char('.')) ? detail : detail + QLatin1Char('.'));
+            refuse(status == 403
+                       ? QStringLiteral("RunPod refused the key Fugue has for reading this pod's log (HTTP 403: the key lacks pods:read). Paste a key with read access in Settings > Providers > RunPod.") + said
+                       : QStringLiteral("RunPod refused the key Fugue has for reading this pod's log (HTTP 401). Paste a valid key in Settings > Providers > RunPod.") + said);
         } else if (status == 404) {
             stopHere();
             refuse(QStringLiteral("RunPod has no log for this pod. It may have ended."));
