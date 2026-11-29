@@ -1009,7 +1009,16 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
     const Node &node = m_document.graph.nodes.value(row.id);
     if (port.widget) {
         bool isDefault = false;
-        const InputValue value = node.inputs.value(port.name);
+        InputValue value = node.inputs.value(port.name);
+        // Inside a group, an input an exposed input drives takes the value the instance entered holds (else the exposed input's
+        // default), whatever the node itself holds (Compiler::effective): the face shows that, read only (spec 5.4).
+        const std::optional<GroupSet> set = port.output || map.value("wired").toBool() ? std::nullopt : groupSet(row.id, port.name);
+        if (set) {
+            value = set->value;
+            map.insert("setOnGroup", true);
+            map.insert("setOnGroupDefault", set->isDefault);
+            map.insert("setOnGroupLinked", value.kind() == InputValue::Kind::Link);
+        }
         map.insert("value", displayValue(value, port, &isDefault));
         map.insert("isDefault", isDefault);
         // The word shown for an unset input that has no default: not a value to start typing from.

@@ -35,6 +35,31 @@ std::optional<QStringList> chainOf(const Document &root, const QStringList &scop
     return chain;
 }
 
+// The value an input of `node`, at level `i` of the scope, takes (see CanvasModel::groupSet); `stored` is what is written on it.
+struct Held {
+    InputValue value;
+    bool isDefault = false;
+    bool set = false; // an exposed input gave it
+};
+Held heldAt(const Document &root, const QStringList &scope, const QStringList &chain, const QList<const Nodes *> &levels, int i,
+            const QString &node, const QString &input, const InputValue &stored) {
+    if (i == 0)
+        return {stored, false, false};
+    const GroupDefinition *group = root.group(chain.at(i - 1));
+    const QString &instance = scope.at(i - 1);
+    for (const GroupInput &exposed : group->inputs) {
+        if (!exposed.targets.contains(PortRef{node, input}))
+            continue;
+        const Held outer = heldAt(root, scope, chain, levels, i - 1, instance, exposed.name,
+                                  levels.at(i - 1)->value(instance).inputs.value(exposed.name));
+        if (!outer.value.isEmpty())
+            return {outer.value, outer.isDefault, true};
+        if (exposed.defaultValue)
+            return {*exposed.defaultValue, true, true};
+    }
+    return {stored, false, false};
+}
+
 QJsonArray rectJson(const QRectF &rect) {
     return QJsonArray{qRound64(rect.x()), qRound64(rect.y()), qRound64(rect.width()), qRound64(rect.height())};
 }
@@ -101,6 +126,22 @@ QString CanvasModel::scopeGroup() const {
         return {};
     const std::optional<QStringList> chain = chainOf(m_root, m_scope);
     return chain ? chain->last() : QString();
+}
+
+std::optional<CanvasModel::GroupSet> CanvasModel::groupSet(const QString &node, const QString &input) const {
+    if (m_scope.isEmpty())
+        return std::nullopt;
+    const std::optional<QStringList> chain = chainOf(m_root, m_scope);
+    if (!chain)
+        return std::nullopt;
+    QList<const Nodes *> levels{&m_root.graph.nodes};
+    for (const QString &type : *chain)
+        levels << &m_root.group(type)->nodes;
+    const Held held = heldAt(m_root, m_scope, *chain, levels, int(m_scope.size()), node, input,
+                             m_document.graph.nodes.value(node).inputs.value(input));
+    if (!held.set)
+        return std::nullopt;
+    return GroupSet{held.value, held.isDefault};
 }
 
 QString CanvasModel::inheritedPin() const {

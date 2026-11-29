@@ -304,6 +304,14 @@ public:
     QString scopePath() const { return m_scope.join(QLatin1Char('/')); }
     // The id of the group whose inside is shown, empty at the top.
     QString scopeGroup() const;
+    // What the group's exposed inputs do to an inner input of the level shown (spec 5.4, as Compiler::effective reads them): the value
+    // the run gives it is the instance entered's (an outer level's wins over it), else the exposed input's default; what is written on
+    // the inner node itself is not used. Nothing when no exposed input drives it, or none gives a value (the node's own then runs).
+    struct GroupSet {
+        fugue::InputValue value;
+        bool isDefault = false; // the exposed input's default, not a value an instance holds
+    };
+    std::optional<GroupSet> groupSet(const QString &node, const QString &input) const;
     // Whether an instance of this group of the workflow may be added to the level shown (not
     // when the level is inside it, 5.2).
     bool canAddGroup(const QString &group) const { return canHoldGroup(m_document, group); }

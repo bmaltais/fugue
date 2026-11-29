@@ -348,6 +348,76 @@ private slots:
         QVERIFY(!canvas.document().graph.nodes.value("save").inputs.contains("image"));
     }
 
+    // An inner input an exposed input drives takes the instance's value, not what is written on the inner node (Compiler::effective): the
+    // face shows that value, read only, and an edit that would never run is refused, not dropped without a word (spec 5.4).
+    void aSeedInsideAGroupShowsTheValueSetOnTheInstanceAndRefusesEdits() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        canvas.select({"gen"});
+        const QString instance = canvas.groups()->makeGroup();
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        QVERIFY(canvas.groups()->exposeInput("gen", "seed"));
+        // No value on the instance and none as a default: the node's own value (3) runs, and the face still takes edits.
+        QVERIFY(!port(canvas, "gen", "seed").value("setOnGroup").toBool());
+        QVERIFY(canvas.widgets()->setValue("gen", "seed", 5).isEmpty());
+        QCOMPARE(port(canvas, "gen", "seed").value("value").toString(), QStringLiteral("5"));
+
+        // A second instance of the definition, each with its own value on its card.
+        canvas.groups()->leaveGroup();
+        Document whole = canvas.document();
+        Node twin = whole.graph.nodes.value(instance);
+        whole.graph.nodes.insert("twin", twin);
+        whole.graph.nodes[instance].inputs.insert("seed", InputValue::literal(11));
+        whole.graph.nodes["twin"].inputs.insert("seed", InputValue::literal(22));
+        canvas.commitWhole(whole, QStringLiteral("two instances"));
+        QVERIFY(canvas.document().graph.nodes.contains("twin"));
+
+        const auto seedCompiled = [&](const QString &path) {
+            CompileOptions options;
+            options.from = path.section('/', 0, 0); // up to the instance: neither has a sink after it
+            options.allowUnsetInputs = true;
+            const Compilation compiled = compile(canvas.document(), m_registry, options);
+            if (!compiled.ok())
+                return QStringLiteral("does not compile");
+            return QString::number(compiled->nodes.value(path).inputs.value("seed").literal().toDouble());
+        };
+        for (const auto &[id, seed] : {std::pair{instance, QStringLiteral("11")}, std::pair{QStringLiteral("twin"), QStringLiteral("22")}}) {
+            QVERIFY(canvas.groups()->enterGroup(id));
+            const QVariantMap shown = port(canvas, "gen", "seed");
+            QVERIFY(shown.value("setOnGroup").toBool());
+            QVERIFY(!shown.value("setOnGroupDefault").toBool());
+            QCOMPARE(shown.value("value").toString(), seed);       // the face shows what the run is given
+            QCOMPARE(seedCompiled(id + "/gen"), seed);
+            // Nothing writes the node's own value: refused with a reason, the definition unchanged.
+            const Document before = canvas.document();
+            QVERIFY(!canvas.widgets()->setValue("gen", "seed", 99).isEmpty());
+            QVERIFY(!canvas.widgets()->setText("gen", "seed", "99").isEmpty());
+            canvas.widgets()->setSeedMode("gen", "seed", "random");
+            canvas.widgets()->unset("gen", "seed");
+            canvas.widgets()->begin("gen", "seed");
+            QVERIFY(!canvas.widgets()->editing());
+            QCOMPARE(canvas.document().toJson(), before.toJson());
+            QVERIFY(canvas.groups()->leaveGroup());
+        }
+
+        // The value set on the card changes what the face inside shows and what runs.
+        QVERIFY(canvas.widgets()->setValue(instance, "seed", 77).isEmpty());
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        QCOMPARE(port(canvas, "gen", "seed").value("value").toString(), QStringLiteral("77"));
+        QCOMPARE(seedCompiled(instance + "/gen"), QStringLiteral("77"));
+
+        // With no value on the card, the exposed input's default is what runs and shows, said to be the default.
+        QVERIFY(canvas.groups()->editExposedInput("seed", {{"name", "seed"}, {"type", "number"}, {"default", "40"}}));
+        QVERIFY(canvas.groups()->leaveGroup());
+        canvas.widgets()->unset(instance, "seed");
+        QVERIFY(canvas.groups()->enterGroup(instance));
+        const QVariantMap byDefault = port(canvas, "gen", "seed");
+        QVERIFY(byDefault.value("setOnGroup").toBool());
+        QVERIFY(byDefault.value("setOnGroupDefault").toBool());
+        QCOMPARE(byDefault.value("value").toString(), QStringLiteral("40"));
+        QCOMPARE(seedCompiled(instance + "/gen"), QStringLiteral("40"));
+    }
+
     void anUnresolvedAdvancedInputStaysFoldedOnTheFace() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(chain));

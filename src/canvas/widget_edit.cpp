@@ -376,10 +376,19 @@ QString WidgetEdit::checkValue(const Target &t, const QJsonValue &value) const {
     return first.hint.isEmpty() ? first.message : first.message + ' ' + first.hint;
 }
 
+QString WidgetEdit::setOnGroup(const QString &node, const QString &input) const {
+    if (!m_canvas->groupSet(node, input))
+        return {};
+    const InputSpec *spec = m_canvas->inputSpec(node, input);
+    return tr("%1 is set on the group; leave the group to change it.").arg(spec ? label(*spec) : input);
+}
+
 QString WidgetEdit::check(const QString &node, const QString &input, const QString &text) const {
     const Target t = target(node, input);
     if (!t.spec)
         return tr("%1 cannot be edited here.").arg(input);
+    if (const QString problem = setOnGroup(node, input); !problem.isEmpty())
+        return problem;
     if (m_canvas->m_document.graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link)
         return tr("%1 is linked; take the link out to type a value.").arg(label(*t.spec));
     QJsonValue value;
@@ -396,6 +405,8 @@ WidgetEdit::~WidgetEdit() {
 
 void WidgetEdit::write(const QString &node, const QString &input, const QJsonValue &value, const QString &text, const QStringList &pinned,
                        const QString &host) {
+    if (!setOnGroup(node, input).isEmpty())
+        return; // the face never offers it; a value written here would never run
     Document document = m_canvas->scopeDocument();
     if (!document.graph.nodes.contains(node))
         return;
@@ -478,6 +489,8 @@ QString WidgetEdit::setValue(const QString &node, const QString &input, const QV
     const Target t = target(node, input);
     if (!t.spec)
         return tr("%1 cannot be edited here.").arg(input);
+    if (const QString problem = setOnGroup(node, input); !problem.isEmpty())
+        return problem;
     if (m_canvas->m_document.graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link)
         return tr("%1 is linked; take the link out to type a value.").arg(label(*t.spec));
     const QJsonValue json = QJsonValue::fromVariant(value);
@@ -521,7 +534,7 @@ bool WidgetEdit::useInput(const QString &node, const QString &path) {
 }
 
 void WidgetEdit::unset(const QString &node, const QString &input) {
-    if (!target(node, input).spec || !m_canvas->m_document.graph.nodes.contains(node))
+    if (!target(node, input).spec || !m_canvas->m_document.graph.nodes.contains(node) || !setOnGroup(node, input).isEmpty())
         return;
     write(node, input, QJsonValue::Undefined, stepText(node, input));
 }
@@ -531,7 +544,7 @@ void WidgetEdit::unset(const QString &node, const QString &input) {
 void WidgetEdit::begin(const QString &node, const QString &input) {
     if (editing())
         finish();
-    if (!target(node, input).spec || !m_canvas->m_document.graph.nodes.contains(node))
+    if (!target(node, input).spec || !m_canvas->m_document.graph.nodes.contains(node) || !setOnGroup(node, input).isEmpty())
         return;
     // Opened before the session exists, so it is not taken for another edit.
     m_canvas->beginEdit();
@@ -571,7 +584,8 @@ QVariantList WidgetEdit::textInputs(const QString &node) const {
     for (const CanvasModel::Port &port : m_canvas->m_rows[size_t(row)].inputs) {
         if (port.widgetType != QLatin1String("multiline") && port.widgetType != QLatin1String("line"))
             continue;
-        const bool linked = m_canvas->m_document.graph.nodes.value(node).inputs.value(port.name).kind() == InputValue::Kind::Link;
+        const bool linked = m_canvas->m_document.graph.nodes.value(node).inputs.value(port.name).kind() == InputValue::Kind::Link
+                            || m_canvas->groupSet(node, port.name); // set on the group: not typed into here
         const InputSpec *spec = m_canvas->inputSpec(node, port.name);
         found.append(QVariantMap{{"name", port.name}, {"label", port.label}, {"widget", port.widgetType}, {"linked", linked},
                                  {"syntax", spec ? spec->syntax : QString()}});
@@ -679,7 +693,8 @@ double WidgetEdit::randomSeed(const InputSpec &spec) const {
 
 void WidgetEdit::setSeedMode(const QString &node, const QString &input, const QString &mode) {
     const Target t = target(node, input);
-    if (t.widget != QLatin1String("seed") || !QStringList{"fixed", "random", "increment"}.contains(mode))
+    if (t.widget != QLatin1String("seed") || !QStringList{"fixed", "random", "increment"}.contains(mode)
+        || !setOnGroup(node, input).isEmpty())
         return;
     Document document = m_canvas->scopeDocument();
     Node &n = document.graph.nodes[node];
