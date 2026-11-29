@@ -804,6 +804,12 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         }
         if (field == QLatin1String("cloud"))
             text = text.toUpper();
+        if (instance.type == QLatin1String("runpod") && field == QLatin1String("volume_id") && !text.isEmpty()) {
+            // Two pods writing one volume would append to the same download part; each entry needs its own volume.
+            for (const ProviderInstance &other : instances)
+                if (&other != &instance && other.type == QLatin1String("runpod") && other.settings.value(field).toString() == text)
+                    return tr("The network volume %1 is used by %2. Two RunPod entries cannot share a volume: their pods could write the same files at once.").arg(text, other.name);
+        }
         if (instance.type == QLatin1String("ssh") && field == QLatin1String("jump") && !text.isEmpty() && !validSshJump(text))
             return tr("A jump host is a host name or user@host, as ssh's -J takes it; several are separated by commas.");
         if (!defaultValue.isEmpty() && (text == defaultValue || (numeric && text.toDouble() == defaultValue.toDouble())))

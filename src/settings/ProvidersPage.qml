@@ -175,8 +175,8 @@ ColumnLayout {
         const p = presets.find(x => x.id === id)
         if (!p)
             return
-        const there = p.keyUrl !== "" ? model.providers.findIndex(x => x.preset === id) : -1
-        if (there >= 0) { // one account per cloud service: go to its row
+        const there = p.keyUrl !== "" && p.type !== "runpod" ? model.providers.findIndex(x => x.preset === id) : -1
+        if (there >= 0) { // one account per cloud service: go to its row (RunPod is the exception: one account, several entries)
             page.show(model.providers[there].name, "providerKey-#")
             return
         }
