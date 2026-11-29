@@ -133,6 +133,7 @@
 #include "restore.h"
 #include "runpod_idle.h"
 #include "sha256.h"
+#include "stage_reads.h"
 #include "strength_args.h"
 
 // stb and json.hpp come from stable-diffusion.cpp's thirdparty/, a system include folder here
@@ -1652,6 +1653,7 @@ struct PendingModel {
     std::string pointer;
     std::string key;
     json handle;
+    bool optional = false; // a part the job's stage does not read (stage_reads.h): stood in for when this host lacks it
 };
 
 // --serve: the provider protocol of spec 8.8 over stdio.
@@ -1889,8 +1891,25 @@ private:
         return {{"path", path.string()}};
     }
 
-    // A model value: a path inside the roots as it is, or a handle's file; recorded in `used`.
-    json modelValue(const std::string &key, const json &value, json &used, const std::string &pointer, std::vector<PendingModel> &pending) {
+    // The file a handle names; for an `optional` part (one the stage does not read) that this host lacks, a stand-in (stage_reads.h), with
+    // `stoodIn` set. Any other failure is the job's.
+    std::string resolvePart(const std::string &key, const json &handle, bool optional, bool &stoodIn, const std::function<bool()> &cancelled = {}) {
+        stoodIn = false;
+        try {
+            return m_models->resolve(key, handle, cancelled);
+        } catch (const Failure &failure) {
+            if (!optional || failure.code != "model_missing")
+                throw;
+        }
+        stoodIn = true;
+        const std::vector<fs::path> &roots = m_models->roots();
+        return fugue_helper::standInFor(roots.empty() ? std::string() : roots.front().string(), handle.value("name", std::string()));
+    }
+
+    // A model value: a path inside the roots as it is, or a handle's file; recorded in `used`. An `optional` one (a part the job's stage does
+    // not read) that this host lacks gets a stand-in, and is not recorded.
+    json modelValue(const std::string &key, const json &value, json &used, const std::string &pointer, std::vector<PendingModel> &pending,
+                    bool optional = false) {
         if (value.is_string()) {
             if (!m_models->inside(value.get<std::string>()))
                 fail("input_invalid", key + ": \"" + value.get<std::string>() + "\" is not inside the model folders; name the file by a handle");
@@ -1899,10 +1918,13 @@ private:
         if (!value.is_object())
             fail("input_invalid", key + ": a model is a path or a handle");
         if (!Models::parse(key, value).sha.empty()) { // hashed in the job, not in this request
-            pending.push_back({pointer, key, value});
+            pending.push_back({pointer, key, value, optional});
             return "";
         }
-        const std::string path = m_models->resolve(key, value);
+        bool stoodIn = false;
+        const std::string path = resolvePart(key, value, optional, stoodIn);
+        if (stoodIn)
+            return path;
         json entry = value;
         entry["key"] = key;
         entry["path"] = path;
@@ -1943,8 +1965,9 @@ private:
                     if (!contextKeyAllowed(ckey))
                         fail("input_invalid", "context option \"" + ckey + "\" is not one a remote client may set");
                     if ((ckey.size() > 5 && ckey.compare(ckey.size() - 5, 5, "_path") == 0) || ckey == "tokenizer") {
-                        cvalue = modelValue(ckey, cvalue, used, "/context/" + ckey, pending);
-                        if (ckey == "tokenizer" && cvalue.is_string())
+                        const bool read = fugue_helper::stageReads(capability, fugue_helper::partOfContextKey(ckey));
+                        cvalue = modelValue(ckey, cvalue, used, "/context/" + ckey, pending, !read);
+                        if (ckey == "tokenizer" && read && cvalue.is_string())
                             if (const std::string why = fugue_helper::tokenizerPathError(cvalue.get<std::string>()); !why.empty())
                                 fail("input_invalid", why);
                     }
@@ -2186,11 +2209,14 @@ private:
                         return found == m_jobs.end() || found->second.cancel;
                     };
                     for (const PendingModel &model : pending) {
-                        const std::string path = m_models->resolve(model.key, model.handle, cancelled);
+                        bool stoodIn = false;
+                        const std::string path = resolvePart(model.key, model.handle, model.optional, stoodIn, cancelled);
+                        request[json::json_pointer(model.pointer)] = path;
+                        if (stoodIn)
+                            continue;
                         if (model.key == "tokenizer")
                             if (const std::string why = fugue_helper::tokenizerPathError(path); !why.empty())
                                 fail("input_invalid", why);
-                        request[json::json_pointer(model.pointer)] = path;
                         json entry = model.handle;
                         entry["key"] = model.key;
                         entry["path"] = path;

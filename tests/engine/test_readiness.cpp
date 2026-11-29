@@ -121,6 +121,11 @@ private slots:
         declared.extensions = {".safetensors"};
         declared.folders = {"loras"};
         QVERIFY(m_registry.add(declared).isEmpty());
+        DeclaredPortType encoder = declared;
+        encoder.type = *PortType::parse("fugue/text-encoder");
+        encoder.name = "Text encoder";
+        encoder.folders = {"text_encoders"};
+        QVERIFY(m_registry.add(encoder).isEmpty());
     }
     void init() {
         QDir(m_dir.path()).removeRecursively();
@@ -383,6 +388,30 @@ private slots:
         QVERIFY(there.problems.isEmpty() && there.models.isEmpty());
         picked.runOn.clear(); // not on a host: this machine's files, which are not looked for
         QVERIFY(buildReadinessPlan(picked, e).problems.isEmpty());
+    }
+
+    // Under a host, a node that follows it counts only the parts its stage reads there (run_targets.h helperStageReads): a Sampler does not
+    // read the text encoder, so the host need not get it; Text Encode does.
+    void aHostIsAskedOnlyForThePartsItsStagesRead() {
+        QVERIFY(QDir().mkpath(models() + "/text_encoders"));
+        QFile local(models() + "/text_encoders/q.safetensors");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.write(m_bytes);
+        local.close();
+        QJsonObject encoder = model("q.safetensors", m_bytes, "/a.safetensors", m_bytes.size());
+        encoder.insert("resource", "fugue/text-encoder");
+        const QString hash = encoder.value("hash").toString();
+        ReadinessRequest r;
+        r.models = QJsonArray{encoder};
+        r.runOn = QStringLiteral("gx10");
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}}; };
+        e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Lacks; };
+        e.followsRunOn = [](const QString &, const QString &) { return true; };
+        r.uses.insert(hash, {{}, true, {{QStringLiteral("latent.sample")}}, {}, {}});
+        QVERIFY(buildReadinessPlan(r, e).models.isEmpty()); // it is here, and the Sampler on gx10 does not read it
+        r.uses.insert(hash, {{}, true, {{QStringLiteral("latent.sample")}, {QStringLiteral("text.encode")}}, {}, {}});
+        QCOMPARE(buildReadinessPlan(r, e).models.size(), 1); // Text Encode on gx10 reads it there
     }
 
     // #405: a node pinned to a host counts that host's list for the models it takes, a node pinned to this machine's helper or a model

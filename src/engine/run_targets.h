@@ -93,14 +93,22 @@ struct HostModelNeed {
     QString model; // the handle's name, for the message
     QJsonObject handle;
 };
-// The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads, through the links of its Resource ports; nodes placed
-// on "local" or nothing read none.
+// Whether a stage of `capability` that runs on a helper host, which does not share this machine's files, reads a model part of resource type
+// `resource` there: only Text Encode reads the text encoders (text encoder, CLIP vision, tokenizer), only Text Encode and the Sampler the
+// LoRAs; every stage reads the rest. A capability no helper serves reads every part. The job still names every part, and the helper stands in
+// for one it does not have and the stage does not read (helper/src/stage_reads.h, the one list): so a host needs only these.
+bool helperStageReads(const QString &capability, const QString &resource);
+// The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads on its host (helperStageReads), through the links of its
+// Resource ports; nodes placed on "local" or nothing read none.
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
 // The hosts the readers of each model hash are placed on, by hash ("" is this computer: a node nobody placed, or placed on "local"). A reader is a
 // stage (a type with capabilities) at its pin, or a node with no capabilities that makes data (Fugue's own kernels) on this machine; through its
-// Resource links it reads the handles of the loaders upstream. Only
+// Resource links it reads the handles of the loaders upstream: on this machine all of them, on a host the parts its stage reads there
+// (helperStageReads), as hostModelNeeds. Only
 // a model every reader of which is on one host may be replaced by another file for the run on that host (download on run, spec 8.3).
-QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
+// A node `states` (GraphCheck::states) has as failed or skipped will not run and reads nothing.
+QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins,
+                                        const QMap<QString, NodeState> &states = {});
 // One error for each need whose host has a fresh, error-free list that lacks the model (`model_missing`, naming node, model and host).
 // A host that is not a paired helper or whose list is unknown or stale is not refused here: its name is added to `unknownHosts`.
 Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);
