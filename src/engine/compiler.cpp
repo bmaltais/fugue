@@ -862,12 +862,23 @@ std::optional<InputValue> Compiler::resolveItem(const Flat &flat, const InputSpe
                                     .arg(spec.name, flat.path, source.path, source.port,
                                          explain(compatible, source.spec, into)));
         error.input = spec.name;
-        error.hint = compatible == Compatibility::ListIntoSingle
-                         ? QStringLiteral("A list output feeds list inputs only; there is no implicit iteration in v0.1.")
-                         : QStringLiteral("Link an output of type %1; there is no implicit conversion.")
-                               .arg(into.type.toString());
+        error.hint = QStringLiteral("Link an output of type %1; there is no implicit conversion.").arg(into.type.toString());
         fail(error);
         return std::nullopt;
+    }
+    // A list into an input that takes one value maps the node (2.7), which a node with a lazy input never is.
+    if (source.spec.list && !into.list && !into.takesList) {
+        const QList<InputSpec> &inputs = flat.spec().inputs;
+        if (std::any_of(inputs.cbegin(), inputs.cend(), [](const InputSpec &each) { return each.lazy; })) {
+            Error error = nodeError(QStringLiteral("list_not_mapped"), flat.path,
+                                    QStringLiteral("Input %1 of %2 is linked from %3.%4, a list, but %2 chooses one side for the whole run "
+                                                   "and cannot run once per item.")
+                                        .arg(spec.name, flat.path, source.path, source.port));
+            error.input = spec.name;
+            error.hint = QStringLiteral("Link one value into %1.").arg(spec.name);
+            fail(error);
+            return std::nullopt;
+        }
     }
     return InputValue::link(PortRef{source.path, source.port});
 }

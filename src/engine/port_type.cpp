@@ -50,8 +50,6 @@ Compatibility compatibility(const PortSpec &output, const PortSpec &input) {
     // An "any" output (a Switch's value) takes its type from what feeds it; the compiler checks that type.
     if (!input.type.isAny() && !output.type.isAny() && output.type != input.type)
         return Compatibility::DifferentType;
-    if (output.list && !input.list && !input.takesList)
-        return Compatibility::ListIntoSingle;
     return Compatibility::Compatible;
 }
 
@@ -63,9 +61,6 @@ QString explain(Compatibility result, const PortSpec &output, const PortSpec &in
     case Compatibility::DifferentType:
         return QStringLiteral("An output of type %1 cannot feed an input of type %2; "
                               "types must match and nothing converts implicitly.")
-            .arg(output.toString(), input.toString());
-    case Compatibility::ListIntoSingle:
-        return QStringLiteral("A list output (%1) cannot feed a single-value input (%2).")
             .arg(output.toString(), input.toString());
     }
     return {};

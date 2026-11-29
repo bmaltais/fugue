@@ -44,6 +44,7 @@
 // Kernels must be thread-safe: one kernel object may run several nodes at
 // once, so per-run state belongs in locals, not members.
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QMap>
 #include <QSize>
@@ -78,6 +79,16 @@ struct NodeContext {
     const NodeType *type = nullptr; // the installed node type; outlives the run
     Values inputs;
     QString workDir;
+
+    // Which item of a mapped node this call makes (2.7): its index from 0, the node's item count and the time its first item
+    // started (a kernel that reads the time reads this, so every item of a node sees one moment). `inputs` and `workDir` are the
+    // item's. A node that is not mapped is item 0 of 1.
+    struct Item {
+        int index = 0;
+        int count = 1;
+        QDateTime started;
+    };
+    Item item;
 
     // Reports progress: value 0 to 1, a stage name, a message (9.4). Safe to
     // call from the kernel's thread, as often as wanted.

@@ -9,7 +9,7 @@
   "sink": true,
   "runtime": {"kind": "builtin"},
   "inputs": [
-    {"name": "value", "type": "any", "label": "Value"}
+    {"name": "value", "type": "any", "label": "Value", "takes_list": true}
   ],
   "outputs": []
 }

@@ -22,6 +22,8 @@ QJsonObject Error::toJson() const {
     setIfAny(object, "output", output);
     setIfAny(object, "hint", hint);
     setIfAny(object, "pack", pack);
+    if (item >= 0)
+        object.insert("item", item);
     if (!valid.isEmpty())
         object.insert("valid", valid);
     return object;
@@ -40,6 +42,7 @@ Error Error::fromJson(const QJsonObject &object) {
     error.valid = object.value("valid").toArray();
     error.hint = object.value("hint").toString();
     error.pack = object.value("pack").toString();
+    error.item = object.value("item").toInt(-1);
     return error;
 }
 

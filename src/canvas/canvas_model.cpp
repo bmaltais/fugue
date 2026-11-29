@@ -1318,8 +1318,6 @@ QString CanvasModel::problem(const QString &fromNode, const QString &output, con
     case Compatibility::DifferentType:
         return tr("%1 cannot feed %2: the types differ, and Fugue does not convert between them.")
             .arg(type(outType.type.toString()), type(inType.type.toString()));
-    case Compatibility::ListIntoSingle:
-        return tr("A list of %1 cannot feed an input that takes one.").arg(type(outType.type.toString()));
     }
     // A Switch side that took its type from the other side takes its list-ness too: the compiler refuses a list and a single value.
     if (outType.list != inType.list && takesLinkedType(toNode, input))
