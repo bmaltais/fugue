@@ -52,6 +52,8 @@ void RunPodDataCenterPicker::open(const QList<RunPodDataCenter> &catalog, const 
     m_volumeOnly = volumeOnly;
     m_search.clear();
     m_selected = current.trimmed();
+    if (const RunPodDataCenter *listed = findDataCenter(catalog, m_selected))
+        m_selected = listed->id; // "eu-ro-1" is EU-RO-1
     QList<Row> rows;
     struct Ranked {
         int inStock;

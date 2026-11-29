@@ -239,6 +239,11 @@ void RunPodModel::openDataCenterPicker(const QString &name, bool volumeOnly) {
     m_dcPicker.open(m_dataCenters, m_catalog, settings.gpus, settings.dataCenter, volumeOnly);
 }
 
+bool RunPodModel::dataCenterHoldsVolumes(const QString &name) const {
+    const RunPodDataCenter *dc = dataCenterOf(name);
+    return !dc || dc->supportsVolumes(); // not listed (or not loaded): RunPod is asked and says
+}
+
 QString RunPodModel::dataCenterLine(const QString &name) const {
     RunPod *pod = manager(name);
     if (!pod)
@@ -464,7 +469,8 @@ void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &d
     m_volumeBusy = true;
     emit questionChanged();
     say(tr("Making the volume."));
-    pod->createVolume(sizeGb, dataCenter, [this, name](const Result<QJsonObject> &result) {
+    const RunPodDataCenter *listed = findDataCenter(m_dataCenters, dataCenter);
+    pod->createVolume(sizeGb, listed ? listed->id : dataCenter.trimmed(), [this, name](const Result<QJsonObject> &result) {
         m_volumeBusy = false;
         emit questionChanged();
         finished(result);

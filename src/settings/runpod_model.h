@@ -122,6 +122,8 @@ public:
     Q_INVOKABLE void loadDataCenters(const QString &name);
     // Fills the data center picker: `volumeOnly` for a volume that is set or being made (no Any, only data centers that hold volumes).
     Q_INVOKABLE void openDataCenterPicker(const QString &name, bool volumeOnly);
+    // Whether the instance's data center holds network volumes (true when RunPod's list does not name it).
+    Q_INVOKABLE bool dataCenterHoldsVolumes(const QString &name) const;
     // The data center row's line: what is chosen, where, and the stock of the chosen GPUs there.
     Q_INVOKABLE QString dataCenterLine(const QString &name) const;
     // A problem with the chosen data center (RunPod does not list it; none of the chosen GPUs has stock there); empty when none.

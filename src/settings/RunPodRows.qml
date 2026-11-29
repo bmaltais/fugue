@@ -205,12 +205,14 @@ Column {
             text: rows.confirmVolume ? qsTr("Yes, create for %1 a month").arg(rows.volumeMonthly) : qsTr("Create")
             dimmed: rows.needsKey || rows.hasVolume || rows.runpod.volumeBusy || rows.runpod.dataCentersState === "loading"
             tip: rows.needsKey ? qsTr("Paste your RunPod key first") : rows.hasVolume ? qsTr("A volume is set already")
-                 : rows.fieldValue("datacenter") === "" ? qsTr("Choose the volume's data center first (not Any)") : qsTr("Make the volume at RunPod")
+                 : rows.fieldValue("datacenter") === "" ? qsTr("Choose the volume's data center first (not Any)")
+                 : !rows.runpod.dataCenterHoldsVolumes(rows.podName) ? qsTr("This data center holds no volumes: choose another")
+                 : qsTr("Make the volume at RunPod")
             onTapped: {
                 if (dimmed)
                     return
-                if (rows.fieldValue("datacenter") === "") {
-                    rows.pickDataCenter(true) // a volume needs a real data center: the picker has no Any
+                if (rows.fieldValue("datacenter") === "" || !rows.runpod.dataCenterHoldsVolumes(rows.podName)) {
+                    rows.pickDataCenter(true) // a volume needs a real data center that holds volumes: the picker has no Any and lists only those
                     return
                 }
                 if (!rows.confirmVolume) {

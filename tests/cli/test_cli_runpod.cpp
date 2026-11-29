@@ -158,6 +158,18 @@ private slots:
         QCOMPARE(gpus.data().value("gpus").toArray().at(0).toObject().value("availability").toString(), QString("NONE")); // the global one said HIGH
     }
 
+    // The data center list failing does not fail `gpus`: the global stock, with a note; the marker ignores case like `selected`.
+    void gpusFallsBackToTheGlobalStockWhenTheDataCentersFail() {
+        writeProviders(QJsonObject{{"name", "RunPod"}, {"type", "runpod"}, {"gpus", "NVIDIA GeForce RTX 4090"}, {"datacenter", "us-ks-2"}});
+        const Outcome marked = fugue({"runpod", "datacenters"});
+        QCOMPARE(marked.exitCode, 0);
+        QVERIFY(marked.data().value("datacenters").toArray().at(1).toObject().value("selected").toBool());
+        m_runpod.on("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY", [](const HttpRequest &) { return HttpResponse{503, R"({"detail":"later"})"}; });
+        const Outcome outcome = fugue({"runpod", "gpus"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("gpus").toArray().at(0).toObject().value("availability").toString(), QString("HIGH"));
+    }
+
     void statusSaysWhatIsRunningAndCostsSoFar() {
         writePod(QDateTime::currentDateTimeUtc().addSecs(-60));
         const Outcome outcome = fugue({"runpod", "status"});

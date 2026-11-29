@@ -103,11 +103,11 @@ struct RunPodDataCenter {
     QStringList compliance;
     QStringList networkVolumeTypes;   // STANDARD, HIGH_PERFORMANCE; empty: no network volumes here
     bool globalNetwork = false;
-    bool hasStock = false;            // the answer carried gpuAvailability: absent means "not asked", never "no GPUs"
+    bool hasStock = false;            // the answer carried a gpuAvailability array; without one the stock is unknown, never "none" (a start never refuses on stock)
     QList<RunPodGpuStock> gpus;
 
     bool supportsVolumes() const { return !networkVolumeTypes.isEmpty(); }
-    // The stock of GPU type `gpuId` here: NONE when the data center does not offer it; empty when the stock was not asked.
+    // The stock of GPU type `gpuId` here: NONE when the array does not list it; empty when the answer had no array (unknown).
     QString stockOf(const QString &gpuId) const;
     // "Europe", "North America": the region as words.
     QString regionText() const;
@@ -116,7 +116,8 @@ struct RunPodDataCenter {
 const RunPodDataCenter *findDataCenter(const QList<RunPodDataCenter> &list, const QString &id);
 // The catalog's GPUs with their availability as data center `dc` has it (null: the global catalog as it is).
 QList<RunPodGpu> gpusAt(QList<RunPodGpu> catalog, const RunPodDataCenter *dc);
-// The GPU ids of `wanted` that `dc` has no stock of (availability NONE, or not offered); empty for a null or an unasked data center.
+// The GPU ids of `wanted` that `dc` has no stock of (availability NONE, or not listed in its array); empty for a null data center or one with no array.
+// A start only moves these last; it never refuses on them.
 QStringList outOfStock(const RunPodDataCenter *dc, const QStringList &wanted);
 
 // The keys. One RunPod account key for every runpod instance; one helper key per pod.

@@ -148,10 +148,10 @@ Reply runpodGpus(const Command &command, Context &) {
     QString note;
     if (!settings.dataCenter.isEmpty()) {
         const Result<QList<RunPodDataCenter>> centers = waitDataCenters(pod);
+        const RunPodDataCenter *dc = centers ? findDataCenter(centers.value(), settings.dataCenter) : nullptr;
         if (!centers)
-            return Reply::failure(centers.errors());
-        const RunPodDataCenter *dc = findDataCenter(centers.value(), settings.dataCenter);
-        if (dc)
+            note = QStringLiteral("RunPod did not give the data centers (%1): the availability is the global one.").arg(centers.errors().first().message);
+        else if (dc)
             list = gpusAt(list, dc);
         else
             note = QStringLiteral("RunPod lists no data center %1: the availability is the global one.").arg(settings.dataCenter);
@@ -195,7 +195,7 @@ Reply runpodDataCenters(const Command &command, Context &) {
                                 {"network_volume_types", QJsonArray::fromStringList(dc.networkVolumeTypes)}, {"global_network", dc.globalNetwork},
                                 {"stock", stock}, {"gpus", offered}, {"selected", dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0}});
         lines << QStringLiteral("%1%2  %3  %4  %5  %6")
-                     .arg(dc.id == settings.dataCenter ? QStringLiteral("* ") : QStringLiteral("  "), dc.id.leftJustified(10), dc.name.leftJustified(20), dc.regionText().leftJustified(14),
+                     .arg(dc.id.compare(settings.dataCenter, Qt::CaseInsensitive) == 0 ? QStringLiteral("* ") : QStringLiteral("  "), dc.id.leftJustified(10), dc.name.leftJustified(20), dc.regionText().leftJustified(14),
                           dc.supportsVolumes() ? QStringLiteral("volumes") : QStringLiteral("no volumes"), words.isEmpty() ? QStringLiteral("%1 GPU types").arg(dc.gpus.size()) : words.join(QStringLiteral(", ")));
     }
     if (!settings.dataCenter.isEmpty() && !findDataCenter(centers.value(), settings.dataCenter))

@@ -50,6 +50,7 @@ struct FakeRunPod {
     QString podStatusOverride;
     int extraPages = 0;      // the list is cursor-paginated: this many more pages follow the first (each with a pod that is a stray)
     bool endlessPages = false; // every page says there is another
+    bool dcNoArray = false;  // ... and EU-RO-1 comes without a gpuAvailability array
     bool dcCatalog = false;  // GET /v2/catalog/datacenters answers the three data centers below (else 404)
 
     bool start() {
@@ -120,6 +121,8 @@ struct FakeRunPod {
         server.on("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY", [this](const HttpRequest &) {
             if (!dcCatalog)
                 return HttpResponse{404, R"({"detail":"no"})"};
+            if (dcNoArray)
+                return HttpResponse{200, R"({"dataCenters":[{"id":"EU-RO-1","name":"EU Romania 1","region":"EUROPE","globalNetwork":false,"networkVolumeTypes":["STANDARD"],"compliance":[]}]})"};
             return HttpResponse{200, R"({"dataCenters":[
                 {"id":"US-KS-2","name":"US Kansas 2","region":"NORTH_AMERICA","globalNetwork":true,"networkVolumeTypes":["STANDARD","HIGH_PERFORMANCE"],"compliance":["SOC_2_TYPE_2"],
                  "gpuAvailability":[{"id":"NVIDIA A100 80GB PCIe","name":"A100","availability":"LOW"},{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","availability":"LOW"}]},
@@ -223,6 +226,7 @@ private slots:
         m_fake.createStatus = m_fake.actionCalls = 0;
         m_fake.createMakes = false;
         m_fake.dcCatalog = false;
+        m_fake.dcNoArray = false;
         m_fake.idOverride.clear();
         m_fake.actionStatus = 204;
         m_fake.podStatusOverride.clear();
@@ -311,32 +315,43 @@ private slots:
         QCOMPARE(m_fake.server.requestsTo("GET", "/v2/catalog/datacenters?include=GPU_AVAILABILITY").size(), 1);
     }
 
-    // With a data center chosen the start skips a GPU that has no stock there, says so, and does not try it.
-    void aStartSkipsGpusWithNoStockInTheChosenDataCenter() {
+    // With a data center chosen the start tries the GPUs that have stock there first and says so, the others last; the id sent is RunPod's spelling.
+    void aStartTriesGpusWithStockInTheChosenDataCenterFirst() {
         m_fake.dcCatalog = true;
-        m_fake.inStock = {"NVIDIA A100 80GB PCIe", "NVIDIA GeForce RTX 4090"}; // the pool would give the A100: the data center has none
-        auto pod = make();
+        m_fake.inStock = {"NVIDIA A100 80GB PCIe", "NVIDIA GeForce RTX 4090"}; // the pool would give the A100: the data center lists none of it
+        auto pod = make(instance({{"datacenter", "eu-ro-1"}}));
         QStringList progress;
         connect(pod.get(), &RunPod::progress, this, [&](const QString &line) { progress << line; });
         const Result<QJsonObject> started = start(*pod);
         QVERIFY2(started.ok(), qPrintable(started.errors().value(0).message));
         QCOMPARE(started->value("gpu_id").toString(), QString("NVIDIA GeForce RTX 4090"));
         const QList<HttpRequest> creates = m_fake.server.requestsTo("POST", "/v2/pods");
-        QCOMPARE(creates.size(), 1); // the A100 was never asked for
+        QCOMPARE(creates.size(), 1); // the 4090 went first and was given
         QCOMPARE(QJsonDocument::fromJson(creates.at(0).body).object().value("dataCenterIds").toArray().at(0).toString(), QString("EU-RO-1"));
-        QVERIFY(progress.filter("Skipping NVIDIA A100 80GB PCIe: RunPod has none of it in EU-RO-1").size() == 1);
+        QCOMPARE(progress.filter("NVIDIA A100 80GB PCIe has no stock listed in EU-RO-1: tried last").size(), 1);
     }
 
-    void aStartWithNoStockAnywhereInTheDataCenterAsksForNothing() {
+    // Stock never refuses a start: every GPU out of stock in the data center is still tried (last), and RunPod answers.
+    void aStartNeverRefusesOnStock() {
         m_fake.dcCatalog = true;
-        m_fake.inStock = {"NVIDIA A100 80GB PCIe", "NVIDIA GeForce RTX 4090"};
+        m_fake.inStock = {"NVIDIA A100 80GB PCIe"};
         auto pod = make(instance({{"gpus", "NVIDIA A100 80GB PCIe"}}));
-        const Result<QJsonObject> started = start(*pod);
-        QVERIFY(!started.ok());
-        QVERIFY(started.errors().first().message.contains("none of the GPUs"));
-        QVERIFY(started.errors().first().message.contains("EU-RO-1"));
-        QVERIFY(m_fake.server.requestsTo("POST", "/v2/pods").isEmpty());
-        QVERIFY(!pod->busy());
+        QVERIFY(start(*pod).ok());
+        QCOMPARE(m_fake.server.requestsTo("POST", "/v2/pods").size(), 1);
+    }
+
+    // A reply without gpuAvailability says nothing about stock: every GPU is tried in the person's order.
+    void aReplyWithoutAStockArrayTriesEveryGpuInOrder() {
+        m_fake.dcCatalog = true;
+        m_fake.dcNoArray = true;
+        auto pod = make();
+        QStringList progress;
+        connect(pod.get(), &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        QVERIFY(start(*pod).ok());
+        const QList<HttpRequest> creates = m_fake.server.requestsTo("POST", "/v2/pods");
+        QCOMPARE(creates.size(), 2);
+        QCOMPARE(QJsonDocument::fromJson(creates.at(0).body).object().value("gpu").toObject().value("id").toString(), QString("NVIDIA A100 80GB PCIe"));
+        QVERIFY(progress.filter("tried last").isEmpty());
     }
 
     // Any data center (empty): no dataCenterIds, and the data centers are not even asked for. A data center RunPod does not list, or a failed

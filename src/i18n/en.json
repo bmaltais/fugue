@@ -2720,5 +2720,6 @@
   "none": "none",
   "%1 %2": "%1 %2",
   "A volume lives in one data center. Only data centers that hold volumes are listed.": "A volume lives in one data center. Only data centers that hold volumes are listed.",
-  "Stock is for the GPUs you chose. A network volume fixes the data center.": "Stock is for the GPUs you chose. A network volume fixes the data center."
+  "Stock is for the GPUs you chose. A network volume fixes the data center.": "Stock is for the GPUs you chose. A network volume fixes the data center.",
+  "This data center holds no volumes: choose another": "This data center holds no volumes: choose another"
 }
