@@ -2568,6 +2568,8 @@
   "Its neighbours run elsewhere: what passes between them is uploaded or downloaded on every run.": "Its neighbours run elsewhere: what passes between them is uploaded or downloaded on every run.",
   "Pinned to %1: this node always runs there.": "Pinned to %1: this node always runs there.",
   "Press to choose where this node runs.": "Press to choose where this node runs.",
+  "Click to choose another place.": "Click to choose another place.",
+  "Runs on this computer (the workflow default).": "Runs on this computer (the workflow default).",
   "Run on": "Run on",
   "%1 runs on %2": "%1 runs on %2",
   "%1 differ": "%1 differ",

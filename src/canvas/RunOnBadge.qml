@@ -5,7 +5,7 @@ import "../kit"
 
 // Where a node runs (#405, spec 8.3), as a mark in its header's meta row (docs/ui-ergonomics.md 2026-11-28 "Run on from the node's header"): the
 // kind's glyph, `monitor` this computer, `server` a paired host, `cloud` a RunPod pod or a service (never `pin`: that means Pin in place). It
-// follows the workflow's default as a quiet glyph in the label ink; a node set to run elsewhere (or a node the default cannot run) has a quiet
+// is on every node a provider serves, and follows the workflow's default as a quiet glyph in the label ink; a node set to run elsewhere (or a node the default cannot run) has a quiet
 // `current` pill and the text ink. A node whose group gives its pin is a follower, its tooltip says "From the group: RunPod".
 // It is the control too: a press, or Enter or Space with the focus on it, opens the menu of the targets that can run the node's kind
 // (FugueCanvas.openRunOn). The hit area is 24 px whatever the mark's size; the layout sees only the mark.
@@ -27,10 +27,11 @@ Item {
           : info.source === "group" ? qsTr("From the group: %1").arg(targetName)
           : info.source === "model" ? qsTr("Runs on %1, where its model is.").arg(targetName)
           : differs ? qsTr("Runs on %1: the workflow default cannot run it.").arg(targetName)
+          : targetName === qsTr("This computer") ? qsTr("Runs on this computer (the workflow default).")
           : qsTr("Runs on %1, the workflow default.").arg(targetName))
          + (unwell ? " " + (info.state === "not_running" ? qsTr("It is not running.") : qsTr("It is not answering.")) : "")
          + (routedTo !== "" ? " " + qsTr("Its inputs are sent to %1.").arg(routedTo) : "")
-         + " " + qsTr("Press to choose where this node runs.")
+         + " " + (info.source === "default" && !differs && !info.target ? qsTr("Click to choose another place.") : qsTr("Press to choose where this node runs."))
          + (note !== "" ? "\n" + note : "")
     signal tapped
 
