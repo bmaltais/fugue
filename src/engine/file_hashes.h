@@ -65,6 +65,11 @@ public:
     // unchanged; empty otherwise. Never reads the file.
     QString known(const QString &path);
 
+    // One pass over many files (the Templates dialog's read of every template's models, where one model folder's files are asked
+    // about for each model of each template): while on, known() answers each path once and keeps the answer until a hash is made
+    // or told here. Off by default: a store kept for long must see a file that changed on disk.
+    void setOnePass(bool on);
+
     // For a file held open: its hash, with the identity (`size`, `mtimeNs`, from fstat of the open file)
     // taken from the open file, not from a path. The remembered hash of `shown` when those match; else
     // `readPath` (the open file's /proc link) is hashed and remembered under `shown` with them.
@@ -113,6 +118,8 @@ private:
     QMutex m_mutex;
     QHash<QString, Entry> m_entries;
     StoreStamp m_stamp; // the store file as last read or written
+    bool m_onePass = false;
+    QHash<QString, QString> m_knownByPath; // known()'s answers in one pass, by the path asked
 };
 
 } // namespace fugue

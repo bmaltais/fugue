@@ -128,6 +128,31 @@ QString downloadSize(const QList<MissingModel> &missing) {
     return count ? ModelDownloads::sizeText(bytes) : QString();
 }
 
+// Whether two answers of the providers list the same models.
+bool sameModels(const QList<ListedModel> &a, const QList<ListedModel> &b) {
+    return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(), [](const ListedModel &x, const ListedModel &y) {
+        return x.name == y.name && x.handle == y.handle && x.status == y.status && x.provider == y.provider && x.host == y.host
+               && x.cloud == y.cloud && x.title == y.title && x.note == y.note && x.path == y.path && x.folder == y.folder
+               && x.size == y.size && x.remote == y.remote && x.family == y.family;
+    });
+}
+
+// The models of `models` that are not here (ModelLibrary::missing), after the download root is fitted to the types of those that
+// have a source, each with the folder it goes in under that root: read once, the folders set again (the root changes only them).
+QList<MissingModel> absentWithFolders(const QJsonArray &models, ModelLibrary &library, FileHashes &hashes) {
+    QList<MissingModel> absent = library.missing(models, hashes);
+    QList<PortType> types;
+    for (const MissingModel &model : std::as_const(absent))
+        if (const std::optional<PortType> type = PortType::parse(model.handle.value(QStringLiteral("resource")).toString());
+            type && !model.source.isEmpty())
+            types << *type;
+    library.fitDownloadRoot(types);
+    for (MissingModel &model : absent)
+        if (const std::optional<PortType> type = PortType::parse(model.handle.value(QStringLiteral("resource")).toString()))
+            model.folder = library.downloadFolder(*type);
+    return absent;
+}
+
 // The missing models that no file of the person's stands in for: what a download fetches, and what a card's Download counts.
 QList<MissingModel> uncoveredModels(const QList<MissingModel> &absent, const ModelLibrary &library, const RecommendContext &context) {
     QList<MissingModel> out;
@@ -300,6 +325,13 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
         refreshMissing(false);
     });
     m_canvas->widgets()->setDownloads(m_downloads); // the model picker's catalog downloads share the line (#134)
+    // The cached cards (cachedTemplates) are read again, in the background, when what they say may have changed, and when a
+    // download ended (its model is here now).
+    m_templateSlice.setSingleShot(true);
+    m_templateSlice.setInterval(0);
+    connect(&m_templateSlice, &QTimer::timeout, this, &Workflows::readTemplateSlice);
+    connect(this, &Workflows::templatesChanged, this, &Workflows::restartTemplateRead);
+    connect(m_downloads, &ModelDownloads::finished, this, &Workflows::restartTemplateRead);
     // The banner says what arrived, or what went wrong; what is still missing comes back.
     connect(m_downloads, &ModelDownloads::finished, this, [this](int arrived, const Errors &all) {
         refreshMissing(false);
@@ -1024,140 +1056,211 @@ bool Workflows::openTemplate(const Template &chosen, bool fromPackage) {
     return true;
 }
 
-QVariantList Workflows::templates() const {
-    FileHashes hashes(FileHashes::defaultPath());
-    const ModelSpeeds speeds;
-    const ModelLibrary models = ModelLibrary::current(m_registry);
-    const ModelCatalog catalog = ModelCatalog::load();
-    const bool useCovered = autoUseOn(); // "Use my file": a template partly covered opens with the files it has
-    QVariantList out;
-    for (const Template &t : TemplateLibrary(m_templateRoots, m_registry).list()) {
-        QVariantList missing;
-        ModelLibrary library = models;
-        // The folders they would go in. Only the download root moves: the model folders searched, so `absent` and what covers it,
-        // are those of coveringUses and onDiskNow (ModelLibrary::current), and the sheet and the open agree (#681).
-        downloadable(t.models, library);
-        const QList<MissingModel> absent = library.missing(t.models, hashes);
-        // The same model is on disk in another file (#370, #605): per missing model, the file; `covered` are the hashes it would replace.
-        QVariantList onDisk;
-        QSet<QString> covered;
-        QList<MissingModel> uncovered, coveredModels; // what a download would fetch, and what the person's files stand in for
-        const RecommendContext context{localComputeDevice(), 0, &speeds};
-        for (const MissingModel &model : absent) {
-            const std::optional<OnDiskMatch> match = findOnDisk(model.handle, library, context, ModelShapes::shared());
-            missing.append(QVariantMap{{"name", model.handle.value(QStringLiteral("name")).toString()},
-                                       {"source", model.source},
-                                       {"folder", model.folder},
-                                       {"covered", bool(match)},
-                                       {"suggest", match ? match->name : QString()}});
-            if (!match)
-                continue;
-            coveredModels.append(model);
-            const OnDiskUse use{model.handle, *match};
-            covered.insert(model.handle.value(QStringLiteral("hash")).toString());
-            onDisk.append(QVariantMap{{"name", model.handle.value(QStringLiteral("name")).toString()},
-                                      {"hash", model.handle.value(QStringLiteral("hash")).toString()},
-                                      {"same", use.sameModelText()},
-                                      {"file", match->name},
-                                      {"path", match->path}, // the banner counts the person's files by path too (swapNotice)
-                                      {"tier", match->tier},
-                                      {"otherSource", match->otherSource}});
-        }
-        uncovered = uncoveredModels(absent, library, context);
-        // Where each model is: on disk (not among `absent`), or served (#164).
-        QList<ModelPlaces> placed;
-        for (const QJsonValue &value : t.models) {
-            const QJsonObject handle = value.toObject();
-            const bool absentHere = std::any_of(absent.cbegin(), absent.cend(), [&](const MissingModel &m) {
-                return m.handle.value(QStringLiteral("name")) == handle.value(QStringLiteral("name"))
-                       && m.handle.value(QStringLiteral("resource")) == handle.value(QStringLiteral("resource"))
-                       && !covered.contains(m.handle.value(QStringLiteral("hash")).toString()); // a file of the same model is here
-            });
-            placed.append(placesOf(handle, !absentHere, m_served));
-        }
-        TemplatePlaces places = summarizePlaces(placed);
-        // The models a provider serves (a name, no hash) are not files to fetch: they add where they run when an
-        // off-machine instance offers them (the badge), and never change `ready`.
-        for (const QJsonValue value : t.providerModels)
-            for (const QString &cloud : placesOf(value.toObject(), false, m_served).clouds)
-                if (!places.clouds.contains(cloud))
-                    places.clouds << cloud;
-        QStringList status;
-        const qsizetype stillMissing = missing.size() - covered.size();
-        if (stillMissing > 0) {
-            status << tr("Models missing: %1 of %2").arg(stillMissing).arg(t.models.size());
-            if (!covered.isEmpty())
-                status << tr("you have %n of them", nullptr, int(covered.size()));
-        } else if (!covered.isEmpty() && places.ready) {
-            // Ready to run with what you have (#605): the tier of the file when there is one, else the plain words.
-            const QString tier = onDisk.size() == 1 ? onDisk.at(0).toMap().value("tier").toString() : QString();
-            status << (tier.isEmpty() ? tr("Ready · uses a file you have") : tr("Ready · uses your %1 file").arg(tier));
-        }
-        // A pack the template carries is installed from it, after a question (#118).
-        QStringList carried, elsewhere;
-        for (const QString &pack : t.neededPacks) {
-            const bool here = std::any_of(t.carriedPacks.cbegin(), t.carriedPacks.cend(),
-                                          [&](const CarriedPack &c) { return c.id == pack; });
-            (here ? carried : elsewhere) << pack;
-        }
-        if (!elsewhere.isEmpty())
-            status << tr("Packs needed: %1").arg(elsewhere.join(QStringLiteral(", ")));
-        if (!carried.isEmpty())
-            status << tr("Carries the pack to install: %1").arg(carried.join(QStringLiteral(", ")));
-        QVariantList packs;
-        for (const QString &pack : t.neededPacks) {
-            const auto carriedHere = std::find_if(t.carriedPacks.cbegin(), t.carriedPacks.cend(), [&](const CarriedPack &c) { return c.id == pack; });
-            packs.append(QVariantMap{{"id", pack},
-                                     {"title", packTitle(pack, carriedHere != t.carriedPacks.cend() ? carriedHere->name : QString())},
-                                     {"carried", carriedHere != t.carriedPacks.cend()},
-                                     {"installed", false}});
-        }
-        for (const CarriedPack &c : t.carriedPacks)
-            if (!t.neededPacks.contains(c.id))
-                packs.append(QVariantMap{{"id", c.id}, {"title", packTitle(c.id, c.name)}, {"carried", true}, {"installed", true}});
-        QStringList inputs; // the sample pictures of its inputs folder, as file URLs
-        const QDir inputsDir(t.folder + QStringLiteral("/inputs"));
-        for (const QFileInfo &file : inputsDir.entryInfoList({QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.webp")}, QDir::Files, QDir::Name))
-            inputs << QUrl::fromLocalFile(file.absoluteFilePath()).toString();
-        out.append(QVariantMap{{"id", t.id},
-                               {"modelList", modelRows(t.models, placed, catalog)},
-                               {"packs", packs},
-                               {"inputs", inputs},
-                               {"title", t.app ? t.app->title : t.title}, // an app's card says what the app is called (#387)
-                               {"description", t.app ? t.app->summary : t.description},
-                               {"app", t.app.has_value()},
-                               {"appKind", t.app ? t.app->kind : QString()},
-                               {"category", t.category},
-                               {"categoryTitle", t.categoryTitle},
-                               {"tags", t.tags},
-                               {"source", t.source.toVariantMap()},
-                               {"canvasAction", t.canvasAction},
-                               {"community", t.community.has_value()},
-                               {"communityAuthor", t.community ? t.community->author : QString()},
-                               {"communityUrl", t.community ? t.community->issueUrl() : QString()},
-                               {"families", t.families},
-                               {"preview", t.preview.isEmpty() ? QString() : QUrl::fromLocalFile(t.preview).toString()},
-                               {"video", t.video.isEmpty() ? QString() : QUrl::fromLocalFile(t.video).toString()},
-                               {"own", t.own},
-                               {"inherited", t.inherited},
-                               {"missingModels", missing},
-                               {"onDisk", onDisk},
-                               {"usesOnDisk", !covered.isEmpty() && places.ready},
-                               {"ready", places.ready},
-                               {"local", places.local},
-                               {"hosts", places.hosts},
-                               {"offlineHosts", places.offlineHosts},
-                               {"clouds", places.clouds},
-                               {"download", offerText(uncovered)},
-                               {"downloadSize", downloadSize(uncovered)},
-                               {"ownDownloadSize", downloadSize(coveredModels)}, // what the template's own models would fetch, for the details' Download
-                               {"opensWithFiles", !absent.isEmpty() && uncovered.isEmpty() && t.neededPacks.isEmpty()},
-                               // Open puts the person's files in (coveringUses): all of them with "Use my file", only a full cover with "Ask me".
-                               {"opensUsingFiles", !onDisk.isEmpty() && (useCovered || (uncovered.isEmpty() && t.neededPacks.isEmpty()))},
-                               {"neededPacks", t.neededPacks},
-                               {"status", status.join(QStringLiteral(" · "))}});
+// One read of templates(): what every template needs read once (the hashes, the model folders' lists, the catalog), then a
+// template at a time, so the cache (refreshTemplates) can be read a slice per turn of the event loop.
+struct Workflows::TemplateRead {
+    explicit TemplateRead(const Workflows &workflows)
+        : hashes(FileHashes::defaultPath()), models(ModelLibrary::current(workflows.m_registry)), catalog(ModelCatalog::load()),
+          useCovered(workflows.autoUseOn()), served(workflows.m_served),
+          list(TemplateLibrary(workflows.m_templateRoots, workflows.m_registry).list()) {
+        hashes.setOnePass(true); // a model folder's files are asked about for every model of every template
     }
-    return out;
+    bool done() const { return next >= list.size(); }
+    void step(); // the next template's card
+
+    FileHashes hashes;
+    const ModelSpeeds speeds;
+    const ModelLibrary models;
+    // One library for every template: each type's folders are walked once and the list kept, not once per model of each
+    // template (a thousand folder listings of the model folders, a slow NTFS disk among them, at every open of the dialog).
+    ModelLibrary library = models;
+    const QString downloadRoot = models.downloadRoot();
+    const ModelCatalog catalog;
+    const bool useCovered; // "Use my file": a template partly covered opens with the files it has
+    const QList<ListedModel> served;
+    const QList<Template> list;
+    qsizetype next = 0;
+    QVariantList cards;
+};
+
+void Workflows::TemplateRead::step() {
+    const Template &t = list.at(next++);
+    QVariantList missing;
+    // The folders they would go in. Only the download root moves: the model folders searched, so `absent` and what covers it,
+    // are those of coveringUses and onDiskNow (ModelLibrary::current), and the sheet and the open agree (#681).
+    library.setDownloadRoot(downloadRoot);
+    const QList<MissingModel> absent = absentWithFolders(t.models, library, hashes);
+    // The same model is on disk in another file (#370, #605): per missing model, the file; `covered` are the hashes it would replace.
+    QVariantList onDisk;
+    QSet<QString> covered;
+    QList<MissingModel> uncovered, coveredModels; // what a download would fetch, and what the person's files stand in for
+    const RecommendContext context{localComputeDevice(), 0, &speeds};
+    for (const MissingModel &model : absent) {
+        const std::optional<OnDiskMatch> match = findOnDisk(model.handle, library, context, ModelShapes::shared());
+        missing.append(QVariantMap{{"name", model.handle.value(QStringLiteral("name")).toString()},
+                                   {"source", model.source},
+                                   {"folder", model.folder},
+                                   {"covered", bool(match)},
+                                   {"suggest", match ? match->name : QString()}});
+        if (!match) {
+            uncovered.append(model);
+            continue;
+        }
+        coveredModels.append(model);
+        const OnDiskUse use{model.handle, *match};
+        covered.insert(model.handle.value(QStringLiteral("hash")).toString());
+        onDisk.append(QVariantMap{{"name", model.handle.value(QStringLiteral("name")).toString()},
+                                  {"hash", model.handle.value(QStringLiteral("hash")).toString()},
+                                  {"same", use.sameModelText()},
+                                  {"file", match->name},
+                                  {"path", match->path}, // the banner counts the person's files by path too (swapNotice)
+                                  {"tier", match->tier},
+                                  {"otherSource", match->otherSource}});
+    }
+    // Where each model is: on disk (not among `absent`), or served (#164).
+    QList<ModelPlaces> placed;
+    for (const QJsonValue &value : t.models) {
+        const QJsonObject handle = value.toObject();
+        const bool absentHere = std::any_of(absent.cbegin(), absent.cend(), [&](const MissingModel &m) {
+            return m.handle.value(QStringLiteral("name")) == handle.value(QStringLiteral("name"))
+                   && m.handle.value(QStringLiteral("resource")) == handle.value(QStringLiteral("resource"))
+                   && !covered.contains(m.handle.value(QStringLiteral("hash")).toString()); // a file of the same model is here
+        });
+        placed.append(placesOf(handle, !absentHere, served));
+    }
+    TemplatePlaces places = summarizePlaces(placed);
+    // The models a provider serves (a name, no hash) are not files to fetch: they add where they run when an
+    // off-machine instance offers them (the badge), and never change `ready`.
+    for (const QJsonValue value : t.providerModels)
+        for (const QString &cloud : placesOf(value.toObject(), false, served).clouds)
+            if (!places.clouds.contains(cloud))
+                places.clouds << cloud;
+    QStringList status;
+    const qsizetype stillMissing = missing.size() - covered.size();
+    if (stillMissing > 0) {
+        status << tr("Models missing: %1 of %2").arg(stillMissing).arg(t.models.size());
+        if (!covered.isEmpty())
+            status << tr("you have %n of them", nullptr, int(covered.size()));
+    } else if (!covered.isEmpty() && places.ready) {
+        // Ready to run with what you have (#605): the tier of the file when there is one, else the plain words.
+        const QString tier = onDisk.size() == 1 ? onDisk.at(0).toMap().value("tier").toString() : QString();
+        status << (tier.isEmpty() ? tr("Ready · uses a file you have") : tr("Ready · uses your %1 file").arg(tier));
+    }
+    // A pack the template carries is installed from it, after a question (#118).
+    QStringList carried, elsewhere;
+    for (const QString &pack : t.neededPacks) {
+        const bool here = std::any_of(t.carriedPacks.cbegin(), t.carriedPacks.cend(),
+                                      [&](const CarriedPack &c) { return c.id == pack; });
+        (here ? carried : elsewhere) << pack;
+    }
+    if (!elsewhere.isEmpty())
+        status << tr("Packs needed: %1").arg(elsewhere.join(QStringLiteral(", ")));
+    if (!carried.isEmpty())
+        status << tr("Carries the pack to install: %1").arg(carried.join(QStringLiteral(", ")));
+    QVariantList packs;
+    for (const QString &pack : t.neededPacks) {
+        const auto carriedHere = std::find_if(t.carriedPacks.cbegin(), t.carriedPacks.cend(), [&](const CarriedPack &c) { return c.id == pack; });
+        packs.append(QVariantMap{{"id", pack},
+                                 {"title", packTitle(pack, carriedHere != t.carriedPacks.cend() ? carriedHere->name : QString())},
+                                 {"carried", carriedHere != t.carriedPacks.cend()},
+                                 {"installed", false}});
+    }
+    for (const CarriedPack &c : t.carriedPacks)
+        if (!t.neededPacks.contains(c.id))
+            packs.append(QVariantMap{{"id", c.id}, {"title", packTitle(c.id, c.name)}, {"carried", true}, {"installed", true}});
+    QStringList inputs; // the sample pictures of its inputs folder, as file URLs
+    const QDir inputsDir(t.folder + QStringLiteral("/inputs"));
+    for (const QFileInfo &file : inputsDir.entryInfoList({QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.webp")}, QDir::Files, QDir::Name))
+        inputs << QUrl::fromLocalFile(file.absoluteFilePath()).toString();
+    cards.append(QVariantMap{{"id", t.id},
+                             {"modelList", modelRows(t.models, placed, catalog)},
+                             {"packs", packs},
+                             {"inputs", inputs},
+                             {"title", t.app ? t.app->title : t.title}, // an app's card says what the app is called (#387)
+                             {"description", t.app ? t.app->summary : t.description},
+                             {"app", t.app.has_value()},
+                             {"appKind", t.app ? t.app->kind : QString()},
+                             {"category", t.category},
+                             {"categoryTitle", t.categoryTitle},
+                             {"tags", t.tags},
+                             {"source", t.source.toVariantMap()},
+                             {"canvasAction", t.canvasAction},
+                             {"community", t.community.has_value()},
+                             {"communityAuthor", t.community ? t.community->author : QString()},
+                             {"communityUrl", t.community ? t.community->issueUrl() : QString()},
+                             {"families", t.families},
+                             {"preview", t.preview.isEmpty() ? QString() : QUrl::fromLocalFile(t.preview).toString()},
+                             {"video", t.video.isEmpty() ? QString() : QUrl::fromLocalFile(t.video).toString()},
+                             {"own", t.own},
+                             {"inherited", t.inherited},
+                             {"missingModels", missing},
+                             {"onDisk", onDisk},
+                             {"usesOnDisk", !covered.isEmpty() && places.ready},
+                             {"ready", places.ready},
+                             {"local", places.local},
+                             {"hosts", places.hosts},
+                             {"offlineHosts", places.offlineHosts},
+                             {"clouds", places.clouds},
+                             {"download", offerText(uncovered)},
+                             {"downloadSize", downloadSize(uncovered)},
+                             {"ownDownloadSize", downloadSize(coveredModels)}, // what the template's own models would fetch, for the details' Download
+                             {"opensWithFiles", !absent.isEmpty() && uncovered.isEmpty() && t.neededPacks.isEmpty()},
+                             // Open puts the person's files in (coveringUses): all of them with "Use my file", only a full cover with "Ask me".
+                             {"opensUsingFiles", !onDisk.isEmpty() && (useCovered || (uncovered.isEmpty() && t.neededPacks.isEmpty()))},
+                             {"neededPacks", t.neededPacks},
+                             {"status", status.join(QStringLiteral(" · "))}});
+}
+
+QVariantList Workflows::templates() const {
+    TemplateRead read(*this);
+    while (!read.done())
+        read.step();
+    return read.cards;
+}
+
+Workflows::~Workflows() = default; // here, where TemplateRead is whole
+
+void Workflows::refreshTemplates() {
+    if (m_templateRead || m_templateReadWanted)
+        return; // the read under way, or about to start, is fresh enough
+    m_templateReadWanted = true;
+    m_templateSlice.start();
+}
+
+void Workflows::restartTemplateRead() {
+    if (!m_templateRead && !m_templateReadWanted && !m_templatesKnown)
+        return; // nothing has asked for the cards yet: the first refreshTemplates() reads them as they are then
+    m_templateRead.reset();
+    m_templateReadWanted = true;
+    m_templateSlice.start();
+}
+
+void Workflows::readTemplateSlice() {
+    // A slice of a few milliseconds, then the event loop again, so the window draws its frames meanwhile (the dialog's opening, a
+    // scroll). The scan of the template folders (TemplateLibrary::list, about 20 ms for 64 templates) is the first slice, alone.
+    constexpr qint64 kSliceMs = 4;
+    if (!m_templateRead) {
+        m_templateReadWanted = false;
+        m_templateRead = std::make_unique<TemplateRead>(*this);
+        m_templateSlice.start();
+        return;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    do
+        m_templateRead->step();
+    while (!m_templateRead->done() && clock.elapsed() < kSliceMs);
+    if (!m_templateRead->done()) {
+        m_templateSlice.start();
+        return;
+    }
+    QVariantList cards = std::move(m_templateRead->cards);
+    m_templateRead.reset();
+    if (m_templatesKnown && cards == m_templateCards)
+        return; // the same cards: the dialog is not made again under the pointer
+    m_templateCards = std::move(cards);
+    m_templatesKnown = true;
+    emit templateCardsChanged();
 }
 
 bool Workflows::templateMatches(const QString &query, const QVariantMap &templ) const {
@@ -1177,8 +1280,8 @@ void Workflows::loadHostModels() {
     const ModelSource source = m_source ? m_source : ModelSource(listOfferedModels);
     QPointer<Workflows> self(this);
     source(QString(), {}, [self](QList<ListedModel> models) {
-        if (!self)
-            return;
+        if (!self || sameModels(models, self->m_served))
+            return; // the same answer as the last: nothing to read again (every open of the dialog asks)
         self->m_served = std::move(models);
         emit self->templatesChanged();
     });
@@ -1502,14 +1605,8 @@ QString Workflows::downloadOffer() const {
 
 QList<MissingModel> Workflows::downloadable(const QJsonArray &models, ModelLibrary &library) const {
     FileHashes hashes(FileHashes::defaultPath());
-    QList<PortType> types;
-    for (const MissingModel &model : library.missing(models, hashes))
-        if (const std::optional<PortType> type = PortType::parse(model.handle.value(QStringLiteral("resource")).toString());
-            type && !model.source.isEmpty())
-            types << *type;
-    library.fitDownloadRoot(types);
     QList<MissingModel> out;
-    for (const MissingModel &model : library.missing(models, hashes))
+    for (const MissingModel &model : absentWithFolders(models, library, hashes))
         if (!model.source.isEmpty())
             out << model;
     return out;

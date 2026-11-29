@@ -165,6 +165,7 @@ QString FileHashes::hash(const QString &path, const HashProgress &progress) {
         return hash; // changed while it was read: do not remember it
     QMutexLocker lock(&m_mutex);
     m_entries.insert(name, Entry{stat->size, stat->mtimeNs, hash});
+    m_knownByPath.clear();
     return hash;
 }
 
@@ -180,16 +181,30 @@ QString FileHashes::hashOpen(const QString &shown, const QString &readPath, qint
         return hash;
     QMutexLocker lock(&m_mutex);
     m_entries.insert(name, Entry{size, mtimeNs, hash});
+    m_knownByPath.clear();
     return hash;
 }
 
 QString FileHashes::known(const QString &path) {
+    {
+        QMutexLocker lock(&m_mutex);
+        if (const auto kept = m_knownByPath.constFind(path); m_onePass && kept != m_knownByPath.constEnd())
+            return *kept;
+    }
     const std::optional<Stat> stat = statFile(path);
-    if (!stat)
-        return {};
+    const QString name = stat ? key(path) : QString();
     QMutexLocker lock(&m_mutex);
-    const Entry *entry = lookup(key(path), stat->size, stat->mtimeNs);
-    return entry ? entry->hash : QString();
+    const Entry *entry = stat ? lookup(name, stat->size, stat->mtimeNs) : nullptr;
+    const QString hash = entry ? entry->hash : QString();
+    if (m_onePass)
+        m_knownByPath.insert(path, hash);
+    return hash;
+}
+
+void FileHashes::setOnePass(bool on) {
+    QMutexLocker lock(&m_mutex);
+    m_onePass = on;
+    m_knownByPath.clear();
 }
 
 void FileHashes::remember(const QString &path, const QString &hash) {
@@ -198,6 +213,7 @@ void FileHashes::remember(const QString &path, const QString &hash) {
         return;
     QMutexLocker lock(&m_mutex);
     m_entries.insert(key(path), Entry{stat->size, stat->mtimeNs, hash});
+    m_knownByPath.clear();
 }
 
 bool FileHashes::save(const LockWait &waiting, int timeoutMs) {
@@ -257,6 +273,7 @@ bool FileHashes::save(const LockWait &waiting, int timeoutMs) {
             merged.insert(it.key(), it.value());
     m_entries = std::move(merged);
     m_stamp = stampOf(m_storePath);
+    m_knownByPath.clear();
     return true;
 }
 

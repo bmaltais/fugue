@@ -5,6 +5,7 @@
 // node types; Workflows::openTemplate for the window.
 
 #include <QDir>
+#include <algorithm>
 #include <memory>
 #include <QFile>
 #include <QFileInfo>
@@ -1151,8 +1152,17 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, openButton->mapToScene(QPointF(openButton->width() / 2, openButton->height() / 2)).toPoint());
         QTRY_COMPARE(workflows.tabs().at(workflows.current()).toMap().value("title").toString(), QString("Talk"));
         QTRY_VERIFY(!window->findChild<QObject *>("templatesDialog")->property("visible").toBool());
-        // A click on a card opens it at once.
+        // Opened again it shows the cards it has at once, read before; a template added since comes with the read after it opened.
+        makeTemplate(f.bundled.filePath("late"), {{"title", "Late"}, {"category", "text"}});
         QVERIFY(commands.run("file.templates"));
+        const auto listed = [&](const QString &id) {
+            const QVariantList cards = window->findChild<QObject *>("templatesDialog")->property("templates").toList();
+            return std::any_of(cards.cbegin(), cards.cend(), [&](const QVariant &t) { return t.toMap().value("id") == id; });
+        };
+        QVERIFY(listed("gen"));
+        QVERIFY(!listed("late"));
+        QTRY_VERIFY(item(window->contentItem(), "templateCard-late"));
+        // A click on a card opens it at once.
         QTRY_VERIFY(window->findChild<QObject *>("templatesDialog")->property("opened").toBool());
         card = item(window->contentItem(), "templateCard-gen");
         reveal(window->contentItem(), card);
@@ -2776,6 +2786,64 @@ private slots:
         QCOMPARE(t.value("dark").value("offlineHosts").toStringList(), QStringList{"spark"});
         QVERIFY(t.value("plain").value("ready").toBool());
         QVERIFY(!t.value("plain").value("local").toBool());
+    }
+
+    // The cards of the Templates dialog and the apps shelf (cachedTemplates) are read in the background, a template per slice, and
+    // kept: a click shows them at once, the same as templates(). A read that finds the same cards says nothing; one after a change
+    // brings them, also a change Fugue makes (templatesChanged). The paired hosts asked again with the same answer change nothing:
+    // every opening of the dialog asks them.
+    void theCardsAreReadInTheBackgroundAndKeptUntilTheyChange() {
+        Fixture f;
+        makeTemplate(f.bundled.filePath("one"), {{"title", "One"}});
+        CanvasModel canvas(&f.registry);
+        CommandRegistry commands;
+        QTemporaryDir state;
+        WorkflowLocations locations;
+        locations.recoveryDir = state.filePath("recovery");
+        locations.trustPath = state.filePath("trust.json");
+        locations.templateRoots = {{f.own.path(), true}, {f.bundled.path(), false}};
+        Workflows workflows(&canvas, &f.registry, &commands, locations);
+        QList<ListedModel> answer;
+        workflows.setModelSource([&](const QString &, const QStringList &, std::function<void(QList<ListedModel>)> done) { done(answer); });
+        QSignalSpy cards(&workflows, &Workflows::templateCardsChanged);
+        QSignalSpy changed(&workflows, &Workflows::templatesChanged);
+        const auto ids = [&] {
+            QStringList out;
+            for (const QVariant &t : workflows.cachedTemplates())
+                out << t.toMap().value("id").toString();
+            return out;
+        };
+
+        QVERIFY(!workflows.templatesKnown());
+        workflows.refreshTemplates();
+        QVERIFY(workflows.cachedTemplates().isEmpty()); // not read on the spot
+        QTRY_COMPARE(cards.size(), 1);
+        QVERIFY(workflows.templatesKnown());
+        QCOMPARE(workflows.cachedTemplates(), workflows.templates());
+
+        workflows.refreshTemplates();
+        QTRY_VERIFY(!workflows.templatesReading());
+        QCOMPARE(cards.size(), 1);
+
+        makeTemplate(f.bundled.filePath("two"), {{"title", "Two"}}); // outside Fugue
+        workflows.refreshTemplates();
+        QCOMPARE(ids(), QStringList{"one"}); // the cache, at once
+        QTRY_COMPARE(cards.size(), 2);
+        QCOMPARE(ids(), (QStringList{"one", "two"}));
+
+        const QString copy = workflows.duplicateTemplate("one", "One copy");
+        QVERIFY(!copy.isEmpty());
+        QTRY_COMPARE(cards.size(), 3);
+        QVERIFY(ids().contains(copy));
+
+        changed.clear();
+        workflows.loadHostModels(); // the same answer (none)
+        QCOMPARE(changed.size(), 0);
+        answer = {servedBy("gx10", "fugue/diffusion-model", "model b", "b.gguf")};
+        workflows.loadHostModels();
+        QCOMPARE(changed.size(), 1);
+        workflows.loadHostModels();
+        QCOMPARE(changed.size(), 1);
     }
 
     // #164 in the window: the badges on the cards, their tooltips, the Ready to run chip, and

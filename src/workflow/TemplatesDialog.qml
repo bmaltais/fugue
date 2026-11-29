@@ -22,7 +22,8 @@ Popup {
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
     // A narrow window: the category list gives up width to the cards.
     readonly property bool compact: width < 220 * u
-    // Read again each time it opens: templates and model folders change outside Fugue.
+    // The cards as last read (Workflows::cachedTemplates), shown at once; read again in the background after each opening
+    // (templates and model folders change outside Fugue) and whenever what they say changed: templateCardsChanged brings them.
     property var templates: []
     // "" is every template, "own" the person's own, else a category id.
     property string category: ""
@@ -81,9 +82,9 @@ Popup {
     }
     KitFocusKeep { popup: dialog }
     onAboutToShow: {
-        // The paired hosts' models arrive later (templatesChanged), or at once when already known.
-        App.workflows.loadHostModels()
-        templates = App.workflows.templates()
+        templates = App.workflows.cachedTemplates()
+        if (!App.workflows.templatesKnown)
+            App.workflows.refreshTemplates() // opened before the first read was done: the cards come with it
         search.text = ""
         source = ""
         family = ""
@@ -94,18 +95,18 @@ Popup {
         if (category !== "" && !categories.some(c => c.id === category))
             category = ""
     }
-    onOpened: search.forceActiveFocus()
-    // Models that arrived change what the cards say.
-    Connections {
-        target: App.workflows.downloads
-        enabled: dialog.visible
-        function onFinished() { dialog.templates = App.workflows.templates() }
+    // Once it is open, not while it opens: the paired hosts are asked for their models (an answer that differs reads the cards
+    // again), and the cards are read again for what changed outside Fugue. The reads are in the background.
+    onOpened: {
+        search.forceActiveFocus()
+        App.workflows.loadHostModels()
+        App.workflows.refreshTemplates()
     }
-    // The paired hosts answered: which templates they can run.
+    // New cards: models that arrived, the paired hosts' answer, a template added or changed.
     Connections {
         target: App.workflows
         enabled: dialog.visible
-        function onTemplatesChanged() { dialog.templates = App.workflows.templates() }
+        function onTemplateCardsChanged() { dialog.templates = App.workflows.cachedTemplates() }
     }
 
     // The tabs on the left: All, the person's own when there are any, then each category in
@@ -682,7 +683,7 @@ Popup {
                         objectName: "templatesEmpty"
                         anchors.centerIn: parent
                         width: parent.width - 16 * dialog.u
-                        visible: dialog.shown.length === 0
+                        visible: dialog.shown.length === 0 && App.workflows.templatesKnown // not while the first read is under way
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         text: dialog.templates.length === 0
