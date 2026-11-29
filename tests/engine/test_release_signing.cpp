@@ -1,6 +1,6 @@
-// Signed helper downloads (engine/release_signing.h): the Ed25519 check of SHA256SUMS.sig, the parse of SHA256SUMS and helper-main.json,
-// and the fetch from a fake GitHub on loopback. Keys are test keys made in a scratch folder and signed with packaging/sign-sums.sh, the
-// script CI runs; the release key is never used.
+// Signed helper downloads (engine/release_signing.h): the Ed25519 check of SHA256SUMS.sig (and, under it, the PEM key parse and the
+// RFC 8032 vectors), the parse of SHA256SUMS and helper-main.json, and the fetch from a fake GitHub on loopback. Keys are test keys made
+// in a scratch folder and signed with packaging/sign-sums.sh (`openssl pkeyutl`), the script CI runs; the release key is never used.
 
 #include <QTemporaryDir>
 #include <QtTest>
@@ -15,7 +15,21 @@ using fugue_test::sumLine;
 
 namespace {
 const QString kTag = QStringLiteral("v1.2.3");
+
+// A PEM public key around `der`, wrapped at 64 columns as OpenSSL writes it.
+QByteArray pemOf(const QByteArray &der, const QByteArray &label = "PUBLIC KEY", const QByteArray &newline = "\n") {
+    QByteArray pem = "-----BEGIN " + label + "-----" + newline;
+    const QByteArray base64 = der.toBase64();
+    for (qsizetype at = 0; at < base64.size(); at += 64)
+        pem += base64.mid(at, 64) + newline;
+    return pem + "-----END " + label + "-----" + newline;
 }
+
+// The SubjectPublicKeyInfo of an Ed25519 key (RFC 8410).
+QByteArray ed25519Der(const QByteArray &key) { return QByteArray::fromHex("302a300506032b6570032100") + key; }
+
+QByteArray toBytes(const std::array<unsigned char, 32> &key) { return QByteArray(reinterpret_cast<const char *>(key.data()), qsizetype(key.size())); }
+} // namespace
 
 class TestReleaseSigning : public QObject {
     Q_OBJECT
@@ -81,6 +95,60 @@ private slots:
         QVERIFY(verifySignedSums(m_sums, QByteArray(32, 'x').toBase64(), m_signer->publicPem(), kTag).error().message.contains(QStringLiteral("64 bytes")));
         // No key, or a key that is not Ed25519 (a placeholder): nothing is trusted.
         QVERIFY(verifySignedSums(m_sums, m_signer->sign(m_sums, kTag), "# placeholder", kTag).error().message.contains(QStringLiteral("no Ed25519")));
+    }
+
+    // RFC 8032 section 7.1, TEST 1 (an empty message) and TEST 2 (one byte), through the PEM parse and the check verifySignedSums uses:
+    // the check is RFC 8032 Ed25519 with SHA-512, the scheme `openssl pkeyutl -sign -rawin` signs with.
+    void theRfc8032VectorsVerify() {
+        struct Vector {
+            QByteArray key, message, signature;
+        };
+        const Vector vectors[] = {
+            {QByteArray::fromHex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"), QByteArray(),
+             QByteArray::fromHex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")},
+            {QByteArray::fromHex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"), QByteArray::fromHex("72"),
+             QByteArray::fromHex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")},
+        };
+        std::optional<std::array<unsigned char, 32>> keys[2];
+        for (int i = 0; i < 2; ++i) {
+            keys[i] = ed25519PublicKeyFromPem(pemOf(ed25519Der(vectors[i].key)));
+            QVERIFY(keys[i].has_value());
+            QCOMPARE(toBytes(*keys[i]), vectors[i].key);
+            QVERIFY(verifyEd25519(*keys[i], vectors[i].signature, vectors[i].message));
+            QByteArray signature = vectors[i].signature;
+            signature[40] = char(signature[40] ^ 0x01); // in S
+            QVERIFY(!verifyEd25519(*keys[i], signature, vectors[i].message));
+            QVERIFY(!verifyEd25519(*keys[i], vectors[i].signature, vectors[i].message + 'x'));
+            QVERIFY(!verifyEd25519(*keys[i], vectors[i].signature.left(63), vectors[i].message));
+        }
+        // Each signature is its own key's.
+        QVERIFY(!verifyEd25519(*keys[0], vectors[1].signature, vectors[1].message));
+        QVERIFY(!verifyEd25519(*keys[1], vectors[0].signature, vectors[0].message));
+    }
+
+    // Only an Ed25519 SubjectPublicKeyInfo in one PEM block is a key: what OpenSSL wrote for the release key and the test keys.
+    void aKeyMustBeExactlyAnEd25519PublicKey() {
+        const QByteArray key = QByteArray::fromHex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        QVERIFY(ed25519PublicKeyFromPem(pemOf(ed25519Der(key))).has_value());
+        QVERIFY(ed25519PublicKeyFromPem("\n  " + pemOf(ed25519Der(key), "PUBLIC KEY", "\r\n") + "\n").has_value()); // CRLF, blank around
+        QVERIFY(ed25519PublicKeyFromPem(m_signer->publicPem()).has_value());
+        const QByteArray release = releasePublicKeyPem();
+        const auto releaseKey = ed25519PublicKeyFromPem(release);
+        QVERIFY(releaseKey.has_value());
+        QCOMPARE(toBytes(*releaseKey), QByteArray::fromBase64("MCowBQYDK2VwAyEAgseIiYFaqyM9yyIpkgjJfcSJzZYxbqzjDES71i0DkRo=").mid(12));
+        // Another algorithm (X25519, 1.3.101.110), a key a byte short or long, a changed header, the wrong label, a private key.
+        QVERIFY(!ed25519PublicKeyFromPem(pemOf(QByteArray::fromHex("302a300506032b656e032100") + key)).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem(pemOf(ed25519Der(key.left(31)))).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem(pemOf(ed25519Der(key + 'x'))).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem(pemOf(QByteArray::fromHex("302a300506032b6570032101") + key)).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem(pemOf(ed25519Der(key), "RSA PUBLIC KEY")).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem(fugue_test::readAll(m_dir.path() + QStringLiteral("/test-key.pem"))).has_value());
+        // Text around the block, two blocks, a body that is not base64, nothing.
+        QVERIFY(!ed25519PublicKeyFromPem("key:\n" + pemOf(ed25519Der(key))).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem(pemOf(ed25519Der(key)) + pemOf(ed25519Der(key))).has_value());
+        QVERIFY(!ed25519PublicKeyFromPem("-----BEGIN PUBLIC KEY-----\nMCow!BQYDK2VwAyEA\n-----END PUBLIC KEY-----\n").has_value());
+        QVERIFY(!ed25519PublicKeyFromPem("-----BEGIN PUBLIC KEY----------END PUBLIC KEY-----").has_value());
+        QVERIFY(!ed25519PublicKeyFromPem("").has_value());
     }
 
     void theCompiledInKeyIsTheRepositorysEd25519Key() {

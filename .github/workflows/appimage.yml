@@ -65,11 +65,11 @@ jobs:
           submodules: true # the bundled templates
 
       - name: Install the build dependencies
-        # The -dev packages are what the app links (the PKGBUILD's libvips, libarchive, vulkan-icd-loader, zlib, openssl) and
+        # The -dev packages are what the app links (the PKGBUILD's libvips, libarchive, vulkan-icd-loader, zlib; not openssl: only the helper links it) and
         # the libraries Qt's own plugins need at bundle time; linuxdeploy copies what it finds from here.
         run: |
           apt-get install -y --no-install-recommends build-essential ninja-build pkg-config ccache curl file procps \
-            patchelf python3-pip desktop-file-utils libarchive-dev libvulkan-dev zlib1g-dev libssl-dev \
+            patchelf python3-pip desktop-file-utils libarchive-dev libvulkan-dev zlib1g-dev \
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev libdbus-1-3 \
             libglib2.0-0 libwayland-dev libpulse-mainloop-glib0 libasound2 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \

@@ -141,8 +141,8 @@ export LINUXDEPLOY_OUTPUT_VERSION=$version
 find "$appdir/usr/lib" -maxdepth 2 \( -name 'libvulkan*' -o -name 'libGL.so*' -o -name 'libGLX*' -o -name 'libEGL.so*' \
   -o -name 'libOpenGL.so*' -o -name 'libGLESv2.so*' -o -name 'libgbm.so*' -o -name 'libdrm*' -o -name 'libnvidia*' \
   -o -name 'libcuda*' -o -name 'libva*' -o -name 'libvdpau*' -o -name 'libLLVM*' -o -name 'libwayland-*' \) -print -delete
-# OpenSSL is the host's (docs/appimage.md): Qt's TLS backend loads the host's libssl.so.3 at run time, which needs the host's
-# libcrypto.so.3, not the build's older one that `fugue` (the signature check of a helper download) would otherwise bring.
+# OpenSSL is the host's (docs/appimage.md): `fugue` links none (its Ed25519 check is the vendored Monocypher), and Qt's TLS backend
+# loads the host's libssl at run time; a libssl or libcrypto some other library brought from the build's Ubuntu would shadow the host's.
 find "$appdir/usr/lib" -maxdepth 2 \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print -delete
 
 # --- checks: a missing piece fails the build here rather than on a user's machine -------------------------------
@@ -166,6 +166,16 @@ need '*/share/applications/fugue-app.desktop'
 runpath=$(readelf -d "$appdir/usr/bin/fugue" | grep -E 'RUNPATH|RPATH' || true)
 [[ -n $runpath ]] || die "usr/bin/fugue has no RUNPATH: the bundled libraries would not be found"
 [[ $runpath != *"$qt"* ]] || die "usr/bin/fugue still points at the build's Qt: $runpath"
+# `fugue` itself links no OpenSSL: a libcrypto.so.3 in its NEEDED list kept v0.1.0-test9 from starting on Fedora 45 (OpenSSL 4 only).
+needed=$(readelf -d "$appdir/usr/bin/fugue" | grep NEEDED || true)
+[[ ! $needed =~ \[lib(ssl|crypto)\.so ]] || die "usr/bin/fugue links libssl or libcrypto: it would not start on a host with another OpenSSL soname"
+# Nor any library or plugin bundled beside it: the OpenSSL files are deleted above, so one that names them would fail to
+# load on such a host just the same.
+while IFS= read -r -d '' elf; do
+  readelf -h "$elf" >/dev/null 2>&1 || continue
+  ! readelf -d "$elf" 2>/dev/null | grep NEEDED | grep -qE '\[lib(ssl|crypto)\.so' ||
+    die "${elf#"$appdir"/} links libssl or libcrypto: it would not load on a host with another OpenSSL soname"
+done < <(find "$appdir/usr" -type f -name '*.so*' -print0)
 # The bundled libvips is the one the app was built with, not a system copy of another version. linuxdeploy copies
 # a library under its soname (libvips.so.42), so the version is read from the file.
 vips_version=$(pkg-config --modversion vips-cpp)
