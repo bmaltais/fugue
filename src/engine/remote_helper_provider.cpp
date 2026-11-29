@@ -347,12 +347,16 @@ void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> repl
             uploads.append(file);
             inlineBytes -= file.size;
         }
-    if (uploads.isEmpty())
+    if (uploads.isEmpty() && !request.keepOutputs)
         return submitInline(request, false, std::move(reply));
     auto decide = [this, request, uploads, reply] {
+        JobRequest asked = request;
+        asked.keepOutputs = request.keepOutputs && m_operations.contains(QLatin1String("blob")); // an older helper keeps nothing: its files come here
+        if (uploads.isEmpty())
+            return submitInline(asked, false, reply);
         if (!m_operations.contains(QLatin1String("upload")))
-            return submitInline(request, true, reply); // a helper older than the upload: as before
-        startUpload(request, uploads, reply);
+            return submitInline(asked, true, reply); // a helper older than the upload: as before
+        startUpload(asked, uploads, reply);
     };
     if (m_described)
         return decide();
@@ -419,6 +423,8 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
     QJsonObject message{{"capability", request.capability}, {"params", params}, {"inputs", inputs}};
     if (!request.model.isEmpty())
         message.insert("model", request.model);
+    if (request.keepOutputs) // the next stages run there too: the stage files stay as blobs, and the result names them
+        message.insert("keep_outputs", true);
     post(QStringLiteral("submit"), message, std::move(answer), true);
 }
 
@@ -616,10 +622,12 @@ void RemoteHelperProvider::cancel(const QString &job, Reply<QString> reply) {
                      Result<QString>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
     if (found->status.isTerminal())
         return later(std::move(reply), Result<QString>(found->status.state));
-    if (const std::shared_ptr<Upload> upload = m_uploads.take(job)) { // its files are still going: the upload stops (the host keeps the part to resume)
+    if (const std::shared_ptr<Upload> upload = m_uploads.take(job)) { // its files are still going: the upload stops, and the host drops the part
         upload->cancelled->store(true);
         if (upload->inFlight)
             upload->inFlight->abort();
+        if (upload->next < upload->files.size() && !upload->files.at(upload->next).sha.isEmpty())
+            post(QStringLiteral("upload_cancel"), QJsonObject{{"id", upload->files.at(upload->next).sha}}, [](const Result<QJsonObject> &) {});
         JobStatus cancelled;
         cancelled.state = QStringLiteral("cancelled");
         change(job, cancelled);
@@ -727,7 +735,25 @@ void RemoteHelperProvider::fetch(const QString &id) {
         pending->outputs = outputs;
         pending->used = answer->value("used").toObject();
         pending->placed = outputs;
-        const auto isFile = [](const QJsonValue &value) { return value.isObject() && value.toObject().contains("file"); };
+        // A stage file the host kept (keep_outputs): not downloaded, named as kept there (engine/remote_data.h).
+        const auto keptOf = [this](const QJsonObject &file) {
+            return QJsonObject{{"remote", QJsonObject{{"instance", m_instance.name}, {"blob", file.value("blob").toString()}, {"size", file.value("size")}}},
+                               {"format", file.value("format")}};
+        };
+        static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+        const auto isKept = [](const QJsonValue &value) { return hex.match(value.toObject().value("blob").toString()).hasMatch(); };
+        for (auto it = pending->placed.begin(); it != pending->placed.end(); ++it) {
+            if (isKept(it.value())) {
+                it.value() = keptOf(it.value().toObject());
+            } else if (it.value().isArray()) {
+                QJsonArray list = it.value().toArray();
+                for (qsizetype k = 0; k < list.size(); ++k)
+                    if (isKept(list.at(k)))
+                        list.replace(k, keptOf(list.at(k).toObject()));
+                it.value() = list;
+            }
+        }
+        const auto isFile = [isKept](const QJsonValue &value) { return value.isObject() && value.toObject().contains("file") && !isKept(value); };
         for (auto it = outputs.begin(); it != outputs.end(); ++it) {
             if (isFile(it.value())) {
                 const QJsonObject file = it.value().toObject();
@@ -809,6 +835,68 @@ void RemoteHelperProvider::fetch(const QString &id) {
             });
         };
         (*step)();
+    });
+}
+
+void RemoteHelperProvider::keepBlobs(const QStringList &blobs, Reply<QStringList> reply) {
+    post(QStringLiteral("blob_keep"), QJsonObject{{"blobs", QJsonArray::fromStringList(blobs)}}, [blobs, reply](const Result<QJsonObject> &answer) {
+        if (!answer) {
+            if (answer.error().code == QLatin1String("not_found")) // a helper without blob_keep keeps none
+                return reply(Result<QStringList>(blobs));
+            return reply(Result<QStringList>(answer.errors()));
+        }
+        QStringList missing;
+        for (const QJsonValue &blob : answer->value("missing").toArray())
+            missing.append(blob.toString());
+        for (const QString &blob : blobs) // what the host did not name as had is missing too
+            if (!answer->value("have").toArray().contains(blob) && !missing.contains(blob))
+                missing.append(blob);
+        reply(Result<QStringList>(missing));
+    });
+}
+
+void RemoteHelperProvider::downloadBlob(const QString &blob, qint64 size, const QString &path, Reply<QString> reply) {
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+    if (!hex.match(blob).hasMatch() || size < 0 || size > kMaxDownloadBytes)
+        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("node_failed"), QStringLiteral("%1 named a kept file that cannot be fetched.").arg(m_options.where))));
+    if (!keyVerified())
+        return withKeyCheck([this, blob, size, path, reply] { downloadBlob(blob, size, path, reply); },
+                            [reply](const Error &error) { reply(Result<QString>(error)); });
+    auto file = std::make_shared<QFile>(path);
+    if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("node_failed"), QStringLiteral("Cannot write %1.").arg(path))));
+    // Streamed to the file as it comes, never whole in memory; a host that sends more than the size is cut off.
+    QNetworkReply *got = request(QStringLiteral("GET"), QStringLiteral("/fugue/v1/blob/%1").arg(blob), {});
+    auto written = std::make_shared<qint64>(0);
+    auto failedWrite = std::make_shared<bool>(false);
+    connect(got, &QNetworkReply::readyRead, got, [got, file, written, failedWrite, size] {
+        const QByteArray bytes = got->readAll();
+        *written += bytes.size();
+        if (*written > size || file->write(bytes) != bytes.size()) {
+            *failedWrite = true;
+            got->abort();
+        }
+    });
+    connect(got, &QNetworkReply::finished, this, [this, got, file, written, failedWrite, size, path, blob, reply] {
+        const int status = got->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 200 && !*failedWrite)
+            file->write(got->readAll());
+        got->deleteLater();
+        const bool flushed = file->flush();
+        file->close();
+        const QString failed = status == 401 || status == 403 ? QStringLiteral("the key was refused")
+                               : status == 404                ? QStringLiteral("it no longer has it")
+                               : status == 0                  ? got->errorString()
+                               : status != 200                ? QStringLiteral("HTTP %1").arg(status)
+                               : *failedWrite || !flushed     ? QStringLiteral("it sent more than %1 bytes, or %2 cannot be written").arg(size).arg(path)
+                               : QFileInfo(path).size() != size ? QStringLiteral("the file came short (%1 of %2 bytes)").arg(QFileInfo(path).size()).arg(size)
+                                                                : QString();
+        if (!failed.isEmpty()) {
+            QFile::remove(path);
+            return reply(Result<QString>(makeError(status == 404 ? QStringLiteral("blob_missing") : QStringLiteral("node_failed"),
+                                                   QStringLiteral("Cannot fetch the kept file %1 from %2: %3.").arg(blob.left(12), m_options.where, failed))));
+        }
+        reply(Result<QString>(path));
     });
 }
 

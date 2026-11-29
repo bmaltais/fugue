@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QHash>
@@ -30,6 +31,7 @@
 #include "engine/run_targets.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
+#include "engine/remote_data.h"
 
 namespace fugue {
 
@@ -82,7 +84,8 @@ void sortFinding(Error error, const QString &node, Errors &warnings, Errors &che
 
 const qint64 maxSeed = (1LL << 53) - 1; // the largest integer a workflow may hold (2.1)
 
-enum class Phase { Waiting, Ready, Running, Finished };
+// Checking: a cached result names stage files kept on a host, which is asked whether it still has them before the result is used.
+enum class Phase { Waiting, Ready, Checking, Running, Finished };
 
 struct NodeRun {
     QString path;
@@ -187,6 +190,8 @@ Result<Values> withFiles(const Values &outputs, const QString &workDir, FileHash
                 return saved.error();
             return Value(saved.value());
         }
+        if (isRemoteData(value)) // kept on its host: its hash is the blob's (engine/remote_data.h)
+            return value;
         if (value.isData()) {
             QJsonObject handle = value.json().toObject();
             const QString path = handle.value("path").toString();
@@ -660,7 +665,7 @@ private:
     void settleUndemanded() {
         bool failed = false;
         for (const NodeRun &n : std::as_const(m_nodes)) {
-            if (n.phase == Phase::Ready || n.phase == Phase::Running)
+            if (n.phase == Phase::Ready || n.phase == Phase::Checking || n.phase == Phase::Running)
                 return;
             failed = failed || n.state == NodeState::Error;
         }
@@ -908,8 +913,62 @@ private:
 
         const std::optional<Values> cached =
             m_dry ? m_env.cache->peek(n.key, *m_env.hashes) : m_env.cache->lookup(n.key, usedBy(n), *m_env.hashes);
-        if (cached)
-            return hit(n, *cached, NodeState::Cached);
+        if (cached) {
+            QList<QJsonObject> kept;
+            for (const Value &value : *cached)
+                remoteHandles(value, kept);
+            if (kept.isEmpty() || m_dry)
+                return hit(n, *cached, NodeState::Cached);
+            return checkKept(n, *cached, kept, hostGone);
+        }
+        missed(n, hostGone);
+    }
+
+    // A cached result whose stage files stay on the host that made them (engine/remote_data.h) is used only while that host is the same
+    // (the engine id of this node's selection) and still has every one; the host is asked (blob_keep, which leases them again for the
+    // next stage). Else the node runs again, with a warning that says why.
+    void checkKept(NodeRun &n, const Values &cached, const QList<QJsonObject> &kept, const std::optional<Errors> &hostGone) {
+        const auto again = [this](NodeRun &node, const QString &why, const std::optional<Errors> &gone) {
+            Error warning = nodeError(QStringLiteral("kept_result_missing"), why, QStringLiteral("The node runs again."));
+            warning.severity = Error::Severity::Warning;
+            warning.node = node.path;
+            m_outcome.errors.append(warning);
+            missed(node, gone);
+        };
+        if (hostGone) // a host that does not answer cannot hand over what it kept
+            return again(n, QStringLiteral("The result of %1 was kept on %2, which is not answering.").arg(n.path, n.selection->instance), hostGone);
+        QStringList blobs;
+        for (const QJsonObject &handle : kept) {
+            const QJsonObject remote = handle.value(QStringLiteral("remote")).toObject();
+            if (remote.value(QStringLiteral("engine")).toString() != n.selection->engine ||
+                remote.value(QStringLiteral("instance")).toString() != n.selection->instance)
+                return again(n, QStringLiteral("The result of %1 was kept on another host (or another pod) than %2.").arg(n.path, n.selection->instance), hostGone);
+            blobs.append(remote.value(QStringLiteral("blob")).toString());
+        }
+        n.phase = Phase::Checking;
+        const QPointer<Scheduler> self(this);
+        const QString path = n.path;
+        m_providers.at(n.instance).provider->keepBlobs(blobs, [self, path, cached, again](const Result<QStringList> &missing) {
+            if (!self)
+                return;
+            NodeRun &node = self->m_nodes[path];
+            if (node.phase != Phase::Checking)
+                return;
+            node.phase = Phase::Waiting;
+            if (self->m_cancel->load())
+                self->skip(node, QStringLiteral("cancelled"));
+            else if (!missing)
+                again(node, QStringLiteral("Cannot ask %1 for the result of %2 it kept: %3").arg(node.selection->instance, path, missing.error().message), std::nullopt);
+            else if (!missing->isEmpty())
+                again(node, QStringLiteral("%1 no longer has the result of %2 (it was removed to make room).").arg(node.selection->instance, path), std::nullopt);
+            else
+                self->hit(node, cached, NodeState::Cached);
+            self->advance();
+        });
+    }
+
+    // No cached result serves the node: it is placed to run.
+    void missed(NodeRun &n, const std::optional<Errors> &hostGone) {
         if (hostGone)
             return giveUp(n, *hostGone);
         if (m_dry)
@@ -1503,7 +1562,97 @@ private:
         if (!dir)
             return failed(n, dir.error());
         n.workDir = dir.value();
+        fetchKept(n);
+    }
 
+    // Before a node runs: each stage file it reads that is kept on a host (engine/remote_data.h) and that its job does not read on that
+    // same host is downloaded into its folder, checked against its hash, and read from there; then the node goes.
+    void fetchKept(NodeRun &n) {
+        QList<QJsonObject> kept;
+        for (const Value &value : std::as_const(n.inputs))
+            remoteHandles(value, kept);
+        QList<QJsonObject> fetch;
+        for (const QJsonObject &handle : std::as_const(kept)) {
+            const QJsonObject remote = handle.value(QStringLiteral("remote")).toObject();
+            const bool there = n.providerKernel && n.selection && remote.value(QStringLiteral("instance")).toString() == n.selection->instance &&
+                               remote.value(QStringLiteral("engine")).toString() == n.selection->engine;
+            if (!there && !std::any_of(fetch.cbegin(), fetch.cend(), [&](const QJsonObject &each) { return each.value("hash") == handle.value("hash"); }))
+                fetch.append(handle);
+        }
+        if (fetch.isEmpty())
+            return launch(n);
+        struct Pending {
+            QList<QJsonObject> handles;
+            QHash<QString, QString> files; // blob -> path here
+            int next = 0;
+        };
+        auto pending = std::make_shared<Pending>();
+        pending->handles = fetch;
+        const QPointer<Scheduler> self(this);
+        const QString path = n.path;
+        auto step = std::make_shared<std::function<void()>>();
+        std::weak_ptr<std::function<void()>> again = step;
+        *step = [self, path, pending, again] {
+            if (!self)
+                return;
+            NodeRun &node = self->m_nodes[path];
+            if (node.phase != Phase::Running)
+                return;
+            if (self->m_cancel->load())
+                return self->failed(node, nodeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")));
+            if (pending->next >= pending->handles.size()) {
+                for (Value &value : node.inputs)
+                    value = localized(value, pending->files);
+                return self->launch(node);
+            }
+            const QJsonObject handle = pending->handles.at(pending->next);
+            const QJsonObject remote = handle.value(QStringLiteral("remote")).toObject();
+            const QString host = remote.value(QStringLiteral("instance")).toString();
+            const QString blob = remote.value(QStringLiteral("blob")).toString();
+            int index = -1;
+            for (int i = 0; i < self->m_providers.size(); ++i)
+                if (self->m_providers.at(i).instance.name == host && self->m_providers.at(i).provider)
+                    index = i;
+            if (index < 0)
+                return self->failed(node, nodeError(QStringLiteral("provider_unreachable"),
+                                                    QStringLiteral("%1 reads a result kept on %2, which is not set up here any more.").arg(path, host),
+                                                    QStringLiteral("Run the node that made it again.")));
+            const QString file = QDir(node.workDir).filePath(QStringLiteral("kept-%1.bin").arg(blob.left(16)));
+            const QString hash = handle.value(QStringLiteral("hash")).toString();
+            const std::shared_ptr<std::function<void()>> next = again.lock();
+            self->m_providers.at(index).provider->downloadBlob(
+                blob, qint64(remote.value(QStringLiteral("size")).toDouble()), file, [self, path, pending, next, blob, hash](const Result<QString> &got) {
+                    if (!self)
+                        return;
+                    NodeRun &node = self->m_nodes[path];
+                    if (node.phase != Phase::Running)
+                        return;
+                    if (!got)
+                        return self->failed(node, got.error());
+                    // Its hash is checked off this thread (a stage file can be hundreds of MB).
+                    FileHashes *hashes = self->m_env.hashes;
+                    const QString local = got.value();
+                    Scheduler *me = self.data(); // the pool is waited for before the scheduler goes, as for every kernel
+                    me->m_pool.start([me, path, pending, next, blob, hash, hashes, local] {
+                        const bool same = hashes->hash(local) == hash;
+                        me->later([me, path, pending, next, blob, same, local] {
+                            NodeRun &node = me->m_nodes[path];
+                            if (node.phase != Phase::Running)
+                                return;
+                            if (!same)
+                                return me->failed(node, nodeError(QStringLiteral("node_failed"),
+                                                                  QStringLiteral("The kept file %1 came with other bytes than it was made with.").arg(blob.left(12))));
+                            pending->files.insert(blob, local);
+                            ++pending->next;
+                            (*next)();
+                        });
+                    });
+                });
+        };
+        (*step)();
+    }
+
+    void launch(NodeRun &n) {
         const NodeContext context = contextFor(n);
         const QString path = n.path;
         FileHashes *hashes = m_env.hashes;
@@ -1552,6 +1701,7 @@ private:
             return failed(n, nodeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")));
         JobRequest request = made.value();
         request.outputDir = n.workDir;
+        request.keepOutputs = keepsOutputs(n);
         n.job.clear();
         n.jobOver = false;
         n.progressFrom = request.progressFrom;
@@ -1565,6 +1715,26 @@ private:
             if (self)
                 self->submitted(path, job);
         });
+    }
+
+    // Whether every node that reads `n` runs on the same host (#735): each is a provider node pinned to `n`'s instance (its own pin, or
+    // the workflow's Run on), so `n`'s stage files may stay there and go to them by reference. A reader that runs anywhere else, a sink
+    // or no reader at all keeps the files coming here, as before. A guess about a reader that ends elsewhere costs a download, never a
+    // wrong result (startNode fetches a kept file for a job that does not run on its host).
+    bool keepsOutputs(const NodeRun &n) const {
+        if (!n.selection || n.selection->sharesFilesystem || n.instance < 0 || m_providers.at(n.instance).instance.address.isEmpty())
+            return false;
+        bool any = false;
+        for (const NodeRun &reader : m_nodes) {
+            if (!reader.dependencies.contains(n.path))
+                continue;
+            any = true;
+            const QString pin = !reader.node->provider.isEmpty() ? reader.node->provider
+                                : reader.node->runOn != QLatin1String("local") ? reader.node->runOn : QString();
+            if (!reader.providerKernel || pin != n.selection->instance)
+                return false;
+        }
+        return any;
     }
 
     void submitted(const QString &path, const Result<QString> &job) {
@@ -1641,7 +1811,13 @@ private:
                 later([this, path, request] { submit(path, request); });
                 return;
             }
-            const Result<Values> outputs = filed(guarded<Values>([&] { return kernel->outputs(context, selection, job); }),
+            const Result<Values> outputs = filed(guarded<Values>([&]() -> Result<Values> {
+                                                     Result<Values> made = kernel->outputs(context, selection, job);
+                                                     if (made) // a stage file kept on the host is named with the host's engine id
+                                                         for (Value &value : made.value())
+                                                             value = stampedRemote(value, selection.engine);
+                                                     return made;
+                                                 }),
                                                  context.workDir, *hashes);
             later([this, path, outputs] { returned(path, outputs); });
         });

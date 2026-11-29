@@ -121,6 +121,12 @@ Provider::~Provider() = default;
 
 void Provider::shutdown(Reply<Nothing> reply) { later(std::move(reply), Result<Nothing>(Nothing{})); }
 
+void Provider::keepBlobs(const QStringList &blobs, Reply<QStringList> reply) { later(std::move(reply), Result<QStringList>(blobs)); }
+
+void Provider::downloadBlob(const QString &blob, qint64, const QString &, Reply<QString> reply) {
+    later(std::move(reply), Result<QString>(makeError(QStringLiteral("not_found"), QStringLiteral("This provider keeps no result %1.").arg(blob))));
+}
+
 void Provider::deliverLater(std::function<void()> deliver) {
     QTimer::singleShot(0, this, std::move(deliver));
 }

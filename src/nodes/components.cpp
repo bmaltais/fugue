@@ -52,6 +52,7 @@
 #include "engine/model_library.h"
 #include "engine/model_inspect.h"
 #include "engine/model_shape.h"
+#include "engine/remote_data.h"
 #include "engine/vips.h"
 #include "nodes/denoise_cut.h"
 #include "nodes/detail_ops.h"
@@ -436,10 +437,9 @@ struct LatentMeta {
     }
 };
 
-// A data value's file as a job input ({"path"}).
-QJsonObject fileOf(const Value &data) {
-    return QJsonObject{{"path", data.json().toObject().value(QStringLiteral("path")).toString()}};
-}
+// A data value's file as a job input: {"path"}, or {"blob"} for one its host kept (engine/remote_data.h; the scheduler downloads it
+// first for a job that does not run there).
+QJsonObject fileOf(const Value &data) { return jobFileOf(data); }
 
 // The file the helper wrote for `output`, or node_failed.
 Result<QString> written(const JobResult &result, const QString &output) {
@@ -460,13 +460,13 @@ QJsonObject dataHandle(const QString &type, const QString &path, const QJsonObje
 // A latent the helper wrote for a stage of `model`, of the size (and for a video, the length and
 // rate) `size` says.
 Result<Values> latentOutput(const JobResult &result, const LatentMeta &size, const QJsonValue &model) {
-    const Result<QString> path = written(result, QStringLiteral("latent"));
-    if (!path)
-        return path.errors();
     LatentMeta made = size;
     made.model = model.toObject();
     made.empty = false;
-    return Values{{QStringLiteral("latent"), Value(dataHandle(kLatentType, path.value(), made.toJson()))}};
+    const Result<QJsonObject> handle = dataFromResult(result, QStringLiteral("latent"), kLatentType, made.toJson());
+    if (!handle)
+        return handle.errors();
+    return Values{{QStringLiteral("latent"), Value(handle.value())}};
 }
 
 // A file the helper reads (stb_image: PNG or JPEG, which ignores EXIF orientation): the
@@ -1106,9 +1106,6 @@ public:
     }
 
     Result<Values> outputs(const NodeContext &context, const Selection &, const JobResult &result) override {
-        const Result<QString> path = written(result, QStringLiteral("conditioning"));
-        if (!path)
-            return path.errors();
         QJsonObject descriptor;
         // The first frame goes on the conditioning with the clip it was made for, so the Sampler
         // sends the same ones (Wan 2.2 TI2V starts its sampling from the frame).
@@ -1131,7 +1128,10 @@ public:
             for (auto it = format.begin(); it != format.end(); ++it)
                 descriptor.insert(it.key(), it.value());
         }
-        return Values{{QStringLiteral("conditioning"), Value(dataHandle(kConditioningType, path.value(), descriptor))}};
+        const Result<QJsonObject> handle = dataFromResult(result, QStringLiteral("conditioning"), kConditioningType, descriptor);
+        if (!handle)
+            return handle.errors();
+        return Values{{QStringLiteral("conditioning"), Value(handle.value())}};
     }
 
 private:

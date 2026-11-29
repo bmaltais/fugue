@@ -16,7 +16,10 @@
 //   {"blob": sha256, "format"}. The host keeps blobs by content, so the same file is sent once. Such a
 //   submit answers at once with a job id of this provider ("upload-N"); the job is "running" with stage
 //   "uploading" and a message ("Sending 245 MB to gx10…") until the host has it, and cancel stops the
-//   upload. A host without "upload" gets everything inline, as before.
+//   upload (and sends upload_cancel). A host without "upload" gets everything inline, as before.
+// - A job with JobRequest::keepOutputs, on a host whose describe lists "blob", is sent with "keep_outputs": its stage files stay there
+//   and the result names each as {"remote": {"instance", "blob", "size"}, "format"}, not downloaded (engine/remote_data.h).
+//   keepBlobs and downloadBlob are the scheduler's way to check them and to take one here after all.
 // - There is no stream: status is polled, and statusChanged is emitted as it changes. The result's
 //   files are downloaded with `GET <address>/fugue/v1/result/<job>/<i>` into the job's outputDir,
 //   so the JobResult has {"path", "format"} entries exactly as the local helper's.
@@ -89,6 +92,10 @@ public:
     virtual void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply);
     virtual void fetchStatus(const QString &name, Reply<QJsonObject> reply);
     void fetchCancel(const QString &name, Reply<QJsonObject> reply);
+    // Kept results (#735, engine/remote_data.h): `blob_keep` (which the host no longer has; the rest leased again) and
+    // `GET blob/<sha>`, streamed into `path`. A helper without them has none.
+    void keepBlobs(const QStringList &blobs, Reply<QStringList> reply) override;
+    void downloadBlob(const QString &blob, qint64 size, const QString &path, Reply<QString> reply) override;
     // Inputs at least this large go by upload when the host has it (8 MB); tests may lower it.
     void setUploadThreshold(qint64 bytes) { m_uploadThreshold = bytes; }
 

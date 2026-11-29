@@ -271,7 +271,21 @@ door every request goes through: the key, the idle clock, the chunk size before 
 | `POST /fugue/v1/upload_chunk?id=<id>&offset=<n>`, the raw bytes, `Content-Type: application/octet-stream` | `{"id", "received", "size"}`. At most `chunk_most` bytes (32 MB; more is 413 before the body is read); the offset must be the bytes received so far, else 409 `upload_offset`. A form content type is refused by the HTTP layer (413) |
 | `POST /fugue/v1/upload_status` `{"id"}` | `{"id", "state": "receiving" \| "done", "received", "size"}`, or 404: where to resume |
 | `POST /fugue/v1/upload_end` `{"id"}` | `{"id", "state": "done", "blob", "size"}`; `upload_incomplete` before every byte is there; `upload_hash_mismatch` removes the part |
-| `POST /fugue/v1/upload_cancel` `{"id"}` | `{"id", "state": "cancelled"}`; the part is removed |
+| `POST /fugue/v1/upload_cancel` `{"id"}` | `{"id", "state": "cancelled"}`; the part is removed (Fugue sends it when a run is cancelled) |
+| `POST /fugue/v1/blob_keep` `{"blobs": [sha256, ...], "minutes"?: 30}` | `{"have": [...], "missing": [...]}`; each blob it has is leased for that long (at most a day) |
+| `GET /fugue/v1/blob/<sha256>` | the blob's bytes, streamed (`application/octet-stream`); 404 when it is not here |
+
+A chunk needs a `Content-Length` (411 without one, so a chunked body cannot be read up to the server's 512 MB before the size check).
+
+### Kept outputs (results by reference)
+
+A `submit` with `"keep_outputs": true` keeps the job's stage files (`conditioning`, `latent`; never a picture or a video) in the same
+store when the job ends: hard-linked from the job's work dir, or copied and hashed in one pass when that is on another file system
+(the work dir is under `TMPDIR`), on the job's worker thread. The result's entry then carries `"blob": sha256` beside `file`, `format`
+and `size`, and Fugue does not download it: the next stage on this host names it as `{"blob"}`. A kept output is leased for 30 minutes
+against eviction; `blob_keep` renews the lease and says which blobs are still here (Fugue asks before it serves a cached result that
+names one, and runs the node again for a missing one). `GET blob/<sha>` hands a kept output over when a node on Fugue's machine needs it.
+`describe` lists `blob` in `operations` for these three.
 
 - **Storage:** `--upload-dir DIR` (default `$XDG_CACHE_HOME/fugue/helper-uploads`, else `~/.cache/fugue/helper-uploads`; in the
   container that is the container's own disk, not the volume), a folder of its own (refused when it is, holds or lies in a `--models`
@@ -280,9 +294,12 @@ door every request goes through: the key, the idle clock, the chunk size before 
   off (inline only, and `describe` does not list them).
 - **Quota:** `--upload-max GB` (default 20) for blobs and parts together, and the disk keeps the smaller of 4 GB and 5% free. Room for
   the whole size is made at `upload_begin` by removing the blobs used longest ago (a job's use and a begin of the same content count as use)
-  that no queued or running job holds; else `upload_quota`. Only files the store named are removed. At most 4 uploads at once (`upload_busy`).
+  that no queued or running job holds and no lease keeps, after the parts no upload owns (oldest first); else `upload_quota`. Only files
+  the store named are removed. A part is written with `O_NOFOLLOW` and synced before it becomes a blob.
 - **Resume:** a part untouched for a day is removed (one found at start: an hour). A helper that restarted takes up a part from its end:
-  `upload_begin` again hashes what is there and answers `received`.
+  `upload_begin` again hashes what is there (outside the store's lock) and answers `received`.
+- **Slots:** when all 4 are taken, the upload untouched longest, if for 2 minutes or more, gives its slot to the new one; its part stays
+  (counted, and the first thing removed to make room), and a later `upload_begin` resumes it.
 - **Idle stop:** every upload request counts as activity (each chunk restarts the clock), and `upload_begin` is refused (503
   `pod_ending`) while the pod is being ended.
 - `describe` lists `upload` in `operations` and carries `"upload": {"chunk_most", "quota_bytes", "free_bytes", "used_bytes"}`, so Fugue

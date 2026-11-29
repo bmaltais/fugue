@@ -261,6 +261,8 @@ private slots:
         spin([] { return false; }, 100);
         QCOMPARE(host.chunks, 3);
         QCOMPARE(host.count("upload_end") + host.count("submit"), 0);
+        QCOMPARE(host.count("upload_cancel"), 1); // the host drops the part: an abandoned upload holds no slot
+        QCOMPARE(host.last("upload_cancel").value("id").toString(), shaOfFile(path));
     }
 
     // A chunk the host lost: the provider asks where the host is and goes on from there.

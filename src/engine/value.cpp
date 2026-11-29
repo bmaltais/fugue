@@ -37,8 +37,10 @@ QJsonValue jsonIdentity(const QJsonValue &value) {
     QJsonObject object = value.toObject();
     if (object.contains("resource"))
         return QJsonObject{{"resource", resourceIdentity(object)}};
-    if (object.contains("data"))
+    if (object.contains("data")) { // the content, not where it lies: here (path) or kept on a host (remote, engine/remote_data.h)
         object.remove("path");
+        object.remove("remote");
+    }
     return object;
 }
 
