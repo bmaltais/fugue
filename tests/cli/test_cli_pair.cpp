@@ -193,7 +193,7 @@ private slots:
         for (const QString &folder : {tag, QStringLiteral("helper-main")}) {
             QDir().mkpath(m_dir.filePath("releases/" + folder));
             fugue_test::writeExecutable(m_dir.filePath("releases/" + folder + "/SHA256SUMS"), sums);
-            fugue_test::writeExecutable(m_dir.filePath("releases/" + folder + "/SHA256SUMS.sig"), signer.sign(sums));
+            fugue_test::writeExecutable(m_dir.filePath("releases/" + folder + "/SHA256SUMS.sig"), signer.sign(sums, folder));
         }
         outcome = fugue(pair);
         QCOMPARE(outcome.firstError().value("code").toString(), QStringLiteral("release_unverified"));

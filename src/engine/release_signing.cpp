@@ -130,7 +130,7 @@ Result<QMap<QString, QString>> parseSha256Sums(const QByteArray &text) {
     return sums;
 }
 
-Result<QMap<QString, QString>> verifySignedSums(const QByteArray &sums, const QByteArray &signature, const QByteArray &publicKeyPem) {
+Result<QMap<QString, QString>> verifySignedSums(const QByteArray &sums, const QByteArray &signature, const QByteArray &publicKeyPem, const QString &tag) {
     const QByteArray trimmed = signature.trimmed();
     const auto decoded = QByteArray::fromBase64Encoding(trimmed, QByteArray::AbortOnBase64DecodingErrors);
     if (trimmed.isEmpty())
@@ -141,13 +141,15 @@ Result<QMap<QString, QString>> verifySignedSums(const QByteArray &sums, const QB
     std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(bio ? PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr) : nullptr, &EVP_PKEY_free);
     if (!key || EVP_PKEY_id(key.get()) != EVP_PKEY_ED25519)
         return Result<QMap<QString, QString>>(unverified(QStringLiteral("This Fugue build carries no Ed25519 release signing key, so it cannot check a download."), hintToBuild()));
+    // What was signed: the tag the set belongs to, a newline, the file.
+    const QByteArray message = tag.toUtf8() + '\n' + sums;
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
     // Ed25519 signs the message itself: no digest is named, and the one-shot call is the only one it takes.
     const bool good = context && EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, key.get()) == 1 &&
                       EVP_DigestVerify(context.get(), reinterpret_cast<const unsigned char *>(decoded.decoded.constData()), size_t(decoded.decoded.size()),
-                                       reinterpret_cast<const unsigned char *>(sums.constData()), size_t(sums.size())) == 1;
+                                       reinterpret_cast<const unsigned char *>(message.constData()), size_t(message.size())) == 1;
     if (!good)
-        return Result<QMap<QString, QString>>(unverified(QStringLiteral("The signature of SHA256SUMS does not verify with this Fugue's release key: the file was changed, or signed with another key."),
+        return Result<QMap<QString, QString>>(unverified(QStringLiteral("The signature of SHA256SUMS does not verify with this Fugue's release key as the files of %1: they were changed, belong to another release, or were signed with another key.").arg(tag),
                                                          hintToBuild()));
     return parseSha256Sums(sums);
 }
@@ -168,7 +170,8 @@ Result<HelperMainManifest> parseHelperMainManifest(const QByteArray &bytes) {
     return manifest;
 }
 
-Result<SignedRelease> fetchSignedRelease(const QString &base, const QString &label, bool withManifest, const QByteArray &publicKeyPem, const std::function<bool()> &cancelled) {
+Result<SignedRelease> fetchSignedRelease(const QString &base, const QString &tag, const QString &label, bool withManifest, const QByteArray &publicKeyPem,
+                                         const std::function<bool()> &cancelled) {
     const QUrl baseUrl(base);
     if (!baseUrl.isValid() || !allowedBase(baseUrl))
         return Result<SignedRelease>(makeError(QStringLiteral("usage"), QStringLiteral("%1 is not an https address to download a release from.").arg(base)));
@@ -190,7 +193,7 @@ Result<SignedRelease> fetchSignedRelease(const QString &base, const QString &lab
         return Result<SignedRelease>(sums.errors());
     if (!get(QStringLiteral("SHA256SUMS.sig"), &signature))
         return Result<SignedRelease>(signature.errors());
-    const Result<QMap<QString, QString>> verified = verifySignedSums(sums.value(), signature.value(), publicKeyPem);
+    const Result<QMap<QString, QString>> verified = verifySignedSums(sums.value(), signature.value(), publicKeyPem, tag);
     if (!verified)
         return Result<SignedRelease>(verified.errors());
     SignedRelease release;

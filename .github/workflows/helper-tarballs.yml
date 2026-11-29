@@ -8,7 +8,7 @@ name: Helper tarballs
 # helper-image.yml verifies before it builds an image from one); release-sums.yml then writes and signs
 # the SHA256SUMS that install.sh and `fugue pair` read;
 # a pull request that changes the script or this file builds them without uploading. A push to main that changes what the cache
-# holds builds and saves the compiler cache (a warm run, docs/ci.md, with no start check) and, with a manual run on main, publishes
+# holds builds and saves the compiler cache (a warm run, docs/ci.md, with the Vulkan and CPU start check) and, with a manual run on main, publishes
 # the rolling build: the `helper-main` pre-release gets the four tarballs, helper-main.json (the commit and its engine pins) and a
 # signed SHA256SUMS of them, replacing what it had (`fugue pair --from-main`, Fugue's host updates; docs/release.md).
 on:
@@ -123,8 +123,9 @@ jobs:
           tar --zstd -tvf dist/fugue-helper-${{ matrix.backend }}-x86_64-linux.tar.zst
 
       - name: "Start it in a clean Ubuntu 22.04 (no GPU: the helper's own HTTP checks, which need no model)"
-        # The CUDA helper needs the host's driver (libcuda.so.1) to start; its link check is in bin/package-helper.
-        if: matrix.backend != 'cuda' && (github.event_name != 'push' || github.ref_type == 'tag')
+        # The CUDA helper needs the host's driver (libcuda.so.1) to start; its link check is in bin/package-helper. Also on a push to
+        # main: the helper-main job publishes what this checks (a few minutes, for vulkan and cpu only).
+        if: matrix.backend != 'cuda'
         run: |
           docker run --rm -v "$PWD:/w" -w /w ubuntu:22.04 bash -c '
             set -euo pipefail
@@ -200,6 +201,10 @@ jobs:
     # A push to main and a manual run on main: not the weekly run (the same commit again), never a pull request or a tag.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    # A manual run and a push run never interleave their uploads and the tag move: one publish at a time, none cancelled.
+    concurrency:
+      group: helper-main-publish
+      cancel-in-progress: false
     permissions:
       contents: write # the pre-release and its tag (this job only)
     steps:
@@ -222,7 +227,7 @@ jobs:
         # The key is in this step's environment only; the script writes it to a 0600 file, removes it, and never prints it.
         env:
           FUGUE_RELEASE_SIGNING_KEY: ${{ secrets.FUGUE_RELEASE_SIGNING_KEY }}
-        run: packaging/sign-sums.sh dist/SHA256SUMS
+        run: packaging/sign-sums.sh dist/SHA256SUMS helper-main
       - name: Replace the pre-release's files
         # The tag follows the commit (a push with this job's token starts no workflow). The tarballs and the manifest go first and the
         # signed SHA256SUMS last: a download in between finds a tarball its old SHA256SUMS does not list, which Fugue refuses.

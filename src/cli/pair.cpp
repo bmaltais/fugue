@@ -258,7 +258,7 @@ Reply pairHost(const Command &command, Context &context) {
             context.log(fromMain ? QStringLiteral("Checking the signature of the helper-main build's SHA256SUMS...")
                                  : QStringLiteral("Checking the signature of release %1's SHA256SUMS...").arg(tag));
         const Result<SignedRelease> signedSums = fromMain ? fetchHelperMain(thisFugueEnginePins(), false, releasePublicKeyPem(), [] { return stopRequested(); })
-                                                          : fetchSignedRelease(releaseDownloadBase(tag), QStringLiteral("release %1").arg(tag), false, releasePublicKeyPem(),
+                                                          : fetchSignedRelease(releaseDownloadBase(tag), tag, QStringLiteral("release %1").arg(tag), false, releasePublicKeyPem(),
                                                                                [] { return stopRequested(); });
         if (!signedSums)
             return Reply::failure(signedSums.errors());

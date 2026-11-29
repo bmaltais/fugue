@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: write
+      attestations: read # the helper tarballs' build provenance, checked before signing
     steps:
       - uses: actions/checkout@v7
       - name: Wait for every asset, then write SHA256SUMS once
@@ -43,11 +44,27 @@ jobs:
           done
           echo "the release never held every asset (see the list above); fix the failed job and rerun this one"
           exit 1
+      - name: Check the helper tarballs are the ones helper-tarballs.yml built for this tag
+        # The signature vouches for what it signs, so a tarball swapped on the release while it was assembled must not be signed: each
+        # helper tarball's build provenance (attested by helper-tarballs.yml on this tag) is verified, and its bytes must be its line.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work/helpers
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'fugue-helper-*-linux.tar.zst' --dir work/helpers
+          cd work/helpers
+          grep -E '  fugue-helper-[a-z]+-[a-z0-9_]+-linux\.tar\.zst$' ../parts/SHA256SUMS > lines
+          [[ $(wc -l < lines) == "$(find . -name '*.tar.zst' | wc -l)" ]] || { echo "SHA256SUMS and the release disagree on the helper tarballs"; exit 1; }
+          sha256sum -c lines
+          for f in ./*.tar.zst; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/helper-tarballs.yml@refs/tags/$GITHUB_REF_NAME" --source-ref "refs/tags/$GITHUB_REF_NAME"
+          done
       - name: Sign SHA256SUMS
         # The key is in this step's environment only; the script writes it to a 0600 file, removes it, and never prints it.
         env:
           FUGUE_RELEASE_SIGNING_KEY: ${{ secrets.FUGUE_RELEASE_SIGNING_KEY }}
-        run: packaging/sign-sums.sh work/parts/SHA256SUMS
+        run: packaging/sign-sums.sh work/parts/SHA256SUMS "$GITHUB_REF_NAME"
       - name: Upload SHA256SUMS and its signature
         env:
           GH_TOKEN: ${{ github.token }}

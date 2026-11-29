@@ -61,7 +61,7 @@ class TestHelperUpdate : public QObject {
         github.put(tag, asset, tarball);
         github.put(tag, QStringLiteral("helper-main.json"), manifest);
         github.put(tag, QStringLiteral("SHA256SUMS"), sums);
-        github.put(tag, QStringLiteral("SHA256SUMS.sig"), m_signer->sign(sums));
+        github.put(tag, QStringLiteral("SHA256SUMS.sig"), m_signer->sign(sums, tag));
     }
 
     QString hostProgramSays() const {

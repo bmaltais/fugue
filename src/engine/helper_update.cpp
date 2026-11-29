@@ -70,7 +70,7 @@ QString helperUpdateHint(const ProviderInstance &instance) {
 }
 
 Result<SignedRelease> fetchHelperMain(const EnginePins &pins, bool requireMatch, const QByteArray &publicKeyPem, const std::function<bool()> &cancelled, const QString &base) {
-    Result<SignedRelease> main = fetchSignedRelease(base.isEmpty() ? releaseDownloadBase(QString::fromLatin1(kHelperMainTag)) : base,
+    Result<SignedRelease> main = fetchSignedRelease(base.isEmpty() ? releaseDownloadBase(QString::fromLatin1(kHelperMainTag)) : base, QString::fromLatin1(kHelperMainTag),
                                                     QStringLiteral("helper-main pre-release"), true, publicKeyPem, cancelled);
     if (!main)
         return main;
@@ -94,7 +94,8 @@ Result<SignedRelease> fetchHelperMain(const EnginePins &pins, bool requireMatch,
 Result<SignedRelease> fetchHelperUpdateSource(const QString &releaseTag, const EnginePins &pins, const QByteArray &publicKeyPem, const std::function<bool()> &cancelled,
                                               const QString &mainBase, const QString &releaseBase) {
     if (!releaseTag.isEmpty())
-        return fetchSignedRelease(releaseBase.isEmpty() ? releaseDownloadBase(releaseTag) : releaseBase, QStringLiteral("release %1").arg(releaseTag), false, publicKeyPem, cancelled);
+        return fetchSignedRelease(releaseBase.isEmpty() ? releaseDownloadBase(releaseTag) : releaseBase, releaseTag, QStringLiteral("release %1").arg(releaseTag), false, publicKeyPem,
+                                  cancelled);
     return fetchHelperMain(pins, true, publicKeyPem, cancelled, mainBase);
 }
 

@@ -159,8 +159,8 @@ public:
         QProcess::execute(QStringLiteral("openssl"), {QStringLiteral("pkey"), QStringLiteral("-in"), m_key, QStringLiteral("-pubout"), QStringLiteral("-out"), m_public});
     }
     QByteArray publicPem() const { return readAll(m_public); }
-    // The .sig of `sums`, as CI writes it, or empty when the script refused.
-    QByteArray sign(const QByteArray &sums) const {
+    // The .sig of `sums` as the set of `tag`, as CI writes it, or empty when the script refused.
+    QByteArray sign(const QByteArray &sums, const QString &tag) const {
         const QString file = m_dir + QStringLiteral("/SHA256SUMS");
         QFile::remove(file + QStringLiteral(".sig"));
         QFile out(file);
@@ -173,7 +173,7 @@ public:
         env.insert(QStringLiteral("FUGUE_RELEASE_SIGNING_KEY"), QString::fromLatin1(readAll(m_key)));
         env.insert(QStringLiteral("FUGUE_RELEASE_PUBLIC_KEY"), m_public);
         script.setProcessEnvironment(env);
-        script.start(QStringLiteral("bash"), {sourceDir() + QStringLiteral("/packaging/sign-sums.sh"), file});
+        script.start(QStringLiteral("bash"), {sourceDir() + QStringLiteral("/packaging/sign-sums.sh"), file, tag});
         script.waitForFinished(30000);
         return script.exitCode() == 0 ? readAll(file + QStringLiteral(".sig")) : QByteArray();
     }

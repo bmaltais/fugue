@@ -1,7 +1,8 @@
 #pragma once
 
 // Signed helper downloads (spec 8.7, docs/release.md). A release (a v* tag) and the rolling `helper-main` pre-release each hold a
-// SHA256SUMS and SHA256SUMS.sig: the base64 of a raw Ed25519 signature over the exact bytes of SHA256SUMS, made in CI with the key
+// SHA256SUMS and SHA256SUMS.sig: the base64 of a raw Ed25519 signature over "<tag>\n" and then the exact bytes of SHA256SUMS (the
+// tag binds the set to its release: a helper-main set served as a release, or an older set under another tag, fails), made in CI with the key
 // whose public half is packaging/release-signing-public.pem, compiled into this build. Fugue downloads both here, verifies the
 // signature with OpenSSL (EVP, Ed25519), and only then trusts the sha256 lines; the host checks the tarball it downloads against the
 // line of its asset. An asset swapped on GitHub, or a SHA256SUMS edited without the key, is refused.
@@ -24,10 +25,10 @@ QByteArray releasePublicKeyPem();
 // that shape fails the whole file: a signed file that does not parse is not half trusted.
 Result<QMap<QString, QString>> parseSha256Sums(const QByteArray &text);
 
-// Checks `signature` (SHA256SUMS.sig: base64 of 64 raw bytes, whitespace allowed around it) over exactly `sums` with the PEM public
-// key, then parses `sums`. Errors are `release_unverified`: a missing or malformed signature, a key that is not Ed25519, a signature
+// Checks `signature` (SHA256SUMS.sig: base64 of 64 raw bytes, whitespace allowed around it) over "<tag>\n" + exactly `sums` with the
+// PEM public key, `tag` the release Fugue expects (v0.1.0, helper-main), then parses `sums`. Errors are `release_unverified`: a missing or malformed signature, a key that is not Ed25519, a signature
 // that does not verify (a changed file or another key).
-Result<QMap<QString, QString>> verifySignedSums(const QByteArray &sums, const QByteArray &signature, const QByteArray &publicKeyPem);
+Result<QMap<QString, QString>> verifySignedSums(const QByteArray &sums, const QByteArray &signature, const QByteArray &publicKeyPem, const QString &tag);
 
 // helper-main.json, the rolling build's record: the commit it was built from, the engine fork and ggml pins of that commit, the date.
 struct HelperMainManifest {
@@ -51,11 +52,12 @@ struct SignedRelease {
     std::optional<HelperMainManifest> main;
 };
 
-// Downloads <base>/SHA256SUMS and <base>/SHA256SUMS.sig (and <base>/helper-main.json with `withManifest`), here, and verifies them.
+// Downloads <base>/SHA256SUMS and <base>/SHA256SUMS.sig (and <base>/helper-main.json with `withManifest`), here, and verifies them as
+// the set of `tag`.
 // `base` is https (a redirect may not leave https), or, for tests, http to a loopback address or file://. Blocking: it runs its own
 // event loop, so it works on any thread. `cancelled` is polled. Errors: `release_unverified` (no signature, a bad one, a manifest
 // that does not match its line) and `download_failed` (a file that cannot be fetched).
-Result<SignedRelease> fetchSignedRelease(const QString &base, const QString &label, bool withManifest,
+Result<SignedRelease> fetchSignedRelease(const QString &base, const QString &tag, const QString &label, bool withManifest,
                                          const QByteArray &publicKeyPem = releasePublicKeyPem(), const std::function<bool()> &cancelled = {});
 
 } // namespace fugue

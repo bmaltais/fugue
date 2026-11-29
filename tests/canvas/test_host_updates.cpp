@@ -39,7 +39,7 @@ class TestHostUpdates : public QObject {
         m_github->put(tag, asset, tarball);
         m_github->put(tag, QStringLiteral("helper-main.json"), manifest);
         m_github->put(tag, QStringLiteral("SHA256SUMS"), sums);
-        m_github->put(tag, QStringLiteral("SHA256SUMS.sig"), m_signer->sign(sums));
+        m_github->put(tag, QStringLiteral("SHA256SUMS.sig"), m_signer->sign(sums, tag));
     }
 
     QString hostProgramSays() const {

@@ -19,7 +19,9 @@ every scope, so a cache saved by a pull request is read by that branch alone and
   - `helper-tarballs.yml`: `helper/**` (minus `.md`, `smoke-http.sh`, `fugue-helper.service`), `bin/package-helper`. It builds the
     x86_64 tarballs and the aarch64 CUDA one (`build-aarch64`, an arm runner; it was `package.yml`'s `helper-aarch64` until
     2026-11-29). **The one warm run that uploads:** its `helper-main` job publishes the build to the `helper-main` pre-release
-    (docs/release.md), so the artifacts are kept on a push to main too; the start check is still skipped.
+    (docs/release.md), so the artifacts are kept on a push to main too, and the Vulkan and CPU tarballs' start check runs before it
+    publishes (a few minutes). The publish job has its own concurrency group (`helper-main-publish`, never cancelled), so a manual
+    run and a push run never interleave their uploads.
   - `appimage.yml`: `packaging/appimage/**` (minus `.md`), `CMakeLists.txt`, `bin/build*`.
 
   A change under `src/**` or `tests/**` starts no warm run: ccache is content-addressed, so a tag may start from a cache up to a
