@@ -18,7 +18,8 @@ what to do when something goes wrong. The exact rules are in the [spec](../spec.
 | **Paired helper** | A helper that runs all the time as a service on a machine on your tailnet. | Tailscale, systemd, an NVIDIA GPU. | Your machine. |
 | **RunPod** | A GPU pod rented from RunPod, which you start and stop. | A RunPod account with credit, and its API key. | Billed per second while the pod is up. |
 
-SSH hosts are new on main: they are not in v0.1.0-test8 or earlier releases. Settings also offers an **Omarchy
+SSH hosts, signed helper downloads and host updates are new on main: the installed v0.1.0-test8 does not have
+them yet; they come in the next release. Settings also offers an **Omarchy
 host** (the model servers of another machine paired through omarchy-local-ai) and a **Fugue helper** at an address
 and key you set up yourself ([helper/README.md](../../helper/README.md#paired-host---serve-http)).
 
@@ -120,9 +121,11 @@ A run never starts a pod: a run placed on RunPod with no pod up stops with "Star
   RunPod needs at least an hour of credit on the account to start one.
 - **Stop** ends the pod and its billing. The network volume, and the models on it, are kept. A stopped pod is
   ended, not paused: the next **Start** makes a new pod.
-- The budget and the idle time end the pod for you, but only while a Fugue window is open (or when `fugue runpod
-  status` runs). With Fugue closed, a pod may keep billing: Stop it when you are done. Quitting Fugue with a pod up asks: **Stop it and quit** (the
-  default), or **Keep it running and quit**.
+- Three things end a pod for you. Fugue's **Stop when idle** and **Budget per session** work only while a Fugue
+  window is open (or when a `fugue runpod` command runs). The pod's own helper also ends the pod after 15 minutes
+  with no job, even with Fugue closed, when RunPod gives the pod its key (`RUNPOD_API_KEY` and `RUNPOD_POD_ID`,
+  which RunPod normally sets). **Stop** is still the sure way: press it when you are done.
+- Quitting Fugue with a pod up asks: **Stop it and quit** (the default), or **Keep it running and quit**.
 - The network volume costs money each month until you delete it at RunPod.
 
 ### From the command line
@@ -159,8 +162,31 @@ host's loopback, reached through the ssh tunnel, with a new key for each session
 
 ### Install the helper on the host
 
-By hand, from the release of your Fugue (the tag, such as `v0.1.0-test8`; `fugue --version` says which). On the
-host:
+The one-command way is `fugue pair --ssh <host>`. It reads the host, shows every command it will run there and asks
+once, installs the helper in `~/.local/lib/fugue`, adds the host to your providers, and prints what **Test** prints:
+
+```sh
+fugue pair --ssh gpu-box --cache ~/fugue-cache       # install your Fugue's release helper and add the host
+fugue pair --ssh gpu-box --from-main                 # the rolling helper-main build instead (for a Fugue built from main)
+fugue pair --ssh gpu-box --upgrade                   # install this Fugue's helper again, keep the settings
+fugue pair --ssh gpu-box --remove [--uninstall]      # remove the entry here (and the helper there)
+```
+
+- **Where the helper comes from.** A packaged Fugue downloads its own release's helper (`--from-release`, the
+  default there); a Fugue built from source builds it on the host (`--build`, the default there: the CUDA toolkit,
+  cmake and bash on the host, an hour or more the first time). `--from-main` takes the helper-main pre-release,
+  rebuilt from main whenever the helper changes; if its engine build is not your Fugue's, it installs with a
+  warning and the nodes run one at a time.
+- **Signed.** The prebuilt helpers are CUDA only: `fugue-helper-cuda-x86_64-linux` and, for a DGX Spark,
+  `fugue-helper-cuda-aarch64-linux`, so the host needs an NVIDIA GPU (plus curl, zstd and tar). Before anything is
+  installed, Fugue downloads the release's `SHA256SUMS` and checks its signature with the key built into Fugue; the
+  host then checks the download against it. A missing or bad signature stops with `release_unverified` and
+  changes nothing.
+- **Managed.** A host set up this way is *managed*: Fugue can update it later (below). A host you set up by hand is
+  never changed.
+
+By hand, for a host without an NVIDIA GPU (the Vulkan and CPU helpers) or without `fugue pair`, from the release of
+your Fugue (the tag, such as `v0.1.0-test8`; `fugue --version` says which). On the host:
 
 ```sh
 tag=v0.1.0-test8                                     # your Fugue's release
@@ -175,18 +201,6 @@ tar --zstd --strip-components=1 -xf "$asset" -C ~/.local/lib/fugue
 The x86_64 tarballs need glibc 2.35 or newer; the CUDA one needs NVIDIA driver 525 or newer (570 for RTX 50
 cards). The aarch64 one uses the host's own CUDA libraries. What each holds is in [docs/helper.md](../helper.md).
 A helper from another release works too, one node at a time, with a warning.
-
-`fugue pair --ssh <host>` does the install and adds the host in one command, but today only when Fugue runs from a
-source checkout: it builds the CUDA helper on the host (an NVIDIA GPU, the CUDA toolkit, cmake and bash there; an
-hour or more the first time). With a packaged Fugue, `--from-release` refuses, because current releases do not yet
-carry the helper checksums it checks against. Signed helper downloads, so that one command works from any install,
-are coming.
-
-```sh
-fugue pair --ssh gpu-box --cache ~/fugue-cache       # install, add the host, and print what Test prints
-fugue pair --ssh gpu-box --upgrade                   # install this Fugue's helper again, keep the settings
-fugue pair --ssh gpu-box --remove [--uninstall]      # remove the entry here (and the helper there)
-```
 
 ### Add it
 
@@ -213,9 +227,21 @@ never uses sudo.
 - `--models <dir>[:<dir>...]` names the model folders; otherwise it offers the ones it finds.
 - Run it again to upgrade; the key, port and folders are kept. A failed upgrade puts the previous helper back.
 - `fugue pair <host> --remove [--forget-key]` stops and removes the service and the helper, and the entry here.
-- The same source-checkout limit as `fugue pair --ssh` applies today (above).
+- The helper comes from the same places as for an SSH host (`--from-release`, `--from-main` or `--build`, with the
+  same signature check), and the host is managed.
 - The helper downloads models on run only when its service runs with `--cache <dir>`. `fugue pair` does not add
   it: edit `~/.config/systemd/user/fugue-helper.service` on the host (a later `fugue pair` keeps it).
+
+## Keeping your hosts up to date
+
+When your Fugue is updated, a managed host (an SSH host or paired helper set up with `fugue pair`) may run another
+engine build of the helper. Its row in **Settings > Providers** then shows a **Helper** line with why, and **Update
+<name>**, which installs the signed prebuilt helper of your Fugue on the host, checks that it answers as the
+expected build, and puts the previous one back if it does not. Jobs running on that host at that moment fail.
+
+**Settings > General > Update my hosts** does this for you. It is off by default; when on, it updates each managed
+host once per session, one at a time, and only while your run queue is empty. From a terminal, `fugue pair <host>`
+(or `fugue pair --ssh <host> --upgrade`) does the same.
 
 ## Consent and privacy
 
@@ -243,8 +269,9 @@ pods:read)".** The key can start pods but not read them. Make a key with read ac
 
 **A run warns "linked_jobs_off: …its stages run one at a time."** The helper on that machine is another engine
 build than your Fugue. The run works, one node at a time. On RunPod it means the pod's image is older than your
-Fugue: start a new pod. On an SSH host, install the helper of your Fugue's release (above), or run `fugue pair
---ssh <host> --upgrade`; on a paired helper, run `fugue pair <host>` again.
+Fugue: start a new pod. On a managed host press **Update <name>** in Settings > Providers, or run `fugue pair
+--ssh <host> --upgrade` (an SSH host) or `fugue pair <host>` (a paired helper); on a host you set up by hand,
+install the helper of your Fugue's release (above).
 
 **"…the pod's helper is too old to send them in parts".** The job's files are over 70 MB and the pod's image
 predates uploads in parts. Start the pod again from a newer image, or use a machine of your own.
@@ -260,14 +287,16 @@ accept it. If it says the host key has changed, Fugue will not connect: check th
 **"<host> would not let ssh forward the port Fugue needs".** Its sshd needs `AllowTcpForwarding yes`.
 
 **A GPU is out of stock.** The GPU picker shows each GPU's availability, and the data center picker the stock of
-your GPUs in each data center. "None of your GPUs has stock in <data center> now: a start would be refused" means
-choose another data center or other GPUs. A start tries your GPUs in your order; with a data center set, those in
-stock there go first. A network volume
-ties the pod to its data center, so while that data center has none of your GPUs, a start there fails: wait, or
-choose other GPUs.
+your GPUs in each data center. A start tries your GPUs in your order; with a data center set, those in stock there
+go first, then the rest. "None of your GPUs shows stock in <data center> now" means the start will still try them,
+but RunPod will likely refuse each one: choose another data center or other GPUs. A network volume ties the pod to
+its data center, so while that data center has none of your GPUs, wait or choose other GPUs.
 
 **"Start the RunPod pod first".** Press **Start** in **Settings > Providers > RunPod**, or run `fugue runpod
 start`.
+
+**"release_unverified" from `fugue pair`.** The release's `SHA256SUMS` has no valid signature for the key your
+Fugue carries, or lists no helper for that host. Nothing was changed. Use `--build`, or another release.
 
 **"<host> is not answering, and this workflow runs on it".** Check that the machine is on and that `ssh <host>`
 works, or choose **This computer** in **Where this workflow runs**.

@@ -24,6 +24,7 @@ url='https://github.com/bmaltais/fugue'
 license=('MIT')
 options=('!debug')
 depends=(
+  'bubblewrap' # the sandbox every pack program and setup runs in (spec 6.7.1; bwrap 0.8 or newer)
   'ffmpeg'
   'hicolor-icon-theme'
   'libarchive'

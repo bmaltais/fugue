@@ -1188,10 +1188,10 @@ private slots:
         click(app, NEED("runpodDcOk"));
         QTRY_VERIFY(!find(app.window, "runpodDcPickerCard"));
         QCOMPARE(value("datacenter"), QString("MARS-1")); // kept, not dropped
-        // No GPU of the choice has stock in the data center: said on the row, before a start fails on it.
+        // No GPU of the choice has stock in the data center: said on the row (a start still tries them, #774).
         QCOMPARE(app.settings.setProviderField(row, "datacenter", "AP-JP-1"), QString());
         QCOMPARE(app.settings.setProviderField(row, "gpus", "NVIDIA RTX A6000"), QString());
-        QTRY_VERIFY(NEED("runpodDataCenterProblem")->property("hint").toString().contains("None of your GPUs has stock in AP-JP-1"));
+        QTRY_VERIFY(NEED("runpodDataCenterProblem")->property("hint").toString().contains("None of your GPUs shows stock in AP-JP-1"));
     }
 
     // The Log chip of a pod that is up opens the pod's log: Fugue's progress lines of the start with the pod's stream, in time order, nothing

@@ -94,7 +94,7 @@ const char *helpText =
     "      [--older-than <age, 30d>] [--dry-run]\n"
     "  pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release | --from-main | --build [--dirty]] [--listen <address>] [--key-file <path>] [--name <name>]   (set up a paired host's helper over ssh; asks once)\n"
     "  pair <ssh-host> --remove [--forget-key] [--name <name>]   (stop and remove it, and the provider here)\n"
-    "  pair --ssh <destination> [--name <name>] [--jump <hosts>] [--models <dir>[:<dir>...]] [--cache <dir>] [--from-release | --build [--dirty]] [--upgrade]   (an SSH host: Fugue starts the helper for each session; asks once)\n"
+    "  pair --ssh <destination> [--name <name>] [--jump <hosts>] [--models <dir>[:<dir>...]] [--cache <dir>] [--from-release | --from-main | --build [--dirty]] [--upgrade]   (an SSH host: Fugue starts the helper for each session; asks once)\n"
     "  pair --ssh <destination> --remove [--uninstall] [--name <name>]   (remove the SSH host here; --uninstall also the helper on it)\n"
     "  runpod status|gpus|datacenters|start|stop [--provider <name>] | runpod terminate --pod <id> [--provider <name>]   (a GPU rented on RunPod; start asks first, with the price)\n"
     "  provider, command (later releases)\n"

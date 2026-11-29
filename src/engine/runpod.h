@@ -14,8 +14,9 @@
 //     another renter and then cannot resume (docs.runpod.io/pods/troubleshooting/zero-gpus), so a start always creates a new
 //     pod on the same volume. Container disk is lost either way.
 //   - Idle and budget are enforced from Fugue's side, by reap(): whoever runs it (the window every 30 s, any `fugue runpod`
-//     command) ends a pod that has had no job for `idle_minutes` or has cost its session budget. Nothing runs between Fugue
-//     processes; the helper's own `--idle-stop` is the step that closes that gap and is not built yet.
+//     command) ends a pod that has had no job for `idle_minutes` or has cost its session budget. Between Fugue processes the
+//     pod's own helper ends it after FUGUE_HELPER_IDLE_MINUTES (15) idle minutes, when RunPod gives the pod RUNPOD_API_KEY and
+//     RUNPOD_POD_ID (packaging/docker/helper-entrypoint.sh, `--idle-terminate-minutes`).
 
 #include <QDateTime>
 #include <QJsonObject>

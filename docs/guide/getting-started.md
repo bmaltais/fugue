@@ -13,7 +13,8 @@ computer or a rented GPU, see [Run elsewhere](run-elsewhere.md). The full behavi
   your GPU is too small for a model, you can run that model elsewhere ([Run elsewhere](run-elsewhere.md)).
 - **Disk space for models.** A small template needs a few GB; large ones need tens of GB.
 - **bubblewrap** (`bwrap` 0.8 or newer) if you use packs, the add-on nodes that are not built in: their programs
-  run in its sandbox. Install the `bubblewrap` package; Fugue tells you when it is missing. Ubuntu 22.04's is too old.
+  run in its sandbox. The Arch package brings it; with the AppImage install `bubblewrap` yourself (Ubuntu 22.04's
+  is too old). Fugue tells you when it is missing.
 
 ## Install
 
