@@ -34,6 +34,34 @@ set(ggml_sha256 8bd7adc7eb1366d31670467951d21eb1a5f55e8f6d89b9b91909ffb0246ac5d2
 set(cutlass_commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e)
 set(cutlass_sha256 36429479df2ab1cd1c7981c2d34e786106326ccfefc8846f902f76151a65e112)
 
+# What `describe` reports of this build, so the app can tell whether the helper is the engine build it expects (spec 8.7). The app
+# compiles in the same three commits (it reads them from this file); the version is the app's, read from its project() line when this
+# folder sits in the app's tree. A developer's engine clone (bin/build-helper with FUGUE_SDCPP_SOURCE sets FUGUE_ENGINE_LOCAL) reports
+# the fork as "local", which never matches.
+set(FUGUE_ENGINE_LOCAL OFF CACHE BOOL "The engine is a local clone, not the pinned commit")
+set(FUGUE_VERSION_SUFFIX "" CACHE STRING "Pre-release part of the version, from the tag")
+set(helper_version "unknown")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CMakeLists.txt")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../CMakeLists.txt" app_project REGEX "^project\\(fugue VERSION [0-9.]+" LIMIT_COUNT 1)
+  if(app_project MATCHES "VERSION ([0-9.]+)")
+    set(helper_version "${CMAKE_MATCH_1}${FUGUE_VERSION_SUFFIX}")
+  endif()
+endif()
+# A clone given as the engine's source (a .git folder: a developer's) is "local" too, whoever passed it; a packager's unpacked tarball has none.
+if(FETCHCONTENT_SOURCE_DIR_SDCPP AND EXISTS "${FETCHCONTENT_SOURCE_DIR_SDCPP}/.git")
+  set(FUGUE_ENGINE_LOCAL ON)
+endif()
+if(FUGUE_ENGINE_LOCAL)
+  set(build_fork "local")
+else()
+  set(build_fork "${sdcpp_commit}")
+endif()
+if(FUGUE_HELPER_BACKEND STREQUAL "cuda")
+  set(build_cutlass "${cutlass_commit}")
+else()
+  set(build_cutlass "")
+endif()
+
 include(FetchContent)
 # Fetched only: stable-diffusion.cpp adds ggml from this path, after setting the backend options
 # (adding it here would build a CPU-only ggml first).
@@ -74,7 +102,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h)
+add_executable(fugue-helper src/main.cpp src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): cpp-httplib's client over OpenSSL, certificates verified against the system's store. Without
 # OpenSSL the helper still builds and serves, and says in `describe` that it fetches nothing (a package should depend on openssl).
@@ -87,7 +115,8 @@ else()
 endif()
 # cpp-httplib (--serve-http) is in stable-diffusion.cpp's thirdparty/ too.
 target_include_directories(fugue-helper SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
-target_compile_definitions(fugue-helper PRIVATE FUGUE_BACKEND="${FUGUE_HELPER_BACKEND}")
+target_compile_definitions(fugue-helper PRIVATE FUGUE_BACKEND="${FUGUE_HELPER_BACKEND}" FUGUE_HELPER_VERSION="${helper_version}"
+  FUGUE_BUILD_FORK="${build_fork}" FUGUE_BUILD_GGML="${ggml_commit}" FUGUE_BUILD_CUTLASS="${build_cutlass}")
 target_compile_options(fugue-helper PRIVATE -Wall -Wextra)
 set_target_properties(fugue-helper PROPERTIES OUTPUT_NAME fugue-helper-${FUGUE_HELPER_BACKEND})
 # The app looks for its helpers in lib/fugue (#78 picks one). Install with
@@ -138,3 +167,11 @@ if(OpenSSL_FOUND)
 endif()
 target_compile_options(fugue-helper-upload-test PRIVATE -Wall -Wextra)
 add_test(NAME upload COMMAND fugue-helper-upload-test)
+
+# The rules of linked jobs (src/job_refs.h): which input names another job's output, what a consumer reads or fails with, and which jobs wait
+# on which. No engine, no network: not built by default.
+add_executable(fugue-helper-job-refs-test EXCLUDE_FROM_ALL test/job_refs_test.cpp src/job_refs.h)
+target_include_directories(fugue-helper-job-refs-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-job-refs-test PRIVATE src)
+target_compile_options(fugue-helper-job-refs-test PRIVATE -Wall -Wextra)
+add_test(NAME job-refs COMMAND fugue-helper-job-refs-test)

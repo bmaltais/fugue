@@ -17,6 +17,11 @@
 //   submit answers at once with a job id of this provider ("upload-N"); the job is "running" with stage
 //   "uploading" and a message ("Sending 245 MB to gx10…") until the host has it, and cancel stops the
 //   upload (and sends upload_cancel). A host without "upload" gets everything inline, as before.
+// - Linked jobs (spec 8.7): a job whose inputs are {"job": <id of this provider>, "output"} (engine/remote_data.h jobFileOf) reads the output of
+//   a job that is queued or running on the host. It gets an id of its own at once ("link-N", status queued, stage "waiting") and goes to the
+//   host, with the host's ids in place, as soon as every job it reads has been sent (after its upload, if any), so the host's FIFO order
+//   is the order of the run. A job it reads that fails or is cancelled before reaching the host ends it too. A host whose describe does not
+//   list `job_refs` refuses it (the scheduler never sends one there).
 // - A job with JobRequest::keepOutputs, on a host whose describe lists "blob", is sent with "keep_outputs": its stage files stay there
 //   and the result names each as {"remote": {"instance", "blob", "size"}, "format"}, not downloaded (engine/remote_data.h).
 //   keepBlobs and downloadBlob are the scheduler's way to check them and to take one here after all.
@@ -144,8 +149,13 @@ private:
     void learn(const QJsonObject &described);
     // What the job's files are on the host: {"path"} values become {"data"} inline, or {"blob"} for an uploaded one.
     void submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, Answer answer);
-    void submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply);
-    void startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply);
+    // `linkedId`: the id of a linked job that has one already (submitLinked), else the job gets the host's.
+    void submitAs(const QString &linkedId, const JobRequest &request, Reply<QString> reply);
+    void submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply, const QString &linkedId = {});
+    void startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply, const QString &linkedId = {});
+    void submitLinked(const JobRequest &request, const QStringList &reads, Reply<QString> reply);
+    void resolveLinked();
+    void resolveLinkedLater();
     void uploadNext(const QString &id);
     void beginFile(const QString &id);
     void sendChunk(const QString &id);
@@ -188,6 +198,14 @@ private:
     QNetworkAccessManager m_network;
     QTimer m_poll;
     QHash<QString, Job> m_jobs; // by this provider's job id: the host's, or "upload-N" for a job whose files went by upload
+    // A job that reads the output of jobs not yet on the host, until they are (submitLinked): its request, and the ids of those jobs.
+    struct Linked {
+        JobRequest request;
+        QStringList reads;
+    };
+    QHash<QString, Linked> m_linked;
+    int m_linkCount = 0;
+    bool m_linkedPending = false;
     QHash<QString, std::shared_ptr<Upload>> m_uploads;
     int m_uploadCount = 0;
     qint64 m_uploadThreshold = qint64(8) << 20;

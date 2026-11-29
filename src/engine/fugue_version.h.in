@@ -14,3 +14,8 @@
 // "<asset file name>=<sha256>;..." for the helper assets of this version, empty when the build does not carry them: then
 // `fugue pair` cannot install from a release and builds on the host instead.
 #define FUGUE_HELPER_ASSET_SHA256 "@FUGUE_HELPER_ASSET_SHA256@"
+
+// The engine build a helper must report to take linked jobs (spec 8.7): the commits of stable-diffusion.cpp's fugue branch and of ggml that
+// helper/CMakeLists.txt pins. Empty when this build could not read them.
+#define FUGUE_ENGINE_FORK "@FUGUE_ENGINE_FORK@"
+#define FUGUE_ENGINE_GGML "@FUGUE_ENGINE_GGML@"

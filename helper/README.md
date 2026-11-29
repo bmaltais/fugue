@@ -145,7 +145,7 @@ that died with such a line last in its log as `out_of_memory` (`HelperProvider::
 
 | Request | Reply |
 | --- | --- |
-| `POST /fugue/v1/describe` `{}` | `{"protocol": 1, "engine": "sdcpp", "shares_filesystem": false, "backend", "capabilities", "free_memory_bytes", "host"}`; free memory is `MemAvailable` |
+| `POST /fugue/v1/describe` `{}` | `{"protocol": 1, "engine": "sdcpp", "shares_filesystem": false, "backend", "capabilities", "free_memory_bytes", "host", "build", "gpu"?, "pod"?}`; free memory is `MemAvailable`. `build` is `{"helper": <the app's version>, "fork", "ggml", "cutlass" (null off CUDA), "backend"}`: the commits of the engine fork, ggml and cutlass this binary was built from, the pins at the top of `helper/CMakeLists.txt` (`"fork": "local"` when built from an engine clone, `FUGUE_SDCPP_SOURCE` or a `FETCHCONTENT_SOURCE_DIR_SDCPP` that is a git checkout, which no app matches). Fugue compares `fork` and `ggml` with the pins it was built with, and names the engine in its cache keys as `sdcpp-<first 7 of fork>@<host>`. `gpu` is the name the first GPU reports (`ggml_backend_dev_description`); `pod` is true when `RUNPOD_POD_ID` is set, and then Fugue names the machine by its GPU, `runpod/<gpu>`, because a pod's host name is a random container id |
 | `POST /fugue/v1/models` `{"hash"?: true, "names"?: [...]}` (#735) | `{"models": [{"name", "size", "sha256" or null, "folder", "family" or null}], "truncated", "unhashed", "hashing", "hash_started"}`: every regular file under the `--models` roots, `name` relative to its root with `/`, never a file that is not inside a root once symlinks are resolved (the check of `inside()`), at most 4000 (`truncated`). `sha256` only from the remembered hashes (`model-hashes.json`); `hash: true` queues up to 8 files for the helper's one worker thread (only the ones in `names` when given, else the first without a hash; queue of 16, no duplicates, `busy: true` when full) and `hashing` counts the files still queued: ask again for the hashes. `rescan: true` walks the roots again (the walk is kept 30 s). Only files with a model extension (`.safetensors .gguf .ckpt .pt .pt2 .pth .bin .sft .pkl`) are listed, the first root wins for a repeated name, and a linked folder that leaves a root is not entered. `family` is the engine's name for a diffusion model or checkpoint (`diffusion_models/`, `unet/`, `checkpoints/`), read from the header (read by the worker, never on a request's thread, and only while no job runs). Read-only; `describe` lists `"operations": ["models"]`. A helper built before it answers 404 `not_found`, which Fugue reads as "models unknown" |
 | `POST /fugue/v1/submit` `{"capability", "params", "inputs"}` | `{"job"}`; no `output_dir`, each job has a private work dir |
 | `POST /fugue/v1/status`, `/cancel` `{"job"}` | as over stdio |
@@ -155,7 +155,7 @@ that died with such a line last in its log as `out_of_memory` (`HelperProvider::
 | `POST /fugue/v1/upload_begin`, `upload_chunk`, `upload_status`, `upload_end`, `upload_cancel` | the chunked upload of large inputs: [Uploads](#uploads-735) |
 
 Jobs run one at a time, in order. A finished job's files are kept for an hour or until 20 newer
-jobs have finished.
+jobs have finished (and while a queued job still has to read one of them: [Linked jobs](#linked-jobs-735-step-3)).
 
 - **Inputs** are `{"data": base64, "format": "png|conditioning|latent"}` (or a list), written into the
   job's work dir, or `{"blob": sha256, "format"}`, a file sent before by the upload ([Uploads](#uploads-735)): the job reads the
@@ -282,6 +282,16 @@ door every request goes through: the key, the idle clock, the chunk size before 
 | `GET /fugue/v1/blob/<sha256>` | the blob's bytes, streamed (`application/octet-stream`); 404 when it is not here |
 
 A chunk needs a `Content-Length` (411 without one, so a chunked body cannot be read up to the server's 512 MB before the size check).
+
+### Linked jobs (#735 step 3)
+
+An input a job reads (`conditioning` or `init_latent` of a sample, `latent` of a decode; never one it writes, which would make it write into the producer's file) may name the output of another job of this helper, `{"job": "<id>", "output": "conditioning"|"latent"}`, in place of a file. Fugue submits an encode, the sample that reads it and the decode that reads that, back to back, before the first has ended; the helper runs them in order, and each starts from the file the one before wrote in its own work dir. Nothing is fetched and nothing is sent between the stages, and no round trip of the client's sits on the GPU's critical path. `describe` lists `job_refs` in `operations` (HTTP only) and carries `build` (the engine commits), so the client sends linked jobs only to a helper of the engine build it was made for.
+
+- **At submit** a ref to a job the helper does not have is `job_missing` (400); to one that has failed or was cancelled, `input_invalid` saying so; a ref in a list, in an input the capability does not read as a stage file (`image`, `mask`, an encode's or a VAE encode's, a sample's own `latent`), or naming an output that is not `conditioning` or `latent` is `input_invalid`. A job that is only queued or running is accepted: it is not checked yet.
+- **At start** the job reads the producer's file for the output it names. A producer that is not done (it cannot be: jobs run in order, so this is a defect) fails the job; one that made no such output fails it.
+- **A producer that fails or is cancelled** fails its queued readers at once (`upstream_failed`, `upstream_cancelled`: no GPU time), and their readers in turn. A reader that already runs has read its file.
+- **Retention.** A finished job's work dir stays while a job that reads it has not ended (the purge by age or count skips it), and the file is read in place, so the lease of a kept blob (`keep_outputs`) does not matter to a linked input. A job that is read and then purged anyway (a restart) is `job_missing`: the client sends the input by blob or by data, as it does for any stage run on its own.
+- Tests: `helper/test/job_refs_test.cpp` (the rules and the bookkeeping, no engine: `cmake --build build-helper-cpu --target fugue-helper-job-refs-test && ctest --test-dir build-helper-cpu`); `smoke-http.sh` (refusals, and a consumer of a failed producer, on the real binary); Fugue's `tests/engine/test_linked_jobs.cpp` (the scheduler and the provider against a fake helper). The success path on a model is checked on a pod: Klein 4B linked against per-stage must give the same PNG.
 
 ### Kept outputs (results by reference)
 

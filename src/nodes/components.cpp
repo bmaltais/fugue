@@ -1070,6 +1070,7 @@ public:
     TextEncodeKernel() : StageKernel(QStringLiteral("text.encode")) {}
     // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
     bool keepsOnHost() const override { return true; }
+    bool linkable() const override { return true; } // sent before the jobs it reads have ended (#735 step 3)
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Result<ModelFiles> files = modelInput(context, selection);
@@ -1171,6 +1172,7 @@ public:
     SamplerKernel() : StageKernel(QStringLiteral("latent.sample")) {}
     // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
     bool keepsOnHost() const override { return true; }
+    bool linkable() const override { return true; } // sent before the jobs it reads have ended (#735 step 3)
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Result<ModelFiles> files = modelInput(context, selection);
@@ -1295,6 +1297,9 @@ public:
 class VaeDecodeKernel : public StageKernel {
 public:
     explicit VaeDecodeKernel(bool video = false) : StageKernel(QStringLiteral("latent.decode")), m_video(video) {}
+    // The last stage of a run on the host: a picture is made from the latent's descriptor and file, and comes back here (a video's frames are
+    // turned into a file by ffmpeg here, which is not for the first version of linked jobs).
+    bool linkable() const override { return !m_video; }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Value latent = context.input(QStringLiteral("latent"));
@@ -1362,6 +1367,7 @@ public:
     VaeEncodeKernel() : StageKernel(QStringLiteral("latent.encode")) {}
     // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
     bool keepsOnHost() const override { return true; }
+    bool linkable() const override { return true; } // sent before the jobs it reads have ended (#735 step 3)
 
     // The size step is not an input: a model that resolves later is another size (#711).
     QString keyExtraFor(const NodeContext &context) const override { return sizeStepKey(context); }

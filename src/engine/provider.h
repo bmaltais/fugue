@@ -71,6 +71,21 @@ struct Description {
     bool sharesFilesystem = true;
     // The memory the provider's machine has free, when it says (8.10).
     std::optional<qint64> freeMemoryBytes;
+    // A paired helper's own build (spec 8.7): the version, and the commits of the engine fork and of ggml it was built from ("local" for an
+    // engine clone). Empty for a helper older than this handshake, and for any other provider.
+    QString helperVersion;
+    QString engineFork;
+    QString engineGgml;
+    QString engineCutlass; // null off CUDA
+    QString engineBackend;
+    bool pod = false;      // a RunPod pod: the engine id names its GPU type, not its random host name
+    bool jobRefs = false;  // takes inputs that name another job's output ({"job", "output"})
+
+    // The helper reports the engine build this Fugue was made for: the commits match (an engine clone, "local", never does).
+    bool buildMatches() const;
+    // Why linked jobs are off for this helper, as a sentence for the person, or empty when they may be used. A provider that is no
+    // helper (no build, no job refs) is not asked.
+    QString linkedJobsOffReason(const QString &name) const;
 
     const CapabilityOffer *offer(const QString &capability) const;
 };

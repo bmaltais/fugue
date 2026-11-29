@@ -130,6 +130,7 @@
 #include "stable-diffusion.h"
 #include "engine_error.h"
 #include "fetch.h"
+#include "job_refs.h"
 #include "restore.h"
 #include "runpod_idle.h"
 #include "sha256.h"
@@ -145,6 +146,18 @@
 #include "stb_image_write.h"
 #include "httplib.h"
 
+#ifndef FUGUE_HELPER_VERSION
+#define FUGUE_HELPER_VERSION "unknown"
+#endif
+#ifndef FUGUE_BUILD_FORK
+#define FUGUE_BUILD_FORK "unknown"
+#endif
+#ifndef FUGUE_BUILD_GGML
+#define FUGUE_BUILD_GGML "unknown"
+#endif
+#ifndef FUGUE_BUILD_CUTLASS
+#define FUGUE_BUILD_CUTLASS ""
+#endif
 #ifndef FUGUE_BACKEND
 #define FUGUE_BACKEND "cpu"
 #endif
@@ -395,6 +408,19 @@ size_t freeDeviceMemory() {
         return free;
     }
     return std::numeric_limits<size_t>::max();
+}
+
+// The name the first GPU gives itself ("NVIDIA GeForce RTX 4090"), or empty without one: what names a pod in the app's cache keys.
+std::string deviceName() {
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t device = ggml_backend_dev_get(i);
+        const enum ggml_backend_dev_type type = ggml_backend_dev_type(device);
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            const char *name = ggml_backend_dev_description(device);
+            return name ? name : "";
+        }
+    }
+    return {};
 }
 
 // What loading the model files of `options` takes, about: their sizes (the weights), and a fifth
@@ -1736,7 +1762,17 @@ public:
                         {"capabilities", {"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore"}},
                         {"operations", operations()},
                         {"free_memory_bytes", availableMemory()},
-                        {"host", hostName()}};
+                        {"host", hostName()},
+                        {"build", {{"helper", FUGUE_HELPER_VERSION},
+                                   {"fork", FUGUE_BUILD_FORK},
+                                   {"ggml", FUGUE_BUILD_GGML},
+                                   {"cutlass", std::string(FUGUE_BUILD_CUTLASS).empty() ? json(nullptr) : json(FUGUE_BUILD_CUTLASS)},
+                                   {"backend", FUGUE_BACKEND}}}};
+            // On a RunPod pod the host name is a random container id: the GPU type names the machine (spec 8.7).
+            if (const char *pod = std::getenv("RUNPOD_POD_ID"); pod && *pod)
+                described["pod"] = true;
+            if (const std::string gpu = deviceName(); !gpu.empty())
+                described["gpu"] = gpu;
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
                 described["upload"] = m_blobs->info();
             if (m_idle) { // Fugue warns when the pod will not end itself (failed)
@@ -1809,6 +1845,7 @@ private:
 
     fugue_helper::IdleStop *m_idle = nullptr;
     fugue_helper::BlobStore *m_blobs = nullptr;
+    fugue_helper::JobRefs m_refs; // under m_mutex
 
     json operations() const {
         json ops = json::array({"models"});
@@ -1818,7 +1855,57 @@ private:
             ops.push_back("upload");
             ops.push_back("blob"); // keep_outputs, blob_keep and GET blob/<sha>
         }
+        if (m_models)
+            ops.push_back("job_refs"); // an input may name another job's output (job_refs.h)
         return ops;
+    }
+
+    // Under m_mutex: `job` as the rules of job_refs.h see a producer: its state and the file of each output (the index its result lists).
+    fugue_helper::Producer producerOf(const Job &job) const {
+        fugue_helper::Producer view;
+        view.state = job.state;
+        view.error = job.error;
+        for (const auto &[name, file] : job.outputs.items())
+            if (file.is_object() && file.contains("file") && file["file"].is_number_unsigned() && file["file"].get<size_t>() < job.files.size())
+                view.files[name] = job.files[file["file"].get<size_t>()];
+        return view;
+    }
+
+    // As the job starts: the files its inputs name (job_refs.h) go into its request, or it fails here, with no GPU time spent.
+    void resolveRefs(const std::vector<fugue_helper::JobRef> &refs, json &request) {
+        for (const fugue_helper::JobRef &ref : refs) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto found = m_jobs.find(ref.job);
+            const fugue_helper::Producer view = found == m_jobs.end() ? fugue_helper::Producer() : producerOf(found->second);
+            std::string path;
+            if (const auto failure = fugue_helper::resolveRef(ref, found == m_jobs.end() ? nullptr : &view, path))
+                fail(failure->code, failure->message);
+            request[ref.input] = path;
+        }
+    }
+
+    // Under m_mutex: `id` failed or was cancelled, so the queued jobs that read its output (and theirs) end now: no GPU time, and Fugue sees
+    // the error at its next poll.
+    void failDependents(const std::string &id) {
+        const auto ended = m_jobs.find(id);
+        const std::string state = ended == m_jobs.end() ? "cancelled" : ended->second.state;
+        const std::vector<std::string> doomed = m_refs.doomed(id, [this](const std::string &consumer) {
+            const auto found = m_jobs.find(consumer);
+            return found != m_jobs.end() && found->second.state == "queued";
+        });
+        for (const std::string &consumer : doomed) {
+            Job &job = m_jobs[consumer];
+            const bool cancelled = state == "cancelled";
+            job.state = "error";
+            job.error = errorJson(cancelled ? "upstream_cancelled" : "upstream_failed",
+                                  "job " + id + (cancelled ? " was cancelled" : " failed") + ", so this job, which reads its output, did not run");
+            job.finishedSeq = ++m_finished;
+            job.finishedAt = std::chrono::steady_clock::now();
+            if (m_blobs)
+                releaseBlobs(job);
+            m_refs.release(consumer);
+            say(statusOf(consumer, job));
+        }
     }
 
     // Under m_mutex: the blobs a job named as inputs may be removed from the store again.
@@ -1839,7 +1926,7 @@ private:
                 const std::string message = body["error"].value("message", "");
                 status = code == "unauthorized" ? 401
                          : code == "input_invalid" && (message.compare(0, 6, "no job") == 0 || message.compare(0, 11, "no download") == 0) ? 404
-                         : code == "input_invalid" || code == "model_missing" || code == "blob_missing" || code.compare(0, 6, "fetch_") == 0 ? 400
+                         : code == "input_invalid" || code == "model_missing" || code == "blob_missing" || code == "job_missing" || code.compare(0, 6, "fetch_") == 0 ? 400
                                                                                 : 500;
             }
         }
@@ -1868,9 +1955,10 @@ private:
         std::sort(done.begin(), done.end(), [this](const std::string &a, const std::string &b) { return m_jobs[a].finishedSeq > m_jobs[b].finishedSeq; });
         for (size_t i = 0; i < done.size(); ++i) {
             Job &job = m_jobs[done[i]];
-            if (i < 20 && now - job.finishedAt < std::chrono::hours(1))
-                continue;
+            if ((i < 20 && now - job.finishedAt < std::chrono::hours(1)) || m_refs.held(done[i]) > 0)
+                continue; // a job that waits to read its output keeps it (job_refs.h)
             releaseBlobs(job);
+            m_refs.release(done[i]);
             std::error_code ignored;
             fs::remove_all(job.dir, ignored);
             m_progress.erase(done[i]);
@@ -2066,6 +2154,19 @@ private:
             json inputs = body.value("inputs", json::object());
             if (!inputs.is_object())
                 fail("input_invalid", "\"inputs\" is not an object");
+            // An input that names another job's output (job_refs.h) is read when this job starts: nothing to store now.
+            std::vector<fugue_helper::JobRef> refs;
+            for (auto it = inputs.begin(); it != inputs.end();) {
+                if (!fugue_helper::isJobRef(it.value())) {
+                    ++it;
+                    continue;
+                }
+                fugue_helper::JobRef ref;
+                if (const std::string why = fugue_helper::parseJobRef(capability, it.key(), it.value(), ref); !why.empty())
+                    fail("input_invalid", why);
+                refs.push_back(ref);
+                it = inputs.erase(it);
+            }
             for (auto &[name, value] : inputs.items()) {
                 if (value.is_array()) {
                     json list = json::array();
@@ -2076,9 +2177,11 @@ private:
                     value = storeInput(value, dir, name, 0, held);
                 }
             }
+            for (const fugue_helper::JobRef &ref : refs)
+                inputs[ref.input] = {{"path", ""}}; // the producer's file, put here when the job starts
             message["inputs"] = inputs;
             message["output_dir"] = dir.string();
-            json out = submit(message, dir, used, pending, held);
+            json out = submit(message, dir, used, pending, held, refs);
             if (out.contains("error")) {
                 releaseHeld();
                 fs::remove_all(dir, ec);
@@ -2137,6 +2240,8 @@ private:
                     std::error_code ignored;
                     fs::remove_all(job.dir, ignored);
                     releaseBlobs(job);
+                    m_refs.release(id);
+                    failDependents(id);
                 }
                 m_jobs.erase(found); // work() passes over an id it no longer has
                 m_progress.erase(id);
@@ -2167,7 +2272,7 @@ private:
     }
 
     json submit(const json &message, const fs::path &workDir = {}, const json &resolved = json::array(), const std::vector<PendingModel> &pending = {},
-                const std::vector<std::string> &blobs = {}) {
+                const std::vector<std::string> &blobs = {}, const std::vector<fugue_helper::JobRef> &refs = {}) {
         static const std::map<std::string, std::string> ops{{"text.encode", "encode"},
                                                             {"latent.sample", "sample"},
                                                             {"latent.decode", "decode"},
@@ -2212,7 +2317,17 @@ private:
         }
 
         std::lock_guard<std::mutex> lock(m_mutex);
+        // A producer this helper does not have, or that has ended badly already, is the answer now: the job would never run.
+        for (const fugue_helper::JobRef &ref : refs) {
+            const auto found = m_jobs.find(ref.job);
+            const fugue_helper::Producer view = found == m_jobs.end() ? fugue_helper::Producer() : producerOf(found->second);
+            std::string path;
+            if (const auto failure = fugue_helper::resolveRef(ref, found == m_jobs.end() ? nullptr : &view, path);
+                failure && (failure->code == "job_missing" || view.state == "error" || view.state == "cancelled"))
+                return {{"error", errorJson(failure->code == "job_missing" ? "job_missing" : "input_invalid", failure->message)}};
+        }
         const std::string id = std::to_string(++m_count);
+        m_refs.add(id, refs);
         Job job;
         job.request = request;
         job.stage = op->second;
@@ -2233,6 +2348,7 @@ private:
             std::string id;
             json request;
             std::vector<PendingModel> pending;
+            std::vector<fugue_helper::JobRef> refs;
             bool keep = false;
             {
                 std::unique_lock<std::mutex> lock(m_mutex);
@@ -2243,8 +2359,11 @@ private:
                 if (queued == m_jobs.end())
                     continue; // cancelled while it waited
                 Job &job = queued->second;
+                if (job.state != "queued")
+                    continue; // failed at once, because the job it reads did not make its file (failDependents)
                 job.state = "running";
                 m_current = id;
+                refs = m_refs.refsOf(id);
                 request = job.request;
                 pending = job.pending;
                 keep = job.keep;
@@ -2254,6 +2373,7 @@ private:
             }
             std::lock_guard<std::mutex> engine(g_engineMutex);
             const json reply = attempt([&] {
+                resolveRefs(refs, request);
                 if (!pending.empty()) { // hashing a big file takes a while: not in the request
                     const auto cancelled = [this, id] {
                         std::lock_guard<std::mutex> lock(m_mutex);
@@ -2368,6 +2488,9 @@ private:
                 job.finishedAt = std::chrono::steady_clock::now();
                 if (m_blobs)
                     releaseBlobs(job);
+                m_refs.release(id); // it has read what it names
+                if (job.state != "done")
+                    failDependents(id);
                 purge();
             }
             say(statusOf(id, job));

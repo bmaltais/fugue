@@ -222,6 +222,13 @@ public:
     // here (one of several, through next()) or makes its outputs from them must not: the default is no.
     virtual bool keepsOnHost() const { return false; }
 
+    // Whether the node may be sent to its host before the jobs it reads have ended (linked jobs, #735 step 3): one job of one stage, whose
+    // request() is built from the descriptors its inputs carry, never from the bytes of a stage file (a file named by {"job", "output"}
+    // is not there yet). The scheduler checks that the request built early is the one the real inputs build, and runs the node per stage when
+    // not. A kernel that keepsOnHost() is also predictable as a producer: its outputs() reads no file, so it can be asked what it will make
+    // with a stand-in JobResult (engine/remote_data.h jobOutputFile). The default is no.
+    virtual bool linkable() const { return false; }
+
     // The node ended with an error or a cancel, after request() was called: remove what the jobs
     // left in context.workDir besides results (the scheduler never removes files). Quick; called on
     // the scheduler's thread.
