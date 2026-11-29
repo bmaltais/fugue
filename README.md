@@ -1,21 +1,43 @@
 # Fugue
 
-Node-based workflows for local AI on Omarchy, in C++ and Qt Quick.
+Fugue is a node-based app for AI workflows on Linux, in C++ and Qt Quick. You wire steps together (a prompt, a
+picture, an edit, a clip, a song) into a graph and run it. It runs on your own computer by default, and nothing
+leaves it unless you say yes, once per service. When a model needs more than your GPU, the same workflow can run
+some or all of its nodes on another machine of yours or on a GPU you rent from RunPod. The models download there,
+the data between nodes stays there, and the pictures come back.
 
 *Made by AI for humans.* Over 99% of the code is written by AI agents (Claude). I design it, decide, review and test it.
-
-Wire steps together (a prompt, an image, an edit, a clip, a song) and run the graph on the
-models [omarchy-local-ai](https://github.com/omacom/omarchy-local-ai) serves, on this machine
-or on a paired host. Add your own nodes as a folder with a `node.json` and a program, in any
-language.
 
 <p align="center"><picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png">
   <img src="docs/images/hero.png" alt="Fugue: a text-to-image workflow on the canvas">
 </picture></p>
 
-Fugue is at v0.1, a test release. The design is in [docs/spec.md](docs/spec.md) and the
-vocabulary in [docs/GLOSSARY.md](docs/GLOSSARY.md).
+Fugue is at v0.1, a test release. Join the [Discord](https://discord.gg/BFv8Qz6Nyv) to ask questions and share workflows.
+
+## What you can do
+
+- **Start from a template.** File > Browse templates lists ready-to-run workflows: pictures from a prompt, edits,
+  inpainting and outpainting, upscaling, video and songs. New templates arrive online without a new release, and
+  community templates submitted by users are marked as such.
+- **Get ready in one step.** A template's models and packs are listed on one sheet, with sizes and where they go,
+  and nothing downloads before you say yes. Models you already have (a ComfyUI models folder, for example) are used
+  where they are.
+- **Edit the graph.** Add nodes by search, wire them, undo, work in tabs. Make reusable groups, run up to a node or
+  from it, stack LoRAs in one node, and edit long prompts in a larger window.
+- **Paint and fill.** Mask a region and redraw it, or extend a picture past its edges ([masking](docs/masking.md));
+  the Canvas view is a layered picture with Generate on a selection ([canvases](docs/canvas.md)).
+- **Make apps.** Turn a workflow into one simple screen with a few inputs and a Run button ([apps](docs/apps.md)).
+- **Run where the GPU is.** This computer, another machine you can reach with ssh, a paired helper, or a rented
+  RunPod GPU, per workflow or per node ([run elsewhere](docs/guide/run-elsewhere.md)).
+- **Use cloud services if you want.** fal.ai, Google Gemini, OpenAI, Replicate, Together AI, OpenRouter and
+  Cloudflare Workers AI can be added in Settings. Fugue asks before it sends them anything.
+- **Share.** File > Export for sharing writes one `.fuguepack` (or `.fugueapp` for an app) with the workflow and
+  its pictures; models travel as references the receiver downloads.
+- **Script it.** Everything works from the command line and with `--json`, so a script or an AI agent can build,
+  check and run workflows. `fugue skill install` teaches an agent how.
+- **Write your own nodes** in any language: a program that reads and writes JSON, and a `node.json`
+  ([nodes guide](docs/nodes/README.md)). Pack programs run in a sandbox.
 
 ## Install
 
@@ -25,160 +47,85 @@ On Arch Linux or Omarchy (x86_64 or aarch64), one command installs the latest re
 curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash
 ```
 
-It checks your system, picks the right packages (adding the CUDA helper on an NVIDIA machine), verifies them
-against the release's `SHA256SUMS` and installs them with `sudo pacman -U`, so it asks for your password.
-Read it first at [install.sh](install.sh); `bash -s -- --dry-run` shows what it would do and changes nothing,
-`--version TAG` pins a release, `--no-cuda` skips the helper. Other ways to install are [below](#install-by-hand).
+It checks your system, picks the packages (adding the CUDA helper on an NVIDIA machine), verifies them against the
+release's `SHA256SUMS` and installs them with `sudo pacman -U`, so it asks for your password. Read it first at
+[install.sh](install.sh).
 
-On first run Fugue offers to find your ComfyUI models: it first says what it would read (folder names and file sizes, nothing
-opened or sent) and lists each place with a switch, and searches only when you press Search. Models it finds are used where they
-are, so templates do not download them again; nothing is moved or copied. Later: Settings > Folders > Find model folders…
+On another Linux (Ubuntu, Fedora, Debian and others, x86_64, glibc 2.35 or newer), the same command installs the
+AppImage to `~/.local/bin/fugue`, with a launcher entry and the file types, plus the generation helper for your GPU
+(CUDA with an NVIDIA driver, else Vulkan).
 
-## A short tour
+Useful options (after `| bash -s --`): `--dry-run` shows what it would do and changes nothing, `--version TAG` pins
+a release, `--no-cuda` skips the CUDA helper package, `--appimage` takes the AppImage on Arch too, and
+`--helper cuda|vulkan|cpu`, `--no-helper` or `--helper-only` choose the helper for the AppImage.
 
-- **Canvas.** Place nodes, wire their ports, search for a node, undo, work in tabs and save.
-  Run with Ctrl+Enter: each node shows its state, progress and results. Settings (Ctrl+,)
-  apply live.
+### Install by hand
 
-<p align="center"><picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/results-light.png">
-  <img src="docs/images/results.png" alt="A finished run: the generated picture shows on the Generate Image and Preview nodes" width="520">
-</picture></p>
+- **Arch packages:** download `fugue-*-<arch>.pkg.tar.zst` from the
+  [latest release](https://github.com/bmaltais/fugue/releases) and run `sudo pacman -U fugue-*.pkg.tar.zst`. For
+  an NVIDIA GPU also install `fugue-helper-cuda-*.pkg.tar.zst`.
+- **AppImage:** download `Fugue-*-x86_64.AppImage`, check it against `SHA256SUMS`, `chmod +x` it and run it. With
+  no argument it opens the window; with a command (`Fugue-*.AppImage run flow.fugue`) it is the command line. The
+  AppImage holds no generation helper: unpack the helper tarball for your GPU as
+  [docs/helper.md](docs/helper.md) says. What the host needs is in [docs/appimage.md](docs/appimage.md).
 
-<p align="center"><picture><img alt="Wiring a node: the node search adds a Number and a Preview node, and a drag connects their ports" src="docs/images/tour-wire.avif" width="720"></picture></p>
+The packages and the AppImage are unsigned. `SHA256SUMS` catches a damaged download, not a compromised release.
 
-- **Templates.** File > Browse templates lists ready-to-run workflows (text to image, image
-  edits, prompt enhancing and more) with a preview each; open one and run it. The CLI does the
-  same: `fugue template list`, `fugue workflow new <file> --template <id>`.
+## Your first workflow
 
-<p align="center"><img src="docs/images/templates.png" alt="The templates dialog: cards with a preview, description and what to download" width="720"></p>
+1. Start Fugue from the launcher, or run `fugue`.
+2. On the first start Fugue offers to look for model folders you already have. It lists the places it would look,
+   reads only folder names and file sizes, and searches only when you press **Search**. **Skip** is fine.
+3. Open **File > Browse templates**, pick **FLUX.2 Klein 4B** (a quick text-to-image model) and press **Open**.
+4. The **Get ready** sheet opens because the models are missing (about 8.7 GB). It shows each file, its size and
+   the folder it goes to. Press **Install**.
+5. When the downloads are done, press **Run** on the run bar (Ctrl+Enter).
+6. The picture shows on the Preview node, and Save Image writes it to `~/Pictures/Fugue`. Change the prompt and
+   run again.
 
 <p align="center"><picture><img alt="File > Browse templates, FLUX.2 Klein 4B opens, Run: the picture shows on the nodes" src="docs/images/tour-run-template.avif" width="720"></picture></p>
 
-- **Groups.** Select nodes and make a group (Ctrl+Shift+E): it collapses into one reusable
-  node with the inputs and outputs you choose, and can be entered, nested and ungrouped. Frames
-  (Ctrl+G) are colored boxes that only organize the canvas. The node library (N) lists every
-  node to drag in.
+The [getting started guide](docs/guide/getting-started.md) goes further: the queue, results, editing, groups,
+projects, packs and the command line.
 
-<p align="center"><img src="docs/images/group.png" alt="Three nodes made into one Group node" width="720"></p>
+## When your GPU isn't enough
 
-<p align="center"><picture><img alt="Three nodes selected with a marquee and made into one Group node from the Node menu" src="docs/images/tour-group.avif" width="720"></picture></p>
-
-<p align="center"><img src="docs/images/node-library.png" alt="The node library panel beside a workflow" width="720"></p>
-
-- **Masks and inpainting.** Paint over a picture (Paint mask on Load Image or the Paint Mask node) and
-  redraw only that part, or extend a picture past its edges: the templates Inpaint: change a region
-  and Outpaint: extend a picture run FLUX.2 Klein 9B, and the group Inpaint (crop and stitch) gives a
-  small region the model's full detail with no seam. The mask editor is built in. See
-  [docs/masking.md](docs/masking.md).
-- **Canvases.** `fugue canvas new|import|export|log|show` keeps a layered picture as a chain of
-  immutable revisions, stored as tiles; Canvas Region and Canvas Write read a region of it and put a result
-  back as a new layer; the window comes next. See [docs/canvas.md](docs/canvas.md).
-
-<p align="center"><img src="docs/images/inpaint-result.png" alt="Inpaint: the picture with an armchair painted over, the result and the difference" width="720"></p>
-
-- **Providers as modules.** A provider is a folder with a `provider.json` in `~/.local/share/fugue/providers/<id>/`, speaking a small JSON protocol over HTTP or stdio (spec 8.8); no change to Fugue is needed to add one.
-- **Use what you have.** A model a template names that is not on disk, whose same weights are in another file of your model folders
-  (another quantization, or the same one from another publisher), is used for you, and the banner says which file, with Undo; the
-  setting "When a model is missing but the same model is on disk" (Settings > General) can ask first instead. `fugue run` does the same, with `--no-use-on-disk` to opt out.
-- **Local and paired-host runs.** The `omarchy` provider serves models from this machine and
-  from every host paired through omarchy-local-ai, so one graph can use a model on another
-  machine. Heavy generation runs in a separate helper process (stable-diffusion.cpp).
-- **Share packages.** File > Export for sharing writes one `.fuguepack`: the workflow, its
-  groups, the input images and a preview, with models kept as references (hash, source, size)
-  the receiver downloads. From the CLI: `fugue workflow export <file> --share`. The desktop
-  opens `.fuguepack` files with Fugue. An app is shared as one `.fugueapp` that also carries
-  its packs and sample files (`fugue app export <id> <file.fugueapp>`): double-click it, say yes
-  once on the Get ready sheet, and the app opens in a window of its own, ready to run.
-- **Agents.** Everything above works with no window and with `--json`, so an agent can build,
-  validate, run and inspect workflows. `fugue skill install` teaches it how: one copy in
-  `~/.agents/skills/fugue` (Pi and others) linked into Claude Code's skills folder; run it again to
-  update, `--dry-run` to see where it writes, `fugue skill uninstall` to remove. It never
-  overwrites a file you edited. Agents cannot install packs or start models: a person confirms.
-- **Writing nodes.** A node is a program that speaks JSON over stdin and stdout, described by a
-  `node.json`. Start with the [five-minute quickstart](docs/nodes/quickstart.md); the rest of
-  the guide is in [docs/nodes](docs/nodes/README.md). Fugue enforces no sandbox: install packs
-  you would run in a terminal.
-
-## Install by hand
-
-On another Linux (Ubuntu, Fedora, Debian and others) there is an AppImage, one file for the window and the command
-line (x86_64; glibc 2.35 or newer):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash   # no pacman: it installs the AppImage
-```
-
-It goes to `~/.local/bin/fugue` with a launcher entry, the icon and the `.fugue` and `.fuguepack` file types;
-`--dry-run` shows the plan, `--dir FOLDER` and `--no-desktop` change it. Or download
-`Fugue-*-x86_64.AppImage` from the [latest release](https://github.com/bmaltais/fugue/releases), check it
-against `SHA256SUMS`, `chmod +x` it and run it: with no argument it opens the window, with a command
-(`Fugue-*.AppImage run flow.fugue`) it is the command line. The graphics libraries and drivers come from your system;
-see [docs/appimage.md](docs/appimage.md) for what it needs.
-
-The AppImage holds no generation helper (the part that runs the image models on your GPU). On an x86_64 host without
-pacman `install.sh` also downloads it: `fugue-helper-cuda-x86_64-linux.tar.zst` when an NVIDIA driver is present (the CUDA
-libraries are inside; GeForce RTX 20 series and newer), else `fugue-helper-vulkan-x86_64-linux.tar.zst` when a Vulkan
-loader is, checks it against `SHA256SUMS` and unpacks it into `~/.local/share/fugue/helper`, where the AppImage looks.
-`--no-helper` skips it, `--helper cuda|vulkan|cpu` chooses, `--helper-only` adds just the helper to an installed AppImage.
-By hand, [docs/helper.md](docs/helper.md) has the unpack command and what each tarball holds.
-
-Fugue is packaged for Arch and Omarchy. Download the packages from the
-[latest release](https://github.com/bmaltais/fugue/releases) and install:
-
-```sh
-sudo pacman -U fugue-*.pkg.tar.zst
-```
-
-Each release has the packages for x86_64 and for aarch64 (Arch Linux ARM, Asahi Linux); take the ones whose
-file name ends in your architecture, for example `fugue-*-aarch64.pkg.tar.zst`.
-
-For generation on an NVIDIA GPU, also install the helper with `fugue-helper-cuda-*.pkg.tar.zst`
-(`sudo pacman -U fugue-helper-cuda-*.pkg.tar.zst`). The release includes `SHA256SUMS`.
-
-This is a test release and the packages and the AppImage are unsigned.
+Pick where a workflow runs from the run bar, or where one node runs from the mark on its header. A model can run on
+another computer of yours (an **SSH host** or a paired helper) or on a GPU rented by the second from RunPod, which
+you start and stop yourself. [Run elsewhere](docs/guide/run-elsewhere.md) covers setting each one up, the costs,
+what leaves your machine, and what to do when something fails.
 
 ## Docs
 
-- [docs/spec.md](docs/spec.md): the design and behavior.
-- [docs/apps.md](docs/apps.md): make an app from a workflow, run it, share it, run it from the command line.
-- [docs/nodes](docs/nodes/README.md): writing nodes and packs.
-- [docs/GLOSSARY.md](docs/GLOSSARY.md): the vocabulary.
-- [docs/ui-ergonomics.md](docs/ui-ergonomics.md): rules window UI follows.
-- Research notes behind the big epics: [mesh](docs/mesh-research.md), [private mode](docs/private-mode-research.md), [canvas](docs/canvas-research.md), [workspaces](docs/workspaces-research.md); design notes: [canvas actions](docs/canvas-actions-design.md).
-- [docs/recording-screenshots.md](docs/recording-screenshots.md): how the pictures above are made again.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to help, build and send a pull request.
-- Work is tracked in the [issues](https://github.com/bmaltais/fugue/issues) by milestone.
+- [Getting started](docs/guide/getting-started.md) and [Run elsewhere](docs/guide/run-elsewhere.md): the user guide.
+- [Apps](docs/apps.md), [masking and inpainting](docs/masking.md), [canvases](docs/canvas.md).
+- [Writing nodes and packs](docs/nodes/README.md), starting with the [five-minute quickstart](docs/nodes/quickstart.md).
+- [The spec](docs/spec.md): the full design and behavior. [The glossary](docs/GLOSSARY.md): the words.
+- [docs/helper.md](docs/helper.md) and [docs/appimage.md](docs/appimage.md): the helper downloads and the AppImage.
 
-## Build
+In the app, **Help > Documentation** opens this page and **Help > Keyboard shortcuts** (F1) lists the keys.
 
-The bundled templates are a submodule ([fugue-workflows](https://github.com/bmaltais/fugue-workflows)):
-clone with `--recurse-submodules`, or run `git submodule update --init` once.
+## Build from source
+
+The bundled templates are a submodule ([fugue-workflows](https://github.com/bmaltais/fugue-workflows)): clone with
+`--recurse-submodules`, or run `git submodule update --init` once.
 
 ```sh
-bin/build        # the app and the tests
-bin/test         # builds, then runs every test (arguments go to ctest); a test running over 300 s fails
-bin/build fugue  # only the app; any CMake target works, e.g. bin/build test_menus
-bin/test --changed  # only the tests the change since origin/main can affect (docs/testing.md)
+bin/build                 # the app and the tests; the app is build/fugue
+bin/test --changed        # the tests your change can affect (docs/testing.md)
+bin/build-helper cuda     # the generation helper (or vulkan, cpu), into build-helper-<backend>/
 ```
 
-A new `build/` uses Ninja and lld when they are installed (`pacman -S ninja lld`); a `build/` made with Make
-keeps Make. The rules for tests and what each command does are in [docs/testing.md](docs/testing.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the build dependencies and how to send a pull request.
 
-The app is `build/fugue`.
+## Help and contributing
 
-The generation helper, stable-diffusion.cpp with Fugue's stage patch, builds on its own:
-
-```sh
-bin/build-helper cuda    # or vulkan, cpu; into build-helper-<backend>/
-```
-
-## Community
-
-Join the [Fugue Discord](https://discord.gg/BFv8Qz6Nyv) to ask questions, share workflows, and contribute.
+- Questions and workflows: the [Fugue Discord](https://discord.gg/BFv8Qz6Nyv).
+- Bugs and ideas: [issues](https://github.com/bmaltais/fugue/issues), or **Help > Report an issue** in the app.
+- Templates, nodes and code are all welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT.
+MIT ([LICENSE](LICENSE)).
 
 The icon and wordmarks use letterforms outlined from Fraunces (SIL OFL 1.1); see `share/brand/CREDITS.md`.
