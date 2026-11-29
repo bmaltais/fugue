@@ -284,6 +284,8 @@ private slots:
         RemoteState inHome = host; // the form of this file's own fixture: %h
         inHome.hasUnit = true;
         inHome.unitText = unit;
+        RemoteState process = host; // any unit, any name, or a hand-started process
+        process.running = {QStringLiteral("cuda")};
         RemoteState dropIn = host;
         dropIn.dropInExec = true;
         dropIn.dropIns = {QStringLiteral("/home/bob/.config/systemd/user/fugue-helper.service.d/x.conf")};
@@ -292,7 +294,7 @@ private slots:
         RemoteState noExec = host;
         noExec.hasUnit = true;
         noExec.unitText = QStringLiteral("[Service]\n"); // in doubt: refuse
-        for (const RemoteState &state : {running, inHome, dropIn, system, noExec}) {
+        for (const RemoteState &state : {running, process, inHome, dropIn, system, noExec}) {
             const PairPlan plan = planPairing(remove, state);
             QVERIFY(!plan.ok());
             QVERIFY(plan.steps.isEmpty());
@@ -962,6 +964,25 @@ private slots:
         QCOMPARE(run(bin), QStringLiteral("one"));
         QCOMPARE(run(bin + QStringLiteral(".prev")), QStringLiteral("zero"));
         QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib one"));
+    }
+
+    void aProcessRunningTheInstalledHelperIsFoundOnTheHost() {
+        const QString home = newHost(QStringLiteral("procs"));
+        ScratchShell shell(home, m_bin);
+        const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
+        writeFile(bin, "#!/bin/sh\nexec sleep 30\n", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(detectRemote(shell, {})->running.isEmpty());
+        QProcess helper; // exec's sleep: /proc/<pid>/exe is sleep, so run a copy of it under the helper's name
+        QVERIFY(QFile::remove(bin));
+        QVERIFY(QFile::copy(QStandardPaths::findExecutable(QStringLiteral("sleep")), bin));
+        QFile::setPermissions(bin, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        helper.start(bin, {QStringLiteral("30")});
+        QVERIFY(helper.waitForStarted());
+        const Result<RemoteState> state = detectRemote(shell, {});
+        helper.kill();
+        helper.waitForFinished();
+        QVERIFY(state);
+        QCOMPARE(state->running, QStringList{QStringLiteral("cuda")});
     }
 
     void anSshEntrysHandEditedHelperPathIsKeptAndSaid() {

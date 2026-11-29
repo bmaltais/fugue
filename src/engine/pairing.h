@@ -82,6 +82,7 @@ struct RemoteState {
     bool bash = false;
     bool cmake = false;
     bool keyExists = false;
+    QStringList running;          // backends whose installed helper binary is executed by a process now (any unit, any user process)
     bool serviceActive = false;   // `systemctl --user is-active fugue-helper.service`: a helper of the host's own runs now
     QStringList candidateFolders; // model folders found at the usual places
     QStringList installed;        // backends whose binary is in ~/.local/lib/fugue
@@ -182,6 +183,7 @@ struct PairPlan {
     bool needsModels = false;
     QString confirmAddress;  // an address off the tailnet: the plan has no steps until the person agrees (PairOptions::allowOtherAddress)
     PairStep rollback;       // puts back what this run's switch changed, and only that (Remote); empty command: nothing to do
+    PairStep cleanup;        // after a whole run went well: removes this run's switch marker (best effort); empty command: nothing
     int rollbackFrom = -1;   // a failure at this step or later runs it
     ProviderInstance provider; // what is written here (the key is added by the run)
     QString unitText;

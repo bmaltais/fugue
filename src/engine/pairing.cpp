@@ -437,6 +437,13 @@ QString detectionScript() {
         "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
         "if [ -f \"$HOME/.config/fugue/helper.key\" ]; then echo key=1; fi\n"
         "if systemctl --user is-active --quiet fugue-helper.service 2>/dev/null; then echo service=1; fi\n"
+        "for b in cuda vulkan cpu; do\n"
+        "  p=\"$HOME/.local/lib/fugue/fugue-helper-$b\"\n"
+        "  [ -x \"$p\" ] || continue\n"
+        "  for e in /proc/[0-9]*/exe; do\n"
+        "    if [ \"$(readlink \"$e\" 2>/dev/null)\" = \"$p\" ]; then echo \"running=$b\"; break; fi\n"
+        "  done\n"
+        "done\n"
         "for d in \"$HOME/ComfyUI/models\" \"$HOME/fugue-models\" \"$HOME/.local/share/omarchy/agent-local/models\"; do\n"
         "  if [ -d \"$d\" ]; then echo \"candidate=$d\"; fi\n"
         "done\n"
@@ -513,6 +520,7 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("bash")) state.bash = value == QLatin1String("1");
         else if (key == QLatin1String("cmake")) state.cmake = value == QLatin1String("1");
         else if (key == QLatin1String("key")) state.keyExists = value == QLatin1String("1");
+        else if (key == QLatin1String("running")) state.running << value;
         else if (key == QLatin1String("service")) state.serviceActive = value == QLatin1String("1");
         else if (key == QLatin1String("candidate")) state.candidateFolders << value;
         else if (key == QLatin1String("installed")) state.installed << value;
@@ -666,6 +674,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         const auto looksLikeHelper = [&](const UnitExec &exec) { return exec.binary.isEmpty() || exec.binary.contains(QStringLiteral("fugue-helper")) || exec.binary.startsWith(paths.lib + QLatin1Char('/')); };
         if (state.serviceActive)
             reason = QStringLiteral("fugue-helper.service is running on the host");
+        else if (!state.running.isEmpty())
+            reason = QStringLiteral("a process on the host is running the helper program (%1)").arg(show(state.running.join(QStringLiteral(", "))));
         else if (state.dropInExec)
             reason = QStringLiteral("a drop-in sets ExecStart of fugue-helper.service (%1)").arg(show(state.dropIns.join(QStringLiteral(", "))));
         else if (state.hasUnit && looksLikeHelper(parseUnitExec(state.unitText, state.home)))
@@ -713,9 +723,9 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             for (const QString &each : state.installed)
                 files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
             plan.steps << remote(QStringLiteral("Remove the helper program"),
-                                 QStringLiteral("set -e\nrm -f %1\nrm -rf %2 %3 %4\nrmdir %5 2>/dev/null || true")
+                                 QStringLiteral("set -e\nrm -f %1 %6/.switch-*\nrm -rf %2 %3 %4\nrmdir %5 2>/dev/null || true")
                                      .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
-                                          shellQuote(paths.lib + QStringLiteral("/.stage")), shellQuote(paths.lib)));
+                                          shellQuote(paths.lib + QStringLiteral("/.stage")), shellQuote(paths.lib), shellQuote(paths.lib)));
         }
         plan.steps << remote(QStringLiteral("Remove the build folder (if there is one)"),
                              QStringLiteral("set -e\nrm -rf %1\nrmdir %2 2>/dev/null || true").arg(shellQuote(paths.build), shellQuote(dirOf(paths.build))));
@@ -938,6 +948,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.steps << remote(QStringLiteral("Switch to the new program (what it replaces is kept as .prev; a failure from here on, or a helper that does not answer, puts it back)"),
                              switchScript(paths, backend, false));
         plan.rollback = remote(QStringLiteral("Put the previous helper back"), rollbackScript(paths, false));
+        plan.cleanup = remote(QStringLiteral("Remove this run's marker"), QStringLiteral("rm -f %1").arg(shellQuote(paths.marker)));
     } else {
         plan.steps << remote(QStringLiteral("Make a key if the host has none"),
                              QStringLiteral("if [ -s %1 ]; then echo 'the key file is there'; else\n"
@@ -970,6 +981,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                                             "  exit 1\n"
                                             "fi"));
         plan.rollback = remote(QStringLiteral("Put the previous helper back"), rollbackScript(paths));
+        plan.cleanup = remote(QStringLiteral("Remove this run's marker"), QStringLiteral("rm -f %1").arg(shellQuote(paths.marker)));
     }
     PairStep save;
     save.kind = PairStep::Kind::SaveProvider;
@@ -1308,6 +1320,8 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
         }
         ++outcome.stepsDone;
     }
+    if (!plan.cleanup.command.isEmpty())
+        shell.run(plan.cleanup.command, {}, {}); // best effort: a marker left over is removed by the next switch
     outcome.ok = true;
     outcome.provider = outcome.removed ? ProviderInstance() : provider;
     return outcome;
