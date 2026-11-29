@@ -55,8 +55,11 @@ and you must allow it. The decision is stored per pack id and version, so an upd
 The `fugue` and `local` packs are trusted. From the CLI an untrusted pack is the error
 `pack_untrusted`.
 
-**There is no sandbox.** `network`, `files` and `gpu` in `needs` are what you declare, shown in the
-prompt; they are not enforced. Declare them honestly, and read other people's packs before you trust them.
+**Pack programs run in a sandbox.** Each program, and its setup command, runs inside bubblewrap (`bwrap` 0.8 or
+newer) and sees only its own folder, the files it is handed, its work folder and what `needs` declares: `network`,
+`gpu` and `files.read` ([resources](resources.md)). Without bubblewrap a pack's node does not run and Fugue says what
+to install; `fugue pack sandbox-off <pack>` runs that pack version without it, on your say-so. A sandbox is not
+trust: a pack with `network` can still send what it reads, so read other people's packs before you trust them.
 
 ## Setup commands
 

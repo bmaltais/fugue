@@ -1,6 +1,6 @@
 # Fugue
 
-Fugue is a node-based workflow app for local AI. Users wire nodes into a graph and run it. These are the words the project uses, in code, docs and issues. The design is in [spec.md](spec.md).
+Fugue is a node-based workflow app for AI, local-first: it runs on this computer unless the person chooses another machine. Users wire nodes into a graph and run it. These are the words the project uses, in code, docs and issues. The design is in [spec.md](spec.md).
 
 ## Language
 

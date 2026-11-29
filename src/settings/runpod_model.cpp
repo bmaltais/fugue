@@ -272,7 +272,7 @@ QString RunPodModel::dataCenterProblem(const QString &name) const {
     if (!dc)
         return tr("RunPod does not list the data center %1 now. A start asks for it anyway.").arg(settings.dataCenter);
     if (!settings.gpus.isEmpty() && outOfStock(dc, settings.gpus).size() == settings.gpus.size())
-        return tr("None of your GPUs has stock in %1 now: a start would be refused. Choose another data center or other GPUs.").arg(dc->id);
+        return tr("None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner.").arg(dc->id);
     return {};
 }
 

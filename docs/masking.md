@@ -260,4 +260,5 @@ mask beside it; `fugue run my.fugue --wait` runs it. Change the prompt with
 
 ## Not yet
 
-Clicking the picture to place the points is a later slice. Color matching for outpaints, and a paint canvas with layers are later issues.
+Clicking the picture to place the points is a later slice. Color matching for outpaints is a later issue. The
+layered paint canvas is the Canvas view ([canvases](canvas.md)).

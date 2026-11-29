@@ -2707,7 +2707,6 @@
   "Choose where the pod starts, with the stock of your GPUs in each": "Choose where the pod starts, with the stock of your GPUs in each",
   "Fixed by the network volume; remove the volume to choose another": "Fixed by the network volume; remove the volume to choose another",
   "No data center matches the search.": "No data center matches the search.",
-  "None of your GPUs has stock in %1 now: a start would be refused. Choose another data center or other GPUs.": "None of your GPUs has stock in %1 now: a start would be refused. Choose another data center or other GPUs.",
   "None of your GPUs in stock": "None of your GPUs in stock",
   "Refresh": "Refresh",
   "RunPod does not list the data center %1 now. A start asks for it anyway.": "RunPod does not list the data center %1 now. A start asks for it anyway.",
@@ -2770,5 +2769,6 @@
   "The update of %1 failed.": "The update of %1 failed.",
   "Update my hosts": "Update my hosts",
   "Updated: %1 runs this Fugue's helper.": "Updated: %1 runs this Fugue's helper.",
-  "Updating from the %1…": "Updating from the %1…"
+  "Updating from the %1…": "Updating from the %1…",
+  "None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner.": "None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner."
 }

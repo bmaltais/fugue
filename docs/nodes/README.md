@@ -26,5 +26,6 @@ A pack with a Python environment, a model and a download catalog:
 The exact rules are in the [spec](../spec.md) (sections 6 and 7); these pages are the short way in.
 The native plugin guide waits until the C interface is frozen (spec 6.9).
 
-**Fugue enforces no sandbox.** A trusted pack's node is a program running as you, with your files
-and your network. Install packs you would run in a terminal.
+**Pack programs run in a sandbox** (bubblewrap) that gives them only their own folder, the files they are handed
+and what the pack declares ([packs](packs.md#trust)). A sandbox is not trust: install packs you would run anyway.
+`fugue node test` runs a node in the same sandbox.
