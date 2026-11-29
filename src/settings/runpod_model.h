@@ -39,6 +39,7 @@ class RunPodModel : public QObject {
     Q_PROPERTY(QString stopError READ stopError NOTIFY stoppingChanged)
     Q_PROPERTY(QString podRunningText READ podRunningText NOTIFY upChanged) // "A RunPod pod is running ($0.69/h, $0.14 so far)"
     Q_PROPERTY(bool volumeBusy READ volumeBusy NOTIFY questionChanged)
+    Q_PROPERTY(bool keyChecking READ keyChecking NOTIFY keyCheckChanged) // a new key is being tried against the recorded pod(s)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)  // the last line of progress or the last failure, for the row
     Q_PROPERTY(fugue::RunPodGpuPicker *picker READ picker CONSTANT) // the GPU picker's table and choice (RunPodGpuPicker.qml)
     Q_PROPERTY(fugue::RunPodLogModel *logLines READ logLines CONSTANT)  // the log view's lines: Fugue's progress of this start and the pod's, in time order
@@ -61,6 +62,7 @@ public:
     QString questionFor() const { return m_questionFor; }
     bool podRunning() const;
     bool stopping() const { return m_stopping; }
+    bool keyChecking() const { return m_keyChecking; }
     QString stopError() const { return m_stopError; }
     QString podRunningText() const;
     bool volumeBusy() const { return m_volumeBusy; }
@@ -102,6 +104,10 @@ public:
     Q_INVOKABLE void start(const QString &name);
     Q_INVOKABLE void stop(const QString &name);
     Q_INVOKABLE void createVolume(const QString &name, int sizeGb, const QString &dataCenter);
+    // Sets the API key. With a pod recorded the new key first asks RunPod (GET /pods/<id>) for each recorded pod: Fugue ends the pod with
+    // this key, so a key that cannot see it would leave the pod billing. Only a 200 for every pod saves it; otherwise the old key stays and
+    // keyReplaced says why. An empty key is never taken here (clearing waits for the pod to stop).
+    Q_INVOKABLE void replaceKey(const QString &key);
     // Opens the log of instance `name`'s pod: Fugue's lines of this start, then the pod's stream (500 lines of history, then live) for as long
     // as it is open. closeLog() ends the stream: nobody looking, nothing read.
     Q_INVOKABLE void openLog(const QString &name);
@@ -121,8 +127,15 @@ signals:
     void allStopped(bool ok);
     void stoppingChanged();    // a pod came up or went (a row's status changes)
     void logChanged();
+    void keyCheckChanged();
+    // replaceKey() finished: `problem` is empty when the key was saved, else a plain sentence and the old key is kept.
+    void keyReplaced(const QString &problem);
 
 private:
+    void checkKey(const QString &key, QList<std::pair<QString, QString>> pods, quint64 ask);
+    void keyDone(quint64 ask, const QString &problem);
+    RunPodHttp *http();
+
     RunPod *manager(const QString &name) const;
     void say(const QString &text);
     void logSync();
@@ -130,6 +143,9 @@ private:
 
     std::function<QList<ProviderInstance>()> m_instances;
     RunPodHttp *m_http = nullptr;
+    std::unique_ptr<RunPodHttp> m_ownHttp;
+    bool m_keyChecking = false;
+    quint64 m_keyAsk = 0;
     RunPod::Options m_options;
     std::map<QString, std::unique_ptr<RunPod>> m_pods;
     QTimer m_timer;

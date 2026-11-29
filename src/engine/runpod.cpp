@@ -183,6 +183,8 @@ private:
 
 } // namespace
 
+QString runPodDetail(const RunPodReply &reply) { return detailOf(reply); }
+
 std::unique_ptr<RunPodHttp> makeRunPodHttp() { return std::make_unique<QtRunPodHttp>(); }
 
 QString moneyText(double usd) { return QStringLiteral("$") + QString::number(usd, 'f', usd < 0.1 ? 3 : 2); }

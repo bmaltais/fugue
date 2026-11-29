@@ -290,6 +290,67 @@ void RunPodModel::stop(const QString &name) {
         pod->stop([this](const Result<QJsonObject> &result) { finished(result); });
 }
 
+RunPodHttp *RunPodModel::http() {
+    if (m_http)
+        return m_http;
+    if (!m_ownHttp)
+        m_ownHttp = makeRunPodHttp();
+    return m_ownHttp.get();
+}
+
+void RunPodModel::replaceKey(const QString &text) {
+    const QString key = text.trimmed();
+    if (key.isEmpty() || m_keyChecking)
+        return;
+    QList<std::pair<QString, QString>> pods; // {instance, pod id} of each pod that is recorded
+    for (const ProviderInstance &instance : m_instances()) {
+        if (instance.type != QLatin1String("runpod"))
+            continue;
+        const RunPodState state = loadRunPodState(instance.name, m_options.statePath);
+        if (!state.recorded())
+            continue;
+        if (state.podId.isEmpty()) { // a start that may have made a pod: nothing to ask RunPod about yet
+            emit keyReplaced(tr("The pod for %1 is still being made, so the key cannot be checked against it. Try again in a moment.").arg(instance.name));
+            return;
+        }
+        pods.append({instance.name, state.podId});
+    }
+    m_keyChecking = true;
+    emit keyCheckChanged();
+    checkKey(key, pods, ++m_keyAsk);
+}
+
+void RunPodModel::checkKey(const QString &key, QList<std::pair<QString, QString>> pods, quint64 ask) {
+    if (pods.isEmpty()) {
+        const Errors saved = RunPodSecrets(m_options.secretsPath).setApiKey(key);
+        keyDone(ask, saved.isEmpty() ? QString() : saved.first().message);
+        return;
+    }
+    const std::pair<QString, QString> next = pods.takeFirst();
+    const QString name = next.first, podId = next.second;
+    const QUrl url(RunPod::apiBase() + QStringLiteral("/pods/") + QString::fromLatin1(QUrl::toPercentEncoding(podId)));
+    http()->send("GET", url, {}, key.toUtf8(), [this, key, pods, ask, name](const RunPodReply &reply) {
+        if (ask != m_keyAsk)
+            return;
+        if (reply.status == 200)
+            return checkKey(key, pods, ask);
+        if (reply.status == 401)
+            return keyDone(ask, tr("RunPod refused this key. The old key is kept."));
+        if (reply.status == 403 || reply.status == 404)
+            return keyDone(ask, tr("This key can't see the running pod %1, so Fugue couldn't stop it with it. Stop the pod first, or use a key from the same account.").arg(name));
+        keyDone(ask, reply.status == 0 ? tr("RunPod did not answer (%1), so the key was not checked. The old key is kept.").arg(runPodDetail(reply))
+                                       : tr("RunPod answered HTTP %1 when the key was checked. The old key is kept.").arg(reply.status));
+    });
+}
+
+void RunPodModel::keyDone(quint64 ask, const QString &problem) {
+    if (ask != m_keyAsk)
+        return;
+    m_keyChecking = false;
+    emit keyCheckChanged();
+    emit keyReplaced(problem);
+}
+
 void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &dataCenter) {
     RunPod *pod = manager(name);
     if (!pod)
