@@ -28,6 +28,7 @@
 #include "engine/paths.h"
 #include "engine/readiness.h"
 #include "engine/registry.h"
+#include "engine/sandbox.h"
 #include "engine/share_package.h"
 #include "engine/templates.h"
 #include "engine/trust_store.h"
@@ -138,6 +139,10 @@ class TestAppBundle : public QObject {
 
 private slots:
     void initTestCase() {
+        // The setup of the carried pack is a real command; where the sandbox cannot start (a CI container), it runs as the user.
+        // The sandbox itself is tested in test_sandbox.
+        if (!sandbox::available())
+            sandbox::runSetupUnsandboxedForTest(true);
         QVERIFY(m_dir.isValid());
         qputenv("FUGUE_HOME", path("receiver-home").toUtf8());
         nodes::addBuiltinNodeTypes(m_sender);

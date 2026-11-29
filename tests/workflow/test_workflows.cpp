@@ -27,6 +27,7 @@
 #include "engine/compiler.h"
 #include "engine/embed.h"
 #include "engine/pack_loader.h"
+#include "engine/sandbox.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
 #include "qml_app.h"
@@ -123,6 +124,12 @@ class TestWorkflows : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        // A pack's setup is a real command; where the sandbox cannot start (a CI container), it runs as the user.
+        // The sandbox itself is tested in test_sandbox.
+        if (!fugue::sandbox::available())
+            fugue::sandbox::runSetupUnsandboxedForTest(true);
+    }
     // #379: a workflow that needs a pack from git opens the Get ready sheet by itself; the clone runs off the window's thread,
     // the row reads "pending" until it is done and the yes waits; closing during a clone leaves no staging folder.
     void aGitPackOpensTheSheetAndFetchesNothingBeforeTheYes() {
