@@ -4,13 +4,14 @@
 // SHA256SUMS and SHA256SUMS.sig: the base64 of a raw Ed25519 signature over "<tag>\n" and then the exact bytes of SHA256SUMS (the
 // tag binds the set to its release: a helper-main set served as a release, or an older set under another tag, fails), made in CI with the key
 // whose public half is packaging/release-signing-public.pem, compiled into this build. Fugue downloads both here, verifies the
-// signature with OpenSSL (EVP, Ed25519), and only then trusts the sha256 lines; the host checks the tarball it downloads against the
+// signature (Ed25519 of RFC 8032, with the vendored Monocypher: src/engine/third_party/), and only then trusts the sha256 lines; the host checks the tarball it downloads against the
 // line of its asset. An asset swapped on GitHub, or a SHA256SUMS edited without the key, is refused.
 
 #include <QByteArray>
 #include <QMap>
 #include <QString>
 
+#include <array>
 #include <functional>
 #include <optional>
 
@@ -20,6 +21,15 @@ namespace fugue {
 
 // The PEM public key this build trusts (packaging/release-signing-public.pem, a Qt resource of the engine).
 QByteArray releasePublicKeyPem();
+
+// The 32 bytes of the Ed25519 public key in a PEM "PUBLIC KEY" (what `openssl pkey -pubout` writes): only the 44-byte
+// SubjectPublicKeyInfo of id-Ed25519 (RFC 8410: 30 2a 30 05 06 03 2b 65 70 03 21 00, then the key), in one PEM block with nothing
+// around it but whitespace. Anything else (another algorithm, parameters, a private key, a second block) is nullopt.
+std::optional<std::array<unsigned char, 32>> ed25519PublicKeyFromPem(const QByteArray &pem);
+
+// RFC 8032 Ed25519 (SHA-512, not Monocypher's default BLAKE2b EdDSA): true when `signature` (64 raw bytes) is `publicKey`'s over
+// exactly `message`. What verifySignedSums checks with.
+bool verifyEd25519(const std::array<unsigned char, 32> &publicKey, const QByteArray &signature, const QByteArray &message);
 
 // sha256sum's output: `<64 hex>  <name>` (or ` *<name>`), one per line. A name with a slash, a repeated name, or a line that is not
 // that shape fails the whole file: a signed file that does not parse is not half trusted.

@@ -14,10 +14,10 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <cstring>
 #include <memory>
 
-#include <openssl/evp.h>
-#include <openssl/pem.h>
+#include "engine/third_party/monocypher/monocypher-ed25519.h"
 
 namespace fugue {
 
@@ -97,6 +97,30 @@ QByteArray fetch(QNetworkAccessManager &network, const QUrl &url, const std::fun
 
 } // namespace
 
+std::optional<std::array<unsigned char, 32>> ed25519PublicKeyFromPem(const QByteArray &pem) {
+    static const QByteArray begin("-----BEGIN PUBLIC KEY-----"), end("-----END PUBLIC KEY-----");
+    // SubjectPublicKeyInfo { AlgorithmIdentifier { OID 1.3.101.112 (id-Ed25519), no parameters }, BIT STRING of the 32 bytes }.
+    static const unsigned char header[12] = {0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00};
+    const QByteArray text = pem.trimmed();
+    if (!text.startsWith(begin) || !text.endsWith(end) || text.size() < begin.size() + end.size())
+        return std::nullopt;
+    QByteArray body = text.mid(begin.size(), text.size() - begin.size() - end.size());
+    body.removeIf([](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; });
+    const auto der = QByteArray::fromBase64Encoding(body, QByteArray::AbortOnBase64DecodingErrors);
+    if (!der || der.decoded.size() != int(sizeof header) + 32 || std::memcmp(der.decoded.constData(), header, sizeof header) != 0)
+        return std::nullopt;
+    std::array<unsigned char, 32> key{};
+    std::memcpy(key.data(), der.decoded.constData() + sizeof header, key.size());
+    return key;
+}
+
+bool verifyEd25519(const std::array<unsigned char, 32> &publicKey, const QByteArray &signature, const QByteArray &message) {
+    if (signature.size() != 64)
+        return false;
+    return crypto_ed25519_check(reinterpret_cast<const uint8_t *>(signature.constData()), publicKey.data(), reinterpret_cast<const uint8_t *>(message.constData()),
+                                size_t(message.size())) == 0;
+}
+
 QByteArray releasePublicKeyPem() {
     QFile file(QStringLiteral(":/fugue/release-signing-public.pem"));
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -137,17 +161,11 @@ Result<QMap<QString, QString>> verifySignedSums(const QByteArray &sums, const QB
         return Result<QMap<QString, QString>>(unverified(QStringLiteral("SHA256SUMS.sig is empty."), hintToBuild()));
     if (!decoded || decoded.decoded.size() != 64)
         return Result<QMap<QString, QString>>(unverified(QStringLiteral("SHA256SUMS.sig is not an Ed25519 signature (the base64 of 64 bytes)."), hintToBuild()));
-    std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new_mem_buf(publicKeyPem.constData(), int(publicKeyPem.size())), &BIO_free);
-    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(bio ? PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr) : nullptr, &EVP_PKEY_free);
-    if (!key || EVP_PKEY_id(key.get()) != EVP_PKEY_ED25519)
+    const std::optional<std::array<unsigned char, 32>> key = ed25519PublicKeyFromPem(publicKeyPem);
+    if (!key)
         return Result<QMap<QString, QString>>(unverified(QStringLiteral("This Fugue build carries no Ed25519 release signing key, so it cannot check a download."), hintToBuild()));
     // What was signed: the tag the set belongs to, a newline, the file.
-    const QByteArray message = tag.toUtf8() + '\n' + sums;
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
-    // Ed25519 signs the message itself: no digest is named, and the one-shot call is the only one it takes.
-    const bool good = context && EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, key.get()) == 1 &&
-                      EVP_DigestVerify(context.get(), reinterpret_cast<const unsigned char *>(decoded.decoded.constData()), size_t(decoded.decoded.size()),
-                                       reinterpret_cast<const unsigned char *>(message.constData()), size_t(message.size())) == 1;
+    const bool good = verifyEd25519(*key, decoded.decoded, tag.toUtf8() + '\n' + sums);
     if (!good)
         return Result<QMap<QString, QString>>(unverified(QStringLiteral("The signature of SHA256SUMS does not verify with this Fugue's release key as the files of %1: they were changed, belong to another release, or were signed with another key.").arg(tag),
                                                          hintToBuild()));

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(fugue VERSION 0.1.0 LANGUAGES CXX)
+project(fugue VERSION 0.1.0 LANGUAGES C CXX)
 
 # The pre-release part of a tagged build's version (tag v0.1.0-test7: -test7), empty in a development build (docs/spec.md 8.7).
 set(FUGUE_VERSION_SUFFIX "" CACHE STRING "Pre-release part of the version, from the tag")
@@ -59,9 +59,12 @@ pkg_check_modules(VIPS REQUIRED IMPORTED_TARGET vips-cpp)
 pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 find_package(Vulkan REQUIRED) # free GPU memory by device type (spec 8.10); no device is created
 find_package(ZLIB REQUIRED) # the PSD reader inflates channel data into a buffer of exactly the promised size (engine/psd_file.cpp)
-# Ed25519 checks of the signed SHA256SUMS of a helper download (engine/release_signing.cpp, spec 8.7). Only libcrypto; Qt's TLS
-# backend is its own business.
-find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+# The Ed25519 check of the signed SHA256SUMS of a helper download (engine/release_signing.cpp, spec 8.7) is Monocypher, vendored
+# (src/engine/third_party/README.md), not OpenSSL: the app links no libcrypto, so a host with only a newer OpenSSL (libcrypto.so.4)
+# still starts it. Its own C target, so its flags are its own; it builds clean with these warnings.
+add_library(fugue_monocypher OBJECT src/engine/third_party/monocypher/monocypher.c src/engine/third_party/monocypher/monocypher-ed25519.c)
+set_target_properties(fugue_monocypher PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+target_compile_options(fugue_monocypher PRIVATE -Wall -Wextra -pedantic)
 
 # Development builds (bin/build) pass -DFUGUE_SHARED_LIBS=ON: the four libraries below become shared objects, so
 # an edit to one of their sources relinks one library instead of every program that holds a copy of it (#373).
@@ -80,7 +83,7 @@ endif()
 file(GLOB fugue_engine_sources CONFIGURE_DEPENDS src/engine/*.cpp src/engine/*.h)
 add_library(fugue_engine ${fugue_lib_type} ${fugue_engine_sources})
 target_include_directories(fugue_engine PUBLIC src ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(fugue_engine PUBLIC Qt6::Core Qt6::Network PkgConfig::VIPS PRIVATE Vulkan::Vulkan PkgConfig::ARCHIVE ZLIB::ZLIB OpenSSL::Crypto)
+target_link_libraries(fugue_engine PUBLIC Qt6::Core Qt6::Network PkgConfig::VIPS PRIVATE Vulkan::Vulkan PkgConfig::ARCHIVE ZLIB::ZLIB fugue_monocypher)
 target_compile_options(fugue_engine PUBLIC -Wall -Wextra)
 # vips.h pulls in vips7compat.h, whose `#define Rect VipsRect` breaks fugue::crop::Rect in any file that includes a vips
 # header first. Fugue uses only the vips8 API.
