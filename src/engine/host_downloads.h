@@ -63,7 +63,7 @@ struct SourceLookup {
     const QList<KnownSource> &knownSources() const;
     // The file here that `handle` names; null: none is looked for.
     std::function<std::optional<LocalModel>(const QJsonObject &handle)> local;
-    // Document::models() of the workflow: `source` and `size` by hash.
+    // Document::recordedModels() of the workflow: `source` and `size` by hash, with the workflow's own files that a swapped-in file stands in for.
     QJsonArray documentModels;
     // The hosts the readers of a model hash are on ("" this computer), run_targets.h modelReaders. A file can stand in for the handle on one host
     // only when every reader of it is there; a hash with no entry is not limited (tests).

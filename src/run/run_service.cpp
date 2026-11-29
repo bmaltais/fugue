@@ -321,8 +321,8 @@ public:
         // must stop that (the hash polls the events and the abort), as they stop checkGraph's wait.
         HostDownloadPlan downloads;
         if (!lacking.isEmpty() && refused.isEmpty() && !abort.wasAborted() && !m_quitting) {
-            SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.models())
-                                                       : defaultSourceLookup(&m_compileRegistry, request.document.models(), &m_process->hashes);
+            SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.recordedModels())
+                                                       : defaultSourceLookup(&m_compileRegistry, request.document.recordedModels(), &m_process->hashes);
             lookup.readers = modelReaders(graph, m_compileRegistry, check.pins); // a file replaces another only where every reader of it runs
             if (lookup.localHash) {
                 FileHashes *hashes = &m_process->hashes;

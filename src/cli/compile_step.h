@@ -52,7 +52,7 @@ Validation validateDocument(const Document &document, Context &context, const QS
 struct FetchMissing {
     bool offered = false;      // the command takes --fetch-missing (`fugue run`): the refusal names it
     bool allowed = false;      // --fetch-missing: the hosts fetch what they lack
-    QJsonArray documentModels; // Document::models() of the workflow, for the sources it records
+    QJsonArray documentModels; // Document::recordedModels() of the workflow (or its requires.models), for the sources it records
     HostHasFn hostHas;         // tests: what a host has (default the kept lists)
     std::function<SourceLookup(const Registry *, const QJsonArray &)> sourceLookup; // tests (default defaultSourceLookup)
     FetchHostFn fetch;         // tests: how a host fetches a file (default fetchOnHost)
