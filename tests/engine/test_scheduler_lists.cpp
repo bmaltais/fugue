@@ -351,18 +351,6 @@ private slots:
         QCOMPARE(world.calls.count("u"), 3);
     }
 
-    void aProviderNodeFedAListFailsClearlyForNow() {
-        World world;
-        setUp(world);
-        world.provider("local", {"m1"});
-        const Ran ran = world.run(world.graph("{'m': {'type': 'fugue/many'},"
-                                              " 'g': {'type': 'fugue/generate', 'inputs': {'prompt': {'from': 'm.items'}}},"
-                                              " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
-        QCOMPARE(ran.outcome.status, RunStatus::Failed);
-        QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("list_not_mapped"));
-        QCOMPARE(ran.outcome.errors.first().node, QStringLiteral("g"));
-    }
-
     void validateReportsCachedOnlyWhenEveryItemIs() {
         World world;
         setUp(world);
