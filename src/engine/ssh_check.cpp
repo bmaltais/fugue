@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QTimer>
 
+#include "engine/ssh_session.h"
+
 #include <memory>
 
 namespace fugue {
@@ -30,15 +32,17 @@ QString sshConnectedText(const Description &description, const QString &name) {
 void checkSshHost(const ProviderInstance &instance, std::function<void(const SshCheck &)> done) {
     const Result<std::shared_ptr<Provider>> made = createProvider(instance);
     if (!made.ok())
-        return done({false, made.error().message, made.error().hint});
+        return done({false, made.error().message, made.error().hint, {}});
     const std::shared_ptr<Provider> provider = made.value();
     const QString name = instance.name;
-    provider->describe([provider, name, done = std::move(done)](const Result<Description> &described) {
+    provider->describe([provider, instance, name, done = std::move(done)](const Result<Description> &described) {
         // The provider is in the middle of its own reply handler: it goes after this call has returned, not inside it.
         QTimer::singleShot(0, [provider] {});
         if (!described.ok())
-            return done({false, described.error().message, described.error().hint});
-        done({true, sshConnectedText(described.value(), name), {}});
+            return done({false, described.error().message, described.error().hint, {}});
+        SshCheck check{true, sshConnectedText(described.value(), name), {}, {}};
+        check.warning = SshSession::forHost(sshHostOf(instance))->notice();
+        done(check);
     });
 }
 

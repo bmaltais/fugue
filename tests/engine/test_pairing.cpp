@@ -83,8 +83,16 @@ class ScratchShell : public RemoteShell {
 public:
     ScratchShell(const QString &home, const QString &bin) : m_home(home), m_bin(bin) {}
     bool failSwitch = false; // the switch step stops right after it has moved the libraries
+    bool dropSwitch = false; // ssh dies before the switch step runs: it answers 255 and the command never reaches the host
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override {
         QString toRun = command;
+        if (dropSwitch && toRun.contains(QStringLiteral("chmod 755"))) {
+            seen << command;
+            RemoteResult dropped;
+            dropped.exitCode = 255;
+            dropped.err = QStringLiteral("Connection reset by peer");
+            return dropped;
+        }
         if (failSwitch && toRun.contains(QStringLiteral("chmod 755")))
             toRun.replace(QStringLiteral("chmod 755"), QStringLiteral("false chmod 755"));
         QProcess process;
@@ -214,6 +222,96 @@ private slots:
         QVERIFY(all.contains(QStringLiteral("fugue-helper-cuda-aarch64-linux.tar.zst")));
         QVERIFY(!all.contains(QStringLiteral("sudo")));
         QVERIFY(!all.contains(QStringLiteral("enable-linger"))); // only with a yes
+    }
+
+    void anSshPlanHasNoUnitKeyListenAddressOrTailnetAndNeedsNoModelFolders() {
+        RemoteState state = freshHost();
+        state.tailnetIp.clear();     // no tailnet
+        state.systemdUser = false;   // no systemd (a container)
+        PairOptions options = releaseOptions();
+        options.ssh = true;
+        options.host = QStringLiteral("dev@spark");
+        options.models.clear();
+        options.jump = QStringLiteral("bastion");
+        PairPlan plan = planPairing(options, state);
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QVERIFY(!plan.needsModels);
+        QCOMPARE(plan.mode, QStringLiteral("install"));
+        QCOMPARE(plan.provider.name, QStringLiteral("dev@spark")); // the destination, unless --name
+        QCOMPARE(plan.provider.type, QStringLiteral("ssh"));
+        QCOMPARE(plan.provider.address, QStringLiteral("ssh://dev@spark"));
+        QCOMPARE(plan.provider.settings.value("helper").toString(), QStringLiteral("/home/bob/.local/lib/fugue/fugue-helper-cuda"));
+        QCOMPARE(plan.provider.settings.value("jump").toString(), QStringLiteral("bastion"));
+        QVERIFY(!plan.provider.settings.contains("models") && !plan.provider.settings.contains("cache"));
+        QVERIFY(plan.unitText.isEmpty());
+        for (const QString &command : commands(plan)) {
+            QVERIFY2(!command.contains(QStringLiteral("systemctl")) && !command.contains(QStringLiteral("helper.key")) && !command.contains(QStringLiteral("--listen")), qPrintable(command));
+        }
+        QVERIFY(plan.steps.last().kind == PairStep::Kind::SaveProvider);
+        QVERIFY(plan.rollbackFrom > 0 && !plan.rollback.command.contains(QStringLiteral("systemctl")));
+        options.name = QStringLiteral("DGX");
+        options.models = {QStringLiteral("~/weights")};
+        options.cache = QStringLiteral("/data/cache");
+        plan = planPairing(options, state);
+        QCOMPARE(plan.provider.name, QStringLiteral("DGX"));
+        QCOMPARE(plan.provider.settings.value("models").toString(), QStringLiteral("/home/bob/weights"));
+        QCOMPARE(plan.provider.settings.value("cache").toString(), QStringLiteral("/data/cache"));
+        // An installed program makes it an upgrade; a service of the host's own is a warning, not a refusal.
+        state.installed = {QStringLiteral("cuda")};
+        state.serviceActive = true;
+        plan = planPairing(options, state);
+        QVERIFY(plan.ok());
+        QCOMPARE(plan.mode, QStringLiteral("upgrade"));
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("dev@spark also runs Fugue's helper service; two helpers share its GPU memory")));
+        QVERIFY(!hasErrors(plan.problems));
+        // A bad model folder is refused as for a paired host.
+        options.models = {QStringLiteral("relative")};
+        QVERIFY(!planPairing(options, state).ok());
+    }
+
+    void anUninstallIsRefusedWhenAnyServiceMayRunTheHelper() {
+        PairOptions remove;
+        remove.ssh = true;
+        remove.remove = true;
+        remove.uninstall = true;
+        remove.host = QStringLiteral("spark");
+        RemoteState host = freshHost();
+        host.installed = {QStringLiteral("cuda")};
+        QVERIFY(planPairing(remove, host).ok()); // nothing runs it: it goes
+        const QString unit = QStringLiteral("[Service]\nExecStart=%h/.local/lib/fugue/fugue-helper-cuda --serve-http\n");
+        RemoteState running = host;
+        running.serviceActive = true; // whatever its unit says
+        RemoteState inHome = host; // the form of this file's own fixture: %h
+        inHome.hasUnit = true;
+        inHome.unitText = unit;
+        RemoteState process = host; // any unit, any name, or a hand-started process
+        process.running = {QStringLiteral("cuda")};
+        RemoteState dropIn = host;
+        dropIn.dropInExec = true;
+        dropIn.dropIns = {QStringLiteral("/home/bob/.config/systemd/user/fugue-helper.service.d/x.conf")};
+        RemoteState system = host; // a unit in /etc/systemd/user, seen only by `systemctl --user cat`
+        system.catText = QStringLiteral("# /etc/systemd/user/fugue-helper.service\n[Service]\nExecStart=/opt/fugue/fugue-helper-vulkan --serve-http\n");
+        RemoteState noExec = host;
+        noExec.hasUnit = true;
+        noExec.unitText = QStringLiteral("[Service]\n"); // in doubt: refuse
+        for (const RemoteState &state : {running, process, inHome, dropIn, system, noExec}) {
+            const PairPlan plan = planPairing(remove, state);
+            QVERIFY(!plan.ok());
+            QVERIFY(plan.steps.isEmpty());
+            QVERIFY2(plan.problems.value(0).message.contains(QStringLiteral("is not removed")), qPrintable(plan.problems.value(0).message));
+            QVERIFY(!plan.problems.value(0).hint.contains(QStringLiteral("pair spark --remove"))); // that would delete the program the entry uses
+        }
+        // A unit that runs something else does not hold it.
+        RemoteState other = host;
+        other.hasUnit = true;
+        other.unitText = QStringLiteral("[Service]\nExecStart=/usr/bin/other --serve\n");
+        QVERIFY(planPairing(remove, other).ok());
+        // The cache is checked like the model folders.
+        PairOptions install = releaseOptions();
+        install.ssh = true;
+        install.host = QStringLiteral("spark");
+        install.cache = QStringLiteral("relative/cache");
+        QVERIFY(!planPairing(install, freshHost()).ok());
     }
 
     void lingeringIsAStepOnlyWhenAgreed() {
@@ -811,6 +909,100 @@ private slots:
         QCOMPARE(run(bin + QStringLiteral(".prev")), QStringLiteral("one"));
         QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib two"));
         QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib.prev/libfake.so")), QByteArray("lib one"));
+    }
+
+    void aFailedUpgradeRestoresExactlyThisRunsPreviousHelper_data() {
+        QTest::addColumn<bool>("ssh");
+        QTest::newRow("paired host") << false;
+        QTest::newRow("ssh host") << true;
+    }
+
+    void aFailedUpgradeRestoresExactlyThisRunsPreviousHelper() {
+        QFETCH(bool, ssh);
+        const QString home = newHost(ssh ? QStringLiteral("upssh") : QStringLiteral("uppair"));
+        ScratchShell shell(home, m_bin);
+        const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
+        const QString entryName = ssh ? QStringLiteral("up-ssh") : QStringLiteral("up-pair");
+        const auto opts = [&](const QString &) { PairOptions o = optionsFor(home, entryName); o.ssh = ssh; return o; };
+        makeRelease(QStringLiteral("one"));
+        QVERIFY2(pair(shell, opts(QStringLiteral("up"))).ok, "first");
+        makeRelease(QStringLiteral("two"));
+        QVERIFY2(pair(shell, opts(QStringLiteral("up"))).ok, "second"); // leaves .prev = one
+        makeRelease(QStringLiteral("three"));
+        shell.failSwitch = true;
+        QVERIFY(!pair(shell, opts(QStringLiteral("up"))).ok);
+        QCOMPARE(run(bin), QStringLiteral("two")); // what was live when this run began, not the .prev of the run before
+        QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib two"));
+    }
+
+    void sshDroppedBeforeTheSwitchChangesNothingAndAStalePrevIsNotRestored_data() {
+        QTest::addColumn<bool>("ssh");
+        QTest::newRow("paired host") << false;
+        QTest::newRow("ssh host") << true;
+    }
+
+    void sshDroppedBeforeTheSwitchChangesNothingAndAStalePrevIsNotRestored() {
+        QFETCH(bool, ssh);
+        const QString home = newHost(ssh ? QStringLiteral("dropssh") : QStringLiteral("droppair"));
+        ScratchShell shell(home, m_bin);
+        const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
+        const auto opts = [&]() { PairOptions o = optionsFor(home, ssh ? QStringLiteral("drop-ssh") : QStringLiteral("drop-pair")); o.ssh = ssh; return o; };
+        // A fresh host: nothing was there, nothing is there after.
+        makeRelease(QStringLiteral("one"));
+        shell.dropSwitch = true;
+        QVERIFY(!pair(shell, opts()).ok);
+        QVERIFY(!QFileInfo::exists(bin));
+        shell.dropSwitch = false;
+        QVERIFY2(pair(shell, opts()).ok, "install");
+        // An upgrade with a stale .prev from an earlier pairing: ssh drops before the switch. The live helper stays, the stale one is not put back.
+        writeFile(bin + QStringLiteral(".prev"), "#!/bin/sh\necho zero\n", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        makeRelease(QStringLiteral("two"));
+        shell.dropSwitch = true;
+        const PairOutcome outcome = pair(shell, opts());
+        QVERIFY(!outcome.ok);
+        QVERIFY(!outcome.rolledBack);
+        QCOMPARE(run(bin), QStringLiteral("one"));
+        QCOMPARE(run(bin + QStringLiteral(".prev")), QStringLiteral("zero"));
+        QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib one"));
+    }
+
+    void aProcessRunningTheInstalledHelperIsFoundOnTheHost() {
+        const QString home = newHost(QStringLiteral("procs"));
+        ScratchShell shell(home, m_bin);
+        const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
+        writeFile(bin, "#!/bin/sh\nexec sleep 30\n", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(detectRemote(shell, {})->running.isEmpty());
+        QProcess helper; // exec's sleep: /proc/<pid>/exe is sleep, so run a copy of it under the helper's name
+        QVERIFY(QFile::remove(bin));
+        QVERIFY(QFile::copy(QStandardPaths::findExecutable(QStringLiteral("sleep")), bin));
+        QFile::setPermissions(bin, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        helper.start(bin, {QStringLiteral("30")});
+        QVERIFY(helper.waitForStarted());
+        const Result<RemoteState> state = detectRemote(shell, {});
+        helper.kill();
+        helper.waitForFinished();
+        QVERIFY(state);
+        QCOMPARE(state->running, QStringList{QStringLiteral("cuda")});
+    }
+
+    void anSshEntrysHandEditedHelperPathIsKeptAndSaid() {
+        const QString home = newHost(QStringLiteral("keeps"));
+        ScratchShell shell(home, m_bin);
+        writeFile(m_providers, QJsonDocument(QJsonObject{{"providers", QJsonArray{QJsonObject{{"name", "keeps"}, {"type", "ssh"}, {"address", "ssh://keeps"},
+                                                                                  {"helper", "/opt/mine/helper"}, {"jump", "bastion"}}}}}).toJson());
+        makeRelease(QStringLiteral("one"));
+        PairOptions o = optionsFor(home, QStringLiteral("keeps"));
+        o.ssh = true;
+        o.host = QStringLiteral("keeps");
+        const PairOutcome outcome = pair(shell, o);
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(outcome.notes.size(), 1);
+        QVERIFY(outcome.notes.first().contains(QStringLiteral("/opt/mine/helper")));
+        for (const ProviderInstance &each : savedProviders())
+            if (each.name == QLatin1String("keeps")) {
+                QCOMPARE(each.settings.value("helper").toString(), QStringLiteral("/opt/mine/helper"));
+                QCOMPARE(each.settings.value("jump").toString(), QStringLiteral("bastion"));
+            }
     }
 
     void aFailureInsideTheSwitchRestoresOnlyWhatThisRunSaved() {

@@ -44,7 +44,8 @@ public:
 // it. `cancelled` is polled while a command runs; true stops it.
 class SshShell : public RemoteShell {
 public:
-    explicit SshShell(QString host, std::function<bool()> cancelled = {});
+    // `jump` is ssh's -J (an ssh provider's jump host); empty for none.
+    explicit SshShell(QString host, std::function<bool()> cancelled = {}, QString jump = {});
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override;
     void setCancellable(bool on) override { m_cancellable = on; }
     // A host that ssh could take for an option, or that has a character a config name never has.
@@ -58,6 +59,7 @@ public:
 
 private:
     QString m_host;
+    QString m_jump;
     std::function<bool()> m_cancelled;
     bool m_cancellable = true;
 };
@@ -80,11 +82,14 @@ struct RemoteState {
     bool bash = false;
     bool cmake = false;
     bool keyExists = false;
+    QStringList running;          // backends whose installed helper binary is executed by a process now (any unit, any user process)
+    bool serviceActive = false;   // `systemctl --user is-active fugue-helper.service`: a helper of the host's own runs now
     QStringList candidateFolders; // model folders found at the usual places
     QStringList installed;        // backends whose binary is in ~/.local/lib/fugue
     // An existing fugue-helper.service, read from the host.
     bool hasUnit = false;
     QString unitText;
+    QString catText;          // `systemctl --user cat fugue-helper.service`: the unit wherever systemd finds it, and its drop-ins
     QString unitBackend;      // cuda, vulkan, cpu from the binary's name
     QString unitListen;
     int unitPort = 0;
@@ -139,6 +144,12 @@ struct PairOptions {
     bool sourceDirty = false;       // helper/ or bin/build-helper differ from HEAD (the caller checks)
     bool sourceIsGit = false;
     bool allowDirty = false;        // --dirty: send the working tree, not HEAD
+    // `--ssh` (spec 8.7, 13.1): an `ssh` provider. The program is installed or upgraded as for a paired host, but no unit, key, listen
+    // address or tailnet: Fugue starts the helper per session. The entry is {type ssh, address ssh://<host>, helper, jump?, models?, cache?}.
+    bool ssh = false;
+    bool uninstall = false;         // ssh and remove: the program goes too (else only the entry)
+    QString jump;                   // ssh: the entry's jump host (-J); kept from the entry when empty
+    QString cache;                  // ssh: the entry's --cache folder on the host; kept when empty
 };
 
 // One step of a plan.
@@ -171,7 +182,8 @@ struct PairPlan {
     QStringList candidates;  // folders to offer when no roots are known (the plan then has no steps)
     bool needsModels = false;
     QString confirmAddress;  // an address off the tailnet: the plan has no steps until the person agrees (PairOptions::allowOtherAddress)
-    PairStep rollback;       // puts the program, libraries and unit back (Remote); empty command: nothing to do
+    PairStep rollback;       // puts back what this run's switch changed, and only that (Remote); empty command: nothing to do
+    PairStep cleanup;        // after a whole run went well: removes this run's switch marker (best effort); empty command: nothing
     int rollbackFrom = -1;   // a failure at this step or later runs it
     ProviderInstance provider; // what is written here (the key is added by the run)
     QString unitText;
@@ -225,6 +237,7 @@ struct PairOutcome {
     ProviderInstance provider; // as written, with its key (empty after a removal)
     bool removed = false;
     bool rolledBack = false;
+    QStringList notes;         // things to tell the person that are not errors (a kept setting)
 };
 
 // Runs the steps in order; the first failure stops it and says which step. `providersPath` is the providers.json written.
