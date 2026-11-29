@@ -83,10 +83,11 @@ jobs:
           path: .ccache
           key: helper-vulkan-${{ hashFiles('helper/CMakeLists.txt', 'bin/build-helper') }}-${{ github.sha }}
 
-      - name: Check the restore program with the engine's checker
+      - name: Check the restore program with the engine's checker, and the fetch, idle-stop and upload tests
         if: github.event_name != 'push' || github.ref_type == 'tag'
         run: |
-          cmake --build build-helper-vulkan --target fugue-helper-restore-test
+          # ctest runs every registered test: each must be built, or it fails as "Could not find executable".
+          cmake --build build-helper-vulkan --target fugue-helper-restore-test fugue-helper-fetch-test fugue-helper-idle-test fugue-helper-upload-test
           ctest --test-dir build-helper-vulkan --output-on-failure
 
       - name: Compiler cache use

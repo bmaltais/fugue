@@ -620,6 +620,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             m_activeNode.clear();
             m_activeNodePath.clear();
             m_activeProgress = -1;
+            m_activeMessage.clear();
             emit progressChanged();
         }
         setContext();
@@ -646,8 +647,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             if (tab == m_shownTab)
                 m_pendingProgress.insert(top, progressOf(view));
         }
-        if (path == m_activeNodePath)
+        if (path == m_activeNodePath) {
             m_activeProgress = event.value("value").toDouble();
+            m_activeMessage = event.value("message").toString();
+        }
         if (!m_progressTimer.isActive())
             m_progressTimer.start();
         return; // the canvas gets it with the next flush
@@ -659,6 +662,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         m_activeNodePath = path;
         m_activeNode = nodeTitle(tab, path);
         m_activeProgress = -1;
+        m_activeMessage.clear();
         emit progressChanged();
     } else if (kind == QLatin1String("node.error")) {
         const Error error = Error::fromJson(event.value("error").toObject());

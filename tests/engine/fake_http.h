@@ -18,7 +18,8 @@ namespace fugue::test {
 
 struct HttpRequest {
     QByteArray method;
-    QByteArray path;
+    QByteArray path;  // as sent, with its query
+    QByteArray query; // after "?", when there is one
     QHash<QByteArray, QByteArray> headers; // names in lower case
     QByteArray body;
 };
@@ -58,6 +59,9 @@ public:
         m_handlers.insert(method + ' ' + path, std::move(handler));
     }
 
+    // Bodies over `bytes` are handed to their handler but recorded empty (an upload test sends hundreds of MB). -1: all are kept.
+    void setRecordedBodyLimit(qsizetype bytes) { m_bodyLimit = bytes; }
+
     const QList<HttpRequest> &requests() const { return m_requests; }
     void clearRequests() { m_requests.clear(); }
     QList<HttpRequest> requestsTo(const QByteArray &method, const QByteArray &path) const {
@@ -82,6 +86,9 @@ private:
             const QList<QByteArray> start = lines.first().trimmed().split(' ');
             request.method = start.value(0);
             request.path = start.value(1);
+            const qsizetype mark = request.path.indexOf('?');
+            if (mark >= 0)
+                request.query = request.path.mid(mark + 1);
             for (qsizetype i = 1; i < lines.size(); ++i) {
                 const qsizetype colon = lines.at(i).indexOf(':');
                 if (colon > 0)
@@ -94,7 +101,12 @@ private:
             request.body = buffer->mid(end + 4, length);
             buffer->clear();
             m_requests.append(request);
-            const auto handler = m_handlers.constFind(request.method + ' ' + request.path);
+            if (m_bodyLimit >= 0 && request.body.size() > m_bodyLimit)
+                m_requests.last().body.clear();
+            // A handler for the path with its query, else for the path alone.
+            auto handler = m_handlers.constFind(request.method + ' ' + request.path);
+            if (handler == m_handlers.constEnd() && mark >= 0)
+                handler = m_handlers.constFind(request.method + ' ' + request.path.left(mark));
             const HttpResponse response = handler == m_handlers.constEnd()
                                               ? HttpResponse{404, "{\"error\":\"not found\"}"}
                                               : (*handler)(request);
@@ -117,6 +129,7 @@ private:
     QTcpServer m_server;
     QHash<QByteArray, Handler> m_handlers;
     QList<HttpRequest> m_requests;
+    qsizetype m_bodyLimit = -1;
 };
 
 } // namespace fugue::test

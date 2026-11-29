@@ -74,7 +74,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/restore.h src/fetch.h src/sha256.h)
+add_executable(fugue-helper src/main.cpp src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): cpp-httplib's client over OpenSSL, certificates verified against the system's store. Without
 # OpenSSL the helper still builds and serves, and says in `describe` that it fetches nothing (a package should depend on openssl).
@@ -126,3 +126,15 @@ if(OpenSSL_FOUND)
 endif()
 target_compile_options(fugue-helper-idle-test PRIVATE -Wall -Wextra)
 add_test(NAME idle-stop COMMAND fugue-helper-idle-test)
+
+# The chunked upload (src/upload.h) behind the helper's door (src/http_gate.h), on loopback: no engine.
+add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp src/upload.h src/http_gate.h src/runpod_idle.h src/sha256.h)
+target_include_directories(fugue-helper-upload-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-upload-test PRIVATE src)
+target_link_libraries(fugue-helper-upload-test PRIVATE Threads::Threads)
+if(OpenSSL_FOUND)
+  target_compile_definitions(fugue-helper-upload-test PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+  target_link_libraries(fugue-helper-upload-test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+target_compile_options(fugue-helper-upload-test PRIVATE -Wall -Wextra)
+add_test(NAME upload COMMAND fugue-helper-upload-test)

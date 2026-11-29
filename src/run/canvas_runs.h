@@ -60,6 +60,8 @@ class CanvasRuns : public QObject {
     Q_PROPERTY(int count READ count NOTIFY changed)           // waiting and active
     Q_PROPERTY(QString activeNode READ activeNode NOTIFY progressChanged) // its running node's title
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)       // that node's, or -1
+    // What that node's provider says it is doing, when it says ("Sending 245 MB to RunPod…"), else empty.
+    Q_PROPERTY(QString activeMessage READ activeMessage NOTIFY progressChanged)
     // The nodes of the shown workflow that are running now (their incoming wires show dots).
     Q_PROPERTY(QStringList runningNodes READ runningNodes NOTIFY runningNodesChanged)
     // Their incoming wires, for the running dots (docs/canvas-look.md 8.2): {path, color}.
@@ -93,6 +95,7 @@ public:
     int count() const { return int(m_order.size()); }
     QString activeNode() const { return m_activeNode; }
     qreal progress() const { return m_activeProgress; }
+    QString activeMessage() const { return m_activeMessage; }
     QStringList runningNodes() const;
     QVariantList runningWires() const;
     QVariantList errors() const;
@@ -292,6 +295,7 @@ private:
     QString m_activeNode;
     QString m_activeNodePath;
     qreal m_activeProgress = -1;
+    QString m_activeMessage;
     QString m_shownTab;
     QTimer m_checkTimer;
     QTimer m_progressTimer;

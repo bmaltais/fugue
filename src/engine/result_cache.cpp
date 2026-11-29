@@ -1,4 +1,5 @@
 #include "result_cache.h"
+#include "engine/remote_data.h"
 
 #include <algorithm>
 
@@ -232,6 +233,10 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
             tagged.insert("media", json);
             return Value(placed);
         }
+        if (isRemoteData(value)) { // kept on its host (engine/remote_data.h): no file here; the scheduler checks the host has it before use
+            tagged.insert("data", value.json().toObject());
+            return value;
+        }
         if (value.isData()) {
             QJsonObject handle = value.json().toObject();
             const QString from = handle.value("path").toString();
@@ -306,6 +311,8 @@ std::optional<Values> ResultCache::resolve(const Record &record, FileHashes &has
         }
         if (tagged.contains("data")) {
             QJsonObject handle = tagged.value("data").toObject();
+            if (isRemoteData(handle))
+                return Value(QJsonValue(handle));
             const QString path = pathOf(tagged, handle.value("hash").toString());
             if (path.isEmpty())
                 return std::nullopt;

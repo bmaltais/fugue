@@ -128,6 +128,8 @@ int main() {
         f.now += minutes(2);
         expect(f.stop->step() == IdleStop::Outcome::Accepted, "15 idle minutes end the pod");
         expect(f.api.calls == 1 && f.stop->refusing() && f.stop->info().state == "ending", "one call; new work is refused from now on");
+        expect(!f.stop->admit("submit") && !f.stop->admit("fetch") && !f.stop->admit("upload_begin") && f.stop->admit("upload_status"),
+               "while it ends, submit, fetch and upload_begin are refused; status is not");
         expect(f.api.lastPath == "/v2/pods/podabc123/action" && f.api.lastAuth == "Bearer rp_pod_key" && f.api.lastBody == "{\"action\":\"terminate\"}",
                "path, bearer key (trimmed from its file) and body are right");
         f.stop->admit("status");

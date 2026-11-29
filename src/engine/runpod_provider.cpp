@@ -1,35 +1,32 @@
 #include "engine/runpod_provider.h"
 
-#include <QFileInfo>
-
 namespace fugue {
 
 RunPodHelper::RunPodHelper(const ProviderInstance &instance, int pollMs, QObject *parent)
     : RemoteHelperProvider(instance, pollMs, parent), m_pod(instance) {}
 
 void RunPodHelper::submit(const JobRequest &request, Reply<QString> reply) {
-    // RunPod's proxy takes about 100 MB a request, and files go as base64 (a third larger): over 70 MB of raw bytes, files or data already inline,
-    // fails here with a clear error, before sending, instead of a confusing 413 there.
-    qint64 bytes = 0;
-    for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
-        const auto sizeOf = [&bytes](const QJsonValue &value) {
-            const QJsonObject o = value.toObject();
-            bytes += o.contains("data") ? o.value("data").toString().size() * 3 / 4 : QFileInfo(o.value("path").toString()).size();
-        };
-        if (it.value().isArray())
-            for (const QJsonValue &item : it.value().toArray())
-                sizeOf(item);
-        else
-            sizeOf(it.value());
-    }
-    if (bytes > (70LL << 20))
-        return later(std::move(reply), Result<QString>(makeError(QStringLiteral("input_invalid"),
-                                                                 QStringLiteral("This job's files are %1 MB, more than the 70 MB RunPod's proxy takes in one request (they go as base64).").arg(bytes >> 20),
-                                                                 QStringLiteral("Use smaller pictures, or a host on your own network."))));
     m_pod.touch();
     m_pod.startReaping(); // a pod that was left idle by this process is ended by it
     RemoteHelperProvider::submit(request, std::move(reply));
 }
+
+Error RunPodHelper::inlineRefused(qint64 bytes, bool cannotUpload) const {
+    // RunPod's proxy takes about 100 MB a request, and inline files go as base64 (a third larger): over 70 MB of raw bytes fails here
+    // with a clear error, before sending, instead of a confusing 413 there. A pod whose helper has the upload sends large files in
+    // parts first (RemoteHelperProvider), so only an old one gets here with a large file.
+    if (bytes <= (70LL << 20))
+        return {};
+    if (cannotUpload)
+        return makeError(QStringLiteral("input_invalid"),
+                         QStringLiteral("This job's files are %1 MB, more than the 70 MB RunPod's proxy takes in one request, and the pod's helper is too old to send them in parts.").arg(bytes >> 20),
+                         QStringLiteral("Start the pod again from a newer fugue-helper image, or use a host on your own network."));
+    return makeError(QStringLiteral("input_invalid"),
+                     QStringLiteral("This job's files are %1 MB, more than the 70 MB RunPod's proxy takes in one request (they go as base64).").arg(bytes >> 20),
+                     QStringLiteral("Use smaller pictures, or a host on your own network."));
+}
+
+void RunPodHelper::transferring() { m_pod.touch(); } // an upload that goes is activity: the idle time counts from its last chunk
 
 void RunPodHelper::fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) {
     m_pod.touch();

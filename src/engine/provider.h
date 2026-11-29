@@ -100,6 +100,10 @@ struct JobRequest {
     // bar moves once over all of them. The default is the whole bar.
     double progressFrom = 0;
     double progressSpan = 1;
+    // Kernel-only, set by the scheduler (#735): every node that reads this job's results runs on the same host, so a provider that can
+    // keep its stage files there (a paired helper with "blob") does, and the result names each as {"remote": {"instance", "blob",
+    // "size"}, "format"} in place of a downloaded {"path"} (engine/remote_data.h). A provider that cannot ignores it.
+    bool keepOutputs = false;
 };
 
 // The reply of status (8.8).
@@ -107,6 +111,7 @@ struct JobStatus {
     QString state;      // queued, running, done, error or cancelled
     double progress = 0; // 0 to 1, of the current pass when the engine reports passes
     QString stage;
+    QString message;    // a line for the person while it goes, e.g. "Sending 245 MB to RunPod…" (the run pill shows it)
     QByteArray preview; // the latest preview frame (PNG bytes), when the provider sends one
     Error error;        // set when state is error
 
@@ -139,6 +144,11 @@ public:
     virtual void result(const QString &job, Reply<JobResult> reply) = 0;
     // Only for providers Fugue started; the default has nothing to stop.
     virtual void shutdown(Reply<Nothing> reply);
+    // Results kept on the host (JobRequest::keepOutputs, #735). keepBlobs: which of these blobs (sha256 hex) the host no longer has,
+    // each one it has leased again so it is not evicted before the next stage reads it. downloadBlob: the blob's bytes into `path`,
+    // `size` long. The defaults: a provider that keeps nothing has none of them.
+    virtual void keepBlobs(const QStringList &blobs, Reply<QStringList> reply);
+    virtual void downloadBlob(const QString &blob, qint64 size, const QString &path, Reply<QString> reply);
 
 signals:
     // The status stream: emitted on every change of a submitted job's status.

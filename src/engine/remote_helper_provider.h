@@ -9,6 +9,17 @@
 //   the files of a job's `inputs` ({"path": p}: stage files and images) go as
 //   {"data": base64, "format"}, per job; its models are handles ({"name","sha256","size"}) the
 //   host resolves in its own folders (the stage nodes make them, nodes/components.cpp).
+// - Large files go first by the host's chunked upload (`upload_begin`, `upload_chunk`, `upload_end`,
+//   helper/README.md) when its describe lists "upload": each file over 8 MB (and more, largest first,
+//   while the rest would be over 48 MB inline) is hashed on a worker thread, sent in chunks of at most
+//   16 MB (resumed from the host's count after a failed chunk), and named in the job by
+//   {"blob": sha256, "format"}. The host keeps blobs by content, so the same file is sent once. Such a
+//   submit answers at once with a job id of this provider ("upload-N"); the job is "running" with stage
+//   "uploading" and a message ("Sending 245 MB to gx10…") until the host has it, and cancel stops the
+//   upload (and sends upload_cancel). A host without "upload" gets everything inline, as before.
+// - A job with JobRequest::keepOutputs, on a host whose describe lists "blob", is sent with "keep_outputs": its stage files stay there
+//   and the result names each as {"remote": {"instance", "blob", "size"}, "format"}, not downloaded (engine/remote_data.h).
+//   keepBlobs and downloadBlob are the scheduler's way to check them and to take one here after all.
 // - There is no stream: status is polled, and statusChanged is emitted as it changes. The result's
 //   files are downloaded with `GET <address>/fugue/v1/result/<job>/<i>` into the job's outputDir,
 //   so the JobResult has {"path", "format"} entries exactly as the local helper's.
@@ -18,12 +29,15 @@
 //   rejected key is provider_unreachable; anything else is node_failed.
 
 #include <QHash>
+#include <QPointer>
 #include <QNetworkAccessManager>
 #include <QProcess>
 #include <QStringList>
 #include <QTimer>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 #include "engine/providers.h"
 #include "engine/remote_request.h"
@@ -78,12 +92,27 @@ public:
     virtual void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply);
     virtual void fetchStatus(const QString &name, Reply<QJsonObject> reply);
     void fetchCancel(const QString &name, Reply<QJsonObject> reply);
+    // Kept results (#735, engine/remote_data.h): `blob_keep` (which the host no longer has; the rest leased again) and
+    // `GET blob/<sha>`, streamed into `path`. A helper without them has none.
+    void keepBlobs(const QStringList &blobs, Reply<QStringList> reply) override;
+    void downloadBlob(const QString &blob, qint64 size, const QString &path, Reply<QString> reply) override;
+    // Inputs at least this large go by upload when the host has it (8 MB); tests may lower it.
+    void setUploadThreshold(qint64 bytes) { m_uploadThreshold = bytes; }
+
+protected:
+    // A job whose files go inline (the host has no upload, or none is needed): an error refuses it before anything is sent. `bytes` is
+    // what goes inline as raw bytes; `cannotUpload`: a file was large enough to upload but the host's describe has no "upload".
+    virtual Error inlineRefused(qint64 bytes, bool cannotUpload) const;
+    // Each chunk of an upload as it goes (a RunPod pod counts it as activity).
+    virtual void transferring() {}
+
+public:
     // Only for a provider Fugue started: asks it to shut down and ends it; returns once it is gone.
     void shutdown(Reply<Nothing> reply) override;
 
 private:
     struct Job {
-        QString hostJob;
+        QString hostJob;        // the host's id; empty while the job's files are still being uploaded
         QString outputDir;
         JobStatus status;
         JobResult result;
@@ -92,6 +121,38 @@ private:
     };
 
     using Answer = std::function<void(const Result<QJsonObject> &)>;
+
+    // A file of a job that goes by upload, and the upload of a job's files before its submit.
+    struct UploadFile {
+        QString path;
+        qint64 size = 0;
+        QString sha;
+    };
+    struct Upload {
+        JobRequest request;
+        QList<UploadFile> files;
+        int next = 0;          // the file being sent
+        qint64 total = 0;      // bytes of all the files
+        qint64 done = 0;       // of the files already on the host
+        qint64 offset = 0;     // of the file being sent
+        int retries = 0;       // failed chunks in a row
+        std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
+        QPointer<QNetworkReply> inFlight;
+    };
+
+    // What the host's describe says of its operations (upload, and its largest chunk).
+    void learn(const QJsonObject &described);
+    // What the job's files are on the host: {"path"} values become {"data"} inline, or {"blob"} for an uploaded one.
+    void submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, Answer answer);
+    void submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply);
+    void startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply);
+    void uploadNext(const QString &id);
+    void beginFile(const QString &id);
+    void sendChunk(const QString &id);
+    void resumeFile(const QString &id, const Error &why);
+    void endFile(const QString &id);
+    void uploadProgress(const QString &id);
+    void uploadFailed(const QString &id, const Error &error);
 
     // `mayStart`: describe and submit start a module that is not running; the other operations
     // belong to a job of the running one, which has died if it is not (its jobs then fail).
@@ -112,7 +173,8 @@ private:
     // Ends the process: shutdown asked, terminated, killed after the grace period. Returns it
     // while it still runs.
     QProcess *stopServer();
-    QNetworkReply *request(const QString &method, const QString &path, const QByteArray &body);
+    QNetworkReply *request(const QString &method, const QString &path, const QByteArray &body,
+                           const QByteArray &contentType = QByteArrayLiteral("application/json"));
     Error unreachable(const QString &why) const;
     // The reply as JSON, or why it is not.
     Result<QJsonObject> parse(QNetworkReply *reply) const;
@@ -125,7 +187,13 @@ private:
     RemoteProviderOptions m_options;
     QNetworkAccessManager m_network;
     QTimer m_poll;
-    QHash<QString, Job> m_jobs;
+    QHash<QString, Job> m_jobs; // by this provider's job id: the host's, or "upload-N" for a job whose files went by upload
+    QHash<QString, std::shared_ptr<Upload>> m_uploads;
+    int m_uploadCount = 0;
+    qint64 m_uploadThreshold = qint64(8) << 20;
+    QStringList m_operations;   // the host's describe "operations", once it answered
+    bool m_described = false;
+    qint64 m_chunkMost = qint64(16) << 20;
 
     // The module's process, while Fugue runs one (launched()).
     QProcess *m_process = nullptr;
