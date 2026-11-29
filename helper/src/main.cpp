@@ -8,7 +8,8 @@
 //                                   "latent_channels", "vae_kind"} or {"path", "error"}; exit 0. No backend, no GPU,
 //                                   no weights (the fork's sd_fugue_inspect_model); the library's log goes to stderr
 //   fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...]
-//                                   the same operations over HTTP, for a paired host (README.md)
+//                                   the same operations over HTTP, for a paired host (README.md); for a session someone else
+//                                   starts (ssh): --socket PATH in place of --listen and --port, --exit-on-stdin-eof, --idle-exit SECONDS
 //
 // A request names an operation and its files:
 //
@@ -97,6 +98,7 @@
 #include <fcntl.h>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <chrono>
 #include <condition_variable>
@@ -133,6 +135,7 @@
 #include "job_refs.h"
 #include "restore.h"
 #include "runpod_idle.h"
+#include "serve_flags.h"
 #include "sha256.h"
 #include "stage_reads.h"
 #include "strength_args.h"
@@ -1688,6 +1691,8 @@ public:
     void setFetcher(fugue_helper::Fetcher *fetcher) { m_fetcher = fetcher; }
     // Over HTTP on a RunPod pod: the idle stop (runpod_idle.h) is told of each request that counts as activity.
     void setIdleStop(fugue_helper::IdleStop *idle) { m_idle = idle; }
+    // --idle-exit: told each keyed request (http_gate.h), so one that counts as activity restarts its clock.
+    void setIdleExit(fugue_helper::IdleExit *idleExit) { m_idleExit = idleExit; }
     // Over HTTP: the blob store of the chunked uploads (upload.h); a job's input may name one of its blobs. Null: no uploads.
     void setBlobs(fugue_helper::BlobStore *blobs) { m_blobs = blobs; }
     // A job is queued or running: the files it may use are not removed from the fetch cache.
@@ -1725,7 +1730,16 @@ public:
         std::_Exit(0);
     }
 
-    int serveHttp(const std::string &address, int port, const std::string &key) {
+    // A listener that could not be made ends the process at once: returning from main would wait for the worker thread, so a session's
+    // "cannot listen" (which tries another port) would otherwise hang.
+    [[noreturn]] void bindFailed() {
+        std::error_code ignored;
+        fs::remove_all(m_base, ignored); // the work folder of this process (a retry would leave one each time)
+        std::fflush(stderr);
+        std::_Exit(1);
+    }
+
+    int serveHttp(const std::string &address, int port, const std::string &key, const std::string &socketPath = {}) {
         sd_set_progress_callback(&Server::progressed, this);
         std::thread worker([this] { work(); });
         worker.detach();
@@ -1733,7 +1747,11 @@ public:
         http.set_payload_max_length(512u * 1024 * 1024);
         // Before the body is read (it may be 512 MB): the key, the pod's idle clock and its refusal of new work while it is being ended,
         // and the size of an upload chunk (http_gate.h).
-        http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_idle, m_blobs ? m_blobs->chunkMost() : 0));
+        http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_idle, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
+            if (m_idleExit)
+                m_idleExit->admit(op);
+        }));
+        http.set_socket_options(fugue_helper::listenSocketOptions); // not the library's default, which shares the port (SO_REUSEPORT)
         http.set_error_handler([](const httplib::Request &, httplib::Response &res) {
             if (!res.body.empty())
                 return;
@@ -1816,11 +1834,20 @@ public:
             std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             res.set_content(std::move(bytes), "application/octet-stream");
         });
-        if (!http.bind_to_port(address, port)) {
-            std::fprintf(stderr, "fugue-helper: cannot listen on %s:%d\n", address.c_str(), port);
-            return 1;
+        if (!socketPath.empty()) {
+            std::string why;
+            if (!fugue_helper::bindUnixSocket(http, socketPath, why)) {
+                std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+                bindFailed();
+            }
+            std::fprintf(stderr, "fugue-helper: serving unix:%s (models: %zu roots)\n", socketPath.c_str(), m_models->roots().size());
+        } else {
+            if (!http.bind_to_port(address, port)) {
+                std::fprintf(stderr, "fugue-helper: cannot listen on %s:%d\n", address.c_str(), port);
+                bindFailed();
+            }
+            std::fprintf(stderr, "fugue-helper: serving http://%s:%d/fugue/v1/ (models: %zu roots)\n", address.c_str(), port, m_models->roots().size());
         }
-        std::fprintf(stderr, "fugue-helper: serving http://%s:%d/fugue/v1/ (models: %zu roots)\n", address.c_str(), port, m_models->roots().size());
         http.listen_after_bind();
         return 0;
     }
@@ -1844,6 +1871,7 @@ private:
     };
 
     fugue_helper::IdleStop *m_idle = nullptr;
+    fugue_helper::IdleExit *m_idleExit = nullptr;
     fugue_helper::BlobStore *m_blobs = nullptr;
     fugue_helper::JobRefs m_refs; // under m_mutex
 
@@ -2544,13 +2572,19 @@ void logToStderr(enum sd_log_level_t level, const char *text, void *) {
 
 // --serve-http: reads the key and the model roots, then serves until killed.
 int serveHttp(int argc, char **argv) {
-    std::string address, keyFile, models, cache, fetchHosts, fetchTestBase, blobDir;
+    std::string address, keyFile, models, cache, fetchHosts, fetchTestBase, blobDir, socketPath;
     fugue_helper::IdleConfig idleConfig;
+    bool exitOnStdinEof = false;
+    long idleExitSeconds = 0;
     double cacheMaxGb = 0;
     double blobMaxGb = -1;
     int port = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string flag = argv[i];
+        if (flag == "--exit-on-stdin-eof") { // the one option with no value
+            exitOnStdinEof = true;
+            continue;
+        }
         if (i + 1 >= argc) {
             std::fprintf(stderr, "fugue-helper: %s needs a value\n", flag.c_str());
             return 2;
@@ -2576,6 +2610,18 @@ int serveHttp(int argc, char **argv) {
             blobDir = value;
         else if (flag == "--upload-max")
             blobMaxGb = std::atof(value.c_str());
+        else if (flag == "--socket")
+            socketPath = value;
+        else if (flag == "--idle-exit")
+        {
+            char *end = nullptr;
+            errno = 0;
+            idleExitSeconds = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end != '\0' || errno != 0 || idleExitSeconds < 1 || idleExitSeconds > 31536000) {
+                std::fprintf(stderr, "fugue-helper: --idle-exit needs a whole number of seconds from 1 to 31536000, not \"%s\"\n", value.c_str());
+                return 2;
+            }
+        }
         else if (flag == "--idle-terminate-minutes")
             idleConfig.idleMinutes = std::atoi(value.c_str());
         else if (flag == "--runpod-key-file")
@@ -2589,9 +2635,18 @@ int serveHttp(int argc, char **argv) {
             return 2;
         }
     }
-    if (address.empty() || port <= 0 || port > 65535 || keyFile.empty() || models.empty()) {
-        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
+    const bool onSocket = !socketPath.empty();
+    const bool listenOk = onSocket ? address.empty() && port == 0 : !address.empty() && port > 0 && port <= 65535;
+    if (!listenOk || keyFile.empty() || models.empty()) {
+        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
+    }
+    if (onSocket) {
+        std::string why;
+        if (!fugue_helper::checkSocketPath(socketPath, why)) {
+            std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+            return 1;
+        }
     }
     if (idleConfig.idleMinutes != 0 || !idleConfig.keyFile.empty() || !idleConfig.podId.empty()) {
         std::string why;
@@ -2695,12 +2750,18 @@ int serveHttp(int argc, char **argv) {
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGTERM);
     pthread_sigmask(SIG_BLOCK, &signals, nullptr);
-    std::thread([signals, base]() mutable {
-        int received = 0;
-        sigwait(&signals, &received);
+    // The end of this process, from SIGINT, SIGTERM, a closed stdin or the idle exit: jobs die with it, the work folder and the socket go.
+    const auto finish = [base, socketPath] {
         std::error_code ignored;
         fs::remove_all(base, ignored);
+        if (!socketPath.empty())
+            ::unlink(socketPath.c_str());
         std::_Exit(0);
+    };
+    std::thread([signals, finish]() mutable {
+        int received = 0;
+        sigwait(&signals, &received);
+        finish();
     }).detach();
     // The hashes of the model files outlive the process (the work folder does not): $XDG_STATE_HOME or ~/.local/state.
     fs::path state;
@@ -2749,7 +2810,21 @@ int serveHttp(int argc, char **argv) {
         idle->start();
         std::fprintf(stderr, "fugue-helper: this pod is ended after %d idle minutes (pod %s)\n", idleConfig.idleMinutes, idleConfig.podId.c_str());
     }
-    return server.serveHttp(address, port, key);
+    if (idleExitSeconds > 0) {
+        // Never freed: its thread looks at it (and at server and fetcher, which main's return would free) until the process ends.
+        auto *idleExit = new fugue_helper::IdleExit(std::chrono::seconds(idleExitSeconds), [&server, &fetcher] { return server.busy() || fetcher.working(); });
+        server.setIdleExit(idleExit);
+        idleExit->start(std::chrono::milliseconds(std::min<long>(1000, idleExitSeconds * 250)), [finish, idleExitSeconds] {
+            std::fprintf(stderr, "fugue-helper: idle for %ld seconds: exiting\n", idleExitSeconds);
+            finish();
+        });
+    }
+    if (exitOnStdinEof)
+        fugue_helper::watchForEof(STDIN_FILENO, [finish] {
+            std::fprintf(stderr, "fugue-helper: stdin closed: exiting\n");
+            finish();
+        });
+    return server.serveHttp(address, port, key, socketPath);
 }
 
 // --inspect FILE...: one JSON line per file, from the header alone (no backend is made).
@@ -2779,7 +2854,7 @@ int main(int argc, char **argv) {
         return serveHttp(argc, argv);
     }
     if (argc != 2) {
-        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID]\n");
+        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
     }
     sd_set_log_callback(logToStderr, nullptr);

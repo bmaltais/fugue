@@ -27,6 +27,8 @@
 #include <QStringList>
 #include <QTimer>
 
+class QLocalSocket;
+
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -82,12 +84,16 @@ QString sshResolvedHost(const QString &destination); // sshResolve(...).host, or
 // Whether the consent rule must treat this instance's host as the jump's network: a jump setting, or a proxy in ssh's configuration.
 bool sshGoesThroughAProxy(const ProviderInstance &instance);
 
-// ssh's arguments for a session whose local end is `socketPath` and whose helper listens on the host's `port`.
-QStringList sshArguments(const SshHost &host, const QString &socketPath, int port);
-// The script sent on ssh's stdin. `key` is in it, so it is never logged.
-QByteArray sshScript(const SshHost &host, const QByteArray &key, int port);
-// The line the helper prints once it listens.
+// ssh's arguments for a session whose local end is `socketPath` and whose helper listens on the host's `port`. With `unixDir` (an absolute
+// folder on the host) a second forward, `localUnix` to `<unixDir>/sock`, is given too: the one a helper that serves on a Unix socket
+// (--socket) is reached by. Which of the two carries the session is known from the helper's serving line.
+QStringList sshArguments(const SshHost &host, const QString &socketPath, int port, const QString &localUnix = {}, const QString &unixDir = {});
+// The script sent on ssh's stdin. `key` is in it, so it is never logged. Options newer than the first helper (--socket in `unixDir`,
+// --exit-on-stdin-eof, --idle-exit) are given only to a helper whose usage lists them.
+QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const QString &unixDir = {});
+// The line the helper prints once it listens, on TCP and on its Unix socket.
 QString sshServingLine(int port);
+QString sshServingUnixLine(const QString &unixDir);
 // Why a session did not start or ended, from its output (ssh's own lines and the script's `fugue-ssh:` lines).
 struct SshProblem {
     QString message; // one sentence, plain
@@ -148,6 +154,10 @@ private:
     void read();
     void line(const QString &text);
     void becameUp();
+    void probeUnix();       // the helper serves on its Unix socket: is the forward to it allowed? (sshd AllowStreamLocalForwarding, Dropbear)
+    void dropProbe();
+    QString noUnixKey() const;
+    void unixRefused();     // it is not: this host is remembered, and the session starts again on TCP
     void failed(const SshProblem &problem);
     void finished();
     void stop();
@@ -163,6 +173,8 @@ private:
     QList<quint64> m_waiters; // tickets
     SshTunnel m_tunnel;       // of the attempt that is starting or up
     int m_port = 0;
+    QLocalSocket *m_probe = nullptr; // the probe of the Unix forward, while it runs
+    QString m_unixDir;        // the folder on the host for the helper's Unix socket, if it can use one
     int m_attempts = 0;       // starts for one acquire round ("cannot listen": another port)
     quint64 m_generations = 0;
     QStringList m_log;        // the last lines of its output, the key scrubbed

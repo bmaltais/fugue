@@ -5,6 +5,7 @@
 // (runpod_idle.h), and an upload chunk over the largest size refused (413) before its bytes are taken.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "httplib.h"
@@ -39,9 +40,9 @@ inline void replyJson(httplib::Response &res, const nlohmann::json &body, int st
 
 inline nlohmann::json gateError(const std::string &code, const std::string &message) { return {{"error", {{"code", code}, {"message", message}}}}; }
 
-// `idle`: null off a pod. `chunkMost`: the largest upload_chunk body.
-inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop *idle, uint64_t chunkMost) {
-    return [key = std::move(key), idle, chunkMost](const httplib::Request &req, httplib::Response &res) {
+// `idle`: null off a pod. `activity`: told each keyed request's operation (for --idle-exit). `chunkMost`: the largest upload_chunk body.
+inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop *idle, uint64_t chunkMost, std::function<void(const std::string &)> activity = nullptr) {
+    return [key = std::move(key), idle, chunkMost, activity = std::move(activity)](const httplib::Request &req, httplib::Response &res) {
         const std::string given = req.get_header_value("Authorization");
         const std::string prefix = "Bearer ";
         if (given.compare(0, prefix.size(), prefix) != 0 || !sameBytes(given.substr(prefix.size()), key)) {
@@ -49,6 +50,8 @@ inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop 
             return httplib::Server::HandlerResponse::Handled;
         }
         const std::string op = operationOf(req.path);
+        if (activity) // --idle-exit (serve_flags.h): the same activity rule as the pod's
+            activity(op);
         // A request that counts as activity restarts the idle clock; while the pod is being ended, new work is refused.
         if (idle && !idle->admit(op)) {
             replyJson(res, gateError("pod_ending", "this pod is being ended for being idle; start another"), 503);

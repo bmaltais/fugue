@@ -127,7 +127,7 @@ read -r -a extra <<<"${FUGUE_HELPER_ARGS:-}"
 for word in "${extra[@]}"; do
   [[ $word == --* ]] || continue
   case $word in
-    --serve-http | --listen | --port | --key-file | --models | --cache | --cache-max | --fetch-hosts | --fetch-test-base | --idle-terminate-minutes | --runpod-key-file | --runpod-pod-id | --runpod-api-base) die "FUGUE_HELPER_ARGS cannot set $word: the image sets it (see FUGUE_HELPER_CACHE, FUGUE_HELPER_CACHE_MAX and FUGUE_HELPER_IDLE_MINUTES)" ;;
+    --serve-http | --listen | --port | --key-file | --models | --cache | --cache-max | --fetch-hosts | --fetch-test-base | --idle-terminate-minutes | --runpod-key-file | --runpod-pod-id | --runpod-api-base | --exit-on-stdin-eof | --idle-exit | --socket) die "FUGUE_HELPER_ARGS cannot set $word: the image sets it (see FUGUE_HELPER_CACHE, FUGUE_HELPER_CACHE_MAX and FUGUE_HELPER_IDLE_MINUTES)" ;;
   esac
   has_option "${word%%=*}" || die "FUGUE_HELPER_ARGS: this helper has no option $word"
 done

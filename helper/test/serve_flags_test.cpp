@@ -1,0 +1,192 @@
+// The options for a session someone else starts (helper/src/serve_flags.h): the exit on a closed stdin, the idle exit with an injected clock,
+// the Unix socket (mode, folder rules) and the listener that does not share its port. No engine, no network beyond loopback.
+// Run: cmake --build build-helper-<backend> --target fugue-helper-serve-flags-test && ctest --test-dir build-helper-<backend>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "httplib.h"
+
+#include "serve_flags.h"
+
+using namespace fugue_helper;
+using std::chrono::seconds;
+using std::chrono::steady_clock;
+
+namespace {
+
+int failures = 0;
+void expect(bool ok, const std::string &what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    failures += ok ? 0 : 1;
+}
+
+bool waitFor(const std::function<bool()> &condition, int milliseconds = 3000) {
+    for (int waited = 0; waited < milliseconds; waited += 5) {
+        if (condition())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return condition();
+}
+
+mode_t modeOf(const std::string &path) {
+    struct stat info {};
+    return ::stat(path.c_str(), &info) == 0 ? info.st_mode & 07777 : 0;
+}
+
+void testEof() {
+    int fds[2];
+    if (::pipe(fds) != 0) {
+        expect(false, "pipe");
+        return;
+    }
+    std::atomic<bool> ended{false};
+    watchForEof(fds[0], [&ended] { ended = true; });
+    const char data[] = "job data nobody asked for";
+    expect(::write(fds[1], data, sizeof data) == static_cast<ssize_t>(sizeof data), "bytes written to the pipe");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(!ended, "data on stdin is not an end (it is read and dropped)");
+    ::close(fds[1]);
+    expect(waitFor([&ended] { return ended.load(); }), "a closed stdin ends the helper");
+    ::close(fds[0]);
+}
+
+void testIdle() {
+    steady_clock::time_point now = steady_clock::now();
+    std::mutex lock;
+    bool busy = false;
+    const auto at = [&](int s) { std::lock_guard<std::mutex> g(lock); now = steady_clock::time_point() + seconds(1000 + s); };
+    at(0);
+    IdleExit idle(
+        seconds(60), [&] { std::lock_guard<std::mutex> g(lock); return busy; }, [&] { std::lock_guard<std::mutex> g(lock); return now; });
+    at(59);
+    expect(!idle.due(), "not idle long enough at 59 s");
+    at(60);
+    expect(idle.due(), "idle at 60 s");
+    at(100);
+    idle.admit("describe");
+    expect(idle.due(), "describe is not activity");
+    idle.admit("models");
+    idle.admit("fetch_status");
+    expect(idle.due(), "models and fetch_status are not activity");
+    idle.admit("submit");
+    expect(!idle.due(), "submit restarts the clock");
+    at(159);
+    expect(!idle.due(), "59 s after the submit");
+    at(160);
+    expect(idle.due(), "60 s after the submit");
+    { std::lock_guard<std::mutex> g(lock); busy = true; }
+    at(500);
+    expect(!idle.due(), "a running job is never idle");
+    { std::lock_guard<std::mutex> g(lock); busy = false; }
+    at(559);
+    expect(!idle.due(), "the clock starts when the job ends");
+    at(560);
+    expect(idle.due(), "idle 60 s after the job ended");
+    idle.admit("upload_chunk");
+    expect(!idle.due(), "an upload chunk is activity");
+
+    // The thread: a clock that is already past the limit makes it run onExit once.
+    std::atomic<int> exits{0};
+    IdleExit quick(seconds(0), [] { return false; });
+    quick.start(std::chrono::milliseconds(5), [&exits] { ++exits; });
+    expect(waitFor([&exits] { return exits.load() == 1; }), "the idle thread exits when due");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    expect(exits == 1, "and only once");
+}
+
+std::string makeFolder(mode_t mode) {
+    char name[] = "/tmp/fugue-flags-XXXXXX";
+    if (!::mkdtemp(name))
+        return {};
+    ::chmod(name, mode);
+    return name;
+}
+
+void testSocket() {
+    const std::string folder = makeFolder(0700);
+    const std::string path = folder + "/sock";
+    std::string why;
+    const auto refused = [&why](const std::string &path, const std::string &what) {
+        const bool ok = !checkSocketPath(path, why) && !why.empty();
+        expect(ok, what + (ok ? ": " + why : ""));
+    };
+    httplib::Server server;
+    server.Get("/ping", [](const httplib::Request &, httplib::Response &res) { res.set_content("pong", "text/plain"); });
+    server.set_socket_options(listenSocketOptions);
+    const bool bound = bindUnixSocket(server, path, why);
+    expect(bound, "a socket in a 0700 folder of this user binds " + why);
+    if (!bound)
+        return;
+    expect(modeOf(path) == 0600, "the socket is mode 0600");
+    std::thread serving([&server] { server.listen_after_bind(); });
+    server.wait_until_ready();
+    httplib::Client client(path);
+    client.set_address_family(AF_UNIX);
+    const auto answer = client.Get("/ping");
+    expect(answer && answer->status == 200 && answer->body == "pong", "it answers over the socket");
+    server.stop();
+    serving.join();
+    ::unlink(path.c_str());
+
+    refused(path + "x/sock", "a folder that does not exist is refused");
+    { FILE *f = std::fopen(path.c_str(), "w"); if (f) std::fclose(f); }
+    refused(path, "a path that exists is refused");
+    ::unlink(path.c_str());
+
+    ::chmod(folder.c_str(), 0755);
+    refused(path, "a 0755 folder is refused");
+    ::chmod(folder.c_str(), 0770);
+    refused(path, "a 0770 folder is refused");
+    ::chmod(folder.c_str(), 0500);
+    refused(path, "a 0500 folder is refused (not exactly 0700)");
+    ::chmod(folder.c_str(), 0700);
+    expect(checkSocketPath(path, why), "back to 0700 it is accepted");
+
+    const std::string link = folder + "-link";
+    expect(::symlink(folder.c_str(), link.c_str()) == 0, "a link to the folder is made");
+    refused(link + "/sock", "a link in place of the folder is refused");
+    ::unlink(link.c_str());
+    refused("relative/sock", "a relative path is refused");
+    refused("/", "no path is refused");
+    refused("/sock", "a socket in / (root's, 0755) is refused");
+    refused(folder + "/" + std::string(200, 'a'), "a path longer than sockaddr_un is refused");
+    httplib::Server badFolder;
+    ::chmod(folder.c_str(), 0755);
+    expect(!bindUnixSocket(badFolder, path, why) && modeOf(path) == 0, "bindUnixSocket makes no socket in a bad folder");
+    ::chmod(folder.c_str(), 0700);
+    ::rmdir(folder.c_str());
+}
+
+void testDoublePort() {
+    httplib::Server first, second;
+    first.set_socket_options(listenSocketOptions);
+    second.set_socket_options(listenSocketOptions);
+    const int port = first.bind_to_any_port("127.0.0.1");
+    expect(port > 0, "the first helper binds a port");
+    expect(!second.bind_to_port("127.0.0.1", port), "a second helper on the same port fails to bind");
+    // What the library's own default would have done (why the option is set): the second bind succeeds and shares the port.
+    httplib::Server shared, sharing;
+    const int other = shared.bind_to_any_port("127.0.0.1");
+    expect(other > 0 && sharing.bind_to_port("127.0.0.1", other), "(control) the library's default shares a port");
+}
+
+} // namespace
+
+int main() {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    testEof();
+    testIdle();
+    testSocket();
+    testDoublePort();
+    std::printf("%d failure(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}
