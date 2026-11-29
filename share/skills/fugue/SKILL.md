@@ -167,7 +167,7 @@ Every failure has a stable `code`. Fix by code, not by message text:
   `value_not_in_choices`, `cycle`, `group_recursion`, `unknown_provider`
 - Lists (a list into an input that takes one value runs the node once per item): `list_length_mismatch` (two
   lists of different lengths feed one node), `list_not_mapped` (a list reaches a node that cannot run per item, or a provider node whose items would need different models)
-- Waiting for a person: `needs_person` (a Pause or Choose Images has no stored answer and a command line cannot ask; run it in the window, or add `--continue-pauses`)
+- Waiting for a person: `waiting_for_you` (a node's skip reason, never an error: a Pause or Choose Images ended the run and what follows was skipped; the run's status is ok), `needs_person` (a Pause or Choose Images has no stored answer and a command line cannot ask; run it in the window, or add `--continue-pauses`)
 - Warnings (the command still succeeds, in a top-level `warnings` array): `not_part_of_output`,
   `model_missing`, `model_mismatch`, `model_unsupported`, `frozen_result_missing`,
   `pack_update_available`, `workflow_not_embedded`, `node_bad_preview`, `list_items_dropped` (items

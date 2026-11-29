@@ -13,7 +13,7 @@ Item {
     property var action: ({})
     signal continued
 
-    readonly property bool enabled: action.enabled === true
+    readonly property bool ready: action.enabled === true
 
     Text {
         objectName: "waitingText"
@@ -37,8 +37,8 @@ Item {
         text: row.action.label ?? ""
         glyph: "play"
         bordered: true
-        dimmed: !row.enabled
-        tip: row.enabled ? qsTr("Run the rest of the workflow with this") : qsTr("Pick at least one picture first")
-        onTapped: if (row.enabled) row.continued()
+        dimmed: !row.ready
+        tip: row.ready ? qsTr("Run the rest of the workflow with this") : qsTr("Pick at least one picture first")
+        onTapped: if (row.ready) row.continued()
     }
 }
