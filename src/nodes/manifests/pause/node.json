@@ -8,6 +8,7 @@
   "keywords": ["pause", "stop", "wait", "approve", "continue", "check", "look", "review", "gate", "breakpoint"],
   "sink": true,
   "view_only": true,
+  "shows": ["value"],
   "runtime": {"kind": "builtin"},
   "inputs": [
     {"name": "value", "type": "any", "label": "Value", "takes_list": true},

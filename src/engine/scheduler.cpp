@@ -3149,7 +3149,13 @@ private:
     // What a sink shows: its inputs as resolved (Preview's whole result; Compare Images' A and B
     // beside its outputs). Other nodes show nothing of their own (their outputs are what they have).
     static QJsonObject shownBy(const NodeRun &n) {
-        return n.node && n.node->sink ? valuesJson(n.inputs) : QJsonObject();
+        if (!n.node || !n.node->sink)
+            return {};
+        Values shown = n.inputs;
+        if (n.type && !n.type->shows.isEmpty())
+            for (auto it = shown.begin(); it != shown.end();)
+                it = n.type->shows.contains(it.key()) ? std::next(it) : shown.erase(it);
+        return valuesJson(shown);
     }
 
     bool checkOutputs(const NodeRun &n, Values &outputs, Error &bad) const {
@@ -3340,7 +3346,25 @@ private:
         n.held = error.valid;
         n.shown = shownBy(n);
         m_outcome.waiting.append(n.path);
-        emitEvent(withShown({{"event", "node.waiting"}, {"node", n.path}, {"held", n.held}}, n.shown));
+        // What this run drew for the nodes before it (a randomized seed, run.json `auto`): a client that resumes writes these back as
+        // overrides, so Continue makes the pictures that were looked at and not new ones.
+        QJsonObject resolved;
+        QSet<QString> seen;
+        QStringList pending = n.dependencies; // the node's own values (its answer) are not what was drawn before it
+        while (!pending.isEmpty()) {
+            const QString path = pending.takeLast();
+            if (seen.contains(path))
+                continue;
+            seen.insert(path);
+            const NodeRun &at = m_nodes[path];
+            if (!at.autoValues.isEmpty())
+                resolved.insert(path, at.autoValues);
+            pending += at.dependencies;
+        }
+        QJsonObject event{{"event", "node.waiting"}, {"node", n.path}, {"held", n.held}};
+        if (!resolved.isEmpty())
+            event.insert("auto", resolved);
+        emitEvent(withShown(event, n.shown));
     }
 
     void stale(NodeRun &n) {

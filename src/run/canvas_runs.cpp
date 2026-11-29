@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QFileInfo>
 #include <QSizeF>
 #include <QUrl>
@@ -269,7 +270,7 @@ QString CanvasRuns::runFromSelected() {
     return selected.size() == 1 ? startRun({}, false, keyFor(selected.first())) : QString();
 }
 
-QString CanvasRuns::startRun(const QString &target, bool first, const QString &from) {
+QString CanvasRuns::startRun(const QString &target, bool first, const QString &from, const QList<InputOverride> &extra) {
     const QString tab = currentTab();
     if (tab.isEmpty())
         return {};
@@ -287,11 +288,81 @@ QString CanvasRuns::startRun(const QString &target, bool first, const QString &f
     }
     QString firstId;
     for (int i = 0; i < m_batch; ++i) {
-        const QString id = startOne(tab, target, first, from, held);
+        const QString id = startOne(tab, target, first, from, held, extra);
         if (firstId.isEmpty())
             firstId = id;
     }
     return firstId;
+}
+
+// The hashes written in a Choose Images node's `picks`.
+QStringList CanvasRuns::picksOf(const QString &row) const {
+    QStringList picks;
+    for (const QJsonValue &pick : QJsonDocument::fromJson(m_canvas->widgets()->value(row, QStringLiteral("picks")).toString().toUtf8()).array())
+        picks << pick.toString();
+    return picks;
+}
+
+bool CanvasRuns::togglePick(const QString &row, int index) {
+    const QString tab = currentTab();
+    const QString key = keyFor(row);
+    const auto found = m_tabs.value(tab).nodes.constFind(key);
+    if (found == m_tabs.value(tab).nodes.constEnd() || found->state != QLatin1String("waiting")
+        || m_nodeInfo.value(key).waits != QLatin1String("choose") || index < 0 || index >= found->items.size() || found->items.at(index).hash.isEmpty())
+        return false;
+    const QString hash = found->items.at(index).hash;
+    QStringList picks = picksOf(row);
+    if (!picks.removeOne(hash))
+        picks << hash;
+    // Only the hashes of what the node holds are kept, so the answer does not collect the pictures of old runs.
+    picks.erase(std::remove_if(picks.begin(), picks.end(), [&](const QString &pick) { return !found->held.contains(pick); }), picks.end());
+    picks.removeDuplicates();
+    const QString written = m_canvas->widgets()->setText(row, QStringLiteral("picks"), QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(picks)).toJson(QJsonDocument::Compact)));
+    if (!written.isEmpty())
+        return false;
+    show(tab, key);
+    return true;
+}
+
+QString CanvasRuns::continueNode(const QString &row) {
+    const QString tab = currentTab();
+    const QString key = keyFor(row);
+    const auto found = m_tabs.value(tab).nodes.constFind(key);
+    const QString waits = m_nodeInfo.value(key).waits;
+    if (found == m_tabs.value(tab).nodes.constEnd() || found->state != QLatin1String("waiting") || waits.isEmpty() || found->held.isEmpty())
+        return {};
+    if (waits == QLatin1String("pause")) {
+        if (!m_canvas->widgets()->setText(row, QStringLiteral("approved"), found->held.first()).isEmpty())
+            return {};
+    } else {
+        QStringList picks = picksOf(row);
+        picks.erase(std::remove_if(picks.begin(), picks.end(), [&](const QString &pick) { return !found->held.contains(pick); }), picks.end());
+        if (picks.isEmpty() && found->held.size() == 1)
+            picks = found->held; // one picture: nothing to choose, Continue takes it
+        if (picks.isEmpty())
+            return {};
+        if (!m_canvas->widgets()->setText(row, QStringLiteral("picks"), QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(picks)).toJson(QJsonDocument::Compact))).isEmpty())
+            return {};
+    }
+    // Run from here on the node, with the seeds before it held (3.4) and the node told to use the answer written in it, for this run only.
+    return startRun({}, false, key, {InputOverride{key, QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))}});
+}
+
+int CanvasRuns::waitingCount() const {
+    int count = 0;
+    const TabRuns runs = m_tabs.value(m_shownTab);
+    for (auto it = runs.nodes.cbegin(); it != runs.nodes.cend(); ++it)
+        if (!rowFor(it.key()).isEmpty() && it->state == QLatin1String("waiting"))
+            ++count;
+    return count;
+}
+
+void CanvasRuns::noteWaiting() {
+    const int now = waitingCount();
+    if (now == m_waitingTold)
+        return;
+    m_waitingTold = now;
+    emit waitingChanged();
 }
 
 void CanvasRuns::setBatch(int batch) {
@@ -319,13 +390,13 @@ bool CanvasRuns::showResults(const QString &run, const QString &workflow) {
 }
 
 QString CanvasRuns::startOne(const QString &tab, const QString &target, bool first, const QString &from,
-                             const WidgetEdit::HeldSeeds &toHold) {
+                             const WidgetEdit::HeldSeeds &toHold, const QList<InputOverride> &extra) {
     RunRequest request;
     // Run from here: the run's copy has the seeds before the node as their shown results; the canvas's document stays as it is.
     QSet<QString> held;
     request.document = from.isEmpty() ? m_canvas->document() : m_canvas->widgets()->withHeldSeeds(toHold, &held);
     request.from = from;
-    request.overrides = WidgetEdit::heldOverrides(toHold);
+    request.overrides = WidgetEdit::heldOverrides(toHold) + extra;
     request.workflow = m_workflows->pathOf(m_workflows->current());
     request.target = target;
     request.entered = m_canvas->scopePath();
@@ -498,8 +569,15 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     // A node whose picture is hidden (#263) shows no strip either: its items have no thumbnails made.
     if (view.items.size() >= 2 && (m_nodeInfo.value(node).picture || m_nodeInfo.value(node).followsInput())) {
         QVariantList items;
-        for (const ItemView &item : view.items)
-            items.append(QVariantMap{{"state", item.state}, {"thumbnail", item.thumbnail}, {"text", item.text}});
+        const bool chooses = view.state == QLatin1String("waiting") && m_nodeInfo.value(node).waits == QLatin1String("choose");
+        const QStringList picks = chooses ? picksOf(row) : QStringList();
+        for (const ItemView &item : view.items) {
+            QVariantMap entry{{"state", item.state}, {"thumbnail", item.thumbnail}, {"text", item.text}};
+            // Choose Images (#784): a click on a cell picks it, and the strip rings the picked ones.
+            if (chooses)
+                entry.insert("picked", !item.hash.isEmpty() && picks.contains(item.hash));
+            items.append(entry);
+        }
         state.insert("items", items);
         state.insert("item", std::clamp(m_canvas->itemChoice(row), 0, int(view.items.size()) - 1));
     }
@@ -569,6 +647,19 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         if (measured.isEmpty() || info.followsInput() || (stale && measured != view.predictedSize))
             state.insert("predictedSize", view.predictedSize);
     }
+    // The run ended at this node (9.10): what it asks of you, and the Continue that answers. A Choose Images with more than one picture
+    // needs a pick first (a click on its strip); with one, Continue takes it.
+    if (view.state == QLatin1String("waiting") && !info.waits.isEmpty()) {
+        QString say = tr("Waiting for you");
+        bool enabled = true;
+        if (info.waits == QLatin1String("choose") && view.held.size() > 1) {
+            const QStringList picks = picksOf(row);
+            const int picked = int(std::count_if(view.held.cbegin(), view.held.cend(), [&](const QString &hash) { return picks.contains(hash); }));
+            say = picked == 0 ? tr("Click the ones to keep") : tr("%1 of %2 picked").arg(picked).arg(view.held.size());
+            enabled = picked > 0;
+        }
+        state.insert("action", QVariantMap{{"text", say}, {"label", tr("Continue")}, {"enabled", enabled}});
+    }
     // While a node runs, what its slot shows is the last run's, at half strength, until this
     // run's preview comes.
     if (state.contains("thumbnail") && aggregate(view) == QLatin1String("running") && !view.live)
@@ -598,6 +689,7 @@ void CanvasRuns::showTab() {
     m_running = runningNodes();
     emit runningNodesChanged();
     emit errorsChanged();
+    noteWaiting();
     scheduleCheck(false);
 }
 
@@ -729,7 +821,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             m_progressTimer.start();
         return; // the canvas gets it with the next flush
     }
-    static const QStringList known{"node.running", "node.item", "node.preview", "node.done", "node.cached", "node.skipped", "node.error"};
+    static const QStringList known{"node.running", "node.item", "node.preview", "node.done", "node.cached", "node.waiting", "node.skipped", "node.error"};
     if (!known.contains(kind))
         return;
     if (kind == QLatin1String("node.running")) {
@@ -786,8 +878,15 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             view.thumbnailHeight = thumbnail.value("height").toInt();
             view.imagePath = thumbnail.value("source").toString();
             view.live = true;
-        } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
-            setState(event.value("frozen").toBool() ? QStringLiteral("frozen") : QStringLiteral("cached"));
+        } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.waiting")) {
+            // node.waiting (9.10): the run ended at a Pause or Choose Images, which shows what it holds as a sink does, and waits for you.
+            const bool waiting = kind == QLatin1String("node.waiting");
+            setState(waiting ? QStringLiteral("waiting") : event.value("frozen").toBool() ? QStringLiteral("frozen") : QStringLiteral("cached"));
+            if (!inner) {
+                view.held.clear();
+                for (const QJsonValue &hash : event.value("held").toArray())
+                    view.held << hash.toString();
+            }
             view.progress = -1;
             if (!inner || m_nodeInfo.value(top).resultFrom == path)
                 takeItems(view, top, kind, event);
@@ -900,8 +999,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         }
         show(tab, top);
     }
-    if (tab == m_shownTab)
+    if (tab == m_shownTab) {
         updateRunning();
+        noteWaiting();
+    }
 }
 
 CanvasRuns::ItemView CanvasRuns::itemOf(const QJsonObject &thumbnail, const QJsonValue &value) {
@@ -1003,6 +1104,10 @@ bool CanvasRuns::takeItems(NodeView &view, const QString &top, const QString &ki
         ItemView item = itemOf(list.thumbnails.at(i).toObject(), list.values.at(i));
         const bool cached = kind == QLatin1String("node.cached") || (was.size() == list.values.size() && was.at(i).state == QLatin1String("cached"));
         item.state = cached ? QStringLiteral("cached") : QStringLiteral("done");
+        // A waiting node (9.10): the hash of each picture, what a pick is written as.
+        const QJsonArray held = event.value("held").toArray();
+        if (kind == QLatin1String("node.waiting") && held.size() == list.values.size())
+            item.hash = held.at(i).toString();
         items.append(item);
     }
     view.items = items;
@@ -1076,6 +1181,8 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         if (top != it.key()) {
             const bool failed = runs.nodes.value(top).inner.value(it.key()) == QLatin1String("error");
             view.inner.insert(it.key(), failed && !asked.edit ? QStringLiteral("error") : state);
+        } else if (view.state == QLatin1String("waiting") && state == QLatin1String("stale")) {
+            // The run ended at this node and it still has no answer to run with: the check does not know it waits (9.10).
         } else if (view.state != QLatin1String("error")) {
             view.state = state;
         }
@@ -1143,6 +1250,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
             show(asked.tab, it.key());
         emit errorsChanged();
     }
+    noteWaiting();
     emit checkApplied();
 }
 
@@ -1197,12 +1305,14 @@ void CanvasRuns::readNodes() {
                          || it->type == QLatin1String("fugue/save-audio");
         info.compares = it->type == QLatin1String("fugue/compare-images");
         info.crops = it->type == QLatin1String("fugue/crop");
+        info.waits = it->type == QLatin1String("fugue/pause") ? QStringLiteral("pause")
+                     : it->type == QLatin1String("fugue/choose-images") ? QStringLiteral("choose") : QString();
         if (info.crops) {
             const InputValue image = it->inputs.value(QStringLiteral("image"));
             if (image.kind() == InputValue::Kind::Link)
                 info.cropFrom = keyFor(image.from().node);
         }
-        info.showsResult = it->type == QLatin1String("fugue/preview") || info.savesFile || info.compares;
+        info.showsResult = it->type == QLatin1String("fugue/preview") || info.savesFile || info.compares || !info.waits.isEmpty();
         info.picture = m_canvas->showsPicture(it.key());
         info.hideOverride = m_canvas->pictureOverride(it.key()) == PictureOverride::Hide;
         if (info.compares) {

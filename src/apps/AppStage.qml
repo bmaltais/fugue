@@ -286,6 +286,107 @@ Item {
             }
         }
 
+        // The run ended at a Pause or Choose Images (9.10): what it holds (the pictures to pick from, or the value), what it asks, and
+        // Continue, which runs the rest of the workflow from there with the same seeds.
+        Rectangle {
+            id: waitingBox
+            objectName: "appWaiting"
+            readonly property var waiting: stage.appView.waiting
+            visible: waiting.node !== undefined
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? 36 * stage.u : 0
+            radius: stage.look.params.cornerWell * stage.look.unit
+            color: stage.look.well
+            clip: true
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: stage.u
+                spacing: stage.u
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        objectName: "appWaitingText"
+                        Layout.fillWidth: true
+                        text: waitingBox.waiting.say ?? ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: stage.look.text
+                        font.pixelSize: stage.look.textSize
+                    }
+                    KitChip {
+                        objectName: "appContinue"
+                        look: stage.look
+                        text: qsTr("Continue")
+                        glyph: "play"
+                        bordered: true
+                        dimmed: waitingBox.waiting.enabled !== true
+                        tip: waitingBox.waiting.enabled === true ? qsTr("Run the rest of the workflow with this") : qsTr("Pick at least one picture first")
+                        onTapped: if (waitingBox.waiting.enabled === true) stage.appView.continueWaiting()
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: (waitingBox.waiting.text ?? "") !== ""
+                    text: waitingBox.waiting.text ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 6
+                    elide: Text.ElideRight
+                    color: stage.look.label
+                    font.pixelSize: stage.look.labelSize
+                }
+                GridView {
+                    id: waitingGrid
+                    objectName: "appWaitingGrid"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: count > 0
+                    clip: true
+                    model: waitingBox.waiting.items ?? []
+                    readonly property int columns: Math.max(1, Math.floor(width / (20 * stage.u)))
+                    cellWidth: width / columns
+                    cellHeight: cellWidth
+                    delegate: Item {
+                        id: pickCell
+                        required property var modelData
+                        required property int index
+                        width: waitingGrid.cellWidth
+                        height: waitingGrid.cellHeight
+                        objectName: "appWaitingItem" + index
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: qsTr("Item %1 of %2").arg(index + 1).arg(waitingGrid.count)
+                        Accessible.checked: pickCell.modelData.picked === true
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: stage.u / 2
+                            radius: stage.look.smallCorner
+                            color: stage.look.popup
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                source: pickCell.modelData.url
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                cache: false
+                                sourceSize.width: 2 * parent.width
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: parent.radius
+                                color: "transparent"
+                                border.width: pickCell.modelData.picked === true ? 3 : 1
+                                border.color: pickCell.modelData.picked === true ? stage.look.accent : stage.look.hairline
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: stage.appView.togglePick(pickCell.index)
+                        }
+                    }
+                }
+            }
+        }
+
         // Which result, when the app has more than one.
         RowLayout {
             Layout.fillWidth: true

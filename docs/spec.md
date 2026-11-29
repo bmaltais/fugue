@@ -3402,7 +3402,7 @@ everything downstream and lets the person queue again with the upstream cached. 
 - **`resume`** is the other internal input. A run sets it, the document leaves it empty, and it is in the key: `""` waits, `stored` is Continue
   (use the stored answer, and wait again when it is stale), `continue` passes everything on (Choose Images passes every picture), `fail` is the
   command line.
-- **Continue** (the node's button, the App view's, the command `run.continue`) writes the answer in the node (Pause: `approved` = the hash of
+- **Continue** (the node's button and the App view's; no command or key) writes the answer in the node (Pause: `approved` = the hash of
   the value shown; Choose Images: `picks` as clicked, at least one) and queues **Run from here** on that node ([3.4](#34-what-runs)) with
   `resume` = `stored` for that run only. Everything upstream is a cache hit, so only the node and what follows run. **Seeds stay put:** run
   from here holds every seed upstream of the node that was randomized or incremented at the seed the shown result used, so a randomized
@@ -3412,7 +3412,7 @@ everything downstream and lets the person queue again with the upstream cached. 
   Continue holds nothing: with a fixed seed it is the same pictures, with a randomized one the node waits again, with the picks shown
   where the pictures are still there.
 - **Events and run.json.** `node.waiting` (`node`, `held`: the content hashes of what the node holds, one for Pause's value and one per
-  picture for Choose Images, and `shown`: the node's inputs as a sink reports them) comes instead of `node.done`; the nodes after it get
+  picture for Choose Images; `shown`: the value it holds, as a sink reports it; `auto`: what this run drew for the nodes before it, `{path: {input: value}}` as run.json records it, which a client that resumes writes back as overrides so that Continue makes the pictures that were looked at) comes instead of `node.done`; the nodes after it get
   `node.skipped` with `waiting_for_you`. run.json has the node as `skipped`, `reason` `waiting_for_you`, `held` and `shown`. `RunOutcome::waiting`
   lists the nodes the run ended at. The hashes in `held` are what a client writes into `picks`.
 - **Headless.** There is no person on the command line. `fugue run` (and `app run`, `run --sweep`, `canvas act`) compile with
@@ -3424,6 +3424,21 @@ everything downstream and lets the person queue again with the upstream cached. 
   ask the person.
 - **Sinks.** Both nodes are view sinks (`sink`, `view_only`): a run reaches them with nothing after them, so a lone Choose Images shows its
   pictures, and one inside a group is kept as a plain node when something reads it ([5.5](#55-sinks-inside-a-group)).
+- **On the canvas** (`CanvasRuns`, `NodeAction.qml`). A node the run ended at has the state `waiting`: the header says "Waiting for you" with the
+  `pause` glyph, the run pill (with no run going and no error) says "Waiting for you", and the node shows what it holds as a sink does: Pause its
+  value (a picture, a text excerpt), Choose Images its pictures as the strip of a list result ([12.7](#127-inspection)) under the picture. Under them is the node's row (`NodeList::ActionRect`, 8u): what it asks of you at the left and **Continue** at the
+  right. On a Choose Images, **a click on a cell of the strip picks it** (the strip's own accent ring, `picked`; the picture shows big;
+  a second click takes the pick back) and writes the pick in the node by the picture's hash (`CanvasRuns::togglePick`, an edit of the
+  workflow like any widget's); "Click the ones to keep" shows until one is picked, and then "2 of 4 picked"; Continue is dimmed
+  until one is picked (a Choose Images with one picture needs no pick: Continue takes it). **Continue** (`CanvasRuns::continueNode`) writes
+  Pause's approval, or the picks, in the node and starts **Run from here** on it with `resume` = `stored` as an override of that run, so the
+  seeds before the node are held at what the paused run used (3.4). The pause does not outlast an edit upstream: the check keeps the node
+  `waiting` while it would still run, and a node whose answer now fits shows what the check says.
+- **App view** ([12.17](#1217-the-app-view-385-epic-397)). The run that ends at a Pause or Choose Images shows the node over the result: the pictures as a
+  grid (a click picks, the accent ring), a Pause's text, what it asks and **Continue**. Continue starts the same bound copy of the app again
+  from the node (`RunRequest::from`), with the answer, `resume` = `stored` and what the run drew before the node (`node.waiting`'s `auto`) as
+  overrides, so the seeds the form drew are the same and the pictures looked at go on. The paused take becomes the continued run's take. A node
+  inside a group is reached by its path id. A run that ended waiting and is then left (another run, a restart) keeps no pending question.
 - **Not built:** a timeout, a Cancel button on the node (the run has ended; leave the workflow as it is), picking by dragging order,
   Pause as a time delay, several pauses answered at once (each node waits, and each has its Continue; a run that reaches two waits at both).
 

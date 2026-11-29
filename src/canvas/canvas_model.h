@@ -154,6 +154,8 @@ public:
         Items,           // a list result's items (2.7): [{state ("pending", "running", "cached" or "done"), thumbnail, text}], else empty
         Item,            // the item the card has selected (layout.nodes.<id>.item), 0-based
         StripRect,       // where the strip of thumbnails sits in the node, from its top left; empty without a list
+        ActionRect,      // where the waiting node's action row sits (its count and Continue, #784), from its top left; empty when it is not waiting
+        Action,          // that row: {text, enabled, label} (CanvasRuns::actionOf), else empty
     };
 
     explicit NodeList(CanvasModel *canvas);
@@ -867,6 +869,7 @@ private:
         int groupSize = 0;         // a group instance: its definition's node count, shown on a row of its own
         QRectF thumbnail;   // where the run's thumbnail goes, empty without one
         QRectF strip;       // the thumbnail strip of a list result, under the thumbnail, empty without one
+        QRectF action;      // the action row of a node the run ended at (Pause, Choose Images, #784), under the strip, empty otherwise
         std::vector<Port> inputs;
         std::vector<Port> outputs;
         // A group instance's exposed inputs as the group narrows them (compiler.h's
@@ -914,6 +917,7 @@ private:
         QString errorDetail;
         QVariantMap errorPack;
         QVariantList items; // a list result's items (see NodeList::Items); two or more, else empty
+        QVariantMap action; // see NodeList::Action; empty unless the run ended at this node
     };
 
     Snapshot snapshot() const;

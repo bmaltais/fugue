@@ -8,6 +8,7 @@
   "keywords": ["choose", "pick", "select", "images", "chooser", "picker", "filter", "pause", "approve", "batch", "continue"],
   "sink": true,
   "view_only": true,
+  "shows": ["images"],
   "runtime": {"kind": "builtin"},
   "inputs": [
     {"name": "images", "type": "image", "label": "Images", "list": true, "min_items": 1,

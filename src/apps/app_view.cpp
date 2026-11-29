@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRandomGenerator>
 
 #include <algorithm>
@@ -866,6 +867,9 @@ QString AppView::run() {
     if (!m_takesKey.isEmpty())
         request.document.extra.insert(QLatin1String(app::takeKey), app::takeRecord(m_takesKey, valuesJson, modesJson));
     request.workflow = m_file;
+    state.waiting = {};
+    state.lastDocument = request.document;
+    state.lastWorkflow = request.workflow;
     const QString id = m_start(request);
     // The next run's seed is the next number: the run used the one shown (as Increment on a node).
     for (const QString &key : std::as_const(incrementing)) {
@@ -1204,6 +1208,37 @@ void AppView::onEvent(const QString &run, const QJsonObject &event) {
         syncTake(state);
         if (current)
             emit runChanged();
+    } else if (kind == QLatin1String("node.waiting")) {
+        // The run ended at a Pause or Choose Images (9.10): the stage shows what it holds, and Continue goes on from it.
+        TabState::Waiting waiting;
+        waiting.node = event.value("node").toString();
+        for (const QJsonValue &hash : event.value("held").toArray())
+            waiting.held << hash.toString();
+        waiting.resolved = event.value("auto").toObject();
+        const QJsonObject shown = event.value("shown").toObject();
+        const QJsonObject lists = event.value("thumbnails").toObject();
+        const QJsonObject items = event.value("itemThumbnails").toObject();
+        if (shown.contains("images")) {
+            waiting.kind = QStringLiteral("choose");
+            for (const QJsonValue &item : items.value("images").toArray())
+                waiting.urls << item.toObject().value("url").toString();
+            if (waiting.urls.isEmpty() && lists.contains("images"))
+                waiting.urls << lists.value("images").toObject().value("url").toString();
+        } else {
+            waiting.kind = QStringLiteral("pause");
+            const QJsonValue value = shown.value("value");
+            waiting.text = value.isString() ? value.toString() : QString();
+            if (lists.contains("value"))
+                waiting.urls << lists.value("value").toObject().value("url").toString();
+            for (const QJsonValue &item : items.value("value").toArray())
+                waiting.urls << item.toObject().value("url").toString();
+        }
+        // The pictures already picked in the node (a rerun keeps them): not known here, the stage starts with none.
+        waiting.document = state.lastDocument;
+        waiting.workflow = state.lastWorkflow;
+        state.waiting = waiting;
+        if (current)
+            emit runChanged();
     } else if (kind == QLatin1String("node.preview")) {
         // A step picture of a node at work (a Sampler's): the stage shows the newest while the run goes.
         const QString url = event.value("thumbnails").toObject().value("preview").toObject().value("url").toString();
@@ -1273,6 +1308,80 @@ QString AppView::inputsLine(const QMap<QString, QJsonValue> &values, const QMap<
     if (line.size() > 160)
         line = line.left(159) + QStringLiteral("…");
     return line;
+}
+
+QVariantMap AppView::waiting() const {
+    const TabState::Waiting &waiting = m_state.value(m_tab).waiting;
+    if (!waiting.valid() || busy())
+        return {};
+    QVariantList items;
+    for (int i = 0; i < waiting.urls.size(); ++i)
+        items.append(QVariantMap{{"url", waiting.urls.at(i)}, {"picked", i < waiting.held.size() && waiting.picked.contains(waiting.held.at(i))}});
+    QString say = tr("Waiting for you");
+    bool enabled = true;
+    if (waiting.kind == QLatin1String("choose") && waiting.held.size() > 1) {
+        const int picked = int(std::count_if(waiting.held.cbegin(), waiting.held.cend(), [&](const QString &hash) { return waiting.picked.contains(hash); }));
+        say = picked == 0 ? tr("Click the ones to keep") : tr("%1 of %2 picked").arg(picked).arg(waiting.held.size());
+        enabled = picked > 0;
+    }
+    return {{"node", waiting.node}, {"kind", waiting.kind}, {"text", waiting.text}, {"items", items}, {"say", say}, {"enabled", enabled}};
+}
+
+bool AppView::togglePick(int index) {
+    TabState &state = m_state[m_tab];
+    TabState::Waiting &waiting = state.waiting;
+    if (!waiting.valid() || waiting.kind != QLatin1String("choose") || index < 0 || index >= waiting.held.size() || busy())
+        return false;
+    if (!waiting.picked.removeOne(waiting.held.at(index)))
+        waiting.picked << waiting.held.at(index);
+    emit runChanged();
+    return true;
+}
+
+QString AppView::continueWaiting() {
+    TabState &state = m_state[m_tab];
+    const TabState::Waiting waiting = state.waiting;
+    if (!waiting.valid() || busy() || waiting.held.isEmpty())
+        return {};
+    QString answerInput, answer;
+    if (waiting.kind == QLatin1String("pause")) {
+        answerInput = QStringLiteral("approved");
+        answer = waiting.held.first();
+    } else {
+        QStringList picks = waiting.picked;
+        if (picks.isEmpty() && waiting.held.size() == 1)
+            picks = waiting.held;
+        if (picks.isEmpty())
+            return {};
+        answerInput = QStringLiteral("picks");
+        answer = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(picks)).toJson(QJsonDocument::Compact));
+    }
+    // The same run again from the node: what the run drew before it is written back, so the pictures looked at are the ones that go on.
+    RunRequest request;
+    request.document = waiting.document;
+    request.workflow = waiting.workflow;
+    request.from = waiting.node;
+    for (auto node = waiting.resolved.begin(); node != waiting.resolved.end(); ++node)
+        for (auto input = node.value().toObject().begin(); input != node.value().toObject().end(); ++input)
+            request.overrides.append(InputOverride{node.key(), input.key(), InputValue::fromJson(input.value())});
+    request.overrides.append(InputOverride{waiting.node, answerInput, InputValue::literal(answer)});
+    request.overrides.append(InputOverride{waiting.node, QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored"))});
+    const QString id = m_start(request);
+    state.waiting = {};
+    state.run = id;
+    state.status = QStringLiteral("waiting");
+    state.progress = -1;
+    state.error.clear();
+    state.details.clear();
+    state.liveFrame.clear();
+    // The take of the paused run is the one going on: the new run is the same take, so its results fill in beside the first.
+    if (!state.takes.isEmpty()) {
+        state.takes.first().run = id;
+        state.takes.first().status = state.status;
+    }
+    emit runChanged();
+    emit progressChanged();
+    return id;
 }
 
 void AppView::syncTake(TabState &state) {

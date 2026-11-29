@@ -2782,5 +2782,11 @@
   "Previous item": "Previous item",
   "Show the next item of the node's list": "Show the next item of the node's list",
   "Show the previous item of the node's list": "Show the previous item of the node's list",
-  "Working… item %1 of %2 · %3%": "Working… item %1 of %2 · %3%"
+  "Working… item %1 of %2 · %3%": "Working… item %1 of %2 · %3%",
+  "Waiting for you": "Waiting for you",
+  "Click the ones to keep": "Click the ones to keep",
+  "%1 of %2 picked": "%1 of %2 picked",
+  "Continue": "Continue",
+  "Run the rest of the workflow with this": "Run the rest of the workflow with this",
+  "Pick at least one picture first": "Pick at least one picture first"
 }
