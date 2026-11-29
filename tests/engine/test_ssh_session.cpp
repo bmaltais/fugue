@@ -645,6 +645,24 @@ private slots:
         QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--models %1").arg(path(QStringLiteral("gx10/home/ComfyUI/models")))));
     }
 
+    // A helper installed before --upload-dir existed refuses it as an unknown option: the script asks the usage and gives only what is listed, so
+    // that helper works as it is. It keeps its default uploads folder, which this session neither makes nor removes.
+    void anOlderHelperThatRefusesUploadDirIsStartedWithoutIt() {
+        writeText(path(QStringLiteral("helper-old")), QStringLiteral("1"));
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("cache", path(QStringLiteral("cache")));
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(described.ok(), qPrintable(why(described)));
+        const QString log = readLogs(m_root, QStringLiteral("helper"));
+        QVERIFY2(log.contains(QStringLiteral("--serve-http --listen 127.0.0.1")), qPrintable(log));
+        QVERIFY2(!log.contains(QStringLiteral("--upload-dir")), qPrintable(log));
+        QVERIFY(log.contains(QStringLiteral("--cache %1").arg(path(QStringLiteral("cache"))))); // the options it lists are still given
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("gx10/home/.cache/fugue/ssh-uploads")))); // no per-session folder, so nothing of the default one is removed
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
+    }
+
     void aBusyPortIsRetriedOnAnotherAndGivenUpAfterThree() {
         writeText(path(QStringLiteral("helper-mode")), QStringLiteral("busy-once"));
         addHost(QStringLiteral("gx10"));

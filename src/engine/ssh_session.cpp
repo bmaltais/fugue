@@ -334,9 +334,7 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
     add(QStringLiteral("cleanup() { [ -z \"$h\" ] || kill \"$h\" 2>/dev/null || :; [ -z \"$w\" ] || kill \"$w\" 2>/dev/null || :; rm -rf \"$d\" \"$u\"; }"));
     add(QStringLiteral("trap cleanup EXIT HUP INT TERM"));
     add(QStringLiteral("d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-ssh.XXXXXX\") || exit 5"));
-    add(QStringLiteral("u=\"$HOME/.cache/fugue/ssh-uploads/${d##*/}\""));
-    add(QStringLiteral("mkdir -p \"$u\" || exit 5"));
-    add(QStringLiteral("echo $$ > \"$d/pid\"; echo $$ > \"$u/pid\""));
+    add(QStringLiteral("echo $$ > \"$d/pid\""));
     // Leftovers of a session that was killed (SIGKILL runs no trap): the person's own folders, over a day old, whose shell is gone. A session
     // that has run for days (idle time 0) is alive and stays.
     add(QStringLiteral("for x in \"$HOME\"/.cache/fugue/ssh-uploads/* \"${TMPDIR:-/tmp}\"/fugue-ssh.*; do"));
@@ -359,12 +357,19 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port) {
     } else {
         add(QStringLiteral("models=") + shellPath(host.models));
     }
-    QString command = QStringLiteral("\"$helper\" --serve-http --listen 127.0.0.1 --port %1 --key-file \"$d/key\" --models \"$models\" --upload-dir \"$u\"").arg(port);
+    // Options newer than the first helper are given only to a helper that lists them in its usage (the way the image's entrypoint asks): an installed
+    // helper older than --upload-dir is used as it is, and then keeps the default uploads folder, which this session neither makes nor removes.
+    add(QStringLiteral("usage=$(\"$helper\" --serve-http </dev/null 2>&1 || :)"));
+    add(QStringLiteral("has_option() { printf '%s\\n' \"$usage\" | tr -s ' []|,' '\\n' | grep -qxF -- \"$1\"; }"));
+    add(QStringLiteral("set -- --serve-http --listen 127.0.0.1 --port %1 --key-file \"$d/key\" --models \"$models\"").arg(port));
+    add(QStringLiteral("if has_option --upload-dir; then u=\"$HOME/.cache/fugue/ssh-uploads/${d##*/}\"; mkdir -p \"$u\" || exit 5; echo $$ > \"$u/pid\"; set -- \"$@\" --upload-dir \"$u\"; fi"));
     if (!host.cache.isEmpty()) {
-        command += QStringLiteral(" --cache ") + shellWord(host.cache);
+        QString cache = QStringLiteral("if has_option --cache; then set -- \"$@\" --cache ") + shellWord(host.cache);
         if (host.cacheMaxGb > 0)
-            command += QStringLiteral(" --cache-max %1").arg(host.cacheMaxGb);
+            cache += QStringLiteral(" --cache-max %1").arg(host.cacheMaxGb);
+        add(cache + QStringLiteral("; fi"));
     }
+    QString command = QStringLiteral("\"$helper\" \"$@\"");
     add(command + QStringLiteral(" </dev/null 3<&- &"));
     add(QStringLiteral("h=$!"));
     // Stdin ends when Fugue closes it, exits or dies, or when ssh does: the helper is ended and the key and uploads removed, even if this shell was killed.

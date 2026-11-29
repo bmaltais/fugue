@@ -3,6 +3,20 @@
 # $FAKE_SSH_DIR/helper-mode: `busy-once` (cannot listen the first time), `busy` (always), `silent` (never serves), `slow` (serves after 0.4 s,
 # and makes the file `served` just before it says so), else serves.
 dir=${FAKE_SSH_DIR:?}
+# `--serve-http` alone is how the script asks which options there are: the usage, and a failure, as the real helper does. A helper of an earlier
+# release (the file helper-old) has no --upload-dir and refuses it as unknown.
+old=; [ -f "$dir/helper-old" ] && old=1
+if [ $# -eq 1 ]; then
+  if [ -n "$old" ]; then
+    echo "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]]" >&2
+  else
+    echo "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB]" >&2
+  fi
+  exit 2
+fi
+for a in "$@"; do
+  if [ -n "$old" ] && [ "$a" = "--upload-dir" ]; then echo "fugue-helper: unknown option --upload-dir" >&2; exit 2; fi
+done
 port=; keyfile=
 prev=
 for a in "$@"; do

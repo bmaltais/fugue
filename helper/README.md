@@ -221,6 +221,7 @@ is today's `--serve-http`, unchanged: only this wrapper is new. The contract the
 - **It ends with the session.** The script holds stdin (as fd 3, because a background job's stdin is /dev/null) in a watcher: when it
   reaches the end (Fugue closed it, exited or died, or ssh did), the watcher kills the helper and removes the key folder and the uploads
   folder. The script's own trap does the same when the helper exits by itself.
+- **Only the options the helper lists.** The script runs `<helper> --serve-http` alone and reads its usage (as the image's entrypoint does), and gives `--upload-dir`, `--cache` and `--cache-max` only when they are listed: a helper installed before them is used as it is, with its default uploads folder (which the session does not remove).
 - **Per-session uploads.** `--upload-dir ~/.cache/fugue/ssh-uploads/<session>` (older ones, over a day, are removed at the start), so two
   helpers of one user never share a blob store. The fetch `--cache` (`cache`, `cache_max_gb`) is shared on purpose.
 - **Its own lines** on stderr that Fugue shows as they are (trimmed): `fugue-ssh: no helper at <path>` (exit 4) and
