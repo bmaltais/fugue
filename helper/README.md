@@ -206,6 +206,32 @@ installs the program in `~/.local/lib/fugue/fugue-helper-cuda` in one rename (th
 Links under the model folders that leave them are warned about (the helper refuses them); it offers to add their folders.
 `loginctl enable-linger` is run only if you say yes. Specification: [spec 8.7](../docs/spec.md#87-shipped-providers); code: `src/engine/pairing.*`.
 
+### Started by ssh (an `ssh` provider, #735)
+
+An `ssh` provider instance (Settings > Providers > SSH host; spec 8.7) needs no unit, no listener on the network and no key file kept
+on the host: Fugue runs `ssh ... -L <local socket>:127.0.0.1:<port> -- <destination> /bin/sh -s` and sends the script below on ssh's
+stdin (`sshScript` in `src/engine/ssh_session.cpp`; every person's value is single-quoted, and `~/` is the host's home). The helper
+is today's `--serve-http`, unchanged: only this wrapper is new. The contract the script keeps, and a helper must not break:
+
+- **A per-session key.** The script writes it (64 hex digits, new for each session, never in a command line) to a 0600 file in a
+  0700 folder made by `mktemp -d` and gives that file as `--key-file`. The helper refuses a key file others can read.
+- **Loopback only.** `--listen 127.0.0.1 --port <random 20000-60999>`; the port is reached only through the tunnel.
+- **The serving line.** Fugue sends nothing until the helper prints `fugue-helper: serving http://127.0.0.1:<port>/fugue/v1/` (it
+  does, after its bind succeeded: `fugue-helper: cannot listen on ...` makes Fugue try another port, three times).
+- **It ends with the session.** The script holds stdin (as fd 3, because a background job's stdin is /dev/null) in a watcher: when it
+  reaches the end (Fugue closed it, exited or died, or ssh did), the watcher kills the helper and removes the key folder and the uploads
+  folder. The script's own trap does the same when the helper exits by itself.
+- **Only the options the helper lists.** The script runs `<helper> --serve-http` alone and reads its usage (as the image's entrypoint does), and gives `--upload-dir`, `--cache` and `--cache-max` only when they are listed: a helper installed before them is used as it is, with its default uploads folder (which the session does not remove).
+- **Per-session uploads.** `--upload-dir ~/.cache/fugue/ssh-uploads/<session>` (older ones, over a day, are removed at the start), so two
+  helpers of one user never share a blob store. The fetch `--cache` (`cache`, `cache_max_gb`) is shared on purpose.
+- **Its own lines** on stderr that Fugue shows as they are (trimmed): `fugue-ssh: no helper at <path>` (exit 4) and
+  `fugue-ssh: no model folders` (exit 3).
+
+The helper is the `helper` setting, else the first executable of `~/.local/lib/fugue/fugue-helper-{cuda,vulkan,cpu}` (where
+`fugue pair` installs it); the models are the `models` setting, else the usual folders that exist
+(`~/ComfyUI/models`, `~/fugue-models`, `~/.local/share/omarchy/agent-local/models`). Later (not done): `--listen unix:PATH`, exit on
+stdin end and exit when idle in the helper itself, so the wrapper and the TCP port go away.
+
 ## Fetching models (`--cache`, #735)
 
 A host that lacks a model can fetch it itself, from the model's source, so the bytes come from the datacenter and not through the

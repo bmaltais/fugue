@@ -1,0 +1,26 @@
+#pragma once
+
+// The Test of an `ssh` provider in Settings > Providers (spec 8.7, "An SSH host"): connects (starting the session), runs describe and says in
+// one line what answered: the GPU, the helper and engine build, and whether it is the build this Fugue was made for; or why not.
+
+#include <QString>
+
+#include <functional>
+
+#include "engine/providers.h"
+
+namespace fugue {
+
+struct SshCheck {
+    bool ok = false;
+    QString text; // "Connected: NVIDIA GB10, helper 0.1.0, engine 51cb935 (matches this Fugue)", or the error, with ssh's own line
+    QString hint; // what to do, for an error
+};
+
+// Called once, from the event loop. The session stays up afterwards for the idle stop to end (a Test then a run needs one connection).
+void checkSshHost(const ProviderInstance &instance, std::function<void(const SshCheck &)> done);
+
+// The line for an answer (a test checks it without a host).
+QString sshConnectedText(const Description &description, const QString &name);
+
+} // namespace fugue

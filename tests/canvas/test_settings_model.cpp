@@ -22,6 +22,8 @@
 #include "engine/providers_file.h"
 #include "engine/registry.h"
 #include "engine/runpod.h"
+#include "engine/ssh_session.h"
+#include "fugue_version.h"
 #include "nodes/builtin.h"
 #include "settings/provider_presets.h"
 #include "settings/settings_model.h"
@@ -399,6 +401,93 @@ private slots:
         QCOMPARE(saved.settings.value("image_models").toString(), QStringLiteral("gpt-image-1, dall-e-3"));
     }
 
+    // An ssh host (spec 8.7): several can be added, each with its own name; the address is typed as a destination and stored as ssh://<destination>; there is
+    // no key; Test connects (a fake ssh that links the tunnel to a local server, no real ssh) and says what answered, or why not.
+    void sshHostsAreAddedByDestinationAndTested() {
+        QTemporaryDir host;
+        QVERIFY(host.isValid());
+        QDir().mkpath(host.filePath("run"));
+        QFile::setPermissions(host.filePath("run"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QDir().mkpath(host.filePath("models"));
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QDir().mkpath(QFileInfo(host.filePath(name)).absolutePath());
+            QFile file(host.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(bytes);
+        };
+        fugue::test::FakeHttpServer server;
+        QVERIFY(server.listenLocal(host.filePath("srv.sock")));
+        write("spark/target", host.filePath("srv.sock").toUtf8());
+        server.on("POST", "/fugue/v1/describe", [](const fugue::test::HttpRequest &) {
+            const QJsonObject body{{"protocol", 1}, {"engine", "sdcpp"}, {"shares_filesystem", false}, {"gpu", "NVIDIA GB10"},
+                                   {"capabilities", QJsonArray{"latent.sample"}}, {"host", "spark"},
+                                   {"build", QJsonObject{{"helper", "0.1.0"}, {"fork", QStringLiteral(FUGUE_ENGINE_FORK)}, {"ggml", QStringLiteral(FUGUE_ENGINE_GGML)},
+                                                         {"cutlass", QJsonValue::Null}, {"backend", "cuda"}}},
+                                   {"operations", QJsonArray{"job_refs"}}};
+            return fugue::test::HttpResponse{200, QJsonDocument(body).toJson(QJsonDocument::Compact)};
+        });
+        qputenv("FUGUE_SSH", QFINDTESTDATA("../engine/fake_ssh.sh").toUtf8());
+        qputenv("FAKE_SSH_DIR", host.path().toUtf8());
+        qputenv("XDG_RUNTIME_DIR", host.filePath("run").toUtf8());
+        const auto cleanUp = qScopeGuard([] {
+            SshSession::stopAll();
+            qunsetenv("FUGUE_SSH");
+            qunsetenv("FAKE_SSH_DIR");
+            qunsetenv("XDG_RUNTIME_DIR");
+        });
+
+        SettingsModel model;
+        QVERIFY(model.providerTypes().contains("ssh"));
+        QVERIFY(providerPresetById("ssh-host").needsAddress);
+        QCOMPARE(model.addPreset("ssh-host"), QString());
+        QCOMPARE(model.addPreset("ssh-host"), QString()); // any number of them, each with its own name
+        const int first = model.providers().size() - 2;
+        QCOMPARE(model.providers().at(first).toMap().value("name").toString(), QStringLiteral("SSH host"));
+        QCOMPARE(model.providers().at(first + 1).toMap().value("name").toString(), QStringLiteral("SSH host 2"));
+        QVariantMap row = model.providers().at(first).toMap();
+        QVERIFY(row.value("ssh").toBool());
+        QVERIFY(!row.value("keyRequired").toBool());
+        QCOMPARE(row.value("status").toString(), QStringLiteral("needsHost"));
+        QStringList names;
+        for (const QVariant &field : row.value("fields").toList())
+            names << field.toMap().value("name").toString();
+        QCOMPARE(names, (QStringList{"jump", "models", "helper", "cache", "cache_max_gb", "idle_timeout_s"}));
+
+        // The address is the destination as typed; the file has ssh://. Nothing that ssh could read as an option is taken.
+        QVERIFY(!model.setProviderField(first, "address", "-oProxyCommand=x").isEmpty());
+        QVERIFY(!model.setProviderField(first, "address", "a b").isEmpty());
+        QCOMPARE(model.setProviderField(first, "address", "spark"), QString());
+        QCOMPARE(model.providers().at(first).toMap().value("address").toString(), QStringLiteral("spark"));
+        QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("ready"));
+        QCOMPARE(loadProviderInstances(providersFile()).value().at(first).address, QStringLiteral("ssh://spark"));
+        QVERIFY(!model.setProviderField(first, "jump", "-J x").isEmpty());
+        QCOMPARE(model.setProviderField(first, "jump", "me@bastion"), QString());
+        QCOMPARE(model.setProviderField(first, "helper", QFINDTESTDATA("../engine/fake_ssh_helper.sh")), QString());
+        QCOMPARE(model.setProviderField(first, "models", host.filePath("models")), QString());
+        QVERIFY(!model.setProviderField(first, "cache_max_gb", "lots").isEmpty());
+        QVERIFY(loadProviderInstances(providersFile()).value().at(first).key.isEmpty()); // there is no key to write
+
+        QSignalSpy tests(&model, &SettingsModel::providerTestsChanged);
+        model.testProvider("SSH host");
+        QCOMPARE(model.providerTests().value("SSH host").toMap().value("state").toString(), QStringLiteral("running"));
+        QTRY_COMPARE_WITH_TIMEOUT(model.providerTests().value("SSH host").toMap().value("state").toString(), QStringLiteral("ok"), 5000);
+        QCOMPARE(model.providerTests().value("SSH host").toMap().value("text").toString(),
+                 QStringLiteral("Connected: NVIDIA GB10, helper 0.1.0, engine %1 (matches this Fugue)").arg(QStringLiteral(FUGUE_ENGINE_FORK).left(7)));
+
+        // A host that ssh cannot reach says what ssh said and what to do.
+        write("down/fail", "ssh: Could not resolve hostname down: Name or service not known\n");
+        QCOMPARE(model.setProviderField(first + 1, "address", "down"), QString());
+        model.testProvider("SSH host 2");
+        QTRY_COMPARE_WITH_TIMEOUT(model.providerTests().value("SSH host 2").toMap().value("state").toString(), QStringLiteral("error"), 5000);
+        const QVariantMap failed = model.providerTests().value("SSH host 2").toMap();
+        QVERIFY2(failed.value("text").toString().contains("ssh said: ssh: Could not resolve hostname"), qPrintable(failed.value("text").toString()));
+        QVERIFY(failed.value("hint").toString().contains("ssh down"));
+        // A row that is not an ssh host has no Test.
+        const int before = tests.size();
+        model.testProvider("This machine");
+        QCOMPARE(tests.size(), before);
+    }
+
     // While a pod is recorded, a new RunPod key is tried against that pod first (Fugue ends the pod with it): saved only on a 200; a 401, 403
     // or 404 keeps the old key and says why; clearing stays refused. A fake RunPod on loopback, a scratch home: no real key or call.
     void aNewKeyIsCheckedAgainstTheRecordedPod() {
@@ -653,7 +742,7 @@ private slots:
             QVERIFY2(!ids.contains(p.id), qPrintable(p.id));
             ids.insert(p.id);
             QVERIFY(!p.name.isEmpty() && !p.description.isEmpty());
-            QVERIFY(QStringList({"omarchy", "http", "fugue-helper", "fal", "gemini", "replicate", "cloudflare", "runpod"}).contains(p.type));
+            QVERIFY(QStringList({"omarchy", "http", "fugue-helper", "ssh", "fal", "gemini", "replicate", "cloudflare", "runpod"}).contains(p.type));
             QVERIFY(QStringList({"cloud", "own"}).contains(p.group));
             if (p.group == QLatin1String("cloud")) {
                 QVERIFY2(p.address.isEmpty() || p.address.startsWith("https://"), qPrintable(p.id));

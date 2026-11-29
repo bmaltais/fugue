@@ -348,6 +348,8 @@ ColumnLayout {
                 readonly property string keyUrl: modelData.keyUrl ?? ""
                 readonly property bool advancedShown: page.advancedOpen[modelData.name] === true
                 readonly property bool runpod: modelData.runpod === true // RunPodRows lays out all of its settings, ending in Start
+                readonly property bool ssh: modelData.ssh === true // an ssh host: a destination instead of an address, no key, and a Test
+                readonly property var test: page.model.providerTests[modelData.name] ?? null
                 readonly property bool podHeld: modelData.podHeld === true // a RunPod pod is recorded: key, name and Remove wait for Stop
                 readonly property var plainFields: runpod ? [] : modelData.fields.filter(f => !f.advanced)
                 readonly property var advancedFields: runpod ? [] : modelData.fields.filter(f => f.advanced)
@@ -411,13 +413,13 @@ ColumnLayout {
                     id: addressRow
                     KitRow {
                         look: page.look
-                        label: qsTr("Address")
-                        hint: row.cloud ? qsTr("Empty is the service's own") : ""
+                        label: row.ssh ? qsTr("Destination") : qsTr("Address")
+                        hint: row.ssh ? qsTr("As your ssh config names the host: gx10, or user@host") : row.cloud ? qsTr("Empty is the service's own") : ""
                         SettingsParts.Field {
                             objectName: "providerAddress-" + row.index
-                            label: qsTr("Address")
+                            label: row.ssh ? qsTr("Destination") : qsTr("Address")
                             value: row.modelData.address
-                            placeholder: qsTr("Default")
+                            placeholder: row.ssh ? qsTr("gx10 or user@host") : qsTr("Default")
                             onCommitted: text => page.edit(() => page.model.setProviderField(row.index, "address", text))
                         }
                     }
@@ -487,6 +489,7 @@ ColumnLayout {
                 Repeater { model: row.cloud ? 0 : 1; delegate: nameRow }
                 KitRow {
                     look: page.look
+                    visible: !row.ssh // ssh authenticates; the session's own key is made when it starts and never stored
                     label: qsTr("Key")
                     hint: row.runpod && page.model.runpod.keyChecking ? qsTr("Checking the new key against the pod…")
                           : row.podHeld ? qsTr("Saved. A new key is checked against the running pod first")
@@ -591,6 +594,29 @@ ColumnLayout {
                 }
                 // The module's own settings; the rare ones, and a cloud service's name and address, sit under Advanced.
                 Repeater { model: row.plainFields; delegate: fieldRow }
+                // An ssh host: connect, run describe, and say what answered (the GPU, the helper and engine build) or why not.
+                KitRow {
+                    look: page.look
+                    visible: row.ssh
+                    label: qsTr("Test")
+                    hintLines: 3
+                    hint: row.test ? row.test.text : qsTr("Connects with ssh and asks the helper what it is")
+                    KitChip {
+                        objectName: "providerTest-" + row.index
+                        look: page.look
+                        text: qsTr("Test")
+                        dimmed: row.modelData.address === "" || (row.test !== null && row.test.state === "running")
+                        tip: row.modelData.address === "" ? qsTr("Set the destination first") : ""
+                        onTapped: if (!dimmed) page.model.testProvider(row.modelData.name)
+                    }
+                }
+                KitRow {
+                    look: page.look
+                    visible: row.ssh && row.test !== null && row.test.state === "error" && row.test.hint !== ""
+                    label: qsTr("What to do")
+                    hintLines: 3
+                    hint: row.test ? row.test.hint : ""
+                }
                 KitRow {
                     look: page.look
                     visible: !row.runpod && (row.advancedFields.length > 0 || row.cloud)

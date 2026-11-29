@@ -12,6 +12,7 @@
 #include "engine/queue.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
+#include "engine/ssh_session.h"
 #include "omarchy_provider.h"
 #include "engine/provider_module.h"
 
@@ -407,6 +408,19 @@ Result<std::shared_ptr<Provider>> createProvider(const ProviderInstance &instanc
             return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodHelper>(instance));
         return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodIdleProvider>(instance));
     }
+    if (instance.type == QLatin1String("ssh")) {
+        // The helper on a host reached by ssh (engine/ssh_session.h): a paired helper whose HTTP server is behind a tunnel. Any number of
+        // instances; those of one host share its session.
+        if (sshDestinationOf(instance.address).isEmpty())
+            return Result<std::shared_ptr<Provider>>(
+                makeError(QStringLiteral("invalid_document"), QStringLiteral("%1 has no ssh destination.").arg(instance.name),
+                          QStringLiteral("Set it in Settings > Providers, as your ssh config names the host (gx10, or user@host).")));
+        RemoteProviderOptions options;
+        options.defaultCapabilities = helperCapabilities();
+        options.where = QStringLiteral("the ssh host");
+        options.ssh = SshSession::forHost(sshHostOf(instance));
+        return Result<std::shared_ptr<Provider>>(std::make_shared<RemoteHelperProvider>(instance, options));
+    }
     if (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty())
         return Result<std::shared_ptr<Provider>>(std::make_shared<RemoteHelperProvider>(instance));
     if (instance.type == QLatin1String("fugue-helper")) {
@@ -455,6 +469,9 @@ bool isReservedInstanceName(const QString &name) {
 }
 
 bool isPairedHelper(const ProviderInstance &instance) {
+    // An ssh host is a real host even at ssh://localhost: its data goes through ssh, not a loopback address of this process.
+    if (instance.type == QLatin1String("ssh"))
+        return !sshDestinationOf(instance.address).isEmpty();
     // A RunPod pod that is up answers as a helper at its proxy address; one that is not has no address and is no host yet (8.7).
     if ((instance.type != QLatin1String("fugue-helper") && instance.type != QLatin1String("runpod")) || instance.address.isEmpty())
         return false;

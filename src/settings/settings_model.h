@@ -109,6 +109,8 @@ class SettingsModel : public QObject {
     // saved (false for a default not yet in providers.json), fields (the module's own
     // settings: name, secret, value (empty for a secret), set).
     Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
+    // The Test of each ssh host, by instance name: {state: "running" | "ok" | "error", text, hint} (testProvider).
+    Q_PROPERTY(QVariantMap providerTests READ providerTests NOTIFY providerTestsChanged)
     // Why providers.json cannot be read; the providers page is read-only while it is set.
     Q_PROPERTY(QString providersProblem READ providersProblem NOTIFY providersChanged)
     // The provider types an instance can be added as.
@@ -242,6 +244,10 @@ public:
     // Whether a provider (an entry of `providers` or `providerPresets()`) answers the search box: every word starts a word of its name,
     // description, privacy line, where it runs, group title, "Free tier" or model families. An empty query matches all.
     Q_INVOKABLE bool providerMatches(const QString &query, const QVariantMap &item) const;
+    // Connects to an ssh host, runs describe and keeps one line in `providerTests`: the GPU, the helper and engine build and whether it
+    // matches this Fugue, or why not (engine/ssh_check.h). Nothing else changes.
+    Q_INVOKABLE void testProvider(const QString &name);
+    QVariantMap providerTests() const { return m_tests; }
     Q_INVOKABLE QString removeProvider(int row);
     Q_INVOKABLE QString moveProvider(int row, int to);
 
@@ -253,8 +259,10 @@ public:
 signals:
     void changed();
     void providersChanged();
+    void providerTestsChanged();
 
 private:
+    QVariantMap m_tests;
     void loadSettings();
     void loadProviders();
     void pushLive();

@@ -26,6 +26,8 @@
 #include "engine/providers_file.h"
 #include <QPointer>
 #include "engine/runpod.h"
+#include "engine/ssh_check.h"
+#include "engine/ssh_session.h"
 #include "engine/template_feed.h"
 #include "engine/template_search.h"
 #include "settings/provider_presets.h"
@@ -127,6 +129,17 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         fields.append({QStringLiteral("container_disk_gb"), false, tr("Container disk (GB)"), tr("Lost when the pod ends; models on a volume are kept"), true, false, false,
                        QString::number(defaults.containerDiskGb)});
     }
+    if (instance.type == QLatin1String("ssh")) {
+        // An ssh host (spec 8.7): the destination is the address, no key. Fugue's own defaults stay empty: the helper and the model folders
+        // are found on the host. Numbers have a default so a typed word is refused.
+        const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
+        fields.append({QStringLiteral("jump"), false, tr("Jump host"), tr("Optional: a host to go through, as ssh's -J takes it"), false, false});
+        fields.append({QStringLiteral("models"), false, tr("Model folders"), tr("On the host, separated by colons; empty is the usual ones (ComfyUI/models, fugue-models)"), false, false});
+        fields.append({QStringLiteral("helper"), false, tr("Helper path"), tr("On the host; empty is the first installed of fugue-helper-cuda, -vulkan and -cpu in ~/.local/lib/fugue"), true, false});
+        fields.append({QStringLiteral("cache"), false, tr("Fetch cache"), tr("A folder on the host that model downloads go to; empty is none"), true, false});
+        fields.append({QStringLiteral("cache_max_gb"), false, tr("Cache limit (GB)"), tr("Oldest downloads go first; 0 is no limit"), true, false, false, QStringLiteral("0")});
+        fields.append({QStringLiteral("idle_timeout_s"), false, tr("Stop when idle (seconds)"), tr("No job for this long ends the helper on the host; 0 is never"), true, false, false, QStringLiteral("600")});
+    }
     if (instance.type == QLatin1String("http"))
         for (const char *name : {"api", "image_models", "text_models", "timeout_s"})
             fields.append({QLatin1String(name), false});
@@ -156,6 +169,7 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadSettings();
     loadProviders();
     // A pod that comes up or goes changes its row's status; a new volume is written into the instance's settings.
+    connect(sshResolvedNotifier(), SIGNAL(changed()), this, SIGNAL(providersChanged())); // an ssh host's place on the network came in
     connect(&m_runpod, &RunPodModel::upChanged, this, &SettingsModel::providersChanged);
     connect(&m_runpod, &RunPodModel::keyReplaced, this, [this](const QString &problem) {
         if (problem.isEmpty())
@@ -281,6 +295,9 @@ void SettingsModel::loadProviders() {
     const Result<QList<ProviderInstance>> loaded = loadProviderInstances(m_providersPath);
     if (loaded) {
         m_instances = loaded.value();
+        for (const ProviderInstance &instance : std::as_const(m_instances))
+            if (instance.type == QLatin1String("ssh"))
+                sshResolveCached(sshDestinationOf(instance.address)); // asked now (off this thread), so a run's consent question has its answer
         m_runpod.refresh();
         return;
     }
@@ -598,11 +615,14 @@ QVariantList SettingsModel::providers() const {
         const bool isRunPod = instance.type == QLatin1String("runpod");
         const bool keySet = isRunPod ? !RunPodSecrets().apiKey().isEmpty() : !instance.key.isEmpty(); // RunPod's key is in runpod-secrets.json
         const bool podUp = isRunPod && loadRunPodState(instance.name).active();
-        const bool keyRequired = placement == QLatin1String("cloud") || (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty());
+        const bool isSsh = instance.type == QLatin1String("ssh");
+        const bool keyRequired = !isSsh && (placement == QLatin1String("cloud") || (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty()));
         // What the row says: Off beats everything; else what blocks it (it is "strong"), else Ready.
         QString status = QStringLiteral("ready");
         if (!instance.enabled)
             status = QStringLiteral("off");
+        else if (isSsh && instance.address.isEmpty())
+            status = QStringLiteral("needsHost");
         else if (keyRequired && !keySet)
             status = QStringLiteral("needsKey");
         else if (podUp)
@@ -610,7 +630,7 @@ QVariantList SettingsModel::providers() const {
         else if (!missingRequired.isEmpty())
             status = QStringLiteral("needsAccount");
         const QString statusText = status == QLatin1String("off") ? tr("Off") : status == QLatin1String("needsKey") ? tr("Needs a key") : status == QLatin1String("podUp") ? tr("Pod running")
-                                   : status == QLatin1String("needsAccount") ? tr("Needs the account id") : tr("Ready");
+                                   : status == QLatin1String("needsAccount") ? tr("Needs the account id") : status == QLatin1String("needsHost") ? tr("Needs a destination") : tr("Ready");
         list.append(QVariantMap{{"name", instance.name},
                                 {"type", instance.type},
                                 {"keyUrl", keyUrl},
@@ -628,7 +648,8 @@ QVariantList SettingsModel::providers() const {
                                 {"status", status},
                                 {"statusText", statusText},
                                 {"statusStrong", status != QLatin1String("ready") && status != QLatin1String("off")}, // a running pod bills: it stands out
-                                {"address", instance.address},
+                                {"address", isSsh ? sshDestinationOf(instance.address) : instance.address}, // an ssh host is typed without its scheme
+                                {"ssh", isSsh},
                                 {"enabled", instance.enabled},
                                 {"keySet", keySet},
                                 {"runpod", isRunPod},
@@ -639,7 +660,22 @@ QVariantList SettingsModel::providers() const {
     return list;
 }
 
-QStringList SettingsModel::providerTypes() const { return {QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper")}; }
+QStringList SettingsModel::providerTypes() const { return {QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh")}; }
+
+// The Test button of an ssh host: starts the session, describes, and keeps the one line it came to (checkSshHost) for the row to show.
+void SettingsModel::testProvider(const QString &name) {
+    const auto found = std::find_if(m_instances.cbegin(), m_instances.cend(), [&](const ProviderInstance &each) { return each.name == name; });
+    if (found == m_instances.cend() || found->type != QLatin1String("ssh") || m_tests.value(name).toMap().value("state").toString() == QLatin1String("running"))
+        return;
+    m_tests.insert(name, QVariantMap{{"state", "running"}, {"text", tr("Connecting to %1…").arg(sshDestinationOf(found->address))}, {"hint", QString()}});
+    emit providerTestsChanged();
+    checkSshHost(*found, [self = QPointer<SettingsModel>(this), name](const SshCheck &check) {
+        if (!self)
+            return;
+        self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.text}, {"hint", check.hint}});
+        emit self->providerTestsChanged();
+    });
+}
 
 QString SettingsModel::saveProviders(const QList<ProviderInstance> &instances) {
     if (!m_providersProblem.isEmpty())
@@ -696,6 +732,14 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
             if (const QString blocked = podBlock(instance); !blocked.isEmpty())
                 return blocked;
         instance.name = name;
+    } else if (field == QLatin1String("address") && instance.type == QLatin1String("ssh")) {
+        // Typed as the person's ssh config names the host; written as ssh://<destination> (so the URL code reads its host).
+        QString destination = value.toString().trimmed();
+        if (destination.startsWith(QLatin1String("ssh://"), Qt::CaseInsensitive))
+            destination = destination.mid(6);
+        if (!destination.isEmpty() && !validSshDestination(destination))
+            return tr("A destination is a host name or alias, or user@host, as your ssh config knows it.");
+        instance.address = destination.isEmpty() ? QString() : QStringLiteral("ssh://") + destination;
     } else if (field == QLatin1String("address")) {
         const QString address = value.toString().trimmed();
         if (const QString reason = checkAddress(address); !reason.isEmpty())
@@ -743,6 +787,8 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         }
         if (field == QLatin1String("cloud"))
             text = text.toUpper();
+        if (instance.type == QLatin1String("ssh") && field == QLatin1String("jump") && !text.isEmpty() && !validSshJump(text))
+            return tr("A jump host is a host name or user@host, as ssh's -J takes it; several are separated by commas.");
         if (!defaultValue.isEmpty() && (text == defaultValue || (numeric && text.toDouble() == defaultValue.toDouble())))
             text.clear(); // the default is not stored: it is what an empty setting means, and it follows the build (the image)
         if (isBool) { // a switch: on is true, off is the module's default

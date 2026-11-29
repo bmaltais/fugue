@@ -157,6 +157,17 @@ private slots:
             QVERIFY2(remote::keyTransportOk(QUrl(url)), url);
         QVERIFY(!remote::loopbackHost(QStringLiteral("localhost.example.com")));
     }
+    // The ssh tunnel's own local socket (engine/ssh_session.h) is private, needs no lookup, and is never sent through a proxy.
+    void aKeyMayGoOverTheSshTunnelsLocalSocket() {
+        const QUrl socket(QStringLiteral("unix+http://ssh-0123456789abcdef/fugue/v1/describe"));
+        QVERIFY(remote::keyTransportOk(socket));
+        QCOMPARE(remote::keyMayGoInClearWithoutLookup(socket), std::optional<bool>(true));
+        QCOMPARE(remote::proxyForUrlUnderClearTextRule(socket).type(), QNetworkProxy::NoProxy);
+        QVERIFY(!remote::keyTransportOk(QUrl(QStringLiteral("ssh://gx10"))));
+        // Only the tunnel's own URLs, not any unix+http one (another provider type's address).
+        QVERIFY(!remote::keyTransportOk(QUrl(QStringLiteral("unix+http://other/fugue/v1/describe"))));
+        QCOMPARE(remote::keyMayGoInClearWithoutLookup(QUrl(QStringLiteral("unix+http://other/x"))), std::optional<bool>(false));
+    }
     // The verdict for a URL, resolving names through a fake resolver (name -> addresses).
     static bool clearOk(const QString &url, const QHash<QString, QStringList> &names = {}) {
         remote::setResolverForTest([names](const QString &host, std::function<void(const QList<QHostAddress> &)> done) {

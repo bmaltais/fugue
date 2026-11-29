@@ -1,5 +1,7 @@
 #include "engine/remote_request.h"
 
+#include <QRegularExpression>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QHostAddress>
@@ -109,7 +111,9 @@ class ClearTextDirect : public QNetworkProxyFactory {
 public:
     explicit ClearTextDirect(bool useSystem = QNetworkProxyFactory::usesSystemConfiguration()) : m_useSystem(useSystem) {}
     QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery &query) override {
-        if (query.url().scheme() == QLatin1String("http") || query.protocolTag() == QLatin1String("http"))
+        // unix+http is the ssh tunnel's local socket (engine/ssh_session.h): a proxy could never reach it.
+        if (query.url().scheme() == QLatin1String("http") || query.url().scheme() == QLatin1String("unix+http") ||
+            query.protocolTag() == QLatin1String("http"))
             return {QNetworkProxy(QNetworkProxy::NoProxy)};
         // Everything else exactly as before this factory: the system configuration only if the application already used it,
         // else the application proxy (none by default). proxyForQuery would ask this factory again.
@@ -132,7 +136,12 @@ QNetworkProxy proxyForUrlUnderClearTextRule(const QUrl &url) {
     return factory.queryProxy(QNetworkProxyQuery(url)).value(0);
 }
 
-bool keyTransportOk(const QUrl &url) { return url.scheme() == QLatin1String("https") || loopbackHost(url.host()); }
+bool sshTunnelUrl(const QUrl &url) {
+    static const QRegularExpression own(QStringLiteral("^ssh-[0-9a-f]{16}$")); // the host of a session's URLs (ssh_session.cpp makeSocketFolder)
+    return url.scheme() == QLatin1String("unix+http") && own.match(url.host()).hasMatch();
+}
+
+bool keyTransportOk(const QUrl &url) { return url.scheme() == QLatin1String("https") || sshTunnelUrl(url) || loopbackHost(url.host()); }
 
 namespace {
 Resolver &testResolver() {
@@ -161,6 +170,9 @@ bool ownNetworkAddress(const QHostAddress &given) {
 
 std::optional<bool> keyMayGoInClearWithoutLookup(const QUrl &url) {
     if (url.scheme() == QLatin1String("https"))
+        return true;
+    // The ssh tunnel's own socket (engine/ssh_session.h): a file of this user, 0600 in a 0700 folder, never the network.
+    if (sshTunnelUrl(url))
         return true;
     if (url.scheme() != QLatin1String("http") || url.host().isEmpty())
         return false;

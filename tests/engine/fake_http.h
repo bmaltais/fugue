@@ -7,12 +7,15 @@
 #include <QByteArray>
 #include <QHash>
 #include <QList>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
 
 #include <functional>
 #include <memory>
+#include <type_traits>
 
 namespace fugue::test {
 
@@ -50,6 +53,17 @@ public:
     }
 
     bool listen() { return m_server.listen(QHostAddress::LocalHost, 0); }
+    // Listens on a Unix socket at `path` instead (the ssh tunnel's end, tests/engine/test_ssh_session.cpp). It is the same server: the
+    // handlers and the recorded requests are shared.
+    bool listenLocal(const QString &path) {
+        QLocalServer::removeServer(path);
+        m_local.setSocketOptions(QLocalServer::UserAccessOption);
+        QObject::connect(&m_local, &QLocalServer::newConnection, &m_local, [this] {
+            while (QLocalSocket *socket = m_local.nextPendingConnection())
+                accept(socket);
+        });
+        return m_local.listen(path);
+    }
     // Stops listening, so new connections are refused, as by a server that died.
     void close() { m_server.close(); }
     quint16 port() const { return m_server.serverPort(); }
@@ -73,10 +87,10 @@ public:
     }
 
 private:
-    void accept(QTcpSocket *socket) {
+    template <typename Socket> void accept(Socket *socket) {
         auto buffer = std::make_shared<QByteArray>();
-        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-        QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer] {
+        QObject::connect(socket, &Socket::disconnected, socket, &QObject::deleteLater);
+        QObject::connect(socket, &Socket::readyRead, socket, [this, socket, buffer] {
             buffer->append(socket->readAll());
             const qsizetype end = buffer->indexOf("\r\n\r\n");
             if (end < 0)
@@ -122,11 +136,15 @@ private:
             socket->write(reply);
             // A cut body ends the same way: the client finds the connection closed short of its
             // Content-Length.
-            socket->disconnectFromHost();
+            if constexpr (std::is_same_v<Socket, QLocalSocket>)
+                socket->disconnectFromServer();
+            else
+                socket->disconnectFromHost();
         });
     }
 
     QTcpServer m_server;
+    QLocalServer m_local;
     QHash<QByteArray, Handler> m_handlers;
     QList<HttpRequest> m_requests;
     qsizetype m_bodyLimit = -1;

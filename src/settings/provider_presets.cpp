@@ -88,6 +88,17 @@ QList<ProviderPreset> knownProviderPresets() {
     helper.needsAddress = true;
     helper.description = QCoreApplication::translate("fugue::ProviderPresets", "Fugue's helper on another machine");
     rows.append(helper);
+
+    // The helper on any machine the person can ssh into (type `ssh`, spec 8.7): no key, the destination is the address. Any number of them.
+    ProviderPreset ssh;
+    ssh.id = QStringLiteral("ssh-host");
+    ssh.name = QCoreApplication::translate("fugue::ProviderPresets", "SSH host");
+    ssh.group = QStringLiteral("own");
+    ssh.type = QStringLiteral("ssh");
+    ssh.needsAddress = true;
+    ssh.description = QCoreApplication::translate("fugue::ProviderPresets", "Fugue's helper on any machine you can ssh into");
+    ssh.keywords = {QStringLiteral("ssh"), QStringLiteral("gpu"), QStringLiteral("server"), QStringLiteral("remote")};
+    rows.append(ssh);
     return rows;
 }
 

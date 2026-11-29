@@ -7,6 +7,7 @@
 #include "engine/gemini_provider.h"
 #include "engine/replicate_provider.h"
 #include "engine/runpod.h"
+#include "engine/ssh_session.h"
 #include "engine/remote_request.h"
 #include "engine/json.h"
 #include "engine/node_type.h"
@@ -99,6 +100,12 @@ QString hostOf(const ProviderInstance &instance) {
             .arg(gpus.isEmpty() ? QStringLiteral("a GPU of your choice") : gpus.first(), community ? QStringLiteral(", on third-party Community hosts") : QString());
     }
     const QString address = effectiveAddress(instance).trimmed();
+    // The question for an ssh host names the machine its data goes to: the alias as typed, and the HostName ssh resolves for it when that is another name.
+    if (instance.type == QLatin1String("ssh") && !address.isEmpty()) {
+        const QString alias = urlOf(address).host();
+        const QString resolved = sshResolvedHost(sshDestinationOf(address));
+        return resolved.isEmpty() || resolved.compare(alias, Qt::CaseInsensitive) == 0 ? alias : QStringLiteral("%1 (%2)").arg(alias, resolved);
+    }
     return address.isEmpty() ? QString() : urlOf(address).host();
 }
 
@@ -109,6 +116,19 @@ Placement placementOfHost(const ProviderInstance &instance, const QString &host)
 Placement placementOf(const ProviderInstance &instance) {
     if (instance.type == QLatin1String("runpod"))
         return Placement::OffMachine; // a rented pod at RunPod, up or not
+    if (instance.type == QLatin1String("ssh")) {
+        // An ssh host is judged like a paired helper, by where its data really goes: the HostName ssh resolves for the destination (`ssh -G`,
+        // which reads the configuration and does not connect), not the alias the person typed. A host ssh cannot resolve counts as off-machine.
+        const QString destination = sshDestinationOf(instance.address);
+        if (destination.isEmpty())
+            return Placement::ThisMachine; // no destination yet: nothing is sent anywhere
+        const QString host = sshResolvedHost(destination);
+        // Through a jump (the setting, or ProxyJump or ProxyCommand in ssh's configuration) a private or loopback HostName is the jump's network,
+        // not the person's: `HostName 10.0.0.4` behind a bastion in the cloud, or `localhost` behind a rented box. It asks, as any off-machine host.
+        if (host.isEmpty() || sshGoesThroughAProxy(instance))
+            return Placement::OffMachine;
+        return host.isEmpty() ? Placement::OffMachine : placementOfHost(instance, host);
+    }
     const Placement placement = placementOfHost(instance, hostOf(instance));
     // A fal instance's key and pictures also go to its storage host: the more remote of the two decides.
     if (instance.type == QLatin1String("fal"))
@@ -139,6 +159,9 @@ QString consentFingerprint(const ProviderInstance &instance) {
         const RunPodSettings settings = RunPodSettings::fromInstance(instance);
         address += QLatin1Char('|') + settings.cloud.toLower() + QLatin1Char('|') + settings.gpus.value(0).toLower() + QLatin1Char('|') + settings.image.toLower(); // another image is another program
     }
+    // For an ssh host what was agreed to is the machine its destination resolves to now: a changed ssh config that moves the alias asks again.
+    if (instance.type == QLatin1String("ssh"))
+        address += QLatin1Char('|') + sshResolvedHost(sshDestinationOf(instance.address)).toLower();
     // The storage host of a fal instance is part of what was agreed to.
     if (instance.type == QLatin1String("fal"))
         address += QLatin1Char('|') + falRestAddress(instance).toLower();

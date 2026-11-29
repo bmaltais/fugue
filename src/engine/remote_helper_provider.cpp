@@ -205,6 +205,11 @@ RemoteHelperProvider::RemoteHelperProvider(const ProviderInstance &instance, Rem
     connect(&m_startLimit, &QTimer::timeout, this, [this] {
         startDone(QStringLiteral("it did not answer describe in %1 seconds.").arg(m_options.startTimeoutMs / 1000));
     });
+    if (m_options.ssh) // from the session's thread: queued to this provider's
+        connect(m_options.ssh.get(), &SshSession::ended, this, [this](quint64 generation, const QString &why) {
+            if (generation == m_tunnel.generation)
+                sessionEnded(why);
+        });
 }
 
 RemoteHelperProvider::~RemoteHelperProvider() {
@@ -215,9 +220,23 @@ RemoteHelperProvider::~RemoteHelperProvider() {
     m_process->waitForFinished(3000);
 }
 
-QString RemoteHelperProvider::address() const { return launched() ? m_runAddress : m_instance.address; }
+QString RemoteHelperProvider::address() const {
+    if (tunneled())
+        return QStringLiteral("unix+http://") + (m_tunnel.authority.isEmpty() ? QStringLiteral("ssh") : m_tunnel.authority); // the socket is in the request's attribute
+    return launched() ? m_runAddress : m_instance.address;
+}
 
 Error RemoteHelperProvider::unreachable(const QString &why) const {
+    if (tunneled()) {
+        // What ssh said that explains it (a forward refused, a host key) is more use than "connection closed".
+        const SshProblem problem = m_options.ssh->lastProblem();
+        const bool current = m_tunnel.valid() && m_options.ssh->isCurrent(m_tunnel.generation);
+        const QString reason = current ? why : QStringLiteral("the ssh session ended (it starts again on the next job).");
+        return makeError(QStringLiteral("provider_unreachable"),
+                         QStringLiteral("%1 (%2): %3%4").arg(m_instance.name, m_instance.address, reason,
+                                                              problem.known ? QStringLiteral(" ") + problem.message + (problem.line.isEmpty() ? QString() : QStringLiteral(" ssh said: ") + problem.line) : QString()),
+                         problem.known ? problem.hint : QStringLiteral("Check that `ssh %1` works in a terminal.").arg(m_options.ssh->host().destination));
+    }
     return makeError(QStringLiteral("provider_unreachable"),
                      QStringLiteral("%1 (%2): %3").arg(m_instance.name, address(), why),
                      launched() ? QStringLiteral("Check the provider's own log; Fugue starts it when it is needed.")
@@ -227,7 +246,7 @@ Error RemoteHelperProvider::unreachable(const QString &why) const {
                                                                                               : QStringLiteral("the provider")));
 }
 
-bool RemoteHelperProvider::keyVerified() const { return m_instance.key.isEmpty() || m_gate.verified(QUrl(address())); }
+bool RemoteHelperProvider::keyVerified() const { return tunneled() || m_instance.key.isEmpty() || m_gate.verified(QUrl(address())); }
 
 void RemoteHelperProvider::withKeyCheck(std::function<void()> go, std::function<void(const Error &)> refuse) {
     if (keyVerified())
@@ -252,8 +271,17 @@ QNetworkReply *RemoteHelperProvider::request(const QString &method, const QStrin
     QNetworkRequest request(QUrl(address() + path));
     if (path.endsWith(QLatin1String("/describe")) && isPairedHelper(m_instance))
         request.setTransferTimeout(kDescribeTimeoutMs);
-    if (!m_instance.key.isEmpty())
+    if (tunneled()) {
+        // The session's own key and socket (a 0600 file in a 0700 folder of this user): never the instance's, never a proxy. Once its session
+        // has ended there is none: the request goes nowhere and fails at once, as unreachable (unreachable() says why).
+        const bool current = !tunnelDown();
+        request.setAttribute(QNetworkRequest::FullLocalServerNameAttribute, current ? m_tunnel.socket : QStringLiteral("/nonexistent/fugue-ssh-ended"));
+        request.setRawHeader("Authorization", "Bearer " + m_tunnel.key);
+        if (!path.endsWith(QLatin1String("/describe")) && !path.endsWith(QLatin1String("/models")))
+            m_options.ssh->touch(); // a job's activity: the idle stop counts from the last one
+    } else if (!m_instance.key.isEmpty()) {
         request.setRawHeader("Authorization", "Bearer " + m_instance.key.toUtf8());
+    }
     // The host answers where it is asked: a redirect would carry the key elsewhere.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     if (!body.isEmpty())
@@ -428,6 +456,12 @@ void RemoteHelperProvider::resolveLinked() {
                                    QStringLiteral("The job whose output this one reads %1.").arg(cancelled ? QStringLiteral("was cancelled") : QStringLiteral("failed")));
                 break;
             }
+            if (tunneled() && producer->generation != 0 && producer->generation != m_tunnel.generation) {
+                // It ran in an earlier session: that host id now names nothing, or another job of the new helper. Never linked; the scheduler makes it again.
+                broken = makeError(QStringLiteral("blob_missing"), QStringLiteral("The job whose output this one reads ran in an ssh session that has ended."),
+                                   QStringLiteral("Run again: the stages that made it are made again on the new session."));
+                break;
+            }
             if (producer->hostJob.isEmpty())
                 ready = false;
             else
@@ -505,6 +539,7 @@ void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUp
                 return;
             }
             m_jobs[linkedId].hostJob = hostJob;
+            m_jobs[linkedId].generation = m_tunnel.generation;
             JobStatus queued;
             queued.state = QStringLiteral("queued");
             change(linkedId, queued);
@@ -515,13 +550,17 @@ void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUp
         }
         Job job;
         job.hostJob = hostJob;
+        job.generation = m_tunnel.generation;
         job.outputDir = outputDir;
         job.status.state = QStringLiteral("queued");
-        m_jobs.insert(hostJob, job);
+        // The host's ids restart at 1 with each helper process: over ssh the provider's id names the generation too, or a job of the next one
+        // would take the place of a finished job of this one (and a job that reads the old one would read the new).
+        const QString id = tunneled() ? QStringLiteral("s%1-%2").arg(job.generation).arg(hostJob) : hostJob;
+        m_jobs.insert(id, job);
         if (!m_poll.isActive())
             m_poll.start();
         resolveLinkedLater();
-        reply(Result<QString>(hostJob));
+        reply(Result<QString>(id));
     });
 }
 
@@ -606,6 +645,7 @@ void RemoteHelperProvider::uploadNext(const QString &id) {
                 return fail(id, answer.error());
             Job &job = m_jobs[id];
             job.hostJob = answer->value("job").toString();
+            job.generation = m_tunnel.generation;
             JobStatus queued;
             queued.state = QStringLiteral("queued");
             change(id, queued);
@@ -661,6 +701,8 @@ void RemoteHelperProvider::sendChunk(const QString &id) {
     const UploadFile file = upload->files.at(upload->next);
     if (upload->offset >= file.size)
         return endFile(id);
+    if (tunnelDown())
+        return uploadFailed(id, unreachable(QString()));
     if (!keyVerified())
         return withKeyCheck([this, id] { sendChunk(id); }, [this, id](const Error &error) { uploadFailed(id, error); });
     QFile source(file.path);
@@ -796,6 +838,8 @@ void RemoteHelperProvider::poll() {
         Job &job = m_jobs[id];
         if (job.status.isTerminal() || job.hostJob.isEmpty()) // an upload's job is not on the host yet: polled once it is
             continue;
+        if (tunneled() && job.generation != 0 && job.generation != m_tunnel.generation)
+            continue; // its session ended (sessionEnded fails it): never asked of another helper
         active = true;
         if (job.polling)
             continue;
@@ -935,6 +979,8 @@ void RemoteHelperProvider::fetch(const QString &id) {
             if (download.size < 0 || download.size > kMaxDownloadBytes)
                 return self->fail(id, makeError(QStringLiteral("node_failed"),
                                                 QStringLiteral("%2 gave no usable size for %1.").arg(download.name, self->m_options.where)));
+            if (self->tunnelDown())
+                return self->fail(id, self->unreachable(QString()));
             if (!self->keyVerified()) // older than a minute: looked at again before more of the key goes out
                 return self->withKeyCheck([keep = again.lock()] { if (keep) (*keep)(); }, [self, id](const Error &error) { self->fail(id, error); });
             QNetworkReply *reply = self->request(QStringLiteral("GET"),
@@ -1002,6 +1048,8 @@ void RemoteHelperProvider::keepBlobs(const QStringList &blobs, Reply<QStringList
 }
 
 void RemoteHelperProvider::downloadBlob(const QString &blob, qint64 size, const QString &path, Reply<QString> reply) {
+    if (tunnelDown())
+        return later(std::move(reply), Result<QString>(unreachable(QString())));
     static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
     if (!hex.match(blob).hasMatch() || size < 0 || size > kMaxDownloadBytes)
         return later(std::move(reply), Result<QString>(makeError(QStringLiteral("node_failed"), QStringLiteral("%1 named a kept file that cannot be fetched.").arg(m_options.where))));
@@ -1047,6 +1095,24 @@ void RemoteHelperProvider::downloadBlob(const QString &blob, qint64 size, const 
 }
 
 void RemoteHelperProvider::post(const QString &op, const QJsonObject &body, Answer answer, bool mayStart) {
+    if (tunneled()) {
+        const bool starts = mayStart || op == QLatin1String("models") || op == QLatin1String("fetch");
+        if (!tunnelDown())
+            return sendPost(op, body, std::move(answer));
+        if (!starts)
+            return later(Reply<QJsonObject>(answer),
+                         Result<QJsonObject>(unreachable(QStringLiteral("the ssh session ended (it starts again on the next job)."))));
+        QPointer<RemoteHelperProvider> self(this);
+        return m_options.ssh->acquire(this, [self, op, body, answer](const SshTunnel &tunnel, const Error &error) {
+            if (!self)
+                return;
+            if (!error.code.isEmpty())
+                return answer(Result<QJsonObject>(error));
+            self->m_tunnel = tunnel;
+            self->m_tunnelLost = false;
+            self->sendPost(op, body, answer);
+        });
+    }
     if (!launched())
         return sendPost(op, body, std::move(answer));
     if (!mayStart && !m_up)
@@ -1145,7 +1211,29 @@ void RemoteHelperProvider::startDone(const QString &why) {
         ready(reason);
 }
 
+void RemoteHelperProvider::sessionEnded(const QString &why) {
+    m_tunnel = {};
+    m_tunnelLost = true;
+    for (const std::shared_ptr<Upload> &upload : std::as_const(m_uploads)) {
+        upload->cancelled->store(true);
+        if (upload->inFlight)
+            upload->inFlight->abort();
+    }
+    m_uploads.clear();
+    m_linked.clear();
+    const Error error = makeError(QStringLiteral("provider_unreachable"),
+                                  QStringLiteral("The ssh session to %1 ended%2").arg(m_instance.name, why.isEmpty() ? QStringLiteral(" (it was idle).") : QStringLiteral(": ") + why),
+                                  QStringLiteral("The next job starts it again. Check that `ssh %1` works in a terminal.").arg(m_options.ssh->host().destination));
+    for (const QString &id : m_jobs.keys()) {
+        if (!m_jobs.value(id).status.isTerminal())
+            fail(id, error);
+        m_jobs[id].hostJob.clear(); // an id of the ended helper: it means nothing now, and the next helper's "1" is another job
+    }
+}
+
 void RemoteHelperProvider::touch() {
+    if (tunneled())
+        return m_options.ssh->touch();
     if (launched() && m_options.idleMs > 0 && m_process)
         m_idle.start(m_options.idleMs);
 }
