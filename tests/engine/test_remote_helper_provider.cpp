@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -187,7 +188,7 @@ private slots:
         const Description got = described(buildOf(fork, QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10")));
         QVERIFY(got.buildMatches());
         QVERIFY(got.jobRefs);
-        QCOMPARE(got.engine, QStringLiteral("sdcpp-%1@gx10").arg(fork.left(7)));
+        QVERIFY2(QRegularExpression(QStringLiteral("^sdcpp-%1-[0-9a-f]{6}@gx10$").arg(fork.left(7))).match(got.engine).hasMatch(), qPrintable(got.engine));
         QCOMPARE(got.helperVersion, QStringLiteral("0.1.0"));
         QVERIFY(got.linkedJobsOffReason(QStringLiteral("gx10")).isEmpty());
     }
@@ -196,12 +197,16 @@ private slots:
         const Description other = described(buildOf(QString(40, QLatin1Char('a')), QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10")));
         QVERIFY(!other.buildMatches());
         QVERIFY2(other.linkedJobsOffReason(QStringLiteral("gx10")).contains(QStringLiteral("engine build aaaaaaa")), qPrintable(other.linkedJobsOffReason(QStringLiteral("gx10"))));
-        QVERIFY(other.engine.startsWith(QStringLiteral("sdcpp-aaaaaaa@"))); // a build that moved never answers from another build's results
+        QVERIFY(other.engine.startsWith(QStringLiteral("sdcpp-aaaaaaa-"))); // a build that moved never answers from another build's results
         const Description ggml = described(buildOf(QStringLiteral(FUGUE_ENGINE_FORK), QString(40, QLatin1Char('b')), QStringLiteral("gx10")));
         QVERIFY(!ggml.buildMatches());
+        // The same fork with another ggml is another engine (its id says so) and the warning names ggml, not the fork twice.
+        const Description same = described(buildOf(QStringLiteral(FUGUE_ENGINE_FORK), QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10")));
+        QVERIFY(same.engine != ggml.engine);
+        QVERIFY2(ggml.linkedJobsOffReason(QStringLiteral("gx10")).contains(QStringLiteral("ggml bbbbbbb")), qPrintable(ggml.linkedJobsOffReason(QStringLiteral("gx10"))));
         const Description local = described(buildOf(QStringLiteral("local"), QStringLiteral(FUGUE_ENGINE_GGML), QStringLiteral("gx10"))); // an engine clone
         QVERIFY(!local.buildMatches());
-        QCOMPARE(local.engine, QStringLiteral("sdcpp-local@gx10"));
+        QVERIFY(local.engine.startsWith(QStringLiteral("sdcpp-local-")) && local.engine.endsWith(QStringLiteral("@gx10")));
     }
 
     void anOldHelperWithNoBuildKeepsItsEngineIdAndGetsNoLinks() {
@@ -225,11 +230,11 @@ private slots:
         const Description b = described(buildOf(fork, ggml, QStringLiteral("9f8e7d6c5b4a"), QStringLiteral("NVIDIA GeForce RTX 4090"), true));
         const Description c = described(buildOf(fork, ggml, QStringLiteral("0011223344ff"), QStringLiteral("NVIDIA RTX A6000"), true));
         QCOMPARE(a.engine, b.engine);
-        QCOMPARE(a.engine, QStringLiteral("sdcpp-%1@runpod/NVIDIA GeForce RTX 4090").arg(fork.left(7)));
+        QVERIFY2(a.engine.endsWith(QStringLiteral("@runpod/NVIDIA GeForce RTX 4090")) && a.engine.startsWith(QStringLiteral("sdcpp-%1-").arg(fork.left(7))), qPrintable(a.engine));
         QVERIFY(a.engine != c.engine);
         // A machine that is not a pod keeps its host name even when it has a GPU.
         const Description box = described(buildOf(fork, ggml, QStringLiteral("gx10"), QStringLiteral("NVIDIA GB10"), false));
-        QCOMPARE(box.engine, QStringLiteral("sdcpp-%1@gx10").arg(fork.left(7)));
+        QVERIFY(box.engine.endsWith(QStringLiteral("@gx10")));
     }
 
     // #395: the probe holds the real provider until its reply is over; letting go inside the reply deleted the reply being delivered.

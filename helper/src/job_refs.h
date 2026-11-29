@@ -28,13 +28,23 @@ struct JobRef {
 // An input value that names a job's output: an object with a "job".
 inline bool isJobRef(const nlohmann::json &value) { return value.is_object() && value.contains("job"); }
 
-// The ref `value` makes of input `input`, or why it cannot be one (the text of an input_invalid). Only the stage files are named: a picture
-// or a mask is not a stage file, and a list of inputs is not one file.
-inline std::string parseJobRef(const std::string &input, const nlohmann::json &value, JobRef &ref) {
-    static const std::set<std::string> inputs{"conditioning", "latent", "init_latent"};
+// The inputs of a capability that are stage files a job may name: what the capability reads, never what it writes (a sample writes `latent`,
+// an encode writes `conditioning`: naming a producer's file there would make the job write into it, a hard link into the blob store when the
+// producer's output was kept).
+inline bool refInputOf(const std::string &capability, const std::string &input) {
+    if (capability == "latent.sample")
+        return input == "conditioning" || input == "init_latent";
+    if (capability == "latent.decode")
+        return input == "latent";
+    return false;
+}
+
+// The ref `value` makes of input `input` of a job of `capability`, or why it cannot be one (the text of an input_invalid). Only the stage files
+// a capability reads are named: a picture or a mask is not a stage file, and a list of inputs is not one file.
+inline std::string parseJobRef(const std::string &capability, const std::string &input, const nlohmann::json &value, JobRef &ref) {
     static const std::set<std::string> outputs{"conditioning", "latent"};
-    if (!inputs.count(input))
-        return "input \"" + input + "\" cannot name another job's output (only conditioning, latent and init_latent can)";
+    if (!refInputOf(capability, input))
+        return "input \"" + input + "\" of " + capability + " cannot name another job's output";
     if (!value.contains("output") || !value["job"].is_string() || !value["output"].is_string() || value["job"].get<std::string>().empty())
         return "input \"" + input + "\": a job's output is {\"job\": id, \"output\": name}";
     ref.input = input;

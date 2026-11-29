@@ -2,6 +2,7 @@
 
 #include "fugue_version.h"
 
+#include <QCryptographicHash>
 #include <QTimer>
 
 namespace fugue {
@@ -86,13 +87,20 @@ Description parseDescription(const QJsonObject &reply, const QString &defaultEng
     const QJsonObject build = reply.value("build").toObject();
     description.engineFork = build.value("fork").toString();
     description.engineGgml = build.value("ggml").toString();
+    description.engineCutlass = build.value("cutlass").toString();
+    description.engineBackend = build.value("backend").toString();
     description.helperVersion = build.value("helper").toString();
     description.pod = reply.value("pod").toBool(false);
     for (const QJsonValue &operation : reply.value("operations").toArray())
         if (operation.toString() == QLatin1String("job_refs"))
             description.jobRefs = true;
-    if (!description.engineFork.isEmpty())
-        description.engine += QLatin1Char('-') + description.engineFork.left(7);
+    if (!description.engineFork.isEmpty()) {
+        // The fork's short commit, and a short hash of everything the build is made of: a ggml, cutlass or backend change moves results too.
+        const QByteArray parts = (description.engineFork + QLatin1Char('\n') + description.engineGgml + QLatin1Char('\n') + description.engineCutlass +
+                                  QLatin1Char('\n') + description.engineBackend).toUtf8();
+        description.engine += QLatin1Char('-') + description.engineFork.left(7) + QLatin1Char('-') +
+                              QString::fromLatin1(QCryptographicHash::hash(parts, QCryptographicHash::Sha256).toHex().left(6));
+    }
     // Per host: results are deterministic per machine and build (spec 8.10), so a run on one host
     // never answers from, or for, an entry made by another machine's engine (the cache key has the engine). A pod is its GPU type, not
     // the random name of its container: pods of one type and one engine build share what they made.
@@ -159,10 +167,13 @@ QString Description::linkedJobsOffReason(const QString &name) const {
     if (!jobRefs)
         return engineFork.isEmpty() ? QStringLiteral("%1's helper is older than this Fugue (it reports no engine build)").arg(name)
                                     : QStringLiteral("%1's helper cannot take a job's output as an input").arg(name);
-    if (!buildMatches())
+    if (buildMatches())
+        return {};
+    if (engineFork != QStringLiteral(FUGUE_ENGINE_FORK))
         return QStringLiteral("%1's helper is engine build %2, this Fugue expects %3")
             .arg(name, engineFork.left(7), QStringLiteral(FUGUE_ENGINE_FORK).left(7));
-    return {};
+    return QStringLiteral("%1's helper is built with ggml %2, this Fugue expects %3")
+        .arg(name, engineGgml.left(7), QStringLiteral(FUGUE_ENGINE_GGML).left(7));
 }
 
 } // namespace fugue

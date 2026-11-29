@@ -53,6 +53,9 @@ struct FakeHelper {
     QHash<QString, QByteArray> blobs;    // sha256 hex -> bytes
     QStringList log;                     // "submit:<capability>", "result:<job>", "cancel:<job>" in the order they came
     QString failCapability;              // jobs of this capability fail (node_failed)
+    QString oomOnce;                     // the first job of this capability fails with out_of_memory
+    bool loseBlobsOnce = false;          // the first sample that reads a blob finds the store empty (blob_missing)
+    bool refuseLinked = false;           // a submit that names another job is refused (400)
     int held = 0;                        // the job kept at "running" (0: none)
     int heldPolls = 0;
     int maxHeldPolls = 300;              // a job held this long is let go: a test that would wait for ever fails instead
@@ -76,6 +79,8 @@ struct FakeHelper {
         keyed("submit", [this](const QJsonObject &body) -> QByteArray {
             const QJsonObject inputs = body.value("inputs").toObject();
             for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+                if (refuseLinked && it.value().toObject().contains("job"))
+                    return "!input_invalid";
                 const int producer = it.value().toObject().value("job").toString().toInt();
                 if (it.value().toObject().contains("job") && (producer < 1 || producer > jobs.size()))
                     return "!job_missing";
@@ -186,6 +191,17 @@ struct FakeHelper {
 
     void run(Job &job) {
         const QString capability = job.body.value("capability").toString();
+        if (!oomOnce.isEmpty() && capability == oomOnce) {
+            oomOnce.clear();
+            job.state = QStringLiteral("error");
+            job.code = QStringLiteral("out_of_memory");
+            job.message = QStringLiteral("no room");
+            return;
+        }
+        if (loseBlobsOnce && capability == QLatin1String("latent.sample") && job.body.value("inputs").toObject().value("conditioning").toObject().contains("blob")) {
+            loseBlobsOnce = false;
+            blobs.clear();
+        }
         if (capability == failCapability) {
             job.state = QStringLiteral("error");
             job.code = QStringLiteral("node_failed");
@@ -245,6 +261,8 @@ public:
             request.params = QJsonObject{{"prompt", context.input("prompt").text()}};
         } else {
             request.inputs.insert(m_input, jobFileOf(context.input(m_input)));
+            if (const Value seed = context.input("seed"); !seed.isEmpty())
+                request.params.insert("seed", seed.json().toInteger());
             if (m_tag)
                 request.params.insert("tag", context.input(m_input).json().toObject().value("hash").toString());
         }
@@ -284,7 +302,7 @@ class TestLinkedJobs : public QObject {
         m_host = std::make_unique<FakeHelper>();
         World &world = *m_world;
         world.type("fugue/t-encode", "'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'note', 'type': 'text', 'default': ''}], 'outputs': [{'name': 'conditioning', 'type': 'fugue/latent'}]", nullptr);
-        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}],"
+        world.type("fugue/t-sample", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}, {'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999, 'default': 0}],"
                                "'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
         world.type("fugue/t-decode", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}, {'name': 'note', 'type': 'text', 'default': ''}],"
                                "'outputs': [{'name': 'text', 'type': 'text'}]", nullptr);
@@ -294,6 +312,12 @@ class TestLinkedJobs : public QObject {
         // A node of this machine in the middle of a chain: it passes the conditioning on.
         world.type("fugue/t-pass", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}], 'outputs': [{'name': 'conditioning', 'type': 'fugue/latent'}]",
                    [](const NodeContext &context) -> Result<Values> { return Values{{"conditioning", context.input("conditioning")}}; });
+        // A node of this machine that takes a while (so what is behind it links after the stages before it have been sent for real).
+        world.type("fugue/t-late", "'inputs': [{'name': 'conditioning', 'type': 'fugue/latent'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [](const NodeContext &) -> Result<Values> {
+                       QThread::msleep(250);
+                       return Values{{"text", Value("late")}};
+                   });
         ProviderInstance instance;
         instance.name = QStringLiteral("gx10");
         instance.type = QStringLiteral("fugue-helper");
@@ -574,6 +598,104 @@ private slots:
         QCOMPARE(m_host->jobs.size(), before + 3);
         QVERIFY(m_host->inputOf(before + 2, "conditioning").contains("job"));
         QCOMPARE(m_host->capabilities().count(QStringLiteral("text.encode")), 2);
+    }
+
+    // A producer that runs again (an out-of-memory retry) while a node is linked to it: the link is dropped, the host it held is let go and
+    // the producer starts again, instead of both waiting on each other for ever; the reader then runs per stage.
+    void anOutOfMemoryRetryOfAProducerWithALinkedReaderDoesNotHang() {
+        m_world->models.put(QStringLiteral("another resident model")); // something to drop, so the retry is made
+        QJsonObject nodes = chain();
+        nodes.insert("pass", QJsonObject{{"type", "fugue/t-pass"}, {"inputs", QJsonObject{{"conditioning", QJsonObject{{"from", "encode.conditioning"}}}}}});
+        QJsonObject sample = nodes.value("sample").toObject();
+        sample.insert("inputs", QJsonObject{{"conditioning", QJsonObject{{"from", "pass.conditioning"}}}});
+        nodes.insert("sample", sample); // the sampler runs per stage, the decode is linked to it
+        m_host->held = 2;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] {
+            m_host->oomOnce = QStringLiteral("latent.sample");
+            m_host->held = 0;
+        };
+        const Ran ran = m_world->run(m_world->graph(nodes));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities().count(QStringLiteral("latent.sample")), 2); // tried again
+        QVERIFY(m_host->inputOf(3, "latent").contains("job")); // the decode had been linked to the first try
+        QVERIFY(!m_host->jobs.last().body.value("inputs").toObject().value("latent").toObject().contains("job")); // and ran per stage after it
+    }
+
+    // A kept file that is gone when a stage is sent for real makes its producer run again; a node linked to the stage must not keep the
+    // producer from starting (it held the host).
+    void aBlobMissingRemakeWithALinkedReaderDoesNotHang() {
+        setUpWorld(true); // the sampler's early request never matches: it runs per stage, by blob
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] {
+            m_host->loseBlobsOnce = true;
+            m_host->held = 0;
+        };
+        const Ran ran = m_world->run(m_world->graph(chain()));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities().count(QStringLiteral("text.encode")), 2); // the encode was made again
+        QVERIFY(warned(ran, "kept_result_missing"));
+    }
+
+    // A second reader of a stage that was sent early and then sent again (its early request did not match): it names the job that runs now,
+    // not the early one, and gets the right latent.
+    void aReaderThatLinksAfterAFallbackNamesTheJobThatRuns() {
+        setUpWorld(true);
+        QJsonObject nodes = chain();
+        nodes.insert("late", QJsonObject{{"type", "fugue/t-late"}, {"inputs", QJsonObject{{"conditioning", QJsonObject{{"from", "encode.conditioning"}}}}}});
+        nodes.insert("pdecode", QJsonObject{{"type", "fugue/t-decode"}, {"provider", "gx10"},
+                                            {"inputs", QJsonObject{{"latent", QJsonObject{{"from", "sample.latent"}}}, {"note", QJsonObject{{"from", "late.text"}}}}}});
+        nodes.insert("psave", QJsonObject{{"type", "fugue/save"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "pdecode.text"}}}}}});
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] { // the encode ends; the sampler that runs for real (job 4) is held until the late reader has been sent
+            m_host->held = 4;
+            m_host->heldPolls = 0;
+            m_host->atSubmit = 5;
+            m_host->onSubmits = [this] { m_host->held = 0; };
+        };
+        const Ran ran = m_world->run(m_world->graph(nodes));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(textOf(ran, "pdecode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->jobs.at(3).body.value("capability").toString(), QStringLiteral("latent.sample")); // job 4: the sampler sent for real
+        QVERIFY(!m_host->inputOf(4, "conditioning").contains("job"));
+        QCOMPARE(m_host->inputOf(5, "latent"), (QJsonObject{{"job", "4"}, {"output", "latent"}})); // not the early sampler's job 2
+    }
+
+    // A linked job the provider refused (a 400 on the way) is not taken over: its node runs per stage.
+    void aLinkedJobTheHostRefusedRunsPerStage() {
+        m_host->refuseLinked = true;
+        m_host->held = 1;
+        m_host->maxHeldPolls = 15;
+        const Ran ran = m_world->run(m_world->graph(chain()));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
+        QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode"}));
+        QVERIFY(!m_host->inputOf(2, "conditioning").contains("job") && !m_host->inputOf(3, "latent").contains("job"));
+    }
+
+    // A randomized seed on a linked sampler is drawn once: the early request carries it, the real one reuses it, and the job is taken over.
+    void aRandomizedSeedOfALinkedSamplerIsDrawnOnce() {
+        QJsonObject nodes = chain();
+        QJsonObject sample = nodes.value("sample").toObject();
+        QJsonObject inputs = sample.value("inputs").toObject();
+        inputs.insert("seed", QJsonObject{{"auto", "random"}});
+        sample.insert("inputs", inputs);
+        nodes.insert("sample", sample);
+        m_host->held = 1;
+        m_host->atSubmit = 3;
+        m_host->onSubmits = [this] { m_host->held = 0; };
+        const qint64 first = m_world->nextSeed;
+        const Ran ran = m_world->run(m_world->graph(nodes));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(m_host->jobs.size(), 3); // taken over: nothing was sent again
+        QCOMPARE(m_host->jobs.at(1).body.value("params").toObject().value("seed").toInteger(), first);
+        QCOMPARE(m_world->nextSeed, first + 1);
+        QCOMPARE(ran.state.value("auto").toObject().value("sample").toObject().value("seed").toInteger(), first);
     }
 };
 

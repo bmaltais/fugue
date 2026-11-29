@@ -35,16 +35,21 @@ int main() {
     expect(!isJobRef(json{{"blob", "ab"}}) && !isJobRef(json{{"data", "x"}}) && !isJobRef(json::array()), "a blob, a file's data and a list are not");
 
     JobRef ref;
-    expect(parseJobRef("conditioning", json{{"job", "3"}, {"output", "conditioning"}}, ref).empty() && ref.job == "3" && ref.output == "conditioning" &&
+    expect(parseJobRef("latent.sample", "conditioning", json{{"job", "3"}, {"output", "conditioning"}}, ref).empty() && ref.job == "3" && ref.output == "conditioning" &&
                ref.input == "conditioning",
            "a stage file names a stage file");
-    expect(parseJobRef("init_latent", json{{"job", "4"}, {"output", "latent"}}, ref).empty() && ref.input == "init_latent", "init_latent takes a latent");
-    expect(!parseJobRef("image", json{{"job", "3"}, {"output", "latent"}}, ref).empty(), "a picture input cannot name a job's output");
-    expect(!parseJobRef("mask", json{{"job", "3"}, {"output", "latent"}}, ref).empty(), "a mask cannot either");
-    expect(!parseJobRef("latent", json{{"job", "3"}, {"output", "image"}}, ref).empty(), "only conditioning and latent are outputs to read");
-    expect(!parseJobRef("latent", json{{"job", "3"}}, ref).empty(), "an output is required");
-    expect(!parseJobRef("latent", json{{"job", ""}, {"output", "latent"}}, ref).empty(), "an empty job is refused");
-    expect(!parseJobRef("latent", json{{"job", 3}, {"output", "latent"}}, ref).empty(), "a job id is text");
+    expect(parseJobRef("latent.sample", "init_latent", json{{"job", "4"}, {"output", "latent"}}, ref).empty() && ref.input == "init_latent", "init_latent takes a latent");
+    expect(!parseJobRef("latent.sample", "image", json{{"job", "3"}, {"output", "latent"}}, ref).empty(), "a picture input cannot name a job's output");
+    expect(!parseJobRef("latent.sample", "mask", json{{"job", "3"}, {"output", "latent"}}, ref).empty(), "a mask cannot either");
+    // A capability's own output is never an input a job may name: the job would write into the producer's file.
+    expect(!parseJobRef("latent.sample", "latent", json{{"job", "3"}, {"output", "latent"}}, ref).empty(), "a sample cannot name its own output file (latent)");
+    expect(!parseJobRef("text.encode", "conditioning", json{{"job", "3"}, {"output", "conditioning"}}, ref).empty(), "an encode reads no stage file");
+    expect(!parseJobRef("latent.encode", "latent", json{{"job", "3"}, {"output", "latent"}}, ref).empty(), "a VAE encode neither");
+    expect(!parseJobRef("latent.decode", "conditioning", json{{"job", "3"}, {"output", "conditioning"}}, ref).empty(), "a decode reads only a latent");
+    expect(!parseJobRef("latent.decode", "latent", json{{"job", "3"}, {"output", "image"}}, ref).empty(), "only conditioning and latent are outputs to read");
+    expect(!parseJobRef("latent.decode", "latent", json{{"job", "3"}}, ref).empty(), "an output is required");
+    expect(!parseJobRef("latent.decode", "latent", json{{"job", ""}, {"output", "latent"}}, ref).empty(), "an empty job is refused");
+    expect(!parseJobRef("latent.decode", "latent", json{{"job", 3}, {"output", "latent"}}, ref).empty(), "a job id is text");
 
     // What a consumer reads when it starts.
     const JobRef read{"conditioning", "1", "conditioning"};

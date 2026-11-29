@@ -2338,7 +2338,7 @@ runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or
   give the pixels of another machine or build (8.10), and the engine is in the cache key, so a result of one machine never answers for
   another, and a pin that moves runs the remote nodes once. A RunPod pod (`"pod": true` in `describe`) is named by its GPU type, not by
   its container's random host name (`sdcpp-51cb935@runpod/NVIDIA GeForce RTX 4090`), so pods of one type and one build share cache
-  entries; the GPU is the first device ggml reports.
+  entries; the GPU is the first device ggml reports. The id also holds a short hash of the fork, ggml, cutlass and backend (`sdcpp-<fork7>-<hash6>@<host>`), so a ggml-only change moves results too. The first run after an upgrade finds no cached result of a remote node (the ids changed once); that is expected.
 - **Version handshake (#735 step 3).** `describe` carries `"build": {"helper", "fork", "ggml", "cutlass" (null off CUDA), "backend"}`:
   the helper's version and the commits of the engine fork, ggml and cutlass it was built from (`"fork": "local"` for a build of an
   engine clone, `bin/build-helper` with `FUGUE_SDCPP_SOURCE`). Fugue compiles in the fork and ggml commits it expects, read from the pins

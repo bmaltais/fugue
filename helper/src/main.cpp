@@ -2162,7 +2162,7 @@ private:
                     continue;
                 }
                 fugue_helper::JobRef ref;
-                if (const std::string why = fugue_helper::parseJobRef(it.key(), it.value(), ref); !why.empty())
+                if (const std::string why = fugue_helper::parseJobRef(capability, it.key(), it.value(), ref); !why.empty())
                     fail("input_invalid", why);
                 refs.push_back(ref);
                 it = inputs.erase(it);

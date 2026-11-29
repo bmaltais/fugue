@@ -122,6 +122,8 @@ check "describe lists job_refs and the engine build" "yes" "$(python3 -c 'import
 ref() { echo "{\"capability\":\"latent.sample\",\"inputs\":{\"$1\":{\"job\":\"$2\",\"output\":\"$3\"}}}"; }
 check "a job that names a job this helper does not have: job_missing" job_missing "$(curl -s "${auth[@]}" -X POST -d "$(ref conditioning 99 conditioning)" "$url/submit" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
 check "... as a 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref conditioning 99 conditioning)" "$url/submit")"
+check "a sample cannot name its own output file: 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref latent 1 latent)" "$url/submit")"
+check "an encode cannot name a stage file: 400" 400 "$(code "${auth[@]}" -X POST -d '{"capability":"text.encode","inputs":{"conditioning":{"job":"1","output":"conditioning"}}}' "$url/submit")"
 check "a picture input cannot name a job: 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref image 1 latent)" "$url/submit")"
 check "an output that is no stage file: 400" 400 "$(code "${auth[@]}" -X POST -d "$(ref conditioning 1 image)" "$url/submit")"
 check "a list of refs: 400" 400 "$(code "${auth[@]}" -X POST -d '{"capability":"latent.sample","inputs":{"conditioning":[{"job":"1","output":"conditioning"}]}}' "$url/submit")"

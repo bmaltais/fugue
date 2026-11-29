@@ -92,6 +92,7 @@ enum class Phase { Waiting, Ready, Checking, Linked, Running, Finished };
 // The early submit of a node behind jobs queued or running on the same host.
 struct Link {
     int token = 0;            // which link this is: a late answer of a dropped one finds another token
+    int instance = -1;        // the provider it was sent to (the node's own may change when it is placed for real)
     Selection selection;      // where it was placed provisionally
     QStringList producers;    // the nodes whose jobs it reads
     QHash<QString, QString> reads; // each producer node to the provider's id of the job whose output the early request names
@@ -154,6 +155,7 @@ struct NodeRun {
     bool linkTried = false; // a node is linked once: a dropped link runs the node per stage
     Values predicted;
     bool predictedValid = false;
+    QString predictedJob; // the job the prediction names
     QJsonObject fixedAuto; // input -> the value a randomized input got when the early request was built
 
     // What it holds while running.
@@ -534,7 +536,7 @@ private:
                 m_providers.at(n.instance).provider->cancel(n.job, [](const Result<QString> &) {});
             if (n.link && !n.link->job.isEmpty() && !n.link->cancelled) { // a linked job goes with the run (its producers' cancel would end it too)
                 n.link->cancelled = true;
-                m_providers.at(n.instance).provider->cancel(n.link->job, [](const Result<QString> &) {});
+                m_providers.at(n.link->instance).provider->cancel(n.link->job, [](const Result<QString> &) {});
             }
         }
     }
@@ -1007,7 +1009,7 @@ private:
 
     // What `d`'s kernel will make, from its own inputs and a stand-in for its job's result (kept in d.predicted).
     bool predict(NodeRun &d, const QString &job) {
-        if (d.predictedValid)
+        if (d.predictedValid && d.predictedJob == job)
             return true;
         const NodeContext context = contextFor(d);
         JobResult standIn;
@@ -1020,6 +1022,7 @@ private:
         for (auto it = made.value().begin(); it != made.value().end(); ++it)
             d.predicted.insert(it.key(), stampedRemote(it.value(), d.selection->engine));
         d.predictedValid = true;
+        d.predictedJob = job;
         return true;
     }
 
@@ -1096,6 +1099,7 @@ private:
         c.instance = instance;
         Link link;
         link.token = ++m_linkToken;
+        link.instance = instance;
         link.selection = *c.selection;
         for (const NodeRun *d : std::as_const(producers)) {
             link.producers.append(d->path);
@@ -1128,21 +1132,39 @@ private:
         JobRequest request = made.value();
         request.outputDir = n.workDir;
         request.keepOutputs = keepsOutputs(n);
+        // The jobs the request names are the ones the node is taken to read from (readsHold): what it names that no producer was linked to,
+        // or a producer's job it does not name, cannot be vouched for.
+        QSet<QString> named;
+        for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it)
+            for (const QJsonValue &item : it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()})
+                if (const QString job = item.toObject().value(QStringLiteral("job")).toString(); !job.isEmpty())
+                    named.insert(job);
+        QHash<QString, QString> reads;
+        QSet<QString> known;
+        for (auto it = n.link->reads.cbegin(); it != n.link->reads.cend(); ++it) {
+            known.insert(it.value());
+            if (named.contains(it.value()))
+                reads.insert(it.key(), it.value());
+        }
+        if (!QSet<QString>(named).subtract(known).isEmpty())
+            return dropLink(n);
+        n.link->reads = reads;
         n.link->request = request;
         n.link->built = true;
         const QPointer<Scheduler> self(this);
-        m_providers.at(n.instance).provider->submit(request, [self, path, token](const Result<QString> &job) {
+        const int instance = n.link->instance;
+        m_providers.at(instance).provider->submit(request, [self, path, token, instance](const Result<QString> &job) {
             if (self)
-                self->linkSubmitted(path, token, job);
+                self->linkSubmitted(path, token, instance, job);
         });
     }
 
-    void linkSubmitted(const QString &path, int token, const Result<QString> &job) {
+    void linkSubmitted(const QString &path, int token, int instance, const Result<QString> &job) {
         NodeRun &n = m_nodes[path];
         if (!job)
             return linkIs(n, token) ? dropLink(n) : void();
         if (!linkIs(n, token) || m_cancel->load()) { // dropped meanwhile: its job goes too
-            m_providers.at(n.instance >= 0 ? n.instance : 0).provider->cancel(job.value(), [](const Result<QString> &) {});
+            m_providers.at(instance).provider->cancel(job.value(), [](const Result<QString> &) {});
             return;
         }
         n.link->job = job.value();
@@ -1159,7 +1181,7 @@ private:
             return false;
         if (n.link->job.isEmpty()) // never sent (or not yet answered): run it per stage
             dropLink(n);
-        else if (m_early.value(jobId(n.instance, n.link->job)).stage == QLatin1String("uploading"))
+        else if (m_early.value(jobId(n.link->instance, n.link->job)).stage == QLatin1String("uploading"))
             return false;
         return n.phase == Phase::Linked;
     }
@@ -1170,11 +1192,12 @@ private:
             return;
         const Link link = *n.link;
         n.link.reset();
+        n.predictedValid = false; // it named the early job
         if (!link.job.isEmpty() && !link.cancelled)
-            m_providers.at(n.instance).provider->cancel(link.job, [](const Result<QString> &) {});
-        m_early.remove(jobId(n.instance, link.job));
+            m_providers.at(link.instance).provider->cancel(link.job, [](const Result<QString> &) {});
+        m_early.remove(jobId(link.instance, link.job));
         if (!keepHost && n.holdsInstance) {
-            --m_busy[n.instance];
+            --m_busy[link.instance];
             n.holdsInstance = false;
         }
         if (n.phase == Phase::Linked)
@@ -1182,11 +1205,24 @@ private:
         later([this] { advance(); });
     }
 
+    // `n` is about to run again (an out-of-memory retry, a kept file made again): what it predicted names a job that will not make its result, and
+    // the nodes sent early to read that job cannot be taken over.
+    void producerRunsAgain(NodeRun &n) {
+        n.predictedValid = false;
+        dropLinksReading(n.path);
+    }
+
     // A node sent early that the jobs it read have changed under (one of them is made again): its early job read the old ones.
     void dropLinksReading(const QString &producer) {
         for (NodeRun &n : m_nodes)
             if (n.link && n.link->producers.contains(producer) && n.phase != Phase::Running)
                 dropLink(n);
+    }
+
+    // The early job did not end badly on its own (the provider refused it, or it was cancelled): then the node runs per stage.
+    bool earlyJobLives(const NodeRun &n) const {
+        const QString state = m_early.value(jobId(n.link->instance, n.link->job)).state;
+        return state != QLatin1String("error") && state != QLatin1String("cancelled");
     }
 
     // Each node the early job reads from made its result by the very job that the early job names: a producer that ran again, or was
@@ -2018,7 +2054,7 @@ private:
         request.keepOutputs = keepsOutputs(n);
         if (n.link) { // sent early (linked jobs): taken over when it is the request these inputs make, else dropped and sent again
             if (n.link->built && !n.link->job.isEmpty() && n.selection && n.link->selection.instance == n.selection->instance &&
-                n.link->selection.engine == n.selection->engine && readsHold(n) && sameRequest(n.link->request, request)) {
+                n.link->selection.engine == n.selection->engine && readsHold(n) && earlyJobLives(n) && sameRequest(n.link->request, request)) {
                 const QString linkedJob = n.link->job;
                 n.link.reset();
                 n.progressFrom = request.progressFrom;
@@ -2261,6 +2297,7 @@ private:
         } else if (error.code == QLatin1String("out_of_memory") && lane && m_env.models && !dropModel(n).isEmpty()) {
             // 9.3: drop the least recently used model, not everything, and
             // try again.
+            producerRunsAgain(n);
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
@@ -2313,9 +2350,9 @@ private:
             d.phase = Phase::Ready;
             d.state = NodeState::Stale;
             d.outputs.clear();
-            d.predictedValid = false;
-            dropLinksReading(maker);
+            producerRunsAgain(d);
         }
+        producerRunsAgain(n);
         n.phase = Phase::Waiting; // prepared again once they are done: its inputs are their new files
         n.job.clear();
         return true;

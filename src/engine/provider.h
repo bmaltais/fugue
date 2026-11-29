@@ -76,6 +76,8 @@ struct Description {
     QString helperVersion;
     QString engineFork;
     QString engineGgml;
+    QString engineCutlass; // null off CUDA
+    QString engineBackend;
     bool pod = false;      // a RunPod pod: the engine id names its GPU type, not its random host name
     bool jobRefs = false;  // takes inputs that name another job's output ({"job", "output"})
 
