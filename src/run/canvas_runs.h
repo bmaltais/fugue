@@ -60,6 +60,9 @@ class CanvasRuns : public QObject {
     Q_PROPERTY(int count READ count NOTIFY changed)           // waiting and active
     Q_PROPERTY(QString activeNode READ activeNode NOTIFY progressChanged) // its running node's title
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)       // that node's, or -1
+    // A mapped node running (2.7): the item it is making (0-based) and how many it has, else -1 and 0. The run pill says "item 2 of 4".
+    Q_PROPERTY(int activeItem READ activeItem NOTIFY progressChanged)
+    Q_PROPERTY(int activeItems READ activeItems NOTIFY progressChanged)
     // What that node's provider says it is doing, when it says ("Sending 245 MB to RunPod…"), else empty.
     Q_PROPERTY(QString activeMessage READ activeMessage NOTIFY progressChanged)
     // The nodes of the shown workflow that are running now (their incoming wires show dots).
@@ -95,6 +98,8 @@ public:
     int count() const { return int(m_order.size()); }
     QString activeNode() const { return m_activeNode; }
     qreal progress() const { return m_activeProgress; }
+    int activeItem() const { return m_activeItem; }
+    int activeItems() const { return m_activeItems; }
     QString activeMessage() const { return m_activeMessage; }
     QStringList runningNodes() const;
     QVariantList runningWires() const;
@@ -168,6 +173,17 @@ signals:
     void inputPreviewed(const QString &node);
 
 private:
+    // One item of a node whose result is a list (2.7, 12.7): what its thumbnail strip and its slot show.
+    struct ItemView {
+        QString state = QStringLiteral("pending"); // pending, running, cached or done
+        QString thumbnail;  // its thumbnail's URL
+        QString imagePath;  // the full file behind it
+        QString file;       // the file a sink wrote for it, named under the picture
+        QString text;       // a text, a number or a media label, when it has no picture
+        int width = 0;
+        int height = 0;
+        QVariantMap media;  // a video or a sound: its player
+    };
     struct NodeView {
         QString state;
         qreal progress = -1;
@@ -179,6 +195,9 @@ private:
         QString notice; // a check's word on why the node cannot run now, and the fix (8.5)
         QString runsOn; // "<service> (<host>)" when a check routed the node off this machine (#404)
         QString predictedSize; // "1024 × 1024": the size its picture will have, from the check (#601); empty when not known
+        QList<ItemView> items; // the items of a list result, or empty for a single value; the strip needs two or more
+        bool itemsStale = false; // `items` are the last run's: the first item event or progress of this run makes them placeholders
+        int runningItem = -1;    // the item being made now, or -1
         QString thumbnail;
         int thumbnailWidth = 0;
         int thumbnailHeight = 0;
@@ -241,6 +260,12 @@ private:
     void updateRunning();
     QString nodeTitle(const QString &tab, const QString &path) const;
     static QString aggregate(const NodeView &view);
+    // What one item shows, from its thumbnail object (empty: none) and its value (a text or a number shows as its excerpt).
+    // The item the card `row` has selected (the view has two or more).
+    const ItemView &selectedItem(const NodeView &view, const QString &row) const;
+    static ItemView itemOf(const QJsonObject &thumbnail, const QJsonValue &value);
+    // Takes a mapped node's item events, progress and the lists of its end into `view` (2.7); true when the strip changed.
+    bool takeItems(NodeView &view, const QString &top, const QString &kind, const QJsonObject &event) const;
 
     CanvasModel *m_canvas;
     // Puts `error` on `view`: its message, and for a node of a pack that is not installed the words of
@@ -295,6 +320,8 @@ private:
     QString m_activeNode;
     QString m_activeNodePath;
     qreal m_activeProgress = -1;
+    int m_activeItem = -1;
+    int m_activeItems = 0;
     QString m_activeMessage;
     QString m_shownTab;
     QTimer m_checkTimer;

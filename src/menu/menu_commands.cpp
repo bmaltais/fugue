@@ -240,6 +240,8 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     for (const auto &[id, value] : {std::pair{"node.picture-show", PictureOverride::Show}, {"node.picture-hide", PictureOverride::Hide},
                                     {"node.picture-default", PictureOverride::Default}})
         registry.setEnabledWhen(QString::fromLatin1(id), [model, value = value] { return model->pictureCommandApplies(value); });
+    registry.setEnabledWhen("graph.item-previous", [model] { return model->canStepItem(-1); });
+    registry.setEnabledWhen("graph.item-next", [model] { return model->canStepItem(1); });
     registry.setEnabledWhen("edit.undo", [model] { return model->canUndo(); });
     registry.setEnabledWhen("edit.redo", [model] { return model->canRedo(); });
     for (const char *id : {"edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute",

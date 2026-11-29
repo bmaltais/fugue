@@ -1030,6 +1030,48 @@ void AppView::addDetail(TabState &state, const QString &message, const QString &
     state.details << QVariantMap{{"message", message}, {"hint", hint}};
 }
 
+// The items of a list result as the stage shows them: [{kind, url, full, width, height, text}], from the event's `itemThumbnails` (a picture, a video or a
+// sound each) or, with none, from the first output that is a list of texts or numbers. Empty for a single value.
+QVariantList AppView::itemsOf(const QJsonObject &event) {
+    const QJsonObject thumbnails = event.value("itemThumbnails").toObject();
+    QString key = thumbnails.contains("image") ? QStringLiteral("image") : thumbnails.contains("file") ? QStringLiteral("file")
+                  : thumbnails.isEmpty() ? QString() : thumbnails.begin().key();
+    QJsonArray values = event.value("outputs").toObject().value(key).toArray();
+    if (values.isEmpty())
+        values = event.value("shown").toObject().value(key).toArray();
+    if (key.isEmpty()) {
+        const QJsonObject outputs = event.value("outputs").toObject();
+        for (auto it = outputs.begin(); values.isEmpty() && it != outputs.end(); ++it)
+            values = it.value().toArray();
+    }
+    QVariantList items;
+    for (int i = 0; i < values.size(); ++i) {
+        const QJsonObject thumbnail = thumbnails.value(key).toArray().at(i).toObject();
+        QVariantMap item{{"width", thumbnail.value("width").toInt()}, {"height", thumbnail.value("height").toInt()},
+                         {"url", QString()}, {"full", QString()}, {"text", QString()}};
+        const QString type = thumbnail.value("type").toString();
+        const QString media = thumbnail.value("mediaPath").toString();
+        if ((type == QLatin1String("video") || type == QLatin1String("audio")) && !media.isEmpty()) {
+            const QString url = QUrl::fromLocalFile(media).toString();
+            item.insert("kind", type);
+            item.insert("url", url);
+            item.insert("full", url);
+            item.insert("text", thumbnail.value("label").toString());
+        } else if (!thumbnail.value("url").toString().isEmpty()) {
+            const QString source = thumbnail.value("source").toString();
+            item.insert("kind", QStringLiteral("image"));
+            item.insert("url", thumbnail.value("url").toString());
+            item.insert("full", source.isEmpty() ? thumbnail.value("url").toString() : QUrl::fromLocalFile(source).toString());
+        } else {
+            item.insert("kind", QStringLiteral("text"));
+            const QJsonValue value = values.at(i);
+            item.insert("text", value.isString() ? value.toString() : value.isDouble() ? QString::number(value.toDouble()) : QString());
+        }
+        items << item;
+    }
+    return items;
+}
+
 void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list, const QJsonObject &event) {
     const QString node = event.value("node").toString();
     int index = -1;
@@ -1070,6 +1112,15 @@ void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list
         result.insert("kind", QStringLiteral("text"));
         result.insert("text", thumbnail.value("label").toString());
     }
+    // A list result (2.7, 12.7): every item, in order, each as a result of its own; the result itself stands for the first, so a
+    // consumer that knows no lists (Save as…, the takes' thumbnail) still has a picture.
+    if (const QVariantList items = itemsOf(event); items.size() >= 2) {
+        const QVariantMap first = items.first().toMap();
+        for (const char *key : {"kind", "url", "full", "text", "width", "height"})
+            if (first.contains(QLatin1String(key)))
+                result.insert(QLatin1String(key), first.value(QLatin1String(key)));
+        result.insert("items", items);
+    }
     // In the block's order, one per output.
     for (int i = 0; i < list.size(); ++i)
         if (list.at(i).toMap().value("id") == node) {
@@ -1087,6 +1138,8 @@ void AppView::end(const QString &tab, const QString &status) {
     const QString finished = state.run;
     state.run.clear();
     state.progress = -1;
+    state.item = -1;
+    state.items = 0;
     state.liveFrame.clear();
     state.status = status == QLatin1String("ok") ? QStringLiteral("done")
                    : status == QLatin1String("cancelled") ? QStringLiteral("cancelled")
@@ -1135,10 +1188,14 @@ void AppView::onEvent(const QString &run, const QJsonObject &event) {
             emit runChanged();
     } else if (kind == QLatin1String("node.running")) {
         state.progress = -1;
+        state.item = -1;
+        state.items = 0;
         if (current)
             emit progressChanged();
     } else if (kind == QLatin1String("node.progress")) {
         state.progress = std::clamp(event.value("value").toDouble(), 0.0, 1.0);
+        state.item = event.contains("items") ? event.value("item").toInt(-1) : -1;
+        state.items = event.contains("items") ? event.value("items").toInt() : 0;
         if (current)
             emit progressChanged();
     } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
@@ -1455,12 +1512,16 @@ QVariantList AppView::resultPictures() const {
     const QList<Take> &takes = m_state.value(m_tab).takes;
     for (int i = 0; i < takes.size(); ++i)
         for (const QVariant &entry : takes.at(i).results) {
-            const QVariantMap result = entry.toMap();
-            const QString path = QUrl(result.value("full").toString()).toLocalFile();
-            if (result.value("kind").toString() != QLatin1String("image") || path.isEmpty() || !QFileInfo::exists(path))
-                continue;
-            list << QVariantMap{{"path", path}, {"url", result.value("url")},
-                                {"name", tr("%1 · %2").arg(fileNameOf(path)).arg(takes.size() - i)}};
+            // A list result gives each of its pictures; a single value, itself.
+            const QVariantList parts = entry.toMap().value("items").toList();
+            for (const QVariant &part : parts.isEmpty() ? QVariantList{entry} : parts) {
+                const QVariantMap result = part.toMap();
+                const QString path = QUrl(result.value("full").toString()).toLocalFile();
+                if (result.value("kind").toString() != QLatin1String("image") || path.isEmpty() || !QFileInfo::exists(path))
+                    continue;
+                list << QVariantMap{{"path", path}, {"url", result.value("url")},
+                                    {"name", tr("%1 · %2").arg(fileNameOf(path)).arg(takes.size() - i)}};
+            }
         }
     return list;
 }

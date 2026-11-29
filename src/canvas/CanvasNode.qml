@@ -47,6 +47,9 @@ Item {
     required property string predictedSize // the size this node will make, known before a run (#601); "" when unknown or measured
     required property string thumbnailFile
     required property rect thumbnailRect
+    required property var items            // a list result's items (2.7): [{state, thumbnail, text}], two or more, else empty
+    required property int item             // the item the card shows, 0-based (layout.nodes.<id>.item)
+    required property rect stripRect       // where the strip of items sits, from the node's top left
     required property string thumbnailText // in the image's place (a shown text, a label)
     required property bool thumbnailDim    // half strength: a placeholder, or the last run's while running
     required property var compare          // Compare Images: its result's pictures (#62), else empty
@@ -212,13 +215,18 @@ Item {
                                             : bypassed ? qsTr("Bypassed")
                                             : muted ? qsTr("Muted")
                                             : node.runState === "running" && node.progress >= 0
-                                              ? Math.round(node.progress * 100) + "%"
+                                              ? runningItemText + Math.round(node.progress * 100) + "%"
                                             : node.runState === "cached" && node.seconds >= 0
                                               ? formatSeconds(node.seconds)
                                             : node.runState === "frozen" ? qsTr("Frozen")
                                             : node.runState === "skipped" ? qsTr("Skipped")
                                             : node.runState === "error" ? ""
                                             : node.predictedSize
+            // A mapped node going: "2 of 4 · " before its percent, from the strip's running item (9.4, 12.7).
+            readonly property string runningItemText: {
+                const at = node.items.findIndex(entry => entry.state === "running")
+                return at < 0 ? "" : qsTr("%1 of %2").arg(at + 1).arg(node.items.length) + " \u00b7 "
+            }
             function formatSeconds(s) {
                 return s < 10 ? qsTr("%1 s").arg(s.toFixed(1)) : s < 60 ? qsTr("%1 s").arg(Math.round(s))
                      : qsTr("%1 min").arg((s / 60).toFixed(1))
@@ -256,7 +264,7 @@ Item {
                 }
             }
             onCompactChanged: syncCompact()
-            Component.onCompleted: syncCompact()
+            Component.onCompleted: { syncCompact(); syncStrip() }
             // Under the card: its soft shadow (the look's level 1, 2 selected), a 9-slice made once.
             Component {
                 id: underParts
@@ -711,6 +719,38 @@ Item {
                         onActivated: node.canvasView.openCompare(node.nodeId)
                         opacity: node.thumbnailDim ? 0.5 : 1
                     }
+                }
+            }
+            // A list result (2.7, 12.7): a strip of its items under the picture, the item shown marked, and "2 / 4" at the end. A click on a
+            // cell shows that item; [ and ] step through them (graph.item-previous and graph.item-next). Made only for a node that has a
+            // list (not a Loader: even an idle one is an item per node, and the item budget of a big graph counts them, #5).
+            property Item strip: null
+            readonly property bool hasStrip: node.items.length >= 2 && !node.collapsed
+            function syncStrip() {
+                if (hasStrip && !strip) {
+                    strip = stripComponent.createObject(face)
+                } else if (!hasStrip && strip) {
+                    strip.destroy()
+                    strip = null
+                }
+            }
+            onHasStripChanged: syncStrip()
+            // A card made after its list arrived (a node off screen when the run ended, the lens, an undone delete) has no change to see:
+            // syncStrip also runs when the face is complete (below, with syncCompact).
+            Component {
+                id: stripComponent
+                ItemStrip {
+                    objectName: "itemStrip"
+                    x: node.stripRect.x
+                    y: node.stripRect.y
+                    width: node.stripRect.width
+                    height: node.stripRect.height
+                    look: node.look
+                    items: node.items
+                    current: node.item
+                    full: face.full
+                    onSelected: index => node.canvasModel.setItem(node.nodeId, index)
+                    onPressed: node.canvasModel.select([node.nodeId])
                 }
             }
             // The resize marks (#49, #63): every corner resizes, and all four show their mark while

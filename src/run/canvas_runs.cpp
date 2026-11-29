@@ -95,6 +95,37 @@ QString chipText(const QJsonValue &value) {
 // The longest text kept whole per output (the text window shows it; the card's slot keeps its own, shorter excerpt).
 constexpr int maxResultText = 200000;
 
+// The output a list result is shown from: the picture outputs' order of the single value (image, file, then any), else the first list
+// of values, when the item events told of as many (`told`). `key` is empty when the event holds no list of two or more items.
+struct ListOf {
+    QString key;
+    QJsonArray values;     // the output's items
+    QJsonArray thumbnails; // theirs, in the same order (empty when none has one)
+};
+
+ListOf listOf(const QJsonObject &event, int told) {
+    const QJsonObject thumbnails = event.value("itemThumbnails").toObject();
+    QStringList order{"image", "file"};
+    for (const QString &key : thumbnails.keys())
+        order << key;
+    for (const QString &key : std::as_const(order))
+        if (thumbnails.contains(key)) {
+            const QJsonArray values = event.value("outputs").toObject().value(key).toArray();
+            const QJsonArray shown = event.value("shown").toObject().value(key).toArray();
+            const QJsonArray &use = values.size() >= 2 ? values : shown;
+            if (use.size() >= 2)
+                return {key, use, thumbnails.value(key).toArray()};
+        }
+    for (const char *part : {"outputs", "shown"}) {
+        const QJsonObject values = event.value(QLatin1String(part)).toObject();
+        for (auto it = values.begin(); it != values.end(); ++it)
+            // Only a list the node's own item events told of (`told` items): an array on a node with a single output is not its items.
+            if (it.value().isArray() && it.value().toArray().size() >= 2 && it.value().toArray().size() == told)
+                return {it.key(), it.value().toArray(), {}};
+    }
+    return {};
+}
+
 } // namespace
 
 CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *service, const Registry *registry,
@@ -184,6 +215,8 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     connect(m_canvas->links(), &QAbstractItemModel::modelReset, this, [this] { if (!m_running.isEmpty()) emit runningNodesChanged(); });
     // The picture mode changed (Settings, the View menu): the slots come or go.
     connect(m_canvas, &CanvasModel::pictureModeChanged, this, &CanvasRuns::refreshInputs);
+    // The card shows another item of a list result: its slot is that item's (12.7).
+    connect(m_canvas, &CanvasModel::itemChanged, this, [this](const QString &node) { show(m_shownTab, keyFor(node)); });
     connect(m_canvas, &CanvasModel::documentReset, this, &CanvasRuns::showTab);
     connect(m_workflows, &Workflows::currentChanged, this, &CanvasRuns::showTab);
     showTab();
@@ -419,6 +452,12 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
     const auto found = nodes.constFind(from);
     if (from.isEmpty() || found == nodes.constEnd())
         return {};
+    // A node whose result is a list gives the item its card shows (a mapped Crop draws over that one).
+    if (found->items.size() >= 2) {
+        const ItemView &chosen = selectedItem(*found, rowFor(from));
+        if (!chosen.thumbnail.isEmpty() && chosen.width > 0 && chosen.height > 0)
+            return {chosen.thumbnail, chosen.imagePath, chosen.width, chosen.height};
+    }
     if (!found->thumbnail.isEmpty() && found->text.isEmpty() && found->thumbnailWidth > 0 && found->thumbnailHeight > 0)
         return {found->thumbnail, found->imagePath, found->thumbnailWidth, found->thumbnailHeight};
     if (!found->inputThumbnail.isEmpty() && !found->inputMissing)
@@ -455,6 +494,15 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         state.insert("thumbnailText", shown);
         state.insert("thumbnailDim", dim);
     };
+    // The strip of a list result (12.7): a thumbnail and a state for each item, and the one the card has selected.
+    // A node whose picture is hidden (#263) shows no strip either: its items have no thumbnails made.
+    if (view.items.size() >= 2 && (m_nodeInfo.value(node).picture || m_nodeInfo.value(node).followsInput())) {
+        QVariantList items;
+        for (const ItemView &item : view.items)
+            items.append(QVariantMap{{"state", item.state}, {"thumbnail", item.thumbnail}, {"text", item.text}});
+        state.insert("items", items);
+        state.insert("item", std::clamp(m_canvas->itemChoice(row), 0, int(view.items.size()) - 1));
+    }
     // One slot (docs/canvas-look.md 4.5, 4.6): the last result, else the input file's image
     // (Load Image before it runs), else a dimmed placeholder on a node made to show one.
     const NodeInfo info = m_nodeInfo.value(node);
@@ -476,6 +524,23 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
             image(cropped.thumbnail, cropped.width, cropped.height, {});
         else
             text(tr("No picture yet"), 0.5, true);
+    } else if (!view.items.isEmpty() && selectedItem(view, row).state != QLatin1String("pending")
+               && selectedItem(view, row).state != QLatin1String("running")) {
+        // A list result (2.7): the slot shows the item the card has selected; its strip is under it.
+        const ItemView &chosen = selectedItem(view, row);
+        if (!chosen.thumbnail.isEmpty() && chosen.width > 0 && chosen.height > 0) {
+            image(chosen.thumbnail, chosen.width, chosen.height, info.savesFile ? chosen.file : QString());
+        } else if (!chosen.text.isEmpty()) {
+            const bool sound = chosen.media.value("type") == QLatin1String("audio");
+            text(chosen.text, sound ? 0.25 : 0.5, false);
+            if (!chosen.media.isEmpty()) {
+                QVariantMap media = chosen.media;
+                media.insert("file", info.savesFile ? chosen.file : QString());
+                state.insert("media", media);
+            }
+        } else {
+            text(tr("No picture"), 0.5, true);
+        }
     } else if (!view.thumbnail.isEmpty() && view.thumbnailWidth > 0 && view.thumbnailHeight > 0)
         image(view.thumbnail, view.thumbnailWidth, view.thumbnailHeight, view.thumbnailFile);
     else if (!view.text.isEmpty()) {
@@ -621,6 +686,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             m_activeNodePath.clear();
             m_activeProgress = -1;
             m_activeMessage.clear();
+            m_activeItem = -1;
+            m_activeItems = 0;
             emit progressChanged();
         }
         setContext();
@@ -646,16 +713,23 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             view.progress = event.value("value").toDouble();
             if (tab == m_shownTab)
                 m_pendingProgress.insert(top, progressOf(view));
+            // A mapped node says which item it is on (9.4): its strip marks it, and its card reads "2 of 4".
+            if (event.contains("items") && (top == path || m_nodeInfo.value(top).resultFrom == path) && takeItems(view, top, kind, event))
+                show(tab, top);
         }
         if (path == m_activeNodePath) {
             m_activeProgress = event.value("value").toDouble();
             m_activeMessage = event.value("message").toString();
+            if (event.contains("items") && event.value("items").toInt() >= 2) {
+                m_activeItem = event.value("item").toInt(-1);
+                m_activeItems = event.value("items").toInt();
+            }
         }
         if (!m_progressTimer.isActive())
             m_progressTimer.start();
         return; // the canvas gets it with the next flush
     }
-    static const QStringList known{"node.running", "node.preview", "node.done", "node.cached", "node.skipped", "node.error"};
+    static const QStringList known{"node.running", "node.item", "node.preview", "node.done", "node.cached", "node.skipped", "node.error"};
     if (!known.contains(kind))
         return;
     if (kind == QLatin1String("node.running")) {
@@ -663,6 +737,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         m_activeNode = nodeTitle(tab, path);
         m_activeProgress = -1;
         m_activeMessage.clear();
+        m_activeItem = -1;
+        m_activeItems = 0;
         emit progressChanged();
     } else if (kind == QLatin1String("node.error")) {
         const Error error = Error::fromJson(event.value("error").toObject());
@@ -690,6 +766,15 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             view.progress = -1;
             if (!inner)
                 view.live = false;
+            // The last run's items stay until this run's first item event or progress makes placeholders.
+            if (!inner || m_nodeInfo.value(top).resultFrom == path) {
+                view.itemsStale = !view.items.isEmpty();
+                view.runningItem = -1;
+            }
+        } else if (kind == QLatin1String("node.item")) {
+            // One item of a mapped node ended, or was served from the cache (9.4): the strip fills as they come.
+            if (!inner || m_nodeInfo.value(top).resultFrom == path)
+                takeItems(view, top, kind, event);
         } else if (kind == QLatin1String("node.preview")) {
             const QJsonObject thumbnail = event.value("thumbnails").toObject().value("preview").toObject();
             // A group's card shows its inside's frame as its picture while that runs, until the
@@ -704,6 +789,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
             setState(event.value("frozen").toBool() ? QStringLiteral("frozen") : QStringLiteral("cached"));
             view.progress = -1;
+            if (!inner || m_nodeInfo.value(top).resultFrom == path)
+                takeItems(view, top, kind, event);
             if (kind == QLatin1String("node.done")) {
                 const qreal seconds = event.value("seconds").toDouble();
                 if (inner) {
@@ -815,6 +902,113 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
     }
     if (tab == m_shownTab)
         updateRunning();
+}
+
+CanvasRuns::ItemView CanvasRuns::itemOf(const QJsonObject &thumbnail, const QJsonValue &value) {
+    ItemView item;
+    item.state = QStringLiteral("done");
+    const QString media = thumbnail.value("mediaPath").toString();
+    if (!thumbnail.value("url").toString().isEmpty()) {
+        item.thumbnail = thumbnail.value("url").toString();
+        item.width = thumbnail.value("width").toInt();
+        item.height = thumbnail.value("height").toInt();
+        item.imagePath = thumbnail.value("source").toString();
+        item.file = thumbnail.value("file").toString();
+    } else if (!media.isEmpty()) {
+        item.text = thumbnail.value("label").toString();
+        item.width = thumbnail.value("width").toInt();
+        item.height = thumbnail.value("height").toInt();
+        item.file = thumbnail.value("file").toString();
+        item.media = {{"type", thumbnail.value("type").toString()},
+                      {"url", QUrl::fromLocalFile(media).toString()},
+                      {"label", item.text},
+                      {"width", item.width},
+                      {"height", item.height},
+                      {"duration", thumbnail.value("duration").toDouble()}};
+    } else if (value.isString()) {
+        item.text = value.toString().size() > 8000 ? value.toString().left(7999) + QChar(0x2026) : value.toString();
+    } else if (value.isDouble() || value.isBool()) {
+        item.text = chipText(value);
+    }
+    return item;
+}
+
+bool CanvasRuns::takeItems(NodeView &view, const QString &top, const QString &kind, const QJsonObject &event) const {
+    // A new result starts at its first item.
+    const auto fresh = [&] {
+        if (const QString row = rowFor(top); !row.isEmpty())
+            m_canvas->resetItem(row);
+    };
+    const auto clear = [&] {
+        const bool had = !view.items.isEmpty();
+        fresh();
+        view.items.clear();
+        view.itemsStale = false;
+        view.runningItem = -1;
+        return had;
+    };
+    // The placeholders of a run's first item event or progress: every item still to come, none finished.
+    const auto placeholders = [&](int count) {
+        if (!view.itemsStale && view.items.size() == count)
+            return false;
+        view.items = QList<ItemView>(count);
+        view.itemsStale = false;
+        view.runningItem = -1;
+        fresh();
+        return true;
+    };
+    if (kind == QLatin1String("node.item") || kind == QLatin1String("node.progress")) {
+        const int count = event.value("items").toInt();
+        const int index = event.value("item").toInt(-1);
+        if (count < 2 || index < 0 || index >= count)
+            return count < 2 && kind == QLatin1String("node.item") ? clear() : false;
+        bool changed = placeholders(count);
+        if (kind == QLatin1String("node.progress")) {
+            if (view.runningItem != index) {
+                view.runningItem = index;
+                if (view.items.at(index).state == QLatin1String("pending"))
+                    view.items[index].state = QStringLiteral("running");
+                changed = true;
+            }
+            return changed;
+        }
+        // The item ended: its own outputs, a value each, and the thumbnails made for them.
+        const QJsonObject thumbnails = event.value("thumbnails").toObject();
+        const QJsonObject outputs = event.value("outputs").toObject(), shown = event.value("shown").toObject();
+        const QString key = thumbnails.contains("image") ? QStringLiteral("image") : thumbnails.contains("file") ? QStringLiteral("file")
+                            : thumbnails.isEmpty() ? QString() : thumbnails.begin().key();
+        QJsonValue value = outputs.value(key);
+        for (auto it = outputs.begin(); value.isUndefined() && it != outputs.end(); ++it)
+            if (!it.value().isObject() && !it.value().isArray())
+                value = it.value();
+        for (auto it = shown.begin(); value.isUndefined() && it != shown.end(); ++it)
+            if (!it.value().isObject() && !it.value().isArray())
+                value = it.value();
+        ItemView item = itemOf(thumbnails.value(key).toObject(), value);
+        item.state = event.value("cached").toBool() ? QStringLiteral("cached") : QStringLiteral("done");
+        view.items[index] = item;
+        if (view.runningItem == index)
+            view.runningItem = -1;
+        return true;
+    }
+    // The node ended: its lists are the whole result, whatever the item events said.
+    const ListOf list = listOf(event, view.itemsStale ? 0 : int(view.items.size()));
+    if (list.key.isEmpty())
+        return clear();
+    const QList<ItemView> was = view.itemsStale ? QList<ItemView>() : view.items;
+    if (was.size() != list.values.size())
+        fresh();
+    QList<ItemView> items;
+    for (int i = 0; i < list.values.size(); ++i) {
+        ItemView item = itemOf(list.thumbnails.at(i).toObject(), list.values.at(i));
+        const bool cached = kind == QLatin1String("node.cached") || (was.size() == list.values.size() && was.at(i).state == QLatin1String("cached"));
+        item.state = cached ? QStringLiteral("cached") : QStringLiteral("done");
+        items.append(item);
+    }
+    view.items = items;
+    view.itemsStale = false;
+    view.runningItem = -1;
+    return true;
 }
 
 void CanvasRuns::refreshNodeTypes() {
@@ -1140,12 +1334,18 @@ void CanvasRuns::onFilePreviewed(const QString &token, const QString &path, cons
     emit inputPreviewed(rowFor(node));
 }
 
+const CanvasRuns::ItemView &CanvasRuns::selectedItem(const NodeView &view, const QString &row) const {
+    return view.items.at(std::clamp(m_canvas->itemChoice(row), 0, int(view.items.size()) - 1));
+}
+
 QString CanvasRuns::imageFile(const QString &row) const {
     const QString node = keyFor(row);
     const NodeView view = m_tabs.value(m_shownTab).nodes.value(node);
     QString path;
     if (m_nodeInfo.value(node).followsInput())
         path = cropSource(m_shownTab, node).path;
+    else if (view.items.size() >= 2 && !selectedItem(view, row).imagePath.isEmpty())
+        path = selectedItem(view, row).imagePath;
     else if (!view.thumbnail.isEmpty() && !view.imagePath.isEmpty())
         path = view.imagePath;
     else if (view.text.isEmpty())

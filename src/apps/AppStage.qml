@@ -19,6 +19,9 @@ import "../menu"
 //            zoomed, a double click fits (at Fit it opens the large view), Z toggles 100%, C compares with the input picture,
 //            Home or 0 fits. A video or sound plays, a text is text. While a run goes the Sampler's step picture shows when
 //            there is one.
+//   a list   an output that is a list (#785, spec 12.7) shows every item in a grid in place of the picture: a click picks an item (the
+//            toolbar and the size line act on it), a double click opens the large view on it, and there Left and Right step through
+//            the others; the arrow keys move the pick on the stage
 //   under    "1392 × 752 · 100%" quietly, with Fit and 100% at the end
 //   takes    AppTakes, then the shown take's inputs in one quiet line
 Item {
@@ -30,7 +33,11 @@ Item {
     readonly property var results: appView.shownResults
     property int resultIndex: 0
     readonly property var current: results.length > 0 ? results[Math.min(resultIndex, results.length - 1)] : null
-    readonly property bool isImage: current !== null && current.kind === "image"
+    // A list result's items (2 or more), and the one picked in the grid; a single result is its own pick.
+    property int itemIndex: 0
+    readonly property bool isList: current !== null && current.items !== undefined && current.items.length >= 2
+    readonly property var pick: isList ? current.items[Math.min(itemIndex, current.items.length - 1)] : current
+    readonly property bool isImage: pick !== null && pick.kind === "image"
     property bool comparing: false
     // What the copy button puts on the clipboard: the message, then one line per detail (its hint after it); the detail that repeats the message adds only its hint to the first line.
     readonly property string errorReport: {
@@ -46,7 +53,7 @@ Item {
         return lines.join("\n")
     }
     property var inputPicture: ({})
-    readonly property bool canCompare: isImage && inputPicture.url !== undefined
+    readonly property bool canCompare: isImage && !isList && inputPicture.url !== undefined
     readonly property bool hasInputImage: appView.imageKey() !== ""
     property string notice
     property bool detailsOpen: false
@@ -62,9 +69,19 @@ Item {
         target: stage.appView
         function onValueChanged() { stage.refreshInput() }
         function onAppChanged() { stage.refreshInput(); stage.comparing = false; stage.detailsOpen = false; stage.notice = "" }
-        function onRunChanged() { stage.refreshInput(); if (stage.appView.busy) stage.notice = ""; if (stage.resultIndex >= stage.results.length) stage.resultIndex = 0 }
+        function onRunChanged() { stage.refreshInput(); if (stage.appView.busy) stage.notice = ""; if (stage.resultIndex >= stage.results.length) stage.resultIndex = 0; if (stage.isList && stage.itemIndex >= stage.current.items.length) stage.itemIndex = 0 }
     }
-    onCurrentChanged: view.fit()
+    // `current` is a new object whenever the run changes (an error, another output); the pick goes back to the first item only for another result.
+    property string resultKey
+    onCurrentChanged: {
+        const key = current === null ? "" : appView.takeIndex + ":" + current.id
+        if (key !== resultKey) {
+            resultKey = key
+            itemIndex = 0
+        }
+        view.fit()
+    }
+    onPickChanged: view.fit()
     function toggleCompare() {
         if (comparing) {
             comparing = false
@@ -74,11 +91,26 @@ Item {
         }
     }
     function toggleActual() { if (view.actual) view.fit(); else view.actualSize() }
-    function openLarge() { if (current !== null) largeView.openFor(current) }
+    function openLarge() {
+        if (isList) largeView.openList(current.items, itemIndex, current.label)
+        else if (current !== null) largeView.openFor(current)
+    }
+    // Moves the picked item along the grid (the arrow keys).
+    function movePick(delta) {
+        if (isList) itemIndex = Math.max(0, Math.min(current.items.length - 1, itemIndex + delta))
+    }
 
     // Keys of the stage (the large view's keymap, docs/ui-ergonomics.md D5): they reach it from the picture once it has the focus.
     Keys.onPressed: event => {
-        if (!stage.isImage || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
+        if (stage.isList && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
+            const columns = Math.max(1, grid.columns)
+            stage.movePick(event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1 : event.key === Qt.Key_Up ? -columns : columns)
+            event.accepted = true
+            return
+        }
+        if (!stage.isImage || stage.isList)
             return
         const middle = Qt.point(view.width / 2, view.height / 2)
         if (event.key === Qt.Key_Z) stage.toggleActual()
@@ -118,6 +150,8 @@ Item {
                 Layout.fillWidth: true
                 visible: stage.appView.busy
                 text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…")
+                    : stage.appView.progress >= 0 && stage.appView.progressItems >= 2
+                      ? qsTr("Working… item %1 of %2 · %3%").arg(stage.appView.progressItem + 1).arg(stage.appView.progressItems).arg(Math.round(stage.appView.progress * 100))
                     : stage.appView.progress >= 0 ? qsTr("Working… %1%").arg(Math.round(stage.appView.progress * 100))
                     : qsTr("Working…")
                 color: stage.look.label
@@ -150,10 +184,10 @@ Item {
                 look: stage.look
                 pill: true
                 glyph: "download"
-                visible: stage.current !== null && stage.current.kind !== "text" && !stage.appView.busy
+                visible: stage.pick !== null && stage.pick.kind !== "text" && !stage.appView.busy
                 tip: qsTr("Save a copy as…")
                 onTapped: {
-                    saver.suggestedName = decodeURIComponent(String(stage.current.full).split("/").pop())
+                    saver.suggestedName = decodeURIComponent(String(stage.pick.full).split("/").pop())
                     saver.open()
                 }
             }
@@ -189,14 +223,14 @@ Item {
                     parent: Overlay.overlay
                     entries: [
                         { text: qsTr("Open large"), value: "large", enabled: stage.isImage },
-                        { text: qsTr("Show in folder"), value: "folder", enabled: stage.current !== null && stage.current.kind !== "text" },
+                        { text: qsTr("Show in folder"), value: "folder", enabled: stage.pick !== null && stage.pick.kind !== "text" },
                         { text: qsTr("Use as input"), value: "input", enabled: stage.isImage && stage.hasInputImage },
                         { text: qsTr("Compare with the input"), value: "compare", enabled: stage.canCompare, checked: stage.comparing }
                     ]
                     onPicked: v => {
                         if (v === "large") stage.openLarge()
-                        else if (v === "folder") Qt.openUrlExternally(String(stage.current.full).replace(/\/[^/]*$/, "/"))
-                        else if (v === "input") stage.notice = stage.appView.useResultAsInput(stage.appView.imageKey(), stage.current.full)
+                        else if (v === "folder") Qt.openUrlExternally(String(stage.pick.full).replace(/\/[^/]*$/, "/"))
+                        else if (v === "input") stage.notice = stage.appView.useResultAsInput(stage.appView.imageKey(), stage.pick.full)
                         else if (v === "compare") stage.toggleCompare()
                     }
                 }
@@ -297,11 +331,11 @@ Item {
                 objectName: "appResultViewer"
                 anchors.fill: parent
                 look: stage.look
-                visible: stage.isImage
+                visible: stage.isImage && !stage.isList
                 mode: stage.comparing ? "slider" : "single"
-                sourceA: stage.isImage ? stage.current.full : ""
-                sizeA: stage.isImage ? Qt.size(stage.current.width, stage.current.height) : Qt.size(0, 0)
-                labelA: stage.isImage ? stage.current.label : ""
+                sourceA: stage.isImage && !stage.isList ? stage.current.full : ""
+                sizeA: stage.isImage && !stage.isList ? Qt.size(stage.current.width, stage.current.height) : Qt.size(0, 0)
+                labelA: stage.isImage && !stage.isList ? stage.current.label : ""
                 sourceB: stage.comparing ? stage.inputPicture.url : ""
                 sizeB: stage.comparing ? Qt.size(stage.inputPicture.width, stage.inputPicture.height) : Qt.size(0, 0)
                 labelB: qsTr("Input")
@@ -318,7 +352,7 @@ Item {
             Loader {
                 anchors.fill: parent
                 anchors.margins: 2 * stage.u
-                active: stage.current !== null && (stage.current.kind === "video" || stage.current.kind === "audio")
+                active: stage.current !== null && !stage.isList && (stage.current.kind === "video" || stage.current.kind === "audio")
                 sourceComponent: MediaView {
                     look: stage.look
                     source: stage.current.url
@@ -328,11 +362,77 @@ Item {
             }
             Text {
                 anchors { fill: parent; margins: 3 * stage.u }
-                visible: stage.current !== null && stage.current.kind === "text"
+                visible: stage.current !== null && !stage.isList && stage.current.kind === "text"
                 text: stage.current !== null ? stage.current.text : ""
                 color: stage.look.text
                 font.pixelSize: stage.look.textSize
                 wrapMode: Text.Wrap
+            }
+            // A list result (#785): every item in a grid of its own; a click picks one, a double click opens it large.
+            GridView {
+                id: grid
+                objectName: "appResultGrid"
+                anchors.fill: parent
+                anchors.margins: stage.u
+                visible: stage.isList
+                clip: true
+                model: stage.isList ? stage.current.items : []
+                // Cells of about 28u (112 px at the default size), as many across as fit.
+                readonly property int columns: Math.max(1, Math.floor(width / (28 * stage.u)))
+                cellWidth: width / columns
+                cellHeight: cellWidth
+                interactive: contentHeight > height
+                Accessible.role: Accessible.List
+                Accessible.name: stage.isList ? qsTr("%1 items").arg(stage.current.items.length) : ""
+                delegate: Item {
+                    id: gridCell
+                    required property var modelData
+                    required property int index
+                    width: grid.cellWidth
+                    height: grid.cellHeight
+                    objectName: "appResultItem" + index
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: qsTr("Item %1 of %2").arg(index + 1).arg(grid.count)
+                    Accessible.selected: stage.itemIndex === index
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: stage.u / 2
+                        radius: stage.look.smallCorner
+                        color: stage.look.popup
+                        clip: true
+                        Image {
+                            anchors.fill: parent
+                            visible: gridCell.modelData.kind === "image"
+                            source: visible ? gridCell.modelData.url : ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: false
+                            sourceSize.width: 2 * parent.width
+                        }
+                        Text {
+                            anchors { fill: parent; margins: stage.u }
+                            visible: gridCell.modelData.kind !== "image"
+                            text: gridCell.modelData.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                            color: stage.look.text
+                            font.pixelSize: stage.look.labelSize
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: "transparent"
+                            border.width: stage.itemIndex === gridCell.index ? 2 : 1
+                            border.color: stage.itemIndex === gridCell.index ? stage.look.text : stage.look.hairline
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: { stage.itemIndex = gridCell.index; stage.forceActiveFocus() }
+                        onDoubleClicked: { stage.itemIndex = gridCell.index; stage.openLarge() }
+                    }
+                }
             }
             // The step picture of a run going, over what was there.
             Rectangle {
@@ -379,7 +479,9 @@ Item {
             Text {
                 objectName: "appSizeLine"
                 Layout.fillWidth: true
-                text: stage.isImage ? view.sizeNotice : ""
+                text: stage.isList ? qsTr("Item %1 of %2").arg(stage.itemIndex + 1).arg(stage.current.items.length)
+                                     + (stage.pick.width > 0 ? qsTr(" · %1 × %2").arg(stage.pick.width).arg(stage.pick.height) : "")
+                    : stage.isImage ? view.sizeNotice : ""
                 color: stage.look.label
                 font.pixelSize: stage.look.labelSize
                 elide: Text.ElideRight
@@ -402,7 +504,7 @@ Item {
                 pill: true
                 text: qsTr("Fit")
                 glyph: "maximize-2"
-                visible: stage.isImage
+                visible: stage.isImage && !stage.isList
                 tip: qsTr("Fit the picture (Home)")
                 onTapped: view.fit()
             }
@@ -411,7 +513,7 @@ Item {
                 look: stage.look
                 pill: true
                 text: qsTr("100%")
-                visible: stage.isImage
+                visible: stage.isImage && !stage.isList
                 tip: qsTr("One picture pixel to one screen pixel (Z)")
                 onTapped: view.actualSize()
             }
@@ -443,7 +545,11 @@ Item {
         objectName: "appSavePicker"
         title: qsTr("Save the result")
         fileMode: PortalFileDialog.SaveFile
-        onAccepted: stage.notice = stage.appView.saveResult(stage.current.full, selectedFile)
+        onAccepted: stage.notice = stage.appView.saveResult(stage.pick.full, selectedFile)
     }
-    AppResultDialog { id: largeView }
+    AppResultDialog {
+        id: largeView
+        // Paging in the large view moves the pick, so what the toolbar acts on is the item last seen.
+        onIndexChanged: if (opened && stage.isList) stage.itemIndex = index
+    }
 }

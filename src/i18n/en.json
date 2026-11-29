@@ -2770,5 +2770,17 @@
   "Update my hosts": "Update my hosts",
   "Updated: %1 runs this Fugue's helper.": "Updated: %1 runs this Fugue's helper.",
   "Updating from the %1…": "Updating from the %1…",
-  "None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner.": "None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner."
+  "None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner.": "None of your GPUs shows stock in %1 now; a start tries them anyway, in your order. Another data center or other GPUs may start sooner.",
+  " · %1 × %2": " · %1 × %2",
+  "%1 / %2": "%1 / %2",
+  "%1 items": "%1 items",
+  "%1 · %2 / %3": "%1 · %2 / %3",
+  "+%1": "+%1",
+  "Item %1 of %2": "Item %1 of %2",
+  "Items, %1 of %2": "Items, %1 of %2",
+  "Next item": "Next item",
+  "Previous item": "Previous item",
+  "Show the next item of the node's list": "Show the next item of the node's list",
+  "Show the previous item of the node's list": "Show the previous item of the node's list",
+  "Working… item %1 of %2 · %3%": "Working… item %1 of %2 · %3%"
 }

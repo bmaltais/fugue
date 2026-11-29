@@ -341,6 +341,40 @@ private slots:
         QVERIFY(m_view->results().isEmpty());
     }
 
+    // A list result (2.7, 12.7): the output's result keeps every item, in order, and stands for the first; progress says the item.
+    void anOutputThatIsAListKeepsEveryItemAndProgressSaysTheItem() {
+        m_view->show("a", load(workflow()), {});
+        const QString run = m_view->run();
+        m_view->onEvent(run, evt("run.started"));
+        m_view->onEvent(run, evt("node.progress", {{"node", "sample"}, {"value", 0.375}, {"item", 1}, {"items", 4}}));
+        QCOMPARE(m_view->progressItem(), 1);
+        QCOMPARE(m_view->progressItems(), 4);
+        QJsonArray pictures, thumbnails;
+        for (int i = 0; i < 3; ++i) {
+            const QString file = QStringLiteral("item%1.png").arg(i);
+            pictures.append(QJsonObject{{"type", "image"}, {"path", "/t/" + file}});
+            thumbnails.append(QJsonObject{{"url", "file:///t/thumb-" + file}, {"source", "/t/" + file}, {"width", 64 + i}, {"height", 48}, {"type", "image"}});
+        }
+        m_view->onEvent(run, evt("node.done", {{"node", "save"}, {"outputs", QJsonObject{{"file", pictures}}},
+                                               {"itemThumbnails", QJsonObject{{"file", thumbnails}}}}));
+        const QVariantList results = m_view->results();
+        QCOMPARE(results.size(), 1);
+        const QVariantMap result = results.first().toMap();
+        const QVariantList items = result.value("items").toList();
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(items.at(2).toMap().value("full").toString(), QUrl::fromLocalFile("/t/item2.png").toString());
+        QCOMPARE(items.at(2).toMap().value("width").toInt(), 66);
+        QCOMPARE(items.at(1).toMap().value("kind").toString(), QStringLiteral("image"));
+        // The result itself is the first item, so a consumer that knows no lists still has a picture.
+        QCOMPARE(result.value("full").toString(), items.first().toMap().value("full").toString());
+        QCOMPARE(result.value("kind").toString(), QStringLiteral("image"));
+        // A list of texts is items of text.
+        m_view->onEvent(run, evt("node.done", {{"node", "save2"}, {"outputs", QJsonObject{{"items", QJsonArray{"a cat", "a dog"}}}}}));
+        QCOMPARE(m_view->results().at(1).toMap().value("items").toList().at(1).toMap().value("text").toString(), QStringLiteral("a dog"));
+        m_view->onEvent(run, evt("run.done", {{"status", "ok"}}));
+        QCOMPARE(m_view->progressItems(), 0);
+    }
+
     void aFailedRunSaysOneLineAndKeepsTheRestInDetails() {
         m_view->show("a", load(workflow()), {});
         const QString run = m_view->run();
