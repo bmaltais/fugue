@@ -549,6 +549,21 @@ private slots:
         QCOMPARE(RunPodSecrets().apiKey(), QString("rpa_SAME_ACCOUNT"));
     }
 
+    // RunPod is one account with any number of entries (each its own pod); two entries never share a network volume.
+    void runpodEntriesAreSeveralAndDoNotShareAVolume() {
+        SettingsModel model;
+        QCOMPARE(model.addPreset("runpod"), QString());
+        QCOMPARE(model.addPreset("runpod"), QString());
+        const int second = model.providers().size() - 1;
+        QCOMPARE(model.providers().at(second - 1).toMap().value("name").toString(), QStringLiteral("RunPod"));
+        QCOMPARE(model.providers().at(second).toMap().value("name").toString(), QStringLiteral("RunPod 2"));
+        QCOMPARE(model.setProviderField(second - 1, "volume_id", "vol123"), QString());
+        const QString refused = model.setProviderField(second, "volume_id", "vol123");
+        QVERIFY(refused.contains("RunPod") && refused.contains("vol123"));
+        QCOMPARE(model.setProviderField(second, "volume_id", "vol456"), QString());
+        QCOMPARE(model.setProviderField(second - 1, "volume_id", "vol123"), QString()); // its own volume again is no conflict
+    }
+
     // A RunPod setting with a default shows it as its value (spec 8.12): typing the default stores nothing, so it follows the build (the
     // image); "$5" is 5, 0 is kept (no budget), and a word is refused.
     void runpodDefaultsAreValuesAndAreNotStored() {

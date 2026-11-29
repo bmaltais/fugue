@@ -2468,6 +2468,7 @@
   "A RunPod pod is being started.": "A RunPod pod is being started.",
   "A RunPod pod is running (%1 per hour, %2 so far).": "A RunPod pod is running (%1 per hour, %2 so far).",
   "A RunPod pod is running for %1. Stop it first.": "A RunPod pod is running for %1. Stop it first.",
+  "The network volume %1 is used by %2. Two RunPod entries cannot share a volume: their pods could write the same files at once.": "The network volume %1 is used by %2. Two RunPod entries cannot share a volume: their pods could write the same files at once.",
   "A pod it made may still be billing. Cleaning up ends every pod of that start.": "A pod it made may still be billing. Cleaning up ends every pod of that start.",
   "A volume is set already": "A volume is set already",
   "An earlier start was not finished": "An earlier start was not finished",

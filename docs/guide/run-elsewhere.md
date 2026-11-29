@@ -85,7 +85,9 @@ refuses and lists them.
 ## RunPod
 
 RunPod rents GPUs by the second. Fugue starts one pod that runs its helper image, uses it as long as you want, and
-ends it. Fugue uses RunPod's v2 API only.
+ends it. Fugue uses RunPod's v2 API only. You can add **RunPod** more than once (for example a cheap
+GPU and a big one); each entry has its own name, pod and settings, and all share the one API key. Two entries
+cannot use the same network volume.
 
 ### From key to first run
 

@@ -93,7 +93,8 @@ struct FakeRunPod {
                 if (n == 0) {
                     pods = QJsonArray{QJsonObject{{"id", "stray1abc"}, {"name", "fugue-helper-" + runPodSlug("RunPod") + "-aaaa"}, {"status", "RUNNING"}},
                                       QJsonObject{{"id", "other1abc"}, {"name", "someone-elses"}, {"status", "RUNNING"}},
-                                      QJsonObject{{"id", "mate1abc"}, {"name", "fugue-helper-" + runPodSlug("Other") + "-bbbb"}, {"status", "RUNNING"}}};
+                                      QJsonObject{{"id", "mate1abc"}, {"name", "fugue-helper-" + runPodSlug("Other") + "-bbbb"}, {"status", "RUNNING"}},
+                                      QJsonObject{{"id", "two1abc"}, {"name", "fugue-helper-" + runPodSlug("RunPod 2") + "-cccc"}, {"status", "RUNNING"}}}; // a second RunPod entry's pod is not "RunPod"'s
                 } else {
                     pods.append(QJsonObject{{"id", QString("stray%1abc").arg(n + 1)}, {"name", "fugue-helper-" + runPodSlug("RunPod") + "-p" + QString::number(n)}, {"status", "RUNNING"}});
                 }
@@ -844,11 +845,20 @@ private slots:
         QVERIFY(started.errors().first().message.contains("could NOT be ended"));
     }
 
+    // The slug carries a hash of the whole name and ends at its first dash, so one entry's pod prefix never starts another's.
+    void podPrefixesOfSimilarNamesDoNotNest() {
+        const QStringList names{"RunPod", "RunPod 2", "runpod-2", "runpod", "Run Pod", "RunPod 22"};
+        for (const QString &a : names)
+            for (const QString &b : names)
+                if (a != b)
+                    QVERIFY2(!("fugue-helper-" + runPodSlug(a) + "-x").startsWith("fugue-helper-" + runPodSlug(b) + "-"), qPrintable(a + " / " + b));
+    }
+
     void strayPodsAreListedAndEndedById() {
         auto pod = make();
         Result<QJsonObject> found = run([&](RunPod::Done done) { pod->strays(done); });
         QVERIFY(found.ok());
-        QCOMPARE(found->value("pods").toArray().size(), 1); // the other renter-named pod is not ours
+        QCOMPARE(found->value("pods").toArray().size(), 1); // neither the other renter-named pod nor "RunPod 2"'s is ours
         QCOMPARE(found->value("pods").toArray().at(0).toObject().value("id").toString(), QString("stray1abc"));
         const Result<QJsonObject> ended = run([&](RunPod::Done done) { pod->terminateId("stray1abc", done); });
         QVERIFY(ended.ok());
