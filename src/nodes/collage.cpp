@@ -82,8 +82,12 @@ Plan planFor(const std::vector<double> &ratios, int rows, double width, double h
     for (int r = 0; r < rows; ++r) {
         const double s = prefix[ends[r]] - prefix[start];
         const double h = (w - gap * (plan.counts[r] - 1)) / s;
-        if (h < 1.0)
-            return plan; // no room for a picture in this row: not valid
+        // Every picture needs a whole pixel each way, so the rounded rects tile without overlap or sliver.
+        double thinnest = ratios[start];
+        for (int i = start; i < ends[r]; ++i)
+            thinnest = std::min(thinnest, ratios[i]);
+        if (h < 1.0 || thinnest * h < 1.0)
+            return plan; // not valid
         area += s * h * h;
         start = ends[r];
     }
@@ -160,11 +164,11 @@ std::vector<QRect> placeRows(const std::vector<double> &ratios, const std::vecto
     at = 0;
     for (size_t r = 0; r < plan.counts.size(); ++r) {
         double x = x0;
-        const int y1 = int(std::lround(y)), y2 = std::max(y1 + 1, int(std::lround(y + heights[r])));
+        const int y1 = int(std::lround(y)), y2 = int(std::lround(y + heights[r])); // at least 1 px: the plan is valid
         for (int i = 0; i < plan.counts[r]; ++i) {
             const double w = ratios[order[at + i]] * heights[r];
             const int xi = int(std::lround(x));
-            rects.emplace_back(xi, y1, std::max(1, int(std::lround(x + w)) - xi), y2 - y1);
+            rects.emplace_back(xi, y1, int(std::lround(x + w)) - xi, y2 - y1);
             x += w + gap;
         }
         at += plan.counts[r];
@@ -245,14 +249,21 @@ CollageLayout layoutCollage(const std::vector<double> &ratios, const CollagePara
 
 namespace {
 
-// The picture on the background: over it where it has alpha.
+// The picture on the background: over it where it has alpha (clamped to 0..1: Lanczos overshoots). Clipped to `out`.
 void place(Pixels &out, const Pixels &image, int left, int top) {
-    for (int y = 0; y < image.height; ++y)
+    for (int y = 0; y < image.height; ++y) {
+        const int py = top + y;
+        if (py < 0 || py >= out.height)
+            continue;
         for (int x = 0; x < image.width; ++x) {
-            const float a = image.channels == 4 ? image.at(x, y, 3) : 1.0f;
+            const int px = left + x;
+            if (px < 0 || px >= out.width)
+                continue;
+            const float a = image.channels == 4 ? std::clamp(image.at(x, y, 3), 0.0f, 1.0f) : 1.0f;
             for (int k = 0; k < 3; ++k)
-                out.at(left + x, top + y, k) = image.at(x, y, k) * a + out.at(left + x, top + y, k) * (1.0f - a);
+                out.at(px, py, k) = image.at(x, y, k) * a + out.at(px, py, k) * (1.0f - a);
         }
+    }
 }
 
 class CollageKernel : public NodeKernel {
@@ -299,14 +310,15 @@ public:
                                   QStringLiteral("A gap of %1 leaves no room in a picture of %2 x %3.").arg(gap).arg(outW).arg(outH),
                                   QStringLiteral("Use a smaller gap or a larger width."));
 
-        std::vector<Pixels> images;
+        // The layout needs only the sizes: read them first, decode one picture at a time while placing.
         std::vector<double> ratios;
         for (const Value &item : items) {
-            const Result<Pixels> p = pixelsOf(item, QStringLiteral("images"));
-            if (!p)
-                return p.errors();
-            images.push_back(p.value());
-            ratios.push_back(double(images.back().width) / std::max(1, images.back().height));
+            if (!item.isMedia())
+                return makeInputError(QStringLiteral("missing_input"), QStringLiteral("images"), QStringLiteral("An input image is missing."));
+            const MediaHandle media = item.media();
+            if (media.width() < 1 || media.height() < 1)
+                return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("images"), QStringLiteral("A picture has no size."));
+            ratios.push_back(double(media.width()) / media.height());
         }
         CollageParams params;
         params.width = outW;
@@ -317,9 +329,10 @@ public:
         params.align = align == QLatin1String("top") ? CollageAlign::Start : align == QLatin1String("bottom") ? CollageAlign::End : CollageAlign::Center;
         const CollageLayout layout = layoutCollage(ratios, params);
         if (layout.rects.empty())
-            return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("gap"),
-                                  QStringLiteral("The pictures do not fit in %1 x %2 with a gap of %3.").arg(outW).arg(outH).arg(gap),
-                                  QStringLiteral("Use a smaller gap or a larger width."));
+            return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("images"),
+                                  QStringLiteral("The %1 pictures cannot each get a whole pixel in %2 x %3 with a gap of %4: some are too thin or there are too many for this size.")
+                                      .arg(ratios.size()).arg(outW).arg(outH).arg(gap),
+                                  QStringLiteral("Use a larger width, fewer pictures, a smaller gap or another aspect."));
 
         Pixels out(outW, outH, 3);
         for (int y = 0; y < outH; ++y)
@@ -327,12 +340,18 @@ public:
                 for (int k = 0; k < 3; ++k)
                     out.at(x, y, k) = bg.value()[k];
         for (size_t k = 0; k < layout.rects.size(); ++k) {
+            if (context.cancelled && context.cancelled())
+                return makeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled."));
+            if (context.progress)
+                context.progress(double(k) / layout.rects.size(), QStringLiteral("collage"), QString());
             const QRect &r = layout.rects[k];
-            const Pixels &image = images[layout.order[k]];
-            if (image.width == r.width() && image.height == r.height())
-                place(out, image, r.x(), r.y());
+            const Result<Pixels> image = pixelsOf(items.at(layout.order[k]), QStringLiteral("images"));
+            if (!image)
+                return image.errors();
+            if (image.value().width == r.width() && image.value().height == r.height())
+                place(out, image.value(), r.x(), r.y());
             else
-                place(out, resample(image, r.width(), r.height(), ResizeMethod::Lanczos), r.x(), r.y());
+                place(out, resample(image.value(), r.width(), r.height(), ResizeMethod::Lanczos), r.x(), r.y());
         }
         return imageOutput(std::move(out));
     }

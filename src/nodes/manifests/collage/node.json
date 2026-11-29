@@ -20,7 +20,7 @@
     {"name": "gap", "type": "number", "label": "Gap", "default": 8, "min": 0, "max": 1000, "step": 1, "integer": true,
      "description": "Pixels between pictures and around the edge."},
     {"name": "background", "type": "text", "label": "Background", "default": "#ffffff", "widget": "color",
-     "description": "The color of the gaps and of the space left over."},
+     "description": "The color of the gaps and of the space left over. The result is opaque: the alpha of a #rrggbbaa is ignored."},
     {"name": "order", "type": "text", "label": "Order", "default": "keep", "choices": ["keep", "best fit"],
      "description": "keep lays the pictures out in the order of their links. best fit may reorder them to leave less padding."},
     {"name": "align", "type": "text", "label": "Align", "default": "center", "choices": ["center", "top", "bottom"],

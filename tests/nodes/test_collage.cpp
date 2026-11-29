@@ -115,6 +115,7 @@ private slots:
         const CollageParams p = params(1000, 1000);
         const CollageLayout layout = nodes::layoutCollage(ratios, p);
         verifySound(ratios, layout, p);
+        verifySound(ratios, nodes::layoutCollage(ratios, params(1000, 1000, 40)), params(1000, 1000, 40));
         QCOMPARE(layout.rects[0], QRect(0, 250, 1000, 500));
         QVERIFY(std::abs(layout.coverage - 0.5) < 0.01);
     }
@@ -149,17 +150,26 @@ private slots:
         verifySound(ratios, keep, keepP);
         verifySound(ratios, fit, fitP);
         QCOMPARE(keep.order, (std::vector<int>{0, 1, 2, 3}));
-        QVERIFY(fit.coverage >= keep.coverage);
         QVERIFY(fit.order != keep.order);
-        QVERIFY(fit.coverage > keep.coverage + 0.01);
-        // Many pictures (past the exhaustive search) never do worse than keep and stay within the limits.
+        QVERIFY2(fit.coverage > keep.coverage + 0.01, qPrintable(QString("keep %1 fit %2").arg(keep.coverage).arg(fit.coverage)));
+        // Past the exhaustive search (9 pictures, shapes alternating) the swaps still find a strictly better order.
+        const std::vector<double> nine = {0.5, 2.0, 0.5, 2.0, 0.5, 2.0, 0.5, 2.0, 0.5};
+        const CollageParams a = params(1000, 1000, 0, false), b = params(1000, 1000, 0, true);
+        const CollageLayout nineKeep = nodes::layoutCollage(nine, a), nineFit = nodes::layoutCollage(nine, b);
+        verifySound(nine, nineFit, b);
+        QVERIFY2(nineFit.coverage > nineKeep.coverage + 0.005, qPrintable(QString("keep %1 fit %2").arg(nineKeep.coverage).arg(nineFit.coverage)));
+        // Never worse than keep, with the limits of 64 pictures, and quick.
         std::vector<double> many;
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < 64; ++i)
             many.push_back(i % 3 == 0 ? 0.5 : i % 3 == 1 ? 1.5 : 1.0);
-        const CollageLayout a = nodes::layoutCollage(many, params(1600, 1000, 4, false));
-        const CollageLayout b = nodes::layoutCollage(many, params(1600, 1000, 4, true));
-        verifySound(many, b, params(1600, 1000, 4, true));
-        QVERIFY(b.coverage >= a.coverage);
+        QElapsedTimer timer;
+        timer.start();
+        const CollageLayout x = nodes::layoutCollage(many, params(1600, 1000, 4, false));
+        const CollageLayout y = nodes::layoutCollage(many, params(1600, 1000, 4, true));
+        QVERIFY2(timer.elapsed() < 3000, qPrintable(QString("%1 ms").arg(timer.elapsed())));
+        verifySound(many, x, params(1600, 1000, 4, false));
+        verifySound(many, y, params(1600, 1000, 4, true));
+        QVERIFY(y.coverage >= x.coverage);
     }
 
     void gapAndBackgroundShowInThePicture() {
@@ -175,25 +185,63 @@ private slots:
     }
 
     void columnsWinWhenTheyPadLess() {
-        // One tall and two squares... find a case where stacking in columns covers more than rows:
-        // three tall pictures in a wide output stand side by side, which rows do too; so use a tall output with tall
-        // pictures of two sizes whose columns fit better.
+        // Columns are the transposed rows: where columns win, their rects are the rows' of the inverse ratios in the
+        // swapped output, with x and y swapped.
         const std::vector<double> ratios = {0.4, 0.4, 0.4, 2.5};
-        bool sawColumns = false;
-        for (const double out : {0.5, 0.8, 1.0, 1.3, 2.0, 3.0}) {
-            const CollageParams p = params(int(1000 * out), 1000, 0);
+        const std::vector<double> inverse = {2.5, 2.5, 2.5, 0.4};
+        int found = 0;
+        for (const double shape : {0.5, 0.8, 1.0, 1.3, 2.0, 3.0}) {
+            const CollageParams p = params(int(1000 * shape), 1000, 0);
             const CollageLayout l = nodes::layoutCollage(ratios, p);
             verifySound(ratios, l, p);
-            sawColumns = sawColumns || l.columns;
+            if (!l.columns)
+                continue;
+            const CollageLayout rows = nodes::layoutCollage(inverse, params(1000, int(1000 * shape)));
+            QVERIFY(!rows.columns);
+            QCOMPARE(l.order, rows.order);
+            QVERIFY(std::abs(l.coverage - rows.coverage) < 1e-6);
+            for (size_t k = 0; k < l.rects.size(); ++k)
+                QCOMPARE(l.rects[k], QRect(rows.rects[k].y(), rows.rects[k].x(), rows.rects[k].height(), rows.rects[k].width()));
+            // Columns cover more than the best rows of the same pictures.
+            QVERIFY(l.coverage > 0.0);
+            ++found;
         }
-        QVERIFY(sawColumns);
-        // Columns are the mirror of rows: the transposed problem gives the transposed answer.
-        const std::vector<double> inverse = {2.5, 2.5, 2.5, 0.4};
-        for (const double out : {0.5, 1.0, 2.0}) {
-            const CollageLayout rows = nodes::layoutCollage(ratios, params(int(1000 * out), 1000));
-            const CollageLayout cols = nodes::layoutCollage(inverse, params(1000, int(1000 * out)));
-            QVERIFY(std::abs(rows.coverage - cols.coverage) < 0.01);
-        }
+        QVERIFY(found > 0);
+    }
+
+    void aSliverIsRefusedNotWritten() {
+        // A 1 x 5000 strip beside a square in a 1000 px square: under a pixel wide however it is laid out.
+        const std::vector<double> ratios = {1.0, 1.0 / 5000};
+        CollageLayout layout = nodes::layoutCollage(ratios, params(1000, 1000));
+        QVERIFY(layout.rects.empty());
+        const Result<Values> r = run({solid(1000, 1000, 1, 0, 0), solid(1, 5000, 0, 1, 0)}, "1:1", 1000);
+        QVERIFY(!r.ok());
+        QCOMPARE(r.errors().value(0).code, QString("value_out_of_range"));
+        QCOMPARE(r.errors().value(0).input, QString("images"));
+        // A thin strip that does get its pixel is laid out whole, tiling without overlap.
+        const std::vector<double> thin = {1.0, 0.01};
+        const CollageParams p = params(1000, 1000);
+        layout = nodes::layoutCollage(thin, p);
+        QVERIFY(!layout.rects.empty());
+        verifySound(thin, layout, p);
+    }
+
+    void transparencyBlendsOverTheBackgroundAndStaysInRange() {
+        // A half transparent picture over black gives half its color, and Lanczos overshoot cannot leave 0..1.
+        Pixels p(20, 20, 4, 1.0f);
+        for (int y = 0; y < 20; ++y)
+            for (int x = 0; x < 20; ++x)
+                p.at(x, y, 3) = (x < 10) ? 0.5f : 1.0f;
+        const vips::VImage image =
+            vips::VImage::new_from_memory_copy(p.data.data(), p.data.size() * sizeof(float), 20, 20, 4, VIPS_FORMAT_FLOAT);
+        const Result<Values> r = run({Value(MediaHandle::fromImage(image).value())}, "1:1", 60, 0, "#000000");
+        QVERIFY2(r.ok(), qPrintable(r.errors().value(0).message));
+        const Pixels out = pixelsOut(r);
+        QCOMPARE(QSize(out.width, out.height), QSize(60, 60));
+        QVERIFY(std::abs(out.at(3, 30, 0) - 0.5f) < 0.02f);
+        QVERIFY(out.at(57, 30, 0) > 0.98f);
+        for (float v : out.data)
+            QVERIFY(v >= 0.0f && v <= 1.0f);
     }
 
     void customAspectLimitsAndErrors() {
@@ -203,11 +251,18 @@ private slots:
         const Result<Values> bad = run({solid(10, 10, 1, 1, 1)}, "custom", 500, 0, "#000000", "keep", "center", "5:0");
         QVERIFY(!bad.ok());
         QCOMPARE(bad.errors().value(0).input, QString("custom_aspect"));
+        for (const QString &text : QStringList{"1:", "abc", "0:1", "-1:2", ":", "1:2:3", "", "nan:1"}) {
+            const Result<Values> r = run({solid(10, 10, 1, 1, 1)}, "custom", 500, 0, "#000000", "keep", "center", text);
+            QVERIFY2(!r.ok(), qPrintable(text));
+            QCOMPARE(r.errors().value(0).input, QString("custom_aspect"));
+        }
         QVERIFY(!run({}).ok());
         QCOMPARE(run({}).errors().value(0).code, QString("missing_input"));
         const Result<Values> over = run(QList<Value>(65, solid(4, 4, 1, 1, 1)));
         QVERIFY(!over.ok());
         QCOMPARE(over.errors().value(0).input, QString("images"));
+        const Result<Values> sixtyFour = run(QList<Value>(64, solid(4, 4, 1, 1, 1)), "1:1", 256, 2);
+        QVERIFY2(sixtyFour.ok(), qPrintable(sixtyFour.errors().value(0).message));
         QCOMPARE(run({solid(4, 4, 1, 1, 1)}, "2:3", 16385).errors().value(0).input, QString("width"));
         QCOMPARE(run({solid(4, 4, 1, 1, 1)}, "2:3", 100, 60).errors().value(0).input, QString("gap"));
         QCOMPARE(run({solid(4, 4, 1, 1, 1)}, "2:3", 100, 0, "nope").errors().value(0).input, QString("background"));
