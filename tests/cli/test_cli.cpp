@@ -1045,6 +1045,27 @@ private slots:
         QCOMPARE(o.json().value("data").toObject().value("status").toString(), QString("cancelled"));
     }
 
+    // The items of a mapped node (2.7) stay a list of their own: a progress that names an item and a count does not replace it,
+    // and the item a progress named is not left on the node once it is done.
+    void runsStatusKeepsTheItemsOfAMappedNode() {
+        makeRun("20261124-100000-000-aaaa", "ok", true);
+        auto folder = RunFolder::open(runsRoot(), "20261124-100000-000-aaaa");
+        for (int i = 0; i < 3; ++i) {
+            folder->appendEvent(QJsonObject{{"event", "node.progress"}, {"node", "m"}, {"value", i / 3.0 + 0.1}, {"stage", "s"},
+                                            {"message", ""}, {"item", i}, {"items", 3}});
+            folder->appendEvent(QJsonObject{{"event", "node.item"}, {"node", "m"}, {"item", i}, {"items", 3}, {"cached", false},
+                                            {"key", QString("k%1").arg(i)}, {"outputs", QJsonObject()}});
+        }
+        folder->appendEvent(QJsonObject{{"event", "node.done"}, {"node", "m"}, {"outputs", QJsonObject()}, {"seconds", 1.0}});
+        const Outcome o = fugue({"runs", "status", "20261124-100000-000-aaaa", "--json"});
+        const QJsonObject node = o.json().value("data").toObject().value("nodes").toObject().value("m").toObject();
+        QCOMPARE(node.value("state").toString(), QString("done"));
+        QCOMPARE(node.value("items").toArray().size(), 3);
+        QCOMPARE(node.value("items").toArray().at(2).toObject().value("key").toString(), QString("k2"));
+        QVERIFY(!node.contains("item"));
+        QVERIFY(!node.contains("value"));
+    }
+
     void runsCancelOfARunWithNoWorkerMarksItFailed() {
         makeRun("20261120-100000-000-cccc", "running", false);
         const Outcome o = fugue({"runs", "cancel", "20261120-100000-000-cccc", "--json"});

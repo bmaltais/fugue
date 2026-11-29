@@ -25,7 +25,9 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "engine/canonical.h"
 #include "engine/file_hashes.h"
+#include "engine/list_map.h"
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/ids.h"
@@ -103,6 +105,32 @@ struct Link {
     bool cancelled = false;   // its job was already cancelled
 };
 
+// One call of a mapped node (2.7): the item's inputs, its own cache key and record. Pending until it is served from the cache or runs.
+enum class ItemState { Pending, Cached, Done, Error, NotRun };
+
+struct ItemRun {
+    Values inputs;
+    QMap<QString, int> from;     // each input that mapped: the index of the upstream item this one was made from
+    std::optional<qint64> seed;  // its own seed, when the node has a Count
+    QString key;
+    ItemState state = ItemState::Pending;
+    Values outputs;
+    QJsonObject shown;           // a sink's: its inputs as resolved
+    double seconds = 0;
+    QDateTime started;
+};
+
+QString itemStateName(ItemState state) {
+    switch (state) {
+    case ItemState::Pending: return QStringLiteral("pending");
+    case ItemState::Cached: return QStringLiteral("cached");
+    case ItemState::Done: return QStringLiteral("done");
+    case ItemState::Error: return QStringLiteral("error");
+    case ItemState::NotRun: return QStringLiteral("not_run");
+    }
+    return {};
+}
+
 struct NodeRun {
     QString path;
     const CompiledNode *node = nullptr;
@@ -164,6 +192,17 @@ struct NodeRun {
     bool holdsGpu = false;
     bool holdsInstance = false;
     bool remade = false; // a blob_missing made the nodes of its kept inputs run again (once a run)
+
+    // Mapping (2.7): the node runs once per item of a list. `key` is then the hash of the item keys, and the node holds its lane for every item.
+    bool mapped = false;
+    QList<ItemRun> items;
+    QStringList mapOver;      // the inputs whose lists mapped
+    int mapCount = 1;         // the Count applied (1: none)
+    int cursor = -1;          // the item in flight, or the one that failed
+    int toRun = 0;            // items that were not served from the cache
+    int ranItems = 0;         // of those, how many have ended
+    bool announced = false;   // the cached items' node.item events are out
+    bool resume = false;      // out of memory on an item: the node goes on from it, with no new start (same folder, same start time)
 
     QString workDir;
     QDateTime started;
@@ -495,6 +534,27 @@ private:
             if (!n.outputs.isEmpty())
                 node.insert("outputs", valuesJson(n.outputs));
             node = withShown(node, n.shown);
+            if (n.mapped) {
+                QJsonArray items;
+                for (int i = 0; i < n.items.size(); ++i) {
+                    const ItemRun &item = n.items.at(i);
+                    const bool running = n.phase == Phase::Running && i == n.cursor && item.state == ItemState::Pending;
+                    QJsonObject entry{{"key", item.key}, {"state", running ? QStringLiteral("running") : itemStateName(item.state)}};
+                    if (item.seed)
+                        entry.insert("seed", double(*item.seed));
+                    QJsonObject from;
+                    for (auto it = item.from.begin(); it != item.from.end(); ++it)
+                        from.insert(it.key(), it.value());
+                    if (!from.isEmpty())
+                        entry.insert("from", from);
+                    items.append(entry);
+                }
+                node.insert("items", items);
+                QJsonObject mapped{{"over", QJsonArray::fromStringList(n.mapOver)}};
+                if (n.mapCount > 1)
+                    mapped.insert("count", n.mapCount);
+                node.insert("mapped", mapped);
+            }
             if (!n.reason.isEmpty())
                 node.insert("reason", n.reason);
             if (n.state == NodeState::Error)
@@ -788,6 +848,14 @@ private:
     }
 
     void prepare(NodeRun &n) {
+        // A node prepared again (remakeKept) starts over: nothing of an earlier mapping is kept.
+        n.mapped = false;
+        n.items.clear();
+        n.mapOver.clear();
+        n.mapCount = 1;
+        n.cursor = -1;
+        n.toRun = n.ranItems = 0;
+        n.announced = n.resume = false;
         // Freeze (10.4) comes first: the frozen key's result is served whatever the
         // inputs are now and whatever happened upstream, a failure included.
         if (!n.node->frozen.isEmpty()) {
@@ -829,8 +897,30 @@ private:
         if (!resolved.skipReason.isEmpty())
             return skip(n, resolved.skipReason);
         const bool unknown = resolved.unknown;
+        // Lists on inputs that take one value make the node run once per item (2.7).
+        MapPlan plan;
+        if (!unknown) {
+            if (const std::optional<Result<MapPlan>> planned = planMap(n); planned) {
+                if (!planned->ok())
+                    return fail(n, planned->error());
+                if (planned->value().skipEmpty)
+                    return skip(n, QStringLiteral("upstream_empty"));
+                plan = planned->value();
+                if (plan.mapped() && n.providerKernel)
+                    return fail(n, nodeError(QStringLiteral("list_not_mapped"),
+                                             QStringLiteral("%1 runs on a provider, and a provider node cannot run once per item yet.").arg(n.type->name),
+                                             QStringLiteral("Link one value into %1, or take the items one at a time.").arg(plan.over.join(QStringLiteral(", ")))));
+            }
+        }
+        // What the node's own checks and key parts see is one item's inputs (the first), never a whole list on an input that takes one
+        // value: the canvas shows no error a run will not meet. prepareMapped puts the whole back and reads each item's.
+        const Values wholeInputs = n.inputs;
+        if (plan.mapped())
+            n.inputs = plan.calls.first().values;
+        const auto restoreInputs = qScopeGuard([&] { n.inputs = wholeInputs; });
         KeyParts parts;
         parts.inputs = resolved.keyInputs;
+        QString secretsKeyPart;
         bool secretsUnreadable = false; // the pack's secret store could not be read: no result is kept under this key
 
         // The provider checks come before anything that depends on every input being
@@ -899,7 +989,8 @@ private:
             parts.extra = n.kernel->keyExtraFor(checkContext(n));
             // A pack node reads secrets that are not inputs: a hash of them is part of its key (#498).
             if (const QString secrets = packSecretsKeyPart(*n.type); !secrets.isEmpty()) {
-                parts.extra += QStringLiteral("\nsecrets:") + secrets;
+                secretsKeyPart = QStringLiteral("\nsecrets:") + secrets;
+                parts.extra += secretsKeyPart;
                 secretsUnreadable = secrets == QLatin1String(kSecretsUnreadable);
             }
             for (const Value &value : std::as_const(n.inputs))
@@ -932,6 +1023,10 @@ private:
         } else if (secretsUnreadable) {
             parts.run = runId();
         }
+        if (plan.mapped()) {
+            n.inputs = wholeInputs;
+            return prepareMapped(n, parts, secretsKeyPart, plan, resolved.keyInputs);
+        }
         n.key = cacheKey(parts);
 
         const std::optional<Values> cached =
@@ -945,6 +1040,176 @@ private:
             return checkKept(n, *cached, kept, hostGone);
         }
         missed(n, hostGone);
+    }
+
+    // --- mapping (2.7) ---
+
+    // What the lists that reached the node's inputs make of it, or nothing when none reached an input that takes one value.
+    std::optional<Result<MapPlan>> planMap(const NodeRun &n) const {
+        MapRequest request;
+        request.title = n.type->name;
+        request.values = n.inputs;
+        bool any = false;
+        for (const InputSpec &spec : n.type->inputs)
+            request.hasLazyInput = request.hasLazyInput || spec.lazy;
+        // The inputs the node has, a repeat's rows among them (3.2).
+        for (const InputSpec *spec : n.type->inputsOf(n.inputs)) {
+            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name))
+                continue;
+            const QString id = spec->type.type.id.mid(spec->type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
+            request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s')});
+            any = any || n.inputs.value(spec->name).isList();
+        }
+        if (!any)
+            return std::nullopt;
+        return planMapping(request);
+    }
+
+    static QStringList outputNames(const NodeType &type) {
+        QStringList names;
+        for (const OutputSpec &spec : type.outputs)
+            names << spec.name;
+        return names;
+    }
+
+    // The node's outputs from its items', in item order (2.7). Warnings are the caller's.
+    Result<Values> joinItems(const NodeRun &n) const {
+        QList<Values> calls;
+        for (const ItemRun &item : n.items)
+            calls.append(item.outputs);
+        return mergeOutputs(n.type->name, calls, outputNames(*n.type));
+    }
+
+    static QJsonObject joinShown(const NodeRun &n) {
+        QMap<QString, QJsonArray> lists;
+        for (const ItemRun &item : n.items)
+            for (auto it = item.shown.begin(); it != item.shown.end(); ++it)
+                lists[it.key()].append(it.value());
+        QJsonObject shown;
+        for (auto it = lists.begin(); it != lists.end(); ++it)
+            shown.insert(it.key(), it.value());
+        return shown;
+    }
+
+    // Keys every item, serves the ones the cache has and, when some are missing, readies the node to make them (spec 2.7, 9.2, 10.1).
+    void prepareMapped(NodeRun &n, const KeyParts &parts, const QString &secretsKeyPart, const MapPlan &plan, const QJsonObject &keyInputs) {
+        const Values whole = n.inputs;
+        n.mapped = true;
+        n.mapOver = plan.over;
+        n.mapCount = plan.count;
+        n.items.clear();
+        n.announced = false;
+        n.ranItems = 0;
+        n.cursor = -1;
+        QJsonArray keys;
+        for (const MapCall &call : plan.calls) {
+            ItemRun item;
+            item.inputs = call.values;
+            item.from = call.from;
+            item.seed = call.seed;
+            KeyParts itemParts = parts;
+            itemParts.inputs = keyInputs;
+            for (const QString &name : plan.over) {
+                const InputSpec *spec = n.type->input(name);
+                Value value = item.inputs.value(name);
+                // A path in a list is read as a path written there is: placed, checked against the roots and keyed by its content.
+                if (spec && isPathLiteral(*spec, value)) {
+                    const Result<QString> located = normalisedPath(*spec, value.text(), m_options.workflow);
+                    if (!located)
+                        return fail(n, located.error());
+                    value = Value(located.value());
+                    if (spec->holdsInputFile() && m_options.roots) {
+                        const Result<QString> readable = m_options.roots->checkRead(value.text(), spec->name);
+                        if (!readable)
+                            return fail(n, readable.error());
+                        value = Value(readable.value());
+                    }
+                    item.inputs.insert(name, value);
+                    const QString hash = spec->holdsInputFile() ? m_env.hashes->hash(value.text()) : QString();
+                    itemParts.inputs.insert(name, hash.isEmpty() ? value.identity() : QJsonValue(QJsonObject{{"file", hash}}));
+                } else {
+                    itemParts.inputs.insert(name, value.identity());
+                }
+            }
+            // What else decides the item's answer is read from the item's own inputs.
+            n.inputs = item.inputs;
+            itemParts.extra = (n.kernel ? n.kernel->keyExtraFor(checkContext(n)) : QString()) + secretsKeyPart;
+            n.inputs = whole;
+            if (!parts.run.isEmpty())
+                itemParts.run = parts.run + QLatin1Char('#') + QString::number(call.index); // not deterministic: the index is in the key (2.7)
+            item.key = cacheKey(itemParts);
+            keys.append(item.key);
+            n.items.append(item);
+        }
+        n.key = canonicalHash(QJsonObject{{"items", keys}});
+
+        n.toRun = 0;
+        for (ItemRun &item : n.items) {
+            const std::optional<Values> cached = m_dry ? m_env.cache->peek(item.key, *m_env.hashes)
+                                                       : m_env.cache->lookup(item.key, usedBy(n), *m_env.hashes);
+            QList<QJsonObject> kept;
+            if (cached)
+                for (const Value &value : *cached)
+                    remoteHandles(value, kept);
+            if (cached && (kept.isEmpty() || m_dry)) { // a result kept on a host is made again (nothing on this machine keeps one)
+                item.state = ItemState::Cached;
+                item.outputs = *cached;
+                item.shown = shownOf(n, item);
+            } else {
+                ++n.toRun;
+            }
+        }
+        if (n.toRun > 0) {
+            if (m_dry)
+                return stale(n);
+            return missed(n, std::nullopt);
+        }
+        // Every item is in the cache: the node's own record is made if it is not there (it is what Freeze and `fugue cache` name).
+        const Result<Values> joined = joinItems(n);
+        for (Error warning : joined.warnings()) { // the join's own, so a cached run says them as the first did
+            warning.node = n.path;
+            m_outcome.errors.append(warning);
+        }
+        Values outputs = joined.value();
+        if (!m_dry && !m_env.cache->contains(n.key)) {
+            const Result<QString> dir = m_folder->nodeDir(n.path);
+            if (!dir)
+                return fail(n, dir.error());
+            const Result<Values> stored = m_env.cache->store(n.key, n.type->id, outputs, dir.value(), usedBy(n), *m_env.hashes);
+            if (!stored)
+                return fail(n, stored.error());
+            outputs = stored.value();
+        }
+        announceItems(n);
+        hit(n, outputs, NodeState::Cached);
+    }
+
+    QJsonObject shownOf(const NodeRun &n, const ItemRun &item) const {
+        return n.node && n.node->sink ? valuesJson(item.inputs) : QJsonObject();
+    }
+
+    QJsonObject itemEvent(const NodeRun &n, int index) const {
+        const ItemRun &item = n.items.at(index);
+        QJsonObject event{{"event", "node.item"},
+                          {"node", n.path},
+                          {"item", index},
+                          {"items", int(n.items.size())},
+                          {"outputs", valuesJson(item.outputs)},
+                          {"cached", item.state == ItemState::Cached},
+                          {"key", item.key}};
+        if (item.state != ItemState::Cached)
+            event.insert("seconds", item.seconds);
+        return withShown(event, item.shown);
+    }
+
+    // The items served from the cache are told first (9.4), once.
+    void announceItems(NodeRun &n) {
+        if (n.announced)
+            return;
+        n.announced = true;
+        for (int i = 0; i < n.items.size(); ++i)
+            if (n.items.at(i).state == ItemState::Cached)
+                emitEvent(itemEvent(n, i));
     }
 
     // What a provider node needs, with the node's pin and the workflow's Run on applied: the part of choosing its host that does not depend on
@@ -1628,6 +1893,9 @@ private:
             } else if (empty) {
                 continue;
             }
+            // A list of one item is that item, on an input that takes one value (2.7).
+            if (value.isList() && value.items().size() == 1 && !spec->type.list && !spec->type.takesList)
+                value = value.items().first();
             // The compiler checked what was typed in; a value that came by link meets the
             // same rules (range, whole number, choices) before the kernel trusts it.
             if (linked) {
@@ -1789,18 +2057,22 @@ private:
     // The values used by the node and everything upstream of it (NodeContext::used),
     // from the same records run.json is written from. Upstream nodes have finished,
     // so their randomized inputs and selected providers are settled.
-    QJsonObject usedUpstream(const NodeRun &n) const {
+    // `item`: the item of the mapped node `n` that is being made, or -1. Each mapped node on the walk says which of its items the
+    // result comes from (`item`: index, of, seed), following the `from` of the item down the links (2.7, 11.7). A mapped node gives one
+    // value per call, so the index of an item of a list it made is the index of its call.
+    QJsonObject usedUpstream(const NodeRun &n, int item = -1) const {
         QJsonObject used;
-        QStringList pending{n.path};
+        QList<std::pair<QString, int>> pending{{n.path, n.mapped ? item : -1}};
         QSet<QString> seen;
         while (!pending.isEmpty()) {
-            const QString path = pending.takeLast();
-            if (seen.contains(path))
+            const auto [path, index] = pending.takeLast();
+            const QString visited = path + QLatin1Char('#') + QString::number(index);
+            if (seen.contains(visited))
                 continue;
-            seen.insert(path);
+            seen.insert(visited);
             const auto found = m_nodes.constFind(path);
             const NodeRun &node = found.value();
-            QJsonObject entry;
+            QJsonObject entry = used.value(path).toObject();
             if (!node.autoValues.isEmpty())
                 entry.insert("auto", node.autoValues);
             if (node.selection) {
@@ -1811,9 +2083,23 @@ private:
             // may change later, so the picture says which text it was made with.
             if (node.type && node.type->id == QLatin1String("fugue/dynamic-prompt") && node.outputs.contains(QStringLiteral("text")))
                 entry.insert("prompt", node.outputs.value(QStringLiteral("text")).text());
+            const bool thisItem = node.mapped && index >= 0 && index < node.items.size();
+            if (thisItem) {
+                QJsonObject which{{"index", index}, {"of", int(node.items.size())}};
+                if (node.items.at(index).seed)
+                    which.insert("seed", double(*node.items.at(index).seed));
+                entry.insert("item", which);
+            }
             if (!entry.isEmpty())
                 used.insert(path, entry);
-            pending.append(node.dependencies);
+            for (const QString &dep : node.dependencies) {
+                int from = -1; // the item of `dep` that this item was made from, when it came by a mapped input
+                if (thisItem)
+                    for (const CompiledLink &link : node.node->links())
+                        if (link.from.node == dep && node.items.at(index).from.contains(link.input))
+                            from = node.items.at(index).from.value(link.input);
+                pending.append({dep, m_nodes.constFind(dep)->mapped ? from : -1});
+            }
         }
         return used;
     }
@@ -1855,23 +2141,33 @@ private:
         return {};
     }
 
-    NodeContext contextFor(const NodeRun &n) {
+    QString itemDir(const NodeRun &n, int item) const { return n.workDir + QStringLiteral("/item-") + QString::number(item); }
+
+    // The context of a kernel call: of item `item` of a mapped node (its inputs and its own folder), or of the whole node.
+    NodeContext contextFor(const NodeRun &n, int item = -1) {
         NodeContext context;
         context.node = n.path;
         context.run = runId();
         context.type = n.type;
         context.inputs = n.inputs;
         context.workDir = n.workDir;
+        context.item.started = n.started;
+        if (item >= 0) {
+            context.inputs = n.items.at(item).inputs;
+            context.workDir = itemDir(n, item);
+            context.item.index = item;
+            context.item.count = int(n.items.size());
+        }
         context.hashes = m_env.hashes;
         context.models = m_env.models;
         context.registry = m_env.registry;
         context.document = m_options.document;
-        context.usedUpstream = usedUpstream(n);
+        context.usedUpstream = usedUpstream(n, item);
         context.upstreamModel = nearestModel(n);
         context.roots = m_options.roots;
         const QString path = n.path;
-        context.progress = [this, path](double value, const QString &stage, const QString &message) {
-            later([this, path, value, stage, message] { progress(path, value, stage, message); });
+        context.progress = [this, path, item](double value, const QString &stage, const QString &message) {
+            later([this, path, value, stage, message, item] { progress(path, value, stage, message, item); });
         };
         // The newest preview not yet shown: one is posted at a time, and those that come in
         // the meantime replace it.
@@ -1904,11 +2200,18 @@ private:
     }
 
     void startNode(NodeRun &n) {
+        if (n.resume) { // an item ran out of memory and a model was dropped: the same node goes on at that item
+            n.resume = false;
+            n.phase = Phase::Running;
+            return fetchKept(n);
+        }
         n.phase = Phase::Running;
         n.started = now();
         n.job.clear();
         n.jobOver = false;
         emitEvent({{"event", "node.running"}, {"node", n.path}});
+        if (n.mapped)
+            announceItems(n);
         const Result<QString> dir = m_folder->nodeDir(n.path);
         if (!dir)
             return failed(n, dir.error());
@@ -1954,6 +2257,9 @@ private:
             if (pending->next >= pending->handles.size()) {
                 for (Value &value : node.inputs)
                     value = localized(value, pending->files);
+                for (ItemRun &item : node.items)
+                    for (Value &value : item.inputs)
+                        value = localized(value, pending->files);
                 return self->launch(node);
             }
             const QJsonObject handle = pending->handles.at(pending->next);
@@ -2004,6 +2310,8 @@ private:
     }
 
     void launch(NodeRun &n) {
+        if (n.mapped)
+            return launchItem(n);
         const NodeContext context = contextFor(n);
         const QString path = n.path;
         FileHashes *hashes = m_env.hashes;
@@ -2025,21 +2333,123 @@ private:
         });
     }
 
-    void progress(const QString &path, double value, const QString &stage, const QString &message) {
-        if (m_nodes[path].phase != Phase::Running)
+    // --- the items of a mapped node (2.7, 9.2): one after another, the node holding its lane from the first to the last ---
+
+    void launchItem(NodeRun &n) {
+        int next = -1;
+        for (int i = 0; i < n.items.size() && next < 0; ++i)
+            if (n.items.at(i).state == ItemState::Pending)
+                next = i;
+        if (next < 0)
+            return finishMapped(n);
+        n.cursor = next;
+        if (m_cancel->load())
+            return failed(n, nodeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")));
+        if (!QDir().mkpath(itemDir(n, next)))
+            return failed(n, itemError(n, next, nodeError(QStringLiteral("permission_denied"), QStringLiteral("Cannot create %1.").arg(itemDir(n, next)))));
+        n.items[next].started = now();
+        const NodeContext context = contextFor(n, next);
+        const QString path = n.path;
+        const auto kernel = n.kernel;
+        FileHashes *hashes = m_env.hashes;
+        m_pool.start([this, kernel, context, path, next, hashes] {
+            const Result<Values> result =
+                filed(guarded<Values>([&] { return kernel->run(context); }), context.workDir, *hashes);
+            later([this, path, next, result] { returnedItem(path, next, result); });
+        });
+    }
+
+    // The error of item `index`: it names the item, and its message starts "Item 3 of 8: " (9.5).
+    Error itemError(const NodeRun &n, int index, Error error) const {
+        error.item = index;
+        error.message = QStringLiteral("Item %1 of %2: %3").arg(index + 1).arg(n.items.size()).arg(error.message);
+        return error;
+    }
+
+    void returnedItem(const QString &path, int index, const Result<Values> &result) {
+        NodeRun &n = m_nodes[path];
+        if (n.phase != Phase::Running || n.cursor != index)
             return;
-        emitEvent({{"event", "node.progress"},
-                   {"node", path},
-                   {"value", qBound(0.0, value, 1.0)},
-                   {"stage", stage},
-                   {"message", message}});
+        ItemRun &item = n.items[index];
+        if (!result)
+            return failed(n, itemError(n, index, result.error()));
+        for (Error warning : result.warnings()) {
+            warning.severity = Error::Severity::Warning;
+            warning.node = n.path;
+            m_outcome.errors.append(warning);
+        }
+        Values outputs = result.value();
+        for (auto it = n.autoValues.begin(); it != n.autoValues.end(); ++it)
+            if (n.type->output(it.key()) && outputs.value(it.key()).isEmpty())
+                outputs.insert(it.key(), Value(it.value()));
+        Error bad;
+        if (!checkOutputs(n, outputs, bad))
+            return failed(n, itemError(n, index, bad));
+        const Result<Values> stored =
+            m_env.cache->store(item.key, n.type->id, outputs, itemDir(n, index), usedBy(n), *m_env.hashes);
+        if (!stored)
+            return failed(n, itemError(n, index, stored.error()));
+        if (m_env.models)
+            for (const QString &model : std::as_const(n.models))
+                m_env.models->touch(model);
+        item.state = ItemState::Done;
+        item.outputs = stored.value();
+        dropImages(item.outputs); // the files stay; the node's result is made from them
+        item.shown = shownOf(n, item);
+        item.seconds = item.started.msecsTo(now()) / 1000.0;
+        ++n.ranItems;
+        emitEvent(itemEvent(n, index));
+        launchItem(n);
+    }
+
+    // Every item has ended: the node's outputs are theirs joined in item order, recorded under the node's key.
+    void finishMapped(NodeRun &n) {
+        const Result<Values> joined = joinItems(n);
+        for (Error warning : joined.warnings()) {
+            warning.node = n.path;
+            m_outcome.errors.append(warning);
+        }
+        const Result<Values> stored = m_env.cache->store(n.key, n.type->id, joined.value(), n.workDir, usedBy(n), *m_env.hashes);
+        if (!stored)
+            return failed(n, stored.error());
+        release(n);
+        n.phase = Phase::Finished;
+        n.state = NodeState::Cached;
+        n.outputs = stored.value();
+        n.shown = joinShown(n);
+        n.cursor = -1;
+        m_outcome.ran.append(n.path);
+        const double seconds = n.started.msecsTo(now()) / 1000.0;
+        emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.shown));
+        advance();
+    }
+
+    // `item`: the item of a mapped node that reports. The node's bar covers every item that runs: with M of them, item j at p is (j + p) / M (9.4).
+    void progress(const QString &path, double value, const QString &stage, const QString &message, int item = -1) {
+        const NodeRun &n = m_nodes[path];
+        if (n.phase != Phase::Running)
+            return;
+        value = qBound(0.0, value, 1.0);
+        QJsonObject event{{"event", "node.progress"}, {"node", path}, {"stage", stage}, {"message", message}};
+        if (n.mapped && item >= 0) {
+            event.insert("value", n.toRun > 0 ? (n.ranItems + value) / n.toRun : value);
+            event.insert("item", item);
+            event.insert("items", int(n.items.size()));
+        } else {
+            event.insert("value", value);
+        }
+        emitEvent(event);
     }
 
     // An intermediate image of a running node (9.4): {"path": …}, and its "format" when known.
     void preview(const QString &path, const QJsonObject &image) {
-        if (m_nodes[path].phase != Phase::Running)
+        const NodeRun &n = m_nodes[path];
+        if (n.phase != Phase::Running)
             return;
-        emitEvent({{"event", "node.preview"}, {"node", path}, {"image", image}});
+        QJsonObject event{{"event", "node.preview"}, {"node", path}, {"image", image}};
+        if (n.mapped && n.cursor >= 0)
+            event.insert("item", n.cursor);
+        emitEvent(event);
     }
 
     // --- provider jobs ---
@@ -2299,6 +2709,7 @@ private:
             // 9.3: drop the least recently used model, not everything, and
             // try again.
             producerRunsAgain(n);
+            n.resume = n.mapped && n.started.isValid();
             n.phase = Phase::Ready;
         } else if (error.code == QLatin1String("out_of_memory") && gpu) {
             fail(n, withMemoryHolders(error));
@@ -2364,6 +2775,10 @@ private:
         if (error.code.isEmpty())
             error.code = QStringLiteral("node_failed");
         error.node = n.path;
+        // A mapped node stops at its first failed item: that one is the error, the ones after it did not run (2.7).
+        for (int i = 0; i < n.items.size(); ++i)
+            if (n.items.at(i).state == ItemState::Pending)
+                n.items[i].state = i == error.item ? ItemState::Error : ItemState::NotRun;
         n.phase = Phase::Finished;
         n.state = NodeState::Error;
         n.error = error;
@@ -2373,6 +2788,9 @@ private:
 
     void skip(NodeRun &n, const QString &reason) {
         dropLink(n);
+        for (ItemRun &item : n.items)
+            if (item.state == ItemState::Pending)
+                item.state = ItemState::NotRun;
         n.phase = Phase::Finished;
         n.state = NodeState::Skipped;
         n.reason = reason;
@@ -2390,7 +2808,7 @@ private:
         n.phase = Phase::Finished;
         n.state = state;
         n.outputs = outputs;
-        n.shown = shownBy(n);
+        n.shown = n.mapped ? joinShown(n) : shownBy(n);
         QJsonObject event{{"event", "node.cached"}, {"node", n.path}, {"outputs", valuesJson(outputs)}};
         if (state == NodeState::Frozen)
             event.insert("frozen", true); // its frozen result (10.4), so the canvas shows it frozen

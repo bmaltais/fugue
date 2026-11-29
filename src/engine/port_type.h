@@ -58,13 +58,11 @@ struct PortSpec {
 enum class Compatibility {
     Compatible,
     DifferentType,  // the type ids or versions differ; no implicit conversion
-    ListIntoSingle, // a list output cannot feed a non-list input
 };
 
 // Whether `output` may be linked into `input`. A single value into a list
-// input is compatible (it becomes a one-item list). An "any" input takes
-// every type, but the list rule still applies to it, unless the input takes a list as it is (`takesList`). The compiler reports
-// anything but Compatible as `type_mismatch`.
+// input is compatible (it becomes a one-item list), and so is a list into an input that takes one value: the node runs once per
+// item (2.7, mapping). An "any" input takes every type. The compiler reports anything but Compatible as `type_mismatch`.
 Compatibility compatibility(const PortSpec &output, const PortSpec &input);
 
 // One sentence saying why a link is not compatible, naming both types.

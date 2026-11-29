@@ -65,9 +65,16 @@ QJsonObject foldNodes(const QList<QJsonObject> &events) {
         if (node.isEmpty() || !kind.startsWith("node.") || kind == "node.preview")
             continue;
         QJsonObject entry = nodes.value(node).toObject();
+        if (kind == "node.item") { // an item of a mapped node (2.7): listed, and the node's own state is the next event's
+            QJsonArray items = entry.value("items").toArray();
+            items.append(QJsonObject{{"item", event.value("item")}, {"cached", event.value("cached")}, {"key", event.value("key")}});
+            entry.insert("items", items);
+            nodes.insert(node, entry);
+            continue;
+        }
         entry.insert("state", kind == "node.progress" ? QStringLiteral("running") : kind.mid(5));
         if (kind == "node.progress") {
-            for (const char *key : {"value", "stage", "message"})
+            for (const char *key : {"value", "stage", "message", "item"})
                 if (event.contains(key))
                     entry.insert(key, event.value(key));
         } else if (kind == "node.skipped") {
@@ -75,8 +82,10 @@ QJsonObject foldNodes(const QList<QJsonObject> &events) {
         } else if (kind == "node.error") {
             entry.insert("error", event.value("error"));
         }
-        if (kind == "node.done" || kind == "node.cached")
+        if (kind == "node.done" || kind == "node.cached") {
             entry.remove("value");
+            entry.remove("item"); // the item a progress named is not the node's once it has ended
+        }
         nodes.insert(node, entry);
     }
     return nodes;

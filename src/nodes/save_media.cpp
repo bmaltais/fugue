@@ -132,7 +132,7 @@ public:
         if (!tags.isEmpty())
             QFile::remove(tags);
 
-        const Result<QString> target = commitAsNew(partial, where->folder, where->name, container->extension);
+        const Result<QString> target = commitAsNew(partial, *where->dir, where->folder, where->name, container->extension);
         if (!target)
             return target.errors();
         // Read through the folder that was written to, so a link swapped in for it now changes nothing.

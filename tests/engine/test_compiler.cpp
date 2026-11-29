@@ -337,7 +337,8 @@ void TestCompiler::invalidLinksAreAllReported() {
         "}}}");
     const Compilation result = compile(doc, registry());
     QVERIFY(!result.ok());
-    QCOMPARE(result.problems().size(), 4);
+    // 'many' links a list into a single-value input: that is valid now, the node maps (2.7).
+    QCOMPARE(result.problems().size(), 3);
 
     // In path id order of the node the link is written on.
     const Error &source = result.problems()[0];
@@ -352,12 +353,7 @@ void TestCompiler::invalidLinksAreAllReported() {
     QCOMPARE(mismatch.node, QString("gen"));
     QCOMPARE(mismatch.input, QString("image"));
 
-    const Error &list = result.problems()[2];
-    QCOMPARE(list.code, QString("type_mismatch"));
-    QCOMPARE(list.node, QString("many"));
-    QVERIFY2(list.message.contains("list"), qPrintable(list.message));
-
-    const Error &output = result.problems()[3];
+    const Error &output = result.problems()[2];
     QCOMPARE(output.code, QString("unknown_output"));
     QCOMPARE(output.node, QString("save"));
     QCOMPARE(output.input, QString("image"));

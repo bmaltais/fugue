@@ -260,6 +260,84 @@ private slots:
         QVERIFY(QDir(outDir()).entryList(QDir::Files | QDir::Hidden).filter(".part").isEmpty());
     }
 
+    // #785: a save takes the number after the highest one in the folder (ComfyUI's counter), one more per file.
+    static NodeContext saveContext(const QString &name, const QString &folder) {
+        NodeContext context;
+        context.node = QStringLiteral("s");
+        context.inputs.insert("name", Value(name));
+        context.inputs.insert("folder", Value(folder));
+        return context;
+    }
+
+    QString saved(const NodeContext &context, const QString &extension = "png") {
+        const Result<nodes::SaveLocation> where = nodes::saveLocation(context, extension);
+        if (!where) {
+            qWarning().noquote() << where.errors().value(0).message;
+            return {};
+        }
+        const Result<QString> target = nodes::saveAsNew(where.value(), extension, "bytes");
+        return target ? QFileInfo(*target).fileName() : QString();
+    }
+
+    void aBatchIntoAnEmptyFolderIsConsecutiveAndTheNextBatchContinues() {
+        const NodeContext context = saveContext("fugue", outDir());
+        QCOMPARE(saved(context), QString("fugue.png"));
+        QCOMPARE(saved(context), QString("fugue-2.png"));
+        QCOMPARE(saved(context), QString("fugue-3.png"));
+        // The next batch is a new location and a new context: it reads the folder again.
+        QCOMPARE(saved(saveContext("fugue", outDir())), QString("fugue-4.png"));
+        // Another extension and another name have counters of their own.
+        QCOMPARE(saved(context, "webp"), QString("fugue.webp"));
+        QCOMPARE(saved(saveContext("other", outDir())), QString("other.png"));
+    }
+
+    void aGapIsNotFilled() {
+        QDir().mkpath(outDir());
+        for (const char *name : {"gap.png", "gap-3.png", "gap-x.png", "gap-02.png", "notgap-9.png"}) {
+            QFile file(outDir() + "/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        QCOMPARE(saved(saveContext("gap", outDir())), QString("gap-4.png"));
+        // A folder with a later number only: the plain name is not taken, but the number after the highest is.
+        QFile late(outDir() + "/late-5.png");
+        QVERIFY(late.open(QIODevice::WriteOnly));
+        QCOMPARE(saved(saveContext("late", outDir())), QString("late-6.png"));
+    }
+
+    void aBatchSharesOneTimeAcrossASecondBoundary() {
+        NodeContext context = saveContext("shot-{date}-{time}", outDir());
+        context.item.count = 2;
+        context.item.started = QDateTime(QDate(2026, 11, 29), QTime(10, 0, 59, 900));
+        QCOMPARE(saved(context), QString("shot-2026-11-29-10-00-59.png"));
+        QTest::qWait(1100); // the wall clock crosses a second; the batch's name does not
+        context.item.index = 1;
+        QCOMPARE(saved(context), QString("shot-2026-11-29-10-00-59-2.png"));
+    }
+
+    // 11.7: the picture says which item of its node it is, and keeps what the scheduler recorded upstream of it.
+    void anItemsEmbeddedWorkflowNamesTheItem() {
+        NodeContext context = saveContext("fugue", outDir());
+        context.registry = &m_registry;
+        const Result<Document> document = Document::fromJson(
+            QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{{"t", QJsonObject{{"type", "fugue/text"}, {"version", "1.0.0"}}}}}}}});
+        QVERIFY(document.ok());
+        context.document = document->toJson();
+        context.usedUpstream = QJsonObject{{"t", QJsonObject{{"item", QJsonObject{{"index", 1}, {"of", 3}, {"seed", 8}}}}}};
+        context.item.index = 1;
+        context.item.count = 3;
+        const Result<QByteArray> embedded = nodes::workflowToEmbed(context, "full", "image");
+        QVERIFY(embedded.ok());
+        const QJsonObject nodes = QJsonDocument::fromJson(*embedded).object().value("run").toObject().value("nodes").toObject();
+        QCOMPARE(nodes.value("t").toObject().value("item").toObject().value("seed").toInt(), 8);
+        const QJsonObject own = nodes.value("s").toObject().value("item").toObject();
+        QCOMPARE(own.value("index").toInt(), 1);
+        QCOMPARE(own.value("of").toInt(), 3);
+        // A save that is not one of a list adds nothing.
+        context.item = {};
+        const Result<QByteArray> single = nodes::workflowToEmbed(context, "full", "image");
+        QVERIFY(!QJsonDocument::fromJson(*single).object().value("run").toObject().value("nodes").toObject().contains("s"));
+    }
+
     // #414: ffmpeg's /proc/<pid>/fd/<n> in an error is the file the person asked for.
     void anFfmpegErrorNamesTheUsersFileNotTheProcLink() {
         const Errors errors = nodes::replacePath({makeError(QStringLiteral("node_failed"), QStringLiteral("/proc/42/fd/7: No space left on device"),

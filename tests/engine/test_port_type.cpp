@@ -124,15 +124,15 @@ private slots:
     void listsAreAModifier() {
         QCOMPARE(compatibility(port("image"), port("image", true)), Compatibility::Compatible);
         QCOMPARE(compatibility(port("image", true), port("image", true)), Compatibility::Compatible);
-        QCOMPARE(compatibility(port("image", true), port("image")), Compatibility::ListIntoSingle);
+        QCOMPARE(compatibility(port("image", true), port("image")), Compatibility::Compatible); // maps (2.7)
         QCOMPARE(compatibility(port("image", true), port("video")), Compatibility::DifferentType);
     }
 
-    void anyInputTakesEveryTypeButKeepsTheListRule() {
+    void anyInputTakesEveryType() {
         QCOMPARE(compatibility(port("image"), port("any")), Compatibility::Compatible);
         QCOMPARE(compatibility(port("fugue/latent@3"), port("any")), Compatibility::Compatible);
         QCOMPARE(compatibility(port("text", true), port("any", true)), Compatibility::Compatible);
-        QCOMPARE(compatibility(port("text", true), port("any")), Compatibility::ListIntoSingle);
+        QCOMPARE(compatibility(port("text", true), port("any")), Compatibility::Compatible);
         PortSpec side = port("any");
         side.takesList = true; // a Switch side: a list is one value to it
         QCOMPARE(compatibility(port("text", true), side), Compatibility::Compatible);
@@ -143,8 +143,6 @@ private slots:
     void reasonsNameBothSides() {
         const QString reason = explain(Compatibility::DifferentType, port("number"), port("text"));
         QVERIFY2(reason.contains("number") && reason.contains("text"), qPrintable(reason));
-        const QString list = explain(Compatibility::ListIntoSingle, port("image", true), port("image"));
-        QVERIFY2(list.contains("list"), qPrintable(list));
         QCOMPARE(port("image", true).toString(), QStringLiteral("list of image"));
     }
 };
