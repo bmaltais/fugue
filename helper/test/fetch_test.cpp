@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -488,6 +489,30 @@ int main() {
         expect(!Fetcher::fetchableExtension(".pkl") && !Fetcher::fetchableExtension(".ckpt") && !Fetcher::fetchableExtension(".pt") && !Fetcher::fetchableExtension(".pth") &&
                    !Fetcher::fetchableExtension(".bin") && Fetcher::fetchableExtension(".safetensors") && Fetcher::fetchableExtension(".GGUF"),
                "pickle formats are not fetched");
+    }
+
+    { // The certificate store of the static build (tls_trust.h), against a made-up host.
+        std::map<std::string, std::string> env;
+        std::set<std::string> files, dirs;
+        auto pick = [&] {
+            return pickTrustStore([&](const char *name) { return env.count(name) ? env[name].c_str() : nullptr; },
+                                  [&](const std::string &path) { return files.count(path) > 0; },
+                                  [&](const std::string &path) { return dirs.count(path) > 0; });
+        };
+        expect(!pick().found() && noTrustStoreMessage().find("/etc/pki/tls/certs/ca-bundle.crt") != std::string::npos,
+               "no CA bundle: nothing is trusted, and the message names where it looked");
+        dirs = {"/etc/ssl/certs"};
+        expect(pick().dir == "/etc/ssl/certs" && pick().file.empty(), "only the hashed folder: it is used");
+        files = {"/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"};
+        expect(pick().file == "/etc/pki/tls/certs/ca-bundle.crt" && pick().dir.empty(), "Fedora's bundle is found, before a folder");
+        files.insert("/etc/ssl/certs/ca-certificates.crt");
+        expect(pick().file == "/etc/ssl/certs/ca-certificates.crt", "Debian's and Arch's bundle comes first");
+        env["SSL_CERT_DIR"] = "/my/certs";
+        expect(pick().dir == "/my/certs" && pick().file.empty(), "SSL_CERT_DIR replaces the search");
+        env["SSL_CERT_FILE"] = "/my/ca.pem";
+        expect(pick().file == "/my/ca.pem" && pick().dir == "/my/certs", "SSL_CERT_FILE and SSL_CERT_DIR are both used");
+        env = {{"SSL_CERT_FILE", ""}};
+        expect(pick().file == "/etc/ssl/certs/ca-certificates.crt", "an empty SSL_CERT_FILE is not set");
     }
 
     server.stop();

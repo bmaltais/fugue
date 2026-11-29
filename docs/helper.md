@@ -7,9 +7,9 @@ AppImage and every other x86_64 distribution, these tarballs (issue #334):
 
 | Release asset | For | Size (compressed) |
 |---|---|---|
-| `fugue-helper-cuda-x86_64-linux.tar.zst` | an NVIDIA GPU from the RTX 20 series on, with the host's driver | 586 MiB |
+| `fugue-helper-cuda-x86_64-linux.tar.zst` | an NVIDIA GPU from the RTX 20 series on, with the host's driver | 589 MiB |
 | `fugue-helper-vulkan-x86_64-linux.tar.zst` | any GPU with a Vulkan driver (AMD, Intel, NVIDIA) | 22 MiB |
-| `fugue-helper-cpu-x86_64-linux.tar.zst` | no usable GPU (slow); `install.sh --helper cpu` | 16 MiB |
+| `fugue-helper-cpu-x86_64-linux.tar.zst` | no usable GPU (slow); `install.sh --helper cpu` | 18 MiB |
 
 Each has its line in the release's `SHA256SUMS`.
 
@@ -42,10 +42,12 @@ One folder, `fugue-helper-<backend>-x86_64-linux/`:
 - `fugue-helper.service`: the systemd user unit for a paired host.
 - `lib/libgomp.so.1` (GCC's OpenMP runtime, which a minimal host lacks; GPLv3 with the GCC Runtime Library Exception) and
   `licenses/libgomp-copyright.txt`.
+- OpenSSL, linked into the binary (Ubuntu 22.04's `libssl.a` and `libcrypto.a`, OpenSSL 3.0 with Ubuntu's security fixes; Apache-2.0,
+  `licenses/OpenSSL-LICENSE-Apache-2.0.txt` and `licenses/OpenSSL-copyright.txt`). See "OpenSSL" below.
 - CUDA only: `lib/libcudart.so.12`, `lib/libcublas.so.12`, `lib/libcublasLt.so.12` (CUDA 12.9.1, unmodified), and the NVIDIA licence
   with a note in `licenses/`. NCCL is not used (`-DGGML_CUDA_NCCL=OFF`: multi-GPU, and a library hosts lack).
 
-Not inside, on purpose: `libcuda.so.1` and every other NVIDIA driver library (the host's driver provides them; the driver must be
+Not inside, on purpose: the CA certificates (the host's `ca-certificates`), `libcuda.so.1` and every other NVIDIA driver library (the host's driver provides them; the driver must be
 525 or newer for CUDA 12 and 570 or newer for Blackwell), the Vulkan loader (`libvulkan.so.1`) and the GPU's Vulkan driver.
 `bin/package-helper` fails the build when `ldd` finds any other library missing, or resolves a driver library on the build machine.
 
@@ -77,10 +79,44 @@ and packs:
   adds the files and their `.sha256` files to the release `package.yml` makes (`release-sums.yml` writes and signs `SHA256SUMS`, [release.md](release.md)); a pull request that changes the script or the
   workflow builds them without uploading; a push to main that changes the helper, and a manual run on main, publish them to the
   rolling `helper-main` pre-release with a signed `SHA256SUMS` (`fugue pair --from-main`). The CPU and Vulkan tarballs are also
-  unpacked in a clean `ubuntu:22.04` container and checked with `helper/smoke-http.sh`. The compiler cache (`.ccache`, with the
+  unpacked in clean `ubuntu:22.04` (OpenSSL 3) and `fedora:latest` (OpenSSL 4) containers and checked with `helper/smoke-http.sh` and
+  `helper/smoke-https.sh` (a real fetch over https); the CUDA one, which needs a driver to start, has its links checked there. The compiler cache (`.ccache`, with the
   downloaded tools; the workflow sets `CCACHE_DIR` and the output folder `dist` itself) is cached per backend.
 - **Locally**: `bin/package-helper --container cuda` needs about 16 GB of disk for the image and a cold build takes the time under
   Sizes; later builds hit ccache. Nothing needs a GPU to compile.
+
+## OpenSSL
+
+The helper's `fetch` and the pod's idle stop speak https over OpenSSL (`src/http_get.h`). A binary that NEEDs `libssl.so.3` does not
+start on a host with only OpenSSL 4 (`libssl.so.4`: Fedora 45, Arch; found with v0.1.0-test9), and one built against 4 would not start
+on Ubuntu or Debian. So the tarballs link it statically (`-DFUGUE_HELPER_STATIC_OPENSSL=ON`, set by `bin/package-helper`), and
+`bin/package-helper` fails when the binary NEEDs `libssl` or `libcrypto` or the build did not link the `.a` files. The Arch packages
+built from source (`packaging/PKGBUILD`) link the system's OpenSSL as before; `fugue-helper-cuda` is the CUDA tarball repackaged, so it has
+OpenSSL inside and depends on `ca-certificates`, not `openssl`.
+
+A static OpenSSL carries the build distribution's paths (`OPENSSLDIR` `/usr/lib/ssl`), which other distributions do not have. So that
+build (`src/tls_trust.h`):
+
+- reads no configuration file (`OPENSSL_INIT_NO_LOAD_CONFIG` first thing in `main`): the host's `openssl.cnf` is written for the host's
+  OpenSSL, perhaps another major version. TLS 1.2 and 1.3 need nothing from it: the default provider is built into libcrypto, and no
+  engine or provider module is loaded from a folder.
+- trusts `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, else the first of `/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu,
+  Arch, Alpine), `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL),
+  `/etc/ssl/ca-bundle.pem` and `/var/lib/ca-certificates/ca-bundle.pem` (openSUSE), `/etc/ssl/cert.pem`, else the hashed folder
+  `/etc/ssl/certs/`. With none a fetch fails with `no trusted certificates: none of ... (install the ca-certificates package, or set
+  SSL_CERT_FILE)`, never by trusting everything.
+
+| Option | Decision |
+|---|---|
+| Static `libssl.a` from Ubuntu 22.04's `libssl-dev` (chosen) | One binary for every host, nothing to resolve at start, the CA bundle is the host's. Ubuntu patches 22.04's OpenSSL 3.0 (upstream support of 3.0 ended in September 2026; Ubuntu's standard support runs to April 2027) and each build takes the current package (`package-helper` prints its version). About 2 MB more per tarball. |
+| Bundle `libssl.so.3` and `libcrypto.so.3` in `lib/` | The same paths problem, plus a second copy of a soname the host may also load (`LD_LIBRARY_PATH` comes before RUNPATH). |
+| A pinned OpenSSL 3.5 LTS built from source | Supported to 2030, but a build step and a pin to keep. Do it when the build images leave Ubuntu 22.04 (its OpenSSL is then gone). |
+| No OpenSSL (another TLS library) | A second TLS stack to review for one client. |
+
+Checked with the CPU tarball (2026-11-29): it starts and passes `helper/smoke-http.sh` and `helper/smoke-https.sh` (a real fetch from
+huggingface.co, and a refused one with `SSL_CERT_FILE` naming no file) on `ubuntu:22.04` (OpenSSL 3.0.2), on `fedora:latest` (Fedora 45,
+OpenSSL 4.0.3 only), with a malformed `openssl.cnf` at `OPENSSL_CONF` and `/usr/lib/ssl`, and with the host's `libssl` and `libcrypto`
+deleted; with every CA bundle removed the fetch fails with the message above.
 
 ## The CUDA libraries and their licence
 

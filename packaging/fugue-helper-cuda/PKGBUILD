@@ -6,7 +6,8 @@
 # (.github/workflows/helper-tarballs.yml, job `cuda-package`); docs/release.md has the hand command.
 #
 # The CUDA runtime, cuBLAS and libgomp come from the tarball's lib/ (found through the binary's RUNPATH $ORIGIN/lib), so
-# the package needs the NVIDIA driver (libcuda.so.1) and not Arch's `cuda`. The packaging/PKGBUILD of the source tree
+# the package needs the NVIDIA driver (libcuda.so.1) and not Arch's `cuda`. OpenSSL is linked into the binary, so neither
+# Arch's OpenSSL 4 nor an `openssl-3` is needed. The packaging/PKGBUILD of the source tree
 # still builds the same package name from source, against Arch's `cuda`, for people who build it themselves.
 #
 # Environment (both required):
@@ -22,12 +23,12 @@ pkgrel=1
 pkgdesc='Generation helper of Fugue for NVIDIA cards (CUDA)'
 arch=('x86_64')
 url='https://github.com/bmaltais/fugue'
-license=('MIT' 'LicenseRef-NVIDIA-CUDA-EULA' 'GPL-3.0-or-later WITH GCC-exception-3.1')
+license=('MIT' 'LicenseRef-NVIDIA-CUDA-EULA' 'GPL-3.0-or-later WITH GCC-exception-3.1' 'Apache-2.0')
 depends=(
   'fugue'
   'gcc-libs'
   'nvidia-utils' # libcuda.so.1, the driver's half of CUDA
-  'openssl' # libssl.so.3 and libcrypto.so.3: not bundled, so the helper's trusted certificates are the host's
+  'ca-certificates' # the CA bundle `fetch` trusts; OpenSSL itself is linked into the binary (docs/helper.md, OpenSSL)
 )
 # The CUDA licence lets an application redistribute its libraries only unmodified: no stripping.
 options=('!debug' '!strip' '!lto')
