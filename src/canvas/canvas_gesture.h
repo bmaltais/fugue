@@ -25,7 +25,9 @@
 // `contextMenuRequested` and `viewerRequested`. Everything else is a call on the model.
 //
 // The state is read-only: `current` is "" with no gesture, else "pan", "move", "link",
-// "marquee", "resize", or "alt" (a press with Alt on a node, not yet a drag).
+// "marquee", "resize", "reorder" (a list item dragged by its grip, 12.6) or "alt" (a press with Alt on a node, not yet a drag).
+// `insertAt` is where a link dragged over a list input's item rows, or an item dragged by its grip, would go (CanvasModel::listDropAt
+// and listMoveAt): the window draws the insertion line and its hint from it.
 
 #include <QObject>
 #include <QPointF>
@@ -54,6 +56,7 @@ class CanvasGesture : public QObject {
     Q_PROPERTY(QString resizeCorner READ resizeCorner NOTIFY resizeCornerChanged)
     Q_PROPERTY(QPointF pressAt READ pressAt NOTIFY pressAtChanged)
     Q_PROPERTY(QPointF pointer READ pointer NOTIFY pointerChanged)
+    Q_PROPERTY(QVariantMap insertAt READ insertAt NOTIFY insertAtChanged)
 
 public:
     explicit CanvasGesture(CanvasModel *canvas, QObject *parent = nullptr);
@@ -79,6 +82,7 @@ public:
     QString resizeCorner() const { return m_resizeCorner; }
     QPointF pressAt() const { return m_pressAt; }
     QPointF pointer() const { return m_pointer; }
+    QVariantMap insertAt() const { return m_insertAt; }
 
     // A button went down: first admit() it, then, once the window has done what a press does
     // whatever is under it (the focus, the magnifier), press() it with the points worked out after
@@ -104,6 +108,7 @@ signals:
     void resizeCornerChanged();
     void pressAtChanged();
     void pointerChanged();
+    void insertAtChanged();
     // The pan began (the window keeps the world's position then) and ended (it remembers the view).
     void panStarted();
     void panFinished();
@@ -135,6 +140,9 @@ private:
     void setCurrent(const QString &current);
     void setTravelled(bool travelled);
     void setPointer(const QPointF &pointer);
+    void setInsertAt(const QVariantMap &at);
+    // Where a release at the world point puts what is dragged in a list: listDropAt for a link, listMoveAt for an item.
+    QVariantMap insertionAt(const QPointF &world) const;
 
     CanvasModel *m_canvas;
     QString m_navigation = QStringLiteral("legacy");
@@ -158,4 +166,6 @@ private:
     bool m_pressedWasSelected = false;
     int m_pressModifiers = 0;
     QString m_resizeCorner;
+    QVariantMap m_reorder; // the list item a "reorder" drags: {node, port, item}
+    QVariantMap m_insertAt;
 };

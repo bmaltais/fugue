@@ -85,6 +85,14 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     // A node whose result is a list shows one item of it; these step through them (12.7). The keys are [ and ], free in the Graph.
     commands.setHandler("graph.item-previous", [model] { model->stepItem(-1); });
     commands.setHandler("graph.item-next", [model] { model->stepItem(1); });
+    // A list item's row (12.6): the context menu's target when it names one, else the focused row.
+    commands.setHandler("node.item-up", [model, &commands] { model->moveItemBy(commands.target(), -1); });
+    commands.setHandler("node.item-down", [model, &commands] { model->moveItemBy(commands.target(), 1); });
+    commands.setHandler("node.item-disconnect", [model, &commands] {
+        const QVariantMap at = model->itemTarget(commands.target());
+        if (!at.isEmpty() && model->disconnectInput(at.value("node").toString(), at.value("port").toString(), at.value("item").toInt()))
+            model->clearItemFocus();
+    });
     commands.setHandler("node.picture-show", [model] { model->setPictureOverride(QStringLiteral("show")); });
     commands.setHandler("node.picture-hide", [model] { model->setPictureOverride(QStringLiteral("hide")); });
     commands.setHandler("node.picture-default", [model] { model->setPictureOverride({}); });

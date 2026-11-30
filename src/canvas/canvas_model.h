@@ -252,6 +252,12 @@ class CanvasModel : public QObject {
     Q_PROPERTY(QVariant pointer READ pointer WRITE setPointer)
     // `L` (view.toggle-links): the wires are hidden; the view's choice, not an edit.
     Q_PROPERTY(bool linksHidden READ linksHidden WRITE setLinksHidden NOTIFY linksHiddenChanged)
+    // A list input's items each have a row, a socket and their own wire end (12.6) while this holds: the canvas binds it to the
+    // full-detail tier. Off (the map and the overview), every wire into the list ends at its one port, as on a collapsed node.
+    Q_PROPERTY(bool itemRows READ itemRows WRITE setItemRows NOTIFY itemRowsChanged)
+    // The list item row the keys act on (Alt+Up and Alt+Down, 12.4): {node, port, item}, or empty. Session state, never saved;
+    // a click on an item row sets it, a press anywhere else clears it.
+    Q_PROPERTY(QVariantMap itemFocus READ itemFocus NOTIFY itemFocusChanged)
     // The selected node ids, in drawing order.
     Q_PROPERTY(QStringList selection READ selectedIds NOTIFY selectionChanged)
     // The group levels entered (spec 5.2): [{id, title}] from the outside in; empty at the top.
@@ -423,10 +429,48 @@ public:
     // there was none.
     Q_INVOKABLE bool disconnectInput(const QString &node, const QString &input, int item = -1);
 
+    // --- list items (2.7, 12.6) ---
+    //
+    // A list input with links shows one row per item under its label ("Picture 1 ← Load Image · cat.png"), each with its own socket
+    // where that item's wire ends, then a "+" row to add one at the end. The rows are the order the node reads its list in.
+
+    // The item row, "+" row or label row of a list input with items under the world point: {node, port, item (-1 on the label row,
+    // the item count on the "+" row), count (the items), grip (on the item's grip, which drags it), link (the wire's row in `links`, -1 for none),
+    // fromNode}; empty elsewhere, on a collapsed node and while itemRows is off.
+    Q_INVOKABLE QVariantMap listItemAt(qreal x, qreal y) const;
+    // While a link is dragged from an output: where a drop at the world point puts it in a list input with items, as {node, port,
+    // item (the index it takes), x, y, width (the insertion line in the world), hint ("becomes Picture 2")}. On an item row's upper
+    // half it goes before that item, on its lower half after; on the label row and the "+" row at the end. Empty elsewhere, and where
+    // the drag cannot end on that input.
+    Q_INVOKABLE QVariantMap listDropAt(qreal x, qreal y) const;
+    // While item `from` of a list input is dragged by its grip: where letting go at world height `y` moves it, as listDropAt's map
+    // with `item` the index it ends at; empty when that is where it is.
+    Q_INVOKABLE QVariantMap listMoveAt(const QString &node, const QString &input, int from, qreal y) const;
+    // Moves item `from` of the list input to index `to` (the order the node reads it in changes, so its result does): one undo
+    // step. False when either is out of range or they are the same.
+    Q_INVOKABLE bool moveListItem(const QString &node, const QString &input, int from, int to);
+    // The label of item `index` (from 0) of a list input: the manifest's `item_label` with its number ("Picture 2"), else "Image 2"
+    // for pictures, else the input's label and the number.
+    Q_INVOKABLE QString itemLabel(const QString &node, const QString &input, int index) const;
+    QVariantMap itemFocus() const { return m_itemFocus; }
+    Q_INVOKABLE void setItemFocus(const QString &node, const QString &input, int item);
+    Q_INVOKABLE void clearItemFocus();
+    // The list item a command acts on: the context menu's target when it names one, else the focused row of a selected node;
+    // {node, port, item} or empty.
+    QVariantMap itemTarget(const QVariantMap &target) const;
+    // node.item-up and node.item-down: the item one place up or down (the focus follows it). False when it cannot move.
+    bool moveItemBy(const QVariantMap &target, int delta);
+    bool canMoveItemBy(const QVariantMap &target, int delta) const;
+    // node.item-disconnect: the item is a link.
+    bool canDisconnectItem(const QVariantMap &target) const;
+    bool itemRows() const { return m_itemRows; }
+    void setItemRows(bool shown);
+
     // Dragging a link (12.6): start from a port. From an output, or from an unlinked input,
     // the wire runs from that port. From a linked single input the link is picked up, as in
     // ComfyUI: it is removed and the drag continues from its source output.
-    Q_INVOKABLE void beginLinkDrag(const QString &node, const QString &port, bool output);
+    // From an item's socket of a list input (`item`), that item's link is picked up the same way: it leaves the list.
+    Q_INVOKABLE void beginLinkDrag(const QString &node, const QString &port, bool output, int item = -1);
     QVariantMap linkDrag() const { return m_drag; }
     // Why the dragged link cannot end on this port; empty when it can. Cheap: what the drag
     // cannot reach is worked out once when it starts. Styled, it is StyledText for the reason
@@ -438,7 +482,8 @@ public:
     // the drag comes from, or with no drag.
     Q_INVOKABLE QVariantList dropTargets(const QString &node) const;
     // Ends the drag on a port (connecting when allowed), or anywhere else with an empty node.
-    Q_INVOKABLE bool endLinkDrag(const QString &node = {}, const QString &port = {}, bool output = false);
+    // On a list input, `item` is the index the link takes (listDropAt); -1 adds it at the end.
+    Q_INVOKABLE bool endLinkDrag(const QString &node = {}, const QString &port = {}, bool output = false, int item = -1);
 
     // Removes every link into the input (all list items) or out of the output (12.4:
     // Ctrl+Alt+click on a port). False when there was none.
@@ -798,6 +843,8 @@ signals:
     void linkDragChanged();
     void selectionChanged();
     void linksHiddenChanged();
+    void itemRowsChanged();
+    void itemFocusChanged();
     void pictureModeChanged();
     // A node's selected item changed (setItem, stepItem): the run's view of the node shows that item.
     void itemChanged(const QString &node);
@@ -866,7 +913,26 @@ private:
         bool grows = false;
         // An input of a row its `enabled` item turns off (#714): drawn faded, as the row does nothing.
         bool rowOff = false;
+        // A list input with links, on an open node (12.6): its items, each a row under the label row (rowTop + (k + 1) rows),
+        // then the "+" row when `addRow`. Empty otherwise: the port is one row.
+        struct ItemRow {
+            QString label;    // "Picture 1"
+            QString source;   // "Load Image · cat.png", or a written item's value
+            QString fromNode; // the node its link comes from, empty for a written item
+            bool linked = false;
+        };
+        std::vector<ItemRow> items;
+        bool addRow = false;
     };
+    // The center of item `k`'s row of a list input with items, from the node's top; and the "+" row's top.
+    qreal itemY(const Port &port, int k) const { return port.rowTop + (k + 1.5) * m_rowHeight; }
+    qreal addRowTop(const Port &port) const { return port.rowTop + (qreal(port.items.size()) + 1) * m_rowHeight; }
+    // Whether the port's item rows are drawn now: its wires end at them, and their sockets and rows are hit.
+    bool showsItems(const Port &port) const { return m_itemRows && !port.items.empty() && !port.hidden; }
+    // The items of a list input as rows (Port::items), from the node's value.
+    void listItemsOf(Port &port, const fugue::Node &node, const fugue::InputSpec *spec) const;
+    // Where the source of a list item comes from, in words: its node's title, and the file name a Load Image reads.
+    QString itemSource(const fugue::PortRef &from) const;
     // Stacking order of nodes that overlap: raised when a node is selected or moved, not saved.
     QHash<QString, int> m_stack;
     int m_stackTop = 0;
@@ -908,6 +974,8 @@ private:
         // Some input's condition asks what a linked source carries, so a change to another node can change this face.
         bool readsUpstream = false;
     };
+    // The insertion index (0 to the item count) a world height falls on in a list input with items, and the line's height.
+    std::pair<int, qreal> insertionAt(const NodeRow &row, const Port &port, qreal y) const;
     struct LinkRow {
         fugue::PortRef from;
         QString toNode;
@@ -1108,5 +1176,7 @@ private:
     Snapshot m_editBefore;
     std::optional<QPointF> m_pointer;
     bool m_linksHidden = false;
+    bool m_itemRows = true;
+    QVariantMap m_itemFocus;
     fugue::PictureMode m_pictureMode = fugue::PictureMode::Smart;
 };

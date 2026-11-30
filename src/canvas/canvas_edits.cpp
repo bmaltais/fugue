@@ -339,6 +339,18 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     for (int r = 0; r < int(m_rows.size()); ++r)
         if (m_rows[size_t(r)].readsUpstream && !affected.contains(m_rows[size_t(r)].id))
             relayOut(r);
+    // A list item's row names its source (12.6): it follows a rename or another file upstream.
+    for (int r = 0; r < int(m_rows.size()); ++r) {
+        const NodeRow &row = m_rows[size_t(r)];
+        if (affected.contains(row.id))
+            continue;
+        const bool reads = std::any_of(row.inputs.cbegin(), row.inputs.cend(), [&](const Port &port) {
+            return std::any_of(port.items.cbegin(), port.items.cend(),
+                               [&](const Port::ItemRow &item) { return affected.contains(item.fromNode); });
+        });
+        if (reads)
+            relayOut(r, {NodeList::Inputs});
+    }
 
     const bool reroutesChanged = oldLayout.value("links") != doc.layout.value("links");
     QSet<int> ends;

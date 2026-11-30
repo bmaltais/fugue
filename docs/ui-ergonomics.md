@@ -116,6 +116,19 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-30 A list input's items: a row each, an insertion line, a grip, Alt+Up and Alt+Down (owner request; details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: the rows of a list input with links on the node face (`src/canvas/CanvasNode.qml`), the insertion line and its chip (`FugueCanvas.qml`), the grip drag (`canvas/canvas_gesture.h`, gesture "reorder"), the commands `node.item-up`, `node.item-down`, `node.item-disconnect` (Alt+Up, Alt+Down, the node menu), `src/menu/ContextMenu.qml` (the row the menu opens on). Spec 12.6. References: Blender's multi-input socket (links ordered by height, dragged along it), ComfyUI's autogrow inputs (a socket per slot, no reorder), rgthree's Power Lora Loader (Move up, Move down in a row's menu).
+- Old: one "References" port; every wire into it ended on the one mark, the order was invisible, a new link went last and the only way to reorder was to unlink and link again.
+- New: a 6u row per item ("Picture 1 ← Load Image · cat.png") with its own socket, then a "+" row; drop between rows to insert; drag the grip, Alt+Up and Alt+Down, or the row's menu to move.
+- Decisions, each with its basis:
+  - **The whole row is the drop target** (high): a 6u by node-width band is far above the 24px floor, where a socket alone is the port exception; the upper or lower half picks before or after the item, Blender's sort by height. The insertion line and its chip say where before the release (feedback before commitment).
+  - **The grip is 4u wide, 2u to 6u from the edge** (medium-high): under the 24px floor at zoom 1 (16 px), named here as an exception: a wider grip would meet the socket's hit area, which reaches 10 screen px in; the rest of the row still moves the node, so a press that misses the grip does what it always did. Alt+Up, Alt+Down and the menu reach the same move without aiming.
+  - **Alt+Up and Alt+Down** (high): free in the `canvas` context, and the keys the group interface editor moves rows with (one keymap). They act on the row last clicked while its node is selected, shown by a 1 px accent ring; a press anywhere else ends it.
+  - **The menu rows come first in the node menu, only on an item row** (medium-high): what the right click was on goes first; they are `ifOn` rows, so the menu elsewhere is unchanged.
+  - **Pressing an item's socket picks its link up** (medium-high): a single input's link does so already (ComfyUI); Ctrl+Alt+click on it takes that item alone out, as on a port.
+  - **Zoomed out the rows are not drawn and the wires meet the one port, but the node keeps its height** (medium): a node that changed size with the zoom would jump under the pointer.
+
 ### 2026-11-30 The 3D view's viewport on the node face (photo orbit, spec 14.6; the agent's decisions, confidence per point, the owner's to overturn)
 
 - Control: a viewport in the picture slot of a node with a `fugue/points` output. `src/canvas/ViewportView.qml` (the frame, the photo overlay, the Reset and Photo chips, the opacity slider, the focus ring), `ViewportNodeView.qml` (the node glue), `canvas/view_orbit.h` (the pointer, wheel and keys), `canvas/point_cloud_item.h` (the GPU drawing). Reference: Blender's 3D Viewport navigation; the owner's comfyui-GaussianViewer.

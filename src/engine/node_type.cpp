@@ -226,6 +226,7 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
     r.boolean(o, "takes_list", input.type.takesList, where, n);
     r.count(o, "min_items", input.minItems, where, n);
     r.count(o, "max_items", input.maxItems, where, n);
+    r.string(o, "item_label", input.itemLabel, where, n);
     r.number(o, "min", input.min, where, n);
     r.number(o, "max", input.max, where, n);
     r.number(o, "step", input.step, where, n);
@@ -249,7 +250,7 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
     input.defaultValue = o.value("default");
     r.unknownFields(o,
                     {"name", "type", "label", "description", "default", "optional", "lazy", "takes_list", "list", "min_items",
-                     "max_items", "min", "max", "step", "integer", "choices", "widget", "syntax", "section",
+                     "max_items", "item_label", "min", "max", "step", "integer", "choices", "widget", "syntax", "section",
                      "advanced", "internal", "role", "over", "shown_when", "count_of"},
                     where, n);
 
@@ -273,6 +274,10 @@ std::optional<InputSpec> readInput(Reader &r, const QJsonValue &value, int index
             r.fail(where + QStringLiteral(" has \"takes_list\" but is not a single-value \"any\" input."), n);
         if (!input.type.list && (input.minItems || input.maxItems))
             r.fail(where + QStringLiteral(" has \"min_items\" or \"max_items\" but is not a list."), n);
+        if (!input.itemLabel.isEmpty() && !input.type.list)
+            r.fail(where + QStringLiteral(" has \"item_label\" but is not a list."), n);
+        else if (!input.itemLabel.isEmpty() && input.itemLabel.count(QLatin1String("%1")) != 1)
+            r.fail(where + QStringLiteral(" has an \"item_label\" without %1 once, where the item's number goes."), n);
         if (input.min && input.max && *input.min > *input.max)
             r.fail(where + QStringLiteral(" has \"min\" above \"max\"."), n);
         if (input.step && *input.step <= 0)
@@ -451,6 +456,7 @@ QJsonObject inputJson(const InputSpec &input) {
     putIfTrue(i, "takes_list", input.type.takesList);
     putIf(i, "min_items", input.minItems);
     putIf(i, "max_items", input.maxItems);
+    putIf(i, "item_label", input.itemLabel);
     putIf(i, "min", input.min);
     putIf(i, "max", input.max);
     putIf(i, "step", input.step);

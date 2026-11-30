@@ -507,6 +507,26 @@ private slots:
         }
     }
 
+    // `item_label` (12.6): a list input's name for one item, with %1 once for its number; kept when written out.
+    void itemLabelIsForListsAndHoldsTheNumber() {
+        const auto manifest = [](const QByteArray &input) {
+            return object("{\"manifest\": 1, \"id\": \"fugue/lister\", \"version\": \"1.0.0\", \"name\": \"N\","
+                          "\"description\": \"N.\", \"category\": \"Text\", \"runtime\": {\"kind\": \"builtin\"},"
+                          "\"inputs\": [" + input + "], \"outputs\": [{\"name\": \"out\", \"type\": \"text\"}]}");
+        };
+        const Result<NodeType> good = NodeType::fromJson(manifest("{\"name\": \"refs\", \"type\": \"image\", \"list\": true, \"item_label\": \"Picture %1\"}"));
+        QVERIFY2(good.ok(), qPrintable(dump(good.errors())));
+        QCOMPARE(good->input("refs")->itemLabel, QStringLiteral("Picture %1"));
+        QCOMPARE(good->toJson().value("inputs").toArray().at(0).toObject().value("item_label").toString(), QStringLiteral("Picture %1"));
+        for (const QByteArray &bad : {QByteArray("{\"name\": \"a\", \"type\": \"image\", \"item_label\": \"Picture %1\"}"), // not a list
+                                      QByteArray("{\"name\": \"a\", \"type\": \"image\", \"list\": true, \"item_label\": \"Picture\"}"), // no %1
+                                      QByteArray("{\"name\": \"a\", \"type\": \"image\", \"list\": true, \"item_label\": \"%1 of %1\"}")}) {
+            const Result<NodeType> refused = NodeType::fromJson(manifest(bad));
+            QVERIFY(!refused.ok());
+            QVERIFY2(dump(refused.errors()).contains("item_label"), qPrintable(dump(refused.errors())));
+        }
+    }
+
     // `takes_list` (a Switch side takes a list as one value) is for a single-value "any" input of a built-in node.
     void takesListIsOnlyForBuiltInAnyInputs() {
         const auto manifest = [](const char *id, const char *input) {

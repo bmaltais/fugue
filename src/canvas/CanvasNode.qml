@@ -77,9 +77,10 @@ Item {
     property bool hovered: false
     // Text made safe to put in rich text.
     function plainHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
-    // The hover help of a port row: its label in bold, then its description, as rich text.
+    // The hover help of a port row: its label in bold (a list input's with its count, "References (2)"), then its description,
+    // as rich text.
     function portTip(port) {
-        return "<b>" + plainHtml(port.label) + "</b>" + (port.description ? "<br>" + plainHtml(port.description) : "")
+        return "<b>" + plainHtml(port.countLabel || port.label) + "</b>" + (port.description ? "<br>" + plainHtml(port.description) : "")
     }
     // A value cut on the card, whole in its row's tooltip but for 12 lines (#715): a 2,000-character prompt would fill the
     // window. The tooltip wraps at about 45 characters (ToolTipStyle), so a paragraph counts one line per 45; what is cut
@@ -525,12 +526,16 @@ Item {
                         && node.canvasModel.dragProblem(node.nodeId, modelData.name, false) !== ""
                     readonly property bool under: node.hoverKey === "i:" + modelData.name
                     readonly property bool sharesRow: modelData.sharesRow === true
+                    // With item rows, only the label row is the port's: an item row has its own tooltip.
                     readonly property bool overMe: inputHover.hovered && (!sharesRow || inputHover.point.position.x < width / 2)
+                                                   && (!hasItems || inputHover.point.position.y < node.canvasModel.rowHeight)
                     // A value input's row has its widget (widgets/InputWidget.qml, #48) across it, the
                     // label drawn over the widget's well; a linked one shows where its value comes from.
                     readonly property bool hasWidget: modelData.widget
                     readonly property bool showsWidget: hasWidget && (!modelData.wired || modelData.setOnGroup === true)
                     readonly property bool tall: showsWidget && modelData.widgetType === "multiline"
+                    // A list input with links has a row per item under its label row (12.6).
+                    readonly property bool hasItems: modelData.items !== undefined
                     // A folded Advanced input has no row (6.1, 5.4).
                     readonly property bool shown: !modelData.hidden
                     y: modelData.rowTop
@@ -563,7 +568,7 @@ Item {
                         x: !inline ? side : pill ? node.width - face.padX - 32 : face.splitX
                         y: inline ? Math.round((input.height - height) / 2) : Math.round(0.5 * face.u)
                         width: !inline ? node.width - 2 * side : pill ? 32 : node.width - face.padX - face.splitX
-                        height: inline ? 20 : input.height - 2 * Math.round(0.5 * face.u)
+                        height: inline ? 20 : (input.hasItems ? node.canvasModel.rowHeight : input.height) - 2 * Math.round(0.5 * face.u)
                         sourceComponent: InputWidget {
                             compact: face.compact
                             edits: node.canvasModel.widgets
@@ -609,6 +614,143 @@ Item {
                         wired: input.modelData.wired
                         hovered: input.under && !face.dragging
                         hot: input.under && face.dragging && !input.dim
+                    }
+
+                }
+            }
+
+            // The item rows of a list input with links, over its tall row: one Loader a node, made only on a node that has such an
+            // input, at full detail, so a face without one costs one item.
+            Loader {
+                active: face.full && !node.collapsed && node.rowsMade && node.inputs.some(p => p.items !== undefined && !p.hidden)
+                width: node.width
+                height: node.height
+                sourceComponent: Item {
+                    Repeater {
+                        model: node.inputs.filter(p => p.items !== undefined && !p.hidden)
+                        delegate: Item {
+                            id: section
+                            required property var modelData
+                            readonly property var port: modelData
+                            y: port.rowTop
+                            width: node.width
+                            height: port.rowHeight
+                            opacity: face.dragging && node.canvasModel.dragProblem(node.nodeId, port.name, false) !== "" ? 0.25 : 1
+                            // A list input's items (12.6, docs/canvas-look.md 5): a row each under the label row, in the order the node reads
+                            // them: a grip that drags the item to another place, its label ("Picture 1"), where it comes from, and its own
+                            // socket, where its wire ends. A row the pointer is on lights its wire and its source node; the row the keys act on
+                            // (Alt+Up, Alt+Down) has the accent's ring. Full detail only: zoomed out every wire ends at the one port.
+                            Repeater {
+                                model: section.port.items.length
+                                delegate: Item {
+                                    id: itemRow
+                                    required property int index
+                                    readonly property var entry: section.port.items[index]
+                                    readonly property var keyRow: node.canvasModel.itemFocus
+                                    readonly property bool focused: keyRow.node === node.nodeId && keyRow.port === section.port.name
+                                                                    && keyRow.item === index
+                                    readonly property var lit: node.canvasView ? node.canvasView.hoverItem : ({})
+                                    readonly property bool lighted: lit.node === node.nodeId && lit.port === section.port.name && lit.item === index
+                                    objectName: "itemRow-" + section.port.name + "-" + index
+                                    y: entry.y - section.port.rowTop - node.canvasModel.rowHeight / 2
+                                    width: node.width
+                                    height: node.canvasModel.rowHeight
+                                    HoverHandler { id: itemHover }
+                                    ToolTip.visible: itemHover.hovered && !face.dragging && itemRow.entry.source !== ""
+                                    ToolTip.delay: node.look.tooltipDelay
+                                    ToolTip.text: node.plainHtml(itemRow.entry.label) + " ← " + node.plainHtml(itemRow.entry.source)
+                                                  + "<br><i>" + qsTr("Drag the grip, or Alt+Up and Alt+Down, to change the order.") + "</i>"
+                                    Rectangle {
+                                        x: face.u
+                                        y: 1
+                                        width: parent.width - 2 * face.u
+                                        height: parent.height - 2
+                                        radius: node.look.smallCorner
+                                        color: itemRow.lighted || itemRow.focused ? node.look.well : "transparent"
+                                        border.width: itemRow.focused ? 1 : 0
+                                        border.color: node.look.accent
+                                    }
+                                    Text {
+                                        objectName: "itemGrip"
+                                        x: 2 * face.u
+                                        width: 4 * face.u
+                                        height: parent.height
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: "⋮⋮"
+                                        color: node.look.label
+                                        opacity: itemHover.hovered || itemRow.focused ? 1 : 0.5
+                                        font.pixelSize: face.labelPx
+                                    }
+                                    Text {
+                                        id: itemLabel
+                                        objectName: "itemLabel"
+                                        x: 6.5 * face.u
+                                        height: parent.height
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: itemRow.entry.label
+                                        textFormat: Text.PlainText
+                                        color: node.look.text
+                                        font.pixelSize: face.labelPx
+                                    }
+                                    Text {
+                                        objectName: "itemSource"
+                                        x: itemLabel.x + itemLabel.implicitWidth + face.u
+                                        width: Math.max(0, node.width - x - face.padX)
+                                        height: parent.height
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: "← " + itemRow.entry.source
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                        color: node.look.label
+                                        font.pixelSize: face.labelPx
+                                    }
+                                    PortDot {
+                                        objectName: "itemDot-" + section.port.name + "-" + itemRow.index
+                                        visible: itemRow.entry.linked
+                                        x: -width / 2
+                                        y: node.canvasModel.rowHeight / 2 - height / 2
+                                        shape: section.port.shape
+                                        fill: node.canvasView.portColor(section.port.color)
+                                        body: face.compact ? node.look.canvas : node.look.body
+                                        corner: face.corner
+                                        wired: true
+                                        hovered: itemRow.lighted && !face.dragging
+                                    }
+                                }
+                            }
+                            // The "+" row under the items: a link dropped on it goes last, as on the label row; it names what it becomes.
+                            Item {
+                                objectName: "itemAdd-" + section.port.name
+                                visible: section.port.addTop >= 0
+                                y: (section.port.addTop ?? 0) - section.port.rowTop
+                                width: node.width
+                                height: node.canvasModel.rowHeight
+                                Text {
+                                    x: 2 * face.u
+                                    width: 4 * face.u
+                                    height: parent.height
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: "+"
+                                    color: node.look.label
+                                    font.pixelSize: face.labelPx
+                                }
+                                Text {
+                                    x: 6.5 * face.u
+                                    width: Math.max(0, node.width - x - face.padX)
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: visible
+                                          ? node.canvasModel.itemLabel(node.nodeId, section.port.name, section.port.items.length) : ""
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    color: node.look.label
+                                    opacity: 0.6
+                                    font.pixelSize: face.labelPx
+                                }
+                            }
+                        }
                     }
                 }
             }

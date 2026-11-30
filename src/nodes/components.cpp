@@ -36,6 +36,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSize>
 
 #include <algorithm>
@@ -1071,6 +1072,36 @@ private:
 class TextEncodeKernel : public StageKernel {
 public:
     TextEncodeKernel() : StageKernel(QStringLiteral("text.encode")) {}
+
+    // Under validate: a prompt naming a reference that is not linked ("Picture 3" with two linked) is a warning before the run, on
+    // References. Only when the prompt is written here and the number of references is known (a list output upstream gives a count
+    // the check cannot tell).
+    Errors check(const NodeContext &context) const override {
+        const QString references = QStringLiteral("references");
+        const InputSpec *spec = context.type ? context.type->input(references) : nullptr;
+        const Value prompt = context.input(QStringLiteral("prompt"));
+        if (!spec || spec->itemLabel.isEmpty() || !prompt.json().isString())
+            return {};
+        int linked = 0;
+        if (context.linkedInputs.contains(references)) {
+            if (!context.linkedItems.contains(references))
+                return {};
+            linked = context.linkedItems.value(references);
+        }
+        const int named = unlinkedItemMentioned(prompt.text(), spec->itemLabel, linked);
+        if (named == 0)
+            return {};
+        const QString label = spec->itemLabel.arg(named);
+        Error warning;
+        warning.code = QStringLiteral("reference_not_linked");
+        warning.severity = Error::Severity::Warning;
+        warning.input = references;
+        warning.message = linked == 0 ? QStringLiteral("The prompt mentions %1, but no pictures are linked.").arg(label)
+                          : linked == 1 ? QStringLiteral("The prompt mentions %1, but 1 picture is linked.").arg(label)
+                                        : QStringLiteral("The prompt mentions %1, but %2 pictures are linked.").arg(label).arg(linked);
+        warning.hint = QStringLiteral("Link a picture for each one the prompt names into References, in its order.");
+        return {warning};
+    }
     // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
     bool keepsOnHost() const override { return true; }
     bool linkable() const override { return true; } // sent before the jobs it reads have ended (#735 step 3)
@@ -1163,6 +1194,36 @@ private:
         return references;
     }
 };
+
+} // namespace
+
+int unlinkedItemMentioned(const QString &prompt, const QString &itemLabel, int linked) {
+    const qsizetype at = itemLabel.indexOf(QLatin1String("%1"));
+    if (at < 0)
+        return 0;
+    // "Picture %1" reads "Picture 3", "picture3" and "<Picture 3>": the words as written, any case, the space optional; never
+    // part of a longer word or number ("Pictures 3" and "Picture 3D" are not one; "Picture 30" is 30).
+    const auto words = [](const QString &text) {
+        QString pattern;
+        for (const QString &word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts))
+            pattern += (pattern.isEmpty() ? QString() : QStringLiteral("\\s+")) + QRegularExpression::escape(word);
+        return pattern;
+    };
+    const QString before = words(itemLabel.left(at)), after = words(itemLabel.mid(at + 2));
+    const QRegularExpression mention(QStringLiteral("(?<![\\p{L}\\d])") + before + QStringLiteral("\\s*(\\d+)(?![\\p{L}\\d])")
+                                         + (after.isEmpty() ? QString() : QStringLiteral("\\s*") + after),
+                                     QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    int highest = 0;
+    for (QRegularExpressionMatchIterator it = mention.globalMatch(prompt); it.hasNext();) {
+        bool ok = false;
+        const int n = it.next().captured(1).toInt(&ok);
+        if (ok && n > linked)
+            highest = std::max(highest, n);
+    }
+    return highest;
+}
+
+namespace {
 
 bool sameClip(const LatentMeta &a, const LatentMeta &b) {
     return a.width == b.width && a.height == b.height && a.frames == b.frames && a.fps == b.fps;

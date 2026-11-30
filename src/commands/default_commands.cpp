@@ -58,6 +58,13 @@ QList<Row> defaultRows() {
          QT_TRANSLATE_NOOP("Command", "Previous item")},
         {"graph.item-next", QT_TRANSLATE_NOOP("Command", "Show the next item of the node's list"), {"]"}, {"Click a thumbnail of its strip"}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "Next item")},
+        // A list input's item rows (12.6): the focused row, or the one the context menu was opened on, moves one place.
+        {"node.item-up", QT_TRANSLATE_NOOP("Command", "Move the list item up: it is read one place earlier"), {"Alt+Up"}, {"Drag the row's grip"}, "canvas", "added",
+         QT_TRANSLATE_NOOP("Command", "Move up")},
+        {"node.item-down", QT_TRANSLATE_NOOP("Command", "Move the list item down: it is read one place later"), {"Alt+Down"}, {"Drag the row's grip"}, "canvas", "added",
+         QT_TRANSLATE_NOOP("Command", "Move down")},
+        {"node.item-disconnect", QT_TRANSLATE_NOOP("Command", "Disconnect the list item"), {}, {"Ctrl+Alt+click the item's socket"}, "canvas", "added",
+         QT_TRANSLATE_NOOP("Command", "Disconnect")},
         {"node.search", QT_TRANSLATE_NOOP("Command", "Add a node by search"), {"Tab", "Shift+A"}, {"Double-click empty canvas"}, "canvas", "keys added"},
         {"frame.make", QT_TRANSLATE_NOOP("Command", "Frame the selection"), {"Ctrl+G"}, {}, "canvas", same},
         {"group.make", QT_TRANSLATE_NOOP("Command", "Make a group"), {"Ctrl+Shift+E"}, {}, "canvas", same},

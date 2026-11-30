@@ -8,7 +8,7 @@
   "keywords": ["logic", "boolean", "condition", "all", "any"],
   "runtime": {"kind": "builtin"},
   "inputs": [
-    {"name": "values", "type": "boolean", "label": "Values", "list": true, "min_items": 1,
+    {"name": "values", "type": "boolean", "label": "Values", "list": true, "min_items": 1, "item_label": "Value %1",
      "description": "The booleans, as many links as needed."}
   ],
   "outputs": [

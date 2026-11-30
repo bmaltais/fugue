@@ -73,12 +73,57 @@ const char *manyUpSave = "{'m': {'type': 'fugue/many'},"
                          " 'u': {'type': 'fugue/up', 'inputs': {'text': {'from': 'm.items'}}},"
                          " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'u.text'}}}}";
 
+// A node whose check records what it is told of its list input `pics` (NodeContext::linkedItems), -1 for not known.
+class CountingKernel : public NodeKernel {
+public:
+    explicit CountingKernel(std::shared_ptr<int> seen) : m_seen(std::move(seen)) {}
+    Result<Values> run(const NodeContext &) override { return Values{{"text", Value("ok")}}; }
+    Errors check(const NodeContext &context) const override {
+        *m_seen = context.linkedItems.value("pics", -1);
+        return {};
+    }
+
+private:
+    std::shared_ptr<int> m_seen;
+};
+
 } // namespace
 
 class TestSchedulerLists : public QObject {
     Q_OBJECT
 
 private slots:
+    // Under validate a list input is told how many items its links give, when that is known before a run (Text Encode's prompt
+    // check counts its references by it): one per link from a single output, a mapped node's count, and not known from a list
+    // output, whose length only its run says.
+    void aCheckTellsAListInputHowManyItemsItsLinksGive() {
+        World world;
+        setUp(world);
+        auto seen = std::make_shared<int>(0);
+        world.type("fugue/one", "'inputs': [], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [](const NodeContext &) -> Result<Values> { return Values{{"text", Value("x")}}; });
+        world.type("fugue/count",
+                   "'inputs': [{'name': 'pics', 'type': 'text', 'list': true, 'optional': true}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   nullptr);
+        world.kernels.add("fugue/count", std::make_shared<CountingKernel>(seen));
+        const auto seenWith = [&](const QByteArray &pics) {
+            *seen = -2;
+            checkGraph(world.graph("{'a': {'type': 'fugue/one'}, 'b': {'type': 'fugue/one'}, 'm': {'type': 'fugue/many'},"
+                                   " 'u': {'type': 'fugue/up', 'inputs': {'text': {'from': 'm.items'}}},"
+                                   " 'c': {'type': 'fugue/count', 'inputs': {" + pics + "}},"
+                                   " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'c.text'}}}}"),
+                       world.environment());
+            return *seen;
+        };
+        QCOMPARE(seenWith("'pics': [{'from': 'a.text'}, {'from': 'b.text'}, {'from': 'a.text'}]"), 3);
+        QCOMPARE(seenWith("'pics': {'from': 'a.text'}"), 1);
+        QCOMPARE(seenWith("'pics': [{'from': 'a.text'}, 'written']"), 2);
+        QCOMPARE(seenWith(""), -1);                                       // nothing linked: not in it
+        QCOMPARE(seenWith("'pics': [{'from': 'a.text'}, {'from': 'm.items'}]"), -1); // a list output: not known
+        QCOMPARE(seenWith("'pics': [{'from': 'a.text'}, {'from': 'u.text'}]"), -1); // a node a list maps: not known before m runs
+        QCOMPARE(world.calls.total(), 0);
+    }
+
     void aListIntoASingleInputRunsTheNodePerItem() {
         World world;
         setUp(world);

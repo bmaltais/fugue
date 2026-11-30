@@ -32,6 +32,10 @@ void addDynamicPromptKernels(Kernels &kernels);  // dynamic_prompt.cpp
 void addTextTemplateKernels(Kernels &kernels);   // text_template.cpp
 // Text Template's check of a template alone (the text editors name its first problem as it is typed): empty when it fills.
 Errors checkTextTemplate(const QString &text);   // text_template.cpp
+// Text Encode's prompt check (12.6): the highest item a prompt names by its list input's item label ("Picture 3",
+// "<Picture 3>", case and the space ignored, with `itemLabel` "Picture %1") when that is above `linked`, the items the input holds;
+// 0 when every one named is linked.
+int unlinkedItemMentioned(const QString &prompt, const QString &itemLabel, int linked); // components.cpp
 void addExpressionKernels(Kernels &kernels);     // expression.cpp
 void addSwitchKernels(Kernels &kernels);         // switch.cpp
 void addTextGenerationKernels(Kernels &kernels);  // text_generation.cpp

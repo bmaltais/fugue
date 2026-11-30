@@ -42,6 +42,9 @@ struct InputSpec {
     // A lazy input (3.2, 9.9): the scheduler starts what feeds it only when the node asks for it (NodeKernel::lazyInputs).
     bool lazy = false;
     std::optional<int> minItems; // list inputs only
+    // A list input's name for one item, with %1 for its number from 1 (`item_label`, 6.1): "Picture %1" on Text Encode's
+    // references, as the prompt calls them. The canvas labels each linked item's row with it (12.6); empty: its default.
+    QString itemLabel;
     std::optional<int> maxItems;
     std::optional<double> min; // number inputs only
     std::optional<double> max;

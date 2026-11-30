@@ -224,7 +224,8 @@ private slots:
         // 3870 since the window's scroll bars and the auto-hide menu bar (#187, #160): main stood at 3843.
         // 3844 with the Settings action tab on the strip (four tabs).
         // 3871 with the notices' dismiss buttons as ViewButtons (#509): three items more each.
-        QVERIFY2(items < 3875, qPrintable(QString::number(items)));
+        // 3902 with a list input's item rows (spec 12.6): one Loader on each face made, inactive on a node without such an input.
+        QVERIFY2(items < 3910, qPrintable(QString::number(items)));
         QCOMPARE(item(app.window->contentItem(), "nodes")->property("count").toInt(), 302);
         QCOMPARE(item(app.window->contentItem(), "wires")->property("count").toInt(), 600);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));

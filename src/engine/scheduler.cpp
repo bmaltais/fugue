@@ -2113,7 +2113,57 @@ private:
                 if (const std::optional<QSize> size = sizeFrom(link.from))
                     context.inputSizes.insert(link.input, *size);
         }
+        if (n.type)
+            for (const InputSpec &spec : n.type->inputs)
+                if (spec.type.list && context.linkedInputs.contains(spec.name))
+                    if (const std::optional<int> count = linkedItemCount(n.node->inputs.value(spec.name)))
+                        context.linkedItems.insert(spec.name, *count);
         return context;
+    }
+
+    // How many items a list input's value will hold (2.7): a literal is one, a link one unless what it reads gives a list. Nothing
+    // when that is not known before a run.
+    std::optional<int> linkedItemCount(const InputValue &value) const {
+        const QList<InputValue> items = value.kind() == InputValue::Kind::List ? value.items() : QList<InputValue>{value};
+        int count = 0;
+        for (const InputValue &item : items) {
+            if (item.kind() != InputValue::Kind::Link) {
+                count += item.isEmpty() ? 0 : 1;
+                continue;
+            }
+            const std::optional<int> given = itemsFrom(item.from());
+            if (!given)
+                return std::nullopt;
+            count += *given;
+        }
+        return count;
+    }
+
+    // How many items an output gives: a node mapped over a list or with a Count gives as many as the check settled it with; a
+    // declared list output, an `any` one, a Count above 1 or written by a link, or a node that may be mapped (a list may reach an
+    // input of it that takes one value) gives a number only its run says; any other output one value.
+    std::optional<int> itemsFrom(const PortRef &from) const {
+        const auto source = m_nodes.constFind(from.node);
+        if (source == m_nodes.cend() || !source->type || !source->node)
+            return std::nullopt;
+        if (const auto total = m_outcome.itemTotals.constFind(from.node); total != m_outcome.itemTotals.cend())
+            return total.value();
+        const OutputSpec *output = source->type->output(from.port);
+        if (!output || output->type.list || output->type.type.isAny())
+            return std::nullopt;
+        if (const QString counted = countInput(*source); !counted.isEmpty()) {
+            const InputValue count = source->node->inputs.value(counted);
+            if (count.kind() == InputValue::Kind::Link || (count.kind() == InputValue::Kind::Literal && count.literal().toDouble() > 1))
+                return std::nullopt;
+        }
+        for (const CompiledLink &link : source->node->links()) {
+            const InputSpec *spec = source->type->input(link.input);
+            if (link.item >= 0 || (spec && (spec->type.list || spec->type.takesList)))
+                continue; // a list input takes a list whole
+            if (itemsFrom(link.from) != std::optional<int>(1))
+                return std::nullopt;
+        }
+        return 1;
     }
 
     // Under validate: what the node's kernel says of the sizes it would make, kept for the nodes downstream and the canvas (#601).

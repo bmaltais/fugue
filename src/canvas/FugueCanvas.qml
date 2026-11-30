@@ -95,6 +95,10 @@ FocusScope {
     property string hoveredNode: ""
     property var hoverPort: ({})
     property var hoverLink: ({})
+    // The list item row under the pointer (CanvasModel::listItemAt, 12.6): its wire is lit and so is the node it comes from.
+    property var hoverItem: ({})
+    // Where a link or a list item being dragged would go into a list (CanvasGesture::insertAt): the insertion line and its hint.
+    readonly property var insertAt: model.gesture.insertAt
     // The resize corner the pointer is on, {node, corner} (#49, #63): any corner of an open
     // node, a square 4u wide (at least 12 screen px) inside it, unless a port is there too
     // (a port wins: a link drag from it); and the one being dragged.
@@ -123,6 +127,13 @@ FocusScope {
             ? model.portAt(w.x, w.y, Math.max(8, 10 / scaleAt(px, py))) : ({})
         if (p.node !== hoverPort.node || p.port !== hoverPort.port || p.output !== hoverPort.output)
             hoverPort = p
+        const it = tier === 0 && gesture === "" && n !== "" ? model.listItemAt(w.x, w.y) : ({})
+        const onItem = it.item !== undefined && it.item >= 0 && it.item < it.count
+        if (onItem !== (hoverItem.node !== undefined) || (onItem && (it.node !== hoverItem.node || it.port !== hoverItem.port
+                || it.item !== hoverItem.item || it.link !== hoverItem.link))) {
+            hoverItem = onItem ? it : ({})
+            refreshHighlights()
+        }
         const l = tier === 0 && gesture === "" && n === "" && p.node === undefined && !model.linksHidden
             ? model.linkAt(w.x, w.y, 6 / world.scale) : ({})
         if (l.row !== hoverLink.row || (wiresChanged && (l.toNode !== hoverLink.toNode || l.toPort !== hoverLink.toPort
@@ -136,6 +147,10 @@ FocusScope {
         hoveredNode = ""
         hoverCorner = ({})
         hoverPort = ({})
+        if (hoverItem.node !== undefined) {
+            hoverItem = ({})
+            refreshHighlights()
+        }
         if (hoverLink.row !== undefined) {
             hoverLink = ({})
             refreshHighlights()
@@ -154,6 +169,8 @@ FocusScope {
             rows = []
         if (hoverLink.row !== undefined && rows.indexOf(hoverLink.row) < 0)
             rows.push(hoverLink.row)
+        if (hoverItem.link !== undefined && hoverItem.link >= 0 && rows.indexOf(hoverItem.link) < 0)
+            rows.push(hoverItem.link)
         if (rows.length !== highlightRows.length || rows.some((r, i) => r !== highlightRows[i]))
             highlightRows = rows
     }
@@ -586,6 +603,8 @@ FocusScope {
     Binding { target: canvas.model.gesture; property: "navigation"; value: canvas.navigation }
     Binding { target: canvas.model.gesture; property: "spaceHeld"; value: canvas.spaceHeld }
     Binding { target: canvas.model.gesture; property: "tier"; value: canvas.tier }
+    // A list input's items have rows and wire ends of their own at full detail only (12.6).
+    Binding { target: canvas.model; property: "itemRows"; value: canvas.tier === 0 }
     Binding { target: canvas.model.gesture; property: "zoom"; value: world.scale }
     Binding { target: canvas.model.gesture; property: "panX"; value: world.x }
     Binding { target: canvas.model.gesture; property: "panY"; value: world.y }
@@ -1097,7 +1116,7 @@ FocusScope {
                 linkDrag: canvas.linkDrag
                 detailArea: canvas.detailArea
                 tier: canvas.tier
-                hovered: canvas.hoveredNode === nodeId
+                hovered: canvas.hoveredNode === nodeId || canvas.hoverItem.fromNode === nodeId
                 hoverKey: canvas.hoverPort.node === nodeId ? (canvas.hoverPort.output ? "o:" : "i:") + canvas.hoverPort.port : ""
                 activeCorner: canvas.gesture === "resize" ? (canvas.pressedNode === nodeId ? canvas.resizeCorner : "")
                             : canvas.hoverCorner.node === nodeId ? canvas.hoverCorner.corner : ""
@@ -1207,7 +1226,10 @@ FocusScope {
             visible: canvas.dragging
             readonly property bool invalid: canvas.hoverProblem !== ""
             readonly property bool snapped: canvas.hoverPort.node !== undefined && !invalid
-            readonly property point end: snapped ? Qt.point(canvas.hoverPort.x, canvas.hoverPort.y)
+            // Over a list input's rows the wire ends at the insertion line.
+            readonly property bool inserting: canvas.insertAt.node !== undefined
+            readonly property point end: inserting ? Qt.point(canvas.insertAt.x, canvas.insertAt.y)
+                                       : snapped ? Qt.point(canvas.hoverPort.x, canvas.hoverPort.y)
                                                  : canvas.toWorld(canvas.pointer.x, canvas.pointer.y)
             readonly property point start: Qt.point(canvas.linkDrag.x || 0, canvas.linkDrag.y || 0)
             // Always drawn from the output side to the input side.
@@ -1247,6 +1269,49 @@ FocusScope {
                     control2X: draggedLink.b.x - draggedLink.dx
                     control2Y: draggedLink.b.y
                 }
+            }
+        }
+    }
+
+    // Where a dragged link or list item goes in a list (12.6): a line between the item rows, in the accent, and a chip saying what
+    // it becomes ("becomes Picture 2") right of the node.
+    Item {
+        id: insertLine
+        objectName: "insertLine"
+        visible: canvas.insertAt.node !== undefined && canvas.tier === 0
+        x: world.x + (canvas.insertAt.x || 0) * world.scale
+        y: world.y + (canvas.insertAt.y || 0) * world.scale
+        width: (canvas.insertAt.width || 0) * world.scale
+        Rectangle {
+            x: 0
+            y: -1
+            width: parent.width
+            height: 2
+            radius: 1
+            color: canvas.look.accent
+        }
+        Rectangle {
+            x: -3
+            y: -3
+            width: 6
+            height: 6
+            radius: 3
+            color: canvas.look.accent
+        }
+        Rectangle {
+            x: parent.width + 6
+            y: -height / 2
+            width: insertHint.implicitWidth + 12
+            height: insertHint.implicitHeight + 6
+            radius: canvas.look.smallCorner
+            color: canvas.look.accent
+            Text {
+                id: insertHint
+                anchors.centerIn: parent
+                text: canvas.insertAt.hint || ""
+                textFormat: Text.PlainText
+                color: canvas.look.accentForeground
+                font.pixelSize: canvas.look.captionSize
             }
         }
     }

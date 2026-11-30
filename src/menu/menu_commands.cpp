@@ -242,6 +242,9 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
         registry.setEnabledWhen(QString::fromLatin1(id), [model, value = value] { return model->pictureCommandApplies(value); });
     registry.setEnabledWhen("graph.item-previous", [model] { return model->canStepItem(-1); });
     registry.setEnabledWhen("graph.item-next", [model] { return model->canStepItem(1); });
+    registry.setEnabledWhen("node.item-up", [model, &registry] { return model->canMoveItemBy(registry.target(), -1); });
+    registry.setEnabledWhen("node.item-down", [model, &registry] { return model->canMoveItemBy(registry.target(), 1); });
+    registry.setEnabledWhen("node.item-disconnect", [model, &registry] { return model->canDisconnectItem(registry.target()); });
     registry.setEnabledWhen("edit.undo", [model] { return model->canUndo(); });
     registry.setEnabledWhen("edit.redo", [model] { return model->canRedo(); });
     for (const char *id : {"edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute",

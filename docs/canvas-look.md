@@ -296,6 +296,8 @@ there are words.
 | Valid target while dragging | scale 1.4 and a 2 px `accent` ring outside a 2 px `body` gap |
 | Invalid target while dragging | opacity 0.25 (as #16 does now) |
 | Collapsed node | all inputs meet at the header's left end, all outputs at its right |
+| List input with links (spec 12.6) | the port's mark stays on its label row; under it one 6u row per item, then a 6u "+" row. An item row: a socket (filled, the port's shape and color) on the edge where its wire ends, `⋮⋮` in `label` at 2u to 6u (the grip, full opacity on hover or focus, else 50%), the item's label in `text` from 6.5u, then "← source" in `label`, elided at the right. Hovered, the row is a `well` fill 1u in from each side and its wire and source node light as a hover does; the row the keys act on adds a 1 px `accent` ring. The "+" row: `+` in `label` where the grip is, the next item's label in `label` at 60%. Map and overview tiers and a collapsed node: no item rows or sockets, every wire meets the one port, the node keeps its size |
+| Insertion line (a link or an item dragged over item rows) | 2 px `accent` across the node at the row boundary, a 6 px `accent` dot at the left end, and a chip in `accent` with `accentForeground` caption text 6 px right of the node: "becomes Picture 2" |
 
 `PortDot.qml` already draws circle, square, diamond, ring and the list outline; it needs the
 hollow state, the `body` separator ring and the hover and target scales.

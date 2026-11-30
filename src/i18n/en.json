@@ -2863,5 +2863,12 @@
   "Reading the 3D…": "Reading the 3D…",
   "Runs this node only: about 15 s the first time": "Runs this node only: about 15 s the first time",
   "The 3D view needs a GPU.": "The 3D view needs a GPU.",
-  "The point cloud could not be read.": "The point cloud could not be read."
+  "The point cloud could not be read.": "The point cloud could not be read.",
+  "Image %1": "Image %1",
+  "becomes %1": "becomes %1",
+  "Reorder": "Reorder",
+  "Drag the grip, or Alt+Up and Alt+Down, to change the order.": "Drag the grip, or Alt+Up and Alt+Down, to change the order.",
+  "Move the list item up: it is read one place earlier": "Move the list item up: it is read one place earlier",
+  "Move the list item down: it is read one place later": "Move the list item down: it is read one place later",
+  "Disconnect the list item": "Disconnect the list item"
 }

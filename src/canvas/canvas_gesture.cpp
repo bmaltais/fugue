@@ -57,6 +57,22 @@ void CanvasGesture::setPointer(const QPointF &pointer) {
     emit pointerChanged();
 }
 
+void CanvasGesture::setInsertAt(const QVariantMap &at) {
+    if (m_insertAt == at)
+        return;
+    m_insertAt = at;
+    emit insertAtChanged();
+}
+
+QVariantMap CanvasGesture::insertionAt(const QPointF &world) const {
+    if (m_current == QLatin1String("link"))
+        return m_canvas->listDropAt(world.x(), world.y());
+    if (m_current == QLatin1String("reorder") && m_travelled)
+        return m_canvas->listMoveAt(m_reorder.value(QStringLiteral("node")).toString(), m_reorder.value(QStringLiteral("port")).toString(),
+                                    m_reorder.value(QStringLiteral("item")).toInt(), world.y());
+    return {};
+}
+
 // The plain map of the view, for the marquee: it never starts in the magnifier (a press there closes it).
 QPointF CanvasGesture::toWorld(const QPointF &screen) const {
     return {(screen.x() - m_panX) / m_zoom, (screen.y() - m_panY) / m_zoom};
@@ -128,20 +144,43 @@ void CanvasGesture::press(const QPointF &screen, const QPointF &world, int butto
         m_canvas->beginResize(node, m_resizeCorner);
         return;
     }
+    // A list item's row (12.6): a press on its grip drags the item to another place; anywhere else on it, the keys act on it.
+    const QVariantMap item = button == Qt::LeftButton && m_tier == 0 ? m_canvas->listItemAt(world.x(), world.y()) : QVariantMap();
+    const bool onItem = item.value(QStringLiteral("item")).toInt() >= 0
+                        && item.value(QStringLiteral("item")).toInt() < item.value(QStringLiteral("count")).toInt();
+    if (onItem)
+        m_canvas->setItemFocus(item.value(QStringLiteral("node")).toString(), item.value(QStringLiteral("port")).toString(),
+                               item.value(QStringLiteral("item")).toInt());
+    else
+        m_canvas->clearItemFocus();
+    if (onItem && item.value(QStringLiteral("grip")).toBool()) {
+        const QString node = item.value(QStringLiteral("node")).toString();
+        m_pressedNode = node;
+        emit pressedNodeChanged();
+        if (!m_canvas->selectedIds().contains(node))
+            m_canvas->select({node}, QStringLiteral("replace"));
+        m_reorder = item;
+        setCurrent(QStringLiteral("reorder"));
+        return;
+    }
     const QVariantMap port = portAt(world, portTolerance);
     if (port.contains(QStringLiteral("node"))) {
         const QString node = port.value(QStringLiteral("node")).toString();
         const QString name = port.value(QStringLiteral("port")).toString();
         const bool output = port.value(QStringLiteral("output")).toBool();
         if (has(modifiers, Qt::ControlModifier) && has(modifiers, Qt::AltModifier)) {
-            m_canvas->disconnectPort(node, name, output);
+            // On a list item's socket, that item only.
+            if (port.contains(QStringLiteral("item")))
+                m_canvas->disconnectInput(node, name, port.value(QStringLiteral("item")).toInt());
+            else
+                m_canvas->disconnectPort(node, name, output);
             return;
         }
         setCurrent(QStringLiteral("link"));
         if (output && has(modifiers, Qt::ShiftModifier))
             m_canvas->beginLinksMove(node, name);
         else
-            m_canvas->beginLinkDrag(node, name, output);
+            m_canvas->beginLinkDrag(node, name, output, port.value(QStringLiteral("item"), -1).toInt());
         return;
     }
     // The Advanced section's header opens and folds it (5.4, 6.1).
@@ -198,6 +237,8 @@ void CanvasGesture::move(const QPointF &screen, const QPointF &world, qreal port
         m_canvas->moveBy(world.x() - m_pressWorld.x(), world.y() - m_pressWorld.y());
     else if (m_current == QLatin1String("resize"))
         m_canvas->resizeBy(world.x() - m_pressWorld.x(), world.y() - m_pressWorld.y());
+    else if (m_current == QLatin1String("link") || m_current == QLatin1String("reorder"))
+        setInsertAt(insertionAt(world));
 }
 
 void CanvasGesture::release(const QPointF &screen, const QPointF &world, int button, int modifiers,
@@ -222,6 +263,8 @@ void CanvasGesture::cancel() {
 
 void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modifiers, qreal portTolerance) {
     const QString kind = m_current;
+    const QVariantMap insert = insertionAt(world);
+    setInsertAt({});
     setCurrent(QString());
     if (kind == QLatin1String("pan")) {
         // A left click on empty canvas, not a drag, clears the selection.
@@ -254,7 +297,11 @@ void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modi
             const bool moving = drag.contains(QStringLiteral("targets"));
             const QVariantMap port = portAt(world, portTolerance);
             const QString onNode = m_canvas->nodeAt(world.x(), world.y());
-            if (port.contains(QStringLiteral("node"))) {
+            if (insert.contains(QStringLiteral("node"))) {
+                // Over a list input's rows: the link goes in at the line (12.6).
+                m_canvas->endLinkDrag(insert.value(QStringLiteral("node")).toString(), insert.value(QStringLiteral("port")).toString(),
+                                      false, insert.value(QStringLiteral("item")).toInt());
+            } else if (port.contains(QStringLiteral("node"))) {
                 m_canvas->endLinkDrag(port.value(QStringLiteral("node")).toString(),
                                       port.value(QStringLiteral("port")).toString(),
                                       port.value(QStringLiteral("output")).toBool());
@@ -266,6 +313,11 @@ void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modi
                     emit linkReleased(from, world);
             }
         }
+    } else if (kind == QLatin1String("reorder")) {
+        if (insert.contains(QStringLiteral("node")))
+            m_canvas->moveListItem(insert.value(QStringLiteral("node")).toString(), insert.value(QStringLiteral("port")).toString(),
+                                   m_reorder.value(QStringLiteral("item")).toInt(), insert.value(QStringLiteral("item")).toInt());
+        m_reorder.clear();
     } else if (kind == QLatin1String("marquee")) {
         const QPointF a = toWorld({qMin(m_pressAt.x(), screen.x()), qMin(m_pressAt.y(), screen.y())});
         const QPointF b = toWorld({qMax(m_pressAt.x(), screen.x()), qMax(m_pressAt.y(), screen.y())});

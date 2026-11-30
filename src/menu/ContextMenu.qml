@@ -62,6 +62,16 @@ Item {
             target.port = port.port
             target.output = port.output
         }
+        // On a list item's row (12.6): Move up, Move down and Disconnect act on that item.
+        const item = byKey || node === "" ? ({}) : App.canvasModel.listItemAt(w.x, w.y)
+        if (item.item !== undefined && item.item >= 0 && item.item < item.count) {
+            target.port = item.port
+            target.output = false
+            target.item = item.item
+            App.canvasModel.setItemFocus(item.node, item.port, item.item)
+        } else if (!byKey) {
+            App.canvasModel.clearItemFocus()
+        }
         if (node !== "" || port.node !== undefined) {
             const hit = node !== "" ? node : port.node
             if (App.canvasModel.selection.indexOf(hit) < 0)

@@ -254,6 +254,40 @@ class TestComponentNodes : public QObject {
     Q_OBJECT
 
 private slots:
+    // --- Text Encode's prompt check (12.6): a picture the prompt names that is not linked warns before the run ---
+
+    void aPromptNamingAnUnlinkedPictureWarnsOnReferences() {
+        QCOMPARE(nodes::unlinkedItemMentioned("Put the hat of <Picture 3> on <Picture 1>", "Picture %1", 2), 3);
+        QCOMPARE(nodes::unlinkedItemMentioned("picture 2 and PICTURE2 and Picture  2", "Picture %1", 1), 2);
+        QCOMPARE(nodes::unlinkedItemMentioned("Picture 1 and picture 2", "Picture %1", 2), 0);
+        QCOMPARE(nodes::unlinkedItemMentioned("Pictures 3, Picture 30x, image 5, MyPicture 4", "Picture %1", 2), 0);
+        QCOMPARE(nodes::unlinkedItemMentioned("Picture 12 then Picture 4", "Picture %1", 3), 12);
+
+        Bench bench;
+        const auto check = [&](const QString &prompt, std::optional<int> linked) {
+            NodeContext context = bench.context("fugue/text-encode", {{"prompt", Value(prompt)}});
+            if (linked) {
+                context.linkedInputs.insert("references");
+                context.linkedItems.insert("references", *linked);
+            }
+            return bench.kernels.provider("fugue/text-encode")->check(context);
+        };
+        Errors found = check("Swap the woman in <Picture 1> with the one in <Picture 3>.", 2);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().severity, Error::Severity::Warning); // a warning: the run is not refused
+        QCOMPARE(found.first().input, QString("references"));
+        QCOMPARE(found.first().message, QString("The prompt mentions Picture 3, but 2 pictures are linked."));
+        QCOMPARE(check("Swap <Picture 1> and <Picture 2>.", 2).size(), 0);
+        QCOMPARE(check("Picture 1 in the snow.", std::nullopt).first().message,
+                 QString("The prompt mentions Picture 1, but no pictures are linked."));
+        // Linked, but how many items is not known before a run (a list output upstream): no word.
+        NodeContext unknown = bench.context("fugue/text-encode", {{"prompt", Value("Picture 4")}});
+        unknown.linkedInputs.insert("references");
+        QVERIFY(bench.kernels.provider("fugue/text-encode")->check(unknown).isEmpty());
+        // A prompt that is linked is not known under validate either.
+        QVERIFY(bench.kernels.provider("fugue/text-encode")->check(bench.context("fugue/text-encode", {})).isEmpty());
+    }
+
     // --- the types (2.2, 2.6, 8.9) ---
 
     void theModelTypesAreFoundInComfyUIsFolders() {

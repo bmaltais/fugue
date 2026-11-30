@@ -139,6 +139,9 @@ struct NodeContext {
     // Under validate only: the inputs that are linked to another node's output. Such an input is absent from `inputs` when the
     // node upstream has not run, so its absence is not a missing value.
     QSet<QString> linkedInputs;
+    // Under validate only: for a list input fed by links, how many items it will hold, when that is known before a run (every
+    // link's output gives one value, or a mapped node whose item count the check knows). An input not in it is not known.
+    QHash<QString, int> linkedItems;
 
     // The input's value, or an Empty value when it has none.
     Value input(const QString &name) const { return inputs.value(name); }
