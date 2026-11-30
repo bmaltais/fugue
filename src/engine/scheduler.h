@@ -246,6 +246,9 @@ struct GraphCheck {
     // The size of the pictures each node would make, by path id and output name, known before a run (#601): from the
     // kernels' outputSizes() through the links. A cached node's are the prediction too; what is downstream of it reads its real result.
     QMap<QString, PictureSizes> sizes;
+    // What each provider instance that was asked said of itself, by instance name (its GPU and memory, for the memory
+    // estimate: engine/gpu_estimate.h, #602).
+    QMap<QString, Description> described;
     // Ended early by CheckAbort::abort(): what is above is incomplete.
     bool aborted = false;
 };

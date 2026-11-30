@@ -179,7 +179,8 @@ signals:
     // nodes: {<path id>: {"state", "reason"?, "runsOn"? ("<instance> (<host>)" for a node routed off this machine)}}; problems: the compiler's and checkGraph's
     // errors and warnings;
     // checkErrors: only what the nodes' kernels' check() found (#600), the errors that show on their nodes.
-    void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors);
+    // gpu: what the run would hold on each GPU and whether it fits (engine/gpu_estimate.h gpuEstimateJson, #602).
+    void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu);
     void filePreviewed(const QString &token, const QString &path, const QJsonObject &thumbnail);
     // A run would send data off this machine to services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits (no folder, not queued) for answerRemote.

@@ -67,7 +67,8 @@
 //   {"op": "submit", "capability", "params", "inputs", "output_dir", "preview"?}  -> {"job"}
 //   {"op": "status", "job"}    -> {"state", "progress", "stage", "error"?}
 //   {"op": "cancel", "job"}    -> {"state"}
-//   {"op": "result", "job"}    -> {"outputs": {NAME: {"path"} or a list of them}, "used"}
+//   {"op": "result", "job"}    -> {"outputs": {NAME: {"path"} or a list of them}, "used", "stats"?}
+//                                 (stats: {"peak_vram_mb"}, the device memory it held at its peak, peak_memory.h)
 //   {"op": "shutdown"}         -> {}, then it exits; so does it when stdin closes
 //
 // The capability is the operation: text.encode (encode), latent.sample (sample),
@@ -135,6 +136,7 @@
 #include "job_refs.h"
 #include "model_pick.h"
 #include "model_upload.h"
+#include "peak_memory.h"
 #include "restore.h"
 #include "runpod_idle.h"
 #include "serve_flags.h"
@@ -422,6 +424,25 @@ size_t freeDeviceMemory() {
     return std::numeric_limits<size_t>::max();
 }
 
+// The free and total memory of the first GPU, in bytes; nothing without one (a CPU build). On unified memory (the GB10)
+// the device's figures are the shared memory's.
+std::optional<std::pair<size_t, size_t>> deviceMemory() {
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t device = ggml_backend_dev_get(i);
+        const enum ggml_backend_dev_type type = ggml_backend_dev_type(device);
+        if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU)
+            continue;
+        size_t free = 0, total = 0;
+        ggml_backend_dev_memory(device, &free, &total);
+        return std::make_pair(free, total);
+    }
+    return std::nullopt;
+}
+
+// The device's free memory the last time the helper held no model (PeakMeter's baseline), 0 before the first job: what
+// describe says the helper's own models take, as that much less than it is now.
+std::atomic<size_t> g_freeWithoutModels{0};
+
 // The name the first GPU gives itself ("NVIDIA GeForce RTX 4090"), or empty without one: what names a pod in the app's cache keys.
 std::string deviceName() {
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
@@ -541,6 +562,9 @@ public:
             dropFirst();
         dropUpscaler();
     }
+
+    // No model is loaded here (a restore's DGL context lives only as long as its job).
+    bool empty() const { return m_entries.empty() && !m_upscaler; }
 
 private:
     bool dropUpscaler() {
@@ -1814,6 +1838,13 @@ public:
                 described["pod"] = true;
             if (const std::string gpu = deviceName(); !gpu.empty())
                 described["gpu"] = gpu;
+            // The GPU's own memory (#602): what a workflow's estimate is compared with; held_bytes is what this helper's loaded models
+            // take (it gives them up for a run that needs the room). free_memory_bytes stays MemAvailable.
+            if (const auto memory = deviceMemory(); memory && memory->second > 0) {
+                const size_t idle = g_freeWithoutModels;
+                described["gpu_memory"] = {{"free_bytes", memory->first}, {"total_bytes", memory->second},
+                                           {"held_bytes", idle > memory->first ? idle - memory->first : 0}};
+            }
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
                 described["upload"] = m_blobs->info();
             if (m_idle) { // Fugue warns when the pod will not end itself (failed)
@@ -1891,6 +1922,7 @@ private:
         std::vector<PendingModel> pending; // HTTP: handles with a sha256, resolved when the job starts
         std::vector<std::string> blobs; // HTTP: the uploaded blobs its inputs name, held in the store until it ends
         bool keep = false; // HTTP: "keep_outputs": its stage files stay as blobs, and the result names them
+        std::optional<size_t> peakBytes; // the device memory it held at its peak (PeakMeter), when it could be told
         uint64_t finishedSeq = 0;
         std::chrono::steady_clock::time_point finishedAt;
         std::string stage;
@@ -2321,11 +2353,18 @@ private:
         // The options it ran with, as it was given them (the library reports no others).
         json used = job.request.value("params", json::object());
         used["engine"] = "sdcpp";
+        // What it held on the device at its peak, as 7.2's stats say it (#602).
+        const json stats = job.peakBytes ? json{{"peak_vram_mb", *job.peakBytes / (1024 * 1024)}} : json::object();
         if (m_models) { // the files stay to be fetched, until purge()
             used["models"] = job.resolved;
-            return {{"outputs", job.outputs}, {"used", used}};
+            json reply{{"outputs", job.outputs}, {"used", used}};
+            if (!stats.empty())
+                reply["stats"] = stats;
+            return reply;
         }
-        const json reply{{"outputs", job.outputs}, {"used", used}};
+        json reply{{"outputs", job.outputs}, {"used", used}};
+        if (!stats.empty())
+            reply["stats"] = stats;
         // Fugue fetches a result once, at once: the job is done with.
         m_progress.erase(id);
         m_jobs.erase(found);
@@ -2405,6 +2444,7 @@ private:
 
     void work() {
         Contexts contexts;
+        fugue_helper::PeakMeter peak(freeDeviceMemory);
         for (;;) {
             std::string id;
             json request;
@@ -2433,6 +2473,12 @@ private:
                 say(statusOf(id, job));
             }
             std::lock_guard<std::mutex> engine(g_engineMutex);
+            if (contexts.empty()) {
+                peak.idle();
+                if (const size_t free = freeDeviceMemory(); free != std::numeric_limits<size_t>::max())
+                    g_freeWithoutModels = free;
+            }
+            peak.start();
             const json reply = attempt([&] {
                 resolveRefs(refs, request);
                 if (!pending.empty()) { // hashing a big file takes a while: not in the request
@@ -2500,6 +2546,7 @@ private:
                 };
                 return run(request, contexts, hooks);
             });
+            const std::optional<size_t> held = peak.stop();
             // A stage file the client asked to keep here (its next stage runs here too) becomes a blob, hashed on this worker, and the
             // result names it, so the client neither downloads it nor sends it back (upload.h adopt).
             std::map<std::string, std::string> kept; // path -> sha256
@@ -2524,6 +2571,7 @@ private:
                 job.error = reply["error"];
             } else {
                 job.state = "done";
+                job.peakBytes = held;
                 for (const json &output : reply["outputs"])
                     for (const auto &[name, path] : output.items()) {
                         json file{{"path", path}};

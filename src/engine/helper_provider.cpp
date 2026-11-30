@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/gpu_peaks.h"
 #include "engine/model_speed.h"
 #include "engine/paths.h"
 #include "engine/settings.h"
@@ -223,6 +224,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     }
     const int generation = m_generation;
     const std::optional<Job::Speed> speed = speedProbe(request);
+    const QString work = m_launch.describeOverProtocol ? QString() : peakWork(request); // a module of its own is not this machine's helper
     QJsonObject message{{"op", "submit"},
                         {"capability", request.capability},
                         {"model", request.model},
@@ -235,7 +237,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     if (!preview.isEmpty())
         message.insert("preview", preview);
     send(message,
-         [this, reply, generation, speed](const Result<QJsonObject> &answer) {
+         [this, reply, generation, speed, work](const Result<QJsonObject> &answer) {
              if (!answer)
                  return reply(Result<QString>(answer.error()));
              const QString helperJob = answer->value("job").toString();
@@ -245,6 +247,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
              job.generation = generation;
              job.helperJob = helperJob;
              job.speed = speed;
+             job.peakWork = work;
              m_jobs.insert(id, job);
              m_byHelperJob.insert(helperJob, id);
              reply(Result<QString>(id));
@@ -347,6 +350,23 @@ QString HelperProvider::previewMode(const QString &capability) {
         return {};
     const QString setting = currentSettings().stepPreview;
     return setting == QLatin1String("fast") ? QStringLiteral("proj") : setting == QLatin1String("off") ? QString() : setting;
+}
+
+QString HelperProvider::peakWork(const JobRequest &request) {
+    if (request.capability.isEmpty())
+        return {};
+    QStringList files;
+    const QJsonObject context = request.params.value(QStringLiteral("context")).toObject();
+    for (auto it = context.begin(); it != context.end(); ++it)
+        if (it.key().endsWith(QLatin1String("_path")) && !it.value().toString().isEmpty())
+            files << it.value().toString();
+    for (const QJsonValue &lora : request.params.value(QStringLiteral("loras")).toArray())
+        if (const QString path = lora.toObject().value(QStringLiteral("path")).toString(); !path.isEmpty())
+            files << path;
+    if (files.isEmpty())
+        return {};
+    const QSize size(request.params.value(QStringLiteral("width")).toInt(), request.params.value(QStringLiteral("height")).toInt());
+    return GpuPeaks::workKey(request.capability, files, size, request.params.value(QStringLiteral("video_frames")).toInt());
 }
 
 std::optional<HelperProvider::Job::Speed> HelperProvider::speedProbe(const JobRequest &request) {
@@ -470,6 +490,10 @@ void HelperProvider::helperStatus(const QString &helperJob, const QJsonObject &m
             over.error = answer.error();
         } else {
             m_jobs[id].result = JobResult{answer->value("outputs").toObject(), answer->value("used").toObject()};
+            // What it held on the card at its peak (#602): kept for the memory estimate's "last run".
+            const qint64 peak = answer->value("stats").toObject().value("peak_vram_mb").toInteger();
+            if (peak > 0 && !m_jobs[id].peakWork.isEmpty())
+                GpuPeaks().record(localComputeDevice().id(), m_jobs[id].peakWork, peak);
         }
         change(id, over);
     });

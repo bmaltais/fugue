@@ -610,6 +610,8 @@ ApplicationWindow {
             onRunOnOpening: App.runOn.refresh()
             onRunOnPicked: value => App.runOn.setWorkflow(value)
             onRunOnNodeChosen: node => App.canvasModel.reveal(node)
+            memory: App.runs.gpuMemory
+            onMemoryChosen: node => App.canvasModel.reveal(node)
             onMenuAboutToOpen: menuItems = App.commands.menu("run")
             onRunRequested: App.commands.trigger("run.start")
             onCancelRequested: App.commands.trigger("run.cancel")

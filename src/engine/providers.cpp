@@ -513,6 +513,12 @@ void rememberPairedHelper(const ProviderInstance &instance, const Description &d
     // The helper's own build, for "Update <host>" in Settings (engine/helper_update.h): known from the last answer, so no ssh session
     // is opened only to ask.
     entry.insert("build", QJsonObject{{"helper", description.helperVersion}, {"fork", description.engineFork}, {"ggml", description.engineGgml}});
+    // Its card (#602), which does not change between answers: what a model it is to fetch has to fit (host_downloads.h). Its free
+    // memory does change, and is not kept.
+    if (!description.gpu.isEmpty())
+        entry.insert("gpu", description.gpu);
+    if (description.gpuTotalBytes)
+        entry.insert("gpu_total_bytes", double(*description.gpuTotalBytes));
     QMutexLocker lock(&memoLock());
     QFile file(pairedMemoPath());
     QJsonObject all;
@@ -547,6 +553,9 @@ std::optional<Description> rememberedPairedHelper(const ProviderInstance &instan
     description.helperVersion = build.value("helper").toString();
     description.engineFork = build.value("fork").toString();
     description.engineGgml = build.value("ggml").toString();
+    description.gpu = entry.value("gpu").toString();
+    if (entry.value("gpu_total_bytes").toDouble() > 0)
+        description.gpuTotalBytes = qint64(entry.value("gpu_total_bytes").toDouble());
     return description;
 }
 

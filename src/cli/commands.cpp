@@ -171,7 +171,13 @@ Reply validateWorkflow(const Command &command, Context &context) {
             lines << QStringLiteral("    not used: %1: %2").arg(input.toObject().value("input").toString(),
                                                                   input.toObject().value("why").toString());
     }
-    Reply reply = Reply::success(QJsonObject{{"valid", true}, {"nodes", validation.nodes}}, lines.join('\n'));
+    // What a run would hold on each GPU, and whether it fits (#602).
+    for (const GpuPlaceEstimate &place : validation.gpu)
+        lines << QStringLiteral("GPU memory: %1").arg(place.line());
+    QJsonObject json{{"valid", true}, {"nodes", validation.nodes}};
+    if (!validation.gpu.isEmpty())
+        json.insert("gpu_memory", gpuEstimateJson(validation.gpu));
+    Reply reply = Reply::success(json, lines.join('\n'));
     reply.errors = validation.errors; // warnings only
     return reply;
 }

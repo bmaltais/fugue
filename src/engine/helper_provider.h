@@ -136,6 +136,8 @@ private:
             qint64 lastMs = 0;
         };
         std::optional<Speed> speed;
+        // The work its measured peak is kept under (engine/gpu_peaks.h); empty for a job of a helper that is not this machine's.
+        QString peakWork;
     };
 
     // Starts a helper; why not, when it failed at once.
@@ -161,6 +163,8 @@ private:
     static QList<QByteArray> takeLines(QByteArray &buffer);
     // The speed probe of a job, when it is a sampling job worth measuring.
     static std::optional<Job::Speed> speedProbe(const JobRequest &request);
+    // GpuPeaks::workKey of a job: its capability, context files and LoRAs, size and frames.
+    static QString peakWork(const JobRequest &request);
     // Notes a progress line of a running job, and records the speed when the job is done.
     void noteSpeed(Job &job, const QJsonObject &message);
     QString lastLog() const;

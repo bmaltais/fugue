@@ -650,6 +650,16 @@ private slots:
         QCOMPARE(back->engine, said.engine);
         QVERIFY(back->offer("image.generate"));
         QVERIFY(!back->sharesFilesystem);
+        QVERIFY(!back->gpuTotalBytes);
+        // Its card is kept too (#602), for the models it fetches to fit; not its free memory, which changes.
+        Description carded = said;
+        carded.gpu = QStringLiteral("NVIDIA GB10");
+        carded.gpuTotalBytes = 128000000000;
+        carded.gpuFreeBytes = 90000000000;
+        rememberPairedHelper(host, carded);
+        QCOMPARE(rememberedPairedHelper(host)->gpu, QStringLiteral("NVIDIA GB10"));
+        QCOMPARE(rememberedPairedHelper(host)->gpuTotalBytes, std::optional<qint64>(128000000000));
+        QVERIFY(!rememberedPairedHelper(host)->gpuFreeBytes);
         // A handle with nested parts comes back whole: it is in the cache key.
         Description nested = said;
         nested.capabilities[0].models[0].handle = QJsonObject{{"name", "any"}, {"hash", "sha256:aa"}, {"parts", QJsonObject{{"loras", QJsonArray{"x"}}}}};

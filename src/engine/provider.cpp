@@ -113,6 +113,12 @@ Description parseDescription(const QJsonObject &reply, const QString &defaultEng
     description.sharesFilesystem = reply.value("shares_filesystem").toBool(false);
     if (reply.value("free_memory_bytes").isDouble())
         description.freeMemoryBytes = qint64(reply.value("free_memory_bytes").toDouble());
+    const QJsonObject gpuMemory = reply.value("gpu_memory").toObject();
+    if (gpuMemory.value("total_bytes").toDouble() > 0) {
+        description.gpuTotalBytes = qint64(gpuMemory.value("total_bytes").toDouble());
+        if (gpuMemory.value("free_bytes").isDouble())
+            description.gpuFreeBytes = qint64(gpuMemory.value("free_bytes").toDouble() + gpuMemory.value("held_bytes").toDouble());
+    }
     const QJsonValue capabilities = reply.value("capabilities");
     if (capabilities.isArray()) {
         for (const QJsonValue &name : capabilities.toArray()) {

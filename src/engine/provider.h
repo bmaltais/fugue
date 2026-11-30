@@ -71,6 +71,10 @@ struct Description {
     bool sharesFilesystem = true;
     // The memory the provider's machine has free, when it says (8.10).
     std::optional<qint64> freeMemoryBytes;
+    // A helper's GPU (describe's `gpu_memory`, #602): its memory and what is free there for a run (free now, and what the
+    // helper's own loaded models take, which it gives up), when it says.
+    std::optional<qint64> gpuTotalBytes;
+    std::optional<qint64> gpuFreeBytes;
     // A paired helper's own build (spec 8.7): the version, and the commits of the engine fork and of ggml it was built from ("local" for an
     // engine clone). Empty for a helper older than this handshake, and for any other provider.
     QString helperVersion;

@@ -11,6 +11,7 @@
 #include "cli/commands.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
+#include "engine/gpu_estimate.h"
 #include "engine/host_downloads.h"
 #include "engine/input_use.h"
 #include "engine/run_targets.h"
@@ -42,6 +43,8 @@ struct Validation {
     // "reason"?} with the compiler's reason for a node it left out. Empty when the
     // graph does not compile.
     QJsonObject nodes;
+    // The GPU memory a run would hold at its peak, per place (engine/gpu_estimate.h, #602); none when nothing would run on a GPU.
+    QList<GpuPlaceEstimate> gpu;
 };
 
 // Nothing runs. checkGraph() asks the providers to describe themselves only when some
