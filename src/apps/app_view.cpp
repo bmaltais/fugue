@@ -210,6 +210,11 @@ void AppView::forget(const QString &tab) {
 
 QString AppView::status() const { return m_state.value(m_tab).status; }
 
+QString AppView::runTime() const {
+    const TabState state = m_state.value(m_tab);
+    return state.clock.ended() ? state.clock.line(state.waiting.valid()) : QString();
+}
+
 bool AppView::busy() const { return !m_state.value(m_tab).run.isEmpty(); }
 
 void AppView::buildFields() {
@@ -960,6 +965,7 @@ void AppView::clearResults() {
         return;
     TabState &state = m_state[m_tab];
     state.status = QStringLiteral("idle");
+    state.clock.clear();
     state.progress = -1;
     state.error.clear();
     state.details.clear();
@@ -1156,6 +1162,7 @@ void AppView::end(const QString &tab, const QString &status) {
     TabState &state = m_state[tab];
     const QString finished = state.run;
     state.run.clear();
+    state.clock.stop(status);
     state.progress = -1;
     state.item = -1;
     state.items = 0;
@@ -1205,6 +1212,7 @@ void AppView::onEvent(const QString &run, const QJsonObject &event) {
     const bool current = tab == m_tab;
     if (kind == QLatin1String("run.started")) {
         state.status = QStringLiteral("running");
+        state.clock.start();
         syncTake(state);
         if (current)
             emit runChanged();

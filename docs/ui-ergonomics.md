@@ -116,6 +116,12 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-29 Run clock: the pill's elapsed time and total, and the App view's result line (#792; decided by the agent, confidence high on the words, medium-high on keeping the pill after a run, the owner's to overturn)
+
+- New: no control. The run pill says the time of the run: "Running Sampler 2 of 4 40% · 0:42" while it goes (once a second), then stays after it: "Done in 1:23", "Failed after 0:31 · 2 errors", "Cancelled after 0:05", "Waiting for you · 0:42", until the next run starts. The App view's size line under the result ends with the total ("Item 2 of 4 · 1024 × 1024 · Done in 1:23").
+- Rules met: Gaps and Floor (none changed: the pill is still 7u tall and takes no press unless it lists errors), States (a `check` glyph in `label` for a finished run, `triangle-alert` in `error` with errors, `pause` for waiting), Words ("Done in", "Failed after": the Queue's own `m:ss`, one function), Stable layout (tabular figures on the pill's text, so a tick moves nothing; it widens by one character only when the minutes gain a digit, once in 10 minutes, at the right edge it is anchored to).
+- Control: `src/canvas/RunPill.qml` (`runPillText`), `src/apps/AppStage.qml` (`appSizeLine`); `CanvasRuns.clockTime` and `clockLine`, `AppView.runTime`.
+
 ### 2026-11-29 Waiting for you: the node's Continue row, a pick by click, the run pill and the App view's grid (#784; decided by the agent, confidence medium-high, the owner's to overturn)
 
 - Control: `src/canvas/NodeAction.qml` (new; `objectName` `nodeAction`, text `waitingText`, chip `continueButton`) loaded by `CanvasNode.qml` at `actionRect` (`CanvasModel`, `NodeList::ActionRect`, `Action`) under the picture and its strip; the strip's cells (`ItemStrip.qml`, `stripItem<n>`) toggle a pick on a node the run ended at (`CanvasRuns::togglePick`, `continueNode`); `RunPill.qml` ("Waiting for you"); `apps/AppStage.qml` (`appWaiting`, grid `appWaitingGrid`, cells `appWaitingItem<n>`, chip `appContinue`).

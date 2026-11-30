@@ -62,6 +62,7 @@
 #include "engine/app_binding.h"
 #include "engine/document.h"
 #include "engine/model_use.h"
+#include "run/run_clock.h"
 
 namespace fugue {
 
@@ -93,6 +94,9 @@ class AppView : public QObject {
     // Why Run cannot (the block does not fit the workflow), in one line; empty when it can.
     Q_PROPERTY(QString problem READ problem NOTIFY appChanged)
     // "idle", "waiting", "running", "done", "failed" or "cancelled": how this tab's last run is going or ended.
+    // The last run's wall-clock time as the run pill says it ("Done in 1:23", "Failed after 0:31", "Waiting for you · 0:42"), empty while a
+    // run goes and before the first one (#792); the stage shows it on the result's line.
+    Q_PROPERTY(QString runTime READ runTime NOTIFY runChanged)
     Q_PROPERTY(QString status READ status NOTIFY runChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY runChanged)       // a run of this tab waits or goes
     Q_PROPERTY(bool canRun READ canRun NOTIFY runChanged)
@@ -187,6 +191,7 @@ public:
     QVariantList fields() const { return m_fields; }
     QString problem() const { return m_problem; }
     QString status() const;
+    QString runTime() const;
     bool busy() const;
     bool canRun() const { return m_app && m_problem.isEmpty() && !busy(); }
     qreal progress() const { return m_state.value(m_tab).progress; }
@@ -385,6 +390,7 @@ private:
         QMap<QString, QString> seedModes;
         QList<app::AppOutput> outputs; // what the tab's app names as its results
         QString run; // waiting or active
+        RunClock clock; // its wall-clock time, from run.started (#792)
         QString status = QStringLiteral("idle");
         qreal progress = -1;
         int item = -1;  // the item a mapped node is on, and its count (progressItem, progressItems)

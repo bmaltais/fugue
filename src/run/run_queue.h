@@ -28,6 +28,9 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
+#include <cmath>
+
+#include "run/run_clock.h"
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -79,6 +82,8 @@ public:
     Q_INVOKABLE void openFolder(const QString &run);
     // A finished run's results were asked for (a click on its row in the Queue area): the window shows them (`resultsRequested`).
     Q_INVOKABLE void showResults(const QString &run) { emit resultsRequested(run); }
+    // m:ss, h:mm:ss from an hour: the clock of the rows here and of the run pill and the App view (run/run_clock.h, one function).
+    Q_INVOKABLE QString clock(qreal seconds) const { return RunClock::format(qint64(std::floor(seconds))); }
     // The workflow file a run started from (empty for an unsaved one), the same as in its rows.
     Q_INVOKABLE QString workflowOf(const QString &run) const;
     // Reads the queue and the folders now (tests, and the one place that wants it at once).

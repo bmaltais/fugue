@@ -227,6 +227,8 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     m_checkTimer.setSingleShot(true);
     m_checkTimer.setInterval(300);
     connect(&m_checkTimer, &QTimer::timeout, this, &CanvasRuns::checkNow);
+    m_clockTimer.setInterval(1000);
+    connect(&m_clockTimer, &QTimer::timeout, this, &CanvasRuns::tickClock);
     m_progressTimer.setSingleShot(true);
     m_progressTimer.setInterval(33);
     connect(&m_progressTimer, &QTimer::timeout, this, &CanvasRuns::flushProgress);
@@ -434,12 +436,30 @@ int CanvasRuns::waitingCount() const {
     return count;
 }
 
+QString CanvasRuns::clockLine() const {
+    const RunClock &clock = m_tabs.value(m_shownTab).clock;
+    return clock.running() || clock.ended() ? clock.line(!clock.running() && waitingCount() > 0) : QString();
+}
+
+void CanvasRuns::setClockSource(RunClock::Now now) {
+    m_clockNow = std::move(now);
+}
+
+// The pill's clock moves once a second while a run goes; the timer rests when none does.
+void CanvasRuns::tickClock() {
+    if (m_active.isEmpty())
+        m_clockTimer.stop();
+    if (m_tabs.value(m_shownTab).clock.running())
+        emit clockChanged();
+}
+
 void CanvasRuns::noteWaiting() {
     const int now = waitingCount();
     if (now == m_waitingTold)
         return;
     m_waitingTold = now;
     emit waitingChanged();
+    emit clockChanged(); // "Waiting for you · 0:42" or the plain total
 }
 
 void CanvasRuns::setBatch(int batch) {
@@ -785,6 +805,7 @@ void CanvasRuns::showTab() {
     m_running = runningNodes();
     emit runningNodesChanged();
     emit errorsChanged();
+    emit clockChanged();
     noteWaiting();
     scheduleCheck(false);
 }
@@ -817,6 +838,15 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
 
     if (kind == QLatin1String("run.started")) {
         m_active = run;
+        // The time a run took counts from here, so a wait in the queue is not in it. A run shown again from its folder (replay)
+        // is not one of the window's: it has no clock.
+        if (m_order.contains(run)) {
+            runs.clock = RunClock(m_clockNow);
+            runs.clock.start();
+            m_clockTimer.start();
+            if (tab == m_shownTab)
+                emit clockChanged();
+        }
         // The pictures shown are the last run's again until this run's previews come (a group's too).
         for (NodeView &view : runs.nodes)
             view.live = false;
@@ -893,6 +923,11 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             }
         }
         runs.lastStatus = status;
+        if (runs.clock.running() && m_order.contains(run)) {
+            runs.clock.stop(status);
+            if (tab == m_shownTab)
+                emit clockChanged();
+        }
         if (m_order.removeAll(run) > 0)
             --runs.busy;
         m_first.remove(run);

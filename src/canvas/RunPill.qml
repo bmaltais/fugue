@@ -5,7 +5,8 @@ import "../kit"
 
 // The run pill, top right of the canvas (docs/canvas-look.md 11): while a run of the window
 // is waiting or going, a spinner, "Running", the node and its percent, and "1 of 3" when
-// more are queued; after a run with errors, their count. A click lists the errors with the
+// more are queued, and the run's clock ("Running Sampler 2 of 4 40% · 0:42"); after a run, its total ("Done in 1:23", "Failed after 0:31")
+// and the count of its errors, kept until the next run starts. A click lists the errors with the
 // path id of each node (spec 12.7: "an error panel with the node's path id"); a click on one
 // selects the node it shows on.
 Item {
@@ -18,7 +19,11 @@ Item {
 
     // The run ended at a Pause or Choose Images (9.10): not busy, not failed, waiting for you.
     readonly property bool waiting: !runs.busy && errorCount === 0 && runs.waitingCount > 0
-    visible: runs.busy || errorCount > 0 || waiting
+    // After a run the pill keeps its total until the next one starts (#792): "Done in 1:23", "Failed after 0:31".
+    readonly property bool ended: !runs.busy && runs.clockLine !== ""
+    // Edits after a run that end in a check's error: the error is the news, not the run's total.
+    readonly property bool total: ended && (errorCount === 0 || runs.lastStatus !== "ok")
+    visible: runs.busy || errorCount > 0 || waiting || ended
     width: box.width
     height: box.height + (list.visible ? list.height + u : 0)
     onErrorCountChanged: if (errorCount === 0) listOpen = false
@@ -53,8 +58,8 @@ Item {
                 id: pillMark
                 anchors.verticalCenter: parent.verticalCenter
                 look: pill.look
-                name: pill.runs.busy ? "loader-circle" : pill.waiting ? "pause" : "triangle-alert"
-                color: pill.runs.busy || pill.waiting ? pill.look.accent : pill.look.error
+                name: pill.runs.busy ? "loader-circle" : pill.waiting ? "pause" : pill.errorCount > 0 ? "triangle-alert" : "check"
+                color: pill.runs.busy || pill.waiting ? pill.look.accent : pill.errorCount > 0 ? pill.look.error : pill.look.label
                 RotationAnimator on rotation {
                     running: pill.runs.running
                     // A stopped animator leaves the angle it reached: the warning that follows would stay tilted.
@@ -72,8 +77,9 @@ Item {
                 text: pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)
                                            : pill.runs.activeNode !== ""
                                            ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.itemText() + pill.percent(pill.runs.progress)
-                                           : qsTr("Running"))
+                                           : qsTr("Running")) + (pill.runs.clockTime !== "" ? " · " + pill.runs.clockTime : "")
                       : pill.runs.busy ? qsTr("Waiting for the GPU")
+                      : pill.total ? pill.runs.clockLine + (pill.errorCount > 0 ? " · " + qsTr("%n errors", "", pill.errorCount) : "")
                       : pill.waiting ? qsTr("Waiting for you")
                       : qsTr("%n errors", "", pill.errorCount)
                 textFormat: Text.PlainText

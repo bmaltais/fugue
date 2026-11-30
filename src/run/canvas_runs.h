@@ -41,6 +41,7 @@
 #include <memory>
 
 #include "canvas/widget_edit.h"
+#include "run/run_clock.h"
 #include "run/run_service.h"
 
 class CanvasModel;
@@ -86,6 +87,11 @@ class CanvasRuns : public QObject {
     Q_PROPERTY(int batch READ batch WRITE setBatch NOTIFY batchChanged)
     // How many nodes of the shown workflow the last run ended at (Pause, Choose Images: waiting for you, 9.10); the run pill says so.
     Q_PROPERTY(int waitingCount READ waitingCount NOTIFY waitingChanged)
+    // The shown workflow's run time (#792, run/run_clock.h): `clockTime` is m:ss while a run goes (it ticks once a second, from its
+    // run.started), `clockLine` the words once it ended ("Done in 1:23", "Failed after 0:31", "Waiting for you · 0:42"), empty before the
+    // first run and after the tab's run ends no more than until the next one starts.
+    Q_PROPERTY(QString clockTime READ clockTime NOTIFY clockChanged)
+    Q_PROPERTY(QString clockLine READ clockLine NOTIFY clockChanged)
 
 public:
     // `registry` tells which inputs are image files (a Load Image's) for their thumbnails.
@@ -105,6 +111,10 @@ public:
     QString activeMessage() const { return m_activeMessage; }
     QStringList runningNodes() const;
     int waitingCount() const;
+    QString clockTime() const { return m_tabs.value(m_shownTab).clock.running() ? m_tabs.value(m_shownTab).clock.time() : QString(); }
+    QString clockLine() const;
+    // The time the clocks read (milliseconds since the epoch); the tests give a fake one, before the first run.
+    void setClockSource(RunClock::Now now);
     QVariantList runningWires() const;
     QVariantList errors() const;
     QString lastStatus() const;
@@ -183,6 +193,7 @@ signals:
     void checkApplied();
     void inputPreviewed(const QString &node);
     void waitingChanged();
+    void clockChanged();
 
 private:
     // One item of a node whose result is a list (2.7, 12.7): what its thumbnail strip and its slot show.
@@ -245,6 +256,7 @@ private:
         QString lastStatus;
         int busy = 0;   // its runs waiting or active
         int epoch = 0;  // runs started, so an older check does not undo a run's states
+        RunClock clock; // the last run's wall-clock time (#792)
     };
 
     // Path ids and the level shown: a path's card (empty when the level has none for it), and
@@ -357,6 +369,9 @@ private:
     QString m_shownTab;
     QTimer m_checkTimer;
     QTimer m_progressTimer;
+    QTimer m_clockTimer; // once a second while a run of the shown tab goes: the pill's clock
+    RunClock::Now m_clockNow;
+    void tickClock();
     QHash<QString, qreal> m_pendingProgress; // canvas node id -> progress, of the shown tab
     QStringList m_running; // runningNodes() as last announced
     QHash<QString, QVariantMap> m_shown;     // what each node of the shown tab was last given

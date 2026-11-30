@@ -1349,7 +1349,7 @@ private slots:
         // The run pill says so, and a dot travels the wire into the running node.
         QQuickItem *pillText = item(r.app.window->contentItem(), "runPillText");
         QVERIFY(pillText);
-        QTRY_VERIFY(pillText->property("text").toString().endsWith("50%"));
+        QTRY_VERIFY(pillText->property("text").toString().contains("50% · 0:")); // and the run's clock (#792)
         QQuickItem *dots = item(r.app.window->contentItem(), "runningDots");
         QVERIFY(dots);
         QCOMPARE(dots->property("count").toInt(), 1);
@@ -1428,7 +1428,8 @@ private slots:
         QTRY_COMPARE(dots->property("count").toInt(), 0);
         // After the run the pill counts its errors; a click lists them by path id.
         pillText = item(r.app.window->contentItem(), "runPillText");
-        QTRY_COMPARE(pillText->property("text").toString(), QStringLiteral("1 error"));
+        QTRY_VERIFY2(pillText->property("text").toString().startsWith("Failed after 0:")
+                         && pillText->property("text").toString().endsWith(" · 1 error"), qPrintable(pillText->property("text").toString()));
         QQuickItem *box = item(r.app.window->contentItem(), "runPillBox");
         QTest::mouseClick(r.app.window, Qt::LeftButton, {},
                           box->mapToScene(QPointF(box->width() / 2, box->height() / 2)).toPoint());
