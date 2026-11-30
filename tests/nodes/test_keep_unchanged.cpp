@@ -1,5 +1,6 @@
 // The group "Keep unchanged areas" the fugue pack ships (spec 14.4, #621): the registry entry and the
-// definition, and the shipped `fugue` binary running it on synthetic pairs (CPU only, no helper).
+// definition, and the shipped `fugue` binary running it on synthetic pairs (CPU only, no helper). Since 2.0.0 its
+// inside is Align to Original, Change Mask and Composite Masked; Change Mask's own tests cover the measure.
 //
 // The pair: a smooth picture with a little grain, and an edit of it with one region redrawn, a small
 // global brightness and colour shift, and a slight blur, as an edit model returns. The checks are
@@ -43,7 +44,7 @@ constexpr int W = 320;
 constexpr int H = 240;
 // The redrawn region, and how far from it the mask must be 0.
 constexpr int RX = 120, RY = 80, RW = 80, RH = 80;
-constexpr int FAR = 40; // the reach is blur 4 + margin 16 + feather 16 = 36
+constexpr int FAR = 44; // the reach is blur 3 + margin 12 + the feather's tail (about 1.6 x 16) = 41
 
 Pixels picture() {
     Pixels p(W, H, 3);
@@ -138,7 +139,7 @@ class TestKeepUnchanged : public QObject {
         Pixels original, image, mask; // the original as its 8-bit file reads
     };
 
-    Run run(const QTemporaryDir &dir, const Pixels &original, const Pixels &edited) {
+    Run run(const QTemporaryDir &dir, const Pixels &original, const Pixels &edited, const QJsonObject &knobs = {}) {
         QDir().mkpath(dir.filePath("inputs"));
         save(dir.filePath("inputs/original.png"), original);
         save(dir.filePath("inputs/edited.png"), edited);
@@ -147,11 +148,13 @@ class TestKeepUnchanged : public QObject {
                                {"inputs", QJsonObject{{"file", dir.filePath("inputs/" + file)}}}};
         };
         const auto from = [](const QString &output) { return QJsonObject{{"from", output}}; };
+        QJsonObject inputs = knobs;
+        inputs.insert("original", from("original.image"));
+        inputs.insert("edited", from("edited.image"));
         const QJsonObject nodes{
             {"original", load("original.png")},
             {"edited", load("edited.png")},
-            {"keep", QJsonObject{{"type", "fugue/keep-unchanged"}, {"version", "1.0.0"},
-                                 {"inputs", QJsonObject{{"original", from("original.image")}, {"edited", from("edited.image")}}}}}};
+            {"keep", QJsonObject{{"type", "fugue/keep-unchanged"}, {"version", "2.0.0"}, {"inputs", inputs}}}};
         const QString path = dir.filePath("flow.fugue");
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
@@ -193,7 +196,7 @@ class TestKeepUnchanged : public QObject {
                 continue;
             if (event.value("node").toString() == QLatin1String("keep/paste"))
                 image = event.value("outputs").toObject().value("image").toObject();
-            if (event.value("node").toString() == QLatin1String("keep/feather"))
+            if (event.value("node").toString() == QLatin1String("keep/change"))
                 mask = event.value("outputs").toObject().value("mask").toObject();
         }
         if (image.isEmpty() || mask.isEmpty())
@@ -260,12 +263,16 @@ private slots:
         QCOMPARE(group->name, QStringLiteral("Keep unchanged areas"));
         QCOMPARE(group->category, QStringLiteral("Image/Mask"));
         QVERIFY(group->input("original") && group->input("edited"));
-        const std::pair<const char *, double> knobs[] = {{"blur", 4}, {"threshold", 0.12}, {"speck", 12}, {"close", 24}, {"margin", 16}, {"feather", 16}};
+        QCOMPARE(group->version.toString(), QStringLiteral("2.0.0"));
+        const std::pair<const char *, double> knobs[] = {{"blur", 3}, {"change_threshold", 10}, {"min_area", 400}, {"close", 8}, {"margin", 12}, {"feather", 16}};
         for (const auto &[name, value] : knobs) {
             QVERIFY2(group->input(QLatin1String(name)), name);
             QCOMPARE(group->input(QLatin1String(name))->defaultValue.toDouble(), value);
         }
-        // Each knob's range fits inside the range of every inner input it sets (a Blur radius is 1 to 31).
+        // Version 1's Threshold was a summed RGB difference (0.12): no input of that name may take it as delta E.
+        QVERIFY(!group->input("threshold") && !group->input("speck"));
+        QVERIFY(group->input("match_colors"));
+        // Each knob's range fits inside the range of every inner input it sets.
         const Result<Document> library = loadLibraryGroup(*group);
         QVERIFY(library.ok());
         const GroupDefinition *inner = library->group("fugue/keep-unchanged");
@@ -286,6 +293,7 @@ private slots:
         QVERIFY(group->output("image"));
         QVERIFY(group->output("mask"));
         QCOMPARE(group->output("mask")->role, QStringLiteral("mask"));
+        QVERIFY(group->output("preview"));
 
         const Result<Document> file = loadLibraryGroup(*group);
         QVERIFY2(file.ok(), qPrintable(file.errors().value(0).message));
@@ -321,7 +329,8 @@ private slots:
     }
 
     // A fixed rough cutoff above the threshold knob left a faint change in Color Match's statistics, which
-    // matched it away: a uniform +20/255 grey patch on a flat picture (a summed difference of 0.235) vanished.
+    // matched it away: a uniform +20/255 grey patch on a flat picture (a summed difference of 0.235, delta E about 8)
+    // vanished. Under a threshold of 6 it must stay.
     void aFaintChangeIsNotMatchedAway() {
         QTemporaryDir dir;
         Pixels original(W, H, 3, 102.0f / 255.0f);
@@ -330,7 +339,7 @@ private slots:
             for (int x = RX; x < RX + RW; ++x)
                 for (int c = 0; c < 3; ++c)
                     edited.at(x, y, c) = 122.0f / 255.0f;
-        check(run(dir, original, edited), edited, 0, "faint patch");
+        check(run(dir, original, edited, QJsonObject{{"change_threshold", 6}}), edited, 0, "faint patch");
     }
 
     // The face of an embedded instance keeps the manifest's bounds (a negative Margin would shrink the edit).
@@ -339,7 +348,7 @@ private slots:
         addBuiltinNodeTypes(registry);
         const NodeType *group = registry.nodeType("fugue/keep-unchanged");
         QVERIFY(group);
-        for (const auto &[knob, value] : {std::pair<const char *, int>{"margin", -5}, {"speck", -1}, {"close", -1}, {"blur", 0}, {"feather", 300}}) {
+        for (const auto &[knob, value] : {std::pair<const char *, double>{"margin", -5}, {"min_area", -1}, {"close", -1}, {"blur", -1}, {"feather", 300}, {"change_threshold", 0}}) {
             Document doc;
             Node instance;
             instance.type = group->id;
@@ -354,7 +363,48 @@ private slots:
         }
     }
 
-    // Desaturate weighs blue 0.072, so a blue-only change had to be about 0.55 to pass 0.04.
+    // Version 1 summed the channels because Desaturate weighed blue 0.072; in CIELAB a blue-only change moves b.
+    // A saved instance of 1.0.0 set threshold 0.12. Its workflow keeps running the definition it embeds; updating it
+    // to this version drops the value with the input (the update lists it as removed), and a file with only the type id
+    // is refused, never read as delta E 0.12.
+    void anOldThresholdIsDroppedOrRefused() {
+        Registry registry;
+        addBuiltinNodeTypes(registry);
+        const NodeType *group = registry.nodeType("fugue/keep-unchanged");
+        QVERIFY(group);
+        const Result<Document> library = loadLibraryGroup(*group);
+        QVERIFY(library.ok());
+        Document old;
+        old.groups.insert("fugue/keep-unchanged", *library->group("fugue/keep-unchanged"));
+        GroupDefinition &definition = old.groups["fugue/keep-unchanged"];
+        definition.version = *Version::parse("1.0.0");
+        for (GroupInput &input : definition.inputs)
+            if (input.name == QLatin1String("change_threshold"))
+                input.name = QStringLiteral("threshold");
+        Node instance;
+        instance.type = group->id;
+        instance.version = definition.version;
+        instance.inputs.insert("threshold", InputValue::literal(0.12));
+        old.graph.nodes.insert("keep", instance);
+        const GroupChanges changes = groupChanges(old, library.value(), "fugue/keep-unchanged", registry);
+        QVERIFY(changes.removedInputs.contains("threshold"));
+        QVERIFY(changes.addedInputs.contains("change_threshold"));
+        const Document updated = updateGroup(old, library.value(), "fugue/keep-unchanged", registry);
+        const Node &kept = updated.graph.nodes.value("keep");
+        QVERIFY(!kept.inputs.contains("threshold") && !kept.inputs.contains("change_threshold"));
+
+        Document bare;
+        Node plain = instance;
+        plain.version = group->version;
+        bare.graph.nodes.insert("keep", plain);
+        embedGroupTypes(bare, registry);
+        bool refused = false;
+        for (const Error &error : compile(bare, registry).errors())
+            refused |= error.severity == Error::Severity::Error && error.code == QLatin1String("unknown_input") &&
+                       error.input == QLatin1String("threshold");
+        QVERIFY(refused);
+    }
+
     void aChangeInBlueAloneIsCaught() {
         QTemporaryDir dir;
         const Pixels original = picture();
