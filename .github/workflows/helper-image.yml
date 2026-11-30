@@ -165,7 +165,7 @@ jobs:
         if: steps.plan.outputs.helper_from == 'main'
         # A block scalar: in a plain one, YAML reads " #" as the start of a comment and cuts the command at sed's pattern.
         run: |
-          echo "pins=$(grep -E '^(cmake|vulkan_sdk)_(version|sha256)=' bin/package-helper | sed 's/ #.*//' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "pins=$(grep -E '^(cmake|vulkan_sdk|onnxruntime)_(version|sha256)=' bin/package-helper | sed 's/ #.*//' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the tool downloads
         if: steps.plan.outputs.helper_from == 'main'

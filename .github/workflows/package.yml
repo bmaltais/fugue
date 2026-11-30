@@ -94,7 +94,8 @@ jobs:
         run: |
           export FUGUE_SKIP_CUDA=1
           source packaging/PKGBUILD
-          deps=("${depends[@]}" "${makedepends[@]}")
+          # makedepends_x86_64's `onnxruntime` is any variant (only its headers are used): the CPU one, not pacman's pick of the CUDA one.
+          deps=("${depends[@]}" "${makedepends[@]}" "${makedepends_x86_64[@]/#onnxruntime/onnxruntime-cpu}")
           pacman -S --noconfirm --needed base-devel ccache sudo "${deps[@]%%[<>=]*}"
 
       - name: Restore the compiler cache
@@ -143,8 +144,12 @@ jobs:
           cd dist
           ls -l
           sha256sum -- *.pkg.tar.zst | tee SHA256SUMS
-          for pkg in *.pkg.tar.zst; do pacman -Qip "$pkg" | grep -E '^(Name|Version|Depends On)'; done
+          for pkg in *.pkg.tar.zst; do pacman -Qip "$pkg" | grep -E '^(Name|Version|Depends On|Optional Deps)'; done
           pacman -Qlp -- *.pkg.tar.zst | grep -E 'bin/fugue|applications/fugue.desktop|icons/.*fugue|fugue-helper' | head
+          # The Vulkan helper has image.reconstruct (the 3D View): built with ONNX Runtime's headers, it names the function it opens the library by.
+          bsdtar -xOf fugue-[0-9]*-x86_64.pkg.tar.zst usr/lib/fugue/fugue-helper-vulkan >"$RUNNER_TEMP/helper" # a file: grep -q on a pipe would fail it under pipefail
+          grep -q OrtGetApiBase "$RUNNER_TEMP/helper" ||
+            { echo "::error::fugue-helper-vulkan was built without ONNX Runtime's headers: no 3D View"; exit 1; }
 
       - name: Compiler cache use
         if: always()

@@ -59,7 +59,7 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
 - **Build:** `FUGUE_HELPER_ONNXRUNTIME` (on by default) uses ONNX Runtime's headers when CMake finds them (`onnxruntime_cxx_api.h`;
   on Arch any of `onnxruntime-cuda`, `onnxruntime-cpu`, `onnxruntime-opt-rocm`). Only the headers: the helper links nothing of ONNX
   Runtime (`ORT_API_MANUAL_INIT`) and opens `libonnxruntime.so.1` itself on the first reconstruct or `describe` (dlopen; first
-  `$FUGUE_ONNXRUNTIME`, then beside the binary, then the system's). A host without the library runs everything else, and its
+  `$FUGUE_ONNXRUNTIME`, then beside the binary, then in its `lib/`, then the system's). A host without the library runs everything else, and its
   `describe` neither lists `image.reconstruct` nor gives `build.onnxruntime`. The library must be at least the headers' version.
 - **Device:** `auto` takes ONNX Runtime's CUDA provider when the library has it and it starts, else the processor; `cuda` refuses
   instead of falling back. The session lives for one job: the card is free for the next model. Arch's `onnxruntime-cuda` 1.29.0-3
@@ -71,11 +71,13 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
 - `src/reconstruct.h` holds the parts with no ONNX Runtime (the Pillow-exact resize, the camera, the points, the PLY, the reading
   of the `.onnx` protobuf); `test/reconstruct_test.cpp` tests them (`cmake --build build-helper-<backend> --target
   fugue-helper-reconstruct-test && ctest --test-dir build-helper-<backend> -R reconstruct`; CI runs it).
-- **Packaging:** the Arch package would list `onnxruntime` in `makedepends` (headers) and the three variants as `optdepends`. The
-  portable tarballs and the RunPod image are built in Ubuntu 22.04 without ONNX Runtime, so they have no reconstruct today: they
-  would need the headers in `bin/package-helper`'s container, and the image the CUDA 12 build of the same ONNX Runtime release
-  (`libonnxruntime.so.1`, `libonnxruntime_providers_cuda.so`, `libonnxruntime_providers_shared.so`) plus cuDNN 9 for CUDA 12. The
-  GB10 (aarch64, CUDA 13) has no prebuilt GPU ONNX Runtime: a CPU one runs it slowly, a GPU one is built from source.
+- **Packaging** ([docs/helper.md](../docs/helper.md#onnx-runtime-the-3d-view)): the Arch package builds with `onnxruntime` in
+  `makedepends_x86_64` (any variant: headers only) and lists `onnxruntime-cuda` and `onnxruntime-cpu` as `optdepends`; Arch Linux ARM
+  has no onnxruntime, so the aarch64 package's helper has no reconstruct. `bin/package-helper` builds every tarball (x86_64 and aarch64)
+  against ONNX Runtime 1.26.0's headers from Microsoft's NuGet package (pinned, sha256) and puts that release's CPU library in `lib/`:
+  reconstruct works out of the box on the processor (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26, against 2.6 s on a 3090). The RunPod image adds
+  the CUDA 12 build of 1.26.0 on NVIDIA's cuDNN runtime image, so a pod runs it on its card. 1.26 is the oldest library any target
+  loads (the last CUDA 12 build on NuGet); a newer one (Arch's 1.29, pip's 1.32) loads too.
 
 ## The seam
 
@@ -127,7 +129,8 @@ GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). Ope
 
 The Arch package cannot serve a paired host that runs Ubuntu on aarch64 (CUDA 13, sm_121). A release
 carries `fugue-helper-cuda-aarch64-linux.tar.zst` for it: the binary (it links the host's CUDA
-runtime and cuBLAS dynamically; unsigned) and `fugue-helper.service`, with its line in `SHA256SUMS`.
+runtime and cuBLAS dynamically; unsigned), `fugue-helper.service`, and ONNX Runtime's aarch64 CPU library in `lib/` for the 3D View
+(the helper looks in its `lib/`; `fugue pair` moves `lib/` with the binary), with its line in `SHA256SUMS`.
 `helper-tarballs.yml` builds it on an arm runner (`build-aarch64`) for each `v*` tag and for the rolling `helper-main`
 pre-release (each push to main that changes the helper; [docs/release.md](../docs/release.md)), beside the x86_64 tarballs; the
 aarch64 Arch package (`package.yml`'s `package-aarch64`) holds the Vulkan helper. By hand, on the host,
@@ -417,7 +420,7 @@ built helper and submits a job that names the blob.
 
 ## Container image
 
-`packaging/docker/helper.Dockerfile` builds the CUDA helper (x86_64, the portable architectures of `bin/package-helper`: sm_75, 86, 89, 120 with PTX for the rest) into an image for a rented GPU such as a RunPod pod (#735). The image never compiles the helper: it unpacks the CUDA tarball (`fugue-helper-cuda-x86_64-linux.tar.zst`) from `helper-dist/` in the build context and checks it against its `.sha256` and `--build-arg HELPER_SHA256=<hash>`. `bin/build-helper-image [tag]` makes the tarball with `bin/package-helper --container cuda` (or takes `FUGUE_HELPER_TARBALL=<file>`) and builds with docker or podman (`FUGUE_IMAGE_CPUS=0-3` limits a docker build's cores). `.github/workflows/helper-image.yml` publishes `ghcr.io/bmaltais/fugue-helper:<tag>` and `:latest` on a `v*` tag, with the digest in the release notes: it waits for the release to have the tarball, its `.sha256` and `SHA256SUMS`, checks the tarball against both and its build provenance (`gh attestation verify`: `helper-tarballs.yml` attests each tarball on a tag; an unattested one fails), pulls the base images again and rebuilds the runtime stage so apt packages are current. A manual run from main builds the tarball on the runner with the compiler and tool caches `helper-tarballs.yml` saves (restored here, never saved) and then the image. The layer cache (GitHub's, scope `helper-image`) is written only by a manual run from main and read by every build, so a tag build never writes a cache. The image holds the binary on `nvidia/cuda:12.9.1-runtime-ubuntu22.04` (pinned by digest), runs as the non-root user `fugue` (uid 10001), and has no GPU driver: the container runtime brings it.
+`packaging/docker/helper.Dockerfile` builds the CUDA helper (x86_64, the portable architectures of `bin/package-helper`: sm_75, 86, 89, 120 with PTX for the rest) into an image for a rented GPU such as a RunPod pod (#735). The image never compiles the helper: it unpacks the CUDA tarball (`fugue-helper-cuda-x86_64-linux.tar.zst`) from `helper-dist/` in the build context and checks it against its `.sha256` and `--build-arg HELPER_SHA256=<hash>`. `bin/build-helper-image [tag]` makes the tarball with `bin/package-helper --container cuda` (or takes `FUGUE_HELPER_TARBALL=<file>`) and builds with docker or podman (`FUGUE_IMAGE_CPUS=0-3` limits a docker build's cores). `.github/workflows/helper-image.yml` publishes `ghcr.io/bmaltais/fugue-helper:<tag>` and `:latest` on a `v*` tag, with the digest in the release notes: it waits for the release to have the tarball, its `.sha256` and `SHA256SUMS`, checks the tarball against both and its build provenance (`gh attestation verify`: `helper-tarballs.yml` attests each tarball on a tag; an unattested one fails), pulls the base images again and rebuilds the runtime stage so apt packages are current. A manual run from main builds the tarball on the runner with the compiler and tool caches `helper-tarballs.yml` saves (restored here, never saved) and then the image. The layer cache (GitHub's, scope `helper-image`) is written only by a manual run from main and read by every build, so a tag build never writes a cache. The image holds the binary on `nvidia/cuda:12.9.1-cudnn-runtime-ubuntu22.04` (pinned by digest), runs as the non-root user `fugue` (uid 10001), and has no GPU driver: the container runtime brings it. For `image.reconstruct` (the 3D View) it holds ONNX Runtime 1.26.0's CUDA 12 build (`libonnxruntime.so.1`, `libonnxruntime_providers_shared.so`, `libonnxruntime_providers_cuda.so` from Microsoft's NuGet package `Microsoft.ML.OnnxRuntime.Gpu.Linux`, pinned with its sha256; MIT, notices in `/usr/share/doc/fugue-helper/licenses/onnxruntime`) in `/opt/onnxruntime/lib`, on the loader's path; its CUDA provider needs cuDNN 9, which the cudnn image has (NVIDIA's image, NVIDIA's terms: Fugue redistributes no cuDNN file itself). The build fails when `ldd` finds a library of the helper or of the CUDA provider missing (other than the driver's `libcuda.so.1`). The cudnn image is about 0.7 GB bigger compressed than the plain runtime one (3.15 against 2.44 GB), and ONNX Runtime adds about 370 MB unpacked.
 
 ```sh
 docker run --rm --gpus all -p 8765:8765 \

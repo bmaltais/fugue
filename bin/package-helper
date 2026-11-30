@@ -37,6 +37,13 @@ vulkan_sdk_sha256=b7867d8ca658563813af666f34b93db87f1b1c7d9d69d97e924c210c7ba33e
 # Turing (75), Ampere (86), Ada (89) and Blackwell (120, CUDA 12.8 or newer), machine code; PTX of 75 for the rest.
 cuda_archs='75-real;86-real;89-real;120-real;75-virtual'
 glibc_floor=2.35
+# ONNX Runtime for image.reconstruct (helper/CMakeLists.txt FUGUE_HELPER_ONNXRUNTIME): Microsoft's NuGet package Microsoft.ML.OnnxRuntime, which
+# holds the C/C++ headers and the CPU library for linux-x64 and linux-arm64 (github.com/microsoft/onnxruntime's release tarballs answer 404
+# since 2026-11). The headers set the oldest library the helper takes (its C API version), so this is the oldest release any target needs:
+# 1.26 is the last with a CUDA 12 GPU build on NuGet (the RunPod image's, helper.Dockerfile), and Arch has 1.29. Every tarball carries that
+# release's CPU library in lib/, so the 3D View works without installing anything (on the processor); docs/helper.md.
+onnxruntime_version=1.26.0
+onnxruntime_sha256=50cc3772668f04b8373ad65a36793f94699bc4e818f6e691fc68f1578c38ce42
 
 die() { echo "package-helper: $*" >&2; exit 2; }
 
@@ -134,7 +141,7 @@ download() { # url sha256 file: kept in the tools folder, which CI caches; anoth
 install_tools() {
   export DEBIAN_FRONTEND=noninteractive
   # libssl-dev: its libssl.a and libcrypto.a are linked into the binary (fetch by source, helper/CMakeLists.txt and src/tls_trust.h)
-  local pkgs=(ca-certificates curl xz-utils zstd ccache patchelf make g++ binutils libssl-dev)
+  local pkgs=(ca-certificates curl xz-utils zstd unzip ccache patchelf make g++ binutils libssl-dev)
   [[ $backend == vulkan ]] && pkgs+=(libvulkan-dev) # the loader to link; the SDK has the newer headers and glslc
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null
@@ -148,6 +155,19 @@ install_tools() {
       "$vulkan_sdk_version/x86_64/bin" "$vulkan_sdk_version/x86_64/include" "$vulkan_sdk_version/x86_64/lib" "$vulkan_sdk_version/x86_64/share/cmake"
   fi
   cmake --version | head -1
+}
+
+# ONNX Runtime's headers and its CPU library for this machine, from the pinned NuGet package (a zip), into $1/include and $1/lib.
+fetch_onnxruntime() { # destination
+  local f dir=$1 rid
+  case $arch in x86_64) rid=linux-x64 ;; aarch64) rid=linux-arm64 ;; *) die "no ONNX Runtime for $arch" ;; esac
+  command -v unzip >/dev/null || die "unzip is needed to unpack ONNX Runtime's NuGet package"
+  f="$(download "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$onnxruntime_version/microsoft.ml.onnxruntime.$onnxruntime_version.nupkg" \
+    "$onnxruntime_sha256" "onnxruntime-$onnxruntime_version.nupkg")"
+  rm -rf "$dir" && mkdir -p "$dir/include" "$dir/lib"
+  unzip -q -j -o "$f" 'build/native/include/*' -d "$dir/include"
+  unzip -q -j -o "$f" "runtimes/$rid/native/libonnxruntime.so" LICENSE ThirdPartyNotices.txt -d "$dir/lib"
+  [[ -f $dir/include/onnxruntime_cxx_api.h && -f $dir/lib/libonnxruntime.so ]] || die "ONNX Runtime $onnxruntime_version: the package lacks its headers or $rid library"
 }
 
 # The libraries ldd finds, copied unmodified (the CUDA EULA lets applications redistribute only unmodified files)
@@ -222,6 +242,10 @@ cmake_args+=(-DFUGUE_HELPER_STATIC_OPENSSL=ON) # one binary for hosts with OpenS
 
 # Its own build folder: build-helper-<backend>/ is the native build that local GPU runs use.
 export FUGUE_HELPER_BUILD_DIR="$root/build-package-$backend"
+# ONNX Runtime's headers (image.reconstruct) and the library that goes in lib/; named, so a host's own headers are never picked up.
+ort="$FUGUE_HELPER_BUILD_DIR/onnxruntime-$onnxruntime_version"
+fetch_onnxruntime "$ort"
+cmake_args+=(-DFUGUE_HELPER_ONNXRUNTIME=ON -DFUGUE_ONNXRUNTIME_INCLUDE="$ort/include")
 # ccache's counters live in the restored folder; zero them so the stats below are this build's only.
 if command -v ccache >/dev/null; then ccache -z >/dev/null || true; fi # a stats reset never fails the build
 start=$SECONDS
@@ -236,10 +260,22 @@ dir="$stage/$name"
 mkdir -p "$dir" "$out"
 install -m755 "$bin" "$dir/fugue-helper-$backend"
 install -m644 "$root/helper/fugue-helper.service" "$dir/fugue-helper.service"
+# image.reconstruct: built in (the helper names the function it opens ONNX Runtime by), and ONNX Runtime's CPU library in lib/, where the
+# helper looks before the system's (helper/src/main.cpp onnxRuntime(); FUGUE_ONNXRUNTIME names another), and which `fugue pair` and
+# install.sh move with the binary. MIT; its notices travel with it.
+grep -q OrtGetApiBase "$bin" || die "$bin was built without ONNX Runtime's headers: no image.reconstruct"
+install -D -m644 "$ort/lib/libonnxruntime.so" "$dir/lib/libonnxruntime.so.1"
+mkdir -p "$dir/licenses"
+install -m644 "$ort/lib/LICENSE" "$dir/licenses/onnxruntime-LICENSE.txt"
+install -m644 "$ort/lib/ThirdPartyNotices.txt" "$dir/licenses/onnxruntime-ThirdPartyNotices.txt"
+if missing="$(env -u LD_LIBRARY_PATH ldd "$dir/lib/libonnxruntime.so.1" | awk '/not found/ {print $1}')" && [[ -n $missing ]]; then
+  die "libonnxruntime.so.1 needs libraries nothing provides: $missing"
+fi
 
 if [[ $arch == x86_64 ]]; then
   strip --strip-unneeded "$dir/fugue-helper-$backend"
   check_glibc "$dir/fugue-helper-$backend"
+  check_glibc "$dir/lib/libonnxruntime.so.1"
   # libgomp (OpenMP, ggml's CPU threads) is bundled for all three: a minimal host lacks it. GPLv3 with the GCC Runtime
   # Library Exception, which allows this; its notice travels with it.
   mkdir -p "$dir/licenses"
@@ -254,6 +290,8 @@ lib/ holds libgomp (GCC's OpenMP runtime, libgomp-copyright.txt) and the CUDA ru
 libcublasLt) of the CUDA Toolkit, unmodified, as Attachment A of the NVIDIA CUDA Toolkit EULA (NVIDIA-CUDA-EULA.txt, 2.2
 and 2.6) lets applications distribute them. The GPU driver (libcuda.so.1) is never included: it comes from the host.
 The binary has OpenSSL linked in (Apache-2.0: OpenSSL-LICENSE-Apache-2.0.txt, OpenSSL-copyright.txt).
+lib/libonnxruntime.so.1 is ONNX Runtime $onnxruntime_version's CPU build, unmodified, from Microsoft's NuGet package
+Microsoft.ML.OnnxRuntime (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt).
 EOF
       ;;
     vulkan | cpu) bundle_libs "$bin" "$dir/lib" libgomp.so ;;

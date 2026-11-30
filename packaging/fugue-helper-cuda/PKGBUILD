@@ -30,6 +30,10 @@ depends=(
   'nvidia-utils' # libcuda.so.1, the driver's half of CUDA
   'ca-certificates' # the CA bundle `fetch` trusts; OpenSSL itself is linked into the binary (docs/helper.md, OpenSSL)
 )
+# image.reconstruct (the 3D View node): the binary opens libonnxruntime.so.1 at run time. The tarball's own CPU copy (lib/) is left out
+# here, so Arch's library (CUDA or CPU) is the one found; the binary takes ONNX Runtime 1.26 or newer (bin/package-helper).
+optdepends=('onnxruntime-cuda: the 3D View node reconstructs a photo on this card'
+            'onnxruntime-cpu: the 3D View node reconstructs a photo on the processor, slower')
 # The CUDA licence lets an application redistribute its libraries only unmodified: no stripping.
 options=('!debug' '!strip' '!lto')
 noextract=('fugue-helper-cuda-x86_64-linux.tar.zst') # unpacked in package(), without the top folder
@@ -44,7 +48,8 @@ package() {
   cd "$srcdir/t"
   install -Dm755 fugue-helper-cuda "$dest/fugue-helper-cuda"
   # lib/ beside the binary: its RUNPATH is $ORIGIN/lib. Not /usr/lib: these files must not shadow or replace a system CUDA's.
-  install -Dm644 -t "$dest/lib" lib/*
-  install -Dm644 -t "$licenses" licenses/*
+  find lib -maxdepth 1 -type f ! -name 'libonnxruntime*' -exec install -Dm644 -t "$dest/lib" {} +
+  # Not ONNX Runtime's notices: its library is not in this package (above).
+  find licenses -maxdepth 1 -type f ! -name 'onnxruntime-*' -exec install -Dm644 -t "$licenses" {} +
   install -Dm644 "$startdir/../../LICENSE" "$licenses/LICENSE"
 }
