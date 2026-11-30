@@ -143,7 +143,9 @@ helper opens at run time (`FUGUE_ONNXRUNTIME`, then beside the binary, then `lib
   `bin/package-helper` and `helper.Dockerfile` together.
 - **Why the CPU build in the tarballs.** The GPU build adds about 370 MB unpacked (its CUDA provider alone is 344 MB) and needs cuDNN 9
   (about 1 GB more), which few hosts outside Arch have; a reconstruct is one run per photo (the node keeps the cloud), so the processor's
-  half a minute is acceptable. The CPU library adds about 23 MB unpacked (aarch64: 20 MB). A user with a GPU build of ONNX Runtime (1.26 or
+  minute is acceptable (1.26.0's CPU build on a 12-thread Ryzen 5 5600X: 50 to 90 s with other work running, 2026-11-30; 1.32's took
+  24 to 57 s in the same runs). The CPU library adds about 7 MB to each tarball's download and 23 MB unpacked (aarch64: 6.6 MB and 20 MB); the CUDA tarball built
+  with it on 2026-11-30 was 627 MB. A user with a GPU build of ONNX Runtime (1.26 or
   newer, with cuDNN 9) points `FUGUE_ONNXRUNTIME` at its `libonnxruntime.so.1`; Device `auto` then runs on the card.
 - **cuDNN.** NVIDIA's cuDNN licence (Supplement) lets an application redistribute the runtime `.so` files, unmodified and incorporated in the
   application. Fugue ships none: the tarballs use the processor, and the RunPod image takes cuDNN from NVIDIA's own image.

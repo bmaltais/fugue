@@ -75,7 +75,7 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
   `makedepends_x86_64` (any variant: headers only) and lists `onnxruntime-cuda` and `onnxruntime-cpu` as `optdepends`; Arch Linux ARM
   has no onnxruntime, so the aarch64 package's helper has no reconstruct. `bin/package-helper` builds every tarball (x86_64 and aarch64)
   against ONNX Runtime 1.26.0's headers from Microsoft's NuGet package (pinned, sha256) and puts that release's CPU library in `lib/`:
-  reconstruct works out of the box on the processor (about 25 s a photo on 12 cores, against 2.6 s on a 3090). The RunPod image adds
+  reconstruct works out of the box on the processor (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26, against 2.6 s on a 3090). The RunPod image adds
   the CUDA 12 build of 1.26.0 on NVIDIA's cuDNN runtime image, so a pod runs it on its card. 1.26 is the oldest library any target
   loads (the last CUDA 12 build on NuGet); a newer one (Arch's 1.29, pip's 1.32) loads too.
 
