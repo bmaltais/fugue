@@ -45,6 +45,42 @@ private slots:
         QCOMPARE(reason.explain(generic), generic); // spent
     }
 
+    // #805: an upscale that ran out of GPU memory failed with "line 15, column 13: line 10, column 12: upscale failed".
+    void programPositionsAreDroppedFromAMessage() {
+        QCOMPARE(withoutProgramPositions("line 15, column 13: line 10, column 12: upscale failed"), std::string("upscale failed"));
+        QCOMPARE(withoutProgramPositions("line 38, column 17: cannot load component from 'x'"), std::string("cannot load component from 'x'"));
+        QCOMPARE(withoutProgramPositions("no positions here"), std::string("no positions here"));
+        QCOMPARE(withoutProgramPositions("the file baseline 3 is missing, line 4"), std::string("the file baseline 3 is missing, line 4"));
+        QCOMPARE(withoutProgramPositions("line x, column 2: kept"), std::string("line x, column 2: kept"));
+    }
+
+    void aMemoryShortageLineIsRecognisedEvenFromAWarning() {
+        const std::string line = "execution engine cannot make enough memory available: not enough memory on CUDA0: need 1808.00 MB device"
+                                 " / 1360.00 MB budget, available 625.13 MB device / unlimited budget --- execution_engine.cpp:1046\n";
+        QVERIFY(isMemoryShortage(line));
+        QVERIFY(isMemoryShortage("cudaMalloc failed: out of memory"));
+        QVERIFY(!isMemoryShortage("upscaler compute failed"));
+        EngineReason reason;
+        reason.recordWarning("a harmless warning --- a.cpp:1\n");
+        QVERIFY(reason.shortage().empty());
+        reason.recordWarning(line);
+        reason.record("upscaler compute failed --- image_upscale.cpp:124\n"); // the last error line does not hide it
+        QVERIFY(reason.shortage().find("need 1808.00 MB device") != std::string::npos);
+        QVERIFY(reason.shortage().find("---") == std::string::npos);
+        reason.reset();
+        QVERIFY(reason.shortage().empty());
+    }
+
+    void anUpscaleTriedAgainAfterOutOfMemoryUsesASmallerTile() {
+        QCOMPARE(smallerUpscaleTile(512), int64_t(256));
+        QCOMPARE(smallerUpscaleTile(0), int64_t(256)); // the engine's own 512
+        QCOMPARE(smallerUpscaleTile(2048), int64_t(1024));
+        QCOMPARE(smallerUpscaleTile(200), int64_t(96));
+        QCOMPARE(smallerUpscaleTile(100), int64_t(64));
+        QCOMPARE(smallerUpscaleTile(64), int64_t(64)); // no smaller one
+        QCOMPARE(smallerUpscaleTile(32), int64_t(64)); // never under the least
+    }
+
     void aLongReasonIsCutAndASettingLikeTokenizerPathIsRefused() {
         const std::string generic = "cannot load component from 'x'";
         const std::string text = withEngineReason(generic, std::string(5000, 'a'));

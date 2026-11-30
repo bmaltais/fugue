@@ -1662,6 +1662,38 @@ private slots:
         QCOMPARE(reads, 5);
     }
 
+    // #805: the helper's upscale ran out of GPU memory (a card shared with another program) and said so as out_of_memory,
+    // not node_failed: the scheduler drops the least recently used resident model and sends the job again.
+    void aJobThatRunsOutOfMemoryIsSentAgainAfterADrop() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        world.models.put("old");
+        Run run(world.graph(generateGraph("a cat")), world.folder(), world.environment());
+        run.start();
+        QTRY_COMPARE(provider->jobs().size(), 1);
+        provider->fail(provider->jobs().at(0), makeError("out_of_memory", "upscale: the GPU ran out of memory (need 836 MB, available 697 MB)"));
+        QTRY_COMPARE(provider->jobs().size(), 2);
+        QVERIFY(!world.models.contains("old"));
+        provider->finish(provider->jobs().at(1), picture);
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+    }
+
+    void aJobThatRunsOutOfMemoryWithNothingToDropFailsWithTheCodeAndTheNumbers() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        Run run(world.graph(generateGraph("a cat")), world.folder(), world.environment());
+        run.start();
+        QTRY_COMPARE(provider->jobs().size(), 1);
+        provider->fail(provider->jobs().at(0), makeError("out_of_memory", "upscale: the GPU ran out of memory (need 836 MB, available 697 MB)"));
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Failed);
+        const Error error = run.outcome().errors.first();
+        QCOMPARE(error.code, QStringLiteral("out_of_memory"));
+        QVERIFY2(error.message.contains("available 697 MB") && !error.message.contains("column"), qPrintable(error.message));
+        QCOMPARE(provider->jobs().size(), 1);
+    }
+
     void anItemOutOfMemoryIsTriedAgainAloneAndTheNodeKeepsItsInstance() {
         World world;
         const auto provider = world.provider("This machine", {"flux"});
