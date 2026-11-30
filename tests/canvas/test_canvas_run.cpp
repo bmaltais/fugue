@@ -3176,6 +3176,9 @@ echo '{"outputs": {"text": "painted"}}'
         QVERIFY(r.app.open());
         r.app.key(Qt::Key_Return, Qt::ControlModifier);
         QTRY_COMPARE(r.jobs().size(), 1); // gen waits on the fake provider: the run is registered and going
+        // The run's own events for gen (node.running and its first progress) come from the run thread: wait until they have landed,
+        // so a late one cannot reset the item the scripted events below set (seen on a slower aarch64 runner).
+        QTRY_COMPARE(r.state("gen"), QStringLiteral("running"));
         const QString run = r.runs->runs().first();
         const auto feed = [&](const QJsonObject &event) { emit r.service->event(run, event); };
         const auto states = [&] {
