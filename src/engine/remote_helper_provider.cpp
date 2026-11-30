@@ -1272,6 +1272,8 @@ void RemoteHelperProvider::downloadBlob(const QString &blob, qint64 size, const 
                                                                 : QString();
         if (!failed.isEmpty()) {
             QFile::remove(path);
+            if (status == 0) // no answer at all (a session that ended under the request, a host gone): unreachable, as for every other request (parse)
+                return reply(Result<QString>(unreachable(QStringLiteral("cannot reach it: %1.").arg(failed))));
             return reply(Result<QString>(makeError(status == 404 ? QStringLiteral("blob_missing") : QStringLiteral("node_failed"),
                                                    QStringLiteral("Cannot fetch the kept file %1 from %2: %3.").arg(blob.left(12), m_options.where, failed))));
         }

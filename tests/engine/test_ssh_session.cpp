@@ -577,6 +577,9 @@ private slots:
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         ::kill(pids.first().toInt(), SIGKILL);
         FUGUE_WAIT_COMPARE(helperPids(), 0, 3000);
+        // The helper being gone is not the session being seen as ended: wait for the condition the test is about.
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        FUGUE_WAIT_VERIFY(!session->current().has_value(), 3000);
         const int before = int(host.server.requests().size());
         const Result<QString> got = await<QString>([&](Reply<QString> r) { provider->downloadBlob(QString(64, QLatin1Char('a')), 10, path(QStringLiteral("out/x")), r); });
         QVERIFY(!got.ok());
