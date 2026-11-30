@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import Fugue
 
 // The scroll bar of every list and panel that can overflow: attach it as
@@ -13,7 +14,11 @@ import Fugue
 // (below): Qt's own wheel handling of a Flickable does not hear the wheel as the owner's Wayland
 // session sends it (a device of type TouchPad, no scroll phase, an angle of 120 and a pixel delta
 // of 15 per notch), so the wheel did not scroll any list or panel.
-ScrollBar {
+// It is built on the template, not the Material ScrollBar: Material's states fade the thumb and the
+// track in when the bar shows and, 2.45 s after it hides, out again. That wrote opacity 1 to the
+// track at rest (it shows only while hovered, below) and woke a 2.45 s animation in every hidden
+// bar of the window each time a list's size settled after open (#823).
+T.ScrollBar {
     id: bar
     objectName: "fugueScrollBar"
     required property CanvasLook look // App.theme.look
@@ -39,7 +44,8 @@ ScrollBar {
     // (`list.ScrollBar.vertical.inset`): no row, key chip or button ever sits under the bar.
     readonly property real inset: visible && hostPadding < breadth ? (vertical ? width : height) : 0
 
-    policy: size < 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+    policy: size < 1 ? T.ScrollBar.AlwaysOn : T.ScrollBar.AlwaysOff
+    visible: policy !== T.ScrollBar.AlwaysOff
     minimumSize: (vertical ? height : width) > 0 ? Math.min(1, minThumb / (vertical ? height : width)) : 0
     // Below the 24px floor on purpose: the bar is a gutter along an edge, and its press target is
     // the whole gutter; wheel and keys remain the main way to scroll.

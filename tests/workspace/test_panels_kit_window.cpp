@@ -59,7 +59,6 @@ class TestPanelsKitWindow : public QObject {
         app.commands.trigger("area.split-row");
         QTRY_VERIFY(named(app, "areaHost"));
         app.canvas->forceActiveFocus(); // a field's blinking cursor is a frame of its own
-        QTest::mouseMove(app.window, QPoint(500, 500));
         const int frames = test_support::framesOnceSettled(app.window);
         QVERIFY2(frames >= 0, "the window never stopped drawing");
         QCOMPARE(frames, 0);
