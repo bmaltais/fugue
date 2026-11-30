@@ -2829,6 +2829,7 @@ int serveHttp(int argc, char **argv) {
     if (blobs.enabled()) {
         server.setBlobs(&blobs);
         server.setModelUploads(&modelUploads);
+        fetcher.setUploadsServed(true); // `models` says a model upload is taken only when its routes exist
     } else {
         std::fprintf(stderr, "fugue-helper: cannot use %s for uploads, so job inputs come inline only\n", blobDir.empty() ? "(no folder)" : blobDir.c_str());
     }

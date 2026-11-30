@@ -262,7 +262,7 @@ curl_url="http://127.0.0.1:$cport/fugue/v1"
   --fetch-test-base "http://127.0.0.1:$fport" 2>"$work/log2" &
 cpid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "$curl_url/describe" && break; sleep 0.1; done
-check "--cache: describe lists fetch" "models fetch upload blob job_refs" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
+check "--cache: describe lists fetch" "models fetch upload blob upload_model job_refs" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/describe" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["operations"]))')"
 check "--cache: models says it can fetch" True "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["fetch"]["enabled"])')"
 check "fetch without the key: 401" 401 "$(code -X POST -d '{}' "$curl_url/fetch")"
 fetchbody() { echo "{\"name\":\"$1\",\"source\":\"$2\",\"sha256\":\"$3\",\"size\":$4}"; }
@@ -275,15 +275,38 @@ check "a status of no download: 404" 404 "$(code "${auth[@]}" -X POST -d '{"name
 fstate() { curl -s "${auth[@]}" -X POST -d "{\"name\":\"$1\"}" "$curl_url/fetch_status" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("state") or d["error"]["code"], d.get("error", {}).get("code", ""))'; }
 fwait() { local st=""; for _ in $(seq 100); do st="$(fstate "$1")"; case $st in queued*|running*) sleep 0.1;; *) break;; esac; done; echo "$st"; }
 check "a fetch with the wrong hash is queued" 200 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/wrong.safetensors "$fsrc" "$(printf '%064d' 0)" 200000)" "$curl_url/fetch")"
-check "... and fails on the hash, leaving nothing" "failed fetch_hash_mismatch none" "$(fwait vae/wrong.safetensors) $(ls "$work/cache/vae" 2>/dev/null | grep -c . | sed 's/^0$/none/')"
+check "... and fails on the hash, leaving nothing" "failed fetch_hash_mismatch none" "$(fwait vae/wrong.safetensors) $(n=0; for f in "$work"/cache/vae/*; do [[ -e $f ]] && n=$((n + 1)); done; ((n)) && echo "$n" || echo none)"
 check "a good fetch is queued" 200 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/fetched.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
 check "... and arrives" "done " "$(fwait vae/fetched.safetensors)"
 check "... byte for byte" yes "$(cmp -s "$work/srv/fetched.safetensors" "$work/cache/vae/fetched.safetensors" && echo yes || echo no)"
 check "... and is listed with its hash" "$fsha" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print([m for m in json.load(sys.stdin)["models"] if m["name"]=="vae/fetched.safetensors"][0]["sha256"])')"
-check "the same file at its name again is done at once" done "$(curl -s "${auth[@]}" -X POST -d "$(fetchbody vae/fetched.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+check "the same file at its name again is done at once" "done" "$(curl -s "${auth[@]}" -X POST -d "$(fetchbody vae/fetched.safetensors "$fsrc" "$fsha" 200000)" "$curl_url/fetch" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
 check "a pickle file is refused: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody vae/m.pt "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
 check "a name with a control character: 400" 400 "$(code "${auth[@]}" -X POST -d "$(fetchbody 'vae/a\u0001.safetensors' "$fsrc" "$fsha" 200000)" "$curl_url/fetch")"
 check "a fetched model is in the manifest only" yes "$(python3 -c 'import json,sys; print("yes" if list(json.load(open(sys.argv[1]))) == ["vae/fetched.safetensors"] else "no")' "$work/cache/.fetched.json")"
+# A model upload (#756): the bytes are sent in two chunks into the cache's .parts, never shown in models until upload_end checks
+# them; a name outside the cache, a sha that does not match and a name already taken are refused.
+head -c 300000 /dev/urandom > "$work/up.safetensors"
+usha=$(sha256sum "$work/up.safetensors" | cut -d' ' -f1)
+ubody() { printf '{"sha256":"%s","size":%s,"kind":"model","name":"%s"}' "$1" "$2" "$3"; }
+ucode() { curl -s "${auth[@]}" -X POST -d "$1" "$curl_url/upload_begin" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("error",{}).get("code") or d["state"])'; }
+check "a model upload outside the cache is refused" 400 "$(code "${auth[@]}" -X POST -d "$(ubody "$usha" 300000 ../escape.safetensors)" "$curl_url/upload_begin")"
+check "a model upload with an absolute name is refused" 400 "$(code "${auth[@]}" -X POST -d "$(ubody "$usha" 300000 /tmp/escape.safetensors)" "$curl_url/upload_begin")"
+check "a model upload over a name already there is refused" fetch_exists "$(ucode "$(ubody "$usha" 300000 vae/fetched.safetensors)")"
+check "a model upload begins" receiving "$(ucode "$(ubody "$usha" 300000 vae/up.safetensors)")"
+head -c 100000 "$work/up.safetensors" > "$work/up.1"
+tail -c +100001 "$work/up.safetensors" > "$work/up.2"
+check "... its first chunk" 100000 "$(curl -s "${auth[@]}" -H 'Content-Type: application/octet-stream' --data-binary @"$work/up.1" "$curl_url/upload_chunk?id=model-$usha&offset=0" | python3 -c 'import json,sys; print(json.load(sys.stdin)["received"])')"
+check "... a chunk at the wrong offset: 409" 409 "$(code "${auth[@]}" -H 'Content-Type: application/octet-stream' --data-binary @"$work/up.2" "$curl_url/upload_chunk?id=model-$usha&offset=5")"
+check "... not listed while partial" no "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print("yes" if any(m["name"]=="vae/up.safetensors" for m in json.load(sys.stdin)["models"]) else "no")')"
+check "... its second chunk" 300000 "$(curl -s "${auth[@]}" -H 'Content-Type: application/octet-stream' --data-binary @"$work/up.2" "$curl_url/upload_chunk?id=model-$usha&offset=100000" | python3 -c 'import json,sys; print(json.load(sys.stdin)["received"])')"
+check "... ends done" "done" "$(curl -s "${auth[@]}" -X POST -d "{\"id\":\"model-$usha\"}" "$curl_url/upload_end" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+check "... byte for byte in the cache" yes "$(cmp -s "$work/up.safetensors" "$work/cache/vae/up.safetensors" && echo yes || echo no)"
+check "... and listed with its hash" "$usha" "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/models" | python3 -c 'import json,sys; print([m for m in json.load(sys.stdin)["models"] if m["name"]=="vae/up.safetensors"][0]["sha256"])')"
+check "the same content at its name again is done at once" "done" "$(ucode "$(ubody "$usha" 300000 vae/up.safetensors)")"
+bad=$(printf '%064d' 0)
+check "a model upload whose bytes do not match its sha" upload_hash_mismatch "$(ucode "$(ubody "$bad" 1000 vae/bad.safetensors)" >/dev/null; head -c 1000 /dev/zero | curl -s "${auth[@]}" -H 'Content-Type: application/octet-stream' --data-binary @- "$curl_url/upload_chunk?id=model-$bad&offset=0" >/dev/null; curl -s "${auth[@]}" -X POST -d "{\"id\":\"model-$bad\"}" "$curl_url/upload_end" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
+check "... leaves no file and no part" "no 0" "$( [[ -e $work/cache/vae/bad.safetensors ]] && echo yes || echo no) $(n=0; for f in "$work/cache/.parts/up-$bad"*; do [[ -e $f ]] && n=$((n + 1)); done; echo "$n")"
 # Startup refusals: a cache that is or holds a models folder (its eviction could remove the person's files), a test base that is not
 # loopback, a --fetch-hosts that is an IP address or a single label.
 refused() { if "$helper" --serve-http --listen 127.0.0.1 --port $((20000 + RANDOM % 20000)) --key-file "$work/key" "$@" 2>/dev/null; then echo started; else echo refused; fi; }
@@ -295,4 +318,4 @@ check "--fetch-hosts with a single label is refused" refused "$(timeout 5 bash -
 check "the status lists the cache" yes "$(curl -s "${auth[@]}" -X POST -d '{}' "$curl_url/fetch_status" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("yes" if d["cache"]["enabled"] and d["fetches"] else "no")')"
 kill "$cpid" "$srvpid" 2>/dev/null || true
 
-((failures == 0)) && echo "all passed" || { echo "$failures failed"; exit 1; }
+if ((failures == 0)); then echo "all passed"; else echo "$failures failed"; exit 1; fi

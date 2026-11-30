@@ -173,7 +173,11 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
                                 standInRefused
                                     ? QStringLiteral("The host's own file of that name cannot stand in for the workflow's: this computer or another host also reads the "
                                                      "workflow's file. Put the workflow's file on the host, or run every node that reads it there (Run on).")
-                                : plan.allDownloadable() && (fetches || uploads) && !fetchMissing.offered
+                                : plan.allDownloadable() && uploads && !fetchMissing.offered
+                                    ? QStringLiteral("Run it with `fugue run <workflow> --on <host> --upload-missing`, which sends the file from this computer"
+                                                     "%1, or put the file on the host, or choose another place for the nodes (Run on).")
+                                          .arg(fetches ? QStringLiteral(" (add --fetch-missing for the models it can download)") : QString())
+                                : plan.allDownloadable() && fetches && !fetchMissing.offered
                                     ? QStringLiteral("Get the models onto the host first (`fugue model get <workflow> --on <host>`), or choose another place for the nodes (Run on).")
                                 : plan.allDownloadable() && !fetches && !uploads
                                     ? QStringLiteral("Run again with --use-host-files to use the host's own file of that name, or put the workflow's file there.")

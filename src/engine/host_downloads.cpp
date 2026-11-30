@@ -503,12 +503,20 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
         if (!found) {
             item.why = QStringLiteral("Fugue doesn't know where to download it.");
             item.unknownSource = true;
-            // The file is here and the host takes a model sent to it: the question offers the upload (#756).
-            if (lookup.uploadOffer && !item.localPath.isEmpty() && item.size > 0 && !item.hostName.isEmpty()) {
-                const UploadOffer offer = lookup.uploadOffer(item.host, item.size);
-                item.uploadable = offer.ok;
-                item.uploadSpeed = offer.speed;
-                item.uploadPersists = offer.persists;
+            // The file is here and the host takes a model sent to it: the question offers the upload (#756). The size shown is the file's own.
+            if (lookup.uploadOffer && !item.localPath.isEmpty() && !item.hostName.isEmpty() && (here->size > 0 || item.size > 0)) {
+                const qint64 fileSize = here->size > 0 ? here->size : item.size;
+                // The workflow pins a hash: only the file with that hash is sent, never one that merely has the name. Checked here when the hash can
+                // be had (remembered, or read now); else the upload refuses before its first byte (runHostDownloads).
+                const QString actual = !baseHash.isEmpty() && lookup.localHash ? lookup.localHash(item.localPath) : QString();
+                if (!baseHash.isEmpty() && !actual.isEmpty() && withPrefix(actual).compare(baseHash, Qt::CaseInsensitive) != 0) {
+                    item.why = QStringLiteral("the file on this computer named %1 is not the workflow's file (its hash differs), so it is not sent.").arg(item.model);
+                } else if (const UploadOffer offer = lookup.uploadOffer(item.host, fileSize); offer.ok) {
+                    item.uploadable = true;
+                    item.size = fileSize;
+                    item.uploadSpeed = offer.speed;
+                    item.uploadPersists = offer.persists;
+                }
             }
         } else {
             item.source = found->url;
@@ -610,6 +618,10 @@ Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstan
                                                     QStringLiteral("%1 could not be read to check the %2.").arg(item.localPath, sending ? QStringLiteral("upload") : QStringLiteral("download")))};
             hashes.save();
         }
+        if (sending && !item.baseHash.isEmpty() && withPrefix(sha256).compare(item.baseHash, Qt::CaseInsensitive) != 0)
+            return Errors{makeError(QStringLiteral("upload_failed"),
+                                    QStringLiteral("%1 on this computer is not the file the workflow names (its hash differs), so it was not sent to %2.").arg(item.localPath, item.host),
+                                    QStringLiteral("Put the workflow's file there, or choose another place for the node (Run on)."))};
         now.stage = sending ? QStringLiteral("uploading") : QStringLiteral("fetching");
         now.received = 0;
         now.total = size;

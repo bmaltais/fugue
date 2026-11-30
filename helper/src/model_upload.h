@@ -75,21 +75,27 @@ public:
             have = 0;
         }
         bool done = false;
-        if (const json refused = m_fetcher.checkUpload(name, sha, size, have, done); !refused.is_null())
+        uint64_t owed = 0; // the room reserved for what is still to come; every way out of here gives it back or hands it to the upload
+        if (const json refused = m_fetcher.checkUpload(name, sha, size, have, done, owed); !refused.is_null())
             return refused;
         if (done)
             return answer(id, "done", size, size);
         upload = std::make_shared<Upload>();
+        upload->owed = owed;
         upload->sha = sha;
         upload->name = name;
         upload->size = size;
         std::lock_guard<std::mutex> one(upload->mutex); // a request for this upload waits for the part to be read again
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (const auto found = m_uploads.find(id); found != m_uploads.end())
+            if (const auto found = m_uploads.find(id); found != m_uploads.end()) {
+                m_fetcher.releaseOwed(upload->owed);
                 return answer(id, "receiving", found->second->received, size); // another begin of the same content came first
-            if (m_uploads.size() >= m_openMost && !freeSlot())
+            }
+            if (m_uploads.size() >= m_openMost && !freeSlot()) {
+                m_fetcher.releaseOwed(upload->owed);
                 return error("upload_busy", std::to_string(m_uploads.size()) + " uploads are under way; finish or cancel one first");
+            }
             upload->touched = std::chrono::steady_clock::now();
             m_uploads[id] = upload;
         }
@@ -97,6 +103,7 @@ public:
         if (have > 0 && !hashPart(sha, have, upload->hash)) {
             upload->hash = Sha256();
             m_fetcher.dropUploadPart(sha);
+            m_fetcher.reserveMore(upload->owed, have); // its bytes are owed again
             have = 0;
         }
         upload->received = have;
@@ -130,7 +137,7 @@ public:
         }
         upload->hash.update(reinterpret_cast<const unsigned char *>(bytes.data()), bytes.size());
         upload->received = received + bytes.size();
-        m_fetcher.uploadBytes(bytes.size());
+        m_fetcher.uploadBytes(bytes.size(), upload->owed);
         touch(upload);
         return answer(id, "receiving", upload->received, upload->size, false);
     }
@@ -145,8 +152,16 @@ public:
     json end(const json &body) override {
         const std::string id = body.value("id", std::string());
         const std::shared_ptr<Upload> upload = find(id);
-        if (!upload)
+        if (!upload) { // ended already (its answer was lost): the file is in place with that content
+            const std::string sha = owns(id) ? digestOf(id.substr(6)) : std::string();
+            uint64_t size = 0;
+            if (!sha.empty()) {
+                const std::string name = m_fetcher.placedName(sha, size);
+                if (!name.empty())
+                    return {{"id", id}, {"state", "done"}, {"name", name}, {"size", size}};
+            }
             return noUpload(id);
+        }
         std::lock_guard<std::mutex> one(upload->mutex);
         if (upload->gone)
             return noUpload(id);
@@ -161,7 +176,10 @@ public:
             return error("upload_hash_mismatch", "the bytes sent hash to " + got + ", not " + upload->sha + "; the upload is removed, send it again");
         }
         if (const auto failed = m_fetcher.placeUpload(upload->name, upload->sha, upload->size); !failed.first.empty()) {
-            m_fetcher.dropUploadPart(upload->sha);
+            // A name taken or a bad name will not pass: the part goes. Anything else (a full disk, a mount) may: the whole part stays, and
+            // begin and end again place it without sending a byte.
+            if (failed.first == "fetch_exists" || failed.first == "input_invalid")
+                m_fetcher.dropUploadPart(upload->sha);
             return error(failed.first, failed.second);
         }
         return {{"id", id}, {"state", "done"}, {"name", upload->name}, {"size", upload->size}};
@@ -170,8 +188,13 @@ public:
     json cancel(const json &body) override {
         const std::string id = body.value("id", std::string());
         const std::shared_ptr<Upload> upload = find(id);
-        if (!upload)
-            return noUpload(id);
+        if (!upload) { // none open (it lost its slot, the helper restarted, or the cancel came first): its part, if any, is not wanted
+            const std::string sha = owns(id) ? digestOf(id.substr(6)) : std::string();
+            if (sha.empty())
+                return noUpload(id);
+            m_fetcher.dropUploadPart(sha);
+            return {{"id", id}, {"state", "cancelled"}};
+        }
         std::lock_guard<std::mutex> one(upload->mutex);
         if (!upload->gone) {
             drop(upload);
@@ -185,6 +208,7 @@ private:
         std::mutex mutex; // one chunk, or the end, at a time
         std::string sha, name;
         uint64_t size = 0;
+        uint64_t owed = 0; // room reserved in the cache for the bytes still to come
         std::atomic<uint64_t> received{0};
         Sha256 hash;
         std::chrono::steady_clock::time_point touched;
@@ -268,12 +292,14 @@ private:
         if (!one.owns_lock())
             return false; // a chunk is being written: it is not idle
         oldest->gone = true;
+        m_fetcher.releaseOwed(oldest->owed);
         m_uploads.erase(kPrefix + oldest->sha);
         return true;
     }
     void drop(const std::shared_ptr<Upload> &upload) {
         std::lock_guard<std::mutex> lock(m_mutex);
         upload->gone = true;
+        m_fetcher.releaseOwed(upload->owed);
         m_uploads.erase(kPrefix + upload->sha);
     }
 

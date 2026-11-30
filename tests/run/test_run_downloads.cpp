@@ -875,6 +875,44 @@ private slots:
         QCOMPARE(sent, 0);
     }
 
+    // #756: the workflow pins a hash, and the file here with that name has another: it is not offered, nothing leaves this computer.
+    void aSameNamedFileWithAnotherHashIsNotOffered() {
+        const QString local = QStringLiteral("sha256:") + QString(64, 'd');
+        SourceLookup lookup = lookupOf({});
+        lookup.local = [](const QJsonObject &) -> std::optional<LocalModel> { return LocalModel{QStringLiteral("/models/mine.safetensors"), 777}; };
+        lookup.uploadOffer = [](const QString &, qint64) { return UploadOffer{true, -1, 1}; };
+        lookup.localHash = [&local](const QString &) { return local; };
+        HostDownloadPlan other = planHostDownloads({need(handleOf("mine.safetensors", kHash, 1234))}, lookup);
+        QVERIFY(!other.items.first().uploadable);
+        QVERIFY(other.items.first().why.contains("hash differs"));
+        QVERIFY(!other.allDownloadable());
+        lookup.localHash = [](const QString &) { return kHash; };
+        HostDownloadPlan same = planHostDownloads({need(handleOf("mine.safetensors", kHash, 1234))}, lookup);
+        QVERIFY(same.items.first().uploadable);
+        QCOMPARE(same.items.first().size, qint64(777)); // the file's own size, not the handle's
+        // A hash that could not be had in the plan is checked before the first byte goes.
+        lookup.localHash = {};
+        HostDownloadPlan unchecked = planHostDownloads({need(handleOf("mine.safetensors", kHash, 1234))}, lookup);
+        QVERIFY(unchecked.items.first().uploadable);
+        QTemporaryDir dir;
+        QFile file(dir.filePath("mine.safetensors"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QByteArray(50, 'z')) == 50);
+        file.close();
+        unchecked.items[0].localPath = file.fileName();
+        FileHashes hashes(dir.filePath("h.json"));
+        int sent = 0;
+        ProviderInstance gx;
+        gx.name = QStringLiteral("gx10");
+        const Errors refused = runHostDownloads(unchecked, {gx}, hashes, {}, [] { return false; }, {},
+                                                [&sent](const ProviderInstance &, const HostUploadJob &, const std::function<void(qint64, qint64)> &, const std::function<bool()> &) {
+                                                    ++sent;
+                                                    return Errors();
+                                                });
+        QCOMPARE(refused.size(), 1);
+        QVERIFY(refused.first().message.contains("hash differs"));
+        QCOMPARE(sent, 0);
+    }
+
     // #762: the CLI says "runs X in place of your Y" only for a run that goes on, not for one refused for want of --fetch-missing.
     void theCliSaysAReplacementOnlyWhenTheRunGoesOn() {
         QTemporaryDir home;

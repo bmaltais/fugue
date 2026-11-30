@@ -859,7 +859,12 @@ void RemoteHelperProvider::modelBegin(const std::shared_ptr<ModelSend> &send) {
         return;
     post(QStringLiteral("upload_begin"), QJsonObject{{"sha256", send->sha}, {"size", double(send->size)}, {"kind", "model"}, {"name", send->name}},
          [this, send](const Result<QJsonObject> &answer) {
-             if (send->finished || send->stopping)
+             if (send->stopping) { // a stop came while the begin was out: the host may have opened the upload since, so it is told again
+                 if (answer)
+                     post(QStringLiteral("upload_cancel"), QJsonObject{{"id", send->id}}, [](const Result<QJsonObject> &) {});
+                 return;
+             }
+             if (send->finished)
                  return;
              if (!answer)
                  return send->end(Result<Nothing>(answer.errors()));

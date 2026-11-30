@@ -454,6 +454,34 @@ int main() {
         server.stop();
         serving.join();
     }
+    {
+        // The room an open upload still owes is reserved: two begun together cannot both be promised the same free bytes (#756); an end
+        // whose answer was lost answers done again; a cancel drops a part that no open upload owns.
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 10000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 4);
+        const auto begin = [&](const std::string &sha, size_t size, const std::string &name) {
+            return models.begin({{"sha256", sha}, {"size", size}, {"kind", "model"}, {"name", name}});
+        };
+        const std::string a = bytesOf(6000, 'a'), b = bytesOf(6000, 'b');
+        expect(begin(shaOf(a), 6000, "loras/a.safetensors").value("state", "") == "receiving", "the first upload is promised its room");
+        expect(code(begin(shaOf(b), 6000, "loras/b.safetensors")) == "upload_quota", "the second is not promised the same bytes");
+        models.chunk("model-" + shaOf(a), "0", a.substr(0, 4096));
+        models.chunk("model-" + shaOf(a), "4096", a.substr(4096));
+        expect(models.end({{"id", "model-" + shaOf(a)}}).value("state", "") == "done", "the first ends");
+        expect(models.end({{"id", "model-" + shaOf(a)}}).value("state", "") == "done", "an end asked again answers done");
+        expect(begin(shaOf(b), 4000, "loras/b.safetensors").value("state", "") == "receiving", "what the first owed is given back");
+        expect(models.cancel({{"id", "model-" + shaOf(b)}}).value("state", "") == "cancelled", "cancel");
+        // A part left by an upload nobody has open (a restart, a lost slot): a cancel drops it.
+        std::ofstream(fetcher.uploadPart(shaOf(b)), std::ios::binary) << std::string(100, 'x');
+        expect(models.cancel({{"id", "model-" + shaOf(b)}}).value("state", "") == "cancelled" && !fs::exists(fetcher.uploadPart(shaOf(b))), "a cancel drops a part no open upload owns");
+        // A file that cannot fit even with every removable file gone removes nothing.
+        expect(code(begin(shaOf(a), 9999999, "loras/huge.safetensors")) == "upload_quota" && fs::exists(fetchConfig.cache / "loras/a.safetensors"), "a size that cannot fit evicts nothing");
+    }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

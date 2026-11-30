@@ -18,7 +18,9 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cerrno>
 #include <condition_variable>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -287,7 +289,7 @@ public:
 
     // What `models` and `fetch_status` tell the client about the cache.
     json info() const {
-        json out{{"enabled", enabled()}, {"upload", uploadsEnabled()}}; // upload: a model Fugue sends is taken (model_upload.h)
+        json out{{"enabled", enabled()}, {"upload", uploadsEnabled() && m_uploadsServed.load()}}; // upload: a model Fugue sends is taken (model_upload.h)
         if (!enabled())
             return out;
         out["tls"] = tlsBuilt();
@@ -432,7 +434,8 @@ public:
     fs::path uploadPart(const std::string &sha) const { return m_config.cache / ".parts" / ("up-" + sha + ".part"); }
     // Before bytes are taken: null when `name` may be sent (`have`: a file of this content is at that name already, nothing to send),
     // else the error. Room is made for `size - partBytes` more bytes, as a download makes it.
-    json checkUpload(const std::string &name, const std::string &sha, uint64_t size, uint64_t partBytes, bool &have) {
+    // The room is reserved in `owed` (release it with releaseOwed when the upload ends or is refused later).
+    json checkUpload(const std::string &name, const std::string &sha, uint64_t size, uint64_t partBytes, bool &have, uint64_t &owed) {
         have = false;
         if (!uploadsEnabled())
             return error("fetch_disabled", "this helper has no --cache folder, so it takes no models");
@@ -448,14 +451,75 @@ public:
         const fs::path target = m_config.cache / name;
         if (fs::exists(fs::symlink_status(target, ec)))
             return error("fetch_exists", "another file is at " + name + " already; it is not replaced");
-        if (!makeRoom(size > partBytes ? size - partBytes : 0, target))
+        if (!makeRoomReserved(size > partBytes ? size - partBytes : 0, target, owed))
             return error("upload_quota", "no room for " + std::to_string(size - partBytes) + " more bytes in the cache (" + std::to_string(freeBytes()) + " free" +
                                              (m_busy && m_busy() ? ", and a job is running so no cached file is removed)" : ")"));
         return nullptr;
     }
-    // Bytes written to an upload's part.
-    void uploadBytes(uint64_t added) { m_used += added; }
+    // Bytes written: counted as used, and taken off the caller's reservation `owed`.
+    void settle(uint64_t &owed, uint64_t written) {
+        const uint64_t part = std::min(owed, written);
+        owed -= part;
+        m_reserved -= std::min<uint64_t>(m_reserved.load(), part);
+    }
+    // The rest of a reservation, when its download or upload ends.
+    void releaseOwed(uint64_t &owed) {
+        m_reserved -= std::min<uint64_t>(m_reserved.load(), owed);
+        owed = 0;
+    }
+    // A reservation grown by `more` without a check (a part that could not be trusted and was dropped: its bytes are owed again).
+    void reserveMore(uint64_t &owed, uint64_t more) {
+        m_reserved += more;
+        owed += more;
+    }
+    // Bytes written to an upload's part, off its reservation `owed`.
+    void uploadBytes(uint64_t added, uint64_t &owed) {
+        m_used += added;
+        settle(owed, added);
+    }
+    // The helper serves the upload routes (the blob folder is usable): `models` says so only then.
+    void setUploadsServed(bool served) { m_uploadsServed = served; }
     void dropUploadPart(const std::string &sha) { removeFile(uploadPart(sha)); }
+    // The name of a file this cache took of this content, when it is in place (an upload_end whose answer was lost asks again).
+    std::string placedName(const std::string &sha, uint64_t &size) {
+        std::lock_guard<std::mutex> lock(m_manifestMutex);
+        for (const auto &[name, entry] : m_manifest) {
+            std::error_code ec;
+            if (entry.first == sha && fs::is_regular_file(m_config.cache / name, ec) && fs::file_size(m_config.cache / name, ec) == entry.second) {
+                size = entry.second;
+                return name;
+            }
+        }
+        return {};
+    }
+    // Copies `from` to a new file `to` and fsyncs it; false on any failure (nothing kept in `to` is trusted then).
+    static bool copyDurably(const fs::path &from, const fs::path &to, uint64_t size) {
+        std::ifstream in(from, std::ios::binary);
+        const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (!in || fd < 0) {
+            if (fd >= 0)
+                ::close(fd);
+            return false;
+        }
+        std::vector<char> buffer(4u << 20);
+        uint64_t copied = 0;
+        bool ok = true;
+        while (ok && in) {
+            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const auto got = static_cast<size_t>(in.gcount());
+            for (size_t done = 0; ok && done < got;) {
+                const ssize_t wrote = ::write(fd, buffer.data() + done, got - done);
+                if (wrote < 0 && errno == EINTR)
+                    continue;
+                ok = wrote > 0;
+                done += ok ? static_cast<size_t>(wrote) : 0;
+            }
+            copied += got;
+        }
+        ok = ok && ::fsync(fd) == 0;
+        ok = ::close(fd) == 0 && ok;
+        return ok && copied == size;
+    }
     // The whole part, size and hash checked by the caller: moved to `name`, remembered like a fetched file (listed, resolved, evicted).
     // {} or the error's code and message.
     std::pair<std::string, std::string> placeUpload(const std::string &name, const std::string &sha, uint64_t size) {
@@ -466,9 +530,40 @@ public:
         if (fs::exists(fs::symlink_status(target, ec)))
             return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
         fs::create_directories(target.parent_path(), ec);
-        fs::rename(part, target, ec);
-        if (ec)
-            return {"upload_failed", "cannot move the file into place: " + ec.message()};
+        // Never over a file: the name is taken or it is not (RENAME_NOREPLACE, else a link and an unlink, which also refuse a name in use).
+        int rc = ::renameat2(AT_FDCWD, part.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
+        int why = rc == 0 ? 0 : errno;
+        if (rc != 0 && (why == EINVAL || why == ENOSYS || why == ENOTSUP)) { // a file system without it
+            rc = ::link(part.c_str(), target.c_str());
+            why = rc == 0 ? 0 : errno;
+            if (rc == 0)
+                ::unlink(part.c_str());
+        }
+        if (rc != 0 && why == EXDEV) { // the folder is another mount than .parts: copy beside the target, then place it the same way
+            const fs::path temp = target.parent_path() / (".up-" + sha + ".tmp");
+            if (!copyDurably(part, temp, size)) {
+                fs::remove(temp, ec);
+                return {"upload_failed", "cannot copy the file into place (disk full?); the received file is kept, send the end again"};
+            }
+            rc = ::renameat2(AT_FDCWD, temp.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
+            why = rc == 0 ? 0 : errno;
+            if (rc != 0 && (why == EINVAL || why == ENOSYS || why == ENOTSUP)) {
+                rc = ::link(temp.c_str(), target.c_str());
+                why = rc == 0 ? 0 : errno;
+            }
+            fs::remove(temp, ec);
+            if (rc == 0)
+                fs::remove(part, ec);
+        }
+        if (rc != 0) {
+            if (why == EEXIST)
+                return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
+            return {"upload_failed", "cannot move the file into place: " + std::string(std::strerror(why)) + "; the received file is kept, send the end again"};
+        }
+        if (const int dir = ::open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); dir >= 0) { // the rename itself on the disk
+            ::fsync(dir);
+            ::close(dir);
+        }
         struct timespec now[2] = {{0, UTIME_NOW}, {0, UTIME_NOW}}; // the newest in the eviction order
         ::utimensat(AT_FDCWD, target.c_str(), now, 0);
         remember(name, sha, size);
@@ -574,6 +669,7 @@ private:
         std::string name, source, sha, state = "queued", error, errorCode, phase;
         uint64_t size = 0;
         std::atomic<uint64_t> received{0};
+        uint64_t owed = 0; // reserved room still to be written (only the worker thread uses it)
         std::chrono::steady_clock::time_point finishedAt{};
         fs::path path;
         bool cancel = false;
@@ -642,12 +738,18 @@ private:
         for (const auto &[name, entry] : m_manifest)
             doc[name] = {{"sha256", entry.first}, {"size", entry.second}};
         const fs::path temp = manifestPath().string() + ".tmp";
+        bool written = false;
         {
             std::ofstream out(temp, std::ios::binary | std::ios::trunc);
             out << doc.dump(1) << "\n";
+            out.flush();
+            written = static_cast<bool>(out); // a full disk must not put a cut file over the manifest
         }
         std::error_code ec;
-        fs::rename(temp, manifestPath(), ec);
+        if (written)
+            fs::rename(temp, manifestPath(), ec);
+        else
+            fs::remove(temp, ec);
     }
     void remember(const std::string &name, const std::string &sha, uint64_t size) {
         std::lock_guard<std::mutex> lock(m_manifestMutex);
@@ -727,12 +829,37 @@ private:
     uint64_t freeBytes() const {
         struct statvfs st {};
         const uint64_t avail = ::statvfs(m_config.cache.c_str(), &st) == 0 ? static_cast<uint64_t>(st.f_bavail) * st.f_frsize : 0;
-        const uint64_t keep = reserve();
+        const uint64_t owed = m_reserved.load(); // what the downloads and uploads under way still have to write
+        const uint64_t keep = reserve() + owed;
         const uint64_t disk = avail > keep ? avail - keep : 0;
         if (!m_config.maxBytes)
             return disk;
-        const uint64_t used = m_used.load();
+        const uint64_t used = m_used.load() + owed;
         return std::min(disk, m_config.maxBytes > used ? m_config.maxBytes - used : 0);
+    }
+
+    // Bytes the cache's removable files (the manifest's) would free: what making room could at most gain.
+    uint64_t evictableBytes(const fs::path &keep) {
+        uint64_t total = 0;
+        std::lock_guard<std::mutex> lock(m_manifestMutex);
+        for (const auto &[name, entry] : m_manifest) {
+            const fs::path path = m_config.cache / name;
+            std::error_code ec;
+            if (path != keep && !fs::is_symlink(path, ec) && fs::is_regular_file(path, ec) && fs::file_size(path, ec) == entry.second)
+                total += entry.second;
+        }
+        return total;
+    }
+
+    // makeRoom, and the room is then reserved for the caller (m_reserved) in the same step, so two downloads or uploads that begin together
+    // cannot both be promised the same free bytes. `owed` is the caller's own reservation: released as its bytes arrive (settle) or at its end.
+    bool makeRoomReserved(uint64_t need, const fs::path &keep, uint64_t &owed) {
+        std::lock_guard<std::mutex> one(m_roomMutex);
+        if (!makeRoom(need, keep))
+            return false;
+        m_reserved += need;
+        owed += need;
+        return true;
     }
 
     // Makes `need` more bytes fit the quota and the disk by removing stale parts, then the files this fetcher fetched that were used longest ago.
@@ -745,6 +872,9 @@ private:
         sweepParts(false);
         if (freeBytes() >= need)
             return true;
+        // A size that cannot fit even with every removable file gone removes nothing: the cache is not emptied for a file that will not come.
+        if (freeBytes() + evictableBytes(keep) < need)
+            return false;
         struct Candidate {
             std::string name;
             fs::path path;
@@ -812,6 +942,7 @@ private:
                 code = "fetch_failed";
                 message = e.what();
             }
+            releaseOwed(fetch->owed);
             std::lock_guard<std::mutex> lock(m_mutex);
             fetch->phase.clear();
             fetch->finishedAt = std::chrono::steady_clock::now();
@@ -1079,7 +1210,8 @@ private:
                     return false;
                 }
                 // The server has confirmed the length: only now is room made (a cached file is never removed for a declared size alone).
-                if (!makeRoom(fetch.size - have, target)) {
+                releaseOwed(fetch.owed); // a retry asks again for what is left
+                if (!makeRoomReserved(fetch.size - have, target, fetch.owed)) {
                     outcome = kFatal;
                     why = "quota: there is no room for " + std::to_string(fetch.size - have) + 
                           " more bytes in the cache (" + std::to_string(freeBytes()) + " free)" + (m_busy && m_busy() ? ", and a job is running so no cached file is removed" : "");
@@ -1118,6 +1250,7 @@ private:
                 hash.update(reinterpret_cast<const unsigned char *>(data), size);
                 have += size;
                 m_used += size;
+                settle(fetch.owed, size);
                 fetch.received = have;
                 return true;
             };
@@ -1162,6 +1295,9 @@ private:
     FetchConfig m_config;
     fs::path m_canonCache;
     std::atomic<uint64_t> m_used{0};
+    std::atomic<uint64_t> m_reserved{0}; // bytes the open downloads and uploads still have to write (freeBytes counts them as taken)
+    std::mutex m_roomMutex;              // makeRoom and the reservation that follows are one step
+    std::atomic<bool> m_uploadsServed{false}; // the helper serves the upload routes (blob folder usable)
     std::mutex m_manifestMutex;
     std::map<std::string, std::pair<std::string, uint64_t>> m_manifest;
     HaveHash m_have;
