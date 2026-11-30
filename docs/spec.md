@@ -2045,6 +2045,15 @@ Error codes: `capability_unavailable`, `model_not_running`, `model_missing`,
 the node reports it as an error. `model_mismatch`, parts of a model that do not fit together
 (#85), is reported the same way.
 
+A helper that has not the operation a job asks for (an older build than this Fugue, or one without
+ONNX Runtime for `image.reconstruct`) answers `no capability "<id>"`; Fugue turns it into
+`capability_unavailable` with the work in words (`capabilityLabel`: "make a point cloud from a photo"),
+which helper (the one on this machine, or the host's name), the likely cause and the update: the
+install command here, `fugue pair <host>` or `fugue pair --ssh <host> --upgrade` for a host, the
+current image for a RunPod pod. The check before a run cannot say it for the helper on this machine:
+its `describe` is answered by Fugue without starting the process (8.10), so it is known when the job
+is sent.
+
 ### 8.6 Results
 
 A provider fetches results the moment a job finishes and writes them to the run folder.

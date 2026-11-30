@@ -31,6 +31,8 @@ const QString kEngine = QStringLiteral("sdcpp");
 Error helperError(const QJsonObject &error) {
     const QString code = error.value("code").toString();
     const QString message = error.value("message").toString(QStringLiteral("The Fugue helper failed."));
+    if (const QString capability = refusedCapability(message); !capability.isEmpty())
+        return helperLacksCapability(capability); // an old helper, or one without ONNX Runtime
     // Out of memory and a cancel keep their codes (8.8, 9.5); everything else the helper says
     // is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled"))
@@ -60,6 +62,47 @@ QStringList helperCapabilities() {
     return {QStringLiteral("text.encode"), QStringLiteral("latent.sample"), QStringLiteral("latent.decode"),
             QStringLiteral("latent.encode"), QStringLiteral("image.upscale"), QStringLiteral("image.restore"),
             QStringLiteral("image.reconstruct")};
+}
+
+QString capabilityLabel(const QString &capability) {
+    static const QHash<QString, QString> labels{
+        {QStringLiteral("text.encode"), QStringLiteral("encode a prompt")},
+        {QStringLiteral("latent.sample"), QStringLiteral("sample an image")},
+        {QStringLiteral("latent.decode"), QStringLiteral("decode an image")},
+        {QStringLiteral("latent.encode"), QStringLiteral("encode an image")},
+        {QStringLiteral("image.upscale"), QStringLiteral("upscale an image")},
+        {QStringLiteral("image.restore"), QStringLiteral("restore a face")},
+        {QStringLiteral("image.reconstruct"), QStringLiteral("make a point cloud from a photo")}};
+    return labels.value(capability, capability);
+}
+
+QString refusedCapability(const QString &message) {
+    static const QString head = QStringLiteral("no capability \"");
+    if (!message.startsWith(head) || !message.endsWith(QLatin1Char('"')))
+        return {};
+    return message.mid(head.size(), message.size() - head.size() - 1);
+}
+
+Error helperLacksCapability(const QString &capability, const QString &host, const QString &type) {
+    const bool onnx = capability == QLatin1String("image.reconstruct"); // a helper lists it only built with ONNX Runtime, and with the library found
+    const QString work = capabilityLabel(capability);
+    const QString who = host.isEmpty() ? QStringLiteral("The helper on this machine") : QStringLiteral("The helper on %1").arg(host);
+    QString message = QStringLiteral("%1 can't %2: it is older than this Fugue").arg(who, work);
+    message += onnx ? QStringLiteral(", or ONNX Runtime is not installed there.") : QStringLiteral(".");
+    QString fix;
+    if (host.isEmpty())
+        fix = QStringLiteral("Update the helper (%1)").arg(CudaHelperNotice::command());
+    else if (type == QLatin1String("ssh"))
+        fix = QStringLiteral("Update its helper with `fugue pair --ssh %1 --upgrade`").arg(host);
+    else if (type == QLatin1String("runpod"))
+        fix = QStringLiteral("Start the pod from the current Fugue helper image");
+    else
+        fix = QStringLiteral("Update its helper with `fugue pair %1`").arg(host);
+    if (onnx)
+        fix += host.isEmpty() ? QStringLiteral(", or install onnxruntime-cuda or onnxruntime-cpu.") : QStringLiteral(", and install onnxruntime-cuda or onnxruntime-cpu on it.");
+    else
+        fix += QLatin1Char('.');
+    return makeError(QStringLiteral("capability_unavailable"), message, fix);
 }
 
 bool hasNvidiaGpu() { return QFileInfo::exists(QStringLiteral("/proc/driver/nvidia/version")); }

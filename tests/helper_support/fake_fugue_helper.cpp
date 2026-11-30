@@ -202,6 +202,8 @@ private:
             say(status);
             return;
         }
+        if (fake.value("fail") == QLatin1String("no_capability")) // what a helper without the operation answers
+            return over(QStringLiteral("error"), {{"error", QJsonObject{{"code", "input_invalid"}, {"message", "no capability \"image.reconstruct\""}}}});
         if (fake.contains("fail"))
             return over(QStringLiteral("error"),
                         {{"error", QJsonObject{{"code", fake.value("fail")}, {"message", "the fake failed as asked"}}}});

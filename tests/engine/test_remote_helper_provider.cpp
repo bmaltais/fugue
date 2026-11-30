@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "engine/helper_provider.h"
 #include "engine/providers.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/remote_request.h"
@@ -551,6 +552,24 @@ private slots:
         QVERIFY2(!failed.error.message.contains("--tokenizer"), qPrintable(failed.error.message));
         QVERIFY2(failed.error.message.contains("paired host"), qPrintable(failed.error.message));
         QVERIFY2(failed.error.hint.contains("tokenizers folder"), qPrintable(failed.error.hint));
+    }
+
+    // A host whose helper has not the operation names itself and says how to update its helper, by how it is reached.
+    void aHostWithoutTheOperationNamesItselfAndHowToUpdateIt() {
+        Host host;
+        host.op("submit", [](const QJsonObject &) {
+            return HttpResponse{200, json({{"error", QJsonObject{{"code", "input_invalid"}, {"message", "no capability \"image.reconstruct\""}}}})};
+        });
+        const auto remote = provider(host);
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { remote->submit(sample(newDir("outCap")), r); });
+        QVERIFY(!job.ok());
+        const Error error = job.errors().first();
+        QCOMPARE(error.code, QStringLiteral("capability_unavailable"));
+        QVERIFY2(error.message.contains("The helper on gx10 can't make a point cloud from a photo"), qPrintable(error.message));
+        QVERIFY2(error.hint.contains("`fugue pair gx10`"), qPrintable(error.hint));
+        QVERIFY2(error.hint.contains("onnxruntime-cpu"), qPrintable(error.hint));
+        QVERIFY(helperLacksCapability(QStringLiteral("image.reconstruct"), QStringLiteral("box"), QStringLiteral("ssh")).hint.contains("fugue pair --ssh box --upgrade"));
+        QVERIFY(helperLacksCapability(QStringLiteral("latent.sample"), QStringLiteral("pod"), QStringLiteral("runpod")).hint.contains("helper image"));
     }
 
     void modelMissingAndOutOfMemoryKeepTheirCodes() {

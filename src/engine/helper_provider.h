@@ -35,6 +35,18 @@ namespace fugue {
 // The capabilities the helper serves (8.1).
 QStringList helperCapabilities();
 
+// What a person calls the work of a capability ("make a point cloud from a photo"); the id itself for one it has no name for.
+QString capabilityLabel(const QString &capability);
+
+// The capability a helper's refusal names (`no capability "image.reconstruct"`, what a helper without the operation answers a submit
+// with), or empty when `message` is not that refusal.
+QString refusedCapability(const QString &message);
+
+// The error for a helper that has not the capability a job asked for, in words for a person: which helper (the one on this machine when
+// `host` is empty, else the provider instance `host` of type `type`), what it cannot do and why, and how to update it. The code is
+// capability_unavailable (8.5).
+Error helperLacksCapability(const QString &capability, const QString &host = {}, const QString &type = {});
+
 // Where the helper is, in the order looked at: FUGUE_HELPER when set; else `lib/fugue` beside the
 // app's own folder (`<prefix>/bin/fugue` -> `<prefix>/lib/fugue`), then a source checkout's
 // `build-helper-<backend>/` beside the app's build folder. In each folder the CUDA build

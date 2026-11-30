@@ -273,6 +273,25 @@ private slots:
         QVERIFY(other.error.message.contains("the fake failed as asked"));
     }
 
+    // The helper's `no capability "..."` means nothing to a person: it is an old helper or one without ONNX Runtime, and Fugue says so.
+    void aHelperWithoutTheOperationSaysWhatIsMissingAndHowToUpdate() {
+        auto helper = provider();
+        const JobStatus over = run(*helper, encode({{"fail", "no_capability"}}));
+        QCOMPARE(over.state, QStringLiteral("error"));
+        QCOMPARE(over.error.code, QStringLiteral("capability_unavailable"));
+        QVERIFY2(!over.error.message.contains("no capability"), qPrintable(over.error.message));
+        QVERIFY2(over.error.message.contains("The helper on this machine can't make a point cloud from a photo"), qPrintable(over.error.message));
+        QVERIFY2(over.error.message.contains("ONNX Runtime"), qPrintable(over.error.message));
+        QVERIFY2(over.error.hint.contains("onnxruntime-cuda"), qPrintable(over.error.hint));
+        QVERIFY2(over.error.hint.contains("Update the helper"), qPrintable(over.error.hint));
+
+        const Error other = helperLacksCapability(QStringLiteral("image.upscale"));
+        QVERIFY2(other.message.contains("can't upscale an image"), qPrintable(other.message));
+        QVERIFY2(!other.message.contains("ONNX"), qPrintable(other.message));
+        QCOMPARE(refusedCapability(QStringLiteral("no capability \"x.y\"")), QStringLiteral("x.y"));
+        QVERIFY(refusedCapability(QStringLiteral("the fake failed as asked")).isEmpty());
+    }
+
     // What the helper's models take once a job ended counts as free for the memory estimate (#602), from a failed job too: an
     // out of memory may have freed the other models, and the figure before it would count them twice.
     void whatTheHelperHoldsFollowsEveryEndedJob() {

@@ -35,9 +35,11 @@ constexpr int kTransferTimeoutMs = 120000; // of silence: a large upload or down
 constexpr int kDescribeTimeoutMs = 10000;
 constexpr int kLostPolls = 3;              // status requests in a row that may fail before the job does
 
-Error hostError(const QJsonObject &error) {
+Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
     const QString code = error.value("code").toString();
     const QString message = error.value("message").toString(QStringLiteral("The provider failed."));
+    if (const QString capability = refusedCapability(message); !capability.isEmpty())
+        return helperLacksCapability(capability, instance.name, instance.type);
     // MOSS Image's tokenizer is a file the host's engine reads (#544): without it the engine says to pass one on its command line,
     // which is not something a person here can do. The host's tokenizers folder is where it goes.
     if (message.contains(QLatin1String("--tokenizer")) || message.contains(QLatin1String("qwen3.5_tokenizer")) ||
@@ -308,7 +310,7 @@ Result<QJsonObject> RemoteHelperProvider::parse(QNetworkReply *reply) const {
     if (status == 401 || status == 403)
         return unreachable(QStringLiteral("the host refused the key (HTTP %1).").arg(status));
     if (object.value("error").isObject())
-        return hostError(object.value("error").toObject());
+        return hostError(object.value("error").toObject(), m_instance);
     if (status == 0)
         return unreachable(QStringLiteral("cannot reach it: %1.").arg(reply->errorString()));
     if (remote::isRedirect(status))
@@ -1043,7 +1045,7 @@ void RemoteHelperProvider::poll() {
             status.progress = answer->value("progress").toDouble();
             status.stage = answer->value("stage").toString();
             if (status.state == QLatin1String("error"))
-                status.error = hostError(answer->value("error").toObject());
+                status.error = hostError(answer->value("error").toObject(), m_instance);
             if (status.state == QLatin1String("done"))
                 return fetch(id); // polling stays set until the files are here
             job.polling = false;
