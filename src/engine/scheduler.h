@@ -92,6 +92,7 @@
 namespace fugue {
 
 class FileHashes;
+class RunTimes;
 
 // What a process needs to run graphs. Everything pointed at must outlive the
 // runs that use it. One environment serves every run of a process.
@@ -105,6 +106,8 @@ struct RunEnvironment {
     // Optional. Shared by the runs of a process so a model stays loaded
     // between them. Without it there is no residency preference.
     ResidentModels *models = nullptr;
+    // Optional. Gets the time of each node that runs (node.done), for the run time estimate (engine/run_times.h, #603).
+    RunTimes *times = nullptr;
 
     // Free GPU memory in MB, measured as 8.10 says (GpuMemoryProbe); unset
     // means it is not measured. Before a GPU node that declares
@@ -178,6 +181,10 @@ struct RunOutcome {
     Errors checkErrors;
     // Under validate only: the sizes the kernels predicted (GraphCheck::sizes).
     QMap<QString, PictureSizes> sizes;
+    // Under validate only: for each mapped node (a list, a Count), how many of its items would run (the others are cached).
+    QMap<QString, int> items;
+    // And how many items each has in all (the cached ones too): what the nodes after it map over.
+    QMap<QString, int> itemTotals;
 };
 
 // One run. start() returns at once; finished() comes later from the event
@@ -247,6 +254,9 @@ struct GraphCheck {
     // The size of the pictures each node would make, by path id and output name, known before a run (#601): from the
     // kernels' outputSizes() through the links. A cached node's are the prediction too; what is downstream of it reads its real result.
     QMap<QString, PictureSizes> sizes;
+    // For each mapped node, how many of its items would run (RunOutcome::items): the time estimate's count (#603).
+    QMap<QString, int> items;
+    QMap<QString, int> itemTotals; // and how many it has in all
     // What each provider instance that was asked said of itself, by instance name (its GPU and memory, for the memory
     // estimate: engine/gpu_estimate.h, #602).
     QMap<QString, Description> described;

@@ -80,6 +80,9 @@ class CanvasRuns : public QObject {
     // The GPU memory the shown tab's workflow would hold at its peak, from the last check (#602), as the run toolbar shows it:
     // gpuMemoryView of it. Empty when nothing would run on a GPU.
     Q_PROPERTY(QVariantMap gpuMemory READ gpuMemory NOTIFY gpuMemoryChanged)
+    // How long the shown tab's run takes (#603): {"text", "tip"}: "about 40 s" from the last check (the runs before it), "40 s left"
+    // while the run goes (the clock moves it once a second), "cached" when nothing would run. Empty when no node that would run has a history.
+    Q_PROPERTY(QVariantMap runTime READ runTime NOTIFY runTimeChanged)
     // The question a run waits on before it sends data to a service off this machine (8.2, #404): {run, services: [{instance, host,
     // text}]} (text: "pictures and prompts"), empty when none waits. The window shows it as a Question; answerRemote answers it.
     Q_PROPERTY(QVariantMap remoteQuestion READ remoteQuestion NOTIFY remoteQuestionChanged)
@@ -123,6 +126,10 @@ public:
     QVariantList runningWires() const;
     QVariantList errors() const;
     QVariantMap gpuMemory() const;
+    QVariantMap runTime() const;
+    // What the run toolbar says of a check's time estimate (RunTimeEstimate::toJson) with `elapsed` seconds of a run gone by
+    // (negative: none goes): {} when it is not known, else {"text", "tip"}.
+    static QVariantMap runTimeView(const QJsonObject &time, double elapsed = -1);
     // What the run toolbar says of a check's estimate (engine/gpu_estimate.h gpuEstimateJson): {} when it has no place, else
     // {"text": "19 / 24 GB", "tone": "" | "warn" | "error", "tip": a sentence a place, "node": the path of the stage to show}.
     // The place shown is the one that fits worst. `title` names a node by its path.
@@ -197,6 +204,7 @@ signals:
     void runningNodesChanged();
     void errorsChanged();
     void gpuMemoryChanged();
+    void runTimeChanged();
     void remoteQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();
@@ -269,6 +277,8 @@ private:
         int epoch = 0;  // runs started, so an older check does not undo a run's states
         RunClock clock; // the last run's wall-clock time (#792)
         QJsonObject gpu; // the last check's memory estimate (#602)
+        QJsonObject time; // the last check's run time estimate (#603)
+        QJsonObject timeAtStart; // the estimate the running run began with: what the time left counts down from
     };
 
     // Path ids and the level shown: a path's card (empty when the level has none for it), and
@@ -290,7 +300,8 @@ private:
     void noteWaiting();
     QString currentTab() const;
     void onEvent(const QString &run, const QJsonObject &event);
-    void onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu = {});
+    void onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu = {},
+                   const QJsonObject &runTime = {});
     void scheduleCheck(bool edit);
     void showTab();
     void show(const QString &tab, const QString &node);
@@ -380,6 +391,7 @@ private:
     QString m_activeMessage;
     QString m_shownTab;
     QTimer m_checkTimer;
+    QSet<QString> m_countdown; // the runs whose time left counts down: plain full runs of the graph the shown estimate was checked on (#603)
     QTimer m_progressTimer;
     QTimer m_clockTimer; // once a second while a run of the shown tab goes: the pill's clock
     RunClock::Now m_clockNow;

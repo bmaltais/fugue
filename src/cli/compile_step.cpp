@@ -67,6 +67,7 @@ Validation validateDocument(const Document &document, Context &context, const QS
         return held;
     };
     validation.gpu = estimateCheck(*compilation, check, gpu);
+    validation.runTime = estimateRunTime(*compilation, check, context.registry, process.times); // #603
     // Inputs the node's own values make irrelevant (6.1 shown_when): kept and passed on, but not used.
     const QMap<QString, QList<UnusedInput>> unused = unusedInputs(document, context.registry);
     for (auto it = unused.begin(); it != unused.end(); ++it) {

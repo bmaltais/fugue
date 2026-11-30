@@ -37,6 +37,7 @@
 #include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
+#include "engine/run_times.h"
 #include "engine/cache_manager.h"
 #include "engine/queue.h"
 #include "engine/remote_consent.h"
@@ -928,7 +929,7 @@ public:
 
 signals:
     void event(const QString &run, const QJsonObject &event);
-    void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu);
+    void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu, const QJsonObject &runTime);
     void filePreviewed(const QString &token, const QString &path, const QJsonObject &thumbnail);
     // A run would send data to off-machine services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits for answerRemote.
@@ -1207,6 +1208,7 @@ private:
         Errors problems = compilation.problems();
         Errors kernelErrors;
         QJsonObject gpu; // what the run would hold on each GPU (#602)
+        QJsonObject runTime; // how long the run would take, from the runs before it (#603); empty when no node that would run has a history
         bool aborted = false;
         if (compilation.ok()) {
             RunEnvironment environment = m_process->environment;
@@ -1251,6 +1253,9 @@ private:
                 setup.peaks = &GpuPeaks::shared();
                 setup.heldHereMb = [] { return HelperProvider::heldOnThisMachineMb(); }; // this window's helpers, as their jobs said
                 gpu = gpuEstimateJson(estimateCheck(*compilation, graphCheck, setup));
+                const RunTimeEstimate time = estimateRunTime(*compilation, graphCheck, m_compileRegistry, m_process->times);
+                if (time.hasEstimate())
+                    runTime = time.toJson();
             }
         }
         m_checking = false;
@@ -1259,7 +1264,7 @@ private:
         // An aborted check is made again later (once no run is active), unless a newer one
         // replaced it.
         if (!aborted)
-            emit checked(ticket, nodes, toJson(problems), toJson(kernelErrors), gpu);
+            emit checked(ticket, nodes, toJson(problems), toJson(kernelErrors), gpu, runTime);
         else if (m_checkTicket < 0)
             m_checkTicket = ticket;
         settleAfterCheck();

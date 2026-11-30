@@ -1076,6 +1076,7 @@ void RemoteHelperProvider::fetch(const QString &id) {
         struct Pending {
             QJsonObject outputs;
             QJsonObject used;
+            QJsonObject stats; // what the host measured of the job (`seconds`, spec 7.2)
             QList<Download> files;
             QJsonObject placed; // outputs with the paths
             int next = 0;
@@ -1083,6 +1084,7 @@ void RemoteHelperProvider::fetch(const QString &id) {
         auto pending = std::make_shared<Pending>();
         pending->outputs = outputs;
         pending->used = answer->value("used").toObject();
+        pending->stats = answer->value("stats").toObject();
         pending->placed = outputs;
         // A stage file the host kept (keep_outputs): not downloaded, named as kept there (engine/remote_data.h).
         const auto keptOf = [this](const QJsonObject &file) {
@@ -1128,7 +1130,7 @@ void RemoteHelperProvider::fetch(const QString &id) {
             if (pending->next >= pending->files.size()) {
                 if (!self->m_jobs.contains(id))
                     return;
-                self->m_jobs[id].result = JobResult{pending->placed, pending->used};
+                self->m_jobs[id].result = JobResult{pending->placed, pending->used, pending->stats};
                 JobStatus done;
                 done.state = QStringLiteral("done");
                 done.progress = 1;

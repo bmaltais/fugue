@@ -424,7 +424,8 @@ private slots:
             return HttpResponse{200, json({{"outputs", QJsonObject{{"image", QJsonObject{{"file", 0}, {"format", "png"}, {"size", 5}}},
                                                                    {"latents", QJsonArray{QJsonObject{{"file", 1}, {"format", "latent"}, {"size", 3}}}},
                                                                    {"note", "text"}}},
-                                           {"used", QJsonObject{{"seed", 7}}}})};
+                                           {"used", QJsonObject{{"seed", 7}}},
+                                           {"stats", QJsonObject{{"seconds", 2.5}}}})};
         });
         host.file("j1", 0, "IMAGE");
         host.file("j1", 1, "LAT");
@@ -449,6 +450,7 @@ private slots:
         QVERIFY(latent.value("path").toString().startsWith(out));
         QCOMPARE(result->outputs.value("note").toString(), QStringLiteral("text"));
         QCOMPARE(result->used.value("seed").toInt(), 7);
+        QCOMPARE(result->stats.value("seconds").toDouble(), 2.5); // the host's own time of the job reaches the run time estimate (#603)
     }
 
     // A video latent's decode (#105) is a video file of its own, in the engine's output folder too.

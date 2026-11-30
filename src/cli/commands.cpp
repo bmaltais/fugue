@@ -177,6 +177,11 @@ Reply validateWorkflow(const Command &command, Context &context) {
     QJsonObject json{{"valid", true}, {"nodes", validation.nodes}};
     if (!validation.gpu.isEmpty())
         json.insert("gpu_memory", gpuEstimateJson(validation.gpu));
+    // How long it would take, from the runs before it (#603); nothing when a node that would run has never run.
+    if (validation.runTime.hasEstimate()) {
+        lines << QStringLiteral("Run time: %1").arg(validation.runTime.line());
+        json.insert("run_time", validation.runTime.toJson());
+    }
     Reply reply = Reply::success(json, lines.join('\n'));
     reply.errors = validation.errors; // warnings only
     return reply;

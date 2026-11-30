@@ -68,7 +68,7 @@
 //   {"op": "status", "job"}    -> {"state", "progress", "stage", "error"?, "held_vram_mb"? (once it ended, as stats)}
 //   {"op": "cancel", "job"}    -> {"state"}
 //   {"op": "result", "job"}    -> {"outputs": {NAME: {"path"} or a list of them}, "used", "stats"?}
-//                                 (stats: {"peak_vram_mb", "held_vram_mb"}: the device memory it held at its peak, and what its
+//                                 (stats: {"peak_vram_mb", "held_vram_mb", "seconds"}: the device memory it held at its peak, and what its
 //                                 loaded models took when it ended, peak_memory.h)
 //   {"op": "shutdown"}         -> {}, then it exits; so does it when stdin closes
 //
@@ -1924,6 +1924,8 @@ private:
         std::vector<PendingModel> pending; // HTTP: handles with a sha256, resolved when the job starts
         std::vector<std::string> blobs; // HTTP: the uploaded blobs its inputs name, held in the store until it ends
         bool keep = false; // HTTP: "keep_outputs": its stage files stay as blobs, and the result names them
+        std::chrono::steady_clock::time_point startedAt; // when the worker began the job (state running)
+        std::optional<double> seconds; // from startedAt to its end, a done job's (#603)
         std::optional<size_t> peakBytes; // the device memory it held at its peak (PeakMeter), when it could be told
         std::optional<size_t> heldBytes; // what the helper's loaded models took when it ended (HeldMemory), when it could be told
         uint64_t finishedSeq = 0;
@@ -2365,6 +2367,8 @@ private:
             stats["peak_vram_mb"] = *job.peakBytes / (1024 * 1024);
         if (job.heldBytes)
             stats["held_vram_mb"] = *job.heldBytes / (1024 * 1024);
+        if (job.seconds) // the time of the job itself, from its start on the worker: Fugue's run time estimate keeps it (#603)
+            stats["seconds"] = *job.seconds;
         if (m_models) { // the files stay to be fetched, until purge()
             used["models"] = job.resolved;
             json reply{{"outputs", job.outputs}, {"used", used}};
@@ -2473,6 +2477,7 @@ private:
                 if (job.state != "queued")
                     continue; // failed at once, because the job it reads did not make its file (failDependents)
                 job.state = "running";
+                job.startedAt = std::chrono::steady_clock::now();
                 m_current = id;
                 refs = m_refs.refsOf(id);
                 request = job.request;
@@ -2582,6 +2587,7 @@ private:
                 job.error = reply["error"];
             } else {
                 job.state = "done";
+                job.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - job.startedAt).count();
                 job.peakBytes = held;
                 for (const json &output : reply["outputs"])
                     for (const auto &[name, path] : output.items()) {
