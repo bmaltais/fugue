@@ -17,6 +17,7 @@
 #include "look.h"
 #include "../test_home_guard.h"
 #include "../window_grab.h"
+#include "../test_shard.h"
 
 using namespace canvas_test;
 
@@ -645,5 +646,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestCanvasGroupWindow)
+FUGUE_TEST_MAIN(TestCanvasGroupWindow, QGuiApplication)
 #include "test_canvas_group_window.moc"

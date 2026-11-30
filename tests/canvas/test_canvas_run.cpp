@@ -2389,7 +2389,10 @@ echo '{"outputs": {"text": "painted"}}'
         QVERIFY(writeToolsPack(packs, "paint", script, "1.0.0", {{"deterministic", false}}));
         fugue::TrustStore trust;
         QVERIFY(trust.forget("io.example.tools").isEmpty()); // an earlier run's yes, sealed with another digest (the home is kept)
-        QVERIFY(trust.trust("io.example.tools", "1.0.0").isEmpty());
+        // Sealed with this folder's digest: trust() alone takes the digest of the pack the loader last parsed under this id and
+        // version, in this process the say pack of aReloadBetweenTwoRunsRunsTheNewTypes when both run in one process (unsharded), and
+        // this pack then failed as untrusted (#796).
+        QVERIFY(trust.trust("io.example.tools", "1.0.0", fugue::packSecretsDigestOfFolder(packs + "/io.example.tools")).isEmpty());
         RunApp r(R"({
   "fugue": 1,
   "graph": {"nodes": {

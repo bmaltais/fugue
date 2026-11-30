@@ -80,7 +80,10 @@ Item {
         id: ring
         objectName: pen.prefix + "BrushRing"
         readonly property bool shown: mouse.over && !pen.spaceHeld && pen.brushing && mouse.action !== "pan"
-        readonly property real diameter: Math.max(2, pen.brushSize * pen.viewer.imageScale)
+        // Sized only while shown. A hidden Rectangle still gets its paint node, and the software renderer draws a rounded one
+        // through a corner pixmap of (2 x radius) squared: over an empty view (imageScale in the hundreds) the hidden rings were
+        // 19000 px across, 4 GB of pixmaps and 1.7 s in the frame after a Canvas area opened (2026-11-29, #796).
+        readonly property real diameter: shown ? Math.max(2, pen.brushSize * pen.viewer.imageScale) : 2
         readonly property point center: mouse.action === "resize" ? mouse.pressAt : mouse.at
         visible: shown
         x: center.x

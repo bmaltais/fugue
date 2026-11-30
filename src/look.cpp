@@ -9,6 +9,8 @@
 #include <QDebug>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QHash>
+#include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
 
@@ -555,6 +557,28 @@ QString dataUrl(const QImage &image) {
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
 }
 
+// A shadow's 9-slice as the data url QML shows, and its margin. Made once per (level, corner, light) in the process: each new look
+// (a theme, a preset, every window a test opens) asked for four of them, each blurred and encoded to PNG again, about a tenth of the
+// work of opening a window (2026-11-29, #796).
+QString shadowUrl(int level, int corner, bool light, int *margin) {
+    struct Made {
+        QString url;
+        int margin = 0;
+    };
+    static QMutex lock;
+    static QHash<quint64, Made> made;
+    const quint64 key = (quint64(quint32(corner)) << 8) | (quint64(level & 0x7f) << 1) | (light ? 1 : 0);
+    QMutexLocker locked(&lock);
+    auto found = made.constFind(key);
+    if (found == made.constEnd()) {
+        Made shadow;
+        shadow.url = dataUrl(fugue::look::shadowImage(level, corner, light, &shadow.margin));
+        found = made.insert(key, shadow);
+    }
+    *margin = found->margin;
+    return found->url;
+}
+
 QColor blackOrWhiteOn(const QColor &c) { return fugue::look::luminance(c) > .179 ? QColor(Qt::black) : QColor(Qt::white); }
 
 } // namespace
@@ -753,10 +777,10 @@ void CanvasLook::update(const QHash<QString, QColor> &colors, bool light, fugue:
     m_overlayTitleSize = qRound(textSize * 3 / 2.0);
 
     int margins[4] = {};
-    m_shadow1 = dataUrl(shadowImage(1, m_corner, light, &margins[0]));
-    m_shadow2 = dataUrl(shadowImage(2, m_corner, light, &margins[1]));
-    m_shadow3 = dataUrl(shadowImage(3, m_popupCorner, light, &margins[2]));
-    m_shadow4 = dataUrl(shadowImage(4, m_corner, light, &margins[3]));
+    m_shadow1 = shadowUrl(1, m_corner, light, &margins[0]);
+    m_shadow2 = shadowUrl(2, m_corner, light, &margins[1]);
+    m_shadow3 = shadowUrl(3, m_popupCorner, light, &margins[2]);
+    m_shadow4 = shadowUrl(4, m_corner, light, &margins[3]);
     m_shadowMargins = {margins[0], margins[1], margins[2], margins[3]};
     emit changed();
 }

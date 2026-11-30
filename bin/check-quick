@@ -16,6 +16,8 @@ set -euo pipefail
 #    passive grab, so the press goes on to the handlers under it as well, a modal popup notwithstanding: a Templates card
 #    also opened the shelf's app under it (owner, 2026-11-26). WithinBounds (or ReleaseWithinBounds) keeps the press for the
 #    one control; DragThreshold, named, is for a handler that shares its press on purpose (a row that is also dragged).
+# 4. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
+#    shard ignores FUGUE_TEST_SHARD and runs the whole program: test_canvas_group_window, sharded in two, ran twice (#796).
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 base=${1:-origin/main}
@@ -79,5 +81,18 @@ if ((${#qml[@]})); then
     failed=1
   fi
 fi
+
+shards=$(perl -0777 -ne 'print "$1\n" if /set\(fugue_test_shards\s+(.*?)\)/s' CMakeLists.txt | grep -oE '[A-Za-z0-9_]+=[0-9]+' | cut -d= -f1 || true)
+for name in $shards; do
+  source=$(git ls-files -co --exclude-standard -- "tests/*/$name.cpp" "tests/$name.cpp" | head -1)
+  if [[ -z $source ]]; then
+    echo "bin/check-quick: fugue_test_shards names $name, which has no tests/**/$name.cpp" >&2
+    failed=1
+  elif ! grep -q 'FUGUE_TEST_MAIN(' "$source"; then
+    echo "bin/check-quick: $source is sharded in CMakeLists.txt but has no FUGUE_TEST_MAIN: every shard runs the whole program." >&2
+    echo "  Use FUGUE_TEST_MAIN(TestClass, QGuiApplication) from tests/test_shard.h instead of QTEST_MAIN." >&2
+    failed=1
+  fi
+done
 
 exit $failed

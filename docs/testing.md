@@ -35,7 +35,14 @@ Set `FUGUE_TEST_ON_SCREEN=1` only to watch a test on purpose. The same file swit
 decoder probe (VAAPI opened the render node in the first window of every test: 1 to 3 s, more when 12 tests did it at once). `build/fugue` itself has no such guard: start it
 offscreen (`QT_QPA_PLATFORM=offscreen`) unless a person asked to see it.
 
-Offscreen has no GPU, so blur, frost and other effects only show their software fallback there. To see the real
+Offscreen has no GPU, so blur, frost and other effects only show their software fallback there. The scene graph is
+Qt Quick's software adaptation (`QSG_INFO=1` says `Loading backend software`); `QT_QUICK_BACKEND=rhi` fails to start
+there, as `test_environment.cpp` takes the display away. No shader is compiled and drawing is cheap: the whole suite spends
+about 27 s of its summed time in frames (`QT_LOGGING_RULES=qt.scenegraph.time.renderloop=true` prints each one). A window
+test's time goes to making the QML (about 0.25 s a window: the engine, `Main.qml`, its teardown) and to its waits. One
+trap is the software renderer's: it draws a rounded `Rectangle` through a corner pixmap of (2 x radius) squared, and
+makes it for a hidden one too, so a rounded item sized from a zoom must not be sized while hidden (`BrushPen.qml`, #796:
+1.7 s and 4 GB in one frame). To see the real
 window as a person does, without touching the desktop, use `bin/look-shot <out.png> [--size WxH] [--wait S] --
 <fugue arguments>`: it runs Fugue in a hidden (headless) sway session on the real GPU, takes the picture with grim
 and stops both (a scratch `FUGUE_HOME` or a temporary home; never the owner's store).
@@ -47,9 +54,10 @@ A new build folder uses Ninja and lld when they are installed (a folder made wit
 disk cache for resources, so a cold checkout and a warm one cost the same. The other resources are built once for all tests, so a `Main.qml` edit rebuilds in
 seconds.
 
-The slowest test programs are sharded: `test_canvas_view_window.3of8` runs every 8th test function of the
+The slowest test programs are sharded: `test_canvas_view_window.3of17` runs every 17th test function of the
 program, starting at the 3rd (`FUGUE_TEST_MAIN`, `tests/test_shard.h`; the counts are in `CMakeLists.txt`,
-`fugue_test_shards`). `ctest -R test_canvas_view_window` runs them all. A test that shares a fixed file
+`fugue_test_shards`). `ctest -R test_canvas_view_window` runs them all. A sharded program must use `FUGUE_TEST_MAIN`
+(with `QTEST_MAIN` every shard runs the whole program; `bin/check-quick` fails it). A test that shares a fixed file
 or folder between its functions must not use a path shared with another process (use the process id or the
 test's own temporary folder), because shards run at the same time.
 
