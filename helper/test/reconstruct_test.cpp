@@ -132,6 +132,9 @@ int main() {
     depth[(133 + 3) * 518 + 0] = 8.0f;          // grid (3, 0)
     depth[(133 + 4) * 518 + 0] = 0.5f;          // grid (4, 0)
     depth[132 * 518] = 100.0f;                  // a margin pixel: not a point
+    for (int i = 100; i < 151; ++i)             // the middle fifth of the 518 x 252 grid on each axis: the pivot's depth
+        for (int j = 207; j < 310; ++j)
+            depth[size_t(i + 133) * 518 + j] = 3.0f;
     const PointCloud cloud = vggtPoints(in, depth.data(), conf.data(), pose, 20, 10);
     expect(cloud.gridWidth == 518 && cloud.gridHeight == 252 && cloud.confidence.size() == size_t(518) * 252 &&
                cloud.xyz.size() == cloud.confidence.size() * 3,
@@ -139,6 +142,7 @@ int main() {
     expect(cloud.invalid == 2 && cloud.confidence[518] == 0.0f && cloud.confidence[2 * 518] == 0.0f && cloud.xyz[518 * 3 + 2] == 1.0f,
            "a depth that is not a finite positive number stays on the grid at depth 1 with confidence 0");
     expect(cloud.depthMin == 0.5 && cloud.depthMax == 8.0 && cloud.depthMedian == 2.0, "the depth range leaves the margins and bad depths out");
+    expect(cloud.pivot == 3.0, "the pivot is the median depth of the middle of the picture");
     // The point at grid (row 0, column 0): u = 0, v = 133 in the square, depth 2.
     expect(near(cloud.xyz[0], (0 - 259.0) / fx * 2) && near(cloud.xyz[1], (133 - 259.0) / fy * 2) && cloud.xyz[2] == 2.0f,
            "a point is its depth unprojected with the square's camera (x right, y down, z forward)");
@@ -158,13 +162,21 @@ int main() {
     // ---- the PLY ----
     const std::string ply = pointCloudPly(cloud, "cuda");
     const size_t end = ply.find("end_header\n");
-    expect(ply.rfind("ply\nformat binary_little_endian 1.0\ncomment fugue {", 0) == 0 && end != std::string::npos, "a binary little-endian PLY");
+    expect(ply.rfind("ply\nformat binary_little_endian 1.0\ncomment fugue points 1\ncomment fugue source 20 10 ", 0) == 0 && end != std::string::npos,
+           "a binary little-endian PLY that starts as the fugue/points file");
+    expect(ply.find("\ncomment fugue pivot 3\ncomment fugue reconstruct {") != std::string::npos, "the pivot, then the reconstruct line");
+    double fxRead = 0, cxRead = 0;
+    int wRead = 0, hRead = 0;
+    expect(std::sscanf(ply.c_str() + ply.find("comment fugue source "), "comment fugue source %d %d %lf %*f %lf", &wRead, &hRead, &fxRead, &cxRead) == 4 &&
+               wRead == 20 && hRead == 10 && fxRead == cloud.fx && cxRead == cloud.cx,
+           "the source line carries the camera exactly (17 digits)");
     expect(ply.size() == end + 11 + cloud.confidence.size() * 19, "19 bytes a point after the header");
-    const size_t line = ply.find("comment fugue ") + 14;
+    const size_t line = ply.find("comment fugue reconstruct ") + 26;
     const json header = json::parse(ply.substr(line, ply.find('\n', line) - line), nullptr, false);
     expect(header.is_object() && header["width"] == 20 && header["height"] == 10 && header["grid_width"] == 518 && header["grid_height"] == 252 &&
                header["points"] == 518 * 252 && header["device"] == "cuda" && near(header["fx"].get<double>(), cloud.fx) &&
-               near(header["cx"].get<double>(), cloud.cx) && header["depth_max"] == 8.0 && header["pose_encoding"].size() == 9,
+               near(header["cx"].get<double>(), cloud.cx) && header["depth_max"] == 8.0 && header["pose_encoding"].size() == 9 &&
+               header["pivot"] == 3.0,
            "the header line is the JSON of the cloud");
     expect(ply.find("element vertex 130536\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\n"
                     "property uchar blue\nproperty float confidence\nend_header\n") != std::string::npos,

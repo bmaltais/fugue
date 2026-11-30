@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <istream>
@@ -233,6 +234,7 @@ struct PointCloud {
     int gridWidth = 0, gridHeight = 0; // the points, row-major, one per pixel of the resized picture
     double fx = 0, fy = 0, cx = 0, cy = 0; // in source pixels, the centre of the top-left pixel at (0, 0)
     double depthMin = 0, depthMax = 0, depthMedian = 0;
+    double pivot = 1;                  // the median depth of the middle of the picture (rows and columns 40 % to 60 %)
     size_t invalid = 0;                // points whose depth was not a finite positive number (confidence 0)
     std::vector<float> xyz;            // 3 per point
     std::vector<uint8_t> rgb;          // 3 per point
@@ -266,6 +268,7 @@ inline PointCloud vggtPoints(const VggtInput &in, const float *depth, const floa
     cloud.confidence.resize(n);
     std::vector<float> depths;
     depths.reserve(n);
+    std::vector<uint8_t> valid(n, 0);
     for (int i = 0; i < g.height; ++i)
         for (int j = 0; j < g.width; ++j) {
             const size_t p = size_t(i) * g.width + j;
@@ -278,6 +281,7 @@ inline PointCloud vggtPoints(const VggtInput &in, const float *depth, const floa
                 ++cloud.invalid;
             } else {
                 depths.push_back(z);
+                valid[p] = 1;
             }
             if (!std::isfinite(c))
                 c = 0.0f;
@@ -294,6 +298,22 @@ inline PointCloud vggtPoints(const VggtInput &in, const float *depth, const floa
         auto mid = depths.begin() + std::ptrdiff_t(depths.size() / 2);
         std::nth_element(depths.begin(), mid, depths.end());
         cloud.depthMedian = *mid;
+    }
+    // The pivot the 3D view orbits around (spec 14.6): the median valid depth of the middle fifth of the grid on each axis, as the
+    // 3D View pack's render took it; the whole picture's median when the middle has no valid depth.
+    std::vector<float> middle;
+    for (int i = int(g.height * 0.4); i < int(g.height * 0.6); ++i)
+        for (int j = int(g.width * 0.4); j < int(g.width * 0.6); ++j) {
+            const size_t p = size_t(i) * g.width + j;
+            if (valid[p])
+                middle.push_back(cloud.xyz[p * 3 + 2]);
+        }
+    if (!middle.empty()) {
+        auto mid = middle.begin() + std::ptrdiff_t(middle.size() / 2);
+        std::nth_element(middle.begin(), mid, middle.end());
+        cloud.pivot = *mid;
+    } else if (cloud.depthMedian > 0) {
+        cloud.pivot = cloud.depthMedian;
     }
     return cloud;
 }
@@ -316,21 +336,27 @@ inline nlohmann::json pointCloudHeader(const PointCloud &cloud, const std::strin
             {"depth_min", cloud.depthMin},
             {"depth_max", cloud.depthMax},
             {"depth_median", cloud.depthMedian},
+            {"pivot", cloud.pivot},
             {"invalid", cloud.invalid},
             {"pose_encoding", std::vector<float>(cloud.pose, cloud.pose + 9)},
             {"device", device}};
 }
 
 // A binary little-endian PLY: x, y, z (float32), red, green, blue (uint8), confidence (float32) per vertex, 19 bytes,
-// in the grid's row-major order; the header's `comment fugue {json}` line holds pointCloudHeader.
+// in the grid's row-major order. The header starts as the `fugue/points` file of the 3D view does (spec 14.6, branch
+// 3d-viewport's engine/points_file.h: `comment fugue points 1`, `comment fugue source W H fx fy cx cy`, `comment fugue
+// pivot p`), then one `comment fugue reconstruct {json}` line holds pointCloudHeader; confidence is a fourth property.
 inline std::string pointCloudPly(const PointCloud &cloud, const std::string &device) {
     static_assert(sizeof(float) == 4, "float32");
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "the PLY is written little-endian by copying floats"
 #endif
     const size_t n = cloud.confidence.size();
-    std::string out = "ply\nformat binary_little_endian 1.0\ncomment fugue " + pointCloudHeader(cloud, device).dump() +
-                      "\nelement vertex " + std::to_string(n) +
+    char source[256];
+    std::snprintf(source, sizeof source, "comment fugue source %d %d %.17g %.17g %.17g %.17g\ncomment fugue pivot %.9g\n", cloud.width,
+                  cloud.height, cloud.fx, cloud.fy, cloud.cx, cloud.cy, cloud.pivot);
+    std::string out = std::string("ply\nformat binary_little_endian 1.0\ncomment fugue points 1\n") + source + "comment fugue reconstruct " +
+                      pointCloudHeader(cloud, device).dump() + "\nelement vertex " + std::to_string(n) +
                       "\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
                       "property float confidence\nend_header\n";
     const size_t start = out.size();
