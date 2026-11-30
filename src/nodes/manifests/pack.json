@@ -15,6 +15,7 @@
     "blend",
     "blur",
     "brightness-contrast",
+    "camera-move",
     "canvas-new",
     "canvas-region",
     "canvas-write",
