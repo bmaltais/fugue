@@ -50,6 +50,7 @@ void RunTimes::recordAll(const QList<QPair<QString, double>> &samples) {
     file.setStaleLockTime(10000);
     if (!file.tryLock(3000))
         return; // the times of one run are not worth waiting longer for
+    m_readSize = -2; // inside the lock, what is on disk now: another process may have written since we looked
     QJsonObject root = read();
     QJsonObject keys = root.value(QStringLiteral("keys")).toObject();
     qint64 order = root.value(QStringLiteral("next")).toInteger();
@@ -70,7 +71,8 @@ void RunTimes::recordAll(const QList<QPair<QString, double>> &samples) {
     root.insert(QStringLiteral("format"), 1);
     root.insert(QStringLiteral("next"), order);
     root.insert(QStringLiteral("keys"), keys);
-    writeJsonFile(m_path, root);
+    if (hasErrors(writeJsonFile(m_path, root)))
+        return; // the file is as it was: what is held stays what was read
     // What was written is what is held: no read of it again at the next lookup.
     const QFileInfo info(m_path);
     m_read = root;
@@ -204,33 +206,57 @@ QString RunTimeEstimate::line() const {
 
 namespace {
 
-// How many items a node that would run has when the check did not plan its items (check.items): 1, or nothing when a list from another
-// node reaches an input that takes one value (it maps over the list, whose length only a run knows) or its Count is linked.
-std::optional<int> itemsOf(const CompiledGraph &graph, const QString &path, const Registry &registry) {
+// How many items a node has in all (a list it maps over, times its Count), from the graph, when the check did not plan its items:
+// nothing when that is not known before the run. `total` holds the nodes before it. A Count is the written one (a randomized seed does
+// not change it); a node fed a mapped node's result (an output that is not a list, from a node of several items) maps over those items,
+// and one fed a list whose length only a run knows, or a Count that comes by a link, is not counted.
+std::optional<int> itemsIn(const CompiledGraph &graph, const QString &path, const Registry &registry, const QMap<QString, std::optional<int>> &total) {
     const auto found = graph.nodes.constFind(path);
     const NodeType *type = found == graph.nodes.cend() ? nullptr : registry.nodeType(found->type);
     if (!type)
         return 1;
+    int count = 1;
+    QString counted;
+    for (const InputSpec &spec : type->inputs) {
+        if (spec.countOf.isEmpty())
+            continue;
+        counted = spec.name;
+        const auto written = found->inputs.constFind(spec.name);
+        if (written == found->inputs.cend())
+            count = std::max(1, spec.defaultValue.toInt(1));
+        else if (written->kind() == InputValue::Kind::Literal && written->literal().isDouble())
+            count = std::max(1, written->literal().toInt());
+        else
+            return std::nullopt;
+    }
+    int lists = 1;
     for (const CompiledLink &link : found->links()) {
         const InputSpec *spec = type->input(link.input);
-        if (!spec || spec->type.list || spec->type.takesList)
+        if (!spec || spec->type.list || spec->type.takesList || spec->name == counted || link.item >= 0)
             continue;
-        if (!spec->countOf.isEmpty())
-            return std::nullopt; // a Count that comes by a link
         const auto from = graph.nodes.constFind(link.from.node);
         const NodeType *fromType = from == graph.nodes.cend() ? nullptr : registry.nodeType(from->type);
         const OutputSpec *output = fromType ? fromType->output(link.from.port) : nullptr;
-        if (link.item < 0 && output && output->type.list)
-            return std::nullopt;
+        const std::optional<int> above = total.value(link.from.node, 1);
+        if (!above)
+            return std::nullopt; // what feeds it has an unknown number of items
+        if (output && output->type.list)
+            return std::nullopt; // a list whose length only a run knows
+        lists = std::max(lists, *above);
     }
-    return 1;
+    return count * lists;
 }
 
 } // namespace
 
 RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const RunTimes &times) {
     RunTimeEstimate estimate;
+    QMap<QString, std::optional<int>> total; // each node's items in all, down the graph
     for (const QString &path : graph.order()) {
+        if (const auto planned = check.itemTotals.constFind(path); planned != check.itemTotals.cend())
+            total.insert(path, std::max(1, *planned));
+        else
+            total.insert(path, itemsIn(graph, path, registry, total));
         const NodeState state = check.states.value(path);
         if (state == NodeState::Cached)
             ++estimate.cached;
@@ -243,14 +269,13 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
             continue;
         }
         ++estimate.known;
-        int items = 1;
+        // The items that would run: the check's plan (the cached ones are not counted), else all of them.
+        std::optional<int> items = total.value(path);
         if (const auto planned = check.items.constFind(path); planned != check.items.cend())
             items = std::max(1, *planned);
-        else if (const std::optional<int> counted = itemsOf(graph, path, registry))
-            items = *counted;
-        else
+        if (!items)
             estimate.uncounted << path;
-        estimate.seconds += *expected * items;
+        estimate.seconds += *expected * items.value_or(1);
     }
     return estimate;
 }

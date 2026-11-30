@@ -1740,7 +1740,7 @@ The program writes zero or more progress lines and then exactly one result or er
   renames over the last. Previews that come faster than the canvas shows them are dropped, all but
   the newest. A bad preview (no path, no such file, outside `work_dir`) is not shown and the run
   goes on; the first one of a run is the warning `node_bad_preview`.
-- A result may include `"stats": {"peak_memory_mb": …, "peak_vram_mb": …}`. Fugue's helper reports `peak_vram_mb` on every job of a
+- A result may include `"stats": {"peak_memory_mb": …, "peak_vram_mb": …, "seconds": …}` (`seconds`: the job's own time from its start on the worker to its end; the run time estimate (8.10) keeps it for a node whose job was sent before the node began, and skips such a node when it is absent). Fugue's helper reports `peak_vram_mb` on every job of a
   GPU build (`helper/src/peak_memory.h`), and the local helper's are kept for the memory estimate's "last run" ([8.10](#810-gpu-memory-and-the-helper)).
 - Exit 0 with a result is success. A nonzero exit, or exit 0 without a result, is a failure; the
   last 20 lines of stderr become the error message. Outputs are checked against the manifest;
@@ -3041,8 +3041,8 @@ it as a module folder and run it with no code of its own in Fugue.
   (a node whose job was sent early is not timed). `run_times.json` of the state folder keeps the last five times of each key (500 keys;
   every Fugue process shares the file) and a key is expected to take their median; the first is the cold run, with a model load in it. The estimate is the sum of the expected times of the nodes the check
   says are stale, each times the items the check says would run (a cached node costs nothing, so a rerun of a cached graph is "Cached",
-  zero, shown only when some node is cached: a graph with no sink, all bypassed or empty says nothing); a list whose length only a run
-  knows counts as one item and makes it "at least". Nothing is shown when a node that would run has no history at all (`fugue validate`
+  zero, shown only when some node is cached: a graph with no sink, all bypassed or empty says nothing); a written Count is multiplied though the check cannot plan (a randomized seed), the nodes after a mapped node take its items, and a list whose
+  length only a run knows (and what is fed by it) counts as one item and makes it "at least". Nothing is shown when a node that would run has no history at all (`fugue validate`
   prints no line, the window no readout). The countdown is for a plain full run of the graph the estimate was checked on (no target,
   from, first or held seeds, no edit since, no run ahead of it); any other run shows its elapsed time only. A size or steps that come by a
   link from another node's result are not known before the run and stay out of the key on both sides; the check's predicted sizes

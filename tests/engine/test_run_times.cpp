@@ -239,7 +239,7 @@ private slots:
         QCOMPARE(check.items.value("u"), 1);
         const RunTimeEstimate estimate = estimateRunTime(graph, check, times.world.registry, *times.store);
         const double save = *times.store->expected(runTimeKey(graph, "s", times.world.registry, ""));
-        QCOMPARE(estimate.seconds, 10.0 + save);
+        QCOMPARE(estimate.seconds, 10.0 + 8 * save); // the save maps over the 8 items of u, which it reads whole while u is stale
         QVERIFY(!estimate.atLeast());
         // And the run that does it records one item's time again (it divides by the 1 that ran, not the 8).
         times.run(graph);
@@ -259,8 +259,39 @@ private slots:
         times.run(graph);
         const RunTimeEstimate estimate = times.estimate(graph);
         QCOMPARE(estimate.known, estimate.nodes);
-        QCOMPARE(estimate.uncounted, QStringList{"u"});
+        QCOMPARE(estimate.uncounted, (QStringList{"u", "s"})); // and what is fed by it is not counted either
         QVERIFY(estimate.atLeast());
+    }
+
+    // A written Count is counted though the check cannot plan (a randomized seed is the default), and the nodes after a mapped node take its items.
+    void aCountAndTheNodesAfterItAreMultiplied() {
+        Times times;
+        times.world.type("fugue/samp",
+                         "'inputs': [{'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999},"
+                         " {'name': 'count', 'type': 'number', 'integer': true, 'default': 1, 'min': 1, 'max': 16, 'count_of': 'seed'}],"
+                         "'outputs': [{'name': 'text', 'type': 'text'}]",
+                         [&times](const NodeContext &) -> Result<Values> {
+                             times.world.clock.advance(9);
+                             return Values{{"text", "x"}};
+                         });
+        times.world.type("fugue/dec", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                         [&times](const NodeContext &context) -> Result<Values> {
+                             times.world.clock.advance(4);
+                             return Values{{"text", context.input("text")}};
+                         });
+        const CompiledGraph graph = times.world.graph(QByteArray("{'k': {'type': 'fugue/samp', 'inputs': {'seed': {'auto': 'random'}, 'count': 4}},"
+                                                                " 'd': {'type': 'fugue/dec', 'inputs': {'text': {'from': 'k.text'}}},"
+                                                                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'd.text'}}}}"));
+        times.run(graph);
+        const RunTimes &store = *times.store;
+        QCOMPARE(*store.expected(runTimeKey(graph, "k", times.world.registry, "")), 10.0); // per item
+        QCOMPARE(*store.expected(runTimeKey(graph, "d", times.world.registry, "")), 5.0);
+        const GraphCheck check = checkGraph(graph, times.environment(), {});
+        QVERIFY(!check.items.contains("k")); // the check could not plan it
+        const RunTimeEstimate estimate = estimateRunTime(graph, check, times.world.registry, store);
+        const double save = *store.expected(runTimeKey(graph, "s", times.world.registry, ""));
+        QCOMPARE(estimate.seconds, 4 * 10.0 + 4 * 5.0 + 4 * save); // the sampler x4, the decode x4, the save x4
+        QVERIFY(!estimate.atLeast());
     }
 
     // Nothing to run is "cached" only when the cache has nodes: an empty graph, or one with every node bypassed, says nothing.

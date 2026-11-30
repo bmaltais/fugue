@@ -525,7 +525,7 @@ void HelperProvider::helperStatus(const QString &helperJob, const QJsonObject &m
             over.state = QStringLiteral("error");
             over.error = answer.error();
         } else {
-            m_jobs[id].result = JobResult{answer->value("outputs").toObject(), answer->value("used").toObject()};
+            m_jobs[id].result = JobResult{answer->value("outputs").toObject(), answer->value("used").toObject(), answer->value("stats").toObject()};
             // What it held on the card at its peak (#602): kept for the memory estimate's "last run".
             const QJsonObject stats = answer->value("stats").toObject();
             const qint64 peak = stats.value("peak_vram_mb").toInteger();

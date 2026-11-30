@@ -194,6 +194,8 @@ struct NodeRun {
     // Linked jobs: the early submit of this node (Phase::Linked, or Waiting/Ready/Running until its job is taken over or dropped), what its
     // kernel says it will make (so the nodes after it can be sent too), and the seeds drawn for the early request, which the real one reuses.
     std::optional<Link> link;
+    double jobSeconds = 0;     // the sum of its jobs' own times on the worker (`stats.seconds`), when every job gave one (#603)
+    bool jobSecondsMissing = false; // a job of it gave none (an older helper, or another kind of provider)
     bool sentEarly = false; // its job was sent before the node's own start and not dropped: its time from that start is not the job's (#603)
     bool linkTried = false; // a node is linked once: a dropped link runs the node per stage
     Values predicted;
@@ -1320,8 +1322,10 @@ private:
 
     // Every item is keyed and the cache has been asked for each: the node is served whole, or readied to make the items it lacks.
     void settleMapped(NodeRun &n, const std::optional<Errors> &hostGone) {
-        if (m_dry)
-            m_outcome.items.insert(n.path, n.toRun); // how many of its items would run: the time estimate's count (#603)
+        if (m_dry) { // how many items it has and how many of them would run: the time estimate's counts (#603)
+            m_outcome.itemTotals.insert(n.path, int(n.items.size()));
+            m_outcome.items.insert(n.path, n.toRun);
+        }
         if (n.toRun > 0) {
             if (m_dry)
                 return stale(n);
@@ -2886,16 +2890,23 @@ private:
 
     // The node ran for `seconds`: kept for the run time estimate under the key the check makes of the same node (#603), as the time of
     // one item (a mapped node's items that ran, not the ones the cache served), and written once at the run's end. A node whose job was
-    // sent early started on its host before its own start: its time here is short, so it is not kept.
-    void recordTime(const NodeRun &n, double seconds) {
-        if (!m_env.times || !m_env.registry || m_dry || n.sentEarly)
+    // sent early started on its host before its own start: its time is the jobs' own (`stats.seconds`, which the helper measures from
+    // the job's start on the worker); with none (an older helper) it is not kept. `early` is read before the link is dropped.
+    void recordTime(const NodeRun &n, double seconds, bool early) {
+        if (!m_env.times || !m_env.registry || m_dry)
             return;
+        if (early) {
+            if (n.jobSecondsMissing || n.jobSeconds <= 0)
+                return;
+            seconds = n.jobSeconds;
+        }
         const int items = n.mapped ? std::max(1, n.ranItems > 0 ? n.ranItems : n.toRun) : 1;
         m_times.append({runTimeKey(m_graph, n.path, *m_env.registry, m_outcome.routes.value(n.path).instance), seconds / items});
     }
 
     // Every item has ended: the node's outputs are theirs joined in item order, recorded under the node's key.
     void finishMapped(NodeRun &n) {
+        const bool early = n.sentEarly; // dropLink below clears it
         const Result<Values> joined = joinItems(n);
         for (Error warning : joined.warnings()) {
             warning.node = n.path;
@@ -2913,7 +2924,7 @@ private:
         n.cursor = -1;
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
-        recordTime(n, seconds);
+        recordTime(n, seconds, early);
         emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.shown));
         advance();
     }
@@ -3102,6 +3113,10 @@ private:
         const NodeContext context = contextFor(n, n.mapped ? n.cursor : -1);
         const Selection selection = *n.selection;
         const JobResult job = result.value();
+        if (job.stats.value(QStringLiteral("seconds")).isDouble())
+            n.jobSeconds += job.stats.value(QStringLiteral("seconds")).toDouble();
+        else
+            n.jobSecondsMissing = true;
         FileHashes *hashes = m_env.hashes;
         m_pool.start([this, kernel, context, selection, job, path, hashes] {
             // A node of several jobs (ProviderKernel::next) goes on with the next one.
@@ -3181,7 +3196,7 @@ private:
         n.shown = shownBy(n);
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
-        recordTime(n, seconds);
+        recordTime(n, seconds, n.sentEarly);
         emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}},
                             n.shown));
         advance();
@@ -3456,12 +3471,12 @@ private:
         m_outcome.status = anyCancelled ? RunStatus::Cancelled : anyError ? RunStatus::Failed : RunStatus::Ok;
         m_finished = true;
         if (!m_dry) {
+            if (m_env.times)
+                m_env.times->recordAll(m_times); // before run.done: whoever waits for the run's end reads them
             writeState(); // every node's last state
             const QJsonObject done = m_folder->finish(m_outcome.status, m_outcome.errors, now());
             if (onEvent)
                 onEvent(done);
-            if (m_env.times)
-                m_env.times->recordAll(m_times); // every node that ended, whatever the run's end
             m_env.hashes->save();
             m_env.cache->evict();
         }
@@ -3650,6 +3665,7 @@ GraphCheck checkGraph(const CompiledGraph &graph, const RunEnvironment &environm
     check.checkErrors = scheduler.outcome().checkErrors;
     check.sizes = scheduler.outcome().sizes;
     check.items = scheduler.outcome().items;
+    check.itemTotals = scheduler.outcome().itemTotals;
     check.described = scheduler.described();
     check.library = scheduler.libraryRead();
     if (!check.aborted) {

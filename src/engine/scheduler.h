@@ -183,6 +183,8 @@ struct RunOutcome {
     QMap<QString, PictureSizes> sizes;
     // Under validate only: for each mapped node (a list, a Count), how many of its items would run (the others are cached).
     QMap<QString, int> items;
+    // And how many items each has in all (the cached ones too): what the nodes after it map over.
+    QMap<QString, int> itemTotals;
 };
 
 // One run. start() returns at once; finished() comes later from the event
@@ -254,6 +256,7 @@ struct GraphCheck {
     QMap<QString, PictureSizes> sizes;
     // For each mapped node, how many of its items would run (RunOutcome::items): the time estimate's count (#603).
     QMap<QString, int> items;
+    QMap<QString, int> itemTotals; // and how many it has in all
     // What each provider instance that was asked said of itself, by instance name (its GPU and memory, for the memory
     // estimate: engine/gpu_estimate.h, #602).
     QMap<QString, Description> described;
