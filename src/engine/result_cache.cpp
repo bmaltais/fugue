@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -66,6 +67,7 @@ struct ResultCache::Record {
     QMap<QString, qint64> blobs; // file name in blobs/ -> bytes
     QDateTime lastUsed;
     QList<UsedBy> usedBy;
+    QStringList madeWith; // the marks of the host files not verified that made it (host_models.h hostFileMark)
 
     qint64 size() const {
         qint64 total = 0;
@@ -81,9 +83,12 @@ struct ResultCache::Record {
         QJsonArray users;
         for (const UsedBy &by : usedBy)
             users.append(QJsonObject{{"workflow", by.workflow}, {"node", by.node}});
-        return QJsonObject{{"key", key},         {"type", type},   {"outputs", outputs},
-                           {"sizes", sizes},     {"size", size()}, {"last_used", isoTime(lastUsed)},
-                           {"used_by", users}};
+        QJsonObject json{{"key", key},         {"type", type},   {"outputs", outputs},
+                         {"sizes", sizes},     {"size", size()}, {"last_used", isoTime(lastUsed)},
+                         {"used_by", users}};
+        if (!madeWith.isEmpty())
+            json.insert("made_with", QJsonArray::fromStringList(madeWith));
+        return json;
     }
 
     static Record fromJson(const QJsonObject &json) {
@@ -98,6 +103,8 @@ struct ResultCache::Record {
         for (const QJsonValue &user : json.value("used_by").toArray())
             record.usedBy.append(UsedBy{user.toObject().value("workflow").toString(),
                                         user.toObject().value("node").toString()});
+        for (const QJsonValue &mark : json.value("made_with").toArray())
+            record.madeWith.append(mark.toString());
         return record;
     }
 };
@@ -173,8 +180,46 @@ QList<ResultCache::Record> ResultCache::records() const {
 
 void ResultCache::removeRecord(const QString &key) const { QFile::remove(keyPath(key)); }
 
+namespace {
+QString droppedPath(const QString &root, const QString &mark) {
+    return root + QStringLiteral("/dropped/") + QString::fromLatin1(QCryptographicHash::hash(mark.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+} // namespace
+
+bool ResultCache::isDropped(const QString &mark) const {
+    const QFileInfo tombstone(droppedPath(m_root, mark));
+    return tombstone.exists() && tombstone.lastModified().daysTo(QDateTime::currentDateTime()) < kDroppedDays;
+}
+
+ResultCache::Dropped ResultCache::dropMadeWith(const QString &mark) {
+    Dropped dropped;
+    if (mark.isEmpty())
+        return dropped;
+    // The tombstone first, then the records: a store that writes its record meanwhile finds the tombstone after it (store()), or this scan
+    // finds its record.
+    QDir().mkpath(m_root + QStringLiteral("/dropped"));
+    for (const QFileInfo &old : QDir(m_root + QStringLiteral("/dropped")).entryInfoList(QDir::Files))
+        if (old.lastModified().daysTo(QDateTime::currentDateTime()) >= kDroppedDays)
+            QFile::remove(old.absoluteFilePath());
+    QFile tombstone(droppedPath(m_root, mark));
+    if (tombstone.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        tombstone.write(mark.toUtf8());
+    tombstone.close();
+    for (const Record &record : records()) {
+        if (!record.madeWith.contains(mark))
+            continue;
+        if (isFrozen(record.key)) {
+            ++dropped.frozenKept;
+            continue;
+        }
+        removeRecord(record.key);
+        dropped.keys << record.key;
+    }
+    return dropped; // their blobs go with the next garbage collection, as an evicted record's do
+}
+
 Result<Values> ResultCache::store(const QString &key, const QString &nodeType, const Values &outputs,
-                                  const QString &nodeDir, const UsedBy &by, FileHashes &hashes) {
+                                  const QString &nodeDir, const UsedBy &by, FileHashes &hashes, const QStringList &madeWith) {
     if (!QDir().mkpath(blobsDir()))
         return storeError(QStringLiteral("Cannot create %1.").arg(blobsDir()));
 
@@ -183,6 +228,7 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
     record.type = nodeType;
     record.lastUsed = now();
     record.usedBy.append(by);
+    record.madeWith = madeWith;
 
     // Puts the file where it is to stay and fills in `tagged`; gives the
     // path the value passed on carries.
@@ -282,6 +328,10 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
     }
     if (!write(record))
         return storeError(QStringLiteral("Cannot write the cache record %1.").arg(keyPath(key)));
+    // Made with a host's file that has turned out not to be the workflow's (#814): not kept. Checked after the write, so a drop under way
+    // either sees this record or wrote its tombstone before this check.
+    if (std::any_of(madeWith.cbegin(), madeWith.cend(), [this](const QString &mark) { return isDropped(mark); }))
+        removeRecord(key);
     return placed;
 }
 

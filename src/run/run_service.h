@@ -93,6 +93,12 @@ struct RunSetup {
     FetchHostFn fetchOnHost;
     // How long closing the window waits for fetches to stop (they ask their host to, and a host that does not answer is left behind).
     int downloadStopWaitMs = 5000;
+    // A host's file a run reads by name and size before the host hashed it (#814): the kept lists and uses (default HostModelCache::shared()),
+    // how a host is asked to hash named files (default requestHostHashes, which keeps the reply there) and how often it is asked again
+    // until each file is hashed.
+    HostModelCache *hostModels = nullptr;
+    std::function<void(const ProviderInstance &, const QStringList &names, const std::function<void(bool answered)> &done)> askToHash;
+    int verifyIntervalMs = 20000;
     // Run folders and the result store are collected (10.5) at most once an hour, as the
     // CLI worker does; off in tests, whose folders are temporary.
     bool collectGarbage = true;

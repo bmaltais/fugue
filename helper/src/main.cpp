@@ -133,6 +133,7 @@
 #include "engine_error.h"
 #include "fetch.h"
 #include "job_refs.h"
+#include "model_pick.h"
 #include "restore.h"
 #include "runpod_idle.h"
 #include "serve_flags.h"
@@ -1233,6 +1234,13 @@ public:
                 std::lock_guard<std::mutex> lock(m_mutex);
                 if (pass == 1)
                     scan(); // a file added since the start
+                // With no sha256, a listed file's exact relative name is that file (model_pick.h): the one Fugue matched and asked to hash.
+                if (sha.empty())
+                    if (const Entry *listed = fugue_helper::exactListed(m_files, wanted.generic_string(), size, [this](const Entry &e) {
+                            std::error_code ec;
+                            return inside(e.path) && fs::is_regular_file(e.path, ec);
+                        }))
+                        return listed->path.string();
                 candidates = look(wanted, key, size);
             }
             for (const std::string &path : candidates) {

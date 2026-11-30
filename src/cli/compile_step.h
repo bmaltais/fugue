@@ -53,6 +53,7 @@ Validation validateDocument(const Document &document, Context &context, const QS
 struct FetchMissing {
     bool offered = false;      // the command takes --fetch-missing (`fugue run`): the refusal names it
     bool allowed = false;      // --fetch-missing: the hosts fetch what they lack
+    bool useHostFiles = false; // --use-host-files: a host's own file of the model's name and another size is used (#814)
     QJsonArray documentModels; // Document::recordedModels() of the workflow (or its requires.models), for the sources it records
     HostHasFn hostHas;         // tests: what a host has (default the kept lists)
     std::function<SourceLookup(const Registry *, const QJsonArray &)> sourceLookup; // tests (default defaultSourceLookup)
@@ -61,12 +62,22 @@ struct FetchMissing {
     // the second (model_use.h Uses): the run reads that handle. Filled when the models are there or fetched; the caller applies it.
     Uses *replacements = nullptr;
     QMap<QString, QStringList> readers; // filled by remoteConsentProblems: the hosts that read each model hash (modelReaders)
+    // Tests: the kept lists and uses (default HostModelCache::shared()) and how hosts are asked to hash named files (default askHostsToHash).
+    HostModelCache *hostModels = nullptr;
+    // Out: the run's warnings on its nodes (#814: model_unverified_on_host, model_other_size_on_host, model_hash_differs), for its output and
+    // the run itself. Null: they are said on the log instead.
+    Errors *notes = nullptr;
+    std::function<void(const QMap<QString, QStringList> &names)> askToHash;
 };
 
 // What a run does about the models its hosts lack: one `model_missing` error that lists them (name, size, where each comes from, the host that
 // gets it; or "not on <host>, and Fugue doesn't know where to download it"), its hint naming `--fetch-missing` when the models can be fetched
 // and what to do otherwise; with `fetchMissing.allowed` and every model fetchable, the hosts fetch them (a line of progress each, on the
 // context's log) and the result is empty. Models no source is known for are never fetched, whatever the flag: nothing is sent to a host then.
+// A host's file of the model's name and exact size that it has not hashed (#814) is no download: the run reads it by name and size (in
+// `replacements`), a line says it is not verified, and the host is asked to hash it in the background. One of the name and another size
+// is listed with "Use it?" and the hint names `--use-host-files`, which uses it. A file a host hashed since and found to be another is
+// said on the log (its results were dropped).
 Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<ProviderInstance> &instances, Context &context,
                             const FetchMissing &fetchMissing);
 

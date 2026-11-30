@@ -27,6 +27,7 @@
 #include "engine/compiler.h"
 #include "engine/trust_store.h"
 #include "engine/file_hashes.h"
+#include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
 #include "engine/cache_manager.h"
@@ -355,6 +356,17 @@ public:
         }
         // What arrived during the check starts after this run, one by one from the event loop, never nested in this call.
         QTimer::singleShot(0, this, [this] { settleAfterCheck(); });
+        // A host's file read by name and size that the check's lists showed hashed to another file (#814): said on this run's nodes that read it.
+        const auto hexOf = [](const QString &hash) { return hash.section(QLatin1Char(':'), -1).toLower(); }; // as byHash compares
+        for (const SettledUse &settled : drainSettled())
+            for (const HostModelNeed &need : std::as_const(lacking))
+                if (!settled.matches && need.host == settled.host
+                    && hexOf(need.handle.value(QStringLiteral("hash")).toString()) == hexOf(settled.use.expects)) {
+                    Error note = makeError(QStringLiteral("model_hash_differs"), differsNote(settled));
+                    note.severity = Error::Severity::Warning;
+                    note.node = need.node;
+                    m_notes[id] << note;
+                }
         if (check.aborted || abortedMeanwhile) {
             m_parked.prepend({id, request});
             return Consent::Again;
@@ -496,18 +508,142 @@ public:
     // The request as it runs on the hosts: where the person's file stands in for the workflow's own, which a host gets by its hash, the run
     // reads the workflow's own. The workflow on screen and the runs on this machine keep the person's file (spec 8.3).
     // Each file replaced is said once in the run's notices.
+    // A host's file of the workflow's file's name stands in for it the same way (#814): the run reads it by name and size, each node that reads
+    // it says so, and the host is asked to hash it (verifyOnHosts).
     RunRequest rewritten(const QString &id, RunRequest request, const HostDownloadPlan &plan) {
+        verifyOnHosts(id, plan);
         const Uses uses = plan.uses();
         if (uses.isEmpty())
             return request;
         request.document = withUses(request.document, uses);
-        for (const HostDownload &item : plan.items)
-            if (!item.replaces.isEmpty()) {
-                Error note = makeError(QStringLiteral("model_replaced_on_host"), replacementNote(item));
-                note.severity = Error::Severity::Warning;
-                m_notes[id] << note;
+        for (const HostDownload &item : plan.items) {
+            if (item.replaces.isEmpty())
+                continue;
+            if (item.byName || item.sameName) {
+                for (const QString &node : item.nodes.split(QStringLiteral(", "), Qt::SkipEmptyParts)) {
+                    Error note = makeError(item.byName ? QStringLiteral("model_unverified_on_host") : QStringLiteral("model_other_size_on_host"), unverifiedNote(item));
+                    note.severity = Error::Severity::Warning;
+                    note.node = node;
+                    m_notes[id] << note;
+                }
+                continue;
             }
+            Error note = makeError(QStringLiteral("model_replaced_on_host"), replacementNote(item));
+            note.severity = Error::Severity::Warning;
+            m_notes[id] << note;
+        }
         return request;
+    }
+
+    HostModelCache &hostModels() { return m_setup.hostModels ? *m_setup.hostModels : HostModelCache::shared(); }
+
+    // The files of `plan` the hosts have by name and size and not hashed (#814): each one the run reads in place of the workflow's is kept as
+    // waiting for its hash (its results are marked with it), and every host is asked to hash them now and then again every verifyIntervalMs,
+    // in the background, until the lists have the hashes. A hash that differs is said on the nodes of the runs that read the file.
+    void verifyOnHosts(const QString &id, const HostDownloadPlan &plan) {
+        const QList<HostDownload> unverified = plan.unverified();
+        if (unverified.isEmpty())
+            return;
+        const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
+        QMap<QString, QStringList> names;
+        for (const HostDownload &item : unverified) {
+            const auto instance = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == item.host; });
+            if (instance == instances.cend())
+                continue;
+            if (!names[item.host].contains(item.hostFile))
+                names[item.host] << item.hostFile;
+            if (!m_verifyHosts.contains(item.host))
+                m_verifyHosts.insert(item.host, VerifyHost{*instance, false});
+            if (item.replacement.isEmpty())
+                continue; // the run sends the hash: the host checks the file before it loads it, and no result is made with it unverified
+            UnverifiedUse use;
+            use.name = item.hostFile;
+            use.size = item.hostSize;
+            use.expects = item.replaces;
+            use.model = item.model;
+            use.nodes = item.nodes.split(QStringLiteral(", "), Qt::SkipEmptyParts);
+            hostModels().addUnverified(*instance, use);
+            m_verifyRuns[use.mark(item.host)].append({id, use.nodes});
+        }
+        for (auto host = names.cbegin(); host != names.cend(); ++host)
+            askToHash(host.key(), host.value());
+        if (!m_verifyTimer) {
+            m_verifyTimer = new QTimer(this);
+            connect(m_verifyTimer, &QTimer::timeout, this, [this] { verifyTick(); });
+        }
+        m_verifySince.start();
+        m_verifyTimer->start(std::max(100, m_setup.verifyIntervalMs));
+    }
+
+    void askToHash(const QString &host, const QStringList &names) {
+        auto found = m_verifyHosts.find(host);
+        if (found == m_verifyHosts.end() || found->asking || names.isEmpty())
+            return;
+        found->asking = true;
+        const QPointer<RunThread> self(this);
+        const auto done = [self, host](bool) {
+            if (!self)
+                return;
+            if (auto again = self->m_verifyHosts.find(host); again != self->m_verifyHosts.end())
+                again->asking = false;
+            self->drainSettled();
+        };
+        if (m_setup.askToHash)
+            m_setup.askToHash(found->instance, names, done);
+        else
+            requestHostHashes(found->instance, names, done, {}, &hostModels());
+    }
+
+    // Asks each host again for the files still waiting for its hash; stops when none waits, or after two hours (a host that never hashes
+    // them: the next run's check, or `fugue model list --refresh`, settles them).
+    void verifyTick() {
+        if (m_quitting || m_verifySince.elapsed() > 2 * 3600 * 1000) {
+            m_verifyTimer->stop();
+            return;
+        }
+        for (auto host = m_verifyHosts.begin(); host != m_verifyHosts.end();) {
+            QStringList names;
+            for (const UnverifiedUse &use : hostModels().unverified(host->instance))
+                if (!names.contains(use.name))
+                    names << use.name;
+            const bool waits = std::any_of(m_verifyRuns.keyBegin(), m_verifyRuns.keyEnd(),
+                                           [&](const QString &mark) { return mark.startsWith(host.key() + QLatin1Char('\n')); });
+            if (names.isEmpty() || !waits) {
+                host = m_verifyHosts.erase(host);
+                continue;
+            }
+            const QString name = host.key();
+            ++host;
+            askToHash(name, names);
+        }
+        if (m_verifyHosts.isEmpty())
+            m_verifyTimer->stop();
+    }
+
+    // What the kept lists settled since the last call (HostModelCache::takeSettled): a file whose hash differs is said on the nodes of the runs
+    // of this session that read it, as a late warning (`run.warnings`). Returns them for the check of the run under way.
+    QList<SettledUse> drainSettled() {
+        const QList<SettledUse> settled = hostModels().takeSettled();
+        for (const SettledUse &done : settled) {
+            const QList<VerifyRun> runs = m_verifyRuns.take(done.use.mark(done.host));
+            if (done.matches)
+                continue;
+            for (const VerifyRun &run : runs) {
+                QJsonArray errors;
+                for (const QString &node : run.nodes) {
+                    Error warning = makeError(QStringLiteral("model_hash_differs"), differsNote(done));
+                    warning.severity = Error::Severity::Warning;
+                    warning.node = node;
+                    errors.append(warning.toJson());
+                }
+                const QJsonObject late{{"event", "run.warnings"}, {"errors", errors}};
+                // Kept with the run (its events), so a window opened later shows it too (replay).
+                if (const Result<RunFolder> folder = RunFolder::open(m_context.runsRoot, run.id))
+                    folder->appendEvent(late);
+                emit event(run.id, late);
+            }
+        }
+        return settled;
     }
 
     // The question about the models a host lacks (spec 8.3, download on run): the runs of one batch with the same list share it. Nothing is
@@ -560,6 +696,14 @@ public:
             return;
         if (down.revision != revision) {
             emit hostDownloadsNeeded(id, down.plan.toJson(), down.revision);
+            return;
+        }
+        if (down.plan.toFetch().isEmpty()) { // only host files of the workflow's names to use (#814): nothing to fetch, the runs start
+            const Downloading answered = m_downloads.takeAt(found);
+            QList<Parked> runs = answered.runs;
+            std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
+            for (const Parked &run : std::as_const(runs))
+                start(run.id, rewritten(run.id, run.request, answered.plan), true);
             return;
         }
         down.started = true;
@@ -752,7 +896,7 @@ public:
         const Result<RunFolder> folder = RunFolder::open(m_context.runsRoot, id);
         if (!folder)
             return;
-        static const QStringList kinds{"node.done", "node.cached", "node.waiting", "node.skipped", "node.error", "run.done"};
+        static const QStringList kinds{"node.done", "node.cached", "node.waiting", "node.skipped", "node.error", "run.done", "run.warnings"};
         for (const QJsonObject &e : folder->events())
             if (kinds.contains(e.value("event").toString()))
                 emit event(id, withThumbnails(e));
@@ -1160,6 +1304,20 @@ private:
     QList<Downloading> m_downloads;
     int m_downloadSerial = 0;
     QHash<QString, Errors> m_notes; // what a run says of itself when it starts (a file replaced for its host), by run id
+    // The hosts asked to hash the files runs read there by name and size (#814), and the runs (with their nodes) that read each file, by its
+    // mark (UnverifiedUse::mark), for the warning when the hash differs.
+    struct VerifyHost {
+        ProviderInstance instance;
+        bool asking = false;
+    };
+    struct VerifyRun {
+        QString id;
+        QStringList nodes;
+    };
+    QHash<QString, VerifyHost> m_verifyHosts;
+    QHash<QString, QList<VerifyRun>> m_verifyRuns;
+    QTimer *m_verifyTimer = nullptr;
+    QElapsedTimer m_verifySince;
     // What the fetch threads post their news through: cleared (under its lock) when this object goes, so a thread that ends late touches nothing.
     struct Gate {
         std::mutex mutex;

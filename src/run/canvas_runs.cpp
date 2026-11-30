@@ -789,12 +789,18 @@ void CanvasRuns::flushProgress() {
 }
 
 void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
-    // A run of no tab (a canvas action's, canvas/canvas_actions.h) is not this one's to show.
-    if (!m_tabOf.contains(run))
-        return;
-    const QString tab = m_tabOf.value(run);
-    TabRuns &runs = m_tabs[tab];
     const QString kind = event.value("event").toString();
+    // A run of no tab (a canvas action's, canvas/canvas_actions.h) is not this one's to show. A late warning may come after the run ended.
+    const bool late = kind == QLatin1String("run.warnings") && !m_tabOf.contains(run) && m_endedTabOf.contains(run);
+    if (!m_tabOf.contains(run) && !late)
+        return;
+    const QString tab = late ? m_endedTabOf.value(run) : m_tabOf.value(run);
+    if (late) { // its tab may be closed: the warning then stays with the run (its events), and no tab entry is made for it
+        const QVariantList open = m_workflows->tabs();
+        if (!m_tabs.contains(tab) || std::none_of(open.cbegin(), open.cend(), [&](const QVariant &each) { return each.toMap().value("id").toString() == tab; }))
+            return;
+    }
+    TabRuns &runs = m_tabs[tab];
     const QString path = event.value("node").toString();
 
     if (kind == QLatin1String("run.started")) {
@@ -802,6 +808,19 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         // The pictures shown are the last run's again until this run's previews come (a group's too).
         for (NodeView &view : runs.nodes)
             view.live = false;
+        emit changed();
+        return;
+    }
+    if (kind == QLatin1String("run.warnings")) {
+        // Said after the run began, or after it ended (#814: a host hashed a file the run read by name, and it is another): on the nodes.
+        for (const QJsonValue &value : event.value("errors").toArray()) {
+            const Error error = Error::fromJson(value.toObject());
+            for (const QString &level : error.node.isEmpty() ? QStringList() : levelsOf(error.node))
+                if (!runs.nodes[level].warnings.contains(error.message)) {
+                    runs.nodes[level].warnings << error.message;
+                    show(tab, level);
+                }
+        }
         emit changed();
         return;
     }
@@ -865,7 +884,9 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         if (m_order.removeAll(run) > 0)
             --runs.busy;
         m_first.remove(run);
-        m_tabOf.remove(run);
+        if (m_endedTabOf.size() >= 32)
+            m_endedTabOf.clear();
+        m_endedTabOf.insert(run, m_tabOf.take(run));
         if (m_active == run) {
             m_active.clear();
             m_activeNode.clear();

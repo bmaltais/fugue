@@ -47,6 +47,7 @@
 
 #include "engine/ffmpeg.h"
 #include "engine/file_hashes.h"
+#include "engine/host_models.h"
 #include "engine/media.h"
 #include "engine/model_catalog.h"
 #include "engine/model_library.h"
@@ -280,9 +281,11 @@ QJsonObject remoteHandle(const QJsonValue &value, const ModelLibrary &library, F
     QJsonObject sent{{"name", handle.value(QStringLiteral("name")).toString()}};
     if (const QString hash = handle.value(QStringLiteral("hash")).toString(); !hash.isEmpty())
         sent.insert(QStringLiteral("sha256"), hash);
-    // The size tells the host which of two files of one name is meant; known when the file is here
-    // (a check that reads no file, Hashing::RememberedOnly).
-    if (const Result<QString> found = library.resolve(handle, hashes, ModelLibrary::Hashing::RememberedOnly))
+    // The size tells the host which of two files of one name is meant: the handle's own (a host's file read by name and size, #814),
+    // else that of the file here (a check that reads no file, Hashing::RememberedOnly).
+    if (const double size = handle.value(QStringLiteral("size")).toDouble(); size > 0 && !hostFileMark(handle).isEmpty())
+        sent.insert(QStringLiteral("size"), size);
+    else if (const Result<QString> found = library.resolve(handle, hashes, ModelLibrary::Hashing::RememberedOnly))
         sent.insert(QStringLiteral("size"), double(QFileInfo(found.value()).size()));
     return sent;
 }

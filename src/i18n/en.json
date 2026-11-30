@@ -2789,5 +2789,12 @@
   "Continue": "Continue",
   "Run the rest of the workflow with this": "Run the rest of the workflow with this",
   "Pick at least one picture first": "Pick at least one picture first",
-  "Pick item %1": "Pick item %1"
+  "Pick item %1": "Pick item %1",
+  "Use the files %1 has?": "Use the files %1 has?",
+  "%1 has a file named %2 (%3). Use it?": "%1 has a file named %2 (%3). Use it?",
+  "%1 has a file named %2 (%3), and %4": "%1 has a file named %2 (%3), and %4",
+  "The run reads the host's file, and its nodes say it is not the workflow's own.": "The run reads the host's file, and its nodes say it is not the workflow's own.",
+  "Use and run": "Use and run",
+  "%1 needs these models for this run": "%1 needs these models for this run",
+  "%1 downloads the others itself, and the run starts when they are all there.": "%1 downloads the others itself, and the run starts when they are all there."
 }

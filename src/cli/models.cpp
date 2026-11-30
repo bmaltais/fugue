@@ -21,6 +21,7 @@
 #include "cli/commands.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
+#include "engine/host_downloads.h"
 #include "engine/host_fetch.h"
 #include "engine/host_models.h"
 #include "engine/model_catalog.h"
@@ -218,21 +219,40 @@ Reply modelList(const Command &command, Context &context) {
             lines << QStringLiteral("%1: no list kept yet (fugue model list --refresh asks it)").arg(sandbox::printable(helper.name));
         else if (!list.supported)
             lines << QStringLiteral("%1: its helper is too old to list models").arg(sandbox::printable(helper.name));
+        // A file a run read there by name and size whose hash the refresh found to be another's (#814): its results were dropped.
+        for (const SettledUse &settled : kept.takeSettled())
+            if (!settled.matches) {
+                Error warning = makeError("model_hash_differs", differsNote(settled), "Put the workflow's file on the host, or let the next run there download it.");
+                warning.severity = Error::Severity::Warning;
+                warnings << warning;
+            }
+        // The files runs read there by name and size, waiting for the host's hash (#814).
+        const QList<UnverifiedUse> waiting = kept.unverified(helper);
         for (const DeclaredPortType *declared : std::as_const(types))
             for (const ListedModel &model : listHostModels({helper}, kept, library, declared->type, listDiskModels(library, declared->type, hashes))) {
                 if (!wantedFamily.isEmpty() && squashed(model.family) != wantedFamily)
                     continue;
                 const bool hashed = model.handle.contains("hash");
+                const auto used = std::find_if(waiting.cbegin(), waiting.cend(), [&](const UnverifiedUse &use) {
+                    return use.size == model.size && (use.name == model.name || use.name.endsWith(QLatin1Char('/') + model.name));
+                });
+                const bool byName = !hashed && used != waiting.cend();
                 QJsonObject entry{{"source", "host"}, {"host", helper.name}, {"type", declared->type.toString()}, {"name", model.name},
                                   {"size", model.size}, {"hashed", hashed},
                                   {"folder", model.folder}};
                 entry.insert("family", model.family.isEmpty() ? QJsonValue() : QJsonValue(model.family));
                 if (hashed)
                     entry.insert("handle", model.handle);
+                if (byName) { // a run reads it as the workflow's file, matched by name and size, before the host has hashed it
+                    entry.insert("matched", "name_and_size");
+                    entry.insert("expects", used->expects);
+                }
                 models.append(entry);
                 lines << QStringLiteral("%1  %2  %3  on %4")
                              .arg(declared->type.toString(), sandbox::printable(model.name),
-                                  hashed ? model.handle.value("hash").toString().left(19) + QStringLiteral("…") : QStringLiteral("(not hashed on the host)"),
+                                  hashed   ? model.handle.value("hash").toString().left(19) + QStringLiteral("…")
+                                  : byName ? QStringLiteral("(matched by name and size, not verified yet)")
+                                           : QStringLiteral("(not hashed on the host)"),
                                   sandbox::printable(helper.name));
             }
     }
@@ -377,6 +397,13 @@ Reply modelGetOnHost(const Command &command, Context &context, const ModelLibrar
         if (!hash.isEmpty() && list.byHash(hash)) {
             ++onHost;
             lines << QStringLiteral("%1 has %2 already.").arg(host.name, name);
+            continue;
+        }
+        // A file of its name and recorded size that the host has not hashed is no download either (#814): a run uses it and has it hashed.
+        if (const HostFileMatch named = list.match(model.handle, model.size); named.kind == HostFileMatch::NameAndSize) {
+            ++onHost;
+            lines << QStringLiteral("%1 has %2 by name and size (%3), not verified yet: a run there uses it and has it hashed.")
+                         .arg(host.name, named.file.name, sizeText(named.file.size));
             continue;
         }
         const std::optional<PortType> type = PortType::parse(model.handle.value("resource").toString());

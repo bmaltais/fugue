@@ -3,6 +3,7 @@
 #include <QFileInfo>
 
 #include "engine/file_hashes.h"
+#include "engine/host_models.h"
 #include "engine/model_library.h"
 
 namespace fugue::nodes {
@@ -32,7 +33,10 @@ Result<QJsonValue> modelFile(const NodeContext &context, const Selection &select
     QJsonObject sent{{"name", model.value(QStringLiteral("name")).toString()}};
     if (const QString hash = model.value(QStringLiteral("hash")).toString(); !hash.isEmpty())
         sent.insert(QStringLiteral("sha256"), hash);
-    if (const Result<QString> found = library.resolve(model, *context.hashes, ModelLibrary::Hashing::RememberedOnly))
+    // The handle's own size for a host's file read by name and size (#814), else that of the file here.
+    if (const double size = model.value(QStringLiteral("size")).toDouble(); size > 0 && !hostFileMark(model).isEmpty())
+        sent.insert(QStringLiteral("size"), size);
+    else if (const Result<QString> found = library.resolve(model, *context.hashes, ModelLibrary::Hashing::RememberedOnly))
         sent.insert(QStringLiteral("size"), double(QFileInfo(found.value()).size()));
     return QJsonValue(sent);
 }

@@ -253,11 +253,34 @@ bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
 }
 
 QString HostDownload::key() const {
-    return QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6").arg(host, resource, model, QString::number(size), replaces, replacement.value(QStringLiteral("hash")).toString());
+    return QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6\n%7").arg(host, resource, model, QString::number(size), replaces, replacement.value(QStringLiteral("hash")).toString(),
+                                                          sameName || byName ? hostFile + QLatin1Char('/') + QString::number(hostSize) : QString());
 }
 
 QString replacementNote(const HostDownload &item) {
     return QStringLiteral("%1 runs %2 in place of your %3.").arg(item.host, item.model, item.substitute.isEmpty() ? item.handle.value(QStringLiteral("name")).toString() : item.substitute);
+}
+
+QString unverifiedNote(const HostDownload &item) {
+    if (item.sameName) // what is known of it: a size or a hash says it is another file; with neither, it is only not verified
+        return QStringLiteral("%1 runs its own %2 (%3), which you chose to use: %4")
+            .arg(item.host, item.hostFile, sizeText(item.hostSize),
+                 item.size > 0 && item.hostSize != item.size ? QStringLiteral("it is not the workflow's file (its size differs).")
+                 : !item.hostHash.isEmpty()                  ? QStringLiteral("it is not the workflow's file (its hash differs).")
+                                                             : QStringLiteral("it is not verified to be the workflow's file."));
+    return QStringLiteral("%1 has %2 by name and size (%3) and has not verified it yet: it is hashing it to check it is the workflow's file.")
+        .arg(item.host, item.hostFile, sizeText(item.hostSize));
+}
+
+QString differsNote(const SettledUse &settled) {
+    QString what = settled.dropped > 0 ? QStringLiteral("The %1 result(s) made with it were dropped.").arg(settled.dropped)
+                                       : QStringLiteral("No result made with it is kept.");
+    if (settled.frozenKept > 0)
+        what = (settled.dropped > 0 ? QStringLiteral("The %1 result(s) made with it were dropped; ").arg(settled.dropped) : QString())
+               + QStringLiteral("%1 frozen result(s) made with it are kept, because Fugue never removes a frozen result: unfreeze them to let them go.")
+                     .arg(settled.frozenKept);
+    return QStringLiteral("%1 hashed %2: it is not the workflow's %3 (its hash differs). %4")
+        .arg(settled.host, settled.use.name, settled.use.model.isEmpty() ? QStringLiteral("file") : settled.use.model, what);
 }
 
 QJsonObject HostDownload::toJson() const {
@@ -277,6 +300,9 @@ QJsonObject HostDownload::toJson() const {
                        {"unknown_source", unknownSource},
                        {"via", via},
                        {"substitute", substitute},
+                       {"same_name", sameName},
+                       {"host_file", hostFile},
+                       {"host_size", hostSize > 0 ? QJsonValue(double(hostSize)) : QJsonValue()},
                        {"variants", variants.size() > 1 ? versions : QJsonArray()},
                        {"variant", variant},
                        {"memory_mb", memoryMb >= 0 ? QJsonValue(double(memoryMb)) : QJsonValue()}};
@@ -293,7 +319,23 @@ bool HostDownloadPlan::needsDownload() const {
 QList<HostDownload> HostDownloadPlan::toFetch() const {
     QList<HostDownload> list;
     for (const HostDownload &item : items)
+        if (!item.present && !item.sameName)
+            list.append(item);
+    return list;
+}
+
+QList<HostDownload> HostDownloadPlan::toAsk() const {
+    QList<HostDownload> list;
+    for (const HostDownload &item : items)
         if (!item.present)
+            list.append(item);
+    return list;
+}
+
+QList<HostDownload> HostDownloadPlan::unverified() const {
+    QList<HostDownload> list;
+    for (const HostDownload &item : items)
+        if (item.byName)
             list.append(item);
     return list;
 }
@@ -331,10 +373,10 @@ QString HostDownloadPlan::key() const {
 
 QJsonObject HostDownloadPlan::toJson() const {
     QJsonArray list;
-    for (const HostDownload &item : toFetch())
+    for (const HostDownload &item : toAsk())
         list.append(item.toJson());
     return QJsonObject{{"models", list}, {"hosts", QJsonArray::fromStringList(hosts())}, {"bytes", double(totalBytes())},
-                       {"downloadable", allDownloadable()}};
+                       {"downloadable", allDownloadable()}, {"fetches", int(toFetch().size())}};
 }
 
 Errors HostDownloadPlan::refusal() const {
@@ -353,10 +395,14 @@ Errors HostDownloadPlan::refusal() const {
 
 QStringList HostDownloadPlan::lines() const {
     QStringList lines;
-    for (const HostDownload &item : toFetch()) {
+    for (const HostDownload &item : toAsk()) {
         const QString size = item.size > 0 ? QStringLiteral(" (%1)").arg(sizeText(item.size)) : QString();
-        lines << (item.downloadable() ? QStringLiteral("%1%2: %3 gets it from %4.").arg(item.model, size, item.host, item.sourceHost())
-                                      : QStringLiteral("%1%2: not on %3, and %4").arg(item.model, size, item.host, item.why));
+        if (item.sameName)
+            lines << (item.downloadable() ? QStringLiteral("%1%2: %3 has a file named %4 (%5). Use it?").arg(item.model, size, item.host, item.hostFile, sizeText(item.hostSize))
+                                          : QStringLiteral("%1%2: %3 has a file named %4 (%5), and %6").arg(item.model, size, item.host, item.hostFile, sizeText(item.hostSize), item.why));
+        else
+            lines << (item.downloadable() ? QStringLiteral("%1%2: %3 gets it from %4.").arg(item.model, size, item.host, item.sourceHost())
+                                          : QStringLiteral("%1%2: not on %3, and %4").arg(item.model, size, item.host, item.why));
     }
     return lines;
 }
@@ -393,6 +439,30 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
         item.hostName = folder.isEmpty() ? QString() : folder + QLatin1Char('/') + need.model;
         if (here)
             item.localPath = here->path;
+        item.baseHash = baseHash;
+        // The host has a file of the model's name (#814): by its exact size, it is used at once and verified in the background; by
+        // another size, the person is asked. Either way nothing is downloaded. Only where every reader of the file is on this host does the
+        // run read the host's file in its place; else the run sends the hash and the host checks the file before loading it.
+        const std::optional<HostFileMatch> named = lookup.hostFile && !baseHash.isEmpty() ? lookup.hostFile(need.host, need.handle, size) : std::nullopt;
+        if (named && (named->kind == HostFileMatch::NameAndSize || named->kind == HostFileMatch::OtherSize)) {
+            const bool alone = !lookup.readers.contains(baseHash) || lookup.readers.value(baseHash) == QStringList{need.host};
+            item.hostFile = named->file.name;
+            item.hostSize = named->file.size;
+            item.hostHash = named->file.handleHash();
+            item.byName = named->kind == HostFileMatch::NameAndSize;
+            item.sameName = !item.byName;
+            item.present = item.byName;
+            if (alone) {
+                item.replaces = baseHash;
+                item.replacement = hostFileHandle(resource, need.host, named->file, baseHash);
+            } else if (item.sameName) {
+                item.replaceRefused = true;
+                item.why = QStringLiteral("this computer or another host also reads the workflow's file, so the host's own cannot stand in for it.");
+            }
+            index.insert(dedupe, plan.items.size());
+            plan.items.append(item);
+            continue;
+        }
         if (!found) {
             item.why = QStringLiteral("Fugue doesn't know where to download it.");
             item.unknownSource = true;
@@ -433,7 +503,6 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
                 }
             }
         }
-        item.baseHash = baseHash;
         if (lookup.readers.contains(baseHash) && lookup.readers.value(baseHash) != QStringList{need.host})
             item.replaceRefused = true; // no other version either: it would replace the file for readers elsewhere
         if (lookup.hostMemoryMb)
@@ -531,6 +600,7 @@ SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &doc
     };
     lookup.offers = hostFetchFunction(HostModelCache::shared());
     lookup.hostHas = HostModelCache::shared().hasFunction();
+    lookup.hostFile = HostModelCache::shared().fileFunction();
     // What a paired host (a RunPod pod too) last said it has free (describe): the memory its model has to fit.
     lookup.hostMemoryMb = [](const QString &host) -> std::optional<qint64> {
         if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())

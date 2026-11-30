@@ -10,7 +10,8 @@ import "../kit"
 // size, where it downloads from and the host that gets it, then "Download and run" (the default: Enter) or "Cancel". The person's yes has
 // the host fetch each file itself, the way Get ready's "Get it on <host>" does, and the same dialog then shows how far they are, with
 // Cancel stopping them (no run is started). A model Fugue does not know a source for is listed as not downloadable and the run stays
-// refused: only Cancel is offered, with a hint. Reads App.runs.downloadQuestion; the answer is App.runs.answerDownload. It is asked after
+// refused: only Cancel is offered, with a hint. A host's file of the model's name and another size is a row of its own, "gx10 has a file named X
+// (size). Use it?" (#814); with nothing to fetch the yes is "Use and run". Reads App.runs.downloadQuestion; the answer is App.runs.answerDownload. It is asked after
 // the off-machine question (RemoteConsentQuestion) when there is one. Keys: Enter downloads (when it can), Escape cancels.
 Question {
     id: ask
@@ -19,6 +20,10 @@ Question {
     readonly property var models: info.models || []
     readonly property bool canDownload: info.downloadable === true
     readonly property bool downloading: info.downloading === true
+    // Nothing to fetch: every row is a host's own file of the model's name and another size, to use or not (#814).
+    readonly property bool onlyUse: info.fetches === 0
+    // Some rows download and some ask to use the host's own file of the name: a heading for both.
+    readonly property bool someUse: models.some(m => m.same_name === true)
     readonly property real fraction: downloading && info.progress_total > 0 ? Math.min(1, info.progress_received / info.progress_total) : -1
     // The hosts that get models, for the heading: "gx10" or "gx10 and Pod".
     readonly property string hostsText: (info.hosts || []).join(", ")
@@ -45,6 +50,8 @@ Question {
             font.bold: true
             textFormat: Text.PlainText
             text: ask.downloading ? qsTr("Downloading to %1").arg(ask.hostsText)
+                : ask.canDownload && ask.onlyUse ? qsTr("Use the files %1 has?").arg(ask.hostsText)
+                : ask.canDownload && ask.someUse ? qsTr("%1 needs these models for this run").arg(ask.hostsText)
                 : ask.canDownload ? qsTr("%1 does not have these models").arg(ask.hostsText)
                 : qsTr("This run cannot start: %1 does not have these models").arg(ask.hostsText)
         }
@@ -73,7 +80,19 @@ Question {
                     color: line.modelData.downloadable ? ask.look.label : ask.look.error
                     text: line.modelData.downloadable ? qsTr("From %1, to %2").arg(line.modelData.source_host).arg(line.modelData.host)
                                                       : qsTr("Not on %1, and Fugue doesn't know where to download it").arg(line.modelData.host)
-                    visible: line.modelData.downloadable || line.modelData.unknown_source === true
+                    visible: line.modelData.same_name !== true && (line.modelData.downloadable || line.modelData.unknown_source === true)
+                }
+                Label {
+                    // The host has a file of this name and another size (#814): asked once, in place of a download.
+                    objectName: "hostDownloadSameName"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    visible: line.modelData.same_name === true
+                    color: line.modelData.downloadable ? ask.look.label : ask.look.error
+                    text: line.modelData.downloadable
+                        ? qsTr("%1 has a file named %2 (%3). Use it?").arg(line.modelData.host).arg(line.modelData.host_file).arg(ask.sizeText(line.modelData.host_size))
+                        : qsTr("%1 has a file named %2 (%3), and %4").arg(line.modelData.host).arg(line.modelData.host_file).arg(ask.sizeText(line.modelData.host_size)).arg(line.modelData.why)
                 }
                 Label {
                     // The person's own file stands in for the workflow's: the host gets the workflow's, this computer keeps its own.
@@ -113,7 +132,7 @@ Question {
                     textFormat: Text.PlainText
                     color: ask.look.error
                     text: qsTr("Not on %1: %2").arg(line.modelData.host).arg(line.modelData.why)
-                    visible: !line.modelData.downloadable && line.modelData.unknown_source !== true
+                    visible: !line.modelData.downloadable && line.modelData.unknown_source !== true && line.modelData.same_name !== true
                 }
             }
         }
@@ -122,7 +141,9 @@ Question {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: ask.canDownload ? qsTr("%1 downloads each file itself, and the run starts when they are all there.").arg(ask.hostsText)
+            text: ask.canDownload && ask.onlyUse ? qsTr("The run reads the host's file, and its nodes say it is not the workflow's own.")
+                : ask.canDownload && ask.someUse ? qsTr("%1 downloads the others itself, and the run starts when they are all there.").arg(ask.hostsText)
+                : ask.canDownload ? qsTr("%1 downloads each file itself, and the run starts when they are all there.").arg(ask.hostsText)
                                   : qsTr("Put the missing files in the host's model folder, or choose another place to run (Run on).")
         }
         ColumnLayout {
@@ -160,7 +181,7 @@ Question {
                 id: downloadButton
                 objectName: "hostDownloadYes"
                 visible: ask.canDownload && !ask.downloading
-                text: qsTr("Download and run")
+                text: ask.onlyUse ? qsTr("Use and run") : qsTr("Download and run")
                 highlighted: true
                 onClicked: ask.answer(true)
             }

@@ -325,7 +325,14 @@ void RemoteHelperProvider::listModels(bool hash, const QStringList &names, Reply
         body.insert("hash", true);
     if (!names.isEmpty())
         body.insert("names", QJsonArray::fromStringList(names));
-    post(QStringLiteral("models"), body, [reply = std::move(reply)](const Result<QJsonObject> &answer) { reply(answer); });
+    // A request to hash keeps an SSH host's session up as a job does (#814): its idle stop would end the helper, and the hashing with it,
+    // while Fugue waits for the hashes. Touched on the answer, when the session is up (a touch before it is lost). A run asks again every
+    // 20 s while files wait, which also queues them again in a new session.
+    post(QStringLiteral("models"), body, [this, hash, reply = std::move(reply)](const Result<QJsonObject> &answer) {
+        if (hash && answer.ok() && tunneled())
+            m_options.ssh->touch();
+        reply(answer);
+    });
 }
 
 void RemoteHelperProvider::fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) {
