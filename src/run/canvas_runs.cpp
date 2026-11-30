@@ -774,6 +774,8 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         text(tr("File not found"), 0.5, true);
     else if (info.showsResult && aggregate(view) != QLatin1String("running"))
         text(tr("No result yet"), 0.5, true);
+    else if (info.views)
+        text(tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
     // A 3D view (spec 14.6): its viewport, once it made a cloud, with the photo at its image input for the overlay.
     if (info.picture && info.views && !view.points.isEmpty())
         state.insert("viewport", QVariantMap{{"points", view.points}, {"overlay", pictureOf(tab, info.overlayFrom).thumbnail}});
@@ -1655,7 +1657,7 @@ void CanvasRuns::readNodes() {
     }
     TabRuns &runs = m_tabs[m_shownTab];
     for (auto it = m_nodeInfo.cbegin(); it != m_nodeInfo.cend(); ++it)
-        if ((it->showsResult || it->followsInput()) && !runs.nodes.contains(it.key()))
+        if ((it->showsResult || it->followsInput() || it->views) && !runs.nodes.contains(it.key()))
             runs.nodes.insert(it.key(), NodeView{});
 }
 

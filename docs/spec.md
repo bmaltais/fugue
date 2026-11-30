@@ -5990,8 +5990,14 @@ the workflow, the cache, the App view and `fugue run` see the numbers only.
 
 **Which node.** A node whose type has an output of type `fugue/points` (one value, not a list) shows a viewport in its
 picture slot at full detail once a run made a cloud: the last cloud, drawn live on the GPU from the node's camera numbers
-(`CanvasRuns` takes the output's file from `node.done` and `node.cached`; the `viewport` role is `{points, overlay}`). Before
-a run, zoomed out, or with its picture hidden, the slot is the node's picture as for any node.
+(`CanvasRuns` takes the output's file from `node.done` and `node.cached`; the `viewport` role is `{points, overlay}`). Such a
+type is a `result` picture node whatever its category (12.7), so the default picture mode shows the viewport. Before it has a
+cloud (never run, or a workflow just opened, where the check says Cached but no result was read), the slot (placeholder "No
+point cloud yet") holds a centred **Make 3D** button and the line "Runs this node only: about 15 s the first time": it selects
+the node and runs `run.to-here` (the node menu's Run to here, nothing of its own), so a cache hit shows the viewport at once.
+It is off, with a tooltip saying why, while no picture is linked to the node's first image input; while the node runs the slot
+is the placeholder with the run's progress, as for any node. Zoomed out, or with its picture hidden, the slot is the node's
+picture as for any node.
 
 **The camera numbers** are the node's inputs, all `number`; a node may leave some out (the viewport keeps them neutral)
 and its `min` and `max` are the viewport's limits. Every one at its neutral value is the photo's own camera, so the view

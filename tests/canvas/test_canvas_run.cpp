@@ -1853,6 +1853,29 @@ private slots:
         QTRY_COMPARE(r.state("show"), QStringLiteral("stale"));
     }
 
+    // A 3D View with no cloud yet (spec 14.6): its slot offers Make 3D, which is the node menu's Run to here on this node, and
+    // is off while no picture is linked to Photo.
+    void aThreeDViewWithNoCloudOffersMake3dWhichRunsToIt() {
+        RunApp r(R"({"fugue": 1, "graph": {"nodes": {
+            "load": {"type": "fugue/load-image", "version": "1.1.0"},
+            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}}},
+            "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "view.view"}}}}},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}, "view": {"pos": [320, 0]}, "show": {"pos": [720, 0]}},
+                     "view": {"center": [480, 260], "zoom": 1}}})");
+        QVERIFY(r.app.open());
+        QQuickItem *button = nullptr;
+        QTRY_VERIFY((button = item(r.app.window->contentItem(), "make3dButton")) && button->isVisible());
+        QVERIFY(button->isEnabled());
+        QStringList target;
+        r.app.commands.setHandler("run.to-here", [&] { target = r.app.model.selectedIds(); });
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        QTRY_COMPARE(target, QStringList{"view"});
+        // No picture at Photo: nothing to make the cloud from.
+        r.app.model.select({"load"});
+        QVERIFY(r.app.commands.trigger("edit.delete"));
+        QTRY_VERIFY((button = item(r.app.window->contentItem(), "make3dButton")) && !button->isEnabled());
+    }
+
     // Run from here (#701): the nodes before the selected one are held as the shown result had them, so they are cache hits; the
     // selected node and the sinks after it run, a sink beside them does not, and the canvas's own seed is left as it was.
     void runFromHereHoldsARandomSeedUpstreamAndRunsOnlyWhatFollows() {

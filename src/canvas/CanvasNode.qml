@@ -621,6 +621,9 @@ Item {
             readonly property bool cropping: node.canvasModel.isCrop(node.nodeId) && node.thumbnailText === ""
             // A 3D view (spec 14.6): its viewport, once the node made a point cloud, at full detail.
             readonly property bool viewing: node.viewport.points !== undefined && node.thumbnailText === ""
+            // A 3D view with no cloud yet (never run, or reopened): Make 3D in the slot, at full detail, unless it runs now.
+            readonly property bool making: node.viewport.points === undefined && node.runState !== "running"
+                                           && node.canvasModel.isViewport(node.nodeId)
             // A node with a painted mask (Load Image, Paint Mask, #174): its picture with the mask over it, at full detail.
             readonly property var maskPort: node.inputs.find(p => p.widgetType === "mask")
             readonly property string maskFile: maskPort && !maskPort.wired && typeof maskPort.literal === "string" && App.runs
@@ -638,7 +641,7 @@ Item {
                 height: node.thumbnailRect.height
                 objectName: "thumbnail"
                 sourceComponent: !face.full ? thumbnailComponent : face.comparing ? compareComponent
-                                 : face.viewing ? viewportComponent
+                                 : face.viewing ? viewportComponent : face.making ? makeComponent
                                  : face.cropping ? cropComponent : face.masked ? maskComponent
                                  : face.playable ? mediaComponent : thumbnailComponent
                 onItemChanged: node.compareItem = face.comparing && face.full ? item : null
@@ -677,6 +680,48 @@ Item {
                             node.canvasView.contextMenuRequested(at.x, at.y)
                         }
                         opacity: node.thumbnailDim ? 0.5 : 1
+                    }
+                }
+                Component {
+                    id: makeComponent
+                    Item {
+                        id: make3d
+                        objectName: "make3d"
+                        // The photo the cloud is made from: the node's first image input.
+                        readonly property var photo: node.inputs.find(p => p.type === "image")
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: node.look.thumbCorner
+                            color: node.look.well
+                        }
+                        Column {
+                            anchors.centerIn: parent
+                            width: parent.width - 2 * node.look.unit
+                            spacing: node.look.unit / 2
+                            ViewButton {
+                                objectName: "make3dButton"
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                look: node.look
+                                bordered: true
+                                primary: enabled
+                                text: qsTr("Make 3D")
+                                enabled: make3d.photo !== undefined && make3d.photo.wired
+                                tip: enabled ? "" : qsTr("Link a picture to Photo first: the point cloud is made from it.")
+                                // Run to here on this node (spec 12.4), the node menu's own command.
+                                onTapped: {
+                                    node.canvasModel.select([node.nodeId])
+                                    App.commands.trigger("run.to-here")
+                                }
+                            }
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                text: qsTr("Runs this node only: about 15 s the first time")
+                                color: node.look.label
+                                font.pixelSize: node.look.captionSize
+                            }
+                        }
                     }
                 }
                 Component {
