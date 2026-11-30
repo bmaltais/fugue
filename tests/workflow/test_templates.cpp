@@ -20,6 +20,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "../quick_try.h"
+#include "../test_shard.h"
 #include "../test_paths.h"
 #include "apps/app_ref.h"
 #include "apps/app_view.h"
@@ -3062,11 +3064,17 @@ private slots:
         QCOMPARE(listed.size(), folders); // none made by a newer Fugue than this one
         QVERIFY(listed.size() >= 9);
 
+        Registry builtin;
+        nodes::addBuiltinNodeTypes(builtin);
         for (const Template &t : listed) {
             // A pack the template needs is one it carries (11.10), so the window can offer it; its
             // nodes are checked below with the carried packs loaded.
-            Registry withPacks;
-            nodes::addBuiltinNodeTypes(withPacks);
+            // One registry of the built-in nodes for the templates that carry no pack (making one reads every manifest); a template that
+            // carries packs gets its own, as the packs load into it.
+            Registry own;
+            if (!t.carriedPacks.isEmpty())
+                nodes::addBuiltinNodeTypes(own);
+            Registry &withPacks = t.carriedPacks.isEmpty() ? builtin : own;
             for (const QString &needed : t.neededPacks) {
                 bool carried = false;
                 for (const CarriedPack &pack : t.carriedPacks)
@@ -3293,5 +3301,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestTemplates)
+FUGUE_TEST_MAIN(TestTemplates, QGuiApplication)
 #include "test_templates.moc"

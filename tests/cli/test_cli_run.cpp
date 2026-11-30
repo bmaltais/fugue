@@ -364,6 +364,7 @@ private slots:
             env.insert("HOME", path("home"));
             env.insert("FUGUE_NODE_MANIFESTS", path("manifests"));
             env.insert("FUGUE_TEST_GATE", gate());
+            env.insert("FUGUE_TEST_WAIT_ANNOUNCE_MS", "100"); // the wait says so after 100 ms, not a second
             QProcess process;
             process.setProcessEnvironment(env);
             process.start(fugueFakeBinary(), QStringList{"run", path("flow.fugue"), "--wait"} + (json ? QStringList{"--json"} : QStringList{}));
@@ -423,6 +424,7 @@ private slots:
         env.insert("HOME", path("home"));
         env.insert("FUGUE_NODE_MANIFESTS", path("manifests"));
         env.insert("FUGUE_TEST_GATE", gate());
+        env.insert("FUGUE_TEST_WAIT_ANNOUNCE_MS", "100"); // with nobody to name it says so after 500 ms, not 5 s
         QProcess process;
         process.setProcessEnvironment(env);
         process.start(fugueFakeBinary(), QStringList{"run", path("flow.fugue"), "--wait"});

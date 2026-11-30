@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QTemporaryDir>
 #include <QtTest>
+#include "../test_shard.h"
 
 #include "canvas_app.h"
 #include "../window_grab.h"
@@ -609,5 +610,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestCanvasToolsWindow)
+FUGUE_TEST_MAIN(TestCanvasToolsWindow, QGuiApplication)
 #include "test_canvas_tools_window.moc"

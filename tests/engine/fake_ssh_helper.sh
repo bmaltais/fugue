@@ -1,6 +1,6 @@
 #!/bin/sh
 # A stand-in for fugue-helper on the host (the `helper` setting of the ssh tests): logs how it was started, then says it serves.
-# $FAKE_SSH_DIR/helper-mode: `busy-once` (cannot listen the first time), `busy` (always), `silent` (never serves), `slow` (serves after 0.4 s,
+# $FAKE_SSH_DIR/helper-mode: `busy-once` (cannot listen the first time), `busy` (always), `silent` (never serves), `slow` (serves after 0.15 s,
 # and makes the file `served` just before it says so), else serves.
 dir=${FAKE_SSH_DIR:?}
 # `--serve-http` alone is how the script asks which options there are: the usage, and a failure, as the real helper does. A helper of an earlier
@@ -42,7 +42,7 @@ case $mode in
   busy) echo "fugue-helper: cannot listen on 127.0.0.1:$port" >&2; exit 1 ;;
   busy-once) if [ ! -f "$dir/helper-busy-done" ]; then : > "$dir/helper-busy-done"; echo "fugue-helper: cannot listen on 127.0.0.1:$port" >&2; exit 1; fi ;;
   silent) if [ -n "$eof" ]; then exec cat >/dev/null; fi; exec sleep 600 ;; # never serves, but ends with its stdin when it has it
-  slow) sleep 0.4; : > "$dir/served" ;;
+  slow) sleep 0.15; : > "$dir/served" ;;
 esac
 if [ -n "$socket" ]; then echo "fugue-helper: serving unix:$socket (models: 1 roots)" >&2
 else echo "fugue-helper: serving http://127.0.0.1:$port/fugue/v1/ (models: 1 roots)" >&2; fi

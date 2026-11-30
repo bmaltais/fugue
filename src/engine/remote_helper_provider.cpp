@@ -19,6 +19,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <atomic>
 
 #include "engine/helper_provider.h"
 #include "engine/remote_request.h"
@@ -122,6 +123,9 @@ constexpr qint64 kMaxDownloadBytes = qint64(4) << 30; // the largest file taken 
 constexpr qint64 kInlineMost = qint64(48) << 20;      // with uploads, what may still go inline (as base64, a third larger)
 constexpr int kChunkRetries = 3;                      // failed chunks in a row before the upload fails
 constexpr int kRetryDelayMs = 1000;
+std::atomic<int> g_testPollMs{0};  // setTimingForTest
+std::atomic<int> g_testRetryMs{0};
+int retryDelayMs() { return g_testRetryMs.load() > 0 ? g_testRetryMs.load() : kRetryDelayMs; }
 constexpr int kStopWaitMs = 3000;           // how long a stopped model upload waits for the host to say it dropped the part
 
 // Each file a job sends: the {"path"} of its inputs (and their lists), and its reference images.
@@ -181,6 +185,11 @@ QFuture<QString> hashLater(const QString &path, std::shared_ptr<std::atomic<bool
 
 } // namespace
 
+void RemoteHelperProvider::setTimingForTest(int pollMs, int retryMs) {
+    g_testPollMs = pollMs;
+    g_testRetryMs = retryMs;
+}
+
 RemoteHelperProvider::RemoteHelperProvider(const ProviderInstance &instance, int pollMs, QObject *parent)
     : RemoteHelperProvider(instance, [] {
           RemoteProviderOptions options; // the paired helper's
@@ -193,7 +202,7 @@ RemoteHelperProvider::RemoteHelperProvider(const ProviderInstance &instance, Rem
     : Provider(parent), m_instance(instance), m_options(std::move(options)) {
     m_network.setTransferTimeout(kTransferTimeoutMs);
     remote::noProxyForClearText(m_network); // an http:// helper address carries the key in clear: never through a proxy
-    m_poll.setInterval(pollMs > 0 ? pollMs : kDefaultPollMs);
+    m_poll.setInterval(g_testPollMs.load() > 0 ? g_testPollMs.load() : pollMs > 0 ? pollMs : kDefaultPollMs);
     connect(&m_poll, &QTimer::timeout, this, &RemoteHelperProvider::poll);
     m_idle.setSingleShot(true);
     connect(&m_idle, &QTimer::timeout, this, [this] {
@@ -746,7 +755,7 @@ void RemoteHelperProvider::sendChunk(const QString &id) {
 void RemoteHelperProvider::resumeFile(const QString &id, const Error &why) {
     // After a wait the host says how much it has (upload_status), and the file goes on from there; an upload it no longer knows (it
     // restarted) is begun again, which answers the bytes of its part.
-    QTimer::singleShot(kRetryDelayMs, this, [this, id, why] {
+    QTimer::singleShot(retryDelayMs(), this, [this, id, why] {
         const std::shared_ptr<Upload> upload = m_uploads.value(id);
         if (!upload || upload->cancelled->load())
             return;
@@ -917,7 +926,7 @@ void RemoteHelperProvider::modelChunk(const std::shared_ptr<ModelSend> &send) {
 
 void RemoteHelperProvider::modelResume(const std::shared_ptr<ModelSend> &send) {
     // After a wait the host says how much it has (upload_status); an upload it no longer knows is begun again, which answers the bytes of its part.
-    QTimer::singleShot(kRetryDelayMs, this, [this, send] {
+    QTimer::singleShot(retryDelayMs(), this, [this, send] {
         if (send->finished || send->stopping)
             return;
         post(QStringLiteral("upload_status"), QJsonObject{{"id", send->id}}, [this, send](const Result<QJsonObject> &answer) {

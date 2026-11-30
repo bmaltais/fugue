@@ -24,6 +24,7 @@
 
 #include "cli/args.h"
 #include "cli/cli.h"
+#include "cli/runs.h"
 #include "engine/fugue_home.h"
 #include "engine/json.h"
 
@@ -109,5 +110,8 @@ int main(int argc, char **argv) {
     };
     if (!cli::wantsCli(argc, argv))
         return 2;
+    // FUGUE_TEST_WAIT_ANNOUNCE_MS=100: a run that waits for another says so after 100 ms (with nobody to name, after 500 ms), not 1 s and 5 s.
+    if (const int announce = qEnvironmentVariableIntValue("FUGUE_TEST_WAIT_ANNOUNCE_MS"); announce > 0)
+        cli::setRunWaitingTimingForTest(announce, announce * 5);
     return cli::run(argc, argv, hooks);
 }

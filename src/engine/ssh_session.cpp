@@ -10,6 +10,8 @@
 #include <QThreadPool>
 #include <QLocalSocket>
 
+#include <atomic>
+
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -332,6 +334,12 @@ QString sshServingLine(int port) { return QStringLiteral("fugue-helper: serving 
 
 QString sshServingUnixLine(const QString &unixDir) { return QStringLiteral("fugue-helper: serving unix:%1/sock").arg(unixDir); }
 
+namespace {
+std::atomic<int> g_watchPeriodMs{0};
+} // namespace
+
+void setSshWatchPeriodForTest(int ms) { g_watchPeriodMs = ms; }
+
 QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const QString &unixDir) {
     // A function, so the shell has read all of it before the first command runs: the watcher below reads the rest of stdin, which must
     // not be script text. Single quotes everywhere a person's value goes in.
@@ -405,7 +413,8 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const
     // that ended after this shell was killed is a zombie until PID 1 reaps it, and a container's PID 1 (`sleep infinity`, no --init) never
     // does: kill -0 still finds it, so its state in /proc (Z) counts as ended too.
     add(QStringLiteral("if [ -n \"$eof\" ]; then ( while kill -0 \"$h\" 2>/dev/null; do s=$(cat \"/proc/$h/stat\" 2>/dev/null) || s=; s=${s##*\\) }; "
-                       "[ \"${s%% *}\" != Z ] || break; sleep 1; done; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 &"));
+                       "[ \"${s%% *}\" != Z ] || break; sleep %1; done; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 &")
+                   .arg(g_watchPeriodMs.load() > 0 ? QString::number(g_watchPeriodMs.load() / 1000.0) : QStringLiteral("1")));
     add(QStringLiteral("else ( cat <&3 >/dev/null; kill \"$h\" 2>/dev/null; rm -rf \"$d\" \"$u\" \"$us\" ) >/dev/null 2>&1 & fi"));
     add(QStringLiteral("w=$!"));
     add(QStringLiteral("rc=0; wait \"$h\" || rc=$?"));

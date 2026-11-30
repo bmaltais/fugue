@@ -103,14 +103,20 @@ struct App {
     // Declared first, so destroyed last: once the engine and everything it made are gone, the events they left behind (deferred deletes,
     // timers) are run before the next test builds its own engine. Back to back, the QML of a new window was seen to be made while the
     // last one's leftovers ran, and a Question or the theme read from it came back empty, under load (docs: tests/canvas/canvas_app.h).
+    // Only a window makes the QML that those leftovers can disturb: an App that never opened one (a test of the actions' runner, test_canvas_actions)
+    // skips the 40 ms.
+    bool windowOpened = false;
     struct SettleAfterTeardown {
+        const bool &windowOpened;
         ~SettleAfterTeardown() {
+            if (!windowOpened)
+                return;
             for (int i = 0; i < 4; ++i) {
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
                 QTest::qWait(10);
             }
         }
-    } settleAfterTeardown; // first member: destroyed last
+    } settleAfterTeardown{windowOpened}; // first member but one: destroyed last but one (a bool needs no teardown)
     QTemporaryDir dir;
     QString hyprctl;
     Translator translator{dir.path() + "/language"};
@@ -217,6 +223,7 @@ struct App {
         // The window tests measure the layout of the canvas and the areas, not the gaps of the Calm look (docs/canvas-look.md 20.21): they run
         // with no gap between cards; test_panels_kit_window applies the Calm preset to check the gaps.
         theme.look()->setPreset({{"areaGap", 0.0}});
+        windowOpened = true;
         engine.load(windowUrl);
         if (engine.rootObjects().isEmpty())
             return false;

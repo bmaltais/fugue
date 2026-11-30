@@ -29,6 +29,7 @@
 #include "fake_http.h"
 #include "fugue_version.h"
 #include "provider_support.h"
+#include "../test_shard.h"
 
 using namespace fugue;
 using fugue::test::await;
@@ -272,7 +273,7 @@ class TestSshSession : public QObject {
                 run.check = got;
                 done = true;
             });
-            if (!QTest::qWaitFor([&] { return done; }, 30000))
+            if (!fugue::test::waitUntil([&] { return done; }, 30000))
                 run.check.text = QStringLiteral("the check never answered");
             return run.check.ok ? Errors() : Errors{makeError(QStringLiteral("provider_unreachable"), run.check.text)};
         };
@@ -314,6 +315,8 @@ class TestSshSession : public QObject {
 private slots:
     void initTestCase() {
         QVERIFY(m_dir.isValid());
+        RemoteHelperProvider::setTimingForTest(20, 50); // a status poll every 20 ms, a lost chunk resumed after 50 ms
+        setSshWatchPeriodForTest(50); // the host's watcher looks for the ended helper every 50 ms, not every second
         for (const char *name : {"FUGUE_SSH", "FAKE_SSH_DIR", "XDG_RUNTIME_DIR", "FUGUE_SSH_REMOTE_TMP"})
             m_oldEnv << qEnvironmentVariable(name);
     }
@@ -333,7 +336,7 @@ private slots:
     void cleanup() {
         SshSession::stopAll();
         m_hosts.clear();
-        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000); // the remote script ended every helper, as it does when ssh ends
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 3000); // the remote script ended every helper, as it does when ssh ends
     }
 
     void cleanupTestCase() {
@@ -415,7 +418,7 @@ private slots:
         int answered = 0;
         a->describe([&](const Result<Description> &r) { answered += r.ok(); });
         b->describe([&](const Result<Description> &r) { answered += r.ok(); });
-        QTRY_COMPARE_WITH_TIMEOUT(answered, 2, 5000);
+        FUGUE_WAIT_COMPARE(answered, 2, 5000);
         QCOMPARE(starts(QStringLiteral("gx10")), 1);
         QCOMPARE(helperPids(), 1);
     }
@@ -428,7 +431,7 @@ private slots:
         QString engineA, engineB;
         a->describe([&](const Result<Description> &r) { engineA = r.ok() ? r->engine : QStringLiteral("failed"); });
         b->describe([&](const Result<Description> &r) { engineB = r.ok() ? r->engine : QStringLiteral("failed"); });
-        QTRY_VERIFY_WITH_TIMEOUT(!engineA.isEmpty() && !engineB.isEmpty(), 5000);
+        FUGUE_WAIT_VERIFY(!engineA.isEmpty() && !engineB.isEmpty(), 5000);
         QVERIFY(engineA.endsWith(QStringLiteral("@alpha")) && engineB.endsWith(QStringLiteral("@beta")));
         QCOMPARE(one.rejected + two.rejected, 0);
         QCOMPARE(one.server.requests().size(), 2); // each: the probe of the Unix forward, and the describe
@@ -484,18 +487,18 @@ private slots:
         QVERIFY2(job.ok(), qPrintable(why(job)));
         JobStatus last;
         QObject::connect(provider.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { last = status; });
-        QTRY_VERIFY_WITH_TIMEOUT(host.server.requestsTo("POST", "/fugue/v1/status").size() >= 1, 5000);
+        FUGUE_WAIT_VERIFY(host.server.requestsTo("POST", "/fugue/v1/status").size() >= 1, 5000);
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         QCOMPARE(pids.size(), 1);
         ::kill(pids.first().toInt(), SIGKILL); // the network goes
-        QTRY_VERIFY_WITH_TIMEOUT(last.isTerminal(), 5000);
+        FUGUE_WAIT_VERIFY(last.isTerminal(), 5000);
         QCOMPARE(last.state, QStringLiteral("error"));
         QCOMPARE(last.error.code, QStringLiteral("provider_unreachable"));
         QVERIFY2(last.error.message.contains(QStringLiteral("ssh session")), qPrintable(last.error.message));
         QVERIFY2(last.error.message.contains(QStringLiteral("gx10")), qPrintable(last.error.message));
         // The remote script ended the helper and removed its key and uploads when its stdin closed.
-        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(QDir(path(QStringLiteral("gx10/tmp"))).entryList(QStringList{QStringLiteral("fugue-ssh.*")}, QDir::Dirs).isEmpty(), 3000);
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 3000);
+        FUGUE_WAIT_VERIFY(QDir(path(QStringLiteral("gx10/tmp"))).entryList(QStringList{QStringLiteral("fugue-ssh.*")}, QDir::Dirs).isEmpty(), 3000);
 
         // A job's operation of the ended generation is refused at once; it does not start a session (only describe, submit, models and fetch do).
         const Result<QStringList> kept = await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); });
@@ -521,12 +524,12 @@ private slots:
         QVERIFY(job.ok());
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         ::kill(pids.first().toInt(), SIGKILL);
-        QTRY_VERIFY_WITH_TIMEOUT(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().isTerminal(), 5000);
+        FUGUE_WAIT_VERIFY(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().isTerminal(), 5000);
         // Another provider of the host starts generation 2; this one's old job stays failed, and its status is not asked of the new helper.
         const auto other = providerFor(instanceFor(QStringLiteral("gx10"), QStringLiteral("other")));
         QVERIFY(await<Description>([&](Reply<Description> r) { other->describe(r); }).ok());
         const int before = int(host.server.requestsTo("POST", "/fugue/v1/status").size());
-        QTest::qWait(600); // longer than a poll period (500 ms): the old job is terminal, nothing is sent for it
+        QTest::qWait(150); // several poll periods (20 ms): the old job is terminal, nothing is sent for it
         QCOMPARE(int(host.server.requestsTo("POST", "/fugue/v1/status").size()), before);
         QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("error"));
     }
@@ -543,12 +546,12 @@ private slots:
         const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY2(first.ok(), qPrintable(why(first)));
         QCOMPARE(first.value(), QStringLiteral("s1-1"));
-        QTRY_COMPARE_WITH_TIMEOUT(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done"), 5000);
+        FUGUE_WAIT_COMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done"), 5000);
 
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         ::kill(pids.first().toInt(), SIGKILL);
-        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 3000);
+        FUGUE_WAIT_VERIFY(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
         const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY2(second.ok(), qPrintable(why(second)));
         QCOMPARE(second.value(), QStringLiteral("s2-1")); // the host's "1" again, another job
@@ -559,7 +562,7 @@ private slots:
         const Result<QString> linked = await<QString>([&](Reply<QString> r) { provider->submit(reads, r); });
         QVERIFY2(linked.ok(), qPrintable(why(linked)));
         QVERIFY(linked->startsWith(QStringLiteral("link-")));
-        QTRY_VERIFY_WITH_TIMEOUT(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(linked.value(), r); }).value().isTerminal(), 3000);
+        FUGUE_WAIT_VERIFY(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(linked.value(), r); }).value().isTerminal(), 3000);
         const JobStatus refused = await<JobStatus>([&](Reply<JobStatus> r) { provider->status(linked.value(), r); }).value();
         QCOMPARE(refused.state, QStringLiteral("error"));
         QCOMPARE(refused.error.code, QStringLiteral("blob_missing"));
@@ -573,7 +576,7 @@ private slots:
         QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         ::kill(pids.first().toInt(), SIGKILL);
-        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 3000);
         const int before = int(host.server.requests().size());
         const Result<QString> got = await<QString>([&](Reply<QString> r) { provider->downloadBlob(QString(64, QLatin1Char('a')), 10, path(QStringLiteral("out/x")), r); });
         QVERIFY(!got.ok());
@@ -654,15 +657,15 @@ private slots:
         QObject::connect(session.get(), &SshSession::ended, &listener, [&](quint64 generation, const QString &) { ended << generation; });
         std::optional<SshTunnel> first, second;
         session->acquire(&listener, [&](const SshTunnel &tunnel, const Error &error) { QVERIFY(error.code.isEmpty()); first = tunnel; });
-        QTRY_VERIFY_WITH_TIMEOUT(first.has_value(), 5000);
+        FUGUE_WAIT_VERIFY(first.has_value(), 5000);
         QVERIFY(session->isCurrent(first->generation));
-        QTRY_COMPARE_WITH_TIMEOUT(ended.size(), 1, 5000); // the idle stop: stdin closed, the helper ended on the host
+        FUGUE_WAIT_COMPARE(ended.size(), 1, 5000); // the idle stop: stdin closed, the helper ended on the host
         QCOMPARE(ended.first(), first->generation);
         QVERIFY(!session->isCurrent(first->generation));
-        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(QFileInfo(first->socket).path()), 3000); // Fugue's socket folder is gone
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 3000);
+        FUGUE_WAIT_VERIFY(!QFile::exists(QFileInfo(first->socket).path()), 3000); // Fugue's socket folder is gone
         session->acquire(&listener, [&](const SshTunnel &tunnel, const Error &) { second = tunnel; });
-        QTRY_VERIFY_WITH_TIMEOUT(second.has_value(), 5000);
+        FUGUE_WAIT_VERIFY(second.has_value(), 5000);
         QCOMPARE(second->generation, first->generation + 1);
         QVERIFY(second->key != first->key);
     }
@@ -670,34 +673,34 @@ private slots:
     void activityKeepsASessionAliveAndStopsItAfterTheIdleTime() {
         addHost(QStringLiteral("gx10"));
         SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));
-        host.firstIdleMs = 300;
-        host.idleMs = 600;
+        host.firstIdleMs = 250; // 5 times the 50 ms between touches: a loaded machine's late wake-up must not end the session early
+        host.idleMs = 400;
         const auto session = SshSession::forHost(host);
         QObject listener;
         int ended = 0;
         QObject::connect(session.get(), &SshSession::ended, &listener, [&](quint64, const QString &) { ++ended; });
         bool up = false;
         session->acquire(&listener, [&](const SshTunnel &, const Error &) { up = true; });
-        QTRY_VERIFY_WITH_TIMEOUT(up, 5000);
-        for (int i = 0; i < 8; ++i) { // 8 x 150 ms of activity: longer than firstIdleMs, and longer than idleMs in all
+        FUGUE_WAIT_VERIFY(up, 5000);
+        for (int i = 0; i < 10; ++i) { // 10 x 50 ms of activity: longer than firstIdleMs, and longer than idleMs in all
             session->touch();
-            QTest::qWait(150);
+            QTest::qWait(50);
         }
         QCOMPARE(ended, 0);
-        QTRY_COMPARE_WITH_TIMEOUT(ended, 1, 5000);
+        FUGUE_WAIT_COMPARE(ended, 1, 5000);
     }
 
     void aSessionThatNeverServesTimesOutWithItsOutput() {
         writeText(path(QStringLiteral("helper-mode")), QStringLiteral("silent"));
         addHost(QStringLiteral("gx10"));
         SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));
-        host.startTimeoutMs = 400;
+        host.startTimeoutMs = 200;
         const auto session = SshSession::forHost(host);
         QObject listener;
         Error error;
         bool done = false;
         session->acquire(&listener, [&](const SshTunnel &, const Error &e) { error = e; done = true; });
-        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        FUGUE_WAIT_VERIFY(done, 5000);
         QCOMPARE(error.code, QStringLiteral("provider_unreachable"));
         QVERIFY2(error.message.contains(QStringLiteral("did not answer")), qPrintable(error.message));
     }
@@ -792,7 +795,7 @@ private slots:
         QObject listener;
         std::optional<SshTunnel> tunnel;
         session->acquire(&listener, [&](const SshTunnel &t, const Error &error) { QVERIFY2(error.code.isEmpty(), qPrintable(error.message)); tunnel = t; });
-        QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 5000);
+        FUGUE_WAIT_VERIFY(tunnel.has_value(), 5000);
         QVERIFY2(tunnel->socket.endsWith(QStringLiteral("/u")), qPrintable(tunnel->socket));
         QVERIFY(session->notice().isEmpty());
         const auto provider = providerFor(instance); // the same session (the same settings)
@@ -819,8 +822,8 @@ private slots:
         // The tunnel is the Unix forward's local socket, and it reaches the test server.
         QVERIFY(host.server.requests().size() >= 2); // the probe of the forward, and the describe
         SshSession::stopAll();
-        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(path(QStringLiteral("helper-stdin-closed"))), 5000); // the helper had the stdin and saw it close
-        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(match.captured(2)), 5000); // and the folder of its socket is gone
+        FUGUE_WAIT_VERIFY(QFile::exists(path(QStringLiteral("helper-stdin-closed"))), 5000); // the helper had the stdin and saw it close
+        FUGUE_WAIT_VERIFY(!QFileInfo::exists(match.captured(2)), 5000); // and the folder of its socket is gone
     }
 
     // The same host with an idle time of 0 (never) is given no --idle-exit, and the session still works.
@@ -845,7 +848,7 @@ private slots:
         QVERIFY2(!log.contains(QStringLiteral("--socket")) && !log.contains(QStringLiteral("--idle-exit")) && !log.contains(QStringLiteral("--exit-on-stdin-eof")), qPrintable(log));
         QVERIFY(!QDir(path(QStringLiteral("rtmp"))).entryList(QStringList{QStringLiteral("fugue-ssh-*")}, QDir::Dirs).size()); // no Unix folder was made
         SshSession::stopAll();
-        QTRY_COMPARE_WITH_TIMEOUT(helperPids(), 0, 5000); // the watcher read fd 3, saw it close and ended the helper
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 5000); // the watcher read fd 3, saw it close and ended the helper
     }
 
     // A folder name that is taken on the host (the name is Fugue's, so only a squatter has it) is never used: the helper serves on TCP instead.
@@ -858,7 +861,7 @@ private slots:
         QDir().rmdir(path(QStringLiteral("rtmp")));
         writeText(path(QStringLiteral("rtmp")), QStringLiteral("not a folder"));
         session->acquire(&listener, [&](const SshTunnel &t, const Error &error) { QVERIFY2(error.code.isEmpty(), qPrintable(error.message)); tunnel = t; });
-        QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 5000);
+        FUGUE_WAIT_VERIFY(tunnel.has_value(), 5000);
         QVERIFY(tunnel->socket.endsWith(QStringLiteral("/s")));
         QVERIFY2(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--listen 127.0.0.1 --port ")), qPrintable(readLogs(m_root, QStringLiteral("helper"))));
     }
@@ -872,7 +875,7 @@ private slots:
         QObject listener;
         std::optional<SshTunnel> tunnel;
         session->acquire(&listener, [&](const SshTunnel &t, const Error &error) { QVERIFY2(error.code.isEmpty(), qPrintable(error.message)); tunnel = t; });
-        QTRY_VERIFY_WITH_TIMEOUT(tunnel.has_value(), 15000);
+        FUGUE_WAIT_VERIFY(tunnel.has_value(), 15000);
         QVERIFY2(tunnel->socket.endsWith(QStringLiteral("/s")), qPrintable(tunnel->socket));
         QCOMPARE(starts(QStringLiteral("gx10")), 2); // the Unix start, then TCP
         QVERIFY2(session->notice().contains(QStringLiteral("AllowStreamLocalForwarding")), qPrintable(session->notice()));
@@ -885,7 +888,7 @@ private slots:
         const auto second = SshSession::forHost(sshHostOf(other));
         std::optional<SshTunnel> again;
         second->acquire(&listener, [&](const SshTunnel &t, const Error &) { again = t; });
-        QTRY_VERIFY_WITH_TIMEOUT(again.has_value(), 15000);
+        FUGUE_WAIT_VERIFY(again.has_value(), 15000);
         QVERIFY(again->socket.endsWith(QStringLiteral("/s")));
         QCOMPARE(starts(QStringLiteral("gx10")), 3);
     }
@@ -985,7 +988,7 @@ private slots:
         const auto back = qScopeGuard([] { sshResolveInBackground(false); });
         QSignalSpy arrived(sshResolvedNotifier(), SIGNAL(changed()));
         QVERIFY(sshResolveCached(dest).host.isEmpty()); // asked, not waited for
-        QTRY_VERIFY_WITH_TIMEOUT(arrived.size() >= 1, 5000);
+        FUGUE_WAIT_VERIFY(arrived.size() >= 1, 5000);
         QCOMPARE(sshResolveCached(dest).host, QStringLiteral("192.168.5.5"));
         QCOMPARE(arrived.size(), 1); // and not asked again
     }
@@ -1033,7 +1036,7 @@ private slots:
         QList<Candidate> answered;
         bool done = false;
         describeCandidates(instances, [&](const QList<Candidate> &candidates) { answered = candidates; done = true; });
-        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        FUGUE_WAIT_VERIFY(done, 5000);
         QCOMPARE(answered.size(), 2);
         for (const Candidate &candidate : std::as_const(answered)) {
             QVERIFY2(candidate.description.ok(), qPrintable(why(candidate.description)));
@@ -1235,5 +1238,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestSshSession)
+FUGUE_TEST_MAIN(TestSshSession, QCoreApplication)
 #include "test_ssh_session.moc"

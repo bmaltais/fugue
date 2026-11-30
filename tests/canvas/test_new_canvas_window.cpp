@@ -6,6 +6,7 @@
 // temporary folder); QTest events only, QClipboard in the test process; no real window or pointer.
 
 #include <QClipboard>
+#include "../test_shard.h"
 #include <QGuiApplication>
 #include <QImage>
 #include <QQuickStyle>
@@ -303,5 +304,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestNewCanvasWindow)
+FUGUE_TEST_MAIN(TestNewCanvasWindow, QGuiApplication)
 #include "test_new_canvas_window.moc"
