@@ -57,6 +57,7 @@ Item {
     required property var compare          // Compare Images: its result's pictures (#62), else empty
     required property var compareView      // its viewer's state
     required property var media            // a video or sound result's player (#116): {type, url, label, file, ...}, else empty
+    required property var viewport         // a 3D view's (spec 14.6): {points, overlay} once it made a cloud, else empty
     required property string updateAvailable // a group the library has a newer version of (5.3)
     required property string newerMajor // a node on an older installed major: the newest version to move to (3.6)
     required property string category // the node type's top-level category ("Image"), else empty: the Compact header dot's colour (#476)
@@ -618,6 +619,8 @@ Item {
             readonly property bool comparing: node.compare.a !== undefined
             // Crop (#73): the picture arriving at its input, with the frame over it, at full detail.
             readonly property bool cropping: node.canvasModel.isCrop(node.nodeId) && node.thumbnailText === ""
+            // A 3D view (spec 14.6): its viewport, once the node made a point cloud, at full detail.
+            readonly property bool viewing: node.viewport.points !== undefined && node.thumbnailText === ""
             // A node with a painted mask (Load Image, Paint Mask, #174): its picture with the mask over it, at full detail.
             readonly property var maskPort: node.inputs.find(p => p.widgetType === "mask")
             readonly property string maskFile: maskPort && !maskPort.wired && typeof maskPort.literal === "string" && App.runs
@@ -635,6 +638,7 @@ Item {
                 height: node.thumbnailRect.height
                 objectName: "thumbnail"
                 sourceComponent: !face.full ? thumbnailComponent : face.comparing ? compareComponent
+                                 : face.viewing ? viewportComponent
                                  : face.cropping ? cropComponent : face.masked ? maskComponent
                                  : face.playable ? mediaComponent : thumbnailComponent
                 onItemChanged: node.compareItem = face.comparing && face.full ? item : null
@@ -650,6 +654,28 @@ Item {
                         compact: face.compact
                         // A placeholder, and the last run's picture while the node runs again (not
                         // this run's preview), are at half strength.
+                        opacity: node.thumbnailDim ? 0.5 : 1
+                    }
+                }
+                Component {
+                    id: viewportComponent
+                    ViewportNodeView {
+                        objectName: "viewport"
+                        canvasModel: node.canvasModel
+                        nodeId: node.nodeId
+                        look: node.look
+                        points: node.viewport.points
+                        overlay: node.viewport.overlay || ""
+                        // Selected: the wheel and a pinch move the view; not selected, a plain wheel moves the canvas (#437)
+                        wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier
+                        cornerRadius: face.pictureCorner
+                        cornerColor: face.bodyFill
+                        onPressed: node.canvasModel.select([node.nodeId])
+                        onLeave: node.canvasView.forceActiveFocus() // Escape: the Graph's keys again
+                        onContextMenu: (x, y) => {
+                            const at = mapToItem(node.canvasView, x, y)
+                            node.canvasView.contextMenuRequested(at.x, at.y)
+                        }
                         opacity: node.thumbnailDim ? 0.5 : 1
                     }
                 }

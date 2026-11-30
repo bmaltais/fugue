@@ -1,0 +1,282 @@
+// The 3D view's viewport (spec 14.6), below the window: what the mouse, the wheel and the keys do to the camera
+// (ViewOrbit), which node gets a viewport and how its camera numbers are read and written as one undo step
+// (CanvasModel::viewCamera, setViewCamera), and the cloud file read into the vertices the GPU draws. The maths is
+// tested apart (tests/engine/test_view_camera.cpp); the GPU drawing needs a real window and is not tested here.
+//
+// Seams: canvas/view_orbit.h, canvas/viewport_edit.cpp, canvas/point_cloud_item.h (load).
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUndoStack>
+#include <QtTest>
+
+#include "canvas/canvas_model.h"
+#include "canvas/point_cloud_item.h"
+#include "canvas/view_orbit.h"
+#include "engine/document.h"
+#include "engine/points_file.h"
+#include "engine/registry.h"
+#include "nodes/builtin.h"
+
+using namespace fugue;
+
+namespace {
+
+// A node with a point cloud output and the camera numbers, as the 3D View node declares them (the pack's narrower
+// azimuth and elevation ranges, so the limits show).
+const char *const kManifest = R"({
+  "manifest": 1, "id": "io.example.view/view-3d", "version": "1.0.0", "name": "3D View",
+  "runtime": {"kind": "command", "entry": "./view.sh"},
+  "inputs": [
+    {"name": "image", "type": "image"},
+    {"name": "azimuth", "type": "number", "default": 20, "min": -90, "max": 90, "step": 1},
+    {"name": "elevation", "type": "number", "default": 0, "min": -45, "max": 60, "step": 1},
+    {"name": "roll", "type": "number", "default": 0, "min": -180, "max": 180},
+    {"name": "distance", "type": "number", "default": 1, "min": 0.1, "max": 5},
+    {"name": "target_x", "type": "number", "default": 0, "min": -2, "max": 2},
+    {"name": "target_y", "type": "number", "default": 0, "min": -2, "max": 2},
+    {"name": "target_z", "type": "number", "default": 0, "min": -2, "max": 2},
+    {"name": "lens", "type": "number", "default": 1, "min": 0.25, "max": 4}
+  ],
+  "outputs": [{"name": "view", "type": "image"}, {"name": "points", "type": "fugue/points"}]
+})";
+
+const QVariantMap kSource{{"width", 200}, {"height", 100}, {"fx", 180.0}, {"fy", 170.0}, {"cx", 100.0}, {"cy", 50.0}, {"pivot", 4.0}};
+
+Document graph(const QString &azimuth = QStringLiteral("10")) {
+    const QByteArray json = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+        "num": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 5}},
+        "view": {"type": "io.example.view/view-3d", "version": "1.0.0", "inputs": {"azimuth": %1, "lens": 1.5}},
+        "save": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "view.view"}}}
+    }}, "layout": {"nodes": {"num": {"pos": [0, 0]}, "view": {"pos": [300, 0]}, "save": {"pos": [600, 0]}}}})")
+                                .arg(azimuth)
+                                .toUtf8();
+    const Result<Document> loaded = Document::load(json);
+    if (!loaded)
+        qFatal("test graph: %s", qPrintable(loaded.error().message));
+    return loaded.value();
+}
+
+struct Model {
+    Registry registry;
+    std::unique_ptr<CanvasModel> model;
+    Model() {
+        nodes::addBuiltinNodeTypes(registry);
+        const Errors errors = registry.addManifest(QJsonDocument::fromJson(kManifest).object());
+        if (!errors.isEmpty())
+            qFatal("view manifest: %s", qPrintable(errors.first().message));
+        model = std::make_unique<CanvasModel>(&registry);
+    }
+};
+
+// An orbit ready to drag: the photo's camera known, the frame 400 px wide.
+void ready(ViewOrbit &orbit) {
+    orbit.setSource(kSource);
+    orbit.setFrameWidth(400);
+}
+
+} // namespace
+
+class TestViewportModel : public QObject {
+    Q_OBJECT
+
+private slots:
+    // ---- the pointer ---------------------------------------------------------------------
+
+    void aDragOrbitsAndCommitsOnce() {
+        ViewOrbit orbit;
+        ready(orbit);
+        QSignalSpy committed(&orbit, &ViewOrbit::committed);
+        QVERIFY(orbit.press(Qt::LeftButton, Qt::NoModifier, 100, 100));
+        QVERIFY(orbit.dragging());
+        orbit.move(125, 100, Qt::NoModifier);
+        orbit.move(150, 125, Qt::NoModifier);
+        // Live while dragging, nothing written yet.
+        QCOMPARE(committed.count(), 0);
+        QCOMPARE(orbit.cameraValue().azimuth, -20.0); // 50 px right at 0.4 degree a pixel: the camera goes left
+        QCOMPARE(orbit.cameraValue().elevation, 10.0);
+        QVERIFY(!orbit.stepped()); // a drag is drawn as it is, not eased
+        QVERIFY(orbit.release());
+        QCOMPARE(committed.count(), 1);
+        QCOMPARE(committed.first().first().toMap().value("azimuth").toDouble(), -20.0);
+        // A click that moved nothing writes nothing.
+        QVERIFY(orbit.press(Qt::LeftButton, Qt::NoModifier, 10, 10));
+        QVERIFY(!orbit.release());
+        QCOMPARE(committed.count(), 1);
+    }
+
+    void modifiersChooseTheGestureAndShiftLaterIsPrecision() {
+        ViewOrbit orbit;
+        ready(orbit);
+        // Middle with Shift pans (Blender), right pans (the old viewer), Ctrl zooms, Ctrl+Shift dollies.
+        orbit.press(Qt::MiddleButton, Qt::ShiftModifier, 0, 0);
+        orbit.move(40, 0, Qt::ShiftModifier); // Shift held from the start: still the pan's full speed
+        QVERIFY(orbit.cameraValue().targetX < 0 && orbit.cameraValue().azimuth == 0);
+        orbit.release();
+        const double panned = orbit.cameraValue().targetX;
+        orbit.press(Qt::RightButton, Qt::NoModifier, 0, 0);
+        orbit.move(40, 0, Qt::NoModifier);
+        QVERIFY(qFuzzyCompare(orbit.cameraValue().targetX, 2 * panned));
+        orbit.release();
+        orbit.press(Qt::LeftButton, Qt::ControlModifier, 0, 0);
+        orbit.move(0, -100, Qt::ControlModifier); // up: closer
+        QVERIFY(orbit.cameraValue().distance < 1);
+        orbit.release();
+        orbit.press(Qt::LeftButton, Qt::ControlModifier | Qt::ShiftModifier, 0, 0);
+        orbit.move(0, -100, Qt::ControlModifier | Qt::ShiftModifier); // up: forward
+        QVERIFY(orbit.cameraValue().targetZ > 0);
+        orbit.release();
+        // Alt+left is middle (Blender's Emulate 3 Button Mouse): an orbit.
+        ViewOrbit alt;
+        ready(alt);
+        alt.press(Qt::LeftButton, Qt::AltModifier, 0, 0);
+        alt.move(10, 0, Qt::AltModifier);
+        QCOMPARE(alt.cameraValue().azimuth, -4.0);
+        // Shift pressed during the orbit: a tenth of the speed from where it was pressed, without a jump.
+        alt.move(20, 0, Qt::ShiftModifier);
+        QVERIFY(qFuzzyCompare(alt.cameraValue().azimuth, -4.4));
+        alt.move(30, 0, Qt::ShiftModifier);
+        QVERIFY(qFuzzyCompare(alt.cameraValue().azimuth, -4.8));
+        alt.release();
+    }
+
+    void escapePutsTheDragBackAndTheLimitsHold() {
+        ViewOrbit orbit;
+        ready(orbit);
+        orbit.setLimits({{"elevation", QVariantList{-45, 60}}});
+        QSignalSpy committed(&orbit, &ViewOrbit::committed);
+        orbit.press(Qt::LeftButton, Qt::NoModifier, 0, 0);
+        orbit.move(0, 1000, Qt::NoModifier);
+        QCOMPARE(orbit.cameraValue().elevation, 60.0);
+        orbit.cancel();
+        QVERIFY(!orbit.dragging());
+        QCOMPARE(orbit.cameraValue(), view3d::Camera{});
+        QVERIFY(!orbit.release());
+        QCOMPARE(committed.count(), 0);
+        // The node's value coming back while a drag runs is the drag's own echo: ignored.
+        orbit.press(Qt::LeftButton, Qt::NoModifier, 0, 0);
+        orbit.move(10, 0, Qt::NoModifier);
+        orbit.setCamera({{"azimuth", 77}});
+        QCOMPARE(orbit.cameraValue().azimuth, -4.0);
+        orbit.release();
+    }
+
+    // ---- the wheel and the keys ------------------------------------------------------------
+
+    void theWheelZoomsAndATouchpadOrbits() {
+        ViewOrbit orbit;
+        ready(orbit);
+        QSignalSpy committed(&orbit, &ViewOrbit::committed);
+        QVERIFY(orbit.wheel(120, 0, 0, Qt::NoModifier, false)); // forward: closer
+        QVERIFY(qFuzzyCompare(orbit.cameraValue().distance, 1 / 1.1));
+        QVERIFY(orbit.stepped());
+        QVERIFY(orbit.wheel(120, 0, 0, Qt::NoModifier, false));
+        // A run of steps is one undo step, written after a pause or when the focus leaves.
+        QCOMPARE(committed.count(), 0);
+        orbit.flush();
+        QCOMPARE(committed.count(), 1);
+        // Two fingers orbit (Blender's trackpad), with Shift pan.
+        orbit.wheel(0, 10, 0, Qt::NoModifier, true);
+        QCOMPARE(orbit.cameraValue().azimuth, -4.0);
+        orbit.wheel(0, 10, 0, Qt::ShiftModifier, true);
+        QVERIFY(orbit.cameraValue().targetX != 0);
+    }
+
+    void blendersNumpadAndTheOldViewersKeys() {
+        ViewOrbit orbit;
+        ready(orbit);
+        const int keypad = Qt::KeypadModifier;
+        QVERIFY(orbit.key(Qt::Key_6, keypad));
+        QCOMPARE(orbit.cameraValue().azimuth, 15.0);
+        QVERIFY(orbit.key(Qt::Key_8, keypad));
+        QCOMPARE(orbit.cameraValue().elevation, 15.0);
+        QVERIFY(orbit.key(Qt::Key_4, keypad | Qt::ShiftModifier)); // Shift+4: roll
+        QCOMPARE(orbit.cameraValue().roll, -15.0);
+        QVERIFY(orbit.key(Qt::Key_3, keypad)); // right view, level
+        QCOMPARE(orbit.cameraValue().azimuth, 90.0);
+        QCOMPARE(orbit.cameraValue().roll, 0.0);
+        QVERIFY(orbit.key(Qt::Key_E, Qt::NoModifier));
+        QCOMPARE(orbit.cameraValue().azimuth, 91.0);
+        QVERIFY(orbit.key(Qt::Key_C, Qt::ShiftModifier)); // a tenth with Shift
+        QVERIFY(qFuzzyCompare(orbit.cameraValue().roll, 0.1));
+        QVERIFY(orbit.key(Qt::Key_W, Qt::NoModifier));
+        QVERIFY(orbit.cameraValue().targetX < 0); // forward: the camera on the right looks along -x
+        QVERIFY(orbit.key(Qt::Key_Home, Qt::ShiftModifier)); // level
+        QCOMPARE(orbit.cameraValue().roll, 0.0);
+        QVERIFY(orbit.key(Qt::Key_Home, Qt::NoModifier)); // the photo's own view
+        QCOMPARE(orbit.cameraValue(), view3d::Camera{});
+        // The window's keys stay the window's: Ctrl+S, Alt+letters, Ctrl+Z.
+        QVERIFY(orbit.handles(Qt::Key_Q, Qt::NoModifier));
+        QVERIFY(!orbit.handles(Qt::Key_S, Qt::ControlModifier));
+        QVERIFY(!orbit.handles(Qt::Key_Z, Qt::ControlModifier));
+        QVERIFY(!orbit.handles(Qt::Key_T, Qt::AltModifier));
+        QVERIFY(!orbit.handles(Qt::Key_N, Qt::NoModifier));
+    }
+
+    // ---- the node ---------------------------------------------------------------------------
+
+    void aNodeWithACloudOutputHasAViewport() {
+        Model m;
+        m.model->setDocument(graph());
+        QVERIFY(m.model->isViewport("view"));
+        QVERIFY(!m.model->isViewport("num"));
+        QVERIFY(m.model->viewCamera("num").isEmpty());
+        const QVariantMap values = m.model->viewCamera("view");
+        QVERIFY(values.value("editable").toBool());
+        const QVariantMap camera = values.value("camera").toMap();
+        QCOMPARE(camera.value("azimuth").toDouble(), 10.0); // held
+        QCOMPARE(camera.value("lens").toDouble(), 1.5);
+        QCOMPARE(camera.value("distance").toDouble(), 1.0); // the default
+        QCOMPARE(values.value("limits").toMap().value("elevation").toList(), (QVariantList{-45.0, 60.0}));
+    }
+
+    void aSettledCameraIsOneUndoStep() {
+        Model m;
+        m.model->setDocument(graph());
+        const int before = m.model->undoStack()->count();
+        QVERIFY(m.model->setViewCamera("view", {{"azimuth", -32.5}, {"elevation", 12}, {"lens", 1.5}, {"target_x", 0.1234567891}}));
+        QCOMPARE(m.model->undoStack()->count(), before + 1);
+        QCOMPARE(m.model->undoStack()->undoText(), QStringLiteral("Move view"));
+        const QVariantMap camera = m.model->viewCamera("view").value("camera").toMap();
+        QCOMPARE(camera.value("azimuth").toDouble(), -32.5);
+        QCOMPARE(camera.value("elevation").toDouble(), 12.0);
+        QCOMPARE(camera.value("target_x").toDouble(), 0.123457); // a millionth of a pivot depth
+        // Nothing changed: no step.
+        QVERIFY(!m.model->setViewCamera("view", camera));
+        QCOMPARE(m.model->undoStack()->count(), before + 1);
+        m.model->undoStack()->undo();
+        QCOMPARE(m.model->viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 10.0);
+    }
+
+    void aLinkedNumberLocksTheView() {
+        Model m;
+        m.model->setDocument(graph(QStringLiteral(R"({"from": "num.value"})")));
+        QVERIFY(!m.model->viewCamera("view").value("editable").toBool());
+        QVERIFY(!m.model->setViewCamera("view", {{"elevation", 5}}));
+    }
+
+    // ---- the cloud ---------------------------------------------------------------------------
+
+    void theCloudIsReadIntoVertices() {
+        QTemporaryDir dir;
+        points::Cloud cloud;
+        cloud.source = {200, 100, 180, 170, 100, 50, 4};
+        cloud.xyz = {0.5f, -0.25f, 4.0f};
+        cloud.rgb = {255, 128, 1};
+        const QString path = dir.filePath("c.ply");
+        QVERIFY(points::write(path.toStdString(), cloud, nullptr));
+        const auto vertices = PointCloudView::load(path);
+        QVERIFY(vertices->error.isEmpty());
+        QCOMPARE(vertices->count, std::size_t(1));
+        QCOMPARE(vertices->data[2], 4.0f);
+        unsigned char rgba[4];
+        std::memcpy(rgba, &vertices->data[3], 4);
+        QVERIFY(rgba[0] == 255 && rgba[1] == 128 && rgba[2] == 1 && rgba[3] == 255);
+        QVERIFY(!PointCloudView::load(dir.filePath("none.ply"))->error.isEmpty());
+    }
+};
+
+QTEST_MAIN(TestViewportModel)
+#include "test_viewport_model.moc"

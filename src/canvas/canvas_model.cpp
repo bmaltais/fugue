@@ -130,6 +130,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case LiveAspect: return run.liveAspect;
     case Compare: return run.compare;
     case Media: return run.media;
+    case Viewport: return run.viewport;
     case CompareView: return m_canvas->isCompare(row.id) ? QVariant(m_canvas->compareView(row.id)) : QVariant(QVariantMap());
     case Notice: return run.notice;
     case RunsOn: return run.runsOn;
@@ -148,7 +149,7 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Color, "color"}, {Pinned, "pinned"}, {RunState, "runState"}, {Progress, "progress"},
             {Seconds, "seconds"}, {Error, "error"}, {Warnings, "warnings"}, {Thumbnail, "thumbnail"},
             {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"},
-            {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"},
+            {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"}, {Viewport, "viewport"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
             {NodePin, "nodePin"}, {RunCapabilities, "runCapabilities"},
@@ -2092,6 +2093,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.liveAspect = state.value("liveAspect", 1).toReal();
     run.compare = state.value("compare").toMap();
     run.media = state.value("media").toMap();
+    run.viewport = state.value("viewport").toMap();
     run.values = state.value("values").toMap();
     run.texts = state.value("texts").toMap();
     run.textKey = state.value("textKey").toString();
@@ -2108,7 +2110,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
                  NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect,
-                 NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
+                 NodeList::Compare, NodeList::Media, NodeList::Viewport, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
     if (!run.thumbnailId.isEmpty() && before.thumbnailId != run.thumbnailId && isCrop(node))

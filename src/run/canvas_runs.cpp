@@ -674,7 +674,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         return;
     // A Crop shows its input's picture: it follows the node that feeds it (a DAG, so this ends).
     for (auto it = m_nodeInfo.cbegin(); it != m_nodeInfo.cend(); ++it)
-        if (it->followsInput() && it->cropFrom == node)
+        if ((it->followsInput() && it->cropFrom == node) || (it->views && it->overlayFrom == node))
             show(tab, it.key());
     // `node` is a path id; only the nodes of the level shown have a card.
     const QString row = rowFor(node);
@@ -769,6 +769,9 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         text(tr("File not found"), 0.5, true);
     else if (info.showsResult && aggregate(view) != QLatin1String("running"))
         text(tr("No result yet"), 0.5, true);
+    // A 3D view (spec 14.6): its viewport, once it made a cloud, with the photo at its image input for the overlay.
+    if (info.picture && info.views && !view.points.isEmpty())
+        state.insert("viewport", QVariantMap{{"points", view.points}, {"overlay", pictureOf(tab, info.overlayFrom).thumbnail}});
     if (info.picture && info.compares && !view.compare.isEmpty()) {
         QVariantMap compare = view.compare;
         compare.insert("labelA", info.labelA);
@@ -1145,6 +1148,13 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             }
             if (!inner) {
                 const QJsonObject outputs = event.value("outputs").toObject();
+                // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
+                view.points.clear();
+                for (auto it = outputs.begin(); it != outputs.end(); ++it)
+                    if (it.value().toObject().value("data").toString() == QLatin1String("fugue/points")) {
+                        view.points = it.value().toObject().value("path").toString();
+                        break;
+                    }
                 for (auto it = outputs.begin(); it != outputs.end(); ++it)
                     if (const QString text = chipText(it.value()); !text.isEmpty())
                         view.values.insert(it.key(), text);
@@ -1603,6 +1613,19 @@ void CanvasRuns::readNodes() {
             }
         }
         if (type) {
+            for (const OutputSpec &output : type->outputs)
+                info.views = info.views || (output.type.type.id == QLatin1String("fugue/points") && !output.type.list);
+            if (info.views) {
+                // The photo the cloud was made from: the picture at its first image input.
+                for (const InputSpec &input : type->inputs) {
+                    if (input.type.type.id != QLatin1String("image"))
+                        continue;
+                    const InputValue image = it->inputs.value(input.name);
+                    if (image.kind() == InputValue::Kind::Link)
+                        info.overlayFrom = keyFor(image.from().node);
+                    break;
+                }
+            }
             for (const InputSpec &input : type->inputs) {
                 const InputValue value = it->inputs.value(input.name);
                 // A mask painted over an image input: the slot shows that input's picture (Paint Mask).
@@ -1622,7 +1645,7 @@ void CanvasRuns::readNodes() {
                 }
             }
         }
-        if (info.showsResult || info.followsInput() || !info.imageFile.isEmpty() || !info.resultFrom.isEmpty() || !info.picture)
+        if (info.showsResult || info.followsInput() || info.views || !info.imageFile.isEmpty() || !info.resultFrom.isEmpty() || !info.picture)
             m_nodeInfo.insert(keyFor(it.key()), info);
     }
     TabRuns &runs = m_tabs[m_shownTab];
@@ -1641,6 +1664,8 @@ QSet<QString> CanvasRuns::noPictures() const {
         }
         else if (it->followsInput() && !it->cropFrom.isEmpty())
             followed.insert(it->cropFrom); // the picture a shown Crop or Paint Mask draws over
+        else if (it->views && !it->overlayFrom.isEmpty())
+            followed.insert(it->overlayFrom); // the photo a shown 3D view lays over its viewport
     }
     return hidden - followed;
 }
@@ -1662,7 +1687,8 @@ void CanvasRuns::refreshInputs() {
             // A new Preview or Save Image: its placeholder. A Crop wired to another node: that picture.
             // A picture shown or hidden (the mode, the node's override): its slot comes or goes (#263).
             const bool pictureChanged = before.value(node).picture != m_nodeInfo.value(node).picture;
-            if (!before.contains(node) || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom || pictureChanged)
+            if (!before.contains(node) || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom
+                || before.value(node).overlayFrom != m_nodeInfo.value(node).overlayFrom || pictureChanged)
                 show(m_shownTab, node);
             if (pictureChanged)
                 requestInputPreview(node);

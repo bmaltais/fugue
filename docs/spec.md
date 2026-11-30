@@ -386,7 +386,9 @@ latent the model, which VAE Decode decodes with; an Empty Latent's is only the s
 (`"empty": true`), the Sampler starting from noise. A video latent (#105) is the same file kind
 with `frames` and `fps` in its `meta` too; the tensor has the time axis, tens of MB for a few
 seconds, and travels to a paired host like any latent. Wan's 4 n + 1 frames: the model rounds
-another count to one. `fugue/stitch` (#176, 14.4) is a data type too: a descriptor alone, where a crop came from.
+another count to one. `fugue/stitch` (#176, 14.4) is a data type too: a descriptor alone, where a crop came from. `fugue/points` (14.6) is
+a point cloud made from a photo with the photo's camera: a binary PLY that any 3D tool opens, the camera in its header
+(`engine/points_file.h`); a node with such an output gets a viewport on its face.
 `fugue/controlnet`, `fugue/upscale-model`, `fugue/seedvr2-model` (folders `seedvr2`, `SEEDVR2`) and
 `fugue/seedvr2-vae` (folder `seedvr2_vae`) come with their nodes: a SeedVR2 file is no general
 diffusion model or VAE (only the Comfy-Org INT8 ConvRot checkpoints load), so Restore Image's pickers list only
@@ -4198,6 +4200,11 @@ but the window's panels and bars), so Home, `+` and `-` are its picture's and De
 the `app` keys stay the window's (Ctrl+Z, Ctrl+S, Ctrl+Q) except the bare Q, which the view keeps for a quick mask
 (#228; tests/workspace/test_area_split_window.cpp `aFocusedCanvasAreaKeepsTheGraphsKeysAndQ`).
 
+The 3D view's viewport (14.6) takes keys only while it has the focus (a press in it, or Tab; a ring in the accent shows
+it): there its keys (the numpad, W A S D, Q E, R F, Z C, the arrows, Home, O) win over the window's shortcuts (its
+`ShortcutOverride`), Ctrl and Alt keys stay the window's (Ctrl+S, Ctrl+Z, Ctrl+Enter), and Escape ends a drag, else
+gives the keys back to the Graph.
+
 Mouse:
 
 - Double-click on empty graph opens node search.
@@ -5963,6 +5970,114 @@ The template **`generative-fill`** (fugue-workflows; category `canvas` since #23
 
 ---
 
+### 14.6 The 3D view: a viewport on the node (photo orbit)
+
+A photo becomes a point cloud (a depth model gives each pixel a depth and the photo's camera), and a new view of it
+is drawn from another camera, for an edit model to fill what the move uncovers (the photo orbit). The node that does it
+is built in (VGGT through ONNX Runtime as a helper operation, so Run on can send it away; the render in C++). This
+section is the part a person touches: the viewport on the node's face, the camera numbers it writes, the maths that
+gives them their meaning and the file the cloud travels in. The face sets numbers, as the visual Crop's frame does (#73):
+the workflow, the cache, the App view and `fugue run` see the numbers only.
+
+**Which node.** A node whose type has an output of type `fugue/points` (one value, not a list) shows a viewport in its
+picture slot at full detail once a run made a cloud: the last cloud, drawn live on the GPU from the node's camera numbers
+(`CanvasRuns` takes the output's file from `node.done` and `node.cached`; the `viewport` role is `{points, overlay}`). Before
+a run, zoomed out, or with its picture hidden, the slot is the node's picture as for any node.
+
+**The camera numbers** are the node's inputs, all `number`; a node may leave some out (the viewport keeps them neutral)
+and its `min` and `max` are the viewport's limits. Every one at its neutral value is the photo's own camera, so the view
+is the photo.
+
+| Input | Meaning | Neutral |
+| --- | --- | --- |
+| `azimuth` | Degrees the camera moves around the target; + to its own right (Camera Move's sign). | 0 |
+| `elevation` | Degrees it rises (+, looking down at the target) or sinks. | 0 |
+| `roll` | Degrees it turns about its view axis; + clockwise, so the picture turns the other way. | 0 |
+| `distance` | From the target, in pivot depths; 1 is where the photo was taken. | 1 |
+| `target_x`, `target_y`, `target_z` | The target's offset from the pivot, in pivot depths: + right, + up, + away from the photo's camera. | 0 |
+| `lens` | The focal length over the photo's: 2 is twice as long (half the field). | 1 |
+
+**The maths** (`engine/view_camera.h`, plain C++17, the one implementation: the viewport draws with it and the node's
+render must too). The photo's camera is a pinhole at the origin in OpenCV's axes (x right, y down, z forward), with
+focal lengths `fx`, `fy` and principal point `cx`, `cy` in pixels of the photo (a pixel's centre is a whole number). The
+**pivot** `p` is the depth of the middle of the picture, which the cloud's maker measures and stores; lengths are in
+pivot depths, because a depth model's units are not metres.
+
+- R = Ry(−azimuth) · Rx(elevation) · Rz(roll), camera to world, with Ry(a) = [[cos a, 0, sin a], [0, 1, 0], [−sin a, 0, cos a]],
+  Rx(e) = [[1, 0, 0], [0, cos e, sin e], [0, −sin e, cos e]], Rz(r) = [[cos r, −sin r, 0], [sin r, cos r, 0], [0, 0, 1]].
+- The target T = p · (target_x, −target_y, 1 + target_z); the camera's centre C = T − R · (0, 0, distance · p).
+- A point X of the cloud is seen at Xc = Rᵀ (X − C): pixel u = lens · fx · Xc.x / Xc.z + cx, v = lens · fy · Xc.y / Xc.z + cy,
+  in a picture of the photo's size; only Xc.z > 0.02 p is drawn (and the viewport stops at 200 p).
+- A point covers the photo pixel it came from: it is drawn as a square z · lens · (frame width / photo width) / Xc.z pixels
+  wide, z being its depth in the photo (`pointSize`), times 1.15 to close the cracks a moved view opens.
+- What no point covers is black, the blank an edit model fills.
+
+**The cloud file** (`fugue/points`, `engine/points_file.h`, which writes and reads it; plain C++17 so the helper writes it
+with the same code). A binary little-endian PLY of exactly these header lines:
+
+```text
+ply
+format binary_little_endian 1.0
+comment fugue points 1
+comment fugue source <width> <height> <fx> <fy> <cx> <cy>
+comment fugue pivot <p>
+element vertex <count>
+property float x
+property float y
+property float z
+property uchar red
+property uchar green
+property uchar blue
+end_header
+```
+
+then `count` points of 15 bytes (x, y, z float32, then red, green, blue), in the photo camera's axes. A single photo
+gives one point a pixel. The reader refuses any other layout, a camera with no size, focal length or pivot, more than 64
+million points and a file whose length does not match, each with a sentence. Blender, MeshLab and CloudCompare open it
+as it is (they skip the comments).
+
+**The viewport** (`canvas/ViewportView.qml`, its glue `ViewportNodeView.qml`; the input model `canvas/view_orbit.h`; the
+GPU item `canvas/point_cloud_item.h`, a `QQuickRhiItem` with its own shaders under `canvas/shaders/points/`). The frame is
+the photo's aspect, as large as fits and letterboxed in the canvas colour, so it shows exactly what the node renders.
+The cloud is read off the window's thread ("Reading the 3D…", or the file's problem, in the middle). While the pointer is
+over it or it has the focus: **Reset** (the photo's own view) and **Photo** (the photo at the node's first image input
+laid over the view; with it a slider for its opacity, 50% at first; O does the same). A step (a key, a wheel notch, a
+view) is eased in, 0.15 of the way a 60 Hz frame (the old viewer's damping); a drag is drawn as it goes. With a camera
+number linked the view draws but does not move. The software scene graph draws no points and says "The 3D view needs a GPU."
+
+**Bindings.** Blender's viewport navigation first (the manual's 3D Viewport > Navigation, its default keymap, turntable
+orbit at 0.4 degree a pixel, a 15 degree numpad step); the owner's GaussianViewer keys where Blender has none.
+
+| Action | Pointer | Keys (with the focus) | From |
+| --- | --- | --- | --- |
+| Orbit | Middle or left drag; Alt+left (Blender's Emulate 3 Button Mouse); two fingers on a touchpad | Numpad 4, 6, 8, 2: 15 degrees; Q, E (azimuth), R, F (elevation): 1 degree | Blender; the old viewer's LMB and keys |
+| Pan | Shift + middle or left drag; right drag; Shift + two fingers | Ctrl + Numpad 4, 6, 8, 2; A, D, Left, Right: 2% of the distance | Blender; the old viewer's RMB and keys |
+| Zoom (distance) | Ctrl + middle or left drag (up comes closer); the wheel (forward comes closer, 1.1 a notch); a pinch; Ctrl + two fingers | Numpad +, − | Blender |
+| Dolly (camera and target forward) | Ctrl+Shift + middle or left drag (up is forward) | W, S, Up, Down: 2% of the distance | Blender's Shift+Ctrl+MMB; the old viewer's W, S |
+| Roll | | Shift + Numpad 4, 6: 15 degrees; Z, C: 1 degree | Blender; the old viewer |
+| Views | | Numpad 1, 3, 7: front (the photo's side), right, top; with Ctrl back, left, bottom; roll level | Blender |
+| The photo's own view | Reset | Home, Numpad 0 | Blender's Home and camera view |
+| Level (roll 0) | | Shift+Home | the old viewer's Reset roll; Blender's menu-only Reset Roll |
+| Target back on the pivot | | Numpad . | Blender's View Selected |
+| Precision | Shift pressed during a drag that Shift did not start: a tenth of the speed from there | Shift with Q E R F Z C W A S D and the wheel: a tenth | Blender's transforms; the old viewer's Shift |
+| Cancel a drag | right press during it | Escape | Blender |
+| Photo over the view | Photo | O | the old viewer's overlay |
+
+**Where input goes.** A press in the viewport is the viewport's, as a press in Crop's frame is the frame's: there a
+middle drag orbits instead of panning the canvas, and Alt+drag does not clone the node; the press selects the node and
+gives the viewport the focus. A right click that does not drag opens the node's context menu. The wheel follows Compare
+Images (#437): on a selected node it is the viewport's, with any key; on another node a plain wheel is the canvas's and
+Alt+wheel the viewport's (a pinch only on a selected node). Keys only while it has the focus (12.4): Blender sends keys
+to the editor under the pointer, but a node's face is a widget inside the Graph, and a pointer resting on a large node
+would then take Q (Quit), W and Home from the window. A drag is one undo step "Move view" (`CanvasModel::setViewCamera`,
+the numbers that changed, rounded to a millionth); a run of keys or wheel steps is one, written half a second after the
+last step or when the focus leaves.
+
+**Left out, with why.** Blender's Shift+wheel and Ctrl+wheel pans (Shift+wheel is precision zoom here, and Ctrl+wheel
+is the canvas's zoom in the Standard preset); orthographic (Numpad 5: the node renders through a pinhole); Numpad 9;
+orbit around a clicked point (Alt+middle click); fly and walk modes; a large viewport window on a double click. The old
+viewer's focal slider is the `lens` input row, and its free roll is kept (it lost roll when it saved the camera).
+
 ## 15. Milestones
 
 | Milestone | Contents | Issues |
@@ -6438,6 +6553,7 @@ Building M4 made these further choices.
 | HTTP Request (#406) is a command node in a first-party pack that declares `network` (not a built-in, which the trusted `fugue` pack would run with no prompt): Python 3 standard library, no setup. Inputs `a` to `d` fill `{a}` to `{d}` (fixed names, because a manifest has a fixed port list); a JSON body is parsed first and placeholders fill its strings, so a value cannot break the JSON; a status of 400 or more is an output, `fail_on_error_status` makes it an error; redirects are not followed; the JSON path is dotted keys, `[n]`, `[-n]` and `["key"]` only; `{secret:NAME}` is the header and URL-path syntax of #402 ([6.13](#613-http-request-first-party-pack)), filled only for the origin the person set the key for; the node is a sink so a webhook with nothing downstream still runs; errors keep the node's own codes (the engine reports them as `node_failed`), with the hint in the message | 6.13, 6.3, 7.2 | medium-high |
 | Repeating inputs and Apply LoRAs (#714, 2026-11-27; decided without the owner, each to confirm). What ComfyUI does, read from its sources (comfyanonymous/ComfyUI master a14e815, Comfy-Org/ComfyUI_frontend main 21a0257, rgthree/rgthree-comfy main bc48c6a): the V3 schema's `io.Autogrow` (`comfy_api/latest/_io.py`) repeats ONE socket, named prefix plus a 0-based number (`image0`, up to 100), given to the node as a dict with gaps; the frontend (`src/core/graph/widgets/dynamicWidgets.ts`) shows the linked sockets plus one spare, adds one when the last is linked and packs the rest down when one is unlinked. A row of several inputs is the internal, "unstable" `_DynamicGroup` (keys `<group>.<i>.<field>`, at most 20 rows, a list of dicts): core's LoRA stack (`comfy_extras/nodes_lora_stack.py`, `LoadLoraModel`) rows are a LoRA choice, a strength (default 1, -100 to 100, step 0.01) and `enabled`, skipping a row with no LoRA, off, or strength 0, applied in order; the frontend has an "Add" button and a remove control per row, and renumbers. rgthree's Power Lora Loader (`py/power_lora_loader.py`, `src_web/comfyui/power_lora_loader.ts`) draws one line per row (a toggle, the LoRA, the strength with - and +, 0.05 a step), "+ Add Lora" picks a LoRA before the row is made, a right-click moves a row up or down or removes it, a header switch turns all on or off; rows are widgets, so a LoRA cannot be linked in. Fugue: (1) rows are ordinary inputs named `<item>_<n>` from 1 (not list items, `lora#1`): links, `--set`, groups, widgets, the picker's fit order and errors already address inputs by name, and a list item has no widget and cannot be exposed or `--set` (confidence medium-high; an Opus consult chose the same). (2) Rows are never renumbered, unlike both: a gap keeps every reference to a row valid (a group's exposed `lora_3`, a script's `--set`) (medium-high). (3) A row grows from the last one being filled, as Autogrow, and its LoRA can be linked, unlike rgthree; the empty row reads "Add LoRA" as their buttons do (medium-high). (4) One face row per input (LoRA, Strength, On: Fugue's rows are one control each, canvas-look 4.3) rather than rgthree's single line; a row that is off is faded. No move up or down and no all-on switch yet: a row's order is its number (medium). (5) A row at strength 0 is left out, as core's stack does, so it is in no key (high). (6) Strength keeps Apply LoRA's range, -4 to 4, step 0.05 (high). (7) The canvas drops the values of a row whose key was cleared in the same edit, so the face never shows a half row (medium-high). | 6.1.2, 14.3 | medium-high |
 | Pack sandbox (#731 slice 1 and its review, 2026-11-28; decided by the implementing agent and the coordinator, each to confirm). (1) bubblewrap `/usr/bin/bwrap` only, 0.8+, arguments as a list; `--unshare-all --unshare-user --disable-userns --new-session --die-with-parent`, clean environment (high). (2) No bwrap or userns: refuse with `sandbox_unavailable`; per-pack per-version yes in `trust.json` `unsandboxed`, dropped with the trust; never for `community: true` (high). (3) Setup: pack read-only except `.venv`, Fugue's own uv cache per pack, Python installed by Fugue as you with `--no-config` and the UV_* variables dropped, interpreter folder read-only (high, coordinator's). (4) `needs.files` is an allowlist for reading: not ~, not under a dot component of home, Fugue's folders (this session's and the base ones), every project root (registered, this session's, or found by its project.json around the grant), ~/snap, /tmp, the output folder and the system folders, plus the explicit denylist; re-checked at every start (high, coordinator's). (4a, the second review, owner-approved direction) **No write grants in v1**: `needs.files.write` is refused at load, "return files as outputs" (high, coordinator's). (4b) Everything bound is bound by descriptor: opened with openat2 and no links, checked on the descriptor's real path, `--ro-bind-fd`/`--bind-fd`; no openat2 is no sandbox (high, coordinator's). (4c) A project taken off the list is not known: a grant that holds its folder is not caught, and `project remove` says its keys stay on disk (medium-high). (5) A program that lives on works in an exchange folder; every file operation there is by descriptor beneath the folder (`engine/beneath_fs.h`: openat2 RESOLVE_BENEATH | NO_SYMLINKS | NO_MAGICLINKS, request folders of 128 random bits made with mkdirat, copies by descriptor of regular files only, removal by an unlinkat walk that never follows a link); `work_dir` is the path the sandbox sees; the runs folder is never bound (high, coordinator's). (6) The `needs` of every node, as parsed, is in the trust digest (high). (7) Model files: exactly the paths withPaths resolved (top level, `derived.base`, the other parts, `apply[].lora`), each bound by descriptor inside a model folder (high, coordinator's). (7a) A uv setup ships uv.lock and `uv sync` runs `--frozen`; uv.lock is read-only in the setup; no writable pack data folder (high, coordinator's). (7b) The interpreter install uses Fugue's own `uv` from PATH (high). (7c) Vulkan binds only `/dev/dri/renderD*` (high). (7d, the third review) bwrap starts with PATH alone and inherits only the bound descriptors (close_range); a pack's permissions are its needs lines, shown wherever a yes is asked and compared by samePack, and a pending git pack's needs and setup ask again; uv's cache is fresh per setup; `.venv` is read-only in runs; handed files use denied() and must be files or folders; GPU nodes by name; copies capped at 4 GB, two preview copies kept; control characters stripped from program output; sandbox-off holds only for the recorded digest (high, coordinator's). (7e, the second round) The cache's runs and results are handed out, the rest of the cache not; of ~/.cache/huggingface only its token files are denied (high, coordinator's). One-shot outputs are opened beneath the work folder's descriptor and previews copied by descriptor (high, coordinator's). A pack's picture is refused when its libvips loader is untrusted, per file rather than vips_block_untrusted_set, which would also stop the person's own RAW, EXR, JXL and SVG files (high, the implementing agent's, checked against libvips 8.18's untrusted list). The recorded digest includes a git pack's commit; a staged copy's setup is always sandboxed (high, coordinator's). The next slice: pack outputs loaded with the declared format's loader only, and FFmpeg/ffprobe with -protocol_whitelist file and a format whitelist. (8) Built-in packs are not wrapped; `node test` is, whatever trust.json says of an installed pack of the same id and version, `--no-sandbox` opts out (medium). (9) GPU: `/dev/nvidia*` and `/sys/module/nvidia*` bound; only `cuInit` verified (medium). (10) The shared network is the host's: loopback services are reachable and the trust lines say so (medium: pasta later) | 6.3, 6.4, 6.7.1, 6.8 | medium-high |
+| The 3D view's viewport on the node (photo orbit, 14.6). Researched: Blender's manual (3D Viewport > Navigation, Views, Fly/Walk; Preferences > Input and Navigation; the default keymap), the owner's comfyui-GaussianViewer (`web/js/precise_orbit_controls.js`, `web/viewer_gaussian_v2.html`) and Fugue's own canvas gestures (12.3, 12.4). Matched: Blender's orbit, pan, zoom, dolly, roll, numpad views and Home, Emulate 3 Button Mouse, trackpad gestures; the old viewer's right-drag pan, W A S D, Q E, R F, Z C, Shift precision, damping 0.15, focal scale (the `lens` row) and the photo overlay with an opacity. Improved: the numbers are the node's inputs (one undo step a gesture, the workflow and the CLI see numbers); one camera implementation (`engine/view_camera.h`) for the face and the render, tested against the GPU (`tests/canvas/test_viewport_gpu.cpp`: the photo's camera draws the photo back, 0 of 64000 pixels off); roll is kept (the old viewer dropped it); the frame is exactly the render's. Drawn with `QQuickRhiItem` and Qt's RHI (the rhi headers of Qt::GuiPrivate, headers only), not Qt Quick 3D: no new package for the AUR, the AppImage or aarch64, and a point size per point (Quick 3D draws points one pixel wide on Vulkan and Metal). Keys go to the viewport only with the focus, not under the pointer as in Blender (a node face is a widget in the Graph). Not done: see 14.6 | 14.6, 12.4, 2.6 | high (bindings, conventions); medium-high (focus over hover, Shift+wheel as precision, the 1 degree and 2% key steps) |
 
 ## Appendix B: issue to section map
 
@@ -6521,3 +6637,4 @@ Building M4 made these further choices.
 | #714 repeating inputs, Apply LoRAs | 6.1, 6.1.2, 4.5, 14.3, Appendix A |
 | #718 Krea 2 Identity Edit / General Edit layout (Text Encode `Krea 2 Edit`) | 14.3, Appendix A |
 | #785 batches: lists map over nodes that take one value; the Sampler's Count | 2.3, 2.7, 6.1, 8.7, 9.2, 9.4, 9.5, 9.7, 9.9, 10.1, 10.4, 12.7, 13.3, 14.1, 14.3, Appendix A |
+| photo orbit: the 3D view's viewport, camera and point cloud file | 2.6, 12.4, 14.6, Appendix A |

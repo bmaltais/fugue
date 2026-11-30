@@ -141,6 +141,7 @@ public:
         Compare,       // a Compare Images node's result: {a, b, difference, composite: {url, source, width, height}, labelA, labelB}, else empty
         CompareView,   // its viewer's state (compareView), session only
         Media,         // a video or sound result's player: {type, url, label, width, height, duration, file}, else empty
+        Viewport,      // a 3D view's (spec 14.6): {points, overlay}, else empty
         Notice,        // why the node cannot run now and how to fix it (8.5), from a check
         UpdateAvailable, // a group whose library version is newer: that version (5.3), else empty
         Category,        // the node type's top-level category ("Image"), else empty: the colour of a Compact header's dot (#476)
@@ -586,6 +587,15 @@ public:
     // Writes the four numbers as one undo step (named "Crop"), only those that changed; false when
     // nothing changed, the node is no Crop or one of the four is linked.
     Q_INVOKABLE bool setCropRect(const QString &node, const QVariantMap &rect);
+    // The 3D view (spec 14.6): a node with an output of type `fugue/points` gets a viewport on its face once it has
+    // made one. `viewCamera` is {camera: {azimuth, elevation, roll, distance, target_x, target_y, target_z, lens} (the
+    // values the node holds, its defaults for those never set; an input the node lacks is left out), limits: {name:
+    // [min, max]}, editable}; `editable` is false while any of them is linked. Empty for another node.
+    Q_INVOKABLE bool isViewport(const QString &node) const;
+    Q_INVOKABLE QVariantMap viewCamera(const QString &node) const;
+    // Writes the camera numbers that changed as one undo step ("Move view"); false when nothing changed, the node has
+    // no viewport or one of them is linked.
+    Q_INVOKABLE bool setViewCamera(const QString &node, const QVariantMap &camera);
 private:
     // A run showed a Crop the picture `id` (the hash it is kept under), `size` its pixels. A node that has no recorded picture takes the one it last saw this session (none: nothing); one set for another picture is reset to the whole of this one (x, y 0, the size), as one undo step "Reset crop", and
     // records it. The same picture again (a cache hit) keeps the crop. Nothing while a number is linked.
@@ -927,6 +937,7 @@ private:
         qreal liveAspect = 1;
         QVariantMap compare;
         QVariantMap media;
+        QVariantMap viewport; // a 3D view (spec 14.6): {points: the last cloud's file, overlay: the photo's picture url}
         QVariantMap values;
         QVariantMap texts; // output name -> the whole text of the last run (runTexts)
         QString textKey;   // the key in `texts` of the text the node's excerpt shows (a Preview's input), or empty

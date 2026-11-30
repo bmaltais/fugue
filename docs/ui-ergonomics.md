@@ -116,6 +116,21 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-30 The 3D view's viewport on the node face (photo orbit, spec 14.6; the agent's decisions, confidence per point, the owner's to overturn)
+
+- Control: a viewport in the picture slot of a node with a `fugue/points` output. `src/canvas/ViewportView.qml` (the frame, the photo overlay, the Reset and Photo chips, the opacity slider, the focus ring), `ViewportNodeView.qml` (the node glue), `canvas/view_orbit.h` (the pointer, wheel and keys), `canvas/point_cloud_item.h` (the GPU drawing). Reference: Blender's 3D Viewport navigation; the owner's comfyui-GaussianViewer.
+- Old: none (the 3D View pack showed only its rendered picture, moved by three sliders).
+- New: orbit, pan, zoom, dolly and roll the cloud by mouse, wheel, touchpad and keys, Blender's bindings first and the old viewer's where Blender has none (the table in spec 14.6); the camera is the node's numbers, one undo step a gesture.
+- Decisions, each with its basis:
+  - **A press in the viewport is the viewport's** (high): Crop's frame does the same, and a middle drag must orbit there (Blender) rather than pan the canvas. The canvas is panned from anywhere else; Alt+drag does not clone from the viewport.
+  - **Keys need the focus, not the pointer** (medium-high): Blender gives keys to the editor under the pointer, but the face is a widget in the Graph, and a pointer resting on a large node would take Q (Quit), W and Home. A press or Tab gives the focus, a 2 px accent ring shows it, Escape gives it back. Ctrl and Alt keys stay the window's, so Ctrl+Z undoes a move from inside.
+  - **The wheel follows Compare Images (#437)** (high): selected, any wheel is the viewport's; not selected, Alt+wheel. A plain wheel over an unselected node still moves the canvas.
+  - **Shift**: at the press it chooses pan (Blender); pressed during a drag it is precision, a tenth (Blender's transforms, the old viewer) (medium-high). Shift+wheel is precision zoom, not Blender's vertical pan (medium: Ctrl+wheel is the canvas's zoom in the Standard preset, so Blender's wheel pans could not both be kept).
+  - **Right drag pans, a right click opens the node menu** (medium-high): the old viewer's RMB pan, and the Graph's right click is unchanged.
+  - **Chrome on hover or focus only**, bottom left, 24u wide or more (high: the picture is the content; CompareView's zoom chips do the same). The photo overlay starts hidden at 50% (medium).
+  - **Steps ease, drags do not** (medium-high): the old viewer damped everything (0.15 a frame); a damped drag lags the pointer, and the frame must show the numbers the render uses.
+- Not done: a large viewport window, fly and walk modes, orbit around a clicked point, orthographic view (spec 14.6 says why).
+
 ### 2026-11-30 Node footer: what is known of a node's work, in words, at the bottom of its box (#758; owner's decisions of 2026-11-28 and the agent's, confidence per point, the owner's to overturn)
 
 - Control: none pressable. `src/canvas/CanvasNode.qml` (the footer item, `footerParts`, made only while the node has words; the header's meta caption removed), `CanvasModel::footerOf` and the `footer`/`footerTip` roles (the band's height in `layOut`), `CanvasRuns::footerView` (the words, from the run and the last check), `RunTimeEstimate::perNode` (`node_seconds`). Look: docs/canvas-look.md 4.8.
