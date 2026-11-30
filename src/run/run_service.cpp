@@ -32,8 +32,8 @@
 #include "engine/trust_store.h"
 #include "engine/file_hashes.h"
 #include "engine/gpu_estimate.h"
-#include "engine/gpu_memory.h"
 #include "engine/gpu_peaks.h"
+#include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
@@ -1248,16 +1248,8 @@ private:
                 setup.hashes = &m_process->hashes;
                 setup.probe = &m_process->gpu;
                 setup.recordedModels = m_check.document.recordedModels();
-                const GpuPeaks peaks;
-                setup.peaks = &peaks;
-                setup.processes = [this] {
-                    // nvidia-smi takes about 0.1 s: a workflow that does not fit, checked after every edit, asks it at most every 10 s.
-                    if (!m_gpuProcessesAge.isValid() || m_gpuProcessesAge.hasExpired(10000)) {
-                        m_gpuProcesses = gpuProcesses();
-                        m_gpuProcessesAge.start();
-                    }
-                    return m_gpuProcesses;
-                };
+                setup.peaks = &GpuPeaks::shared();
+                setup.heldHereMb = [] { return HelperProvider::heldOnThisMachineMb(); }; // this window's helpers, as their jobs said
                 gpu = gpuEstimateJson(estimateCheck(*compilation, graphCheck, setup));
             }
         }
@@ -1290,9 +1282,6 @@ private:
             QTimer::singleShot(0, this, &RunThread::checkNow);
     }
 
-    // Who held the GPU's memory when the memory estimate last asked (gpuProcesses), and how long ago.
-    QList<GpuProcess> m_gpuProcesses;
-    QElapsedTimer m_gpuProcessesAge;
     RunSetup m_setup;
     TrustStore m_trust{m_setup.trustPath.isEmpty() ? TrustStore::defaultPath() : m_setup.trustPath};
     cli::Context m_context;

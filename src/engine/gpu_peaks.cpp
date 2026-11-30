@@ -17,6 +17,24 @@ QString GpuPeaks::defaultPath() { return stateDir() + QStringLiteral("/gpu_peaks
 
 GpuPeaks::GpuPeaks(QString path) : m_path(std::move(path)) {}
 
+GpuPeaks &GpuPeaks::shared() {
+    static GpuPeaks peaks;
+    return peaks;
+}
+
+const QJsonObject &GpuPeaks::read() const {
+    const QFileInfo info(m_path);
+    const QDateTime time = info.exists() ? info.lastModified() : QDateTime();
+    const qint64 size = info.exists() ? info.size() : -1;
+    if (time != m_readTime || size != m_readSize) {
+        const Result<QJsonObject> json = readJsonObject(m_path);
+        m_read = json ? json.value() : QJsonObject();
+        m_readTime = time;
+        m_readSize = size;
+    }
+    return m_read;
+}
+
 QString GpuPeaks::workKey(const QString &capability, const QStringList &files, QSize size, int frames) {
     QStringList named;
     for (const QString &file : files) {
@@ -28,20 +46,12 @@ QString GpuPeaks::workKey(const QString &capability, const QStringList &files, Q
     return QStringList{capability, named.join(QLatin1Char(',')), sized, QString::number(qMax(0, frames))}.join(QLatin1Char('|'));
 }
 
-namespace {
-
-QJsonObject load(const QString &path) {
-    const Result<QJsonObject> read = readJsonObject(path);
-    return read ? read.value() : QJsonObject();
-}
-
-} // namespace
-
 void GpuPeaks::record(const QString &device, const QString &work, qint64 peakMb) {
     if (peakMb <= 0 || device.isEmpty() || work.isEmpty())
         return;
     const QMutexLocker lock(&m_mutex);
-    QJsonObject root = load(m_path);
+    m_readSize = -2; // read it again: another process may have written since
+    QJsonObject root = read();
     QJsonObject devices = root.value(QStringLiteral("devices")).toObject();
     QJsonObject works = devices.value(device).toObject();
     // A counter orders the works by their last record, so the oldest go first when there are too many.
@@ -59,11 +69,12 @@ void GpuPeaks::record(const QString &device, const QString &work, qint64 peakMb)
     root.insert(QStringLiteral("devices"), devices);
     makeFolder(QFileInfo(m_path).absolutePath());
     writeJsonFile(m_path, root);
+    m_readSize = -2; // what was written is read back at the next lookup
 }
 
 std::optional<qint64> GpuPeaks::peak(const QString &device, const QString &work) const {
     const QMutexLocker lock(&m_mutex);
-    const QJsonValue found = load(m_path).value(QStringLiteral("devices")).toObject().value(device).toObject().value(work);
+    const QJsonValue found = read().value(QStringLiteral("devices")).toObject().value(device).toObject().value(work);
     if (!found.isObject())
         return std::nullopt;
     const qint64 mb = found.toObject().value(QStringLiteral("peak_mb")).toInteger();

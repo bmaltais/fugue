@@ -115,7 +115,16 @@ public:
     // says false, nothing changes. The probe is called on this provider's thread and must be quick.
     void setYieldProbe(std::function<bool()> probe);
 
+    // GpuPeaks::workKey of a job: its capability, its context's model files (not its LoRAs, which only some stages are sent:
+    // the memory estimate makes the same key from the same files), its size and frames.
+    static QString peakWork(const JobRequest &request);
+    // What this process's helpers on this machine hold on the GPU between jobs (the helper's stats.held_vram_mb of its last
+    // job, 0 once it stopped), in MB: the memory a run here can take back from them (engine/gpu_estimate.h, #602). Thread-safe.
+    static qint64 heldOnThisMachineMb();
+
 private:
+    // Keeps what this helper holds for heldOnThisMachineMb.
+    void noteHeld(qint64 mb);
     // A reply of the helper's, or why there is none (its error, or it stopped).
     using Answer = std::function<void(const Result<QJsonObject> &)>;
 
@@ -163,8 +172,6 @@ private:
     static QList<QByteArray> takeLines(QByteArray &buffer);
     // The speed probe of a job, when it is a sampling job worth measuring.
     static std::optional<Job::Speed> speedProbe(const JobRequest &request);
-    // GpuPeaks::workKey of a job: its capability, context files and LoRAs, size and frames.
-    static QString peakWork(const JobRequest &request);
     // Notes a progress line of a running job, and records the speed when the job is done.
     void noteSpeed(Job &job, const QJsonObject &message);
     QString lastLog() const;

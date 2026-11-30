@@ -68,7 +68,8 @@ QString qualityTierName(QualityTier tier) {
 bool fitsMemory(qint64 sizeBytes, qint64 otherModelsMb, qint64 memoryMb) {
     if (memoryMb <= 0)
         return true; // memory not known: nothing to drop on
-    const qint64 needMb = (sizeBytes / 1000000 + otherModelsMb) * 6 / 5;
+    // MB here are MiB, as the device's memory is (gpu_memory.h): a file's bytes are counted the same way.
+    const qint64 needMb = (sizeBytes / (1024 * 1024) + otherModelsMb) * 6 / 5;
     return needMb <= memoryMb;
 }
 

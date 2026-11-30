@@ -4,7 +4,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -162,7 +165,39 @@ HelperProvider::HelperProvider(const ProviderInstance &instance, StdioLaunch lau
     });
 }
 
+namespace {
+
+QMutex &heldLock() {
+    static QMutex mutex;
+    return mutex;
+}
+QHash<const void *, qint64> &heldByHelper() {
+    static QHash<const void *, qint64> held;
+    return held;
+}
+
+} // namespace
+
+qint64 HelperProvider::heldOnThisMachineMb() {
+    const QMutexLocker lock(&heldLock());
+    qint64 total = 0;
+    for (const qint64 mb : std::as_const(heldByHelper()))
+        total += mb;
+    return total;
+}
+
+void HelperProvider::noteHeld(qint64 mb) {
+    if (m_launch.describeOverProtocol) // a module of its own is not this machine's helper
+        return;
+    const QMutexLocker lock(&heldLock());
+    if (mb > 0)
+        heldByHelper().insert(this, mb);
+    else
+        heldByHelper().remove(this);
+}
+
 HelperProvider::~HelperProvider() {
+    noteHeld(0);
     if (!m_process)
         return;
     m_process->disconnect();
@@ -360,9 +395,6 @@ QString HelperProvider::peakWork(const JobRequest &request) {
     for (auto it = context.begin(); it != context.end(); ++it)
         if (it.key().endsWith(QLatin1String("_path")) && !it.value().toString().isEmpty())
             files << it.value().toString();
-    for (const QJsonValue &lora : request.params.value(QStringLiteral("loras")).toArray())
-        if (const QString path = lora.toObject().value(QStringLiteral("path")).toString(); !path.isEmpty())
-            files << path;
     if (files.isEmpty())
         return {};
     const QSize size(request.params.value(QStringLiteral("width")).toInt(), request.params.value(QStringLiteral("height")).toInt());
@@ -491,9 +523,13 @@ void HelperProvider::helperStatus(const QString &helperJob, const QJsonObject &m
         } else {
             m_jobs[id].result = JobResult{answer->value("outputs").toObject(), answer->value("used").toObject()};
             // What it held on the card at its peak (#602): kept for the memory estimate's "last run".
-            const qint64 peak = answer->value("stats").toObject().value("peak_vram_mb").toInteger();
+            const QJsonObject stats = answer->value("stats").toObject();
+            const qint64 peak = stats.value("peak_vram_mb").toInteger();
             if (peak > 0 && !m_jobs[id].peakWork.isEmpty())
-                GpuPeaks().record(localComputeDevice().id(), m_jobs[id].peakWork, peak);
+                GpuPeaks::shared().record(localComputeDevice().id(), m_jobs[id].peakWork, peak);
+            // What it keeps loaded now, which a run here can take back (#602).
+            if (stats.contains("held_vram_mb"))
+                noteHeld(stats.value("held_vram_mb").toInteger());
         }
         change(id, over);
     });
@@ -508,6 +544,7 @@ void HelperProvider::change(const QString &job, const JobStatus &status) {
 }
 
 void HelperProvider::finished() {
+    noteHeld(0); // its memory is back
     QProcess *process = std::exchange(m_process, nullptr);
     const bool startFailed = process->error() == QProcess::FailedToStart;
     if (!startFailed)

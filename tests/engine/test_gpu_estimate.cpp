@@ -11,8 +11,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "../../helper/src/peak_memory.h"
 #include "engine/gpu_estimate.h"
 #include "engine/gpu_peaks.h"
+#include "engine/helper_provider.h"
 #include "engine/provider.h"
 
 using namespace fugue;
@@ -189,6 +191,69 @@ private slots:
         QCOMPARE(peaks.peak("cuda:RTX", QString::number(GpuPeaks::kKept - 1)), std::optional<qint64>(100 + GpuPeaks::kKept - 1));
     }
 
+    void anUpscaleKeepsTheDiffusionModelsAndARestoreDoesNot() {
+        // The helper's Contexts: an upscaler is loaded beside the diffusion context; a restore frees everything first.
+        QList<GpuWork> work = klein9b();
+        GpuWork upscale = stage("upscale", "image.upscale", {file(GpuPart::Own, "RealESRGAN_x4plus.safetensors", 67040989)});
+        work << upscale;
+        const GpuPlaceEstimate kept = estimateGpuMemory(work, {rtx3090()}).first();
+        QCOMPARE(kept.stages.last().heldMb, 5731 + 9771 + 321 + 64 + 1024 + kGpuRuntimeMb);
+        work.last() = stage("restore", "image.restore", {file(GpuPart::Own, "seedvr2_7b_int8_convrot.safetensors", 8000000000)});
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 7629 + 1024 + kGpuRuntimeMb);
+    }
+
+    void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {
+        // The estimate's key of each stage is the one HelperProvider records the job's measured peak under: the context's files,
+        // not the LoRAs (the helper is sent them for the encode and the sample only).
+        QList<GpuWork> work = klein9b();
+        for (GpuWork &item : work)
+            item.files << file(GpuPart::Lora, "style.safetensors", 400000000);
+        const QList<GpuStageEstimate> stages = estimateGpuMemory(work, {rtx3090()}).first().stages;
+        const QJsonObject context{{"diffusion_model_path", "/models/flux-2-klein-9b-Q8_0.gguf"},
+                                  {"llm_path", "/models/Qwen3-8B-Q8_0.gguf"},
+                                  {"vae_path", "/models/flux2-vae.safetensors"}};
+        const QJsonArray loras{QJsonObject{{"path", "/models/style.safetensors"}, {"multiplier", 0.8}}};
+        JobRequest decode;
+        decode.capability = "latent.decode";
+        decode.params = QJsonObject{{"context", context}, {"width", 1024}, {"height", 1024}};
+        QCOMPARE(stages[2].work, HelperProvider::peakWork(decode));
+        JobRequest sample;
+        sample.capability = "latent.sample";
+        sample.params = QJsonObject{{"context", context}, {"loras", loras}, {"width", 1024}, {"height", 1024}};
+        QCOMPARE(stages[1].work, HelperProvider::peakWork(sample));
+        JobRequest encode;
+        encode.capability = "text.encode";
+        encode.params = QJsonObject{{"context", context}, {"loras", loras}};
+        QCOMPARE(stages[0].work, HelperProvider::peakWork(encode));
+    }
+
+    void theHelperTellsWhatItHoldsFromItsOwnJobs() {
+        using fugue_helper::HeldMemory;
+        using Reading = std::optional<std::pair<size_t, size_t>>;
+        const size_t total = size_t(24) << 30;
+        HeldMemory held;
+        held.before(Reading({20ull << 30, total}));
+        held.after(Reading({8ull << 30, total}), true); // a job loaded 12 GB and kept it
+        QCOMPARE(held.held(), size_t(12) << 30);
+        QCOMPARE(held.free(), std::optional<size_t>(size_t(8) << 30));
+        held.before(Reading({6ull << 30, total}));      // another program took 2 GB between jobs: not the helper's
+        held.after(Reading({5ull << 30, total}), true); // the next job kept 1 GB more
+        QCOMPARE(held.held(), size_t(13) << 30);
+        held.before(Reading({5ull << 30, total}));
+        held.after(Reading({18ull << 30, total}), false); // it freed its models: nothing held, whatever the figures say
+        QCOMPARE(held.held(), size_t(0));
+        // Vulkan without the memory budget says the whole heap is free, always: nothing can be told.
+        held.before(Reading({total, total}));
+        held.after(Reading({total, total}), true);
+        QCOMPARE(held.held(), size_t(0));
+        QVERIFY(!held.free());
+        QCOMPARE(held.total(), total);
+        fugue_helper::PeakMeter peak([&] { return Reading({total, total}); }, std::chrono::milliseconds(1));
+        peak.idle();
+        peak.start();
+        QVERIFY(!peak.stop()); // no peak_vram_mb: 0 would say the job held nothing
+    }
+
     void aHelperSaysItsCardInDescribe() {
         const Description said = parseDescription(QJsonObject{{"engine", "sdcpp"},
                                                               {"gpu", "NVIDIA GB10"},
@@ -197,6 +262,11 @@ private slots:
                                                   "sdcpp", {});
         QCOMPARE(said.gpuTotalBytes, std::optional<qint64>(128000000000));
         QCOMPARE(said.gpuFreeBytes, std::optional<qint64>(100000000000));
+        // Free for a run is what is free and what its own models hold, at most the card; no free_bytes, not known.
+        const QJsonObject held{{"engine", "sdcpp"}, {"gpu_memory", QJsonObject{{"free_bytes", 9e10}, {"held_bytes", 6e10}, {"total_bytes", 1.28e11}}}};
+        QCOMPARE(parseDescription(held, "sdcpp", {}).gpuFreeBytes, std::optional<qint64>(128000000000));
+        const QJsonObject unknown{{"engine", "sdcpp"}, {"gpu_memory", QJsonObject{{"held_bytes", 0}, {"total_bytes", 1.28e11}}}};
+        QVERIFY(!parseDescription(unknown, "sdcpp", {}).gpuFreeBytes);
         QVERIFY(!parseDescription(QJsonObject{{"engine", "sdcpp"}}, "sdcpp", {}).gpuTotalBytes); // an older helper says nothing
     }
 };

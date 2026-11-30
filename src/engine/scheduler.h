@@ -80,6 +80,7 @@
 #include "engine/compiler.h"
 #include "engine/error.h"
 #include "engine/gpu_memory.h"
+#include "engine/model_library.h"
 #include "engine/node_kernel.h"
 #include "engine/providers.h"
 #include "engine/registry.h"
@@ -249,6 +250,9 @@ struct GraphCheck {
     // What each provider instance that was asked said of itself, by instance name (its GPU and memory, for the memory
     // estimate: engine/gpu_estimate.h, #602).
     QMap<QString, Description> described;
+    // The model folders as the check read them (its files' listing kept), when a node needed them: the estimate resolves its
+    // handles with it instead of walking the folders again.
+    std::optional<ModelLibrary> library;
     // Ended early by CheckAbort::abort(): what is above is incomplete.
     bool aborted = false;
 };

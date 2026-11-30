@@ -57,9 +57,15 @@ Validation validateDocument(const Document &document, Context &context, const QS
     gpu.hashes = &process.hashes;
     gpu.probe = &process.gpu;
     gpu.recordedModels = document.recordedModels();
-    const GpuPeaks peaks;
-    gpu.peaks = &peaks;
-    gpu.processes = [] { return gpuProcesses(); };
+    gpu.peaks = &GpuPeaks::shared();
+    // No helper of this process holds anything; another Fugue process's may (a window's, warm): what nvidia-smi says they hold.
+    gpu.heldHereMb = [] {
+        qint64 held = 0;
+        for (const GpuProcess &process : gpuProcesses())
+            if (process.name.startsWith(QLatin1String("fugue-helper")) && process.usedMb)
+                held += *process.usedMb;
+        return held;
+    };
     validation.gpu = estimateCheck(*compilation, check, gpu);
     // Inputs the node's own values make irrelevant (6.1 shown_when): kept and passed on, but not used.
     const QMap<QString, QList<UnusedInput>> unused = unusedInputs(document, context.registry);

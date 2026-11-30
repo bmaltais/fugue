@@ -68,7 +68,8 @@
 //   {"op": "status", "job"}    -> {"state", "progress", "stage", "error"?}
 //   {"op": "cancel", "job"}    -> {"state"}
 //   {"op": "result", "job"}    -> {"outputs": {NAME: {"path"} or a list of them}, "used", "stats"?}
-//                                 (stats: {"peak_vram_mb"}, the device memory it held at its peak, peak_memory.h)
+//                                 (stats: {"peak_vram_mb", "held_vram_mb"}: the device memory it held at its peak, and what its
+//                                 loaded models took when it ended, peak_memory.h)
 //   {"op": "shutdown"}         -> {}, then it exits; so does it when stdin closes
 //
 // The capability is the operation: text.encode (encode), latent.sample (sample),
@@ -439,9 +440,8 @@ std::optional<std::pair<size_t, size_t>> deviceMemory() {
     return std::nullopt;
 }
 
-// The device's free memory the last time the helper held no model (PeakMeter's baseline), 0 before the first job: what
-// describe says the helper's own models take, as that much less than it is now.
-std::atomic<size_t> g_freeWithoutModels{0};
+// What the helper's loaded models take, and the device as the last job left it (peak_memory.h): describe's gpu_memory.
+fugue_helper::HeldMemory g_held;
 
 // The name the first GPU gives itself ("NVIDIA GeForce RTX 4090"), or empty without one: what names a pod in the app's cache keys.
 std::string deviceName() {
@@ -1838,12 +1838,13 @@ public:
                 described["pod"] = true;
             if (const std::string gpu = deviceName(); !gpu.empty())
                 described["gpu"] = gpu;
-            // The GPU's own memory (#602): what a workflow's estimate is compared with; held_bytes is what this helper's loaded models
-            // take (it gives them up for a run that needs the room). free_memory_bytes stays MemAvailable.
-            if (const auto memory = deviceMemory(); memory && memory->second > 0) {
-                const size_t idle = g_freeWithoutModels;
-                described["gpu_memory"] = {{"free_bytes", memory->first}, {"total_bytes", memory->second},
-                                           {"held_bytes", idle > memory->first ? idle - memory->first : 0}};
+            // The GPU's own memory (#602), as the last job left it (the device is not asked here: on CUDA that makes a context): what a
+            // workflow's estimate is compared with. held_bytes is what this helper's loaded models take, which it gives up for a run that
+            // needs the room; no free_bytes when the device does not tell it. free_memory_bytes stays MemAvailable.
+            if (const size_t total = g_held.total(); total > 0) {
+                described["gpu_memory"] = {{"total_bytes", total}, {"held_bytes", g_held.held()}};
+                if (const std::optional<size_t> free = g_held.free())
+                    described["gpu_memory"]["free_bytes"] = *free;
             }
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
                 described["upload"] = m_blobs->info();
@@ -1923,6 +1924,7 @@ private:
         std::vector<std::string> blobs; // HTTP: the uploaded blobs its inputs name, held in the store until it ends
         bool keep = false; // HTTP: "keep_outputs": its stage files stay as blobs, and the result names them
         std::optional<size_t> peakBytes; // the device memory it held at its peak (PeakMeter), when it could be told
+        std::optional<size_t> heldBytes; // what the helper's loaded models took when it ended (HeldMemory), when it could be told
         uint64_t finishedSeq = 0;
         std::chrono::steady_clock::time_point finishedAt;
         std::string stage;
@@ -2354,7 +2356,11 @@ private:
         json used = job.request.value("params", json::object());
         used["engine"] = "sdcpp";
         // What it held on the device at its peak, as 7.2's stats say it (#602).
-        const json stats = job.peakBytes ? json{{"peak_vram_mb", *job.peakBytes / (1024 * 1024)}} : json::object();
+        json stats = json::object();
+        if (job.peakBytes)
+            stats["peak_vram_mb"] = *job.peakBytes / (1024 * 1024);
+        if (job.heldBytes)
+            stats["held_vram_mb"] = *job.heldBytes / (1024 * 1024);
         if (m_models) { // the files stay to be fetched, until purge()
             used["models"] = job.resolved;
             json reply{{"outputs", job.outputs}, {"used", used}};
@@ -2444,7 +2450,7 @@ private:
 
     void work() {
         Contexts contexts;
-        fugue_helper::PeakMeter peak(freeDeviceMemory);
+        fugue_helper::PeakMeter peak(deviceMemory);
         for (;;) {
             std::string id;
             json request;
@@ -2473,11 +2479,9 @@ private:
                 say(statusOf(id, job));
             }
             std::lock_guard<std::mutex> engine(g_engineMutex);
-            if (contexts.empty()) {
+            if (contexts.empty())
                 peak.idle();
-                if (const size_t free = freeDeviceMemory(); free != std::numeric_limits<size_t>::max())
-                    g_freeWithoutModels = free;
-            }
+            g_held.before(deviceMemory());
             peak.start();
             const json reply = attempt([&] {
                 resolveRefs(refs, request);
@@ -2547,6 +2551,8 @@ private:
                 return run(request, contexts, hooks);
             });
             const std::optional<size_t> held = peak.stop();
+            g_held.after(deviceMemory(), !contexts.empty());
+            const std::optional<size_t> heldAfter = g_held.free() ? std::optional<size_t>(g_held.held()) : std::nullopt;
             // A stage file the client asked to keep here (its next stage runs here too) becomes a blob, hashed on this worker, and the
             // result names it, so the client neither downloads it nor sends it back (upload.h adopt).
             std::map<std::string, std::string> kept; // path -> sha256
@@ -2572,6 +2578,7 @@ private:
             } else {
                 job.state = "done";
                 job.peakBytes = held;
+                job.heldBytes = heldAfter;
                 for (const json &output : reply["outputs"])
                     for (const auto &[name, path] : output.items()) {
                         json file{{"path", path}};

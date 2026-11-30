@@ -44,7 +44,8 @@ qint64 heldBytes(const GpuFile &file) {
 bool encodes(const QString &capability) { return capability == QLatin1String("text.encode"); }
 bool samples(const QString &capability) { return capability == QLatin1String("latent.sample"); }
 bool decodes(const QString &capability) { return capability == QLatin1String("latent.decode") || capability == QLatin1String("latent.encode"); }
-bool alone(const QString &capability) { return capability == QLatin1String("image.upscale") || capability == QLatin1String("image.restore"); }
+bool upscales(const QString &capability) { return capability == QLatin1String("image.upscale"); }
+bool restores(const QString &capability) { return capability == QLatin1String("image.restore"); }
 
 // The size a stage is taken to work at: its own, else a 1024 x 1024 picture (a size the check cannot know before the run, as one
 // a number node computes, is most often about a megapixel).
@@ -93,7 +94,7 @@ std::pair<qint64, qint64> workOf(const GpuWork &work) {
         const qint64 mb = qint64(std::llround(full));
         return {mb, std::min(mb, kTiledDecodeWorkMb)};
     }
-    if (alone(work.capability))
+    if (upscales(work.capability) || restores(work.capability))
         return {kUpscaleWorkMb, kUpscaleWorkMb};
     return {0, 0};
 }
@@ -173,6 +174,7 @@ QList<GpuPlaceEstimate> estimateGpuMemory(const QList<GpuWork> &work, const QLis
         QString context;              // the helper context loaded last
         QMap<QString, qint64> loaded; // file -> MB, of that context
         qint64 others = 0;            // MB of the contexts before it that are still loaded
+        qint64 upscaler = 0;          // MB of the upscale model kept loaded (one at a time)
     };
     QMap<QString, Held> held; // by place
     for (const GpuWork &item : work) {
@@ -199,34 +201,50 @@ QList<GpuPlaceEstimate> estimateGpuMemory(const QList<GpuWork> &work, const QLis
         stage.needMb = own + leastWorkMb + kGpuRuntimeMb;
         if (item.declaredMb > 0) // the node's own word (6.3), never less than its files with a fifth
             stage.needMb = std::max(stage.needMb, std::max(item.declaredMb, qint64(std::llround(double(own) * kDeclaredMarginFactor)) + kGpuRuntimeMb));
-        // What is loaded on the place now: an upscale or a restore runs alone (the helper frees the diffusion models first),
-        // another context keeps the last one only while both fit, as the helper drops the least recently used for room.
+        // What the helper has loaded on the place now (helper/src/main.cpp Contexts): a restore frees everything else first; an
+        // upscale keeps the diffusion models and replaces the last upscale model; a new diffusion context frees the upscale model
+        // and keeps the last context only while both fit, as the helper drops the least recently used for room. A node that
+        // is no helper stage (a pack's program) adds its own beside what the helper keeps.
         const QString context = contextOf(item);
-        if (alone(item.capability) || item.capability.isEmpty()) {
-            here = {};
-        } else if (context != here.context) {
-            qint64 last = 0;
+        const auto loadedNow = [&] {
+            qint64 total = here.others + here.upscaler;
             for (const qint64 mb : std::as_const(here.loaded))
-                last += mb;
-            const qint64 kept = here.others + last;
-            here.others = estimate->place.freeMb && kept + stage.needMb > *estimate->place.freeMb ? 0 : kept;
-            here.loaded.clear();
-            here.context = context;
+                total += mb;
+            return total;
+        };
+        if (item.capability.isEmpty()) {
+            stage.heldMb = loadedNow() + stage.needMb;
+        } else {
+            if (restores(item.capability)) {
+                here = {};
+            } else if (upscales(item.capability)) {
+                here.upscaler = own;
+            } else if (context != here.context) {
+                const qint64 kept = loadedNow() - here.upscaler;
+                here.others = estimate->place.freeMb && kept + stage.needMb > *estimate->place.freeMb ? 0 : kept;
+                here.upscaler = 0;
+                here.loaded.clear();
+                here.context = context;
+            }
+            if (!upscales(item.capability))
+                for (const GpuFile &file : read)
+                    here.loaded[fileKey(file)] = mbOf(heldBytes(file));
+            stage.heldMb = loadedNow() + workMb + kGpuRuntimeMb;
         }
-        for (const GpuFile &file : read)
-            here.loaded[fileKey(file)] = mbOf(heldBytes(file));
-        qint64 loaded = here.others;
-        for (const qint64 mb : std::as_const(here.loaded))
-            loaded += mb;
-        stage.heldMb = item.declaredMb > 0 && item.capability.isEmpty() ? stage.needMb : loaded + workMb + kGpuRuntimeMb;
         if (!item.capability.isEmpty() && !item.files.isEmpty()) {
+            // The job's context files, not its LoRAs, as HelperProvider::peakWork names a job.
             QStringList paths;
-            for (const GpuFile &file : item.files)
+            qsizetype named = 0;
+            for (const GpuFile &file : item.files) {
+                if (file.part == GpuPart::Lora)
+                    continue;
+                ++named;
                 if (!file.path.isEmpty())
                     paths << file.path;
+            }
             // The helper's job names its size for every stage but a picture's text encode (components.cpp).
             const bool sized = !encodes(item.capability) || item.frames > 0;
-            if (paths.size() == item.files.size())
+            if (!paths.isEmpty() && paths.size() == named)
                 stage.work = GpuPeaks::workKey(item.capability, paths, sized ? item.size : QSize(), sized ? item.frames : 0);
             if (measured && !stage.work.isEmpty())
                 if (const std::optional<qint64> mb = measured(item.place, stage.work))
@@ -340,7 +358,10 @@ QList<GpuWork> gpuWorkOf(const CompiledGraph &graph, const GraphCheck &check, co
     for (const QString &path : graph.order()) {
         if (check.states.value(path) != NodeState::Stale)
             continue;
-        const CompiledNode &node = graph.nodes[path];
+        const auto found = graph.nodes.constFind(path);
+        if (found == graph.nodes.cend())
+            continue;
+        const CompiledNode &node = *found;
         const NodeType *type = registry.nodeType(node.type);
         if (!type)
             continue;
@@ -368,7 +389,10 @@ QList<GpuWork> gpuWorkOf(const CompiledGraph &graph, const GraphCheck &check, co
         QSet<QString> seen{path};
         QList<QString> above;
         const auto follow = [&](const QString &at) {
-            const CompiledNode &from = graph.nodes[at];
+            const auto at_ = graph.nodes.constFind(at);
+            if (at_ == graph.nodes.cend())
+                return;
+            const CompiledNode &from = *at_;
             const NodeType *fromType = registry.nodeType(from.type);
             // A Switch whose condition is written passes one side on: only that one is read.
             QString passed;
@@ -390,10 +414,11 @@ QList<GpuWork> gpuWorkOf(const CompiledGraph &graph, const GraphCheck &check, co
         follow(path);
         while (!above.isEmpty()) {
             const QString up = above.takeFirst();
-            if (seen.contains(up) || !graph.nodes.contains(up))
+            const auto upper = graph.nodes.constFind(up);
+            if (seen.contains(up) || upper == graph.nodes.cend())
                 continue;
             seen.insert(up);
-            for (auto it = graph.nodes[up].inputs.cbegin(); it != graph.nodes[up].inputs.cend(); ++it)
+            for (auto it = upper->inputs.cbegin(); it != upper->inputs.cend(); ++it)
                 handlesIn(it.value(), handles);
             follow(up);
         }
@@ -483,7 +508,8 @@ QList<GpuPlaceEstimate> estimateCheck(const CompiledGraph &graph, const GraphChe
     QMap<QString, ProviderInstance> instances;
     for (const ProviderEntry &entry : setup.registry->providers())
         instances.insert(entry.instance.name, entry.instance);
-    const ModelLibrary library = ModelLibrary::current(setup.registry);
+    // The check's own (its folders' listing already read), else read once here.
+    const ModelLibrary library = check.library ? *check.library : ModelLibrary::current(setup.registry);
     const auto file = [&](const QJsonObject &handle) -> std::optional<GpuFile> {
         GpuFile found;
         const QString resource = handle.value(QStringLiteral("resource")).toString();
@@ -518,7 +544,9 @@ QList<GpuPlaceEstimate> estimateCheck(const CompiledGraph &graph, const GraphChe
         if (const std::optional<GpuDevice> device = setup.probe->device(); device && device->kind != GpuDevice::Kind::Cpu) {
             here.gpu = device->name;
             here.totalMb = device->heapMb;
-            here.freeMb = freeGpuMemoryMb(*device, memAvailableMb());
+            // Fugue's own helpers' memory is the run's to take: theirs is added, up to the card.
+            if (const std::optional<qint64> free = freeGpuMemoryMb(*device, memAvailableMb()))
+                here.freeMb = std::min(device->heapMb, *free + (setup.heldHereMb ? std::max<qint64>(0, setup.heldHereMb()) : 0));
         }
     places << here;
     QSet<QString> named;
@@ -533,7 +561,7 @@ QList<GpuPlaceEstimate> estimateCheck(const CompiledGraph &graph, const GraphChe
             if (said->gpuTotalBytes)
                 place.totalMb = *said->gpuTotalBytes / (1024 * 1024);
             if (said->gpuTotalBytes && said->gpuFreeBytes)
-                place.freeMb = *said->gpuFreeBytes / (1024 * 1024);
+                place.freeMb = std::min(*said->gpuFreeBytes, *said->gpuTotalBytes) / (1024 * 1024);
         }
         places << place;
     }
@@ -545,20 +573,6 @@ QList<GpuPlaceEstimate> estimateCheck(const CompiledGraph &graph, const GraphChe
         return setup.peaks->peak(device, key);
     };
     QList<GpuPlaceEstimate> estimates = estimateGpuMemory(work, places, measured);
-    // What Fugue's own helpers hold here is theirs to give up: asked of nvidia-smi only when it matters.
-    if (setup.processes && places.first().freeMb)
-        for (const GpuPlaceEstimate &estimate : std::as_const(estimates))
-            if (estimate.place.id.isEmpty() && estimate.fit != GpuPlaceEstimate::Fit::Fits) {
-                qint64 ours = 0;
-                for (const GpuProcess &process : setup.processes())
-                    if (process.name.startsWith(QLatin1String("fugue-helper")) && process.usedMb)
-                        ours += *process.usedMb;
-                if (ours > 0) {
-                    places.first().freeMb = std::min(*places.first().totalMb, *places.first().freeMb + ours);
-                    estimates = estimateGpuMemory(work, places, measured);
-                }
-                break;
-            }
     // The last run compares only when this run does every helper stage of its place again: a stage served from the cache
     // leaves models out that the measured run had loaded.
     for (auto it = check.routes.cbegin(); it != check.routes.cend(); ++it) {

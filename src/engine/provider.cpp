@@ -3,6 +3,8 @@
 #include "fugue_version.h"
 
 #include <QCryptographicHash>
+
+#include <algorithm>
 #include <QTimer>
 
 namespace fugue {
@@ -116,8 +118,10 @@ Description parseDescription(const QJsonObject &reply, const QString &defaultEng
     const QJsonObject gpuMemory = reply.value("gpu_memory").toObject();
     if (gpuMemory.value("total_bytes").toDouble() > 0) {
         description.gpuTotalBytes = qint64(gpuMemory.value("total_bytes").toDouble());
+        // Free for a run: what is free and what the helper's own models take, at most the card. No free_bytes: not known.
         if (gpuMemory.value("free_bytes").isDouble())
-            description.gpuFreeBytes = qint64(gpuMemory.value("free_bytes").toDouble() + gpuMemory.value("held_bytes").toDouble());
+            description.gpuFreeBytes = std::min(*description.gpuTotalBytes,
+                                                qint64(gpuMemory.value("free_bytes").toDouble() + gpuMemory.value("held_bytes").toDouble()));
     }
     const QJsonValue capabilities = reply.value("capabilities");
     if (capabilities.isArray()) {

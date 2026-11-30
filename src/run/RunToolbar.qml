@@ -199,7 +199,7 @@ Item {
             // Chunk 3: Run on, and the memory the run would hold.
             Row {
                 spacing: bar.u
-                visible: bar.runOnEntries.length > 0 || runMemory.visible
+                visible: bar.runOnEntries.length > 0 || (bar.memory.text ?? "") !== ""
                 RunOnSummary {
                     objectName: "runToolbarRunOn"
                     visible: bar.runOnEntries.length > 0

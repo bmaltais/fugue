@@ -40,7 +40,6 @@ namespace fugue {
 
 struct CompiledGraph;
 struct GraphCheck;
-struct GpuProcess;
 class FileHashes;
 class GpuMemoryProbe;
 class GpuPeaks;
@@ -146,13 +145,14 @@ struct GpuEstimateSetup {
     // The workflow's recorded models (Document::recordedModels: {"hash", "name", "size"}): the size of a file that is not here.
     QJsonArray recordedModels;
     const GpuPeaks *peaks = nullptr; // the measured peaks; none: no "last run"
-    // Who holds this computer's card (gpuProcesses): asked only when the run does not fit what is free, as Fugue's own
-    // helpers' memory is then counted as free (it holds the models of earlier runs, and gives them up for this one).
-    std::function<QList<GpuProcess>()> processes;
+    // What Fugue's own helpers hold on this computer's card, in MB (HelperProvider::heldOnThisMachineMb in the window): counted
+    // as free, as they hold the models of earlier runs and give them up for this one. None: nothing is counted.
+    std::function<qint64()> heldHereMb;
 };
 
 // The memory estimate of a check, per place, with each place's card as Fugue knows it: this computer's from `probe`, a
-// helper's from what it said in the check (describe's `gpu_memory`; an older helper's card is not known).
+// helper's from what it said in the check (describe's `gpu_memory`; an older helper's card is not known). What is free is
+// at most the card's memory. Handles are resolved with the check's own model library when it read one.
 QList<GpuPlaceEstimate> estimateCheck(const CompiledGraph &graph, const GraphCheck &check, const GpuEstimateSetup &setup);
 // {"places": [GpuPlaceEstimate::toJson...]}; no places when nothing would run on a GPU.
 QJsonObject gpuEstimateJson(const QList<GpuPlaceEstimate> &estimates);
