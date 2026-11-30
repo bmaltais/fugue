@@ -1254,8 +1254,14 @@ private:
                 setup.heldHereMb = [] { return HelperProvider::heldOnThisMachineMb(); }; // this window's helpers, as their jobs said
                 gpu = gpuEstimateJson(estimateCheck(*compilation, graphCheck, setup));
                 const RunTimeEstimate time = estimateRunTime(*compilation, graphCheck, m_compileRegistry, m_process->times);
+                // With no estimate of the whole run, the nodes' own times still go to their footers (#758): no "nodes", so the
+                // run toolbar says nothing.
                 if (time.hasEstimate())
                     runTime = time.toJson();
+                else if (!time.perNode.isEmpty())
+                    runTime = QJsonObject{{"node_seconds", time.toJson().value("node_seconds")},
+                                          {"unknown", QJsonArray::fromStringList(time.unknown)},
+                                          {"uncounted", QJsonArray::fromStringList(time.uncounted)}};
             }
         }
         m_checking = false;

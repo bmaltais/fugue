@@ -910,18 +910,68 @@ private slots:
         QCOMPARE(canvas.comments().first().toMap().value("text").toString(), QString("keep me"));
     }
 
-    // #601: a size known before a run is a role of its own, quieter than the measured one; a result leaves it to the chip.
-    void aPredictedSizeIsItsOwnRole() {
+    // #758: the footer is a band at the node's bottom while it has words, the run's or a mode's; the rows above do not move.
+    void theFooterIsABandWhileItHasWords() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(threeNodes));
-        QCOMPARE(node(canvas, "gen").value("predictedSize").toString(), QString());
-        canvas.setRunState("gen", {{"state", "stale"}, {"predictedSize", "1024 × 768"}});
-        QCOMPARE(node(canvas, "gen").value("predictedSize").toString(), QString("1024 × 768"));
-        QCOMPARE(node(canvas, "gen").value("thumbnailInfo").toString(), QString());
-        canvas.setRunState("gen", {{"state", "cached"}, {"thumbnail", "file:///tmp/x.png"}, {"thumbnailAspect", 0.75},
-                                   {"thumbnailInfo", "1024 × 768"}});
-        QCOMPARE(node(canvas, "gen").value("predictedSize").toString(), QString());
-        QCOMPARE(node(canvas, "gen").value("thumbnailInfo").toString(), QString("1024 × 768"));
+        const QVariantMap before = node(canvas, "gen");
+        QCOMPARE(before.value("footer").toStringList(), QStringList());
+        const qreal plain = before.value("nodeHeight").toDouble();
+        canvas.setRunState("gen", {{"state", "stale"}, {"footer", QStringList{"Will run", "1024 × 768"}}, {"footerTip", "Will run."}});
+        QVariantMap gen = node(canvas, "gen");
+        QCOMPARE(gen.value("footer").toStringList(), (QStringList{"Will run", "1024 × 768"}));
+        QCOMPARE(gen.value("footerTip").toString(), QString("Will run."));
+        QCOMPARE(canvas.footerHeight(), 20.0);
+        QCOMPARE(gen.value("nodeHeight").toDouble(), plain + 12); // the band takes the 2u bottom padding and 3u more
+        QCOMPARE(gen.value("outputs"), before.value("outputs")); // the ports stay where they were
+        // A bypassed node says so in its footer, whatever the run said; back to normal, the run's words again.
+        canvas.select({"gen"});
+        canvas.toggleMode("bypass");
+        QCOMPARE(node(canvas, "gen").value("footer").toStringList(), QStringList{"Bypassed"});
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), plain + 12);
+        canvas.toggleMode("bypass");
+        QCOMPARE(node(canvas, "gen").value("footer").toStringList().first(), QString("Will run"));
+        // Nothing to say: no band. Collapsed: the header alone.
+        canvas.setRunState("gen", {{"state", ""}});
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), plain);
+        canvas.toggleMode("mute");
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), plain + 12);
+        canvas.toggleCollapsed();
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), canvas.headerHeight());
+    }
+
+    // A resized node's pinned height is its body's: its footer coming and going moves its bottom by the band's 3u and keeps the spare
+    // room, and what is stored does not hold the band (#758).
+    void aPinnedHeightKeepsItsRoomWhenTheFooterComesAndGoes() {
+        CanvasModel canvas(&m_registry);
+        Document doc = document(threeNodes);
+        QJsonObject layout = doc.layout;
+        QJsonObject nodes = layout.value("nodes").toObject();
+        QJsonObject gen = nodes.value("gen").toObject();
+        gen.insert("size", QJsonArray{0, 600});
+        nodes.insert("gen", gen);
+        layout.insert("nodes", nodes);
+        doc.layout = layout;
+        canvas.setDocument(doc);
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), 600.0);
+        canvas.setRunState("gen", {{"state", "cached"}, {"footer", QStringList{"Cached"}}});
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), 612.0);
+        canvas.setRunState("gen", {{"state", ""}});
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), 600.0);
+        canvas.setRunState("gen", {{"state", "cached"}, {"footer", QStringList{"Cached"}}});
+        QCOMPARE(canvas.document().layout.value("nodes").toObject().value("gen").toObject().value("size").toArray().at(1).toDouble(), 600.0);
+    }
+
+    // A level or a tab shown sets every node's state in one pass (#758): the listed nodes change once, the others are cleared.
+    void runStatesAreSetInOnePass() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(threeNodes));
+        canvas.setRunState("save", {{"state", "cached"}, {"footer", QStringList{"Cached"}}});
+        QSignalSpy changed(canvas.nodes(), &QAbstractItemModel::dataChanged);
+        canvas.setRunStates({{"gen", QVariantMap{{"state", "stale"}, {"footer", QStringList{"Will run"}}}}});
+        QCOMPARE(changed.count(), 2); // gen set, save cleared: one change each
+        QCOMPARE(node(canvas, "gen").value("footer").toStringList(), QStringList{"Will run"});
+        QVERIFY(node(canvas, "save").value("footer").toStringList().isEmpty());
     }
 
     // #19 fills these from a run; with no run they are empty, so a node never run shows no state.

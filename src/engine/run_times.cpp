@@ -192,8 +192,11 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
 }
 
 QJsonObject RunTimeEstimate::toJson() const {
+    QJsonObject each;
+    for (auto it = perNode.cbegin(); it != perNode.cend(); ++it)
+        each.insert(it.key(), it.value());
     return QJsonObject{{"seconds", seconds}, {"nodes", nodes}, {"known", known}, {"at_least", atLeast()}, {"unknown", QJsonArray::fromStringList(unknown)},
-                       {"uncounted", QJsonArray::fromStringList(uncounted)}};
+                       {"uncounted", QJsonArray::fromStringList(uncounted)}, {"node_seconds", each}};
 }
 
 QString RunTimeEstimate::line() const {
@@ -273,8 +276,12 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         }
         toRun.insert(path, limit);
         const NodeState state = check.states.value(path);
-        if (state == NodeState::Cached)
+        if (state == NodeState::Cached) {
             ++estimate.cached;
+            // What its result took to make, by the runs of the same work: its footer says it in a new session too (#758).
+            if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance)))
+                estimate.perNode.insert(path, *took * total.value(path).value_or(1)); // per item, times its items, as a stale node's
+        }
         if (state != NodeState::Stale)
             continue;
         ++estimate.nodes;
@@ -289,6 +296,7 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         if (!items)
             estimate.uncounted << path;
         estimate.seconds += *expected * items.value_or(1);
+        estimate.perNode.insert(path, *expected * items.value_or(1));
     }
     return estimate;
 }

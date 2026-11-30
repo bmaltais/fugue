@@ -121,7 +121,8 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case Warnings: return run.warnings;
     case Thumbnail: return run.thumbnail;
     case ThumbnailInfo: return run.thumbnailInfo;
-    case PredictedSize: return run.predictedSize;
+    case Footer: return m_canvas->footerOf(row.id).first;
+    case FooterTip: return m_canvas->footerOf(row.id).second;
     case ThumbnailFile: return run.thumbnailFile;
     case ThumbnailText: return run.thumbnailText;
     case ThumbnailDim: return run.thumbnailDim;
@@ -146,7 +147,7 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Collapsed, "collapsed"}, {Mode, "mode"}, {Selected, "selected"}, {Inputs, "inputs"}, {Outputs, "outputs"},
             {Color, "color"}, {Pinned, "pinned"}, {RunState, "runState"}, {Progress, "progress"},
             {Seconds, "seconds"}, {Error, "error"}, {Warnings, "warnings"}, {Thumbnail, "thumbnail"},
-            {ThumbnailInfo, "thumbnailInfo"}, {PredictedSize, "predictedSize"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"},
+            {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"},
             {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
@@ -249,6 +250,8 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_nodeList->beginResetModel();
     m_linkList->beginResetModel();
     m_document = document;
+    // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
+    m_run.clear();
     m_rows.clear();
     m_rowOf.clear();
     m_selected.clear();
@@ -413,6 +416,8 @@ void CanvasModel::applyMetrics() {
     m_emptyTallRowHeight = qRound(11 * u);
     m_padTop = qRound((m_compact ? 0.5 : 1) * u);
     m_padBottom = qRound((m_compact ? 1.5 : 2) * u);
+    // The footer takes the body's bottom padding and 3u more (#758): a node grows by 12 px, which the shipped templates' gaps hold.
+    m_footerHeight = m_padBottom + qRound(3 * u);
     m_defaultWidth = qRound((m_compact ? 56 : 60) * u);
     m_thumbInset = qRound((m_compact ? 2.5 : 1.5) * u);
 }
@@ -707,6 +712,9 @@ void CanvasModel::layOut(NodeRow &row) const {
     const qreal maxTall = qRound(40 * unit());
     const qreal textWidth = row.width - 10 * unit(); // the well's inset and padding, both sides
     bool canGrow = hasThumbnail; // an item takes what a pinned height adds
+    // The footer's band (docs/canvas-look.md 4.8) takes the bottom padding and 3u more. A pinned height is the body's without it, so a
+    // footer that comes or goes moves the node's bottom by its 3u and the spare room stays.
+    const qreal growth = footerGrowth(row);
     // One pass; `extra` is what a pinned height adds to the item that grows.
     auto build = [&](qreal extra) {
         qreal top = m_headerHeight + m_padTop;
@@ -849,10 +857,10 @@ void CanvasModel::layOut(NodeRow &row) const {
             row.action = QRectF(m_thumbInset, top + unit(), row.width - 2 * m_thumbInset, qRound(8 * unit()));
             top = row.action.bottom();
         }
-        row.height = top + m_padBottom + (hasThumbnail || grows ? 0 : extra);
+        row.height = top + m_padBottom + (hasThumbnail || grows ? 0 : extra) + growth;
     };
     build(0);
-    const qreal content = row.height;
+    const qreal content = row.height - growth;
     if (row.pinnedHeight <= 0)
         return;
     // Room that nothing takes, over content that has shrunk since (a thumbnail cleared), was
@@ -861,6 +869,10 @@ void CanvasModel::layOut(NodeRow &row) const {
     row.pinnedOver = std::max(row.pinnedOver, content);
     if (row.pinnedHeight > content + 0.5 && !spareOnly)
         build(row.pinnedHeight - content);
+}
+
+qreal CanvasModel::footerGrowth(const NodeRow &row) const {
+    return row.collapsed || footerOf(row.id).first.isEmpty() ? 0 : m_footerHeight - m_padBottom;
 }
 
 bool CanvasModel::relayOut(int r, QList<int> roles, bool resized) {
@@ -1871,12 +1883,12 @@ void CanvasModel::resizeBy(qreal dx, qreal dy) {
     } else {
         row.sized = true;
         row.width = std::round(std::clamp(m_resizeStart.width() + (m_resizeWest ? -dx : dx), minWidth(), maxWidth()));
-        row.pinnedHeight = std::round(m_resizeStart.height() + (m_resizeNorth ? -dy : dy));
+        row.pinnedHeight = std::round(m_resizeStart.height() + (m_resizeNorth ? -dy : dy) - footerGrowth(row));
     }
     row.pinnedOver = 0; // pinned over the content as it is now
     relayOut(r, {}, true);
     if (row.pinnedHeight > 0)
-        row.pinnedHeight = std::round(row.height); // never stored below what the content needs
+        row.pinnedHeight = std::round(row.height - footerGrowth(row)); // never stored below what the content needs; without the footer's band
     // The opposite corner stays where it was, whatever size the limits allowed.
     const QPointF pos(m_resizeWest ? m_resizeStart.right() - row.width : m_resizeStart.x(),
                       m_resizeNorth ? m_resizeStart.bottom() - row.height : m_resizeStart.y());
@@ -2069,7 +2081,8 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.thumbnail = state.value("thumbnail").toString();
     run.thumbnailAspect = state.value("thumbnailAspect", 1).toReal();
     run.thumbnailInfo = state.value("thumbnailInfo").toString();
-    run.predictedSize = state.value("predictedSize").toString();
+    run.footer = state.value("footer").toStringList();
+    run.footerTip = state.value("footerTip").toString();
     run.thumbnailFile = state.value("thumbnailFile").toString();
     run.thumbnailSize = state.value("thumbnailSize").toSizeF();
     run.thumbnailText = state.value("thumbnailText").toString();
@@ -2094,12 +2107,24 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
                                 || before.thumbnailAspect != run.thumbnailAspect;
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
-                 NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::PredictedSize, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect,
+                 NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect,
                  NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
     if (!run.thumbnailId.isEmpty() && before.thumbnailId != run.thumbnailId && isCrop(node))
         cropSees(node, run.thumbnailId, run.thumbnailSize.toSize());
+}
+
+QPair<QStringList, QString> CanvasModel::footerOf(const QString &node) const {
+    const auto found = m_document.graph.nodes.constFind(node);
+    const NodeMode mode = found != m_document.graph.nodes.cend() ? found->mode : NodeMode::Normal;
+    // A bypassed or muted node does not run: its word is all there is to say (the header's mark is the glyph of it).
+    if (mode == NodeMode::Bypass)
+        return {{tr("Bypassed")}, tr("Bypassed: what it reads passes through to what it makes, and it does not run.")};
+    if (mode == NodeMode::Mute)
+        return {{tr("Muted")}, tr("Muted: it does not run, and the nodes that need its result are skipped.")};
+    const auto run = m_run.constFind(node);
+    return run == m_run.constEnd() ? QPair<QStringList, QString>{} : qMakePair(run->footer, run->footerTip);
 }
 
 int CanvasModel::itemCount(const QString &node) const {
@@ -2304,6 +2329,17 @@ void CanvasModel::comparePeekEnd(const QString &node, double heldMs) {
 QSizeF CanvasModel::previewSize(const QString &node) const {
     const auto run = m_run.constFind(node);
     return run == m_run.constEnd() || run->thumbnail.isEmpty() ? QSizeF() : run->thumbnailSize;
+}
+
+void CanvasModel::setRunStates(const QHash<QString, QVariantMap> &states) {
+    const QStringList ids = m_run.keys();
+    for (const QString &id : ids)
+        if (!states.contains(id)) {
+            setRunState(id, {});
+            m_run.remove(id);
+        }
+    for (auto it = states.cbegin(); it != states.cend(); ++it)
+        setRunState(it.key(), it.value());
 }
 
 void CanvasModel::clearRunState() {
