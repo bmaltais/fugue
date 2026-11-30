@@ -4,6 +4,9 @@
 // the last error line of the log and appends it to such a message.
 #pragma once
 
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <mutex>
 #include <string>
 
@@ -50,6 +53,52 @@ inline std::string withEngineReason(const std::string &message, const std::strin
     return message + " (the engine said: " + cappedReason(reason) + ")";
 }
 
+// Whether an engine log line says device memory ran short (#805): the engine's compute failures are
+// reported to the caller as a bare "generation failed" (the DGL's "upscale failed"), and the line that
+// names the shortage is only in the log. ggml's own allocation failures read the same way.
+inline bool isMemoryShortage(const std::string &line) {
+    std::string lower = line;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    for (const char *needle : {"not enough memory", "out of memory", "allocation failed", "failed to allocate", "outofdevicememory"})
+        if (lower.find(needle) != std::string::npos)
+            return true;
+    return false;
+}
+
+// A DGL program wraps the engine's message in the positions it was thrown at ("line 15, column 13: line 10,
+// column 12: upscale failed"): nothing the person wrote, so they are dropped (the log keeps them).
+inline std::string withoutProgramPositions(std::string message) {
+    static constexpr char kLine[] = "line ", kColumn[] = ", column ";
+    for (std::string::size_type at = message.find(kLine); at != std::string::npos; at = message.find(kLine, at)) {
+        std::string::size_type i = at + sizeof(kLine) - 1;
+        const std::string::size_type digits = i;
+        while (i < message.size() && std::isdigit(static_cast<unsigned char>(message[i])))
+            ++i;
+        bool position = i > digits && message.compare(i, sizeof(kColumn) - 1, kColumn) == 0;
+        if (position) {
+            i += sizeof(kColumn) - 1;
+            const std::string::size_type column = i;
+            while (i < message.size() && std::isdigit(static_cast<unsigned char>(message[i])))
+                ++i;
+            position = i > column && message.compare(i, 2, ": ") == 0;
+            i += 2;
+        }
+        if (position)
+            message.erase(at, i - at);
+        else
+            at += sizeof(kLine) - 1;
+    }
+    return message;
+}
+
+// The tile an upscale is tried again with after out of memory: half (a quarter of the memory), as a multiple of 16
+// when it can be, never under 64; the same size when it cannot get smaller. 0 or less is the engine's own 512.
+inline int64_t smallerUpscaleTile(int64_t tile) {
+    constexpr int64_t kDefault = 512, kLeast = 64;
+    const int64_t now = tile > 0 ? tile : kDefault;
+    return std::max<int64_t>(kLeast, std::min(now, std::max<int64_t>(kLeast, (now / 2) / 16 * 16)));
+}
+
 } // namespace fugue_helper
 
 namespace fugue_helper {
@@ -61,10 +110,24 @@ public:
     void record(const std::string &logLine) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_reason = engineLogReason(logLine);
+        if (isMemoryShortage(m_reason))
+            m_shortage = m_reason;
+    }
+    // A warning line: only a memory shortage is kept (the engine warns of it, then fails with a bare message).
+    void recordWarning(const std::string &logLine) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (const std::string text = engineLogReason(logLine); isMemoryShortage(text))
+            m_shortage = text;
     }
     void reset() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_reason.clear();
+        m_shortage.clear();
+    }
+    // The last line of this job that said memory ran short ("... need 1808 MB device, available 625 MB"), or empty.
+    std::string shortage() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_shortage;
     }
     // `message` with the reason when it applies; the reason is spent.
     std::string explain(const std::string &message) {
@@ -77,6 +140,7 @@ public:
 private:
     std::mutex m_mutex;
     std::string m_reason;
+    std::string m_shortage;
 };
 
 } // namespace fugue_helper

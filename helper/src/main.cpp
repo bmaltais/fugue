@@ -185,17 +185,24 @@ fugue_helper::EngineReason g_engineReason;
 void rememberEngineLog(enum sd_log_level_t level, const char *text) {
     if (level == SD_LOG_ERROR)
         g_engineReason.record(text);
+    else if (level == SD_LOG_WARN)
+        g_engineReason.recordWarning(text);
 }
 
 std::string lastError() {
     const char *e = sd_get_last_error();
-    return e && *e ? g_engineReason.explain(e) : "no detail";
+    return e && *e ? fugue_helper::withoutProgramPositions(g_engineReason.explain(e)) : "no detail";
 }
 
-// The error code of a failed library call: out of memory is its own code (spec 8.8).
+// The error code of a failed library call: out of memory is its own code (spec 8.8). A compute that the
+// engine answers with a bare failure ("upscale failed") after its log said device memory ran short is out
+// of memory too (#805), with the log's own numbers.
 void check(sd_status_t status, const std::string &what) {
     if (status == SD_STATUS_OK)
         return;
+    if (status == SD_STATUS_GENERATION_FAILED)
+        if (const std::string shortage = g_engineReason.shortage(); !shortage.empty())
+            fail("out_of_memory", what + ": the GPU ran out of memory (" + fugue_helper::cappedReason(shortage) + ")");
     fail(status == SD_STATUS_OUT_OF_MEMORY ? "out_of_memory" : "helper_failed", what + ": " + lastError());
 }
 
@@ -653,13 +660,11 @@ void upscaleImage(sd_upscaler_t *upscaler, const std::string &in, const std::str
 // neighbours), the progress is the frames done, and a cancel is heard between frames, as the
 // library has no hook inside one. A single image's cancel is the provider's: the helper is ended
 // after the grace period (spec 9.6).
-json upscaleOnce(const json &request, Contexts &contexts, const Hooks &hooks) {
+json upscaleOnce(const json &request, Contexts &contexts, const Hooks &hooks, const json &tile) {
     const json context = request.value("context", json::object());
-    const json params = request.value("params", json::object());
     const std::string model = context.value("model_path", "");
     if (model.empty())
         fail("input_invalid", "\"model_path\" is required for upscale");
-    const json tile = params.contains("tile_size") ? params["tile_size"] : json();
     if (!request.contains("frames")) {
         sd_upscaler_t *upscaler = contexts.upscaler(model, tile);
         upscaleImage(upscaler, required(request, "image"), required(request, "output"));
@@ -700,16 +705,23 @@ json upscaleOnce(const json &request, Contexts &contexts, const Hooks &hooks) {
 }
 
 json runUpscale(const json &request, Contexts &contexts, const Hooks &hooks) {
+    const json params = request.value("params", json::object());
+    const json tile = params.contains("tile_size") ? params["tile_size"] : json();
     try {
-        return upscaleOnce(request, contexts, hooks);
+        return upscaleOnce(request, contexts, hooks, tile);
     } catch (const Failure &failure) {
-        // The loaded models may hold the memory it needs: free them, and try once more.
-        if (failure.code != "out_of_memory" || !contexts.dropOthers(nullptr))
+        if (failure.code != "out_of_memory")
             throw;
-        return upscaleOnce(request, contexts, hooks);
+        // The loaded models may hold the memory it needs: free them. The tile drives the peak memory: try once more
+        // with a smaller one (a quarter of the memory at half the side), as long as there is a smaller one (#805).
+        const bool dropped = contexts.dropOthers(nullptr);
+        const int64_t now = tile.is_number() ? tile.get<int64_t>() : 0;
+        const int64_t smaller = fugue_helper::smallerUpscaleTile(now);
+        if (!dropped && smaller >= (now > 0 ? now : 512))
+            throw;
+        return upscaleOnce(request, contexts, hooks, smaller);
     }
 }
-
 
 // image.restore: SeedVR2 through the library's DGL (the pin has no vid_upscale call; its docs/models/seedvr2.md
 // script is the model). The picture is already the size it should end at (Fugue scales it, so the
