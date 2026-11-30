@@ -52,7 +52,9 @@ if(fugue_linker_has_lld)
   add_link_options(-fuse-ld=lld)
 endif()
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test ShaderTools)
+# GuiPrivate is only the rhi headers (the 3D view, canvas/point_cloud_item.cpp); its warning says nothing new each configure.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test ShaderTools GuiPrivate)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VIPS REQUIRED IMPORTED_TARGET vips-cpp)
 # Shared packages are zips (engine/share_package.h); pacman itself needs libarchive.
@@ -120,6 +122,9 @@ target_include_directories(fugue_core PUBLIC src)
 # The window's runs (src/run) start and queue them as the CLI does, with its code.
 target_link_libraries(fugue_core PUBLIC fugue_engine fugue_cli
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+# The rhi headers (<rhi/qrhi.h>, semi-public: Qt's limited-compatibility API) for the 3D view's point cloud
+# (canvas/point_cloud_item.cpp, QQuickRhiItem). Headers only: qt6-base and aqt's Qt carry them; no new library.
+target_link_libraries(fugue_core PRIVATE Qt6::GuiPrivate)
 target_compile_options(fugue_core PUBLIC -Wall -Wextra)
 # Its C++ types are the QML module Fugue (qml_app.h): QML reads the window's objects as the
 # typed App singleton, so qmllint can check them. The QML files stay plain resources below.
@@ -227,6 +232,9 @@ fugue_add_qml(fugue_widget_qml src/canvas/widgets /canvas/widgets)
 # Qt's shader tools, under qrc:/canvas/shaders/<name>.qsb.
 file(GLOB fugue_canvas_shaders CONFIGURE_DEPENDS src/canvas/shaders/*.frag)
 qt_add_shaders(fugue_core fugue_canvas_shaders PREFIX /canvas BASE src/canvas FILES ${fugue_canvas_shaders})
+# The 3D view's points (spec 14.6, canvas/point_cloud_item.cpp), drawn with Qt's RHI under qrc:/canvas/shaders/points/.
+qt_add_shaders(fugue_core fugue_point_shaders PREFIX /canvas BASE src/canvas
+  FILES src/canvas/shaders/points/points.vert src/canvas/shaders/points/points.frag)
 # Node search (spec 12.8).
 fugue_add_qml(fugue_search_qml src/search /search)
 # The menu bar and the context menus (#50).

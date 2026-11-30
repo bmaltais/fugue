@@ -19,6 +19,8 @@
 #include "canvas/canvas_view_model.h" // a QML type (CanvasViewModel): the module registers it from here
 #include "canvas/canvas_model.h"
 #include "canvas/crop_qml.h" // a QML singleton (CropGeometry): the module registers it from here
+#include "canvas/point_cloud_item.h" // a QML item (PointCloudView, the 3D view's points): the module registers it from here
+#include "canvas/view_orbit.h" // a QML type (ViewOrbit, the 3D view's navigation): likewise
 #include "canvas/prompt_highlight.h" // a QML type (PromptHighlight, a text editor's syntax colours): the module registers it from here
 #include "canvas/region_picker.h" // a QML type (RegionPicker): the module registers it from here
 #include "canvas/guides_model.h" // a QML type (GuidesModel): the module registers it from here

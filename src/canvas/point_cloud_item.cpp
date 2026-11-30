@@ -1,0 +1,274 @@
+#include "canvas/point_cloud_item.h"
+
+#include "canvas/view_orbit.h"
+#include "engine/points_file.h"
+
+#include <QFile>
+#include <QMatrix4x4>
+#include <QPromise>
+#include <QThreadPool>
+#include <rhi/qrhi.h>
+
+#include <cmath>
+#include <cstring>
+
+using namespace fugue;
+
+namespace {
+
+// Depth range of the view, in pivot depths: nearer than this is behind the camera for the render too (a point at
+// the camera's own place says nothing), further is the sky.
+constexpr double kNear = 0.02;
+constexpr double kFar = 200;
+constexpr float kMaxPointSize = 64;
+// The old viewer's damping: 0.15 of the way a 60 Hz frame.
+constexpr double kDamping = 0.15;
+
+QShader shader(const QString &name) {
+    QFile file(QStringLiteral(":/canvas/shaders/points/") + name);
+    return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
+}
+
+} // namespace
+
+namespace fugue {
+
+class PointCloudRenderer : public QQuickRhiItemRenderer {
+public:
+    void initialize(QRhiCommandBuffer *) override {
+        if (m_rhi != rhi()) {
+            m_pipeline.reset();
+            m_bindings.reset();
+            m_uniforms.reset();
+            m_vertices.reset();
+            m_uploaded.reset();
+            m_rhi = rhi();
+        }
+        if (m_pipeline && m_pipeline->renderPassDescriptor() == renderTarget()->renderPassDescriptor()
+            && m_pipeline->sampleCount() == renderTarget()->sampleCount())
+            return;
+        m_pipeline.reset();
+        if (!m_uniforms) {
+            m_uniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 80));
+            m_uniforms->create();
+            m_bindings.reset(m_rhi->newShaderResourceBindings());
+            m_bindings->setBindings({QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_uniforms.get())});
+            m_bindings->create();
+        }
+        m_pipeline.reset(m_rhi->newGraphicsPipeline());
+        m_pipeline->setTopology(QRhiGraphicsPipeline::Points);
+        m_pipeline->setDepthTest(true);
+        m_pipeline->setDepthWrite(true);
+        m_pipeline->setSampleCount(renderTarget()->sampleCount());
+        m_pipeline->setShaderStages({{QRhiShaderStage::Vertex, shader(QStringLiteral("points.vert.qsb"))},
+                                     {QRhiShaderStage::Fragment, shader(QStringLiteral("points.frag.qsb"))}});
+        QRhiVertexInputLayout layout;
+        layout.setBindings({QRhiVertexInputBinding(quint32(4 * sizeof(float)))});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                              {0, 1, QRhiVertexInputAttribute::UNormByte4, quint32(3 * sizeof(float))}});
+        m_pipeline->setVertexInputLayout(layout);
+        m_pipeline->setShaderResourceBindings(m_bindings.get());
+        m_pipeline->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+        if (!m_pipeline->create())
+            m_pipeline.reset();
+    }
+
+    void synchronize(QQuickRhiItem *item) override {
+        auto *view = static_cast<PointCloudView *>(item);
+        m_camera = view->shownCamera();
+        m_scale = view->pointScale();
+        m_points = view->points();
+    }
+
+    void render(QRhiCommandBuffer *cb) override {
+        QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
+        if (m_points != m_uploaded) {
+            m_vertices.reset();
+            m_uploaded = m_points;
+            if (m_points && m_points->count > 0) {
+                const quint32 size = quint32(m_points->data.size() * sizeof(float));
+                m_vertices.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, size));
+                if (m_vertices->create())
+                    updates->uploadStaticBuffer(m_vertices.get(), m_points->data.data());
+                else
+                    m_vertices.reset();
+            }
+        }
+        const QSize pixels = renderTarget()->pixelSize();
+        const bool drawing = m_pipeline && m_vertices && m_uploaded && m_uploaded->source.valid() && pixels.width() > 0;
+        if (drawing) {
+            const view3d::Source &source = m_uploaded->source;
+            const auto m = view3d::clipMatrix(m_camera, source, kNear * source.pivot, kFar * source.pivot);
+            float values[16];
+            for (int i = 0; i < 16; ++i)
+                values[i] = float(m[size_t(i)]);
+            const QMatrix4x4 mvp = m_rhi->clipSpaceCorrMatrix() * QMatrix4x4(values); // row-major in
+            const float size[2] = {float(m_camera.lens * pixels.width() / source.width * m_scale), kMaxPointSize};
+            updates->updateDynamicBuffer(m_uniforms.get(), 0, 64, mvp.constData());
+            updates->updateDynamicBuffer(m_uniforms.get(), 64, 8, size);
+        }
+        // Black is what the render leaves where the cloud has nothing.
+        cb->beginPass(renderTarget(), Qt::black, {1.0f, 0}, updates);
+        if (drawing) {
+            cb->setGraphicsPipeline(m_pipeline.get());
+            cb->setViewport({0, 0, float(pixels.width()), float(pixels.height())});
+            cb->setShaderResources();
+            const QRhiCommandBuffer::VertexInput input(m_vertices.get(), 0);
+            cb->setVertexInput(0, 1, &input);
+            cb->draw(quint32(m_uploaded->count));
+        }
+        cb->endPass();
+    }
+
+private:
+    QRhi *m_rhi = nullptr;
+    std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
+    std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
+    std::unique_ptr<QRhiBuffer> m_uniforms;
+    std::unique_ptr<QRhiBuffer> m_vertices;
+    std::shared_ptr<const PointVertices> m_points, m_uploaded;
+    view3d::Camera m_camera;
+    qreal m_scale = 1;
+};
+
+} // namespace fugue
+
+PointCloudView::PointCloudView(QQuickItem *parent) : QQuickRhiItem(parent) {
+    m_easing.setInterval(16);
+    connect(&m_easing, &QTimer::timeout, this, &PointCloudView::ease);
+}
+
+PointCloudView::~PointCloudView() = default;
+
+QQuickRhiItemRenderer *PointCloudView::createRenderer() { return new PointCloudRenderer; }
+
+std::shared_ptr<PointVertices> PointCloudView::load(const QString &path) {
+    auto out = std::make_shared<PointVertices>();
+    std::string error;
+    const points::Cloud cloud = points::read(path.toStdString(), &error);
+    if (!error.empty()) {
+        out->error = QString::fromStdString(error);
+        return out;
+    }
+    out->source = cloud.source;
+    out->count = cloud.count();
+    out->data.resize(out->count * 4);
+    for (std::size_t i = 0; i < out->count; ++i) {
+        std::memcpy(&out->data[i * 4], &cloud.xyz[i * 3], 3 * sizeof(float));
+        const quint32 rgba = quint32(cloud.rgb[i * 3]) | quint32(cloud.rgb[i * 3 + 1]) << 8 | quint32(cloud.rgb[i * 3 + 2]) << 16 | 0xffu << 24;
+        unsigned char bytes[4];
+        for (int b = 0; b < 4; ++b) // in memory r, g, b, a whatever the host's byte order
+            bytes[b] = static_cast<unsigned char>(rgba >> (8 * b));
+        std::memcpy(&out->data[i * 4 + 3], bytes, 4);
+    }
+    return out;
+}
+
+void PointCloudView::setSource(const QString &path) {
+    if (path == m_source)
+        return;
+    m_source = path;
+    emit sourceChanged();
+    if (m_loading) {
+        m_loading->disconnect(this);
+        m_loading->deleteLater(); // its read finishes on its own; the result goes nowhere
+        m_loading = nullptr;
+    }
+    if (path.isEmpty()) {
+        m_points.reset();
+        setStatus(QStringLiteral("none"));
+        update();
+        return;
+    }
+    setStatus(QStringLiteral("loading"));
+    auto promise = std::make_shared<QPromise<std::shared_ptr<PointVertices>>>();
+    m_loading = new QFutureWatcher<std::shared_ptr<PointVertices>>(this);
+    QFutureWatcher<std::shared_ptr<PointVertices>> *watcher = m_loading;
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+        if (watcher != m_loading)
+            return;
+        const auto result = watcher->future().resultCount() > 0 ? watcher->future().result() : nullptr;
+        m_loading = nullptr;
+        watcher->deleteLater();
+        if (!result || !result->error.isEmpty()) {
+            m_points.reset();
+            setStatus(QStringLiteral("error"), result ? result->error : tr("The point cloud could not be read."));
+        } else {
+            m_points = result;
+            setStatus(QStringLiteral("ready"));
+        }
+        update();
+    });
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, path] {
+        promise->start();
+        promise->addResult(load(path));
+        promise->finish();
+    });
+}
+
+QVariantMap PointCloudView::camera() const { return cameraMap(m_camera); }
+
+void PointCloudView::setCamera(const QVariantMap &camera) {
+    const view3d::Camera value = cameraFrom(camera);
+    if (value == m_camera)
+        return;
+    m_camera = value;
+    emit cameraChanged();
+    if (!m_smooth || !m_points) { // the first camera of a cloud is shown at once
+        m_easing.stop();
+        m_shown = m_camera;
+        update();
+        return;
+    }
+    if (!m_easing.isActive()) {
+        m_clock.start();
+        m_easing.start();
+    }
+}
+
+void PointCloudView::ease() {
+    // Frame-rate independent: 0.15 of the way a 60th of a second.
+    const double seconds = std::max<qint64>(m_clock.restart(), 1) / 1000.0;
+    const double t = 1 - std::pow(1 - kDamping, seconds * 60);
+    bool done = false;
+    m_shown = view3d::smoothed(m_shown, m_camera, std::min(t, 1.0), &done);
+    if (done)
+        m_easing.stop();
+    update();
+}
+
+void PointCloudView::setSmooth(bool smooth) {
+    if (smooth == m_smooth)
+        return;
+    m_smooth = smooth;
+    emit smoothChanged();
+    if (!smooth && m_shown != m_camera) {
+        m_easing.stop();
+        m_shown = m_camera;
+        update();
+    }
+}
+
+void PointCloudView::setPointScale(qreal scale) {
+    if (qFuzzyCompare(scale, m_pointScale))
+        return;
+    m_pointScale = scale;
+    emit pointScaleChanged();
+    update();
+}
+
+QVariantMap PointCloudView::sourceCamera() const {
+    if (!m_points)
+        return {};
+    const view3d::Source &s = m_points->source;
+    return {{"width", s.width}, {"height", s.height}, {"fx", s.fx}, {"fy", s.fy}, {"cx", s.cx}, {"cy", s.cy}, {"pivot", s.pivot}};
+}
+
+void PointCloudView::setStatus(const QString &status, const QString &error) {
+    if (status == m_status && error == m_error)
+        return;
+    m_status = status;
+    m_error = error;
+    emit statusChanged();
+}

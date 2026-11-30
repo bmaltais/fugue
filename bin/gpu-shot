@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+
+# bin/gpu-shot <test> [out-folder] [test arguments...]
+#
+# Runs a test that needs a real GPU (skipped by default: it reads FUGUE_GPU_SHOT) in a hidden, headless sway session,
+# as bin/look-shot runs the app: drawn on the real GPU, nothing on the owner's screen, the pointer never touched. Its
+# pictures land in out-folder (default ~/.cache/fugue-gpu-shot/<test>).
+#
+#   bin/gpu-shot test_viewport_gpu
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+test=${1:?usage: bin/gpu-shot <test> [out-folder] [test arguments...]}
+shift
+out=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/fugue-gpu-shot/$test}
+(($#)) && shift
+command -v sway >/dev/null || { echo "bin/gpu-shot: needs sway (headless Wayland compositor)" >&2; exit 1; }
+"$root/bin/build" "$test"
+
+work="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/fugue-gpu-shot.XXXXXX")"
+run="$work/run"
+mkdir -m 700 "$run"
+printf 'output HEADLESS-1 resolution 1280x800\ndefault_border none\nseat * hide_cursor 1\n' > "$work/sway.conf"
+sway_pid=""
+cleanup() {
+  [[ -n $sway_pid ]] && kill "$sway_pid" 2>/dev/null || true
+  wait 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$run" WLR_BACKENDS=headless WLR_RENDERER=gles2 \
+  WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 sway --unsupported-gpu -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
+sway_pid=$!
+for _ in $(seq 50); do [[ -S $run/wayland-1 ]] && break; sleep 0.1; done
+[[ -S $run/wayland-1 ]] || { echo "bin/gpu-shot: the headless session did not start:" >&2; tail -5 "$work/sway.log" >&2; exit 1; }
+mkdir -p "$out"
+# FUGUE_TEST_ON_SCREEN lets the test keep this session's Wayland display (tests/test_environment.cpp): the hidden one.
+env -u DISPLAY XDG_RUNTIME_DIR="$run" WAYLAND_DISPLAY=wayland-1 QT_QPA_PLATFORM=wayland FUGUE_TEST_ON_SCREEN=1 FUGUE_GPU_SHOT="$out" \
+  "$root/build/$test" "$@"
+echo "$out"

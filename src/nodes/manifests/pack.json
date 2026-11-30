@@ -285,6 +285,12 @@
       "version": 1,
       "kind": "data",
       "name": "Canvas"
+    },
+    {
+      "id": "fugue/points",
+      "version": 1,
+      "kind": "data",
+      "name": "Point cloud"
     }
   ]
 }
