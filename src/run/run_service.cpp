@@ -31,6 +31,9 @@
 #include "engine/compiler.h"
 #include "engine/trust_store.h"
 #include "engine/file_hashes.h"
+#include "engine/gpu_estimate.h"
+#include "engine/gpu_peaks.h"
+#include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
@@ -925,7 +928,7 @@ public:
 
 signals:
     void event(const QString &run, const QJsonObject &event);
-    void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors);
+    void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu);
     void filePreviewed(const QString &token, const QString &path, const QJsonObject &thumbnail);
     // A run would send data to off-machine services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits for answerRemote.
@@ -1203,6 +1206,7 @@ private:
         QJsonObject nodes;
         Errors problems = compilation.problems();
         Errors kernelErrors;
+        QJsonObject gpu; // what the run would hold on each GPU (#602)
         bool aborted = false;
         if (compilation.ok()) {
             RunEnvironment environment = m_process->environment;
@@ -1238,6 +1242,16 @@ private:
             }
             for (auto it = compilation->skipped.begin(); it != compilation->skipped.end(); ++it)
                 nodes.insert(it.key(), QJsonObject{{"state", nodeStateName(NodeState::Skipped)}, {"reason", it.value()}});
+            if (!aborted) {
+                GpuEstimateSetup setup;
+                setup.registry = &m_compileRegistry;
+                setup.hashes = &m_process->hashes;
+                setup.probe = &m_process->gpu;
+                setup.recordedModels = m_check.document.recordedModels();
+                setup.peaks = &GpuPeaks::shared();
+                setup.heldHereMb = [] { return HelperProvider::heldOnThisMachineMb(); }; // this window's helpers, as their jobs said
+                gpu = gpuEstimateJson(estimateCheck(*compilation, graphCheck, setup));
+            }
         }
         m_checking = false;
         if (m_quitting)
@@ -1245,7 +1259,7 @@ private:
         // An aborted check is made again later (once no run is active), unless a newer one
         // replaced it.
         if (!aborted)
-            emit checked(ticket, nodes, toJson(problems), toJson(kernelErrors));
+            emit checked(ticket, nodes, toJson(problems), toJson(kernelErrors), gpu);
         else if (m_checkTicket < 0)
             m_checkTicket = ticket;
         settleAfterCheck();

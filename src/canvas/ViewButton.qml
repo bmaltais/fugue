@@ -40,6 +40,7 @@ Rectangle {
     property bool bordered: false
     property bool flat: false
     property bool compact: false
+    property bool warning: false // a readout that warns (the run toolbar's memory that does not fit): its ink is the error color
     // A toggle (Compare, Snap, Show candidate): assistive tools hear it as on or off, `current` being on.
     property bool checkable: false
     // Its place in a dialog's KitDialogButtons row: "extra", "cancel", "destructive" or "accept" (the default).
@@ -63,6 +64,7 @@ Rectangle {
     readonly property bool solidDanger: alarmed && dialogRow && !flat
     readonly property color ink: marked ? look.accentForeground
                                 : solidDanger ? look.dangerInk
+                                : warning ? look.error
                                 : flat && !current && !hovered && !activeFocus ? look.label : look.text
     implicitWidth: Math.max(content.implicitWidth + (bordered || dialogRow ? 6 : 4) * look.unit, implicitHeight)
     implicitHeight: (compact && !dialogRow ? 6 : 7) * look.unit
@@ -90,6 +92,7 @@ Rectangle {
     opacity: enabled ? 1 : 0.4
     Accessible.role: Accessible.Button
     Accessible.name: text !== "" ? text : tip
+    Accessible.description: text !== "" && tip !== text ? tip : ""
     Accessible.checkable: checkable
     Accessible.checked: checkable && current
     // Made only while the button is raised (the window keeps few items).

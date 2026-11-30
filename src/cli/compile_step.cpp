@@ -4,6 +4,8 @@
 
 #include "cli/canvas_run.h"
 #include "cli/process.h"
+#include "engine/gpu_memory.h"
+#include "engine/gpu_peaks.h"
 #include "engine/model_download.h"
 #include "engine/input_use.h"
 #include "engine/compile_for_run.h"
@@ -35,7 +37,7 @@ Validation validateDocument(const Document &document, Context &context, const QS
     validation.errors = compilation.problems();
     if (!compilation.ok())
         return validation;
-    const Process process(context);
+    Process process(context);
     RunOptions options;
     options.workflow = QFileInfo(workflow).absoluteFilePath();
     const GraphCheck check = checkGraph(*compilation, process.environment, options);
@@ -49,6 +51,22 @@ Validation validateDocument(const Document &document, Context &context, const QS
         validation.nodes.insert(it.key(), QJsonObject{{"state", nodeStateName(it.value())}});
     for (auto it = compilation->skipped.begin(); it != compilation->skipped.end(); ++it)
         validation.nodes.insert(it.key(), QJsonObject{{"state", nodeStateName(NodeState::Skipped)}, {"reason", it.value()}});
+    // What the run would hold on each GPU (#602).
+    GpuEstimateSetup gpu;
+    gpu.registry = &context.registry;
+    gpu.hashes = &process.hashes;
+    gpu.probe = &process.gpu;
+    gpu.recordedModels = document.recordedModels();
+    gpu.peaks = &GpuPeaks::shared();
+    // No helper of this process holds anything; another Fugue process's may (a window's, warm): what nvidia-smi says they hold.
+    gpu.heldHereMb = [] {
+        qint64 held = 0;
+        for (const GpuProcess &process : gpuProcesses())
+            if (process.name.startsWith(QLatin1String("fugue-helper")) && process.usedMb)
+                held += *process.usedMb;
+        return held;
+    };
+    validation.gpu = estimateCheck(*compilation, check, gpu);
     // Inputs the node's own values make irrelevant (6.1 shown_when): kept and passed on, but not used.
     const QMap<QString, QList<UnusedInput>> unused = unusedInputs(document, context.registry);
     for (auto it = unused.begin(); it != unused.end(); ++it) {

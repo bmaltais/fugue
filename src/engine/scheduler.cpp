@@ -404,6 +404,16 @@ public:
 
     bool finished() const { return m_finished; }
     const RunOutcome &outcome() const { return m_outcome; }
+    // The model folders, when a node of the check read them.
+    const std::optional<ModelLibrary> &libraryRead() const { return m_library; }
+    // What the providers that answered said of themselves, by instance name.
+    QMap<QString, Description> described() const {
+        QMap<QString, Description> said;
+        for (const Candidate &candidate : m_candidates)
+            if (candidate.description.ok())
+                said.insert(candidate.instance.name, candidate.description.value());
+        return said;
+    }
 
     void start() {
         if (m_startedRun)
@@ -3618,6 +3628,8 @@ GraphCheck checkGraph(const CompiledGraph &graph, const RunEnvironment &environm
     check.warnings = scheduler.outcome().errors;
     check.checkErrors = scheduler.outcome().checkErrors;
     check.sizes = scheduler.outcome().sizes;
+    check.described = scheduler.described();
+    check.library = scheduler.libraryRead();
     if (!check.aborted) {
         const GraphCheck unused = checkUnusedNodes(graph, environment, options);
         check.warnings += unused.warnings;

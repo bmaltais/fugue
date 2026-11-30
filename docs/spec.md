@@ -1305,7 +1305,7 @@ follow the port type (image, video, audio, text, number).
 | Field | Meaning |
 | --- | --- |
 | `gpu.api` | `any`, `cuda` or `vulkan`. Presence of `gpu` makes the node a GPU node. |
-| `gpu.vram_mb` | Estimated GPU memory. |
+| `gpu.vram_mb` | Estimated GPU memory. The memory estimate before a run ([8.10](#810-gpu-memory-and-the-helper)) takes it as the least the node needs. |
 | `gpu.exclusive` | The node must have the GPU to itself. |
 | `gpu.unified_ok` | Works on unified-memory machines. |
 | `gpu.parallel` | Opt in to running beside other GPU work. Default false. |
@@ -1740,7 +1740,8 @@ The program writes zero or more progress lines and then exactly one result or er
   renames over the last. Previews that come faster than the canvas shows them are dropped, all but
   the newest. A bad preview (no path, no such file, outside `work_dir`) is not shown and the run
   goes on; the first one of a run is the warning `node_bad_preview`.
-- A result may include `"stats": {"peak_memory_mb": …, "peak_vram_mb": …}`.
+- A result may include `"stats": {"peak_memory_mb": …, "peak_vram_mb": …}`. Fugue's helper reports `peak_vram_mb` on every job of a
+  GPU build (`helper/src/peak_memory.h`), and the local helper's are kept for the memory estimate's "last run" ([8.10](#810-gpu-memory-and-the-helper)).
 - Exit 0 with a result is success. A nonzero exit, or exit 0 without a result, is a failure; the
   last 20 lines of stderr become the error message. Outputs are checked against the manifest;
   a missing required output or a wrong type is the error `node_bad_output`.
@@ -2995,6 +2996,39 @@ it as a module folder and run it with no code of its own in Fugue.
   every component is there, so every stage job names all of them, even the ones it does not run:
   one `fugue/model` gives the same context to every stage, and the helper keeps that one loaded
   for the whole graph.
+- **The memory estimate (#602).** Before a run, while the workflow is edited, Fugue estimates the GPU memory the run will hold
+  at its peak on each place a node runs (this computer, a paired host, a RunPod pod) and says whether it fits: the run toolbar shows
+  it after Run on, "19 / 24 GB" (the place that fits worst; its tooltip says every place, the stage that peaks, what is free there
+  and the last measured run; a press shows the stage), with a warning glyph when it is tight and in the error color when a stage does
+  not fit by itself; `fugue validate` prints `GPU memory: about 18.5 GB of 24 GB on This computer (19.9 GB free): fits` per place
+  and its `--json` has `gpu_memory` (`engine/gpu_estimate.h`, with the model and its calibration). It is made from what the canvas
+  check already knows (`checkGraph`: the nodes that would run, their routes, the predicted sizes of #601) and the model files'
+  sizes (on this machine, else the workflow's recorded `requires.models`), so it costs no model read and updates with every
+  check, and draws nothing while idle. The model follows the helper: a stage loads only the parts it reads and keeps them for the
+  stages after it, so the peak is usually the VAE decode with the text encoder and the diffusion model still loaded; a language-model
+  text encoder holds about 0.69 of its file, and each stage adds its working memory (sampling about 1 GB per 4096 latent tokens,
+  twice with guidance above 1; a decode about 2.7 GB a megapixel). Checked against the peaks measured on the RTX 3090
+  (nvidia-smi per process, 2026-11-30): FLUX.2 Klein 9B at 1024 x 1024 18.5 GB estimated against 19.0 GB measured, Krea 2 Turbo
+  18.9 against 19.1, Wan 2.2 I2V at 640 x 384 x 33 18.9 against 19.0; the stated tolerance is 10%. **Fits** when the peak fits
+  what is free (what other programs leave: Fugue's own helpers' memory counts as free, at most the card: in the window what
+  this window's helpers said they hold after their last job, `stats.held_vram_mb`; in `fugue validate`, which has no helper of its
+  own, what nvidia-smi says `fugue-helper` processes hold);
+  **tight** when only each stage on its own fits, as the helper then moves the parts it is not using to system memory (slower);
+  **does not fit** when a stage alone needs more than is free, which runs from system memory, much slower, or fails (MiniMax H3 at
+  2048 x 2048 on a 24 GB card). A paired host's or pod's card comes from its describe (`gpu_memory`: total, what its own loaded
+  models hold and, when the device tells it, free, read at the request; a helper that has run no job sends none, as reading the
+  device would make a CUDA context, and Fugue keeps the card's total it said before); free plus held, at most the total, is what a run there can use. An older helper, one that has run nothing yet since it started (its total is remembered, its free memory is not), and a device that does not tell its free memory (Vulkan without the memory budget) give no verdict: the estimate shows without
+  one. What a helper holds is told from its own jobs only: the free memory before each job less after it, added up, and 0 when no
+  model is loaded (`helper/src/peak_memory.h`), so another program's use between jobs is not counted as the helper's. The helper's job results carry
+  `stats.peak_vram_mb` (what was free while it last held no model, less the least free while the job ran) and
+  `stats.held_vram_mb` (what its loaded models take when the job ended); the local helper's are
+  kept per device and work (capability, model files by name and size, size, frames) in `gpu_peaks.json` of the state folder, and the
+  estimate says "the last run of the same work held X GB" when its peak stage was measured and the run does every helper stage of
+  that place again. An upscale keeps the diffusion models loaded beside its own (the helper's one upscaler), a restore frees them first. Not
+  modelled: a second model on the same card in one run beyond the helper's least-recently-used rule, a second Fugue process's
+  helpers in the window's figure, a
+  checkpoint's parts (the whole file is counted for each stage), and the working memory of a node that is no helper stage (its
+  declared `vram_mb` stands for it).
 - Out of memory is a typed error on the node (`out_of_memory`). A helper crash kills only the helper. When another process holds the GPU's memory (a second helper: the two clips of two roots, an
   idle helper of another window), stable-diffusion.cpp does not return an error for a failed device allocation: it asserts
   and aborts the helper (seen on the RTX 3090 with two helpers, #130: `cudaMalloc failed: out of memory`, then
@@ -5976,6 +6010,7 @@ Each has a confidence and can be overruled; say so on the issue that builds it.
 
 | Choice | Section | Confidence |
 | --- | --- | --- |
+| GPU memory estimate (#602, 2026-11-30; decided without the owner, each to confirm). (1) The figure is what the run holds at its peak, per place: the parts of the model loaded so far plus the stage's working memory, because the helper loads parts lazily and keeps them (measured: the text encoder stays loaded through the sampling and the decode); the verdict compares it and each stage's own least need with what is free, so "tight" is not "does not fit" (high). (2) The working memory is a calibrated rule per stage (per 4096 tokens, per megapixel), from three runs on one card, not sd.cpp's own buffer sizes, which only its verbose log prints (medium: a new family, Vulkan and the GB10 may differ; the tolerance is stated as 10%). (3) A language-model text encoder at 0.69 of its file, from two models (Qwen3 8B Q8, Qwen3-VL 4B INT8: 0.69 and 0.69 measured); T5 and CLIP whole (medium). (4) Learning is "the last run held X" beside the estimate, kept per job's work, not a correction of the model: what a job holds depends on what earlier stages left loaded, and a correction factor would mix those (medium-high). (5) The helper measures its own peak from the device's free memory against a baseline taken while it holds no model, on every backend, not NVML (one vendor, a dlopen) (medium-high). (6) Only this computer's peaks are kept, as the speeds are (high). (7) Fugue's own helpers' memory counts as free here (it holds earlier runs' models and drops them for this one): in the window from what its helpers said they hold after their last job, with no nvidia-smi on the check's path (it can take seconds and sees nothing on Vulkan or the GB10); `fugue validate` asks nvidia-smi once (high). (10) What a helper holds is summed from its own jobs (free before less after each, 0 when nothing is loaded), not taken against an idle baseline, so other programs' growth between jobs is never counted as its models (medium-high: one that grows during a job still is). (11) Describe reads the free memory at the request once a job ran, and before that sends nothing (reading the device would make a CUDA context); the paired memo keeps the card's total across a restart. Whether `cudaGetDeviceProperties` would give the total with no context was not checked (no GPU run), so it is not used (medium-high). (8) A size the check cannot know (a number node's) is taken as 1024 x 1024 and the tooltip says so (medium). (9) The readout is in the Run on chunk, flat, with no new glyph (the bundled Lucide subset has no memory icon; `triangle-alert` marks a warning) (medium-high). | 8.10, 6.3, 7.2 | medium |
 | Lists and batches (#785, 2026-11-29; designed without the owner, each to confirm). (1) A batch is a list of items, each a value with its own content hash, not a batched tensor (high: one key, one hash, one kept blob and one pick per picture; #784 picks by content hash). (2) A list on an input that takes one value maps the node; equal lengths zip, one item goes to every run, other lengths are `list_length_mismatch` (high: the issue's rule; ComfyUI repeats the last item in silence). (3) A list of one item is a single value everywhere (high: Count 1 sends today's request byte for byte, and #784's one pick is one picture). (4) Count is per run of the node, so a list of prompts times Count makes the product, prompt-major (medium-high: ComfyUI's list of prompts times a latent `batch_size` behaves this way; the zip reading would refuse 2 prompts with Count 4). (5) A key per item, the key of the single node with the item's seed and no Count (high: changing Count from 4 to 5 runs one item; a single picture is a hit as an item). (6) One helper job per item, never `batch_count` (high: the fork's `batch_count` is a loop of one program per image at seed + i with every latent in one file, so it makes the same pictures at the same speed, and the one file loses the item's key and blob). (7) A mapped node holds its lane for all its items, and what reads it waits for all of them (high: residency; ComfyUI's order). (8) A random seed is drawn once per node, and Increment steps by Count (high). (9) A mapped node fails at its first failed item, and the items that ended stay cached (medium-high; the other fair answer is to finish the rest and pass on a shorter list, which would break the zip with the lists it meets). (10) Save Image numbers a batch's items with the one counter of the name, after the highest number already there, ComfyUI's `SaveImage` counter in Fugue's `-N` form; every save now takes the number after the highest, not the first gap, so a batch stays consecutive (medium-high: the owner's rule of following ComfyUI; the first-gap rule would scatter a batch into the gaps a deletion left). (11) A saved picture embeds the workflow as it ran (Count and the drawn seed), with the item it is in the run section (medium; the other fair answer rewrites the embedded copy to Count 1 at the item's seed, which a list of prompts cannot always express). (12) At most 256 items per node (medium). (13) A node with a lazy input is never mapped (medium-high: a per-item Switch would need demand per item). | 2.7, 9.2, 9.4, 9.5, 9.7, 10.1, 12.7, 14.1, 14.3 | medium-high |
 | Lists on the canvas (#785 slice 6, 2026-11-29; decided without the owner, each to confirm). (1) `[` and `]` are free in the `canvas` context (the only other owners are the Canvas view's brush size and the layers panel's raise and lower, each in a context of its own that wins while it is active, and the mask editor's own window), so the spec's keys stand (high). (2) The selected item is session state, not in the layout (high: ComfyUI's batch preview selection is not saved in the workflow, and a saved choice made every step mark the tab unsaved). (3) The strip cell is 6u, the Save Image chip and the running header caption carry the item text, and the run pill says "item k of N"; the run bar has no total of its own, so "the run bar counts items" is read as: its progress line and the pill's percent are the node's progress, which the scheduler already weights by item (9.4) (medium-high: no "k of N nodes" figure exists to change). (4) A node.done carries `itemThumbnails.<output>` (one thumbnail per item) so a run shown again from its folder fills the strip too; the item events are only needed for the live fill (high). (5) The App view's list is a grid in the well in place of the picture and its Fit, 100% and Compare, which have no meaning for several pictures (medium-high). | 12.7, 9.4, 12.17 | medium-high |
 | A sweep (#552, 2026-11-28, decided by the Opus review of 2026-11-25 and built by an agent; each to confirm): each cell is an ordinary run of a bound copy and the sheet is a last run of its own workflow, so a sweep leaves no new kind of run, cache entry or document; cells run one after another (the one GPU); at most two axes and 64 cells; a failed cell is a plain tile made in the sheet's graph and the sheet is still made, with exit 1 and a warning (each cell's status is in the data), but a cancelled sweep makes none; one axis wraps into a near-square sheet and labels each picture, two axes label the columns and rows; the sheet's run is granted read access to exactly the cells' files, not a wider root; the sheet run is recorded under the swept file (its roots and place in History) because its own `workflow.json` already says what it is | 13.1 | medium-high |
@@ -6459,6 +6494,7 @@ Building M4 made these further choices.
 | #398 an app as its own application (`fugue --app`) | 12.18, 13.3 |
 | #450 App view as a view type of an area | 12.16, 12.17 |
 | #648 the Queue as a view type of an area (`panel.queue`, Alt+Q) | 12.13, 12.16 |
+| #602 GPU memory estimate before a run, and whether it fits | 6.3, 7.2, 8.10, Appendix A |
 | #484 optional pictures (a branch bypassed when left empty) | 4.9, 12.17 |
 | #396 Apps docs and tests | 4.10, [docs/apps.md](apps.md), GLOSSARY |
 | #406 HTTP Request node in a first-party network pack | 6.13, Appendix A |

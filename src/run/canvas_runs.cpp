@@ -805,6 +805,7 @@ void CanvasRuns::showTab() {
     m_running = runningNodes();
     emit runningNodesChanged();
     emit errorsChanged();
+    emit gpuMemoryChanged();
     emit clockChanged();
     noteWaiting();
     scheduleCheck(false);
@@ -1320,7 +1321,8 @@ void CanvasRuns::checkNow() {
     m_service->check(request, ticket);
 }
 
-void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors) {
+void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors,
+                           const QJsonObject &gpu) {
     if (ticket != m_ticket || m_asked.tab.isEmpty())
         return;
     const Ticket asked = std::exchange(m_asked, {});
@@ -1328,6 +1330,11 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
     // A run since the check was asked knows better.
     if (runs.busy > 0 || runs.epoch != asked.epoch)
         return;
+    if (runs.gpu != gpu) {
+        runs.gpu = gpu;
+        if (asked.tab == m_shownTab)
+            emit gpuMemoryChanged();
+    }
     QHash<QString, NodeView> next;
     QSet<QString> waited; // the nodes the last run ended at: they keep waiting while the check says they would run (9.10)
     for (auto it = nodes.begin(); it != nodes.end(); ++it) {
@@ -1686,6 +1693,68 @@ QString CanvasRuns::lastPicture() const {
         }
     }
     return newest;
+}
+
+QVariantMap CanvasRuns::gpuMemory() const {
+    const QString tab = m_shownTab;
+    return gpuMemoryView(m_tabs.value(tab).gpu, [this, tab](const QString &path) { return nodeTitle(tab, path); });
+}
+
+QVariantMap CanvasRuns::gpuMemoryView(const QJsonObject &gpu, const std::function<QString(const QString &)> &title) {
+    const QJsonArray places = gpu.value("places").toArray();
+    if (places.isEmpty())
+        return {};
+    // Whole gigabytes from 10 up, one decimal below (the estimate is about a tenth either way).
+    const auto gb = [](double mb) {
+        const double value = mb / 1024.0;
+        return value >= 10 ? QString::number(qRound(value)) : QString::number(value, 'f', 1);
+    };
+    const auto rank = [](const QString &fit) { return fit == "offloads" ? 3 : fit == "tight" ? 2 : fit == "unknown" ? 1 : 0; };
+    QJsonObject shown = places.first().toObject();
+    QStringList tips;
+    for (const QJsonValue &value : places) {
+        const QJsonObject place = value.toObject();
+        if (rank(place.value("fit").toString()) > rank(shown.value("fit").toString()))
+            shown = place;
+        const QString label = place.value("kind") == "local" ? tr("This computer") : place.value("label").toString();
+        const QString where = place.value("gpu").toString().isEmpty() ? label : QStringLiteral("%1 (%2)").arg(label, place.value("gpu").toString());
+        const QString peakNode = place.value("peak_node").toString();
+        const QString stage = title ? title(peakNode) : QString();
+        const QString named = stage.isEmpty() ? peakNode : stage;
+        QString tip = place.contains("total_mb")
+                          ? tr("%1: about %2 GB of %3 GB at its peak, in %4.").arg(where, gb(place.value("peak_mb").toDouble()), gb(place.value("total_mb").toDouble()), named)
+                          : tr("%1: about %2 GB at its peak, in %3.").arg(where, gb(place.value("peak_mb").toDouble()), named);
+        const QString free = gb(place.value("free_mb").toDouble());
+        const QString fit = place.value("fit").toString();
+        if (fit == "fits")
+            tip += QLatin1Char(' ') + tr("%1 GB is free: it fits.").arg(free);
+        else if (fit == "tight")
+            tip += QLatin1Char(' ') + tr("%1 GB is free: the helper moves models it is not using to system memory, which is slower.").arg(free);
+        else if (fit == "offloads") {
+            const QString needNode = place.value("need_node").toString();
+            const QString needTitle = title ? title(needNode) : QString();
+            tip += QLatin1Char(' ') + tr("%1 GB is free, and %2 needs %3 GB by itself: it runs from system memory, much slower, or fails.")
+                                          .arg(free, needTitle.isEmpty() ? needNode : needTitle, gb(place.value("need_mb").toDouble()));
+        }
+        else
+            tip += QLatin1Char(' ') + tr("How much of its memory is free is not known.");
+        if (place.contains("last_run_mb"))
+            tip += QLatin1Char(' ') + tr("The last run of the same work held %1 GB.").arg(gb(place.value("last_run_mb").toDouble()));
+        const QJsonArray stages = place.value("stages").toArray();
+        if (std::any_of(stages.begin(), stages.end(), [](const QJsonValue &s) { return s.toObject().value("size_assumed").toBool(); }))
+            tip += QLatin1Char(' ') + tr("A size not known before the run is taken as 1024 × 1024.");
+        tips << tip;
+    }
+    const QString amount = shown.contains("total_mb")
+                               ? tr("%1 / %2 GB").arg(gb(shown.value("peak_mb").toDouble()), gb(shown.value("total_mb").toDouble()))
+                               : tr("%1 GB").arg(gb(shown.value("peak_mb").toDouble()));
+    const QString fit = shown.value("fit").toString();
+    return {{"text", shown.value("kind") == "local" ? amount
+                         : QStringLiteral("%1 · %2").arg(shown.value("label").toString(), amount)},
+            {"tone", fit == "offloads" ? QStringLiteral("error") : fit == "tight" ? QStringLiteral("warn") : QString()},
+            {"tip", tips.join(QLatin1Char('\n'))},
+            // A press shows the stage the warning is about: the one that does not fit by itself, else the peak.
+            {"node", shown.value(fit == "offloads" ? "need_node" : "peak_node").toString()}};
 }
 
 QVariantList CanvasRuns::errors() const {

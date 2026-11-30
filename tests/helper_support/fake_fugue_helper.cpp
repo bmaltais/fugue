@@ -174,6 +174,8 @@ private:
             QJsonObject status{{"op", "status"}, {"job", job->id}, {"state", state}};
             for (auto it = extra.begin(); it != extra.end(); ++it)
                 status.insert(it.key(), it.value());
+            if (fake.contains("held_vram_mb")) // what the real helper says its models take once a job ended (#602)
+                status.insert("held_vram_mb", fake.value("held_vram_mb"));
             say(status);
         };
         if (job->cancel)

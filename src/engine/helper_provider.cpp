@@ -4,12 +4,16 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStandardPaths>
 
 #include <algorithm>
 #include <cmath>
 
+#include "engine/gpu_peaks.h"
 #include "engine/model_speed.h"
 #include "engine/paths.h"
 #include "engine/settings.h"
@@ -161,7 +165,40 @@ HelperProvider::HelperProvider(const ProviderInstance &instance, StdioLaunch lau
     });
 }
 
+namespace {
+
+// Never destroyed: a provider that a static or the registry frees late in the exit still finds them.
+QMutex &heldLock() {
+    static auto *mutex = new QMutex;
+    return *mutex;
+}
+QHash<const void *, qint64> &heldByHelper() {
+    static auto *held = new QHash<const void *, qint64>;
+    return *held;
+}
+
+} // namespace
+
+qint64 HelperProvider::heldOnThisMachineMb() {
+    const QMutexLocker lock(&heldLock());
+    qint64 total = 0;
+    for (const qint64 mb : std::as_const(heldByHelper()))
+        total += mb;
+    return total;
+}
+
+void HelperProvider::noteHeld(qint64 mb) {
+    if (m_launch.describeOverProtocol) // a module of its own is not this machine's helper
+        return;
+    const QMutexLocker lock(&heldLock());
+    if (mb > 0)
+        heldByHelper().insert(this, mb);
+    else
+        heldByHelper().remove(this);
+}
+
 HelperProvider::~HelperProvider() {
+    noteHeld(0);
     if (!m_process)
         return;
     m_process->disconnect();
@@ -223,6 +260,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     }
     const int generation = m_generation;
     const std::optional<Job::Speed> speed = speedProbe(request);
+    const QString work = m_launch.describeOverProtocol ? QString() : peakWork(request); // a module of its own is not this machine's helper
     QJsonObject message{{"op", "submit"},
                         {"capability", request.capability},
                         {"model", request.model},
@@ -235,7 +273,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     if (!preview.isEmpty())
         message.insert("preview", preview);
     send(message,
-         [this, reply, generation, speed](const Result<QJsonObject> &answer) {
+         [this, reply, generation, speed, work](const Result<QJsonObject> &answer) {
              if (!answer)
                  return reply(Result<QString>(answer.error()));
              const QString helperJob = answer->value("job").toString();
@@ -245,6 +283,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
              job.generation = generation;
              job.helperJob = helperJob;
              job.speed = speed;
+             job.peakWork = work;
              m_jobs.insert(id, job);
              m_byHelperJob.insert(helperJob, id);
              reply(Result<QString>(id));
@@ -347,6 +386,20 @@ QString HelperProvider::previewMode(const QString &capability) {
         return {};
     const QString setting = currentSettings().stepPreview;
     return setting == QLatin1String("fast") ? QStringLiteral("proj") : setting == QLatin1String("off") ? QString() : setting;
+}
+
+QString HelperProvider::peakWork(const JobRequest &request) {
+    if (request.capability.isEmpty())
+        return {};
+    QStringList files;
+    const QJsonObject context = request.params.value(QStringLiteral("context")).toObject();
+    for (auto it = context.begin(); it != context.end(); ++it)
+        if (it.key().endsWith(QLatin1String("_path")) && !it.value().toString().isEmpty())
+            files << it.value().toString();
+    if (files.isEmpty())
+        return {};
+    const QSize size(request.params.value(QStringLiteral("width")).toInt(), request.params.value(QStringLiteral("height")).toInt());
+    return GpuPeaks::workKey(request.capability, files, size, request.params.value(QStringLiteral("video_frames")).toInt());
 }
 
 std::optional<HelperProvider::Job::Speed> HelperProvider::speedProbe(const JobRequest &request) {
@@ -452,6 +505,9 @@ void HelperProvider::helperStatus(const QString &helperJob, const QJsonObject &m
     status.progress = message.value("progress").toDouble();
     status.stage = message.value("stage").toString();
     noteSpeed(m_jobs[id], message);
+    // What it keeps loaded once a job ended, failed or cancelled too (an out of memory may have freed the other models, #602).
+    if (message.contains("held_vram_mb"))
+        noteHeld(message.value("held_vram_mb").toInteger());
     // A frame of the sampling: a picture file the helper just wrote, read at once (it writes the next over it).
     if (const QString file = message.value("preview").toString(); !file.isEmpty()) {
         QFile frame(file);
@@ -470,6 +526,14 @@ void HelperProvider::helperStatus(const QString &helperJob, const QJsonObject &m
             over.error = answer.error();
         } else {
             m_jobs[id].result = JobResult{answer->value("outputs").toObject(), answer->value("used").toObject()};
+            // What it held on the card at its peak (#602): kept for the memory estimate's "last run".
+            const QJsonObject stats = answer->value("stats").toObject();
+            const qint64 peak = stats.value("peak_vram_mb").toInteger();
+            if (peak > 0 && !m_jobs[id].peakWork.isEmpty())
+                GpuPeaks::shared().record(localComputeDevice().id(), m_jobs[id].peakWork, peak);
+            // What it keeps loaded now, which a run here can take back (#602).
+            if (stats.contains("held_vram_mb"))
+                noteHeld(stats.value("held_vram_mb").toInteger());
         }
         change(id, over);
     });
@@ -484,6 +548,7 @@ void HelperProvider::change(const QString &job, const JobStatus &status) {
 }
 
 void HelperProvider::finished() {
+    noteHeld(0); // its memory is back
     QProcess *process = std::exchange(m_process, nullptr);
     const bool startFailed = process->error() == QProcess::FailedToStart;
     if (!startFailed)

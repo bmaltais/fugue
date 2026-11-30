@@ -1208,7 +1208,7 @@ qint64 WidgetEdit::otherModelsMb(const QString &node, const QString &input) {
             continue;
         const Result<QString> found = library().resolve(it.value().handle(), hashes(), ModelLibrary::Hashing::RememberedOnly);
         if (found)
-            total += QFileInfo(found.value()).size() / 1000000;
+            total += QFileInfo(found.value()).size() / (1024 * 1024); // MiB, as the device's memory (fitsMemory)
     }
     return total;
 }

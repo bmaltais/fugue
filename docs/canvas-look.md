@@ -568,7 +568,9 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   Run and its arrow are the accent (the one primary), Cancel is `danger-fill` while it can cancel (a run going) and the plain well, dimmed, otherwise, the queue button takes `selected-row` while its panel is
   open. Chunks are 3u apart, 1u inside one; the grip is two columns of dots in `label` (the accent
   with the focus), then the batch count (−, ×N in `tnum`, +), Run and its arrow, Cancel, the queue button
-  with the number of runs. A 2px accent bar along the lower edge shows the progress of the node going.
+  with the number of runs. A 2px accent bar along the lower edge shows the progress of the node going. After Run on, in its
+  chunk, the GPU memory readout (#602): a flat 7u `ViewButton`, "18 / 24 GB" in `text` at label size, `triangle-alert` before it
+  when the run is tight and both in `error` when a stage does not fit by itself; no fill until hovered.
 - **Queue area** (#60, an area view since #648): the area's own `popup` ground (no card, no shadow), its rows filling the area's width,
   scrolling in the area's height, 2u inset.
   Section headings in `label`, caption size, DemiBold, with a hairline between the two sections. A row is

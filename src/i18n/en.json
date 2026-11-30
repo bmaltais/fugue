@@ -2812,5 +2812,14 @@
   "Waiting for you · %1": "Waiting for you · %1",
   "Failed after %1": "Failed after %1",
   "Cancelled after %1": "Cancelled after %1",
-  "Done in %1": "Done in %1"
+  "Done in %1": "Done in %1",
+  "%1 / %2 GB": "%1 / %2 GB",
+  "%1 GB is free, and %2 needs %3 GB by itself: it runs from system memory, much slower, or fails.": "%1 GB is free, and %2 needs %3 GB by itself: it runs from system memory, much slower, or fails.",
+  "%1 GB is free: it fits.": "%1 GB is free: it fits.",
+  "%1 GB is free: the helper moves models it is not using to system memory, which is slower.": "%1 GB is free: the helper moves models it is not using to system memory, which is slower.",
+  "%1: about %2 GB at its peak, in %3.": "%1: about %2 GB at its peak, in %3.",
+  "%1: about %2 GB of %3 GB at its peak, in %4.": "%1: about %2 GB of %3 GB at its peak, in %4.",
+  "A size not known before the run is taken as 1024 × 1024.": "A size not known before the run is taken as 1024 × 1024.",
+  "How much of its memory is free is not known.": "How much of its memory is free is not known.",
+  "The last run of the same work held %1 GB.": "The last run of the same work held %1 GB."
 }

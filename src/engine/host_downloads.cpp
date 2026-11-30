@@ -735,13 +735,14 @@ SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &doc
     lookup.uploadOffer = uploadOfferFunction(HostModelCache::shared());
     lookup.hostHas = HostModelCache::shared().hasFunction();
     lookup.hostFile = HostModelCache::shared().fileFunction();
-    // What a paired host (a RunPod pod too) last said it has free (describe): the memory its model has to fit.
+    // The memory a paired host's model has to fit (a RunPod pod too): its card's, as it last said (describe's gpu_memory, kept with
+    // what it said, #602). A helper older than that says no card, and nothing is known: free_memory_bytes is its system memory.
     lookup.hostMemoryMb = [](const QString &host) -> std::optional<qint64> {
         if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
             for (const ProviderInstance &instance : loaded.value())
                 if (instance.name == host && isPairedHelper(instance))
-                    if (const std::optional<Description> said = rememberedPairedHelper(instance); said && said->freeMemoryBytes && *said->freeMemoryBytes > 0)
-                        return *said->freeMemoryBytes / 1000000;
+                    if (const std::optional<Description> said = rememberedPairedHelper(instance); said && said->gpuTotalBytes && *said->gpuTotalBytes > 0)
+                        return *said->gpuTotalBytes / (1024 * 1024);
         return std::nullopt;
     };
     return lookup;

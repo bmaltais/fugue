@@ -38,6 +38,8 @@
 #include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <functional>
+
 #include <memory>
 
 #include "canvas/widget_edit.h"
@@ -75,6 +77,9 @@ class CanvasRuns : public QObject {
     Q_PROPERTY(QVariantList errors READ errors NOTIFY errorsChanged)
     // How the last run of the shown workflow ended: "", "ok", "failed" or "cancelled".
     Q_PROPERTY(QString lastStatus READ lastStatus NOTIFY errorsChanged)
+    // The GPU memory the shown tab's workflow would hold at its peak, from the last check (#602), as the run toolbar shows it:
+    // gpuMemoryView of it. Empty when nothing would run on a GPU.
+    Q_PROPERTY(QVariantMap gpuMemory READ gpuMemory NOTIFY gpuMemoryChanged)
     // The question a run waits on before it sends data to a service off this machine (8.2, #404): {run, services: [{instance, host,
     // text}]} (text: "pictures and prompts"), empty when none waits. The window shows it as a Question; answerRemote answers it.
     Q_PROPERTY(QVariantMap remoteQuestion READ remoteQuestion NOTIFY remoteQuestionChanged)
@@ -117,6 +122,11 @@ public:
     void setClockSource(RunClock::Now now);
     QVariantList runningWires() const;
     QVariantList errors() const;
+    QVariantMap gpuMemory() const;
+    // What the run toolbar says of a check's estimate (engine/gpu_estimate.h gpuEstimateJson): {} when it has no place, else
+    // {"text": "19 / 24 GB", "tone": "" | "warn" | "error", "tip": a sentence a place, "node": the path of the stage to show}.
+    // The place shown is the one that fits worst. `title` names a node by its path.
+    static QVariantMap gpuMemoryView(const QJsonObject &gpu, const std::function<QString(const QString &)> &title = {});
     QString lastStatus() const;
     QVariantMap remoteQuestion() const;
     QVariantMap downloadQuestion() const;
@@ -186,6 +196,7 @@ signals:
     void progressChanged();
     void runningNodesChanged();
     void errorsChanged();
+    void gpuMemoryChanged();
     void remoteQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();
@@ -257,6 +268,7 @@ private:
         int busy = 0;   // its runs waiting or active
         int epoch = 0;  // runs started, so an older check does not undo a run's states
         RunClock clock; // the last run's wall-clock time (#792)
+        QJsonObject gpu; // the last check's memory estimate (#602)
     };
 
     // Path ids and the level shown: a path's card (empty when the level has none for it), and
@@ -278,7 +290,7 @@ private:
     void noteWaiting();
     QString currentTab() const;
     void onEvent(const QString &run, const QJsonObject &event);
-    void onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors);
+    void onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu = {});
     void scheduleCheck(bool edit);
     void showTab();
     void show(const QString &tab, const QString &node);

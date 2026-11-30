@@ -107,7 +107,7 @@ QString suggestOnDisk(const QJsonObject &handle, const ModelLibrary &library, co
 // A resource type's kind as the family table names it: "fugue/model" is a checkpoint.
 QString familyKindOf(const QString &resourceType);
 
-// Whether a file's weights and `otherModelsMb`, with a fifth for working memory, fit `memoryMb`.
+// Whether a file's weights and `otherModelsMb`, with a fifth for working memory, fit `memoryMb` (MB are MiB throughout).
 bool fitsMemory(qint64 sizeBytes, qint64 otherModelsMb, qint64 memoryMb);
 
 } // namespace fugue
