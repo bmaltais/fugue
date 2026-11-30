@@ -273,6 +273,19 @@ private slots:
         QVERIFY(other.error.message.contains("the fake failed as asked"));
     }
 
+    // What the helper's models take once a job ended counts as free for the memory estimate (#602), from a failed job too: an
+    // out of memory may have freed the other models, and the figure before it would count them twice.
+    void whatTheHelperHoldsFollowsEveryEndedJob() {
+        auto helper = provider();
+        const qint64 before = HelperProvider::heldOnThisMachineMb();
+        QCOMPARE(run(*helper, encode({{"held_vram_mb", 12000}})).state, QStringLiteral("done"));
+        QCOMPARE(HelperProvider::heldOnThisMachineMb(), before + 12000);
+        QCOMPARE(run(*helper, encode({{"fail", "out_of_memory"}, {"held_vram_mb", 3000}})).state, QStringLiteral("error"));
+        QCOMPARE(HelperProvider::heldOnThisMachineMb(), before + 3000);
+        helper.reset(); // gone: nothing held
+        QCOMPARE(HelperProvider::heldOnThisMachineMb(), before);
+    }
+
     // The library asserts and aborts when a device allocation fails (the GPU's other helper holds the
     // memory): the job is out_of_memory, not an unexplained node_failed, and the next job starts a new helper.
     void aHelperThatDiesOfAFailedAllocationIsOutOfMemory() {

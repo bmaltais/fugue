@@ -167,13 +167,14 @@ HelperProvider::HelperProvider(const ProviderInstance &instance, StdioLaunch lau
 
 namespace {
 
+// Never destroyed: a provider that a static or the registry frees late in the exit still finds them.
 QMutex &heldLock() {
-    static QMutex mutex;
-    return mutex;
+    static auto *mutex = new QMutex;
+    return *mutex;
 }
 QHash<const void *, qint64> &heldByHelper() {
-    static QHash<const void *, qint64> held;
-    return held;
+    static auto *held = new QHash<const void *, qint64>;
+    return *held;
 }
 
 } // namespace
@@ -504,6 +505,9 @@ void HelperProvider::helperStatus(const QString &helperJob, const QJsonObject &m
     status.progress = message.value("progress").toDouble();
     status.stage = message.value("stage").toString();
     noteSpeed(m_jobs[id], message);
+    // What it keeps loaded once a job ended, failed or cancelled too (an out of memory may have freed the other models, #602).
+    if (message.contains("held_vram_mb"))
+        noteHeld(message.value("held_vram_mb").toInteger());
     // A frame of the sampling: a picture file the helper just wrote, read at once (it writes the next over it).
     if (const QString file = message.value("preview").toString(); !file.isEmpty()) {
         QFile frame(file);

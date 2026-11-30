@@ -525,7 +525,13 @@ void rememberPairedHelper(const ProviderInstance &instance, const Description &d
     if (file.open(QIODevice::ReadOnly))
         all = QJsonDocument::fromJson(file.readAll()).object();
     file.close();
-    if (all.value(instance.name).toObject() == entry)
+    // A helper that has run no job yet says no card: the one it said before is kept.
+    const QJsonObject before = all.value(instance.name).toObject();
+    if (before.value("address") == entry.value("address"))
+        for (const char *key : {"gpu", "gpu_total_bytes"})
+            if (!entry.contains(QLatin1String(key)) && before.contains(QLatin1String(key)))
+                entry.insert(QLatin1String(key), before.value(QLatin1String(key)));
+    if (before == entry)
         return;
     all.insert(instance.name, entry);
     QDir().mkpath(QFileInfo(file).path());

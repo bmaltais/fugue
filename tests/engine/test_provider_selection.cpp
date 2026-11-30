@@ -660,6 +660,10 @@ private slots:
         QCOMPARE(rememberedPairedHelper(host)->gpu, QStringLiteral("NVIDIA GB10"));
         QCOMPARE(rememberedPairedHelper(host)->gpuTotalBytes, std::optional<qint64>(128000000000));
         QVERIFY(!rememberedPairedHelper(host)->gpuFreeBytes);
+        // A helper started again says no card until it runs a job: the one it said before is kept.
+        rememberPairedHelper(host, said);
+        QCOMPARE(rememberedPairedHelper(host)->gpuTotalBytes, std::optional<qint64>(128000000000));
+        QCOMPARE(rememberedPairedHelper(host)->gpu, QStringLiteral("NVIDIA GB10"));
         // A handle with nested parts comes back whole: it is in the cache key.
         Description nested = said;
         nested.capabilities[0].models[0].handle = QJsonObject{{"name", "any"}, {"hash", "sha256:aa"}, {"parts", QJsonObject{{"loras", QJsonArray{"x"}}}}};

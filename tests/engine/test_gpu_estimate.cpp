@@ -200,6 +200,8 @@ private slots:
         QCOMPARE(kept.stages.last().heldMb, 5731 + 9771 + 321 + 64 + 1024 + kGpuRuntimeMb);
         work.last() = stage("restore", "image.restore", {file(GpuPart::Own, "seedvr2_7b_int8_convrot.safetensors", 8000000000)});
         QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 7629 + 1024 + kGpuRuntimeMb);
+        work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024)); // the restore's context ended with it
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
     }
 
     void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {

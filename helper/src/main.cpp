@@ -65,7 +65,7 @@
 // --serve reads one JSON line per operation on stdin, each with an "id" its reply echoes:
 //
 //   {"op": "submit", "capability", "params", "inputs", "output_dir", "preview"?}  -> {"job"}
-//   {"op": "status", "job"}    -> {"state", "progress", "stage", "error"?}
+//   {"op": "status", "job"}    -> {"state", "progress", "stage", "error"?, "held_vram_mb"? (once it ended, as stats)}
 //   {"op": "cancel", "job"}    -> {"state"}
 //   {"op": "result", "job"}    -> {"outputs": {NAME: {"path"} or a list of them}, "used", "stats"?}
 //                                 (stats: {"peak_vram_mb", "held_vram_mb"}: the device memory it held at its peak, and what its
@@ -1841,9 +1841,10 @@ public:
             // The GPU's own memory (#602), as the last job left it (the device is not asked here: on CUDA that makes a context): what a
             // workflow's estimate is compared with. held_bytes is what this helper's loaded models take, which it gives up for a run that
             // needs the room; no free_bytes when the device does not tell it. free_memory_bytes stays MemAvailable.
+            // Once a job ran (its context is there) the free memory is read now, as another program may have taken some since.
             if (const size_t total = g_held.total(); total > 0) {
                 described["gpu_memory"] = {{"total_bytes", total}, {"held_bytes", g_held.held()}};
-                if (const std::optional<size_t> free = g_held.free())
+                if (const std::optional<size_t> free = fugue_helper::knownFree(deviceMemory()))
                     described["gpu_memory"]["free_bytes"] = *free;
             }
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
@@ -2304,6 +2305,9 @@ private:
                     {"progress", job.state == "done" ? 1.0 : m_progress.count(id) ? m_progress.at(id) : 0.0}};
         if (!job.error.is_null())
             status["error"] = job.error;
+        // What the helper's models take now that it ended, as its result's stats say (#602): an error or a cancel has no result.
+        if (job.heldBytes && (job.state == "done" || job.state == "error" || job.state == "cancelled"))
+            status["held_vram_mb"] = *job.heldBytes / (1024 * 1024);
         return status;
     }
 
@@ -2570,6 +2574,7 @@ private:
             Job &job = m_jobs[id];
             m_running = nullptr;
             m_current.clear();
+            job.heldBytes = heldAfter; // whatever the outcome: a job that ran out of memory may have freed the other models
             if (job.cancel) {
                 job.state = "cancelled";
             } else if (reply.contains("error")) {
@@ -2578,7 +2583,6 @@ private:
             } else {
                 job.state = "done";
                 job.peakBytes = held;
-                job.heldBytes = heldAfter;
                 for (const json &output : reply["outputs"])
                     for (const auto &[name, path] : output.items()) {
                         json file{{"path", path}};

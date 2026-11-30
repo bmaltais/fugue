@@ -230,6 +230,8 @@ QList<GpuPlaceEstimate> estimateGpuMemory(const QList<GpuWork> &work, const QLis
                 for (const GpuFile &file : read)
                     here.loaded[fileKey(file)] = mbOf(heldBytes(file));
             stage.heldMb = loadedNow() + workMb + kGpuRuntimeMb;
+            if (restores(item.capability))
+                here = {}; // its context lives only as long as its job
         }
         if (!item.capability.isEmpty() && !item.files.isEmpty()) {
             // The job's context files, not its LoRAs, as HelperProvider::peakWork names a job.
