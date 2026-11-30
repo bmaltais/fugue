@@ -68,6 +68,16 @@ private slots:
         QCOMPARE(int(pictureRole(typeOf(manifest(category, extra)))), role);
     }
 
+    // The 3D View (spec 14.6) is in Image/Transform, but its face is its viewport: hidden, the face had no view to drag.
+    void aTypeWithAPointCloudOutputShowsItsViewportInAQuietCategory() {
+        QJsonObject m = manifest("Image/Transform");
+        m.insert("outputs", QJsonArray{QJsonObject{{"name", "view"}, {"type", "image"}},
+                                       QJsonObject{{"name", "points"}, {"type", "fugue/points"}}});
+        QCOMPARE(int(pictureRole(typeOf(m))), int(PictureRole::Result));
+        QVERIFY(showsPicture(PictureMode::Smart, pictureRole(typeOf(m)), false, PictureOverride::Default));
+        m.insert("picture", "never"); // the manifest still has the last word
+        QCOMPARE(int(pictureRole(typeOf(m))), int(PictureRole::Never));
+    }
     void aBadManifestKeyIsRefusedAndAGoodOneRoundTrips() {
         const Result<NodeType> bad = NodeType::fromJson(manifest("Basic", {{"picture", "sometimes"}}));
         QVERIFY(!bad.ok());

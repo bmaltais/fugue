@@ -1146,7 +1146,7 @@ search, versions, groups, caching, the canvas and workflows treat all tiers alik
 | `aliases` | no | Old ids this type answers to. |
 | `retired_inputs` | no | Names of inputs the type used to have. A saved value for one is ignored without an error or a notice (3.6). |
 | `sink` | no | Default false. |
-| `picture` | no | `always`, `result` or `never`: whether the node shows a picture on the canvas ([12.7](#127-inspection)). Absent: a sink is `always`, a type in `Image/Transform`, `Image/Adjust`, `Image/Mask` or `Image/Canvas` is `never`, anything else `result`. |
+| `picture` | no | `always`, `result` or `never`: whether the node shows a picture on the canvas ([12.7](#127-inspection)). Absent: a sink is `always`, a type with a `fugue/points` output `result` (its face is the 3D viewport, 14.6), a type in `Image/Transform`, `Image/Adjust`, `Image/Mask` or `Image/Canvas` is `never`, anything else `result`. |
 | `deterministic` | no | Default true. False adds the run id to the cache key. |
 | `runtime` | yes | See below. |
 | `inputs`, `outputs` | yes | Lists; may be empty. |
@@ -4284,10 +4284,10 @@ nodes that make or load a picture, and sinks), `sinks` (Sinks and inputs only: t
 or `all` (every node that has a picture, as before). A node type says what it is with the manifest key
 `picture` ([3.1](#31-node-types)): `always` (Preview, Save, Compare Images: shown in every mode but a hide), `result`
 (Load Image, Generate Image, Sampler, the decodes, Upscale with a model, and Crop and Paint Mask, whose
-frame and strokes are drawn on the picture: shown by Smart and All, and by Sinks only for a Load node, a
+frame and strokes are drawn on the picture, and the 3D View, whose face is its viewport: shown by Smart and All, and by Sinks only for a Load node, a
 type with a file input and no media input) or `never` (a transform that only changes the picture before it:
 Resize, Blur, Flip, Color Match, the mask nodes: shown by All only). Without the key the type's category
-decides. The node's **override**, `layout.nodes.<id>.picture` = `show` or `hide` (Show picture, Hide picture and
+decides, except that a type with a `fugue/points` output (a 3D view, 14.6) is `result` whatever its category. The node's **override**, `layout.nodes.<id>.picture` = `show` or `hide` (Show picture, Hide picture and
 Default picture in the Node menu and the node's right-click menu), wins over the mode. A group instance
 is a `result` node: it shows the image its group makes after a run (its first image output's inner node), and before any run, the image its face's file input names, as a Load Image does (a group that exposes a Load node's file is an input node for Sinks and inputs only). Where the picture is hidden the node
 has no picture slot and is shorter, and its thumbnail is not made (the run is told which nodes to skip,

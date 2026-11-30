@@ -11,6 +11,7 @@
 #include "engine/file_hashes.h"
 #include "engine/media.h"
 #include "engine/model_library.h"
+#include "engine/node_picture.h"
 #include "engine/paths.h"
 #include "engine/points_file.h"
 #include "engine/registry.h"
@@ -111,7 +112,17 @@ private slots:
         nodes::addBuiltinKernels(m_kernels);
         modelFile("vggt_fp16.onnx_data", kWeightsHash);
     }
+    // Each test starts with no kept cloud: the test's HOME stays between runs of the binary (build/test-home), so a cloud kept
+    // by the last run made a second run's first reconstruct a cache hit.
+    void init() { QDir(cacheDir() + "/points").removeRecursively(); }
 
+    // Its face is its viewport (spec 14.6), so the default picture mode shows it though the node is a transform: hidden,
+    // the canvas got no cloud for the face and the owner saw an empty node.
+    void itsFaceIsShownInTheDefaultPictureMode() {
+        const NodeType *type = m_registry.nodeType("fugue/view-3d");
+        QVERIFY(type);
+        QVERIFY(showsPicture(PictureMode::Smart, pictureRole(*type), isInputNode(*type), PictureOverride::Default));
+    }
     void asksTheHelperToReconstructThePhotoWithTheModel() {
         QCOMPARE(kernel().requirement(*m_registry.nodeType("fugue/view-3d"), {}).capability, QString("image.reconstruct"));
         const MediaHandle png = photo("png");
