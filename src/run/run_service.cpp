@@ -1,5 +1,6 @@
 #include "run/run_service.h"
 
+#include "engine/picture_identity.h"
 #include <algorithm>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -54,8 +55,8 @@ QJsonObject thumbnailOf(const QJsonObject &handle, const QString &dir) {
     const QString path = handle.value("path").toString();
     if (path.isEmpty())
         return {};
-    QString key = handle.value("hash").toString().section(':', -1);
-    if (key.isEmpty() || key.contains('/')) {
+    QString key = pictureIdentity(handle.value("hash").toString());
+    if (key.isEmpty()) {
         const QFileInfo info(path);
         key = QString::fromLatin1(
             QCryptographicHash::hash((path + QString::number(info.lastModified().toMSecsSinceEpoch()) + ':'

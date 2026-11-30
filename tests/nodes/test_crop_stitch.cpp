@@ -37,6 +37,8 @@
 #include "engine/paths.h"
 #include "engine/port_type.h"
 #include "engine/media.h"
+#include "engine/picture_identity.h"
+#include "engine/result_cache.h"
 #include "engine/registry.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
@@ -427,6 +429,36 @@ private slots:
         QCOMPARE(sha256Hex(first), sha256Hex(handleOf(original, mask)));
         QVERIFY(handleOf(bench.save("other.png", picture(300, 200, 2)), mask) != first);
         QVERIFY(handleOf(original, bench.save("mask2.png", rectMask(300, 200, 100, 80, 41, 30))) != first);
+    }
+
+    // Crop's `source` (spec 12.7): a picture other than the one the frame was set for comes out whole, in the same run.
+    void cropTakesAnotherPictureWhole() {
+        Bench bench;
+        const MediaHandle image = bench.save("a.png", picture(100, 60));
+        const QString identity = pictureIdentity(image.hash());
+        QVERIFY(!identity.isEmpty());
+        const auto size = [&](const QString &source) {
+            const Result<Values> out = bench.run("fugue/crop", {{"image", Value(image)}, {"x", Value(10)}, {"y", Value(5)},
+                                                                  {"width", Value(40)}, {"height", Value(30)}, {"source", Value(source)}});
+            if (!out.ok())
+                return QSize();
+            const Result<Pixels> pixels = pixelsOf(out.value().value("image"), "image");
+            return pixels.ok() ? QSize(pixels.value().width, pixels.value().height) : QSize();
+        };
+        QCOMPARE(size(identity), QSize(40, 30));          // the same picture: the cut
+        QCOMPARE(size(QString()), QSize(40, 30));         // no source (a first picture, an old workflow): the cut
+        QCOMPARE(size(QString(64, QLatin1Char('0'))), QSize(100, 60)); // another picture: all of it
+    }
+
+    void cropsSourceIsPartOfTheCacheKey() {
+        KeyParts parts;
+        parts.type = "fugue/crop";
+        parts.version = Version{1, 1, 0};
+        parts.pack = "fugue";
+        parts.inputs = QJsonObject{{"source", "aaa"}};
+        KeyParts other = parts;
+        other.inputs = QJsonObject{{"source", "bbb"}};
+        QVERIFY(cacheKey(parts) != cacheKey(other));
     }
 
     void cropToMaskRefusesAnEmptyMask() {
