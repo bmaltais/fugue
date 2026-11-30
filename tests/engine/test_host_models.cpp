@@ -534,6 +534,7 @@ private:
     struct UploadScript {
         QByteArray received;
         QJsonObject beginBody;
+        QJsonObject endBody; // the end names the file it ends: the host answers done only for that name
         int chunks = 0;
         int loseChunk = 0;      // the n-th chunk (1-based) answers 502 once
         bool cancelled = false;
@@ -560,10 +561,11 @@ private:
             return HttpResponse{200, json({{"received", script->received.size()}})};
         });
         m_host.on("POST", "/fugue/v1/upload_status", [script](const HttpRequest &) { return HttpResponse{200, json({{"state", "receiving"}, {"received", script->received.size()}})}; });
-        m_host.on("POST", "/fugue/v1/upload_end", [script](const HttpRequest &) {
+        m_host.on("POST", "/fugue/v1/upload_end", [script](const HttpRequest &request) {
+            script->endBody = QJsonDocument::fromJson(request.body).object();
             if (!script->endCode.isEmpty())
                 return HttpResponse{400, json({{"error", QJsonObject{{"code", script->endCode}, {"message", "the bytes sent hash to another sha256"}}}})};
-            return HttpResponse{200, json({{"state", "done"}, {"size", script->received.size()}})};
+            return HttpResponse{200, json({{"state", "done"}, {"name", script->endBody.value("name")}, {"size", script->received.size()}})};
         });
         m_host.on("POST", "/fugue/v1/upload_cancel", [script](const HttpRequest &) {
             script->cancelled = true;
@@ -630,6 +632,7 @@ private slots:
         const Errors errors = uploadOnHost(instance(), job, [&](qint64 sent, qint64 total) { got << sent; QCOMPARE(total, qint64(10000)); }, [] { return false; }, reach(), 20, &kept);
         QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().message));
         QCOMPARE(script->received, bytes);
+        QCOMPARE(script->endBody.value("name").toString(), QStringLiteral("loras/mine.safetensors"));
         QCOMPARE(script->beginBody.value("kind").toString(), QStringLiteral("model"));
         QCOMPARE(script->beginBody.value("name").toString(), QStringLiteral("loras/mine.safetensors"));
         QCOMPARE(script->beginBody.value("sha256").toString(), kHash); // bare hex

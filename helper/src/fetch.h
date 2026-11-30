@@ -480,45 +480,49 @@ public:
     // The helper serves the upload routes (the blob folder is usable): `models` says so only then.
     void setUploadsServed(bool served) { m_uploadsServed = served; }
     void dropUploadPart(const std::string &sha) { removeFile(uploadPart(sha)); }
-    // The name of a file this cache took of this content, when it is in place (an upload_end whose answer was lost asks again).
-    std::string placedName(const std::string &sha, uint64_t &size) {
+    // Whether this cache has a file of this content in place at exactly `name` (an upload_end whose answer was lost asks again); its size in `size`.
+    bool placedAt(const std::string &sha, const std::string &name, uint64_t &size) {
         std::lock_guard<std::mutex> lock(m_manifestMutex);
-        for (const auto &[name, entry] : m_manifest) {
-            std::error_code ec;
-            if (entry.first == sha && fs::is_regular_file(m_config.cache / name, ec) && fs::file_size(m_config.cache / name, ec) == entry.second) {
-                size = entry.second;
-                return name;
-            }
-        }
-        return {};
-    }
-    // Copies `from` to a new file `to` and fsyncs it; false on any failure (nothing kept in `to` is trusted then).
-    static bool copyDurably(const fs::path &from, const fs::path &to, uint64_t size) {
-        std::ifstream in(from, std::ios::binary);
-        const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (!in || fd < 0) {
-            if (fd >= 0)
-                ::close(fd);
+        const auto entry = m_manifest.find(name);
+        std::error_code ec;
+        if (entry == m_manifest.end() || entry->second.first != sha || !fs::is_regular_file(m_config.cache / name, ec) ||
+            fs::file_size(m_config.cache / name, ec) != entry->second.second)
             return false;
+        size = entry->second.second;
+        return true;
+    }
+    // Called before room is made for a download or an upload, so uploads that have gone quiet give back the room they were promised.
+    void setRoomHook(std::function<void()> hook) { m_roomHook = std::move(hook); }
+    // An upload that gave its room back asks for what it still has to send (false: no room now; its part stays).
+    bool reclaimRoom(const std::string &name, uint64_t need, uint64_t &owed) { return makeRoomReserved(need, m_config.cache / name, owed); }
+    // Moves `from` to `to` without ever replacing a file: 0, or an errno (EEXIST: the name is taken; EXDEV: another file system). RENAME_NOREPLACE;
+    // else a hard link and an unlink; else, on a file system with neither, a check and a plain rename, with the check and the rename under one lock so
+    // this helper's own writers (a fetch and an upload) cannot both pass the check.
+    int placeNoReplace(const fs::path &from, const fs::path &to) {
+        std::lock_guard<std::mutex> lock(m_placeMutex);
+        if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
+            return 0;
+        int why = errno;
+        if (why != EINVAL && why != ENOSYS && why != ENOTSUP)
+            return why;
+        if (::link(from.c_str(), to.c_str()) == 0) {
+            ::unlink(from.c_str());
+            return 0;
         }
-        std::vector<char> buffer(4u << 20);
-        uint64_t copied = 0;
-        bool ok = true;
-        while (ok && in) {
-            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-            const auto got = static_cast<size_t>(in.gcount());
-            for (size_t done = 0; ok && done < got;) {
-                const ssize_t wrote = ::write(fd, buffer.data() + done, got - done);
-                if (wrote < 0 && errno == EINTR)
-                    continue;
-                ok = wrote > 0;
-                done += ok ? static_cast<size_t>(wrote) : 0;
-            }
-            copied += got;
+        why = errno;
+        if (why == EXDEV || why == EEXIST)
+            return why;
+        std::error_code ec; // no hard links here either
+        if (fs::exists(fs::symlink_status(to, ec)))
+            return EEXIST;
+        return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+    }
+    // The folder's entry for a file just renamed, on the disk.
+    static void syncDirOf(const fs::path &file) {
+        if (const int dir = ::open(file.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); dir >= 0) {
+            ::fsync(dir);
+            ::close(dir);
         }
-        ok = ok && ::fsync(fd) == 0;
-        ok = ::close(fd) == 0 && ok;
-        return ok && copied == size;
     }
     // The whole part, size and hash checked by the caller: moved to `name`, remembered like a fetched file (listed, resolved, evicted).
     // {} or the error's code and message.
@@ -530,40 +534,14 @@ public:
         if (fs::exists(fs::symlink_status(target, ec)))
             return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
         fs::create_directories(target.parent_path(), ec);
-        // Never over a file: the name is taken or it is not (RENAME_NOREPLACE, else a link and an unlink, which also refuse a name in use).
-        int rc = ::renameat2(AT_FDCWD, part.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
-        int why = rc == 0 ? 0 : errno;
-        if (rc != 0 && (why == EINVAL || why == ENOSYS || why == ENOTSUP)) { // a file system without it
-            rc = ::link(part.c_str(), target.c_str());
-            why = rc == 0 ? 0 : errno;
-            if (rc == 0)
-                ::unlink(part.c_str());
-        }
-        if (rc != 0 && why == EXDEV) { // the folder is another mount than .parts: copy beside the target, then place it the same way
-            const fs::path temp = target.parent_path() / (".up-" + sha + ".tmp");
-            if (!copyDurably(part, temp, size)) {
-                fs::remove(temp, ec);
-                return {"upload_failed", "cannot copy the file into place (disk full?); the received file is kept, send the end again"};
-            }
-            rc = ::renameat2(AT_FDCWD, temp.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
-            why = rc == 0 ? 0 : errno;
-            if (rc != 0 && (why == EINVAL || why == ENOSYS || why == ENOTSUP)) {
-                rc = ::link(temp.c_str(), target.c_str());
-                why = rc == 0 ? 0 : errno;
-            }
-            fs::remove(temp, ec);
-            if (rc == 0)
-                fs::remove(part, ec);
-        }
-        if (rc != 0) {
-            if (why == EEXIST)
-                return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
+        const int why = placeNoReplace(part, target);
+        if (why == EEXIST)
+            return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
+        if (why == EXDEV) // nothing is copied: a copy would be bytes nobody reserved room for, and a half-copied file under a name
+            return {"upload_failed", fs::path(name).parent_path().string() + " is on another file system than the cache; the received part is kept"};
+        if (why != 0)
             return {"upload_failed", "cannot move the file into place: " + std::string(std::strerror(why)) + "; the received file is kept, send the end again"};
-        }
-        if (const int dir = ::open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); dir >= 0) { // the rename itself on the disk
-            ::fsync(dir);
-            ::close(dir);
-        }
+        syncDirOf(target);
         struct timespec now[2] = {{0, UTIME_NOW}, {0, UTIME_NOW}}; // the newest in the eviction order
         ::utimensat(AT_FDCWD, target.c_str(), now, 0);
         remember(name, sha, size);
@@ -743,7 +721,14 @@ private:
             std::ofstream out(temp, std::ios::binary | std::ios::trunc);
             out << doc.dump(1) << "\n";
             out.flush();
+            out.close();
             written = static_cast<bool>(out); // a full disk must not put a cut file over the manifest
+        }
+        if (written) {
+            const int fd = ::open(temp.c_str(), O_RDONLY | O_CLOEXEC);
+            written = fd >= 0 && ::fsync(fd) == 0;
+            if (fd >= 0)
+                ::close(fd);
         }
         std::error_code ec;
         if (written)
@@ -854,6 +839,8 @@ private:
     // makeRoom, and the room is then reserved for the caller (m_reserved) in the same step, so two downloads or uploads that begin together
     // cannot both be promised the same free bytes. `owed` is the caller's own reservation: released as its bytes arrive (settle) or at its end.
     bool makeRoomReserved(uint64_t need, const fs::path &keep, uint64_t &owed) {
+        if (m_roomHook)
+            m_roomHook();
         std::lock_guard<std::mutex> one(m_roomMutex);
         if (!makeRoom(need, keep))
             return false;
@@ -1100,11 +1087,11 @@ private:
         const std::string got = hash.hex(); // once
         if (got != fetch.sha)
             return fail("fetch_hash_mismatch", "the downloaded file's sha256 is " + got + ", not the " + fetch.sha + " asked for; it was discarded");
-        if (fs::exists(target, ec))
+        if (const int why = placeNoReplace(part, target); why == EEXIST)
             return fail("fetch_exists", "another file is at " + fetch.name + " already; it is not replaced");
-        fs::rename(part, target, ec);
-        if (ec)
-            return fail("fetch_failed", "cannot move the file into place: " + ec.message());
+        else if (why != 0)
+            return fail("fetch_failed", "cannot move the file into place: " + std::string(std::strerror(why)));
+        syncDirOf(target);
         struct timespec now[2] = {{0, UTIME_NOW}, {0, UTIME_NOW}}; // the newest in the eviction order
         ::utimensat(AT_FDCWD, target.c_str(), now, 0);
         remember(fetch.name, fetch.sha, fetch.size);
@@ -1296,6 +1283,8 @@ private:
     fs::path m_canonCache;
     std::atomic<uint64_t> m_used{0};
     std::atomic<uint64_t> m_reserved{0}; // bytes the open downloads and uploads still have to write (freeBytes counts them as taken)
+    std::function<void()> m_roomHook;
+    std::mutex m_placeMutex;             // the check and the rename of a file without RENAME_NOREPLACE are one step
     std::mutex m_roomMutex;              // makeRoom and the reservation that follows are one step
     std::atomic<bool> m_uploadsServed{false}; // the helper serves the upload routes (blob folder usable)
     std::mutex m_manifestMutex;

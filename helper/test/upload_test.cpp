@@ -456,31 +456,62 @@ int main() {
     }
     {
         // The room an open upload still owes is reserved: two begun together cannot both be promised the same free bytes (#756); an end
-        // whose answer was lost answers done again; a cancel drops a part that no open upload owns.
+        // whose answer was lost answers done again, for the name it was asked with only; a cancel drops a part that no open upload owns; an
+        // upload that goes quiet gives its room back, and asks for it again with its next chunk.
         TempDir dir;
         FetchConfig fetchConfig;
         fetchConfig.cache = dir.path / "cache";
         fetchConfig.reserveBytes = 0;
         fetchConfig.maxBytes = 10000;
         Fetcher fetcher(fetchConfig);
-        ModelUploads models(fetcher, 4096, 4);
+        ModelUploads models(fetcher, 4096, 4, std::chrono::seconds(1));
         const auto begin = [&](const std::string &sha, size_t size, const std::string &name) {
             return models.begin({{"sha256", sha}, {"size", size}, {"kind", "model"}, {"name", name}});
         };
+        const auto chunk = [&](const std::string &sha, uint64_t at, const std::string &bytes) { return models.chunk("model-" + shaOf(sha), std::to_string(at), bytes); };
         const std::string a = bytesOf(6000, 'a'), b = bytesOf(6000, 'b');
         expect(begin(shaOf(a), 6000, "loras/a.safetensors").value("state", "") == "receiving", "the first upload is promised its room");
         expect(code(begin(shaOf(b), 6000, "loras/b.safetensors")) == "upload_quota", "the second is not promised the same bytes");
-        models.chunk("model-" + shaOf(a), "0", a.substr(0, 4096));
-        models.chunk("model-" + shaOf(a), "4096", a.substr(4096));
-        expect(models.end({{"id", "model-" + shaOf(a)}}).value("state", "") == "done", "the first ends");
-        expect(models.end({{"id", "model-" + shaOf(a)}}).value("state", "") == "done", "an end asked again answers done");
+        chunk(a, 0, a.substr(0, 4096));
+        chunk(a, 4096, a.substr(4096));
+        expect(models.end({{"id", "model-" + shaOf(a)}, {"name", "loras/a.safetensors"}}).value("state", "") == "done", "the first ends");
+        expect(models.end({{"id", "model-" + shaOf(a)}, {"name", "loras/a.safetensors"}}).value("state", "") == "done", "an end asked again answers done");
+        expect(code(models.end({{"id", "model-" + shaOf(a)}, {"name", "loras/other.safetensors"}})) == "input_invalid" && code(models.end({{"id", "model-" + shaOf(a)}})) == "input_invalid",
+               "... only at the name it was asked with");
         expect(begin(shaOf(b), 4000, "loras/b.safetensors").value("state", "") == "receiving", "what the first owed is given back");
         expect(models.cancel({{"id", "model-" + shaOf(b)}}).value("state", "") == "cancelled", "cancel");
         // A part left by an upload nobody has open (a restart, a lost slot): a cancel drops it.
         std::ofstream(fetcher.uploadPart(shaOf(b)), std::ios::binary) << std::string(100, 'x');
         expect(models.cancel({{"id", "model-" + shaOf(b)}}).value("state", "") == "cancelled" && !fs::exists(fetcher.uploadPart(shaOf(b))), "a cancel drops a part no open upload owns");
-        // A file that cannot fit even with every removable file gone removes nothing.
-        expect(code(begin(shaOf(a), 9999999, "loras/huge.safetensors")) == "upload_quota" && fs::exists(fetchConfig.cache / "loras/a.safetensors"), "a size that cannot fit evicts nothing");
+        // A size under the quota that cannot fit even with every removable file gone (a: 6000 is cached, 3500 is owed to an open upload) evicts nothing.
+        const std::string c = bytesOf(3500, 'c'), big = bytesOf(9500, 'g');
+        expect(begin(shaOf(c), 3500, "loras/c.safetensors").value("state", "") == "receiving", "an upload owes 3500");
+        expect(code(begin(shaOf(big), 9500, "loras/big.safetensors")) == "upload_quota" && fs::exists(fetchConfig.cache / "loras/a.safetensors"), "a size that cannot fit evicts nothing");
+        models.cancel({{"id", "model-" + shaOf(c)}});
+    }
+    {
+        // An upload that went quiet (a dropped tunnel, a client that gave up) does not keep its room for ever: after idleSlot another begin may
+        // take it; the quiet one's next chunk asks again, is refused while the room is gone, and its part stays for a later resume.
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 10000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 4, std::chrono::milliseconds(150));
+        const std::string x = bytesOf(8000, 'x'), y = bytesOf(5000, 'y');
+        const auto begin = [&](const std::string &bytes, const std::string &name) {
+            return models.begin({{"sha256", shaOf(bytes)}, {"size", bytes.size()}, {"kind", "model"}, {"name", name}});
+        };
+        expect(begin(x, "loras/x.safetensors").value("state", "") == "receiving", "x begins");
+        expect(!models.chunk("model-" + shaOf(x), "0", x.substr(0, 4096)).contains("error"), "x sends one chunk and goes quiet");
+        expect(code(begin(y, "loras/y.safetensors")) == "upload_quota", "while x is not idle its room is kept");
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        expect(begin(y, "loras/y.safetensors").value("state", "") == "receiving", "a begin that fits only after the release succeeds");
+        expect(code(models.chunk("model-" + shaOf(x), "4096", x.substr(4096, 4096))) == "upload_quota" && fs::file_size(fetcher.uploadPart(shaOf(x))) == 4096,
+               "x asks again, is refused, and its part stays");
+        models.cancel({{"id", "model-" + shaOf(y)}});
+        expect(!models.chunk("model-" + shaOf(x), "4096", x.substr(4096, 4096)).contains("error"), "with the room back, x goes on from where it was");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

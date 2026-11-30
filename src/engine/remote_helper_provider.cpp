@@ -933,11 +933,13 @@ void RemoteHelperProvider::modelResume(const std::shared_ptr<ModelSend> &send) {
 }
 
 void RemoteHelperProvider::modelEnd(const std::shared_ptr<ModelSend> &send) {
-    post(QStringLiteral("upload_end"), QJsonObject{{"id", send->id}}, [send](const Result<QJsonObject> &answer) {
+    post(QStringLiteral("upload_end"), QJsonObject{{"id", send->id}, {"name", send->name}}, [this, send](const Result<QJsonObject> &answer) {
         if (send->finished || send->stopping)
             return;
         if (!answer)
             return send->end(Result<Nothing>(answer.errors()));
+        if (answer->value("name").toString() != send->name)
+            return send->end(Result<Nothing>(makeError(QStringLiteral("upload_failed"), QStringLiteral("%1 did not keep %2 under its name after the upload.").arg(m_options.where, send->name))));
         send->progress(send->size);
         send->end(Result<Nothing>(Nothing{}));
     });

@@ -39,8 +39,12 @@ class ModelUploads : public ModelUploadApi {
 public:
     static constexpr const char *kPrefix = "model-";
 
-    explicit ModelUploads(Fetcher &fetcher, uint64_t chunkMost = 32ull << 20, size_t openMost = 2, std::chrono::seconds idleSlot = std::chrono::seconds(120))
-        : m_fetcher(fetcher), m_chunkMost(chunkMost), m_openMost(openMost), m_idleSlot(idleSlot) {}
+    explicit ModelUploads(Fetcher &fetcher, uint64_t chunkMost = 32ull << 20, size_t openMost = 2, std::chrono::milliseconds idleSlot = std::chrono::seconds(120))
+        : m_fetcher(fetcher), m_chunkMost(chunkMost), m_openMost(openMost), m_idleSlot(idleSlot) {
+        // Before room is made for anything: an upload no request has touched for idleSlot gives its promised room back (its part stays).
+        m_fetcher.setRoomHook([this] { releaseIdle(); });
+    }
+    ~ModelUploads() { m_fetcher.setRoomHook({}); }
 
     bool enabled() const { return m_fetcher.uploadsEnabled(); }
     bool owns(const std::string &id) const override { return id.compare(0, 6, kPrefix) == 0; }
@@ -124,11 +128,22 @@ public:
         std::lock_guard<std::mutex> one(upload->mutex);
         if (upload->gone)
             return noUpload(id);
+        touch(upload); // before anything that makes room: this upload is not idle
+        struct Working { // releaseIdle never looks at an upload whose chunk is in hand (the mutex is this thread's own)
+            std::atomic<bool> &flag;
+            explicit Working(std::atomic<bool> &f) : flag(f) { flag = true; }
+            ~Working() { flag = false; }
+        } working(upload->working);
         const uint64_t received = upload->received;
         if (offset != received)
             return error("upload_offset", "the chunk starts at " + std::to_string(offset) + " but " + std::to_string(received) + " bytes are here; go on from there");
         if (received + bytes.size() > upload->size)
             return error("upload_size", "the chunk goes past the " + std::to_string(upload->size) + " bytes begun with");
+        if (upload->released) { // it was quiet and gave its room back: it asks for what is still to send
+            if (!m_fetcher.reclaimRoom(upload->name, upload->size - received, upload->owed))
+                return error("upload_quota", "the room for this upload was given to others while it was quiet; the part is kept, begin again when there is room");
+            upload->released = false;
+        }
         const fs::path part = m_fetcher.uploadPart(upload->sha);
         if (!appendTo(part, bytes)) {
             std::error_code ec;
@@ -151,31 +166,38 @@ public:
 
     json end(const json &body) override {
         const std::string id = body.value("id", std::string());
+        const std::string asked = body.contains("name") && body["name"].is_string() ? body["name"].get<std::string>() : std::string();
         const std::shared_ptr<Upload> upload = find(id);
-        if (!upload) { // ended already (its answer was lost): the file is in place with that content
+        if (!upload) { // ended already (its answer was lost): done only when the file is in place with that content at the very name asked
             const std::string sha = owns(id) ? digestOf(id.substr(6)) : std::string();
             uint64_t size = 0;
-            if (!sha.empty()) {
-                const std::string name = m_fetcher.placedName(sha, size);
-                if (!name.empty())
-                    return {{"id", id}, {"state", "done"}, {"name", name}, {"size", size}};
-            }
+            if (!sha.empty() && !asked.empty() && m_fetcher.placedAt(sha, asked, size))
+                return {{"id", id}, {"state", "done"}, {"name", asked}, {"size", size}};
             return noUpload(id);
         }
-        std::lock_guard<std::mutex> one(upload->mutex);
-        if (upload->gone)
+        std::lock_guard<std::mutex> one(upload->mutex); // a begin or an end that comes while it is being placed waits here
+        if (upload->gone) { // placed (or refused) by the end that held the mutex before this one
+            uint64_t size = 0;
+            if (!asked.empty() && m_fetcher.placedAt(upload->sha, asked, size))
+                return {{"id", id}, {"state", "done"}, {"name", asked}, {"size", size}};
             return noUpload(id);
+        }
+        if (!asked.empty() && asked != upload->name)
+            return error("input_invalid", "this upload is of " + upload->name + ", not " + asked);
         if (upload->received != upload->size)
             return error("upload_incomplete", std::to_string(upload->received) + " of " + std::to_string(upload->size) + " bytes are here");
         const std::string got = upload->hash.hex();
         const fs::path part = m_fetcher.uploadPart(upload->sha);
         syncFile(part); // on the disk before it is a model a job may read
-        drop(upload);
         if (got != upload->sha || fileBytes(part) != upload->size) {
+            drop(upload);
             m_fetcher.dropUploadPart(upload->sha);
             return error("upload_hash_mismatch", "the bytes sent hash to " + got + ", not " + upload->sha + "; the upload is removed, send it again");
         }
-        if (const auto failed = m_fetcher.placeUpload(upload->name, upload->sha, upload->size); !failed.first.empty()) {
+        // The upload stays in the map while the file is placed, under its mutex: nothing else starts a second attempt on it.
+        const auto failed = m_fetcher.placeUpload(upload->name, upload->sha, upload->size);
+        drop(upload);
+        if (!failed.first.empty()) {
             // A name taken or a bad name will not pass: the part goes. Anything else (a full disk, a mount) may: the whole part stays, and
             // begin and end again place it without sending a byte.
             if (failed.first == "fetch_exists" || failed.first == "input_invalid")
@@ -213,6 +235,8 @@ private:
         Sha256 hash;
         std::chrono::steady_clock::time_point touched;
         bool gone = false;
+        std::atomic<bool> working{false}; // a chunk is being taken
+        bool released = false; // its promised room was given back while it was quiet
     };
 
     static json error(const std::string &code, const std::string &message) { return {{"error", {{"code", code}, {"message", message}}}}; }
@@ -270,6 +294,19 @@ private:
         }
         return left == 0;
     }
+    void releaseIdle() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto &[id, upload] : m_uploads) {
+            if (upload->released || upload->working || now - upload->touched < m_idleSlot)
+                continue;
+            std::unique_lock<std::mutex> one(upload->mutex, std::try_to_lock);
+            if (!one.owns_lock())
+                continue; // a chunk is being written
+            m_fetcher.releaseOwed(upload->owed);
+            upload->released = true;
+        }
+    }
     std::shared_ptr<Upload> find(const std::string &id) {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto found = m_uploads.find(id);
@@ -306,7 +343,7 @@ private:
     Fetcher &m_fetcher;
     uint64_t m_chunkMost;
     size_t m_openMost;
-    std::chrono::seconds m_idleSlot;
+    std::chrono::milliseconds m_idleSlot;
     std::mutex m_mutex;
     std::map<std::string, std::shared_ptr<Upload>> m_uploads; // by id, "model-<sha256>"
 };
