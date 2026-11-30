@@ -226,6 +226,11 @@ public:
         const Result<Pixels> image = pixelsOf(context.input("image"), "image");
         if (!image.ok())
             return Result<Values>(image.errors());
+        // No reference (unlinked, or empty from upstream; 1.2.0): the picture goes through as it is, and a warning says so.
+        if (!context.input("reference").isMedia())
+            return Result<Values>(Values{{"image", context.input("image")}},
+                                  Errors{warning(makeInputError(QStringLiteral("no_reference"), QStringLiteral("reference"),
+                                                                QStringLiteral("No reference picture, so the colors were left as they are.")))});
         const Result<Pixels> reference = pixelsOf(context.input("reference"), "reference");
         if (!reference.ok())
             return Result<Values>(reference.errors());

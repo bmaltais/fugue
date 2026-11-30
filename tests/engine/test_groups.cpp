@@ -236,6 +236,40 @@ private slots:
         QVERIFY(groupFace(doc, r, "local/none").id.isEmpty());
     }
 
+    // An exposed input takes the inner input's `optional`, and an instance that leaves it unset compiles: the inner
+    // node gets no value for it (an optional input counts as absent, 3.2), and a required one still fails (Color Match's
+    // optional reference, 1.2.0, in a group such as the 3d-view template's Fill Holes).
+    void anUnsetExposedInputIsOptionalWhenTheInnerOneIs() {
+        Registry r = registry();
+        const Errors added = r.addManifest(json(
+            "{'manifest': 1, 'id': 'fugue/match', 'version': '1.0.0', 'name': 'Match', 'runtime': {'kind': 'builtin'},"
+            " 'inputs': [{'name': 'image', 'type': 'image'}, {'name': 'reference', 'type': 'image', 'optional': true}],"
+            " 'outputs': [{'name': 'image', 'type': 'image'}]}"));
+        QVERIFY2(!hasErrors(added), qPrintable(dump(added)));
+        const Document doc = document(
+            "{'fugue': 1, 'graph': {'nodes': {"
+            " 'gen': {'type': 'fugue/generate', 'version': '1.0.0', 'inputs': {'prompt': 'a fox'}},"
+            " 'fill': {'type': 'local/fill', 'version': '1.0.0', 'inputs': {'image': {'from': 'gen.image'}}},"
+            " 'save': {'type': 'fugue/save', 'version': '1.0.0', 'inputs': {'image': {'from': 'fill.image'}}}}},"
+            " 'groups': {'local/fill': {'name': 'Fill', 'version': '1.0.0',"
+            "   'inputs': [{'name': 'image', 'targets': ['match.image']}, {'name': 'reference', 'targets': ['match.reference']}],"
+            "   'outputs': [{'name': 'image', 'from': 'match.image'}],"
+            "   'nodes': {'match': {'type': 'fugue/match', 'version': '1.0.0', 'inputs': {}}}}}}");
+        const NodeType face = groupFace(doc, r, "local/fill");
+        QVERIFY(face.input("reference") && face.input("image"));
+        QVERIFY(face.input("reference")->optional);
+        QVERIFY(!face.input("image")->optional);
+        const Compilation compiled = compile(doc, r);
+        QVERIFY2(compiled.ok(), qPrintable(dump(compiled.errors())));
+        const QJsonObject match = compiled->toJson().value("nodes").toObject().value("fill/match").toObject();
+        QVERIFY(!match.isEmpty());
+        QVERIFY(!match.value("inputs").toObject().contains("reference"));
+        // Leave the required one unset instead: still refused, at the instance.
+        Document bad = doc;
+        bad.graph.nodes["fill"].inputs.remove("image");
+        QVERIFY(!compile(bad, r).ok());
+    }
+
     void exposingChecksTheTargetAndOneToManyChecksTheType() {
         const Registry r = registry();
         Result<GroupMade> made = makeGroup(document(graph), {"gen", "gen2"}, r);

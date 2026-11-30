@@ -386,6 +386,26 @@ private slots:
         QCOMPARE(bad.errors().value(0).input, QString("luminance"));
     }
 
+    void noReferencePassesThePictureThrough() {
+        const Pixels reference = pattern(16, 16, 40);
+        const Pixels image = shifted(reference);
+        const Value picture(handleOf(image));
+        for (const char *method : {"reinhard", "match-color"}) {
+            const Result<Values> none = run({{"image", picture}, {"strength", 1.0}, {"method", method}});
+            QVERIFY(none.ok());
+            QCOMPARE(pixelsFrom(none.value().value("image").media()).data, image.data);
+            QCOMPARE(none.warnings().size(), 1);
+            QCOMPARE(none.warnings().value(0).code, QString("no_reference"));
+            // An empty value, as an empty upstream output gives, is the same as an unlinked input.
+            QVERIFY(run({{"image", picture}, {"reference", Value()}, {"strength", 1.0}, {"method", method}}).ok());
+        }
+        // With a reference nothing changed: the same pixels as the plain function, and no warning.
+        const Result<Values> with = run({{"image", picture}, {"reference", Value(handleOf(reference))}, {"strength", 1.0}});
+        QVERIFY(with.ok());
+        QVERIFY(with.warnings().isEmpty());
+        QVERIFY(maxDiff(pixelsFrom(with.value().value("image").media()), nodes::colorMatch(image, reference, nullptr, 1.0f)) < 1e-5f);
+    }
+
     void theManifestHasTheDesignsPorts() {
         Registry registry;
         nodes::addBuiltinNodeTypes(registry);
@@ -394,12 +414,12 @@ private slots:
         QVERIFY(m_kernels.node("fugue/color-match"));
         for (const InputSpec &input : type->inputs) {
             QCOMPARE(input.role == "mask", input.name == "mask");
-            QCOMPARE(input.optional, input.name == "mask");
+            QCOMPARE(input.optional, input.name == "mask" || input.name == "reference");
             if (input.name == "strength")
                 QCOMPARE(input.defaultValue.toDouble(), 1.0);
         }
         QCOMPARE(type->inputs.size(), 8); // 1.1.0 added method, luminance, color_intensity and neutralize (#555)
-        QCOMPARE(type->version.toString(), QString("1.1.0"));
+        QCOMPARE(type->version.toString(), QString("1.2.0")); // 1.2.0: reference is optional
     }
 };
 
