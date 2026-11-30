@@ -259,6 +259,9 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     connect(m_canvas, &CanvasModel::itemChanged, this, [this](const QString &node) { show(m_shownTab, keyFor(node)); });
     connect(m_canvas, &CanvasModel::documentReset, this, &CanvasRuns::showTab);
     connect(m_workflows, &Workflows::currentChanged, this, &CanvasRuns::showTab);
+    // A closed tab keeps no mark; the tabs opened, closed or moved change the map.
+    connect(m_workflows, &Workflows::tabClosed, this, [this](const QString &id) { m_endedMark.remove(id); });
+    connect(m_workflows, &Workflows::tabsChanged, this, &CanvasRuns::noteTabStates);
     showTab();
 }
 
@@ -547,6 +550,7 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     TabRuns &runs = m_tabs[tab];
     ++runs.busy;
     ++runs.epoch;
+    m_endedMark.remove(tab); // the last run's mark goes with the next one's start
     // A new run starts without the last one's errors.
     runs.errors.clear();
     runs.checkErrors.clear(); // and without the last check's: the next check lists what is still wrong
@@ -565,6 +569,7 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
         emit errorsChanged();
     setContext();
     emit changed();
+    noteTabStates();
     return id;
 }
 
@@ -894,6 +899,15 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
 
 void CanvasRuns::showTab() {
     m_shownTab = currentTab();
+    m_endedMark.remove(m_shownTab); // viewed: its done and failed marks have been seen
+    // A node that waited in a document since replaced is no longer a waiting one: the tab's mark, read from these states once it is in the
+    // background, must not outlive the nodes it was about.
+    {
+        const Document whole = m_canvas->document();
+        for (auto it = m_tabs[m_shownTab].nodes.begin(); it != m_tabs[m_shownTab].nodes.end(); ++it)
+            if (it->state == QLatin1String("waiting") && !whole.graph.nodes.contains(topOf(it.key())))
+                it->state = QStringLiteral("stale");
+    }
     noteRunsOn();
     readNodes();
     // The cards made already asked with the last tab's files.
@@ -917,6 +931,7 @@ void CanvasRuns::showTab() {
     emit runTimeChanged();
     emit clockChanged();
     noteWaiting();
+    noteTabStates();
     scheduleCheck(false);
 }
 
@@ -1045,8 +1060,16 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             }
         }
         m_countdown.remove(run);
-        if (m_order.removeAll(run) > 0)
+        const bool windowRun = m_order.removeAll(run) > 0; // a replay of a stored run is none of the window's
+        if (windowRun)
             --runs.busy;
+        // How it ended, for the tab strip: kept until the tab is viewed (the shown one is, at once), and none for a closed tab.
+        const QVariantList open = m_workflows->tabs();
+        if (windowRun && tab != m_shownTab && status != QLatin1String("cancelled")
+            && std::any_of(open.cbegin(), open.cend(), [&](const QVariant &each) { return each.toMap().value("id").toString() == tab; }))
+            m_endedMark.insert(tab, status == QLatin1String("ok") ? QStringLiteral("done") : QStringLiteral("failed"));
+        else if (windowRun)
+            m_endedMark.remove(tab);
         m_first.remove(run);
         if (m_endedTabOf.size() >= 32)
             m_endedTabOf.clear();
@@ -1067,6 +1090,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             emit errorsChanged();
             updateRunning();
         }
+        noteTabStates();
         emit finished(run, status);
         // What a run did not reach (a run to a node, an early failure) was cleared at its start: the check lists it again, and keeps
         // the run's own errors (it is not from an edit).
@@ -1306,6 +1330,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         updateRunning();
         noteWaiting();
     }
+    if (kind == QLatin1String("node.waiting"))
+        noteTabStates(); // a background tab's run paused for a pick
 }
 
 CanvasRuns::ItemView CanvasRuns::itemOf(const QJsonObject &thumbnail, const QJsonValue &value) {
@@ -1611,6 +1637,71 @@ QVariantList CanvasRuns::runningWires() const {
 }
 
 void CanvasRuns::showError(const QString &node) { m_canvas->reveal(node); }
+
+QString CanvasRuns::stateOfTab(const QString &tab) const {
+    const auto found = m_tabs.constFind(tab);
+    if (found != m_tabs.cend() && found->busy > 0)
+        return QStringLiteral("running");
+    if (found != m_tabs.cend()) {
+        // The shown tab counts the cards it has (a document replaced in it leaves old states behind); another counts what its run said.
+        const bool waits = tab == m_shownTab ? waitingCount() > 0
+                                             : std::any_of(found->nodes.cbegin(), found->nodes.cend(), [](const NodeView &view) {
+                                                   return view.state == QLatin1String("waiting");
+                                               });
+        if (waits)
+            return QStringLiteral("waiting");
+    }
+    return m_endedMark.value(tab);
+}
+
+// The map is made from the open tabs, so a closed tab has no state however its run ends; it tells only when it changed.
+void CanvasRuns::noteTabStates() {
+    QVariantMap now;
+    for (const QVariant &each : m_workflows->tabs()) {
+        const QString id = each.toMap().value("id").toString();
+        if (const QString state = stateOfTab(id); !state.isEmpty())
+            now.insert(id, state);
+    }
+    if (now == m_tabStates)
+        return;
+    m_tabStates = now;
+    emit tabStatesChanged();
+}
+
+QString CanvasRuns::tabTip(const QString &tab) const {
+    const QString state = m_tabStates.value(tab).toString();
+    if (state.isEmpty())
+        return {};
+    const TabRuns runs = m_tabs.value(tab);
+    QString words;
+    if (state == QLatin1String("running")) {
+        words = tr("Running");
+        if (runs.clock.running()) {
+            const QVariantMap left = runTimeView(runs.timeAtStart, double(runs.clock.seconds()));
+            if (!left.isEmpty())
+                words += QStringLiteral(", ") + left.value("text").toString();
+        }
+    } else if (state == QLatin1String("waiting")) {
+        words = tr("Waiting for your pick");
+    } else if (state == QLatin1String("failed")) {
+        const QString first = runs.errors.isEmpty() ? QString() : runs.errors.first().toMap().value("message").toString();
+        words = first.isEmpty() ? tr("Failed") : tr("Failed: %1").arg(first);
+    } else {
+        words = tr("Done");
+    }
+    QStringList services;
+    for (auto it = runs.nodes.cbegin(); it != runs.nodes.cend(); ++it)
+        if (!it->runsOn.isEmpty() && !services.contains(it->runsOn))
+            services << it->runsOn;
+    services.sort();
+    return services.isEmpty() ? words : tr("%1 (on %2)").arg(words, services.join(QStringLiteral(", ")));
+}
+
+void CanvasRuns::revealFailure() {
+    const QVariantList errors = m_tabs.value(m_shownTab).errors;
+    if (!errors.isEmpty())
+        m_canvas->reveal(errors.first().toMap().value("shown").toString());
+}
 
 // What each node of the shown workflow is, for its slot: a node made to show a result
 // (Preview, Save Image) and the image file a file input names (Load Image).

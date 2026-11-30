@@ -1987,3 +1987,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Convention: Photoshop and Blender keep the crop's mask visible while the view is zoomed; the tiers exist so many nodes stay cheap, so four rectangles over the thumbnail stand in for the viewer.
 - Rules met: Learned place (one dim, one geometry), Primary (no new control).
 - Not checked by a person: the look on a real display (tested offscreen by geometry only).
+
+### 2026-11-30 Workflow tabs: the run state (#841; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Old: a run goes on in a background tab and the tab says nothing, so you switch tabs to check.
+- New: a glyph before the tab's title: `loader-circle` running (a slow opacity breath, 2.8 s, stopped when hidden), `pause` waiting for a pick, `check` done, `triangle-alert` failed (`error`; the others in the tab's own color). Hover help: "Running, 40 s left (on RunPod)", "Waiting for your pick", "Failed: <first error>", "Done". The accessible name reads "Portrait, unsaved, running". Done and failed clear when the tab is shown; waiting stays until you continue; running is the run's. A click on a failed tab also selects its first failed node.
+- Convention: a browser tab's activity mark and a terminal tab's "finished in background" mark; Blender and Photoshop have no tabs of running documents. Deviation (better): waiting for a pick is its own state, so a run held at Pause and Choose is never mistaken for a slow one.
+- Rules met: Learned place (the mark sits where the unsaved dot does, before the title), Floor (no new press target), Tokens (`error`, the tab color, the Lucide glyphs the node header uses for the same states), Words (the tooltip's own sentences), Stable layout (the tab keeps its width; the title gives up room), Right-to-left (a Layout row, mirrored with the strip).
+- Control: `src/workflow/WorkflowTabs.qml` (`tabRunMark`), `CanvasRuns.tabStates`, `tabTip`, `revealFailure`; tests/canvas/test_tab_run_state.cpp.
+- Not checked by a person: the look on a real display (offscreen grabs only; a real run in a background tab was not driven by `bin/look-shot`).

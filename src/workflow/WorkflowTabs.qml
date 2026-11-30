@@ -94,7 +94,32 @@ Item {
                 height: strip.height
                 x: (root.rightToLeft ? strip.width - (index + 1) * width + root.scroll : index * width - root.scroll)
                 readonly property color tabColor: root.colorOf(modelData.color)
-                onClicked: App.workflows.current = index
+                // The run state (#841): "running", "waiting", "done", "failed" or "" (CanvasRuns.tabStates), shown as a mark and read in the name.
+                readonly property string runState: App.runs ? (App.runs.tabStates[modelData.id] ?? "") : ""
+                readonly property string runWords: runState === "running" ? qsTr("running") : runState === "waiting" ? qsTr("waiting for a pick")
+                                                 : runState === "done" ? qsTr("done") : runState === "failed" ? qsTr("failed") : ""
+                onClicked: {
+                    // A failed tab opens on its error, as the node's error mark does.
+                    const failed = runState === "failed"
+                    App.workflows.current = index
+                    if (failed)
+                        App.runs.revealFailure()
+                }
+                // The tooltip's words are read when it opens, and once a second while it stays open on a running tab (the time left
+                // moves); the timer rests whenever the tooltip is closed.
+                property string runTip: ""
+                function readTip() { runTip = runState !== "" ? App.runs.tabTip(modelData.id) : "" }
+                onRunStateChanged: readTip()
+                ToolTip.visible: hovered && runState !== ""
+                ToolTip.delay: root.look.tooltipDelay
+                ToolTip.text: runTip
+                ToolTip.onVisibleChanged: if (ToolTip.visible) readTip()
+                Timer {
+                    interval: 1000
+                    repeat: true
+                    running: tabButton.ToolTip.visible && tabButton.runState === "running"
+                    onTriggered: tabButton.readTip()
+                }
                 // A double click renames, as a sheet tab in Excel or Google Sheets does; the two clicks have made the tab current.
                 onDoubleClicked: { tabButton.rename() }
                 function rename() {
@@ -221,12 +246,36 @@ Item {
                         radius: 3
                         color: root.look.accent
                     }
+                    Glyph {
+                        // The run's state, a quiet mark in the tab's color (an error's in the error color); the running one breathes slowly.
+                        id: runMark
+                        objectName: "tabRunMark"
+                        visible: tabButton.runState !== ""
+                        Layout.leftMargin: tabButton.modelData.unsaved ? 0 : 2 * root.look.unit
+                        look: root.look
+                        name: tabButton.runState === "running" ? "loader-circle" : tabButton.runState === "waiting" ? "pause"
+                            : tabButton.runState === "done" ? "check" : tabButton.runState === "failed" ? "triangle-alert" : ""
+                        color: tabButton.runState === "failed" ? root.look.error : tabButton.tabColor
+                        font.pixelSize: 12
+                        // Any other state, and a stopped animation, is exactly opaque.
+                        opacity: 1
+                        SequentialAnimation on opacity {
+                            running: tabButton.runState === "running" && tabButton.visible
+                            onRunningChanged: if (!running) runMark.opacity = 1
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 1; duration: 1400; easing.type: Easing.InOutSine }
+                        }
+                    }
                     Label {
                         objectName: "tabTitle"
                         Layout.fillWidth: true
-                        Layout.leftMargin: tabButton.modelData.unsaved ? 0 : 2 * root.look.unit
+                        Layout.leftMargin: tabButton.modelData.unsaved || tabButton.runState !== "" ? 0 : 2 * root.look.unit
                         text: tabButton.modelData.title
-                        Accessible.name: tabButton.modelData.unsaved ? qsTr("%1, unsaved").arg(text) : text
+                        Accessible.name: {
+                            const name = tabButton.modelData.unsaved ? qsTr("%1, unsaved").arg(text) : text
+                            return tabButton.runWords !== "" ? qsTr("%1, %2").arg(name).arg(tabButton.runWords) : name
+                        }
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
                         color: tabButton.modelData.current ? root.look.text : root.look.label
