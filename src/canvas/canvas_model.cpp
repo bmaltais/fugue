@@ -253,6 +253,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_nodeList->beginResetModel();
     m_linkList->beginResetModel();
     m_document = document;
+    updateKeptExtensions();
     // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
     m_run.clear();
     m_rows.clear();
@@ -393,15 +394,36 @@ void CanvasModel::moveView(qreal centerX, qreal centerY, qreal zoom) {
     emit viewMoveRequested();
 }
 
-// The names whose extension stays because another file has the same name without it (#840). Set by the model picker's list.
-void CanvasModel::setModelNamesKeepingExtension(const QSet<QString> &names) {
-    if (names == m_keepExtension)
-        return;
-    m_nodeList->beginResetModel();
-    m_keepExtension = names;
-    for (NodeRow &row : m_rows)
-        layOut(row);
-    m_nodeList->endResetModel();
+namespace {
+void addModelNames(const Nodes &nodes, QStringList &names) {
+    for (auto it = nodes.cbegin(); it != nodes.cend(); ++it)
+        for (auto in = it->inputs.cbegin(); in != it->inputs.cend(); ++in) {
+            if (in->kind() == InputValue::Kind::Resource)
+                names << in->handle().value(QStringLiteral("name")).toString();
+            else if (in->kind() == InputValue::Kind::List)
+                for (const InputValue &item : in->items())
+                    if (item.kind() == InputValue::Kind::Resource)
+                        names << item.handle().value(QStringLiteral("name")).toString();
+        }
+}
+} // namespace
+
+// The model names this document uses that another used name matches but for the extension (#840): they keep it on the node field,
+// so X.gguf and X.safetensors read apart. A function of the document only (this level, the whole graph above it, every group
+// definition), never of the disk; the same name with two hashes is not this rule's concern. True when the set changed.
+bool CanvasModel::updateKeptExtensions() {
+    QStringList names;
+    for (const Document *doc : {&m_document, &m_root}) {
+        addModelNames(doc->graph.nodes, names);
+        for (auto it = doc->groups.cbegin(); it != doc->groups.cend(); ++it)
+            addModelNames(it->nodes, names);
+    }
+    names.removeDuplicates();
+    const QSet<QString> keep = modelNamesKeepingExtension(names);
+    if (keep == m_keepExtension)
+        return false;
+    m_keepExtension = keep;
+    return true;
 }
 
 void CanvasModel::setTextSize(int size) {

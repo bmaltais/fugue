@@ -1053,12 +1053,6 @@ void WidgetEdit::requestModels(const QString &node, const QString &input) {
     const PortType &portType = target(node, input).spec->type.type;
     const QString type = portType.toString();
     m_diskModels.insert(key, listDiskModels(library(), portType, hashes()));
-    // Two files that differ only by extension keep it on a node's model field too (#840).
-    QStringList diskNames;
-    for (const QList<Model> &models : std::as_const(m_diskModels))
-        for (const Model &model : models)
-            diskNames.append(model.name);
-    m_canvas->setModelNamesKeepingExtension(modelNamesKeepingExtension(diskNames));
     listHostModels(node, input);
     if (!m_catalogSet)
         m_catalog = ModelCatalog::load(); // read each time: a file dropped in the catalog folder shows
