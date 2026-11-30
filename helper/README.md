@@ -538,6 +538,9 @@ upstream), branch `fugue`: leejet's commit `3b12781f` plus Fugue's changes as co
 the history of the `sdcpp.patch` this folder used to hold (#410). `CMakeLists.txt` pins a fork commit, the one a tag
 `fugue-<date>` names, and fetches its tarball with the SHA-256 (`curl -sL <tarball URL> | sha256sum`, twice: it must
 not change). The tree of the replayed branch's last commit was checked equal to upstream plus the last `sdcpp.patch`, byte for byte.
+Since 2026-11-30 upstream comes in by merge commits (the first: upstream `b3319c0`), so every earlier fork commit, and the
+Fugue pins on them, stay reachable. The fork follows upstream and adds no model support of its own; Fugue's glue and
+speed work stay (owner, 2026-11-30).
 
 | Fork commit | From Fugue | What it changes |
 | --- | --- | --- |
@@ -559,6 +562,7 @@ not change). The tree of the replayed branch's last commit was checked equal to 
 | `06986ec` VAE conv: the output takes the group norm's scratch when it fits | — (fork only, #382) | a 1024x1024 decode's compute buffer 3328 -> 3073 MB; pinned (in d4befb9 and every pin since) |
 | `03da399` Krea 2 Edit layout (`krea2_edit_format=krea2edit`, `krea2_ref_boost(_a)`, `krea2_ref_position(_a)`, `krea2_grounding_px`) | `e76aacc0` (#718) | The layout of the Krea 2 Identity Edit / General Edit LoRAs, ported from ComfyUI-Krea2Edit (Apache-2.0): references at the current timestep, fitted to the output and centred on its RoPE grid, placement, attention boost, vision at most 768 px without `Picture N:`; pinned by #718 |
 | `a664366`, `41b7e1c` MiniMax-H3-Image: an empty negative prompt is the positive zeroed; an empty H3 prompt is one pad token | (#812, made in the fork; [PR 1](https://github.com/bmaltais/stable-diffusion.cpp/pull/1)) | An empty negative at a CFG other than 1 is `zero_out(positive_text, fields = ["crossattn"])` (ComfyUI's ConditioningZeroOut, as its MiniMax-H3-Image templates); the H3 conditioner encodes an empty prompt as one pad token (as ComfyUI's tokenizer) instead of failing. Engine test `fugue_tests/empty_prompt_test.cpp` (`-DSD_BUILD_TESTS=ON`, no weights) |
+| `8ac6bbd` Merge upstream master b3319c0 into fugue | (made in the fork; [PR 2](https://github.com/bmaltais/stable-diffusion.cpp/pull/2)) | Upstream's 36 commits since `3b12781`, merged; ggml `e9e6fe2`. Conflicts: LoRA auto mode keeps both upstream's fp8 rule and the fork's INT8 one; upstream's device-memory error and the fork's `sd::ComputeFailure` both kept (the shortage line still says `not enough memory`); `DeviceInfo::minor` restored and upstream's new gated-residual tile follows `use_stream_k` (no Stream-K on Ampere). Klein 9B, Qwen Image 2.1 edit and Krea 2 t2i byte-identical to `41b7e1c` on the 3090, warm sampling within noise |
 
 Each fork commit's message says which Fugue commit it came from. New engine commits go on the fork alone; add a row
 here with the fork's short hash.
@@ -583,9 +587,12 @@ FUGUE_SDCPP_SOURCE=~/github/stable-diffusion.cpp bin/build-helper cuda
 
 ### Upgrading upstream
 
-Rebase `fugue` onto the new upstream commit (`git fetch upstream && git rebase <new commit>`; fix conflicts as in
-any rebase), build, run the checks of [Moving the pin](#moving-the-pin), tag, and bump the pin (with the new ggml and
-CUTLASS commits, below). Re-read the opt-in changes against the new commit.
+Merge the new upstream commit into a branch off `fugue` (`git fetch upstream && git merge upstream/master`; never a
+rebase, which would orphan the commits older pins name), resolve the conflicts, build with `-DSD_BUILD_TESTS=ON` and run
+`ctest`, run the checks of [Moving the pin](#moving-the-pin), open a fork PR against `fugue` listing each conflict and
+its resolution, merge it as a merge commit, and bump the pin to that merge commit (with the new ggml and CUTLASS
+commits, below). Re-read the opt-in changes and the performance commits against the new commit: an upstream change can
+make one of them moot or undo it (in the `b3319c0` merge, a new GEMM tile took Stream-K on Ampere again).
 
 ### Upstream's AI policy
 
@@ -645,7 +652,7 @@ its context keeps flash attention.
 
 The pin moves only on purpose (spec 8.10).
 
-1. Rebase the fork's `fugue` branch onto the new upstream commit ([Upgrading upstream](#upgrading-upstream)).
+1. Merge the new upstream commit into the fork's `fugue` branch ([Upgrading upstream](#upgrading-upstream)).
    Keep the changes to the cut and its hooks: no change to sampling or model code, except the opt-in
    changes and the performance commits above. Re-read each one against the new commit: the template names the cut depends on (The
    seam), `blend_mask` and the `sample` arguments may have moved or changed. `SDCondition` is guarded by
