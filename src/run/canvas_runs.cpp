@@ -672,10 +672,15 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
 void CanvasRuns::show(const QString &tab, const QString &node) {
     if (tab != m_shownTab)
         return;
-    // A Crop shows its input's picture: it follows the node that feeds it (a DAG, so this ends).
+    // A Crop shows its input's picture: it follows the node that feeds it (a DAG, so this ends). The followers are collected first:
+    // showing one may lead to an edit that reads the nodes again and rebuilds m_nodeInfo (the crashes of 2026-11-30), so no
+    // iterator into it is held across the call.
+    QStringList followers;
     for (auto it = m_nodeInfo.cbegin(); it != m_nodeInfo.cend(); ++it)
         if (it->followsInput() && it->cropFrom == node)
-            show(tab, it.key());
+            followers << it.key();
+    for (const QString &follower : std::as_const(followers))
+        show(tab, follower);
     // `node` is a path id; only the nodes of the level shown have a card.
     const QString row = rowFor(node);
     if (row.isEmpty())
