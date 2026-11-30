@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QDir>
 #include <QFileInfo>
 
 #include "engine/compiler.h"
@@ -32,6 +33,8 @@ constexpr double kDecodeWorkMbPerMp = 2700;
 constexpr double kVideoDecodeWorkMbPerMp = 10000;
 constexpr qint64 kTiledDecodeWorkMb = 1024;   // the least a decode in tiles needs
 constexpr qint64 kUpscaleWorkMb = 1024;       // an upscale or a restore runs in tiles: about this much at any size
+// VGGT's reconstruct (3D View) of one photo at its 518 px: 3.4 GB at the peak, less the 2.4 GB of weights and the runtime's 256 MB.
+constexpr qint64 kReconstructWorkMb = 750;
 constexpr double kDeclaredMarginFactor = 1.2; // a node with only its own files: their size and a fifth (8.10)
 
 qint64 mbOf(qint64 bytes) { return (bytes + kMiB / 2) / kMiB; }
@@ -46,6 +49,9 @@ bool samples(const QString &capability) { return capability == QLatin1String("la
 bool decodes(const QString &capability) { return capability == QLatin1String("latent.decode") || capability == QLatin1String("latent.encode"); }
 bool upscales(const QString &capability) { return capability == QLatin1String("image.upscale"); }
 bool restores(const QString &capability) { return capability == QLatin1String("image.restore"); }
+bool reconstructs(const QString &capability) { return capability == QLatin1String("image.reconstruct"); }
+// A job whose context the helper loads alone (makeRoom frees every other model) and drops when the job ends.
+bool alone(const QString &capability) { return restores(capability) || reconstructs(capability); }
 
 // The size a stage is taken to work at: its own, else a 1024 x 1024 picture (a size the check cannot know before the run, as one
 // a number node computes, is most often about a megapixel).
@@ -96,6 +102,8 @@ std::pair<qint64, qint64> workOf(const GpuWork &work) {
     }
     if (upscales(work.capability) || restores(work.capability))
         return {kUpscaleWorkMb, kUpscaleWorkMb};
+    if (reconstructs(work.capability))
+        return {kReconstructWorkMb, kReconstructWorkMb};
     return {0, 0};
 }
 
@@ -220,7 +228,7 @@ QList<GpuPlaceEstimate> estimateGpuMemory(const QList<GpuWork> &work, const QLis
         if (item.capability.isEmpty()) {
             stage.heldMb = loadedNow() + stage.needMb;
         } else {
-            if (restores(item.capability)) {
+            if (alone(item.capability)) {
                 here = {};
             } else if (upscales(item.capability)) {
                 here.upscaler = own;
@@ -235,7 +243,7 @@ QList<GpuPlaceEstimate> estimateGpuMemory(const QList<GpuWork> &work, const QLis
                 for (const GpuFile &file : read)
                     here.loaded[fileKey(file)] = mbOf(heldBytes(file));
             stage.heldMb = loadedNow() + workMb + kGpuRuntimeMb;
-            if (restores(item.capability))
+            if (alone(item.capability))
                 here = {}; // its context lives only as long as its job
         }
         if (!item.capability.isEmpty() && !item.files.isEmpty()) {
@@ -444,6 +452,21 @@ QList<GpuWork> gpuWorkOf(const CompiledGraph &graph, const GraphCheck &check, co
             found->part = partOf(resource);
             found->name = name;
             work.files << *found;
+            // The weights a catalog model reads from beside it (VGGT's .onnx_data): loaded with it, so held on the card too.
+            if (const QJsonObject companion = catalogCompanion(handle); !companion.isEmpty()) {
+                GpuFile weights;
+                weights.part = GpuPart::Own;
+                weights.name = companion.value(QStringLiteral("name")).toString();
+                if (!found->path.isEmpty())
+                    if (const QFileInfo beside(QFileInfo(found->path).dir().filePath(weights.name)); beside.exists()) {
+                        weights.path = beside.absoluteFilePath();
+                        weights.bytes = beside.size();
+                    }
+                if (weights.bytes <= 0)
+                    weights.bytes = qint64(companion.value(QStringLiteral("size")).toDouble());
+                if (!weights.name.isEmpty() && weights.bytes > 0)
+                    work.files << weights;
+            }
         }
         // Its size: the latent or picture it reads (a latent's up its chain, as a Sampler predicts none), else the one it makes.
         work.size = latentSize(path, 0);

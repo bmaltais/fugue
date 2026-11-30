@@ -184,6 +184,27 @@ private slots:
         QVERIFY(orbit.cameraValue().targetX != 0);
     }
 
+    void anEditElsewhereKeepsStepsNotYetCommitted() {
+        // Any edit of the document makes the face read the node's numbers anew and hand them back: the same numbers as the
+        // last commit must not drop the keys or wheel turns of the last moment. Other numbers (an undo, a typed one) still win.
+        ViewOrbit orbit;
+        ready(orbit);
+        orbit.setCamera({{"azimuth", 10.0}});
+        QSignalSpy committed(&orbit, &ViewOrbit::committed);
+        QVERIFY(orbit.key(Qt::Key_6, Qt::KeypadModifier));
+        QCOMPARE(orbit.cameraValue().azimuth, 25.0);
+        orbit.setCamera({{"azimuth", 10.0}}); // an unrelated edit: the node still holds 10
+        QCOMPARE(orbit.cameraValue().azimuth, 25.0);
+        orbit.flush();
+        QCOMPARE(committed.count(), 1);
+        QCOMPARE(committed.first().first().toMap().value("azimuth").toDouble(), 25.0);
+        QVERIFY(orbit.key(Qt::Key_6, Qt::KeypadModifier));
+        orbit.setCamera({{"azimuth", -30.0}}); // an undo: its numbers win and nothing is committed
+        QCOMPARE(orbit.cameraValue().azimuth, -30.0);
+        orbit.flush();
+        QCOMPARE(committed.count(), 1);
+    }
+
     void blendersNumpadAndTheOldViewersKeys() {
         ViewOrbit orbit;
         ready(orbit);

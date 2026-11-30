@@ -204,6 +204,14 @@ private slots:
         QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
     }
 
+    void aReconstructHoldsOnlyItsOwnModelForItsJob() {
+        // VGGT (3D View): the helper frees every other model for it and drops it when the job ends, as for a restore.
+        QList<GpuWork> work = klein9b();
+        work << stage("view", "image.reconstruct", {file(GpuPart::Own, "vggt_fp16.onnx", 4429215), file(GpuPart::Own, "vggt_fp16.onnx_data", 2385071170)});
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 4 + 2275 + 750 + kGpuRuntimeMb);
+        work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
+    }
     void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {
         // The estimate's key of each stage is the one HelperProvider records the job's measured peak under: the context's files,
         // not the LoRAs (the helper is sent them for the encode and the sample only).

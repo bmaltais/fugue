@@ -121,6 +121,10 @@ void ViewOrbit::setCamera(const QVariantMap &camera) {
     if (dragging())
         return;
     const Camera value = clamped(cameraFrom(camera), m_limits);
+    // The same numbers again while steps wait to be committed: an unrelated edit of the document made the face read them
+    // anew. The steps stay and are committed as they would have been.
+    if (m_commit.isActive() && value == m_committed)
+        return;
     // A value from outside (an undo, a typed number) wins over a run of steps not yet committed.
     m_commit.stop();
     m_committed = value;

@@ -270,6 +270,19 @@ private slots:
         // A camera with no focal length cannot be written.
         cloud.source.fx = 0;
         QVERIFY(!fugue::points::write(path, cloud, &error));
+        // A picture size below a pixel (the int of -1e300 would be undefined) is refused before it is taken.
+        const std::string head = "ply\nformat binary_little_endian 1.0\ncomment fugue points 1\n";
+        const std::string rest = "comment fugue pivot 2\nelement vertex 0\nproperty float x\nproperty float y\nproperty float z\n"
+                                 "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+        for (const char *size : {"-1e300 4", "8 0"}) {
+            error.clear();
+            fugue::points::readHeader(writeText("size.ply", head + "comment fugue source " + size + " 7.2 7.2 3.5 1.5\n" + rest), &error);
+            QVERIFY2(error.find("whole pixels") != std::string::npos, size);
+        }
+        // A header line with no end (a big file of no newline) is refused after the 64 KB a header may take, not read whole.
+        error.clear();
+        fugue::points::readHeader(writeText("long.ply", head + "comment " + std::string(200000, 'x')), &error);
+        QVERIFY(error.find("not a Fugue point cloud") != std::string::npos);
     }
 };
 

@@ -19,9 +19,20 @@ bool fail(std::string *error, const std::string &message) {
 // The header's lines in order, up to and with end_header; `offset` is where the data starts. A header longer than
 // 64 lines or 64 KB is not one of ours.
 bool headerLines(std::ifstream &in, std::vector<std::string> &lines, std::size_t &offset) {
-    std::string line;
+    constexpr std::size_t kMost = 65536; // the header's bytes at most: a file with no line end is not read whole
     std::size_t bytes = 0;
-    while (lines.size() < 64 && bytes < 65536 && std::getline(in, line)) {
+    while (lines.size() < 64 && bytes < kMost) {
+        std::string line;
+        bool ended = false;
+        for (int c; bytes + line.size() < kMost && (c = in.get()) != std::char_traits<char>::eof();) {
+            if (c == '\n') {
+                ended = true;
+                break;
+            }
+            line.push_back(char(c));
+        }
+        if (!ended)
+            return false; // the file ended, or the line ran past the most a header may take
         if (!line.empty() && line.back() == '\r')
             return false; // a binary PLY's header ends lines with \n alone
         bytes += line.size() + 1;
@@ -105,7 +116,7 @@ Header readHeader(const std::string &path, std::string *error) {
         } else if (startsWith(line, "comment fugue source ")) {
             if (!numbers(line, "comment fugue source ", 6, v))
                 return fail(error, bad + ": no source camera."), header;
-            if (v[0] != std::floor(v[0]) || v[1] != std::floor(v[1]) || v[0] > 1e6 || v[1] > 1e6)
+            if (v[0] != std::floor(v[0]) || v[1] != std::floor(v[1]) || v[0] < 1 || v[1] < 1 || v[0] > 1e6 || v[1] > 1e6)
                 return fail(error, bad + ": the picture size is not whole pixels."), header;
             header.source.width = int(v[0]);
             header.source.height = int(v[1]);

@@ -145,7 +145,7 @@ Item {
 
     Keys.onShortcutOverride: event => {
         event.accepted = root.active && (orbitModel.handles(event.key, event.modifiers) || event.key === Qt.Key_Escape
-                                         || (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier))
+                                         || (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier && root.overlay !== ""))
     }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
