@@ -171,6 +171,30 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // A run that brings a Crop set for another picture a new one resets its frame, after the run event that brought it and not inside
+    // it: the edit inside made CanvasRuns read its nodes again under its own loop over them, which then read freed memory (the crashes
+    // of 2026-11-30, a Color Match feeding a Crop).
+    void aRunsNewPictureResetsTheFrameAfterTheRunEvent() {
+        QTemporaryDir files;
+        RunApp r(graphOf(write(files.filePath("a.png"), 100, 60), R"("x": 20, "y": 10, "width": 40, "height": 30, "source": "another")"));
+        QVERIFY(r.app.open());
+        int stepsInEvent = -1;
+        // After CanvasRuns' own handling of the same event (connected after it).
+        connect(r.service.get(), &RunService::event, r.runs.get(), [&](const QString &, const QJsonObject &event) {
+            const QString kind = event.value("event").toString();
+            if (event.value("node").toString() == "load" && (kind == "node.done" || kind == "node.cached"))
+                stepsInEvent = r.steps();
+        });
+        r.run();
+        QCOMPARE(stepsInEvent, 0);
+        QTRY_COMPARE(r.steps(), 1);
+        QCOMPARE(r.app.model.undoText(), QStringLiteral("Reset crop"));
+        QCOMPARE(r.rect().value("x").toInt(), 0);
+        QCOMPARE(r.rect().value("width").toInt(), 100);
+        QCOMPARE(r.rect().value("height").toInt(), 60);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     void withNothingFeedingItTheNodeSaysSo() {
         const QByteArray graph = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
             "crop": {"type": "fugue/crop", "version": "1.0.0", "inputs": {}}}}})").toUtf8();

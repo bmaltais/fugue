@@ -598,7 +598,9 @@ public:
     Q_INVOKABLE bool setViewCamera(const QString &node, const QVariantMap &camera);
 private:
     // A run showed a Crop the picture `id` (the hash it is kept under), `size` its pixels. A node that has no recorded picture takes the one it last saw this session (none: nothing); one set for another picture is reset to the whole of this one (x, y 0, the size), as one undo step "Reset crop", and
-    // records it. The same picture again (a cache hit) keeps the crop. Nothing while a number is linked.
+    // records it. The same picture again (a cache hit) keeps the crop. Nothing while a number is linked. The reset is queued to the
+    // next pass of the event loop: this is called while a run event is shown, where an edit would rebuild what that caller loops over
+    // (the crashes of 2026-11-30); it is dropped if by then the document was replaced, the level changed or the crop holds this picture.
     void cropSees(const QString &node, const QString &id, const QSize &size);
 public:
     // The painted mask of a node (spec 14.4, #174): the node's first input of widget `mask`, empty for

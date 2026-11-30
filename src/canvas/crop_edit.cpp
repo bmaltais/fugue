@@ -3,6 +3,8 @@
 #include "canvas/canvas_model.h"
 #include "canvas/widget_edit.h"
 
+#include <memory>
+
 using namespace fugue;
 
 namespace {
@@ -113,12 +115,24 @@ void CanvasModel::cropSees(const QString &node, const QString &id, const QSize &
     seen = id;
     if (recorded.isEmpty() || recorded == id || !size.isValid())
         return;
-    const int limit = 16384;
-    beginEdit();
-    widgets()->setValue(node, QStringLiteral("x"), 0);
-    widgets()->setValue(node, QStringLiteral("y"), 0);
-    widgets()->setValue(node, QStringLiteral("width"), qMin(size.width(), limit));
-    widgets()->setValue(node, QStringLiteral("height"), qMin(size.height(), limit));
-    widgets()->setText(node, QStringLiteral("source"), id);
-    endEdit(tr("Reset crop"));
+    // The reset is an edit, and this is called while the run layer shows the node (setRunState, from CanvasRuns::show, inside its loops
+    // over the nodes): an edit there makes it read the nodes again under those loops, which then read freed memory (the crashes of
+    // 2026-11-30). So it comes on the next pass of the event loop, for the same node of the same document, if it still needs one.
+    const auto replaced = std::make_shared<bool>(false);
+    const auto watch = std::make_shared<QMetaObject::Connection>(connect(this, &CanvasModel::documentReplaced, this, [replaced] { *replaced = true; }));
+    const QString scope = scopePath();
+    QMetaObject::invokeMethod(this, [this, node, id, size, scope, replaced, watch] {
+        disconnect(*watch);
+        if (*replaced || scopePath() != scope || !cropRect(node).value("editable").toBool()
+            || m_document.graph.nodes.value(node).inputs.value(QStringLiteral("source")).literal().toString() == id)
+            return;
+        const int limit = 16384;
+        beginEdit();
+        widgets()->setValue(node, QStringLiteral("x"), 0);
+        widgets()->setValue(node, QStringLiteral("y"), 0);
+        widgets()->setValue(node, QStringLiteral("width"), qMin(size.width(), limit));
+        widgets()->setValue(node, QStringLiteral("height"), qMin(size.height(), limit));
+        widgets()->setText(node, QStringLiteral("source"), id);
+        endEdit(tr("Reset crop"));
+    }, Qt::QueuedConnection);
 }
