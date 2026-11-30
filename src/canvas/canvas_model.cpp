@@ -10,6 +10,7 @@
 #include "engine/group_library.h"
 #include "engine/groups.h"
 #include "engine/input_use.h"
+#include "engine/model_name.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
 #include "search/node_search.h"
@@ -252,6 +253,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_nodeList->beginResetModel();
     m_linkList->beginResetModel();
     m_document = document;
+    updateKeptExtensions();
     // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
     m_run.clear();
     m_rows.clear();
@@ -390,6 +392,38 @@ void CanvasModel::setView(qreal centerX, qreal centerY, qreal zoom) {
 void CanvasModel::moveView(qreal centerX, qreal centerY, qreal zoom) {
     setView(centerX, centerY, zoom);
     emit viewMoveRequested();
+}
+
+namespace {
+void addModelNames(const Nodes &nodes, QStringList &names) {
+    for (auto it = nodes.cbegin(); it != nodes.cend(); ++it)
+        for (auto in = it->inputs.cbegin(); in != it->inputs.cend(); ++in) {
+            if (in->kind() == InputValue::Kind::Resource)
+                names << in->handle().value(QStringLiteral("name")).toString();
+            else if (in->kind() == InputValue::Kind::List)
+                for (const InputValue &item : in->items())
+                    if (item.kind() == InputValue::Kind::Resource)
+                        names << item.handle().value(QStringLiteral("name")).toString();
+        }
+}
+} // namespace
+
+// The model names this document uses that another used name matches but for the extension (#840): they keep it on the node field,
+// so X.gguf and X.safetensors read apart. A function of the document only (this level, the whole graph above it, every group
+// definition), never of the disk; the same name with two hashes is not this rule's concern. True when the set changed.
+bool CanvasModel::updateKeptExtensions() {
+    QStringList names;
+    for (const Document *doc : {&m_document, &m_root}) {
+        addModelNames(doc->graph.nodes, names);
+        for (auto it = doc->groups.cbegin(); it != doc->groups.cend(); ++it)
+            addModelNames(it->nodes, names);
+    }
+    names.removeDuplicates();
+    const QSet<QString> keep = modelNamesKeepingExtension(names);
+    if (keep == m_keepExtension)
+        return false;
+    m_keepExtension = keep;
+    return true;
 }
 
 void CanvasModel::setTextSize(int size) {
@@ -637,7 +671,7 @@ qreal CanvasModel::autoWidth(const NodeRow &row, const Node &node) const {
         if (value.kind() == InputValue::Kind::Literal && value.literal().isString())
             text = value.literal().toString();
         else if (picker && value.kind() == InputValue::Kind::Resource)
-            text = value.handle().value(QStringLiteral("name")).toString();
+            text = modelShownName(value.handle().value(QStringLiteral("name")).toString(), m_keepExtension);
         if (text.isEmpty())
             continue;
         needed = std::max(needed, node_size::lineWidgetWidth(port.label, text, m_textSize) + (picker ? glyph : 0));
@@ -1108,6 +1142,12 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
             map.insert("setOnGroupLinked", value.kind() == InputValue::Kind::Link);
         }
         map.insert("value", displayValue(value, port, &isDefault));
+        // A model file's name is shown without its extension (#840); the whole name is for the row's tooltip.
+        if (value.kind() == InputValue::Kind::Resource) {
+            const QString whole = value.handle().value("name").toString();
+            if (whole != map.value("value").toString())
+                map.insert("fullName", whole);
+        }
         map.insert("isDefault", isDefault);
         // The word shown for an unset input that has no default: not a value to start typing from.
         map.insert("placeholder", isDefault && port.defaultValue.isUndefined() && !map.value("value").toString().isEmpty());
@@ -1168,7 +1208,7 @@ QString CanvasModel::displayValue(const InputValue &value, const Port &port, boo
     switch (value.kind()) {
     case InputValue::Kind::Literal: return literal(value.literal());
     case InputValue::Kind::Auto: return tr("random");
-    case InputValue::Kind::Resource: return value.handle().value("name").toString();
+    case InputValue::Kind::Resource: return modelShownName(value.handle().value("name").toString(), m_keepExtension);
     case InputValue::Kind::List: return QStringLiteral("[%1]").arg(value.items().size());
     case InputValue::Kind::Link: return {};
     }

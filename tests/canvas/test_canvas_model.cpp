@@ -403,6 +403,52 @@ private slots:
         QVERIFY(port(node(canvas, "edit"), "inputs", "images").value("list").toBool());
     }
 
+    // #840: a model field shows the file name without .gguf/.safetensors and its whole name in `fullName` (the tooltip). A name another
+    // model of the document shares but for the extension keeps it, from the document alone (no menu opened): an undo strips it again,
+    // the width follows, and the stored name never changes.
+    void aModelFieldHidesTheExtensionUnlessTheDocumentHasTheSameNameWithAnother() {
+        const QString hashA(64, 'a'), hashB(64, 'b');
+        const auto handle = [](const QString &name, const QString &hash) {
+            return QStringLiteral(R"({"resource": "fugue/diffusion-model", "name": "%1", "hash": "sha256:%2"})").arg(name, hash);
+        };
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(QStringLiteral(R"({
+          "fugue": 1,
+          "graph": {"nodes": {
+            "one": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {"diffusion_model": %1}},
+            "two": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {"diffusion_model": %2}}}},
+          "layout": {"nodes": {"one": {"pos": [0, 0]}, "two": {"pos": [900, 0]}}}
+        })").arg(handle("flux-q8.gguf", hashA), handle("other.gguf", hashB)).toUtf8().constData()));
+        QVariantMap one = port(node(canvas, "one"), "inputs", "diffusion_model");
+        QCOMPARE(one.value("value").toString(), QString("flux-q8"));
+        QCOMPARE(one.value("fullName").toString(), QString("flux-q8.gguf"));
+        const qreal narrow = node(canvas, "one").value("nodeWidth").toDouble();
+
+        // A second node with the same name but for the extension: both keep it (an edit, so undoable).
+        Document edited = canvas.document();
+        const InputValue twin = InputValue::resource(QJsonDocument::fromJson(handle("flux-q8.safetensors", hashB).toUtf8()).object());
+        edited.graph.nodes["two"].inputs["diffusion_model"] = twin;
+        canvas.commit(edited, "Pick");
+        QCOMPARE(port(node(canvas, "one"), "inputs", "diffusion_model").value("value").toString(), QString("flux-q8.gguf"));
+        QCOMPARE(port(node(canvas, "two"), "inputs", "diffusion_model").value("value").toString(), QString("flux-q8.safetensors"));
+        QVERIFY(!port(node(canvas, "one"), "inputs", "diffusion_model").contains("fullName"));
+        QVERIFY(node(canvas, "one").value("nodeWidth").toDouble() >= narrow);
+        QCOMPARE(canvas.document().graph.nodes.value("one").inputs.value("diffusion_model").handle().value("name").toString(),
+                 QString("flux-q8.gguf"));
+
+        canvas.undoStack()->undo();
+        QCOMPARE(port(node(canvas, "one"), "inputs", "diffusion_model").value("value").toString(), QString("flux-q8"));
+        QCOMPARE(node(canvas, "one").value("nodeWidth").toDouble(), narrow);
+
+        // Loaded fresh with both in the file: both keep their extension, nothing opened.
+        Document both = canvas.document();
+        both.graph.nodes["two"].inputs["diffusion_model"] = twin;
+        CanvasModel fresh(&m_registry);
+        fresh.setDocument(both);
+        QCOMPARE(port(node(fresh, "one"), "inputs", "diffusion_model").value("value").toString(), QString("flux-q8.gguf"));
+        QCOMPARE(port(node(fresh, "two"), "inputs", "diffusion_model").value("value").toString(), QString("flux-q8.safetensors"));
+    }
+
     void valueInputsShowTheirValues() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(threeNodes));
