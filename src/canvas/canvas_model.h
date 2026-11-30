@@ -440,8 +440,9 @@ public:
     Q_INVOKABLE QVariantMap listItemAt(qreal x, qreal y) const;
     // While a link is dragged from an output: where a drop at the world point puts it in a list input with items, as {node, port,
     // item (the index it takes), x, y, width (the insertion line in the world), hint ("becomes Picture 2")}. On an item row's upper
-    // half it goes before that item, on its lower half after; on the label row and the "+" row at the end. Empty elsewhere, and where
-    // the drag cannot end on that input.
+    // half it goes before that item, on its lower half after; on the label row and the "+" row at the end. The "+" row is the row's
+    // height under the last item, drawn only during the drag, over what lies there. Empty elsewhere, and where the drag cannot end
+    // on that input.
     Q_INVOKABLE QVariantMap listDropAt(qreal x, qreal y) const;
     // While item `from` of a list input is dragged by its grip: where letting go at the world point moves it, as listDropAt's map
     // with `item` the index it ends at. Above the first item it goes first, below the last it goes last; empty when that is where
@@ -914,8 +915,9 @@ private:
         bool grows = false;
         // An input of a row its `enabled` item turns off (#714): drawn faded, as the row does nothing.
         bool rowOff = false;
-        // A list input with links, on an open node (12.6): its items, each a row under the label row (rowTop + (k + 1) rows),
-        // then the "+" row when `addRow`. Empty otherwise: the port is one row.
+        // A list input with links, on an open node (12.6): its items, each a row under the label row (rowTop + (k + 1) rows).
+        // `addRow`: it can take another, so a dragged link shows the "+" row under the last item, over what is below (not laid out).
+        // Empty otherwise: the port is one row.
         struct ItemRow {
             QString label;    // "Picture 1"
             QString source;   // "Load Image · cat.png", or a written item's value

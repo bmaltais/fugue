@@ -1273,49 +1273,6 @@ FocusScope {
         }
     }
 
-    // Where a dragged link or list item goes in a list (12.6): a line between the item rows, in the accent, and a chip saying what
-    // it becomes ("becomes Picture 2") right of the node.
-    Item {
-        id: insertLine
-        objectName: "insertLine"
-        visible: canvas.insertAt.node !== undefined && canvas.tier === 0
-        x: world.x + (canvas.insertAt.x || 0) * world.scale
-        y: world.y + (canvas.insertAt.y || 0) * world.scale
-        width: (canvas.insertAt.width || 0) * world.scale
-        Rectangle {
-            x: 0
-            y: -1
-            width: parent.width
-            height: 2
-            radius: 1
-            color: canvas.look.accent
-        }
-        Rectangle {
-            x: -3
-            y: -3
-            width: 6
-            height: 6
-            radius: 3
-            color: canvas.look.accent
-        }
-        Rectangle {
-            x: parent.width + 6
-            y: -height / 2
-            width: insertHint.implicitWidth + 12
-            height: insertHint.implicitHeight + 6
-            radius: canvas.look.smallCorner
-            color: canvas.look.accent
-            Text {
-                id: insertHint
-                anchors.centerIn: parent
-                text: canvas.insertAt.hint || ""
-                textFormat: Text.PlainText
-                color: canvas.look.accentForeground
-                font.pixelSize: canvas.look.captionSize
-            }
-        }
-    }
-
     // The hovered wire's cut handle at its midpoint: a click removes the link.
     Rectangle {
         id: cutHandle

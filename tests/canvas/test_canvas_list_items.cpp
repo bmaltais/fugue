@@ -139,8 +139,10 @@ private slots:
                  QStringList({"Picture 1 ← Load Image · cat.png", "Picture 2 ← Load Image · hat.png"}));
         const QVariantMap refs = f.port("enc", "references");
         const qreal row = f.canvas.rowHeight();
-        QCOMPARE(refs.value("rowHeight").toDouble(), 4 * row); // the label, two items and the "+" row
+        // The label and two items: the "+" row is drawn only while a link is dragged, over the row below, and takes no room.
+        QCOMPARE(refs.value("rowHeight").toDouble(), 3 * row);
         QCOMPARE(refs.value("addTop").toDouble(), refs.value("rowTop").toDouble() + 3 * row);
+        QCOMPARE(f.port("enc", "first_frame").value("rowTop").toDouble(), refs.value("rowTop").toDouble() + 3 * row);
         QCOMPARE(f.wireEnd("enc", "references", 0), f.itemPoint("enc", "references", 0, 0));
         QCOMPARE(f.wireEnd("enc", "references", 1), f.itemPoint("enc", "references", 1, 0));
         // Pictures with no item_label are Images, and a source's own title is used (one link is item 0).
@@ -201,6 +203,12 @@ private slots:
         const QVariantMap refs = f.port("enc", "references");
         f.drag(f.output("c"), {box.left() + 60, box.top() + refs.value("addTop").toDouble() + 4});
         QCOMPARE(f.sources(), QStringList({"a", "b", "c"}));
+        f.canvas.undo();
+        // Over the "+" row, a socket of the row it covers wins when the link fits it: c's picture goes to First frame.
+        const QPointF frame(box.left(), box.top() + f.port("enc", "first_frame").value("y").toDouble());
+        f.drag(f.output("c"), frame);
+        QCOMPARE(f.sources(), QStringList({"a", "b"}));
+        QCOMPARE(f.canvas.document().graph.nodes.value("enc").inputs.value("first_frame").from().node, QString("c"));
         f.canvas.undo();
         f.drag(f.output("c"), {box.left() + 60, box.top() + refs.value("y").toDouble()});
         QCOMPARE(f.sources(), QStringList({"a", "b", "c"}));

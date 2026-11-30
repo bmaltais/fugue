@@ -65,8 +65,16 @@ void CanvasGesture::setInsertAt(const QVariantMap &at) {
 }
 
 QVariantMap CanvasGesture::insertionAt(const QPointF &world) const {
-    if (m_current == QLatin1String("link"))
-        return m_canvas->listDropAt(world.x(), world.y());
+    if (m_current == QLatin1String("link")) {
+        // Another port's socket under the pointer wins (the "+" row is drawn over the row below the list).
+        const QVariantMap at = m_canvas->listDropAt(world.x(), world.y());
+        const QVariantMap port = portAt(world, m_tolerance);
+        if (!at.isEmpty() && port.contains(QStringLiteral("node"))
+            && (port.value(QStringLiteral("node")) != at.value(QStringLiteral("node"))
+                || port.value(QStringLiteral("port")) != at.value(QStringLiteral("port"))))
+            return {};
+        return at;
+    }
     if (m_current == QLatin1String("reorder") && m_travelled)
         return m_canvas->listMoveAt(m_reorder.value(QStringLiteral("node")).toString(), m_reorder.value(QStringLiteral("port")).toString(),
                                     m_reorder.value(QStringLiteral("item")).toInt(), world.x(), world.y());
@@ -263,6 +271,7 @@ void CanvasGesture::cancel() {
 
 void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modifiers, qreal portTolerance) {
     const QString kind = m_current;
+    m_tolerance = portTolerance;
     const QVariantMap insert = insertionAt(world);
     setInsertAt({});
     setCurrent(QString());

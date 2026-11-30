@@ -805,8 +805,9 @@ void CanvasModel::layOut(NodeRow &row) const {
                 continue;
             }
             const bool tall = port.widgetType == QLatin1String("multiline") && port.widget && linksIn(value).isEmpty();
-            // A list input with items: its label row, a row per item, and the "+" row.
-            qreal height = m_rowHeight * (1 + qreal(port.items.size()) + (port.addRow ? 1 : 0));
+            // A list input with items: its label row and a row per item. The "+" row is drawn only while a link is dragged, over
+            // what is under the list, so a template's layout grows by one row per linked item and no more.
+            qreal height = m_rowHeight * (1 + qreal(port.items.size()));
             if (tall) {
                 height = m_tallRowHeight;
                 // Empty: the caption and one line, so Text Template's four empty wells are not four tall boxes (#715).
@@ -1638,9 +1639,21 @@ QVariantMap CanvasModel::listItemAt(qreal x, qreal y) const {
 QVariantMap CanvasModel::listDropAt(qreal x, qreal y) const {
     if (m_drag.isEmpty() || !m_drag.value("output").toBool() || m_drag.contains("targets"))
         return {};
-    const QVariantMap at = listItemAt(x, y);
-    if (at.isEmpty())
-        return {};
+    QVariantMap at = listItemAt(x, y);
+    if (at.isEmpty()) {
+        // The "+" row under a list's items, shown while a link is dragged over what is below it: at the end.
+        const int r = m_itemRows ? rowOf(nodeAt(x, y)) : -1;
+        if (r >= 0 && !m_rows[size_t(r)].collapsed) {
+            const NodeRow &row = m_rows[size_t(r)];
+            for (const Port &port : row.inputs) {
+                const qreal top = row.pos.y() + addRowTop(port);
+                if (showsItems(port) && port.addRow && y >= top && y < top + m_rowHeight)
+                    at = {{"node", row.id}, {"port", port.name}};
+            }
+        }
+        if (at.isEmpty())
+            return {};
+    }
     const QString node = at.value("node").toString(), input = at.value("port").toString();
     if (!dragProblem(node, input, false).isEmpty())
         return {};

@@ -719,13 +719,25 @@ Item {
                                     }
                                 }
                             }
-                            // The "+" row under the items: a link dropped on it goes last, as on the label row; it names what it becomes.
+                            // The "+" row under the items, only while a link that can go in is dragged: drawn over the row below (it
+                            // is not laid out, so the node does not grow), a link dropped on it goes last, as on the label row; it
+                            // names what it becomes.
                             Item {
                                 objectName: "itemAdd-" + section.port.name
-                                visible: section.port.addTop >= 0
+                                visible: section.port.addTop >= 0 && face.dragging && node.linkDrag.output === true && section.opacity === 1
                                 y: (section.port.addTop ?? 0) - section.port.rowTop
                                 width: node.width
                                 height: node.canvasModel.rowHeight
+                                Rectangle {
+                                    x: face.u
+                                    y: 1
+                                    width: parent.width - 2 * face.u
+                                    height: parent.height - 2
+                                    radius: node.look.smallCorner
+                                    color: Qt.tint(face.bodyFill, node.look.well)
+                                    border.width: 1
+                                    border.color: node.look.hairlineStrong
+                                }
                                 Text {
                                     x: 2 * face.u
                                     width: 4 * face.u
@@ -749,6 +761,49 @@ Item {
                                     opacity: 0.6
                                     font.pixelSize: face.labelPx
                                 }
+                            }
+                        }
+                    }
+                    // Where a dragged link or item goes (CanvasGesture::insertAt, 12.6): a line across the node between the rows, in
+                    // the accent, and a chip right of the node with what it becomes ("becomes Picture 2"). Here rather than on the
+                    // canvas, so a window without such a node makes none of it.
+                    Item {
+                        id: insertLine
+                        objectName: "insertLine"
+                        readonly property var at: node.canvasView ? node.canvasView.insertAt : ({})
+                        visible: at.node === node.nodeId
+                        y: (at.y ?? 0) - node.posY
+                        width: node.width
+                        z: 2
+                        Rectangle {
+                            y: -1
+                            width: parent.width
+                            height: 2
+                            radius: 1
+                            color: node.look.accent
+                        }
+                        Rectangle {
+                            x: -3
+                            y: -3
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: node.look.accent
+                        }
+                        Rectangle {
+                            x: parent.width + 6
+                            y: -height / 2
+                            width: insertHint.implicitWidth + 12
+                            height: insertHint.implicitHeight + 6
+                            radius: node.look.smallCorner
+                            color: node.look.accent
+                            Text {
+                                id: insertHint
+                                anchors.centerIn: parent
+                                text: insertLine.at.hint ?? ""
+                                textFormat: Text.PlainText
+                                color: node.look.accentForeground
+                                font.pixelSize: node.look.captionSize
                             }
                         }
                     }
