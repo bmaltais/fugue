@@ -335,6 +335,10 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     flush();
 
     relink(affected);
+    // The row the keys act on names an item by its place: an edit of its node (an undo, a delete) may have put another item
+    // there, so it goes. moveListItem sets it again after its own edit.
+    if (const QString focused = m_itemFocus.value("node").toString(); !focused.isEmpty() && (affected.contains(focused) || rowOf(focused) < 0))
+        clearItemFocus();
     // A face that reads what its source carries (the Sampler's Soft mask) follows a change upstream.
     for (int r = 0; r < int(m_rows.size()); ++r)
         if (m_rows[size_t(r)].readsUpstream && !affected.contains(m_rows[size_t(r)].id))

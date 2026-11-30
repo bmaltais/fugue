@@ -297,6 +297,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     emit reroutesChanged();
     emit linkDragChanged();
     emit selectionChanged();
+    clearItemFocus(); // another document or level: its rows are others
     emit documentReset();
 }
 
@@ -1475,13 +1476,13 @@ bool CanvasModel::disconnectInput(const QString &nodeId, const QString &input, i
 
 namespace {
 
-// The label of item `index` (from 0): the manifest's `item_label`, else "Image 2" for pictures, else the input's label and the number.
-QString itemLabelText(const InputSpec *spec, const QString &portLabel, const std::optional<PortSpec> &type, int index) {
+// An item's label with `number` in it: the manifest's `item_label`, else "Image 2" for pictures, else the input's label and the number.
+QString itemLabelText(const InputSpec *spec, const QString &portLabel, const std::optional<PortSpec> &type, const QString &number) {
     if (spec && !spec->itemLabel.isEmpty())
-        return spec->itemLabel.arg(index + 1);
+        return spec->itemLabel.arg(number);
     if (type && type->type.id == QLatin1String("image"))
-        return CanvasModel::tr("Image %1").arg(index + 1);
-    return CanvasModel::tr("%1 %2").arg(portLabel).arg(index + 1);
+        return CanvasModel::tr("Image %1").arg(number);
+    return CanvasModel::tr("%1 %2").arg(portLabel, number);
 }
 
 } // namespace
@@ -1498,17 +1499,23 @@ void CanvasModel::listItemsOf(Port &port, const Node &node, const InputSpec *spe
     for (int k = 0; k < int(items.size()); ++k) {
         const InputValue &item = items.at(k);
         Port::ItemRow row;
-        row.label = itemLabelText(spec, port.label, port.type, k);
         if (item.kind() == InputValue::Kind::Link) {
             row.linked = true;
             row.fromNode = item.from().node;
             row.source = itemSource(item.from());
+            QSet<QString> seen;
+            row.several = givesSeveral(item.from(), seen);
         } else {
             bool isDefault = false;
             row.source = displayValue(item, port, &isDefault);
         }
         port.items.push_back(row);
     }
+    std::vector<bool> several;
+    for (const Port::ItemRow &row : port.items)
+        several.push_back(row.several);
+    for (int k = 0; k < int(port.items.size()); ++k)
+        port.items[size_t(k)].label = numberedLabel(spec, port, several, k);
     // The "+" row while the list can take another item.
     port.addRow = !(spec && spec->maxItems && int(items.size()) >= *spec->maxItems);
 }
@@ -1529,9 +1536,57 @@ QString CanvasModel::itemSource(const PortRef &from) const {
     return title;
 }
 
+bool CanvasModel::givesSeveral(const PortRef &from, QSet<QString> &seen) const {
+    if (seen.contains(from.node))
+        return false;
+    seen.insert(from.node);
+    const Node source = m_document.graph.nodes.value(from.node);
+    const NodeType *type = m_registry ? m_registry->nodeTypeFor(source.type, source.version.major) : nullptr;
+    if (!type) {
+        // A group instance: what its face says of the output (its inside is not walked).
+        if (!m_document.group(source.type))
+            return false;
+        static const Registry none;
+        const NodeType face = groupFace(m_document, m_registry ? *m_registry : none, source.type);
+        const OutputSpec *output = face.output(from.port);
+        return output && output->type.list;
+    }
+    if (const OutputSpec *output = type->output(from.port); output && output->type.list)
+        return true;
+    for (const InputSpec &spec : type->inputs) {
+        const InputValue value = source.inputs.value(spec.name);
+        if (!spec.countOf.isEmpty()
+            && (value.kind() == InputValue::Kind::Link
+                || (value.kind() == InputValue::Kind::Literal && value.literal().toDouble() > 1)))
+            return true;
+        if (spec.type.list || spec.type.takesList)
+            continue; // takes a list whole: no mapping
+        for (const auto &[link, item] : linksIn(value))
+            if (givesSeveral(link, seen))
+                return true;
+    }
+    return false;
+}
+
+QString CanvasModel::numberedLabel(const InputSpec *spec, const Port &port, const std::vector<bool> &several, int index) const {
+    const bool before = std::any_of(several.begin(), several.begin() + std::min<qsizetype>(index, qsizetype(several.size())),
+                                    [](bool each) { return each; });
+    const bool self = index < int(several.size()) && several[size_t(index)];
+    const QString number = before ? QStringLiteral("…") : QString::number(index + 1) + (self ? QStringLiteral("…") : QString());
+    return itemLabelText(spec, port.label, port.type, number);
+}
+
 QString CanvasModel::itemLabel(const QString &node, const QString &input, int index) const {
     const Port *port = findPort(node, input, false);
-    return port ? itemLabelText(inputSpec(node, input), port->label, port->type, index) : QString();
+    if (!port)
+        return {};
+    std::vector<bool> several;
+    for (const Port::ItemRow &item : port->items)
+        several.push_back(item.several);
+    // An index past the items (the "+" row, a link put down last) gives one item.
+    if (index >= int(several.size()))
+        several.resize(size_t(index) + 1, false);
+    return numberedLabel(inputSpec(node, input), *port, several, index);
 }
 
 std::pair<int, qreal> CanvasModel::insertionAt(const NodeRow &row, const Port &port, qreal y) const {
@@ -1592,22 +1647,40 @@ QVariantMap CanvasModel::listDropAt(qreal x, qreal y) const {
     const NodeRow &row = m_rows[size_t(rowOf(node))];
     const Port *port = findPort(node, input, false);
     const auto [index, lineY] = insertionAt(row, *port, y);
+    // What it becomes is counted with the link in its place: it may give several items itself.
+    std::vector<bool> several;
+    for (const Port::ItemRow &item : port->items)
+        several.push_back(item.several);
+    QSet<QString> seen;
+    several.insert(several.begin() + index, givesSeveral({m_drag.value("node").toString(), m_drag.value("port").toString()}, seen));
     return {{"node", node}, {"port", input}, {"item", index}, {"x", row.pos.x()}, {"y", lineY}, {"width", row.width},
-            {"hint", tr("becomes %1").arg(itemLabel(node, input, index))}};
+            {"hint", tr("becomes %1").arg(numberedLabel(inputSpec(node, input), *port, several, index))}};
 }
 
-QVariantMap CanvasModel::listMoveAt(const QString &node, const QString &input, int from, qreal y) const {
+QVariantMap CanvasModel::listMoveAt(const QString &node, const QString &input, int from, qreal x, qreal y) const {
     const int r = rowOf(node);
     const Port *port = findPort(node, input, false);
     if (r < 0 || !port || !showsItems(*port) || from < 0 || from >= int(port->items.size()))
         return {};
     const NodeRow &row = m_rows[size_t(r)];
-    const auto [index, lineY] = insertionAt(row, *port, y);
+    if (x < row.pos.x() || x > row.pos.x() + row.width)
+        return {}; // off the node: the move is called off
+    // Unlike a dropped link, an item dragged above its list goes first (not last, as a drop on the label row does), and below it last.
+    const int count = int(port->items.size());
+    const qreal top = row.pos.y() + port->rowTop + m_rowHeight;
+    const int index = y < top ? 0 : y >= top + count * m_rowHeight ? count : insertionAt(row, *port, y).first;
     const int to = index > from ? index - 1 : index; // where the item ends once it has left its place
     if (to == from)
         return {};
-    return {{"node", node}, {"port", input}, {"item", to}, {"x", row.pos.x()}, {"y", lineY}, {"width", row.width},
-            {"hint", tr("becomes %1").arg(itemLabel(node, input, to))}};
+    // What it becomes is counted in the order after the move.
+    std::vector<bool> several;
+    for (const Port::ItemRow &item : port->items)
+        several.push_back(item.several);
+    const bool moved = several[size_t(from)];
+    several.erase(several.begin() + from);
+    several.insert(several.begin() + to, moved);
+    return {{"node", node}, {"port", input}, {"item", to}, {"x", row.pos.x()}, {"y", top + index * m_rowHeight}, {"width", row.width},
+            {"hint", tr("becomes %1").arg(numberedLabel(inputSpec(node, input), *port, several, to))}};
 }
 
 bool CanvasModel::moveListItem(const QString &nodeId, const QString &input, int from, int to) {
@@ -1621,9 +1694,11 @@ bool CanvasModel::moveListItem(const QString &nodeId, const QString &input, int 
     Document document = scopeDocument();
     document.graph.nodes[nodeId].inputs.insert(input, InputValue::list(items));
     // A reroute of an item's wire goes with it: commit's followReroutes finds each key's link again by its source (4.5).
+    // The edit clears the row the keys act on (restore); it follows the item when it was this one.
+    const bool focused = m_itemFocus.value("node").toString() == nodeId && m_itemFocus.value("port").toString() == input
+                         && m_itemFocus.value("item").toInt() == from;
     commit(document, tr("Reorder"));
-    if (m_itemFocus.value("node").toString() == nodeId && m_itemFocus.value("port").toString() == input
-        && m_itemFocus.value("item").toInt() == from)
+    if (focused)
         setItemFocus(nodeId, input, to);
     return true;
 }

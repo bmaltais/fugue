@@ -37,6 +37,14 @@ const char *doc = R"({
 
 constexpr qreal tolerance = 10;
 
+Node made(const QString &type, const char *version, const QMap<QString, InputValue> &inputs) {
+    Node node;
+    node.type = type;
+    node.version = *Version::parse(QString::fromLatin1(version));
+    node.inputs = inputs;
+    return node;
+}
+
 struct Fixture {
     Registry registry;
     CanvasModel canvas{&registry};
@@ -258,6 +266,89 @@ private slots:
         const QPointF title(f.canvas.nodeRect("grid").center().x(), f.canvas.nodeRect("grid").top() + f.canvas.headerHeight() / 2);
         f.press(title);
         f.release(title);
+        QVERIFY(f.canvas.itemFocus().isEmpty());
+    }
+
+    // A grip drag past the list's ends puts the item first or last (a link dropped on the label row goes last, an item dragged
+    // up there goes first); off the node's width nothing moves.
+    void anItemDraggedPastTheEndsGoesFirstOrLastAndOffTheNodeNowhere() {
+        Fixture f;
+        f.drag(f.itemPoint("enc", "references", 0, 0), f.itemPoint("enc", "references", 1, 60, 4)); // a, b -> b, a
+        QCOMPARE(f.sources(), QStringList({"b", "a"}));
+        const qreal grip = 4 * f.canvas.unit();
+        const QRectF box = f.canvas.nodeRect("enc");
+        const qreal labelRow = box.top() + f.port("enc", "references").value("y").toDouble();
+        // Item 1 (a) up into the label row: first.
+        f.drag(f.itemPoint("enc", "references", 1, grip), {box.left() + grip, labelRow});
+        QCOMPARE(f.sources(), QStringList({"a", "b"}));
+        // Item 0 (a) far below the "+" row, still over the node's width: last.
+        f.drag(f.itemPoint("enc", "references", 0, grip), {box.left() + grip, box.bottom() + 200});
+        QCOMPARE(f.sources(), QStringList({"b", "a"}));
+        // Off the node's width: nothing moves, and no line is shown there.
+        const int steps = f.canvas.undoStack()->count();
+        const QPointF first = f.itemPoint("enc", "references", 0, grip);
+        f.press(first);
+        f.move(first + QPointF(0, 20));
+        f.move({box.right() + 80, f.itemPoint("enc", "references", 1).y() + 4});
+        QVERIFY(f.g.insertAt().isEmpty());
+        f.release({box.right() + 80, f.itemPoint("enc", "references", 1).y() + 4});
+        QCOMPARE(f.sources(), QStringList({"b", "a"}));
+        QCOMPARE(f.canvas.undoStack()->count(), steps);
+    }
+
+    // A link that gives a number of items only a run says (a list output, a Count above 1, a node such a link maps) is one row
+    // "Picture 2…"; the rows after it, and a link put after it, have no number, since their place is not known before the run.
+    void numbersStopAtALinkThatGivesSeveral() {
+        Fixture f;
+        Document doc = f.canvas.document();
+        doc.graph.nodes.insert("choose", made("fugue/choose-images", "1.0.0", {{"images", InputValue::link({"c", "image"})}}));
+        doc.graph.nodes["enc"].inputs.insert("references", InputValue::list({InputValue::link({"a", "image"}), InputValue::link({"choose", "images"}),
+                                                                             InputValue::link({"b", "image"})}));
+        f.canvas.setDocument(doc);
+        QCOMPARE(f.labels("enc", "references"), QStringList({"Picture 1 ← Load Image · cat.png", "Picture 2… ← Choose Images",
+                                                             "Picture … ← Load Image · hat.png"}));
+        QCOMPARE(f.canvas.itemLabel("enc", "references", 3), QString("Picture …")); // the "+" row
+        // The chip: before the list output a link keeps its number, after it it has none.
+        f.press(f.output("c"));
+        f.move(f.output("c") + QPointF(30, 0));
+        f.move(f.itemPoint("enc", "references", 1, 60, -4));
+        QCOMPARE(f.g.insertAt().value("hint").toString(), QString("becomes Picture 2"));
+        f.move(f.itemPoint("enc", "references", 1, 60, 4));
+        QCOMPARE(f.g.insertAt().value("hint").toString(), QString("becomes Picture …"));
+        f.release(f.itemPoint("enc", "references", 1, 60, 4));
+
+        // A Sampler with Count 4 maps the VAE Decode after it: four pictures at run time, so the same.
+        doc = f.canvas.document();
+        doc.graph.nodes.insert("sample", made("fugue/sampler", "1.6.0", {{"count", InputValue::literal(4)}}));
+        doc.graph.nodes.insert("decode", made("fugue/vae-decode", "1.0.0", {{"latent", InputValue::link({"sample", "latent"})}}));
+        doc.graph.nodes["enc"].inputs.insert("references", InputValue::list({InputValue::link({"decode", "image"}), InputValue::link({"a", "image"})}));
+        f.canvas.setDocument(doc);
+        QCOMPARE(f.labels("enc", "references"), QStringList({"Picture 1… ← VAE Decode", "Picture … ← Load Image · cat.png"}));
+        // Count 1 gives one picture: numbered again.
+        doc.graph.nodes["sample"].inputs.insert("count", InputValue::literal(1));
+        f.canvas.setDocument(doc);
+        QCOMPARE(f.labels("enc", "references"), QStringList({"Picture 1 ← VAE Decode", "Picture 2 ← Load Image · cat.png"}));
+    }
+
+    // The row the keys act on names an item by its place: an undo, an edit of its node, a delete or another document ends it,
+    // so Alt+Up never moves another item than the one shown.
+    void theKeysRowEndsWhenItsNodeChanges() {
+        Fixture f;
+        f.canvas.select({"enc"});
+        f.canvas.setItemFocus("enc", "references", 0);
+        QVERIFY(f.canvas.moveItemBy({}, 1)); // a, b -> b, a; the focus follows a to 1
+        QCOMPARE(f.canvas.itemFocus().value("item").toInt(), 1);
+        f.canvas.undo();
+        QVERIFY(f.canvas.itemFocus().isEmpty());
+        QVERIFY(!f.canvas.canMoveItemBy({}, -1));
+        // An edit of another node keeps it; of its own node, or another document, ends it.
+        f.canvas.setItemFocus("enc", "references", 1);
+        f.canvas.renameNode("grid", "Sheet");
+        QCOMPARE(f.canvas.itemFocus().value("item").toInt(), 1);
+        QVERIFY(f.canvas.disconnectInput("enc", "references", 0));
+        QVERIFY(f.canvas.itemFocus().isEmpty());
+        f.canvas.setItemFocus("enc", "references", 0);
+        f.canvas.setDocument(f.canvas.document());
         QVERIFY(f.canvas.itemFocus().isEmpty());
     }
 

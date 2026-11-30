@@ -69,7 +69,7 @@ QVariantMap CanvasGesture::insertionAt(const QPointF &world) const {
         return m_canvas->listDropAt(world.x(), world.y());
     if (m_current == QLatin1String("reorder") && m_travelled)
         return m_canvas->listMoveAt(m_reorder.value(QStringLiteral("node")).toString(), m_reorder.value(QStringLiteral("port")).toString(),
-                                    m_reorder.value(QStringLiteral("item")).toInt(), world.y());
+                                    m_reorder.value(QStringLiteral("item")).toInt(), world.x(), world.y());
     return {};
 }
 

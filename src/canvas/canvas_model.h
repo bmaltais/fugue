@@ -443,9 +443,10 @@ public:
     // half it goes before that item, on its lower half after; on the label row and the "+" row at the end. Empty elsewhere, and where
     // the drag cannot end on that input.
     Q_INVOKABLE QVariantMap listDropAt(qreal x, qreal y) const;
-    // While item `from` of a list input is dragged by its grip: where letting go at world height `y` moves it, as listDropAt's map
-    // with `item` the index it ends at; empty when that is where it is.
-    Q_INVOKABLE QVariantMap listMoveAt(const QString &node, const QString &input, int from, qreal y) const;
+    // While item `from` of a list input is dragged by its grip: where letting go at the world point moves it, as listDropAt's map
+    // with `item` the index it ends at. Above the first item it goes first, below the last it goes last; empty when that is where
+    // it is, and when the point is off the node's width (letting go there moves nothing).
+    Q_INVOKABLE QVariantMap listMoveAt(const QString &node, const QString &input, int from, qreal x, qreal y) const;
     // Moves item `from` of the list input to index `to` (the order the node reads it in changes, so its result does): one undo
     // step. False when either is out of range or they are the same.
     Q_INVOKABLE bool moveListItem(const QString &node, const QString &input, int from, int to);
@@ -920,6 +921,9 @@ private:
             QString source;   // "Load Image · cat.png", or a written item's value
             QString fromNode; // the node its link comes from, empty for a written item
             bool linked = false;
+            // Its link gives a number of items only a run says (a list output, a Count above 1, a node a list maps): the row is
+            // "Picture 2…" and the rows after it have no number ("Picture …"), since their place is not known.
+            bool several = false;
         };
         std::vector<ItemRow> items;
         bool addRow = false;
@@ -933,6 +937,12 @@ private:
     void listItemsOf(Port &port, const fugue::Node &node, const fugue::InputSpec *spec) const;
     // Where the source of a list item comes from, in words: its node's title, and the file name a Load Image reads.
     QString itemSource(const fugue::PortRef &from) const;
+    // Whether an output may give several items, a number only a run says: a list output, a Count above 1 or linked, or a node whose
+    // input that takes one value is fed by such an output (it is mapped). `seen` ends a walk through a cycle.
+    bool givesSeveral(const fugue::PortRef &from, QSet<QString> &seen) const;
+    // The label of item `index` of a list input whose items give several where `several` says: numbered while every item before it
+    // gives one ("Picture 2", "Picture 2…" for one that gives several), else unnumbered ("Picture …").
+    QString numberedLabel(const fugue::InputSpec *spec, const Port &port, const std::vector<bool> &several, int index) const;
     // Stacking order of nodes that overlap: raised when a node is selected or moved, not saved.
     QHash<QString, int> m_stack;
     int m_stackTop = 0;
