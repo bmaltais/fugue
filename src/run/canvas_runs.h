@@ -391,6 +391,7 @@ private:
     QString m_activeMessage;
     QString m_shownTab;
     QTimer m_checkTimer;
+    QSet<QString> m_countdown; // the runs whose time left counts down: plain full runs of the graph the shown estimate was checked on (#603)
     QTimer m_progressTimer;
     QTimer m_clockTimer; // once a second while a run of the shown tab goes: the pill's clock
     RunClock::Now m_clockNow;

@@ -181,6 +181,8 @@ struct RunOutcome {
     Errors checkErrors;
     // Under validate only: the sizes the kernels predicted (GraphCheck::sizes).
     QMap<QString, PictureSizes> sizes;
+    // Under validate only: for each mapped node (a list, a Count), how many of its items would run (the others are cached).
+    QMap<QString, int> items;
 };
 
 // One run. start() returns at once; finished() comes later from the event
@@ -250,6 +252,8 @@ struct GraphCheck {
     // The size of the pictures each node would make, by path id and output name, known before a run (#601): from the
     // kernels' outputSizes() through the links. A cached node's are the prediction too; what is downstream of it reads its real result.
     QMap<QString, PictureSizes> sizes;
+    // For each mapped node, how many of its items would run (RunOutcome::items): the time estimate's count (#603).
+    QMap<QString, int> items;
     // What each provider instance that was asked said of itself, by instance name (its GPU and memory, for the memory
     // estimate: engine/gpu_estimate.h, #602).
     QMap<QString, Description> described;

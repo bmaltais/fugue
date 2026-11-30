@@ -194,6 +194,7 @@ struct NodeRun {
     // Linked jobs: the early submit of this node (Phase::Linked, or Waiting/Ready/Running until its job is taken over or dropped), what its
     // kernel says it will make (so the nodes after it can be sent too), and the seeds drawn for the early request, which the real one reuses.
     std::optional<Link> link;
+    bool sentEarly = false; // its job was sent before the node's own start and not dropped: its time from that start is not the job's (#603)
     bool linkTried = false; // a node is linked once: a dropped link runs the node per stage
     Values predicted;
     bool predictedValid = false;
@@ -1319,6 +1320,8 @@ private:
 
     // Every item is keyed and the cache has been asked for each: the node is served whole, or readied to make the items it lacks.
     void settleMapped(NodeRun &n, const std::optional<Errors> &hostGone) {
+        if (m_dry)
+            m_outcome.items.insert(n.path, n.toRun); // how many of its items would run: the time estimate's count (#603)
         if (n.toRun > 0) {
             if (m_dry)
                 return stale(n);
@@ -1696,6 +1699,7 @@ private:
             for (const NodeRun *d : std::as_const(producers))
                 link.producers.append(d->path);
             c.link = link;
+            c.sentEarly = true;
             c.phase = Phase::Linked;
             c.holdsInstance = true;
             ++m_busy[instance];
@@ -1870,6 +1874,7 @@ private:
             return;
         const Link link = *n.link;
         n.link.reset();
+        n.sentEarly = false; // its jobs are not wanted: it runs per stage, timed from its own start
         n.predictedValid = false; // it named the early jobs
         for (const EarlyJob &early : link.jobs)
             dropEarly(link, early);
@@ -2879,10 +2884,14 @@ private:
         launchItem(n);
     }
 
-    // The node ran for `seconds`: kept for the run time estimate under the key the check makes of the same node (#603).
+    // The node ran for `seconds`: kept for the run time estimate under the key the check makes of the same node (#603), as the time of
+    // one item (a mapped node's items that ran, not the ones the cache served), and written once at the run's end. A node whose job was
+    // sent early started on its host before its own start: its time here is short, so it is not kept.
     void recordTime(const NodeRun &n, double seconds) {
-        if (m_env.times && m_env.registry)
-            m_env.times->record(runTimeKey(m_graph, n.path, *m_env.registry, m_outcome.routes.value(n.path).instance), seconds);
+        if (!m_env.times || !m_env.registry || m_dry || n.sentEarly)
+            return;
+        const int items = n.mapped ? std::max(1, n.ranItems > 0 ? n.ranItems : n.toRun) : 1;
+        m_times.append({runTimeKey(m_graph, n.path, *m_env.registry, m_outcome.routes.value(n.path).instance), seconds / items});
     }
 
     // Every item has ended: the node's outputs are theirs joined in item order, recorded under the node's key.
@@ -3451,6 +3460,8 @@ private:
             const QJsonObject done = m_folder->finish(m_outcome.status, m_outcome.errors, now());
             if (onEvent)
                 onEvent(done);
+            if (m_env.times)
+                m_env.times->recordAll(m_times); // every node that ended, whatever the run's end
             m_env.hashes->save();
             m_env.cache->evict();
         }
@@ -3489,6 +3500,7 @@ private:
     bool m_finished = false;
     QDateTime m_startTime;
     RunOutcome m_outcome;
+    QList<QPair<QString, double>> m_times; // the key and per-item seconds of each node that ended, for RunTimes (#603)
 };
 
 } // namespace
@@ -3637,6 +3649,7 @@ GraphCheck checkGraph(const CompiledGraph &graph, const RunEnvironment &environm
     check.warnings = scheduler.outcome().errors;
     check.checkErrors = scheduler.outcome().checkErrors;
     check.sizes = scheduler.outcome().sizes;
+    check.items = scheduler.outcome().items;
     check.described = scheduler.described();
     check.library = scheduler.libraryRead();
     if (!check.aborted) {

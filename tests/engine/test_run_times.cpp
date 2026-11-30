@@ -49,6 +49,7 @@ public:
         Ran ran;
         ran.outcome = runGraph(graph, folder, environment(), {});
         ran.events = folder.events();
+        ran.state = folder.state();
         return ran;
     }
     RunTimeEstimate estimate(const CompiledGraph &graph) {
@@ -132,7 +133,8 @@ private slots:
         QCOMPARE(estimate.known, 2); // fugue/text and fugue/save ran; fugue/join never
         QVERIFY(estimate.atLeast());
         QCOMPARE(estimate.unknown, QStringList{"b"});
-        QVERIFY(estimate.line().startsWith("at least"));
+        QCOMPARE(estimate.line().left(8), QString("at least"));
+        QVERIFY(!estimate.line().contains("about"));
     }
 
     // A node on a place has its own history: the same node routed elsewhere is not the one that was timed.
@@ -158,7 +160,7 @@ private slots:
         QVERIFY(key(20, 768, "a.safetensors", "") != base);
         QVERIFY(key(20, 512, "b.safetensors", "") != base);
         QVERIFY(key(20, 512, "a.safetensors", "gx10") != base);
-        QVERIFY2(base.contains("512x512") && base.contains("a.safetensors") && base.endsWith("|20"), qPrintable(base));
+        QVERIFY2(base.contains("512x512") && base.contains("a.safetensors") && base.contains("|20|"), qPrintable(base));
     }
 
     void theStoreKeepsTheMedianOfTheLastFewAndIsSharedByFile() {
@@ -185,11 +187,89 @@ private slots:
 
     void theStoreKeepsAtMostKKeys() {
         QTemporaryDir dir;
-        RunTimes times(dir.filePath("run_times.json"));
-        for (int i = 0; i < RunTimes::kKeys + 5; ++i)
+        RunTimes times(dir.filePath("run_times.json"), 3);
+        for (int i = 0; i < 5; ++i)
             times.record(QString("k%1").arg(i), 1);
         QVERIFY(!times.expected("k0")); // the oldest went
-        QVERIFY(times.expected(QString("k%1").arg(RunTimes::kKeys + 4)));
+        QVERIFY(!times.expected("k1"));
+        QVERIFY(times.expected("k2") && times.expected("k4"));
+        QCOMPARE(RunTimes(dir.filePath("none.json")).expected("k"), std::nullopt);
+    }
+
+    // The times of a run are written once at its end, with other writers' merged in.
+    void aRunWritesOnceAndKeepsWhatAnotherWriterAdded() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("run_times.json");
+        RunTimes mine(path), theirs(path);
+        mine.recordAll({{"a", 1.0}, {"b", 2.0}});
+        theirs.recordAll({{"c", 3.0}});
+        mine.recordAll({{"a", 5.0}}); // mine had not read "c": the merge keeps it
+        QVERIFY(RunTimes(path).expected("c"));
+        QCOMPARE(*RunTimes(path).expected("a"), 3.0);
+        QVERIFY(!QFileInfo::exists(path + ".lock")); // the lock is let go
+    }
+
+    // A node that runs once for each item gives one item's time; the estimate multiplies by the items the check says would run.
+    void aMappedNodeIsTimedPerItemAndOnlyTheItemsThatRanCount() {
+        Times times;
+        times.extra = 9; // an item takes 10 s
+        times.world.type("fugue/up", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                         [&times](const NodeContext &context) -> Result<Values> {
+                             times.world.clock.advance(times.extra);
+                             return Values{{"text", context.input("text")}};
+                         });
+        times.world.type("fugue/other", "'inputs': [{'name': 'n', 'type': 'text', 'default': 'x'}], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]",
+                         [](const NodeContext &) -> Result<Values> {
+                             QList<Value> items;
+                             for (const char *name : {"a", "b", "c", "d", "e", "f", "g", "h"})
+                                 items.append(Value(QString(name)));
+                             return Values{{"items", Value::list(items)}};
+                         });
+        const CompiledGraph graph = times.world.graph(QByteArray("{'m': {'type': 'fugue/other'},"
+                                                                " 'u': {'type': 'fugue/up', 'inputs': {'text': {'from': 'm.items'}}},"
+                                                                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'u.text'}}}}"));
+        const Ran first = times.run(graph); // 8 items
+        const QString key = runTimeKey(graph, "u", times.world.registry, "");
+        QCOMPARE(*times.store->expected(key), 10.0); // one item's time, not 80
+        // One item's record is gone: 7 are cached, 1 runs, and the estimate is that one's time (plus the save's), not eight times it.
+        const QString item = first.state.value("nodes").toObject().value("u").toObject().value("items").toArray().at(3).toObject().value("key").toString();
+        QVERIFY(QFile::remove(QDir(times.world.cache->root()).filePath("keys/" + item.mid(7) + ".json")));
+        const GraphCheck check = checkGraph(graph, times.environment(), {});
+        QCOMPARE(check.states.value("u"), NodeState::Stale);
+        QCOMPARE(check.items.value("u"), 1);
+        const RunTimeEstimate estimate = estimateRunTime(graph, check, times.world.registry, *times.store);
+        const double save = *times.store->expected(runTimeKey(graph, "s", times.world.registry, ""));
+        QCOMPARE(estimate.seconds, 10.0 + save);
+        QVERIFY(!estimate.atLeast());
+        // And the run that does it records one item's time again (it divides by the 1 that ran, not the 8).
+        times.run(graph);
+        QCOMPARE(*times.store->expected(key), 10.0);
+    }
+
+    // A list from a node that has not run has a length only a run knows: the estimate is at least one item's.
+    void aListOfUnknownLengthMakesItAtLeast() {
+        Times times;
+        times.world.type("fugue/many", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]",
+                         [](const NodeContext &) -> Result<Values> { return Values{{"items", Value::list({Value("a"), Value("b")})}}; });
+        times.world.type("fugue/up", "'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                         [](const NodeContext &context) -> Result<Values> { return Values{{"text", context.input("text")}}; });
+        const CompiledGraph graph = times.world.graph(QByteArray("{'m': {'type': 'fugue/many'},"
+                                                                " 'u': {'type': 'fugue/up', 'inputs': {'text': {'from': 'm.items'}}},"
+                                                                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'u.text'}}}}"));
+        times.run(graph);
+        const RunTimeEstimate estimate = times.estimate(graph);
+        QCOMPARE(estimate.known, estimate.nodes);
+        QCOMPARE(estimate.uncounted, QStringList{"u"});
+        QVERIFY(estimate.atLeast());
+    }
+
+    // Nothing to run is "cached" only when the cache has nodes: an empty graph, or one with every node bypassed, says nothing.
+    void anEmptyOrBypassedGraphHasNoEstimate() {
+        Times times;
+        QVERIFY(!times.estimate(times.world.graph(QByteArray("{}"))).hasEstimate());
+        const CompiledGraph bypassed = times.world.graph(QByteArray("{'a': {'type': 'fugue/text', 'mode': 'bypass', 'inputs': {'text': 'x'}},"
+                                                                  " 's': {'type': 'fugue/save', 'mode': 'bypass', 'inputs': {'value': {'from': 'a.text'}}}}"));
+        QVERIFY(!times.estimate(bypassed).hasEstimate());
     }
 
     void aTimeIsRoundedAsFarAsTheEstimateIsGood() {

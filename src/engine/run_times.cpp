@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QMutexLocker>
 #include <QSet>
 #include <QSize>
@@ -20,7 +21,7 @@ namespace fugue {
 
 QString RunTimes::defaultPath() { return stateDir() + QStringLiteral("/run_times.json"); }
 
-RunTimes::RunTimes(QString path) : m_path(std::move(path)) {}
+RunTimes::RunTimes(QString path, int keys) : m_path(std::move(path)), m_keys(std::max(1, keys)) {}
 
 const QJsonObject &RunTimes::read() const {
     const QFileInfo info(m_path);
@@ -35,21 +36,32 @@ const QJsonObject &RunTimes::read() const {
     return m_read;
 }
 
-void RunTimes::record(const QString &key, double seconds) {
-    if (key.isEmpty() || !(seconds >= 0) || !std::isfinite(seconds))
+void RunTimes::recordAll(const QList<QPair<QString, double>> &samples) {
+    QList<QPair<QString, double>> good;
+    for (const auto &sample : samples)
+        if (!sample.first.isEmpty() && sample.second >= 0 && std::isfinite(sample.second))
+            good.append(sample);
+    if (good.isEmpty())
         return;
     const QMutexLocker lock(&m_mutex);
-    m_readSize = -2; // read it again: another process may have written since
+    makeFolder(QFileInfo(m_path).absolutePath());
+    // Another process may write at the same time: its times and ours are merged under the file's lock (a stale lock of a dead one is broken).
+    QLockFile file(m_path + QStringLiteral(".lock"));
+    file.setStaleLockTime(10000);
+    if (!file.tryLock(3000))
+        return; // the times of one run are not worth waiting longer for
     QJsonObject root = read();
     QJsonObject keys = root.value(QStringLiteral("keys")).toObject();
-    QJsonArray times = keys.value(key).toObject().value(QStringLiteral("seconds")).toArray();
-    times.append(seconds);
-    while (times.size() > kKept)
-        times.removeFirst();
-    // A counter orders the keys by their last record, so the oldest go first when there are too many.
-    const qint64 order = root.value(QStringLiteral("next")).toInteger() + 1;
-    keys.insert(key, QJsonObject{{"seconds", times}, {"order", order}});
-    while (keys.size() > kKeys) {
+    qint64 order = root.value(QStringLiteral("next")).toInteger();
+    for (const auto &sample : good) {
+        QJsonArray times = keys.value(sample.first).toObject().value(QStringLiteral("seconds")).toArray();
+        times.append(sample.second);
+        while (times.size() > kKept)
+            times.removeFirst();
+        // A counter orders the keys by their last record, so the oldest go first when there are too many.
+        keys.insert(sample.first, QJsonObject{{"seconds", times}, {"order", ++order}});
+    }
+    while (keys.size() > m_keys) {
         auto oldest = std::min_element(keys.begin(), keys.end(), [](const QJsonValueRef &a, const QJsonValueRef &b) {
             return a.toObject().value(QStringLiteral("order")).toInteger() < b.toObject().value(QStringLiteral("order")).toInteger();
         });
@@ -58,9 +70,12 @@ void RunTimes::record(const QString &key, double seconds) {
     root.insert(QStringLiteral("format"), 1);
     root.insert(QStringLiteral("next"), order);
     root.insert(QStringLiteral("keys"), keys);
-    makeFolder(QFileInfo(m_path).absolutePath());
     writeJsonFile(m_path, root);
-    m_readSize = -2; // what was written is read back at the next lookup
+    // What was written is what is held: no read of it again at the next lookup.
+    const QFileInfo info(m_path);
+    m_read = root;
+    m_readTime = info.exists() ? info.lastModified() : QDateTime();
+    m_readSize = info.exists() ? info.size() : -1;
 }
 
 std::optional<double> RunTimes::expected(const QString &key) const {
@@ -169,35 +184,73 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
     files.removeDuplicates();
     files.sort();
     return QStringList{node.type, place, files.join(QLatin1Char(',')), sizeOf(graph, path, 0), framesOf(graph, path, 0),
-                       writtenNumber(node, QStringLiteral("steps"))}
+                       writtenNumber(node, QStringLiteral("steps")), writtenNumber(node, QStringLiteral("denoise")),
+                       writtenNumber(node, QStringLiteral("duration")), writtenNumber(node, QStringLiteral("fps"))}
         .join(QLatin1Char('|'));
 }
 
 QJsonObject RunTimeEstimate::toJson() const {
-    return QJsonObject{{"seconds", seconds}, {"nodes", nodes}, {"known", known}, {"at_least", atLeast()}, {"unknown", QJsonArray::fromStringList(unknown)}};
+    return QJsonObject{{"seconds", seconds}, {"nodes", nodes}, {"known", known}, {"at_least", atLeast()}, {"unknown", QJsonArray::fromStringList(unknown)},
+                       {"uncounted", QJsonArray::fromStringList(uncounted)}};
 }
 
 QString RunTimeEstimate::line() const {
     if (nodes == 0)
         return QStringLiteral("nothing to run: every node is cached");
-    const QString time = seconds < 1 ? QStringLiteral("under 1 s") : QStringLiteral("about ") + roughDuration(seconds);
-    // (the command line is English; the window's readout is translated: CanvasRuns::runTimeView)
-    return atLeast() ? QStringLiteral("at least %1 (%2 of %3 nodes have run before)").arg(time).arg(known).arg(nodes) : time;
+    if (atLeast())
+        return QStringLiteral("at least %1").arg(seconds < 1 ? QStringLiteral("1 s") : roughDuration(seconds));
+    return seconds < 1 ? QStringLiteral("under 1 s") : QStringLiteral("about ") + roughDuration(seconds);
 }
+
+namespace {
+
+// How many items a node that would run has when the check did not plan its items (check.items): 1, or nothing when a list from another
+// node reaches an input that takes one value (it maps over the list, whose length only a run knows) or its Count is linked.
+std::optional<int> itemsOf(const CompiledGraph &graph, const QString &path, const Registry &registry) {
+    const auto found = graph.nodes.constFind(path);
+    const NodeType *type = found == graph.nodes.cend() ? nullptr : registry.nodeType(found->type);
+    if (!type)
+        return 1;
+    for (const CompiledLink &link : found->links()) {
+        const InputSpec *spec = type->input(link.input);
+        if (!spec || spec->type.list || spec->type.takesList)
+            continue;
+        if (!spec->countOf.isEmpty())
+            return std::nullopt; // a Count that comes by a link
+        const auto from = graph.nodes.constFind(link.from.node);
+        const NodeType *fromType = from == graph.nodes.cend() ? nullptr : registry.nodeType(from->type);
+        const OutputSpec *output = fromType ? fromType->output(link.from.port) : nullptr;
+        if (link.item < 0 && output && output->type.list)
+            return std::nullopt;
+    }
+    return 1;
+}
+
+} // namespace
 
 RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const RunTimes &times) {
     RunTimeEstimate estimate;
     for (const QString &path : graph.order()) {
-        if (check.states.value(path) != NodeState::Stale)
+        const NodeState state = check.states.value(path);
+        if (state == NodeState::Cached)
+            ++estimate.cached;
+        if (state != NodeState::Stale)
             continue;
         ++estimate.nodes;
         const std::optional<double> expected = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance));
-        if (expected) {
-            ++estimate.known;
-            estimate.seconds += *expected;
-        } else {
+        if (!expected) {
             estimate.unknown << path;
+            continue;
         }
+        ++estimate.known;
+        int items = 1;
+        if (const auto planned = check.items.constFind(path); planned != check.items.cend())
+            items = std::max(1, *planned);
+        else if (const std::optional<int> counted = itemsOf(graph, path, registry))
+            items = *counted;
+        else
+            estimate.uncounted << path;
+        estimate.seconds += *expected * items;
     }
     return estimate;
 }

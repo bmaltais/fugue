@@ -21,7 +21,9 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QMutex>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 
@@ -35,11 +37,12 @@ class Registry;
 
 class RunTimes {
 public:
-    explicit RunTimes(QString path = defaultPath());
+    explicit RunTimes(QString path = defaultPath(), int keys = kKeys);
     static QString defaultPath();
 
-    // Keeps `seconds` as the latest time of `key`. At most kKeys keys: the oldest go.
-    void record(const QString &key, double seconds);
+    // Keeps each (key, seconds) as the latest time of its key, in one read-merge-write of the file. At most `keys` keys: the oldest go.
+    void recordAll(const QList<QPair<QString, double>> &samples);
+    void record(const QString &key, double seconds) { recordAll({{key, seconds}}); }
     // The median of the last kKept times; nothing when there is none.
     std::optional<double> expected(const QString &key) const;
 
@@ -50,6 +53,7 @@ private:
     const QJsonObject &read() const; // under m_mutex
 
     QString m_path;
+    int m_keys;
     mutable QMutex m_mutex;
     mutable QJsonObject m_read;
     mutable QDateTime m_readTime;
@@ -60,19 +64,22 @@ private:
 QString runTimeKey(const CompiledGraph &graph, const QString &path, const Registry &registry, const QString &place);
 
 struct RunTimeEstimate {
-    double seconds = 0;   // the expected times of the nodes that would run and have a history, added
+    double seconds = 0;   // the expected times of the nodes that would run and have a history, added (each times its items)
     int nodes = 0;        // the nodes that would run
     int known = 0;        // of those, the ones with a history
-    QStringList unknown;  // the path ids of the others
+    int cached = 0;       // the nodes served from the cache
+    QStringList unknown;  // the path ids of the nodes with no history
+    QStringList uncounted; // the path ids of the nodes whose number of items is not known before the run (counted as one)
 
-    // Nothing to say: some node would run and none has a history.
-    bool hasEstimate() const { return nodes == 0 || known > 0; }
-    // Some node that would run has no history: `seconds` is at least what it says.
-    bool atLeast() const { return known < nodes; }
+    // Something to say: some node would run and one has a history, or nothing would run because the cache has the nodes (not
+    // because there is none, or none is run: no sink, all bypassed, frozen, failed).
+    bool hasEstimate() const { return nodes == 0 ? cached > 0 : known > 0; }
+    // `seconds` is at least what it says: a node has no history, or its items are not counted.
+    bool atLeast() const { return known < nodes || !uncounted.isEmpty(); }
 
-    // {"seconds", "nodes", "known", "at_least", "unknown": [path ids]}
+    // {"seconds", "nodes", "known", "at_least", "unknown": [path ids], "uncounted": [path ids]}
     QJsonObject toJson() const;
-    // "about 40 s" / "at least about 40 s" / "nothing to run: every node is cached", for the command line.
+    // "about 40 s" / "at least 40 s" / "nothing to run: every node is cached", for the command line.
     QString line() const;
 };
 

@@ -65,6 +65,9 @@ private slots:
         partial.insert("known", 2);
         partial.insert("at_least", true);
         QCOMPARE(CanvasRuns::runTimeView(partial).value("text").toString(), QString("at least 40 s"));
+        partial.insert("seconds", 0.2);
+        QCOMPARE(CanvasRuns::runTimeView(partial).value("text").toString(), QString("at least 1 s")); // never "at least under 1 s"
+        partial.insert("seconds", 41.0);
         QVERIFY(CanvasRuns::runTimeView(partial).value("tip").toString().contains("2 of 3 nodes"));
     }
 
