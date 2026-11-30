@@ -703,7 +703,7 @@ public:
             emit hostDownloadsNeeded(id, down.plan.toJson(), down.revision);
             return;
         }
-        if (down.plan.toFetch().isEmpty()) { // only host files of the workflow's names to use (#814): nothing to fetch, the runs start
+        if (down.plan.toFetch().isEmpty() && down.plan.toUpload().isEmpty()) { // only host files of the workflow's names to use (#814): nothing to fetch, the runs start
             const Downloading answered = m_downloads.takeAt(found);
             QList<Parked> runs = answered.runs;
             std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
@@ -719,13 +719,15 @@ public:
         QList<QString> runIds;
         for (const Parked &run : std::as_const(down.runs))
             runIds << run.id;
-        const HostDownload first = plan.toFetch().first();
-        emit event(down.runs.first().id, {{"event", "run.downloading"}, {"index", 0}, {"count", int(plan.toFetch().size())}, {"stage", "fetching"},
+        const HostDownload first = plan.toFetch().isEmpty() ? plan.toUpload().first() : plan.toFetch().first();
+        emit event(down.runs.first().id, {{"event", "run.downloading"}, {"index", 0}, {"count", int(plan.toFetch().size() + plan.toUpload().size())},
+                                          {"stage", plan.toFetch().isEmpty() ? "uploading" : "fetching"},
                                           {"model", first.model}, {"host", first.host}, {"received", 0}, {"total", double(first.size)}});
         // The thread owns what it uses: a copy of the plan, the instances, the fetch, its own file-hash store and the gate it posts through,
         // so one that ends after this object is gone (a host that does not answer while the window quits) touches nothing freed.
         const auto gate = m_gate;
         const FetchHostFn fetch = m_setup.fetchOnHost;
+        const UploadHostFn upload = m_setup.uploadOnHost;
         const auto hashes = std::make_shared<FileHashes>(m_setup.hashesPath.isEmpty() ? FileHashes::defaultPath() : m_setup.hashesPath);
         const auto post = [gate](const std::function<void(RunThread *)> &call) {
             std::lock_guard<std::mutex> lock(gate->mutex);
@@ -735,7 +737,7 @@ public:
         const auto worker = std::make_shared<FetchThread>();
         // A plain thread, detached: it owns (by copy or shared_ptr) all it uses, so one that outlives this object (a host that does not answer
         // while the window quits) touches nothing freed, and there is no QThread object to leak or to destroy while it runs.
-        std::thread([worker, post, serial, plan, instances, stop, fetch, hashes] {
+        std::thread([worker, post, serial, plan, instances, stop, fetch, upload, hashes] {
             QElapsedTimer sinceTold;
             QString lastStage;
             int lastIndex = -1;
@@ -748,7 +750,7 @@ public:
                 sinceTold.start();
                 post([serial, p](RunThread *self) { self->onDownloadProgress(serial, p); });
             };
-            const Errors errors = runHostDownloads(plan, instances, *hashes, progress, [stop] { return stop->load(); }, fetch);
+            const Errors errors = runHostDownloads(plan, instances, *hashes, progress, [stop] { return stop->load(); }, fetch, upload);
             post([serial, errors](RunThread *self) { self->downloadsDone(serial, errors); });
             worker->finish();
         }).detach();

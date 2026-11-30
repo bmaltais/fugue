@@ -157,11 +157,14 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
         return {}; // the hosts have the workflow's own files: the run reads them there
     }
     const bool fetches = !plan.toFetch().isEmpty();
+    const bool uploads = !plan.toUpload().isEmpty();
     const bool toConfirm = std::any_of(plan.items.cbegin(), plan.items.cend(), [](const HostDownload &item) { return item.sameName; });
-    if (!plan.allDownloadable() || (fetches && !fetchMissing.allowed) || (toConfirm && !fetchMissing.useHostFiles)) {
+    if (!plan.allDownloadable() || (fetches && !fetchMissing.allowed) || (uploads && !fetchMissing.uploadAllowed) || (toConfirm && !fetchMissing.useHostFiles)) {
         QStringList flags;
         if (fetches && !fetchMissing.allowed)
             flags << QStringLiteral("--fetch-missing");
+        if (uploads && !fetchMissing.uploadAllowed)
+            flags << QStringLiteral("--upload-missing");
         if (toConfirm && !fetchMissing.useHostFiles)
             flags << QStringLiteral("--use-host-files");
         const bool standInRefused = std::any_of(plan.items.cbegin(), plan.items.cend(), [](const HostDownload &item) { return item.sameName && !item.downloadable(); });
@@ -170,13 +173,21 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
                                 standInRefused
                                     ? QStringLiteral("The host's own file of that name cannot stand in for the workflow's: this computer or another host also reads the "
                                                      "workflow's file. Put the workflow's file on the host, or run every node that reads it there (Run on).")
+                                : plan.allDownloadable() && uploads && !fetchMissing.offered
+                                    ? QStringLiteral("Run it with `fugue run <workflow> --on <host> --upload-missing`, which sends the file from this computer"
+                                                     "%1, or put the file on the host, or choose another place for the nodes (Run on).")
+                                          .arg(fetches ? QStringLiteral(" (add --fetch-missing for the models it can download)") : QString())
                                 : plan.allDownloadable() && fetches && !fetchMissing.offered
                                     ? QStringLiteral("Get the models onto the host first (`fugue model get <workflow> --on <host>`), or choose another place for the nodes (Run on).")
-                                : plan.allDownloadable() && !fetches
+                                : plan.allDownloadable() && !fetches && !uploads
                                     ? QStringLiteral("Run again with --use-host-files to use the host's own file of that name, or put the workflow's file there.")
                                 : plan.allDownloadable()
-                                    ? QStringLiteral("Run again with %1 to have %2 download them (%3)%4, or choose another place for the nodes (Run on).")
-                                          .arg(flags.join(QStringLiteral(" ")), hosts, sizeText(plan.totalBytes()),
+                                    ? QStringLiteral("Run again with %1 to have %2 %3%4, or choose another place for the nodes (Run on).")
+                                          .arg(flags.join(QStringLiteral(" ")), hosts,
+                                               fetches && uploads ? QStringLiteral("download them (%1) and take the files this computer sends (%2: they leave this machine)")
+                                                                        .arg(sizeText(plan.totalBytes()), sizeText(plan.uploadBytes()))
+                                               : uploads          ? QStringLiteral("take the files this computer sends (%1: they leave this machine)").arg(sizeText(plan.uploadBytes()))
+                                                                  : QStringLiteral("download them (%1)").arg(sizeText(plan.totalBytes())),
                                                toConfirm ? QStringLiteral(" and use its own files of the same names") : QString())
                                     : QStringLiteral("Put the files in the host's model folder, or choose another place for the nodes (Run on). Fugue downloads only "
                                                      "models whose source it knows."));
@@ -187,9 +198,12 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
     for (const HostDownload &item : plan.items)
         if (item.sameName) // --use-host-files: the run reads the host's own file
             note(QStringLiteral("model_other_size_on_host"), unverifiedNote(item), item.nodes.split(QStringLiteral(", "), Qt::SkipEmptyParts));
-    if (!fetches)
+    if (!fetches && !uploads)
         return {};
-    context.log(QStringLiteral("%1 downloads %2 model(s), %3, before the run:").arg(hosts).arg(plan.items.size()).arg(sizeText(plan.totalBytes())));
+    if (fetches)
+        context.log(QStringLiteral("%1 downloads %2 model(s), %3, before the run:").arg(hosts).arg(plan.toFetch().size()).arg(sizeText(plan.totalBytes())));
+    if (uploads) // what leaves this machine is named: the person asked for it with the flag, and the log says which files
+        context.log(QStringLiteral("This computer sends %1 file(s), %2, to %3 before the run:").arg(plan.toUpload().size()).arg(sizeText(plan.uploadBytes()), hosts));
     for (const QString &line : plan.lines())
         context.log(QStringLiteral("  ") + line);
     installStopHandlers(); // Ctrl-C asks the host to stop, which keeps nothing of the part
@@ -203,14 +217,15 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
             shownIndex = p.index;
             shownStage = p.stage;
             shownTenth = -1;
-            context.log(QStringLiteral("%1 (%2 of %3): %4").arg(p.stage == QLatin1String("hashing") ? QStringLiteral("Checking") : QStringLiteral("Downloading"),
+            context.log(QStringLiteral("%1 (%2 of %3): %4").arg(p.stage == QLatin1String("hashing") ? QStringLiteral("Checking")
+                                                              : p.stage == QLatin1String("uploading") ? QStringLiteral("Uploading") : QStringLiteral("Downloading"),
                                                               QString::number(p.index + 1), QString::number(p.count), p.model));
         } else if (p.total > 100000000 && tenth > shownTenth && tenth < 10) {
             shownTenth = tenth;
             context.log(QStringLiteral("  %1% (%2 of %3)").arg(tenth * 10).arg(sizeText(p.received), sizeText(p.total)));
         }
     };
-    return runHostDownloads(plan, instances, process.hashes, progress, [] { return stopRequested(); }, fetchMissing.fetch);
+    return runHostDownloads(plan, instances, process.hashes, progress, [] { return stopRequested(); }, fetchMissing.fetch, fetchMissing.upload);
 }
 
 Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow,

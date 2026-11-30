@@ -174,7 +174,7 @@ add_test(NAME serve-flags COMMAND fugue-helper-serve-flags-test)
 add_test(NAME serve-flags-binary COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/flags_smoke.sh $<TARGET_FILE:fugue-helper>)
 
 # The chunked upload (src/upload.h) behind the helper's door (src/http_gate.h), on loopback: no engine.
-add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp src/upload.h src/http_gate.h src/runpod_idle.h src/sha256.h)
+add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp src/upload.h src/model_upload.h src/fetch.h src/http_gate.h src/runpod_idle.h src/sha256.h)
 target_include_directories(fugue-helper-upload-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-upload-test PRIVATE src)
 target_link_libraries(fugue-helper-upload-test PRIVATE Threads::Threads)

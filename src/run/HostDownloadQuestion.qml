@@ -10,7 +10,10 @@ import "../kit"
 // size, where it downloads from and the host that gets it, then "Download and run" (the default: Enter) or "Cancel". The person's yes has
 // the host fetch each file itself, the way Get ready's "Get it on <host>" does, and the same dialog then shows how far they are, with
 // Cancel stopping them (no run is started). A model Fugue does not know a source for is listed as not downloadable and the run stays
-// refused: only Cancel is offered, with a hint. A host's file of the model's name and another size is a row of its own, "gx10 has a file named X
+// refused: only Cancel is offered, with a hint, unless the file is on this computer and the host takes uploads (#756): the row is then
+// "Upload from this computer", which names the file that leaves this machine, its size, an estimated time (from the last upload's speed;
+// else it says the time is measured once it starts) and, for a RunPod pod with no network volume, that the file does not stay. The same yes
+// sends it after the downloads, and the same progress and Cancel apply. A host's file of the model's name and another size is a row of its own, "gx10 has a file named X
 // (size). Use it?" (#814); with nothing to fetch the yes is "Use and run". Reads App.runs.downloadQuestion; the answer is App.runs.answerDownload. It is asked after
 // the off-machine question (RemoteConsentQuestion) when there is one. Keys: Enter downloads (when it can), Escape cancels.
 Question {
@@ -21,7 +24,8 @@ Question {
     readonly property bool canDownload: info.downloadable === true
     readonly property bool downloading: info.downloading === true
     // Nothing to fetch: every row is a host's own file of the model's name and another size, to use or not (#814).
-    readonly property bool onlyUse: info.fetches === 0
+    readonly property bool onlyUse: info.fetches === 0 && !(info.uploads > 0)
+    readonly property bool uploading: info.progress_stage === "uploading"
     // Some rows download and some ask to use the host's own file of the name: a heading for both.
     readonly property bool someUse: models.some(m => m.same_name === true)
     readonly property real fraction: downloading && info.progress_total > 0 ? Math.min(1, info.progress_received / info.progress_total) : -1
@@ -49,7 +53,8 @@ Question {
             wrapMode: Text.Wrap
             font.bold: true
             textFormat: Text.PlainText
-            text: ask.downloading ? qsTr("Downloading to %1").arg(ask.hostsText)
+            text: ask.downloading && ask.uploading ? qsTr("Uploading to %1").arg(ask.hostsText)
+                : ask.downloading ? qsTr("Downloading to %1").arg(ask.hostsText)
                 : ask.canDownload && ask.onlyUse ? qsTr("Use the files %1 has?").arg(ask.hostsText)
                 : ask.canDownload && ask.someUse ? qsTr("%1 needs these models for this run").arg(ask.hostsText)
                 : ask.canDownload ? qsTr("%1 does not have these models").arg(ask.hostsText)
@@ -80,7 +85,35 @@ Question {
                     color: line.modelData.downloadable ? ask.look.label : ask.look.error
                     text: line.modelData.downloadable ? qsTr("From %1, to %2").arg(line.modelData.source_host).arg(line.modelData.host)
                                                       : qsTr("Not on %1, and Fugue doesn't know where to download it").arg(line.modelData.host)
-                    visible: line.modelData.same_name !== true && (line.modelData.downloadable || line.modelData.unknown_source === true)
+                    visible: line.modelData.same_name !== true && line.modelData.uploadable !== true && (line.modelData.downloadable || line.modelData.unknown_source === true)
+                }
+                Label {
+                    // No source is known, the file is here and the host takes it (#756): what leaves this computer, how big, how long.
+                    objectName: "hostDownloadUpload"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: ask.look.label
+                    visible: line.modelData.uploadable === true
+                    text: qsTr("Upload from this computer to %1. Fugue doesn't know where to download it.").arg(line.modelData.host)
+                }
+                Label {
+                    objectName: "hostDownloadUploadFile"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    color: ask.look.label
+                    visible: line.modelData.uploadable === true
+                    text: qsTr("This file leaves this computer: %1 (%2). Time: %3.").arg(line.modelData.upload_path).arg(ask.sizeText(line.modelData.size)).arg(line.modelData.upload_time)
+                }
+                Label {
+                    objectName: "hostDownloadUploadKept"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: ask.look.error
+                    visible: line.modelData.uploadable === true && line.modelData.upload_persists === 0
+                    text: qsTr("%1 will not keep it after this pod ends (no network volume), so it is sent again next time.").arg(line.modelData.host)
                 }
                 Label {
                     // The host has a file of this name and another size (#814): asked once, in place of a download.
@@ -142,6 +175,8 @@ Question {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             text: ask.canDownload && ask.onlyUse ? qsTr("The run reads the host's file, and its nodes say it is not the workflow's own.")
+                : ask.canDownload && ask.info.uploads > 0 && ask.info.fetches > 0 ? qsTr("%1 downloads what it can itself and this computer sends the rest; the run starts when they are all there.").arg(ask.hostsText)
+                : ask.canDownload && ask.info.uploads > 0 ? qsTr("This computer sends each file to %1, and the run starts when they are all there.").arg(ask.hostsText)
                 : ask.canDownload && ask.someUse ? qsTr("%1 downloads the others itself, and the run starts when they are all there.").arg(ask.hostsText)
                 : ask.canDownload ? qsTr("%1 downloads each file itself, and the run starts when they are all there.").arg(ask.hostsText)
                                   : qsTr("Put the missing files in the host's model folder, or choose another place to run (Run on).")
@@ -157,6 +192,7 @@ Question {
                 textFormat: Text.PlainText
                 text: ask.info.progress_stage === "hashing"
                     ? qsTr("Checking %1 (%2 of %3)").arg(ask.info.progress_model).arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
+                    : ask.uploading ? qsTr("Uploading %1 (%2 of %3)").arg(ask.info.progress_model || "").arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
                     : qsTr("Downloading %1 (%2 of %3)").arg(ask.info.progress_model || "").arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
             }
             KitProgress {
@@ -165,7 +201,7 @@ Question {
                 Layout.fillWidth: true
                 indeterminate: ask.fraction < 0
                 value: Math.max(0, ask.fraction)
-                text: qsTr("Download progress")
+                text: ask.uploading ? qsTr("Upload progress") : qsTr("Download progress")
             }
         }
         // Download and run is the default (Enter); a question that cannot download offers only Cancel.
@@ -181,7 +217,10 @@ Question {
                 id: downloadButton
                 objectName: "hostDownloadYes"
                 visible: ask.canDownload && !ask.downloading
-                text: ask.onlyUse ? qsTr("Use and run") : qsTr("Download and run")
+                text: ask.onlyUse ? qsTr("Use and run")
+                    : ask.info.uploads > 0 && ask.info.fetches === 0 ? qsTr("Upload and run")
+                    : ask.info.uploads > 0 ? qsTr("Download, upload and run")
+                    : qsTr("Download and run")
                 highlighted: true
                 onClicked: ask.answer(true)
             }

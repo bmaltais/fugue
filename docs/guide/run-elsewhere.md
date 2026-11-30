@@ -75,12 +75,17 @@ model with its size, where it comes from and which machine gets it:
 - **Version to download** appears when Fugue knows other files of the same model (another quantization). With the
   machine's free memory known, a version that will not fit is marked, and the largest that fits is recommended.
 - A model Fugue does not know a source for is listed as "Not on <host>, and Fugue doesn't know where to download
-  it". The run cannot start: put the file in the machine's model folder, or run that node somewhere else.
+  it". The run cannot start: put the file in the machine's model folder, or run that node somewhere else. If the file
+  is on this computer and the machine takes uploads, the row is **Upload from this computer** instead: it names the
+  file that will leave this computer, its size and an estimate of the time (from your last upload to that machine;
+  the first time it says the time is measured once it starts). A RunPod pod with no network volume does not keep
+  the file, so it is sent again next time. The yes becomes **Upload and run**, and Cancel stops the upload.
 
 The machine downloads only from pinned Hugging Face sources, over https, into its fetch cache. Get ready also
 offers **Get it on <host>** beside **Download here**, to fetch a template's models onto that machine ahead of time.
 From the command line, `fugue run flow.fugue --on <host> --fetch-missing` downloads them first; without the flag the run
-refuses and lists them.
+refuses and lists them. `--upload-missing` also sends the files no source is known for; without it such a model still
+refuses the run, and the message names the flag.
 
 ## RunPod
 

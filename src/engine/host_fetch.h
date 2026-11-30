@@ -49,4 +49,19 @@ struct HostFetchJob {
 Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, const std::function<void(qint64 received, qint64 total)> &progress,
                    const std::function<bool()> &cancelled, const HostModelCache::Make &make = {}, int pollMs = 500, HostModelCache *keepIn = nullptr);
 
+// A model this computer sends the host itself, when no source is known for it (#756): the helper's `upload_*` operations with "kind": "model",
+// chunked, resumable, checked against `sha256` by the host, into the same cache a fetch writes to.
+struct HostUploadJob {
+    QString name;    // on the host: "<folder>/<file>"
+    QString sha256;  // hex, with or without "sha256:"; of the file at `path`
+    qint64 size = 0;
+    QString path;    // the file on this computer
+};
+
+// Uploads on `instance`, blocking with its own event loop, as fetchOnHost does: `progress` hears the bytes the host has and the total, `cancelled`
+// is polled (a stop asks the host to drop the part), and on success the host's list is read again and kept so the file shows as there. Errors:
+// upload_failed with the host's words, cancelled, provider_unreachable. `make` and `keepIn` are for tests.
+Errors uploadOnHost(const ProviderInstance &instance, const HostUploadJob &job, const std::function<void(qint64 sent, qint64 total)> &progress,
+                    const std::function<bool()> &cancelled, const HostModelCache::Make &make = {}, int pollMs = 250, HostModelCache *keepIn = nullptr);
+
 } // namespace fugue
