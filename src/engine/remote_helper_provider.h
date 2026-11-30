@@ -118,6 +118,9 @@ public:
     void downloadBlob(const QString &blob, qint64 size, const QString &path, Reply<QString> reply) override;
     // Inputs at least this large go by upload when the host has it (8 MB); tests may lower it.
     void setUploadThreshold(qint64 bytes) { m_uploadThreshold = bytes; }
+    // Tests: the status poll period (0: the one each provider was made with, 500 ms for a paired helper) and the wait before a failed
+    // chunk is resumed (0: 1 s), for every provider of the process. A test shortens them in initTestCase.
+    static void setTimingForTest(int pollMs, int retryMs);
 
 protected:
     // A job whose files go inline (the host has no upload, or none is needed): an error refuses it before anything is sent. `bytes` is

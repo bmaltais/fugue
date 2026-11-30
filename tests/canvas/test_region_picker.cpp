@@ -6,6 +6,7 @@
 // (no window outside the test process, no real pointer).
 
 #include <QImage>
+#include "../test_shard.h"
 #include <QQuickStyle>
 #include <QTemporaryDir>
 #include <QUndoStack>
@@ -394,5 +395,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestRegionPicker)
+FUGUE_TEST_MAIN(TestRegionPicker, QGuiApplication)
 #include "test_region_picker.moc"

@@ -67,5 +67,7 @@ void endDeadRuns(const Context &context, Lock &lock);
 // Writes events as JSON lines as they arrive until run.done; returns its status. With `sayWaiting` (`fugue run --wait`,
 // not `runs events --follow`) it says once, after about a second, that the run waits for another (#625).
 RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaiting = false);
+// Tests: how long a run waits before it says so (0: a second), and before it says so with nobody to name (0: five seconds).
+void setRunWaitingTimingForTest(int announceAfterMs, int announceUnnamedAfterMs);
 
 } // namespace fugue::cli

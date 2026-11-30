@@ -161,6 +161,8 @@ class TestRemoteHelperProvider : public QObject {
     }
 
 private slots:
+    void initTestCase() { RemoteHelperProvider::setTimingForTest(20, 50); } // a status poll every 20 ms, a lost chunk resumed after 50 ms
+
     // The version handshake: `describe` names the engine build, and the engine id carries the fork's short commit.
     void describesAHostThatDoesNotShareTheFilesystem() {
         Host host;

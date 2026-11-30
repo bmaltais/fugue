@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
+#include "../quick_try.h"
 
 #include "canvas_actions_rig.h"
 #include "canvas/mask_layer.h"

@@ -459,9 +459,10 @@ private slots:
                  qPrintable(rectText(rect) + " for the widget at " + rectText(well)));
         QVERIFY2(qAbs(rect.left() - well.left()) <= 1, qPrintable(rectText(rect) + " for the widget at " + rectText(well)));
         QVERIFY(rect.height() > 3 * menu->property("thumbHeight").toReal()); // the thumbnail rows show
-        QTest::qWait(200); // the thumbnails decode
-        if (!out.isEmpty())
+        if (!out.isEmpty()) {
+            QTest::qWait(200); // the thumbnails decode
             QVERIFY(test_support::grab(app.window).save(name + "-recent.png"));
+        }
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!openMenu());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));

@@ -110,6 +110,16 @@ bool announceWaiting(const RunFolder &folder, qint64 ownWorker, Context &context
 
 } // namespace
 
+namespace {
+std::atomic<int> g_announceAfterMs{1000};
+std::atomic<int> g_announceUnnamedAfterMs{5000};
+} // namespace
+
+void setRunWaitingTimingForTest(int announceAfterMs, int announceUnnamedAfterMs) {
+    g_announceAfterMs = announceAfterMs > 0 ? announceAfterMs : 1000;
+    g_announceUnnamedAfterMs = announceUnnamedAfterMs > 0 ? announceUnnamedAfterMs : 5000;
+}
+
 RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaiting) {
     QElapsedTimer waited;
     waited.start();
@@ -144,13 +154,13 @@ RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaitin
             if (orphaned >= 2)
                 folder.finish(RunStatus::Failed, {workerGone()}, utcNow());
         }
-        if (!announced && waited.elapsed() >= 1000) {
+        if (!announced && waited.elapsed() >= g_announceAfterMs) {
             QueueEntry mine;
             if (Queue(context.queueDir).find(folder.id(), &mine)) {
                 if (mine.active)
                     announced = true; // started: not looked at again
                 else
-                    announced = announceWaiting(folder, mine.pid, context, waited.elapsed() >= 5000);
+                    announced = announceWaiting(folder, mine.pid, context, waited.elapsed() >= g_announceUnnamedAfterMs);
             }
         }
         QThread::msleep(50);

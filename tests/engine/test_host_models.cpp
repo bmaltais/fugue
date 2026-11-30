@@ -22,6 +22,7 @@
 #include "engine/model_offers.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
+#include "engine/remote_helper_provider.h"
 #include "engine/upload_speed.h"
 #include "engine/result_cache.h"
 #include "engine/run_targets.h"
@@ -90,13 +91,16 @@ class TestHostModels : public QObject {
         HostModelList got;
         bool done = false;
         kept.refresh(instance(), hash, names, [&](const HostModelList &list) { got = list; done = true; }, reach());
-        const bool answered = QTest::qWaitFor([&] { return done; }, 5000);
+        const bool answered = fugue::test::waitUntil([&] { return done; }, 5000);
         Q_UNUSED(answered); // an unanswered refresh shows as an empty list in the caller's own checks
         return got;
     }
 
 private slots:
-    void initTestCase() { QVERIFY(m_host.listen()); }
+    void initTestCase() {
+        QVERIFY(m_host.listen());
+        RemoteHelperProvider::setTimingForTest(20, 50); // a status poll every 20 ms, a lost chunk resumed after 50 ms
+    }
 
     void aRefreshKeepsTheHostsListAndReadsBackFromTheFile() {
         answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash, "Z-Image"), entry("vae/ae.safetensors", 300, "")}));
@@ -289,12 +293,11 @@ private slots:
             refreshed(kept);
         QTRY_VERIFY(asks.load() >= 3);
         stop = true;
+        // The fake host answers from this thread: it keeps running until the run thread's last ask is answered, or that ask waits out its 3 s.
+        QVERIFY(fugue::test::waitUntil([&] { return runThread->isFinished(); }, 10000));
         QVERIFY(runThread->wait(10000));
         delete runThread;
-        // An ask that gave up waiting still has its request out: let the last ones land here, not in the next test's count.
-        for (qsizetype seen = -1, now = m_host.requestsTo("POST", "/fugue/v1/models").size(); seen != now;
-             seen = now, now = m_host.requestsTo("POST", "/fugue/v1/models").size())
-            QTest::qWait(300);
+        // Every ask has its answer now, so no request of this test lands in the next one's count.
         QVERIFY(kept.cached(instance()).known());
         QCOMPARE(kept.cached(instance()).models.size(), 1);
     }

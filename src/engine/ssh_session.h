@@ -91,6 +91,9 @@ QStringList sshArguments(const SshHost &host, const QString &socketPath, int por
 // The script sent on ssh's stdin. `key` is in it, so it is never logged. Options newer than the first helper (--socket in `unixDir`,
 // --exit-on-stdin-eof, --idle-exit) are given only to a helper whose usage lists them.
 QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const QString &unixDir = {});
+// Tests: how often (ms, 0: the 1 s it is) the host's watcher looks whether the helper has ended, before it removes the session's key and
+// folders. Read each time a script is made.
+void setSshWatchPeriodForTest(int ms);
 // The line the helper prints once it listens, on TCP and on its Unix socket.
 QString sshServingLine(int port);
 QString sshServingUnixLine(const QString &unixDir);
