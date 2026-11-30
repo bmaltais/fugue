@@ -31,11 +31,17 @@ const QList<Rule> &rules() {
         {image, QStringLiteral("Krea 2"), re(QStringLiteral("krea[-_ ]?2"))},
         {image, QStringLiteral("Z-Image"), re(QStringLiteral("z[-_]?image"))},
         {image, QStringLiteral("Qwen-Image"), re(QStringLiteral("qwen[-_]?image"))},
+        // MiniMax H3: the image model (text to image and reference edits) above the video one, whose pattern also matches it.
+        {image, QStringLiteral("MiniMax H3 Image"), re(QStringLiteral("minimax[-_]?h3[-_]?image|p[-_]?h3[-_]?image"))},
+        {image, QStringLiteral("MiniMax H3"), re(QStringLiteral("minimax[-_]?h3"))},
         {image, QStringLiteral("Wan 2.2"), re(QStringLiteral("wan[-_]?2[._]?2"))},
         {image, QStringLiteral("Wan 2.1"), re(QStringLiteral("wan[-_]?2[._]?1"))},
         {image, QStringLiteral("FLUX.1"), re(QStringLiteral("flux[-_.]?1"))},
         // Text encoders (#370): the LLM a diffusion model reads. #369's templates name none of these.
         {{QStringLiteral("text-encoder")}, QStringLiteral("Qwen3.5 9B"), re(QStringLiteral("qwen[-_]?3[._]?5.*9b"))},
+        // Qwen3-VL 32B (MiniMax H3's encoder) and 8B (Qwen Image 2.1's): above Qwen3 8B, whose pattern also matches qwen3vl_8b_*.
+        {{QStringLiteral("text-encoder")}, QStringLiteral("Qwen3-VL 32B"), re(QStringLiteral("qwen[-_]?3[-_]?vl.*32b"))},
+        {{QStringLiteral("text-encoder")}, QStringLiteral("Qwen3-VL 8B"), re(QStringLiteral("qwen[-_]?3[-_]?vl.*8b"))},
         {{QStringLiteral("text-encoder")}, QStringLiteral("Qwen3 8B"), re(QStringLiteral("qwen[-_]?3.*8b"))},
         // Krea 2 reads Qwen3-VL 4B (#684): above Qwen3 4B, whose pattern also matches qwen3vl_4b_*.
         {{QStringLiteral("text-encoder")}, QStringLiteral("Qwen3-VL 4B"), re(QStringLiteral("qwen[-_]?3[-_]?vl.*4b"))},
@@ -85,6 +91,8 @@ QString engineFamilyName(const QString &engineName) {
         add(QStringLiteral("Qwen-Image"), {QStringLiteral("Qwen Image"), QStringLiteral("Qwen Image Layered"), QStringLiteral("Qwen Image 2.1")});
         add(QStringLiteral("Z-Image"), {QStringLiteral("Z-Image"), QStringLiteral("Z-Image L2P")});
         add(QStringLiteral("Krea 2"), {QStringLiteral("Krea2")});
+        add(QStringLiteral("MiniMax H3 Image"), {QStringLiteral("MiniMax-H3-Image"), QStringLiteral("P-H3-Image")});
+        add(QStringLiteral("MiniMax H3"), {QStringLiteral("MiniMax-H3")});
         add(QStringLiteral("HiDream"), {QStringLiteral("HiDream O1")});
         add(QStringLiteral("MOSS Image"), {QStringLiteral("MOSS-Image")});
         add(QStringLiteral("LongCat Image"), {QStringLiteral("Longcat-Image")});
