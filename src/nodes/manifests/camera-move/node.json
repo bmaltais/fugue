@@ -1,0 +1,30 @@
+{
+  "manifest": 1,
+  "id": "fugue/camera-move",
+  "version": "1.0.0",
+  "name": "Camera Move",
+  "description": "The prompt that re-shoots a picture from another camera position, for an edit model with a camera-angle LoRA. The angles are snapped to the poses the LoRA was trained on (for Qwen-Image-Edit 2511: every 45 degrees around, four heights, three distances); the note says which pose was taken. Wire Prompt to Text Encode, with the picture as its reference, and Strength to the Apply LoRA that loads the LoRA named in LoRA.",
+  "category": "Text",
+  "keywords": ["camera", "angle", "view", "viewpoint", "orbit", "rotate", "turn", "multiple angles", "multi angle", "new angle", "reposition", "azimuth", "elevation", "zoom", "close-up", "wide", "top view", "three-quarter", "qwen", "lora", "sks"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "azimuth", "type": "number", "label": "Azimuth", "default": 45, "min": -180, "max": 180, "step": 1, "widget": "slider",
+     "description": "Degrees around the subject. 0 is the front, 90 moves the camera to its right (the subject turns to the picture's left), -90 to its left, 180 the back."},
+    {"name": "elevation", "type": "number", "label": "Elevation", "default": 0, "min": -90, "max": 90, "step": 1, "widget": "slider",
+     "description": "Degrees above eye level: up looks down on the subject, below looks up at it. Qwen 2511's poses are -30, 0, 30 and 60; beyond them the nearest is taken."},
+    {"name": "distance", "type": "text", "label": "Distance", "default": "medium", "choices": ["close-up", "medium", "wide"],
+     "description": "How far the camera is from the subject: a close-up, a medium shot or a wide shot that shows more around it."},
+    {"name": "family", "type": "text", "label": "Model", "default": "qwen-image-edit-2511", "choices": ["qwen-image-edit-2511"], "advanced": true,
+     "description": "The edit model and its camera LoRA, whose poses and words the prompt uses. qwen-image-edit-2511: fal's Multiple-Angles LoRA."}
+  ],
+  "outputs": [
+    {"name": "prompt", "type": "text", "label": "Prompt",
+     "description": "The LoRA's camera words, such as <sks> front-right quarter view eye-level shot medium shot."},
+    {"name": "lora", "type": "text", "label": "LoRA",
+     "description": "The file name of the camera LoRA the prompt is written for."},
+    {"name": "strength", "type": "number", "label": "Strength",
+     "description": "The LoRA strength its makers suggest."},
+    {"name": "note", "type": "text", "label": "Pose",
+     "description": "The pose taken, in words: front-right quarter, eye level, medium."}
+  ]
+}
