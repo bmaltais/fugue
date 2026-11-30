@@ -705,6 +705,48 @@ int main() {
         }
         expect(state == PartHasher::State::Failed && !hasher.has("gone"), "a read that failed is said once and its entry is gone");
     }
+    if (::geteuid() != 0) {
+        // A file that cannot be read is skipped for the call, not asked for again (#826): the newer file gives the room.
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 10000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 2);
+        const std::string old = bytesOf(3000, 'o'), fresh = bytesOf(4000, 'f');
+        for (const auto &[bytes, name] : {std::pair{old, std::string("loras/old.safetensors")}, std::pair{fresh, std::string("loras/fresh.safetensors")}}) {
+            const std::string id = "model-" + shaOf(bytes);
+            models.begin({{"sha256", shaOf(bytes)}, {"size", bytes.size()}, {"kind", "model"}, {"name", name}});
+            for (size_t at = 0; at < bytes.size(); at += 4096)
+                models.chunk(id, std::to_string(at), bytes.substr(at, 4096));
+            models.end({{"id", id}, {"name", name}});
+        }
+        const struct timespec oldest[2] = {{1000, 0}, {1000, 0}}, newer[2] = {{2000, 0}, {2000, 0}};
+        ::utimensat(AT_FDCWD, (fetchConfig.cache / "loras/old.safetensors").c_str(), oldest, 0);
+        ::utimensat(AT_FDCWD, (fetchConfig.cache / "loras/fresh.safetensors").c_str(), newer, 0);
+        fs::permissions(fetchConfig.cache / "loras/old.safetensors", fs::perms::none);
+        const std::string need = bytesOf(6000, 'n');
+        expect(models.begin({{"sha256", shaOf(need)}, {"size", need.size()}, {"kind", "model"}, {"name", "loras/need.safetensors"}}).value("state", "") == "receiving" &&
+                   !fs::exists(fetchConfig.cache / "loras/fresh.safetensors") && fs::exists(fetchConfig.cache / "loras/old.safetensors"),
+               "an unreadable oldest file is skipped and the newer one gives the room");
+        fs::permissions(fetchConfig.cache / "loras/old.safetensors", fs::perms::owner_all);
+    }
+    if (::geteuid() != 0) {
+        // A kept input part that cannot be read goes, and begin answers receiving from 0 (not "hashing" for ever).
+        TempDir dir;
+        const std::string bytes = bytesOf(8000, 'u');
+        const std::string sha = shaOf(bytes);
+        {
+            Helper helper(config(dir.path));
+            helper.post("upload_begin", {{"sha256", sha}, {"size", bytes.size()}});
+            helper.chunk(sha, 0, bytes.substr(0, 4096));
+        }
+        fs::permissions(dir.path / ".parts" / (sha + ".part"), fs::perms::none);
+        Helper helper(config(dir.path));
+        const auto begun = helper.beginReady({{"sha256", sha}, {"size", bytes.size()}});
+        expect(begun.second.value("state", "") == "receiving" && begun.second.value("received", 1) == 0, "an unreadable kept part is dropped: begin answers receiving from 0");
+    }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

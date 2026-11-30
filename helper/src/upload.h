@@ -359,8 +359,12 @@ public:
             } else {
                 uint64_t hashed = 0;
                 const PartHasher::State state = m_hasher.poll(sha, part, have, hashed);
-                if (state == PartHasher::State::Failed) { // not readable whole: it is not trusted
+                if (state == PartHasher::State::Failed) { // not readable whole: it is not trusted, and goes (else the next pass reads it again)
                     upload->hash = Sha256();
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        removeFile(part);
+                    }
                     have = 0;
                 } else if (state == PartHasher::State::Hashing || !m_hasher.take(sha, have, upload->hash)) {
                     return {{"id", sha}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};

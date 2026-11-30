@@ -916,11 +916,12 @@ private:
     bool makeRoomReserved(uint64_t need, const fs::path &keep, uint64_t &owed) {
         refreshRoom();
         VerifiedFiles verified;
+        std::set<std::string> unreadable; // candidates whose read failed: not asked for again in this call
         for (int pass = 0; pass < 8; ++pass) {
             std::vector<Evictable> toRead;
             {
                 std::lock_guard<std::mutex> one(m_roomMutex);
-                if (makeRoom(need, keep, verified, toRead)) {
+                if (makeRoom(need, keep, verified, unreadable, toRead)) {
                     m_reserved += need;
                     owed += need;
                     return true;
@@ -932,8 +933,10 @@ private:
                 if (m_busy && m_busy())
                     return false; // a job started meanwhile: its files are in use
                 const std::string sha = hashOfFile(each.path);
-                if (sha.empty())
+                if (sha.empty()) {
+                    unreadable.insert(each.name);
                     continue; // not read (too many open files, no permission): that is no proof it is another file; it is not removed now, nor forgotten
+                }
                 struct stat st {};
                 if (sha != each.sha || ::stat(each.path.c_str(), &st) != 0 || static_cast<uint64_t>(st.st_size) != each.size ||
                     static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec != each.mtime) {
@@ -950,7 +953,7 @@ private:
     // used longest ago, but only files in `verified` (their content is the manifest's). True when it fits. False when it does not: `toRead` then
     // has the files to read next (empty: nothing more can be done), and nothing was removed for the candidates not yet read.
     // The busy check is made again before each removal; nothing else in the folder is ever touched.
-    bool makeRoom(uint64_t need, const fs::path &keep, const VerifiedFiles &verified, std::vector<Evictable> &toRead) {
+    bool makeRoom(uint64_t need, const fs::path &keep, const VerifiedFiles &verified, const std::set<std::string> &unreadable, std::vector<Evictable> &toRead) {
         toRead.clear();
         if (freeBytes() >= need)
             return true;
@@ -960,6 +963,7 @@ private:
         if (freeBytes() >= need)
             return true;
         std::vector<Evictable> candidates = evictables(keep);
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const Evictable &each) { return unreadable.count(each.name) > 0; }), candidates.end());
         for (Evictable &each : candidates)
             if (const auto read = verified.find(each.name); read != verified.end())
                 each.atime = read->second.atime;
