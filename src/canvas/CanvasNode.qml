@@ -11,7 +11,7 @@ import "widgets"
 // FugueCanvas handles every press and hover, so the delegate stays cheap at 300 nodes.
 //
 // States come from roles: mode (bypass, mute), missing, selected, and what a run set
-// (runState, progress, seconds, error, warnings, thumbnail; #19 fills them through
+// (runState, progress, footer, error, warnings, thumbnail; #19 fills them through
 // CanvasModel::setRunState). A value input's widget is widgets/InputWidget.qml (#48).
 Item {
     id: node
@@ -33,7 +33,6 @@ Item {
     required property bool pinned
     required property string runState // "", cached, stale, running, frozen, error, skipped, waiting
     required property real progress
-    required property real seconds
     required property string error
     required property string errorDetail // the whole text when `error` is the short words of a missing pack (#264)
     required property var errorPack      // a node of a pack that is not installed: {id, name, text, installable}, else empty
@@ -44,7 +43,8 @@ Item {
     required property var runCapabilities // what its type asks a provider for; empty for a node no provider serves (nothing to place)
     required property string thumbnail
     required property string thumbnailInfo
-    required property string predictedSize // the size this node will make, known before a run (#601); "" when unknown or measured
+    required property var footer         // the footer's words (docs/canvas-look.md 4.8, #758): state, time, size, memory, folder; [] for none
+    required property string footerTip   // the same in sentences, one a line: the footer's tooltip and the node's description
     required property string thumbnailFile
     required property rect thumbnailRect
     required property var items            // a list result's items (2.7): [{state, thumbnail, text}], two or more, else empty
@@ -202,8 +202,8 @@ Item {
             readonly property color categoryTone: compact ? node.look.categoryColor(node.category) : "transparent"
             readonly property bool byCategory: categoryTone.a > 0
 
-            // What the header's meta says, besides the warnings and the pin: the mode first,
-            // then the run's state.
+            // The header's state mark, besides the warnings and the pin: the mode first, then the run's state. The header holds
+            // glyphs only; the footer says the state in words (#758).
             readonly property string stateGlyph: node.missing ? "circle-help"
                                                : bypassed ? "corner-down-right"
                                                : muted ? "ban"
@@ -214,27 +214,26 @@ Item {
                                                : node.runState === "error" ? "triangle-alert"
                                                : node.runState === "waiting" ? "pause"
                                                : node.runState === "skipped" ? "skip-forward" : ""
-            readonly property string caption: node.missing ? ""
-                                            : bypassed ? qsTr("Bypassed")
-                                            : muted ? qsTr("Muted")
-                                            : node.runState === "running" && node.progress >= 0
-                                              ? runningItemText + Math.round(node.progress * 100) + "%"
-                                            : node.runState === "cached" && node.seconds >= 0
-                                              ? formatSeconds(node.seconds)
-                                            : node.runState === "frozen" ? qsTr("Frozen")
-                                            : node.runState === "waiting" ? qsTr("Waiting for you")
-                                            : node.runState === "skipped" ? qsTr("Skipped")
-                                            : node.runState === "error" ? ""
-                                            : node.predictedSize
+            // The footer's line (docs/canvas-look.md 4.8): its words joined, a running node's percent (and its item, "2 of 4") in the
+            // place of "Running". Bound to the roles, so it changes when a check or the run says so, never per frame.
+            readonly property string footerText: {
+                const parts = node.footer.slice()
+                if (parts.length > 0 && running && node.progress >= 0)
+                    parts[0] = runningItemText + Math.round(node.progress * 100) + "%"
+                return parts.join(" \u00b7 ")
+            }
             // A mapped node going: "2 of 4 · " before its percent, from the strip's running item (9.4, 12.7).
             readonly property string runningItemText: {
                 const at = node.items.findIndex(entry => entry.state === "running")
                 return at < 0 ? "" : qsTr("%1 of %2").arg(at + 1).arg(node.items.length) + " \u00b7 "
             }
-            function formatSeconds(s) {
-                return s < 10 ? qsTr("%1 s").arg(s.toFixed(1)) : s < 60 ? qsTr("%1 s").arg(Math.round(s))
-                     : qsTr("%1 min").arg((s / 60).toFixed(1))
-            }
+            // The footer's band at the bottom, in place of the body's bottom padding (the model lays it out while there are words).
+            readonly property real footerBand: node.footer.length > 0 && !node.collapsed ? node.canvasModel.footerHeight : 0
+            // What lies under the last row the model reserved (a group's row, a placeholder's note): the band, else the padding.
+            readonly property real bottomInset: footerBand > 0 ? footerBand : node.canvasModel.padBottom
+            Accessible.role: Accessible.Grouping
+            Accessible.name: node.title
+            Accessible.description: node.footerTip
 
             // Selected: a 2 px accent ring outside a 2 px gap; its corner r + 4 (0 when r is 0).
             // Around a group's whole stack, its second card included (#72).
@@ -268,7 +267,7 @@ Item {
                 }
             }
             onCompactChanged: syncCompact()
-            Component.onCompleted: { syncCompact(); syncStrip(); syncAction() }
+            Component.onCompleted: { syncCompact(); syncStrip(); syncAction(); syncFooter() }
             // Under the card: its soft shadow (the look's level 1, 2 selected), a 9-slice made once.
             Component {
                 id: underParts
@@ -808,13 +807,69 @@ Item {
                 }
             }
 
-            // Everything a state adds (docs/canvas-look.md 9): the header's meta (caption, warnings,
+            // The footer (docs/canvas-look.md 4.8, #758): a band at the bottom of the box, a hairline over one line of words in the
+            // caption style, elided at the end; its tooltip says each part in a sentence. Made only while the node has words, so a node
+            // that says nothing pays nothing; the text shows at the full tier only (14), the band's line at every tier.
+            // Made with createObject, not a Loader, so a node with no footer has no item for it (test_canvas_window counts them).
+            property Item footerItem: null
+            function syncFooter() {
+                if (footerBand > 0 && !footerItem)
+                    footerItem = footerParts.createObject(face)
+                else if (footerBand <= 0 && footerItem) {
+                    footerItem.destroy()
+                    footerItem = null
+                }
+            }
+            onFooterBandChanged: syncFooter()
+            Component {
+                id: footerParts
+                Item {
+                    objectName: "nodeFooter"
+                    y: node.height - face.footerBand
+                    width: node.width
+                    height: face.footerBand
+                    HoverHandler { id: footerHover }
+                    ToolTip.visible: footerHover.hovered && !face.dragging && face.full && node.footerTip !== ""
+                    ToolTip.delay: node.look.tooltipDelay
+                    ToolTip.text: node.footerTip
+                    // The words take the band's last 3.5u; over them a hairline: Flat across the box inside its edge, Compact the card's
+                    // separator inset by its padding, when it draws them.
+                    readonly property real lineHeight: Math.round(3.5 * face.u)
+                    Rectangle {
+                        visible: !face.compact || face.hairlines
+                        x: face.compact ? face.padX : 1
+                        y: parent.height - parent.lineHeight - 1
+                        width: parent.width - 2 * x
+                        height: 1
+                        color: face.compact ? node.look.kitSeparator : node.look.hairline
+                    }
+                    Text {
+                        objectName: "nodeFooterText"
+                        visible: face.full
+                        x: face.padX
+                        y: parent.height - parent.lineHeight
+                        width: parent.width - 2 * face.padX
+                        height: parent.lineHeight
+                        verticalAlignment: Text.AlignVCenter
+                        text: face.footerText
+                        textFormat: Text.PlainText
+                        // A Save node's folder ends the line: cut in its middle, so its own name stays.
+                        elide: /^[~\/]/.test(node.footer[node.footer.length - 1]) ? Text.ElideMiddle : Text.ElideRight
+                        maximumLineCount: 1
+                        color: node.look.label
+                        font.pixelSize: node.look.captionSize
+                        font.features: { "tnum": 1 }
+                    }
+                }
+            }
+
+            // Everything a state adds (docs/canvas-look.md 9): the header's meta (warnings,
             // pin, state glyph), the running pulse and progress, dashed edges, the bypass line, the
             // placeholder's note, the error chip and a collapsed node's port marks. Made only for a
             // node that has one, so a plain node stays a handful of items.
             Loader {
                 id: decor
-                active: face.stateGlyph !== "" || face.caption !== "" || node.warnings.length > 0 || node.pinned
+                active: face.stateGlyph !== "" || node.warnings.length > 0 || node.pinned
                         || face.dashed || node.collapsed || extrasNeeded || node.groupSize > 0 || face.renaming || runOnShown
                 // What only some nodes have, made here too so a big graph pays nothing for it
                 // (test_canvas_window counts items): section headers (6.1, 5.4; the Advanced one
@@ -863,9 +918,10 @@ Item {
                     // A group card's footer: how many nodes it holds, and a button that enters it (as
                     // ComfyUI's "Enter subgraph", #74; Tab and a double-click on the body too).
                     Loader {
+                        objectName: "groupRow"
                         active: node.groupSize > 0 && face.full && !node.collapsed
                         x: 3 * face.u
-                        y: node.height - 2 * face.u - node.canvasModel.rowHeight
+                        y: node.height - face.bottomInset - node.canvasModel.rowHeight
                         width: node.width - 6 * face.u
                         height: node.canvasModel.rowHeight
                         sourceComponent: Item {
@@ -1069,28 +1125,8 @@ Item {
                         x: node.width - width - (face.compact && face.full ? face.padX + 14 + face.u : 2.5 * face.u)
                         y: ((node.collapsed ? node.height : node.canvasModel.headerHeight) - height) / 2
                         spacing: face.u
-                        // A size known before a run gives way to the title: it shows only when the title in full, the size and the
-                        // other meta (warnings, pin, state glyph, each with the row's spacing) fit the header. Their real implicit
-                        // widths, none of which depends on this row's width, so it does not loop with the title's elision.
-                        readonly property real otherWidth: (runOnLoader.active ? runOnLoader.width + face.u : 0)
-                            + (warningsLoader.active ? warningsLoader.width + face.u : 0)
-                            + (node.pinned ? pinMark.implicitWidth + face.u : 0)
-                            + (face.stateGlyph !== "" ? stateMark.implicitWidth + face.u : 0)
-                        readonly property bool sizeFits: titleText.implicitWidth + captionText.implicitWidth + otherWidth + 4 * face.u
-                            <= node.width - titleText.x - 2.5 * face.u - (face.compact && face.full ? 14 + face.u : 0)
-                        Text {
-                            id: captionText
-                            visible: text !== "" && (face.caption !== node.predictedSize || meta.sizeFits)
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: face.caption
-                            color: face.frozen ? node.look.text : node.look.label
-                            font.pixelSize: node.look.captionSize
-                            // A size known before the run, not measured: the label color, in italics (docs/canvas-look.md section 9).
-                            font.italic: node.predictedSize !== "" && face.caption === node.predictedSize
-                            font.features: { "tnum": 1 }
-                        }
                         // Where it runs (#405): a kind glyph, quiet when it follows the workflow's default, a pill when it differs. Also the control
-                        // that chooses (FugueCanvas.openRunOn); counted in otherWidth so the title elides before it.
+                        // that chooses (FugueCanvas.openRunOn); in the meta row's width, so the title elides before it.
                         Loader {
                             id: runOnLoader
                             active: decor.runOnShown
@@ -1239,7 +1275,7 @@ Item {
                     Text {
                         visible: node.missing && face.full && !node.collapsed
                         x: 3 * face.u
-                        y: node.height - 2 * face.u - node.canvasModel.rowHeight
+                        y: node.height - face.bottomInset - node.canvasModel.rowHeight
                         width: node.width - 6 * face.u
                         height: node.canvasModel.rowHeight
                         verticalAlignment: Text.AlignVCenter

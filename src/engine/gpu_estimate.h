@@ -30,6 +30,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QSize>
 #include <QString>
 
@@ -90,6 +91,7 @@ struct GpuStageEstimate {
     QString node;
     QString capability;
     qint64 weightsMb = 0;    // the parts it reads
+    QMap<QString, qint64> files; // those parts, MB by file name: a group card counts a file its stages share once (#758)
     qint64 workMb = 0;       // its working memory
     qint64 heldMb = 0;       // what the place holds while it runs: the parts loaded so far, its work and the runtime
     qint64 needMb = 0;       // the least it can run in: its own parts, its smallest work and the runtime
@@ -111,7 +113,7 @@ struct GpuPlaceEstimate {
     Fit fit = Fit::Unknown;
 
     // {"place", "label", "kind", "gpu"?, "total_mb"?, "free_mb"?, "peak_mb", "need_mb", "peak_node", "need_node", "fit", "last_run_mb"?,
-    //  "stages": [{"node", "capability", "weights_mb", "work_mb", "held_mb", "need_mb", "measured_mb"?, "size_assumed"?}]}
+    //  "stages": [{"node", "capability", "weights_mb", "files": {name: MB}, "work_mb", "held_mb", "need_mb", "measured_mb"?, "size_assumed"?}]}
     QJsonObject toJson() const;
     // "about 19.4 GB of 24 GB on This computer: fits", for the command line.
     QString line() const;

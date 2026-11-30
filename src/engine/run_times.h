@@ -22,6 +22,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QMutex>
 #include <QPair>
 #include <QString>
@@ -70,6 +71,9 @@ struct RunTimeEstimate {
     int cached = 0;       // the nodes served from the cache
     QStringList unknown;  // the path ids of the nodes with no history
     QStringList uncounted; // the path ids of the nodes whose number of items is not known before the run (counted as one)
+    // Each node with a history, for its card's footer (#758): one that would run, its expected time (times its items); a cached one, what its
+    // work takes (not added to `seconds`).
+    QMap<QString, double> perNode;
 
     // Something to say: some node would run and one has a history, or nothing would run because the cache has the nodes (not
     // because there is none, or none is run: no sink, all bypassed, frozen, failed).
@@ -77,7 +81,7 @@ struct RunTimeEstimate {
     // `seconds` is at least what it says: a node has no history, or its items are not counted.
     bool atLeast() const { return known < nodes || !uncounted.isEmpty(); }
 
-    // {"seconds", "nodes", "known", "at_least", "unknown": [path ids], "uncounted": [path ids]}
+    // {"seconds", "nodes", "known", "at_least", "unknown": [path ids], "uncounted": [path ids], "node_seconds": {path id: seconds}}
     QJsonObject toJson() const;
     // "about 40 s" / "at least 40 s" / "nothing to run: every node is cached", for the command line.
     QString line() const;

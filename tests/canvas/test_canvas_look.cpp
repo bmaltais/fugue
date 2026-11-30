@@ -114,24 +114,28 @@ struct State {
 };
 
 QList<State> states(const QString &thumbnail) {
-    return {{"cached", "Default (cached)", {{"state", "cached"}, {"seconds", 0.8}}},
-            {"hover", "Hover", {{"state", "cached"}, {"seconds", 0.8}}},
-            {"selected", "Selected", {{"state", "cached"}, {"seconds", 0.8}}},
-            {"running", "Running", {{"state", "running"}, {"progress", 0.42}}},
-            {"stale", "Stale (would run)", {{"state", "stale"}}},
-            {"frozen", "Frozen", {{"state", "frozen"}}},
-            {"pinned", "Pinned", {{"state", "cached"}, {"seconds", 0.8}}},
-            {"error", "Error", {{"state", "error"}, {"error", "Model file is missing: 4x-UltraSharp.pth"}}},
+    // Each with the footer a run and a check give it (#758, docs/canvas-look.md 4.8); bypassed and muted take theirs from the mode.
+    const auto cached = [](qreal seconds) {
+        return QVariantMap{{"state", "cached"}, {"seconds", seconds}, {"footer", QStringList{"Cached", QStringLiteral("%1 s").arg(seconds)}}};
+    };
+    return {{"cached", "Default (cached)", cached(0.8)},
+            {"hover", "Hover", cached(0.8)},
+            {"selected", "Selected", cached(0.8)},
+            {"running", "Running", {{"state", "running"}, {"progress", 0.42}, {"footer", QStringList{"Running", "about 4 s", "10 GB VRAM"}}}},
+            {"stale", "Stale (would run)", {{"state", "stale"}, {"footer", QStringList{"Will run", "about 4 s", "1024 × 1024", "10 GB VRAM", "7.2 GB model"}}}},
+            {"frozen", "Frozen", {{"state", "frozen"}, {"footer", QStringList{"Frozen"}}}},
+            {"pinned", "Pinned", cached(0.8)},
+            {"error", "Error", {{"state", "error"}, {"error", "Model file is missing: 4x-UltraSharp.pth"}, {"footer", QStringList{"Failed"}}}},
             {"bypassed", "Bypassed", {}},
             {"muted", "Muted", {}},
-            {"skipped", "Skipped", {{"state", "skipped"}}},
+            {"skipped", "Skipped", {{"state", "skipped"}, {"footer", QStringList{"Skipped"}}}},
             {"missing", "Missing type", {}},
-            {"collapsed", "Collapsed", {{"state", "cached"}}},
-            {"color", "Node color: blue", {{"state", "cached"}}},
-            {"warned", "Warning in title", {{"state", "cached"}, {"warnings", QStringList{"slow"}}}},
+            {"collapsed", "Collapsed", cached(0.8)},
+            {"color", "Node color: blue", cached(0.8)},
+            {"warned", "Warning in title", {{"state", "cached"}, {"warnings", QStringList{"slow"}}, {"footer", QStringList{"Cached"}}}},
             {"thumb", "With its result", {{"state", "cached"}, {"seconds", 2.4}, {"thumbnail", thumbnail},
                                          {"thumbnailAspect", 0.5625}, {"thumbnailInfo", "1024 × 576"},
-                                         {"values", QVariantMap{{"image", ""}}}}}};
+                                         {"values", QVariantMap{{"image", ""}}}, {"footer", QStringList{"Cached", "2.4 s"}}}}};
 }
 
 Document statesBoard() {

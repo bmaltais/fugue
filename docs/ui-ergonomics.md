@@ -116,6 +116,23 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-30 Node footer: what is known of a node's work, in words, at the bottom of its box (#758; owner's decisions of 2026-11-28 and the agent's, confidence per point, the owner's to overturn)
+
+- Control: none pressable. `src/canvas/CanvasNode.qml` (the footer item, `footerParts`, made only while the node has words; the header's meta caption removed), `CanvasModel::footerOf` and the `footer`/`footerTip` roles (the band's height in `layOut`), `CanvasRuns::footerView` (the words, from the run and the last check), `RunTimeEstimate::perNode` (`node_seconds`). Look: docs/canvas-look.md 4.8.
+- Old: the header's meta row said a time ("6.2 s"), a predicted size in italics, a percent or a state word ("Frozen", "Bypassed") beside its glyphs; nothing said a node's expected time, its GPU memory or where a Save node wrote.
+- New: a footer band at the bottom of every node that has something to say: its state in a word, its time (the last run's, or the expected one), its size where its picture's chip does not say it, the GPU memory it would hold and its model files, a Save node's folder; each part only when known. Its tooltip says each in a sentence; it is the node's accessible description.
+- Decisions, each with its basis:
+  - **Density: always shown** (the owner, 2026-11-28; high). A node with nothing to say (no sink reads it) has no band. **Collapsed:** none, the node is its header (high: a collapse asks for less, and ComfyUI's and Blender's collapsed nodes keep only the title). **Zoom:** the text at the full tier only, the band at every tier, so a node's height never depends on the zoom (high: canvas-look 14 sheds text at the map tier).
+  - **The header holds glyphs only** (the owner, 2026-11-28; high). Beyond the time the owner named, the percent, the predicted size and the state words moved too (medium-high: "icons only" leaves no other place, and the footer's first word now says in words what the glyph shows, which answers the owner's question about the stale mark).
+  - **Notices and error cards** keep hanging under the box, so they sit below the footer (the owner, 2026-11-28; high). Moving their text into an Issues panel (the proposal on #758) is not part of this change.
+  - **Accessibility:** the node's face is an `Accessible.Grouping` named by its title, with the footer's sentences as its description; the footer is text, not a control (medium-high).
+  - **Height:** the band takes the body's 2u bottom padding and 3u more, so a node with a footer grows by 3u (12 px). The shipped templates' smallest gap between stacked nodes is 20 px against the 8 px the overlap test keeps (measured 2026-11-30), so 12 px is the most they hold without moving a template (the owner confirmed, 2026-11-30; a taller, airier band would need the templates relaid).
+  - **A cached node not run in this session** says what the runs of the same work took ("Cached · about 15 s", from `RunTimes`), not nothing (the owner confirmed, 2026-11-30; the history is there and costs one lookup in the check).
+  - **Words:** "Will run" for stale (the state the check calls stale), "18 GB VRAM" and "9.4 GB model" (the owner confirmed, 2026-11-30; VRAM is the ComfyUI user's word and short enough for a 224 px card; the tooltip says "GPU memory").
+- Prior art (2026-11-30, the workbench note research-node-footer.md): Blender's Timings overlay (a toggled overlay, frames and the group output add up), ComfyUI's title-bar badges (ID, source, life cycle) and timing extensions (a badge in the corner while a node runs), Houdini's and TouchDesigner's middle-click info windows (cook time, memory on demand). None keeps a permanent line of facts on the node: the always-on footer is the owner's call, and it follows Blender in adding up a group's inside.
+- Rules met: Floor (no press target), Gaps (the band replaces the bottom padding), Learned place (nothing moved but the header's caption), Tokens (`label`, caption size, `hairline`/`kitSeparator`, `padX`), Stable layout (the words change only with a check or a run event, never per frame; nothing animates), Right-to-left (the text's alignment follows the mirroring; the band is symmetric).
+- Not checked by a person: right to left, every look preset, a paired host's or a pod's place in the tooltip, a list result's footer.
+
 ### 2026-11-30 Run toolbar: how long the run takes, from the runs before it (#603; decided by the agent, confidence medium, the owner's to overturn)
 
 - Control: `src/run/RunToolbar.qml` (`runTimeReadout`, a flat `ViewButton` in chunk 3 after `runMemory`), its `runTime` input; `CanvasRuns.runTime` (`runTimeView`), bound in `src/Main.qml`.
