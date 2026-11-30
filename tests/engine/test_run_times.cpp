@@ -239,7 +239,7 @@ private slots:
         QCOMPARE(check.items.value("u"), 1);
         const RunTimeEstimate estimate = estimateRunTime(graph, check, times.world.registry, *times.store);
         const double save = *times.store->expected(runTimeKey(graph, "s", times.world.registry, ""));
-        QCOMPARE(estimate.seconds, 10.0 + 8 * save); // the save maps over the 8 items of u, which it reads whole while u is stale
+        QCOMPARE(estimate.seconds, 10.0 + save); // the save maps over u's items, of which 1 would run: the check cannot plan it, the limit holds
         QVERIFY(!estimate.atLeast());
         // And the run that does it records one item's time again (it divides by the 1 that ran, not the 8).
         times.run(graph);

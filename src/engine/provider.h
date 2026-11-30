@@ -140,7 +140,7 @@ struct JobStatus {
 
 // The reply of result (8.8).
 struct JobResult {
-    JobResult(QJsonObject outputsIn = {}, QJsonObject usedIn = {}, QJsonObject statsIn = {})
+    explicit JobResult(QJsonObject outputsIn = {}, QJsonObject usedIn = {}, QJsonObject statsIn = {})
         : outputs(std::move(outputsIn)), used(std::move(usedIn)), stats(std::move(statsIn)) {}
     // Values and file references, e.g. {"image": {"path": "/abs/image.png", "format": "png"}}.
     QJsonObject outputs;

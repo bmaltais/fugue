@@ -232,7 +232,7 @@ std::optional<int> itemsIn(const CompiledGraph &graph, const QString &path, cons
     int lists = 1;
     for (const CompiledLink &link : found->links()) {
         const InputSpec *spec = type->input(link.input);
-        if (!spec || spec->type.list || spec->type.takesList || spec->name == counted || link.item >= 0)
+        if (!spec || spec->type.list || spec->type.takesList || spec->lazy || spec->name == counted || link.item >= 0)
             continue;
         const auto from = graph.nodes.constFind(link.from.node);
         const NodeType *fromType = from == graph.nodes.cend() ? nullptr : registry.nodeType(from->type);
@@ -252,11 +252,26 @@ std::optional<int> itemsIn(const CompiledGraph &graph, const QString &path, cons
 RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const RunTimes &times) {
     RunTimeEstimate estimate;
     QMap<QString, std::optional<int>> total; // each node's items in all, down the graph
+    QMap<QString, std::optional<int>> toRun; // and how many of them would run: at most what the stale mapped nodes before it make
     for (const QString &path : graph.order()) {
         if (const auto planned = check.itemTotals.constFind(path); planned != check.itemTotals.cend())
             total.insert(path, std::max(1, *planned));
         else
             total.insert(path, itemsIn(graph, path, registry, total));
+        // A node the check could not plan runs at most as many items as the stale mapped node it reads (the others were cached).
+        std::optional<int> limit = total.value(path);
+        if (const auto planned = check.items.constFind(path); planned != check.items.cend()) {
+            limit = std::max(1, *planned);
+        } else if (limit) {
+            const auto node = graph.nodes.constFind(path);
+            for (const CompiledLink &link : node->links()) {
+                const auto feeder = toRun.constFind(link.from.node);
+                if (link.item < 0 && check.items.contains(link.from.node) && feeder != toRun.cend() && *feeder &&
+                    total.value(link.from.node).value_or(1) > 1)
+                    limit = std::min(*limit, **feeder);
+            }
+        }
+        toRun.insert(path, limit);
         const NodeState state = check.states.value(path);
         if (state == NodeState::Cached)
             ++estimate.cached;
@@ -270,9 +285,7 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         }
         ++estimate.known;
         // The items that would run: the check's plan (the cached ones are not counted), else all of them.
-        std::optional<int> items = total.value(path);
-        if (const auto planned = check.items.constFind(path); planned != check.items.cend())
-            items = std::max(1, *planned);
+        const std::optional<int> items = toRun.value(path);
         if (!items)
             estimate.uncounted << path;
         estimate.seconds += *expected * items.value_or(1);

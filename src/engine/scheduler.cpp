@@ -890,6 +890,8 @@ private:
         n.mapCount = 1;
         n.cursor = -1;
         n.toRun = n.ranItems = 0;
+        n.jobSeconds = 0; // the times of its jobs, for the run time estimate (#603)
+        n.jobSecondsMissing = false;
         n.announced = n.resume = false;
         // Freeze (10.4) comes first: the frozen key's result is served whatever the
         // inputs are now and whatever happened upstream, a failure included.
@@ -3011,7 +3013,7 @@ private:
         // A kernel with nothing to ask the provider for (Detail Regions with no box) says so with
         // no capability: its next() and outputs() follow at once, as after a job that finished.
         if (request.capability.isEmpty())
-            return jobResult(path, JobResult());
+            return jobResult(path, JobResult({}, {}, QJsonObject{{"seconds", 0.0}})); // a step with no job takes no time on a worker
         const QPointer<Scheduler> self(this);
         m_providers.at(n.instance).provider->submit(request, [self, path](const Result<QString> &job) {
             if (self)
