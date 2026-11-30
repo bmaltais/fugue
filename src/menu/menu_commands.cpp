@@ -92,6 +92,9 @@ QList<Row> menuRows() {
         {"node.align-bottom", QT_TRANSLATE_NOOP("Command", "Align the selected nodes to the bottom edge"), QT_TRANSLATE_NOOP("Command", "Bottom"), {}, "canvas", "same"},
         {"node.distribute-horizontal", QT_TRANSLATE_NOOP("Command", "Space the selected nodes evenly, left to right"), QT_TRANSLATE_NOOP("Command", "Horizontally"), {}, "canvas", "same"},
         {"node.distribute-vertical", QT_TRANSLATE_NOOP("Command", "Space the selected nodes evenly, top to bottom"), QT_TRANSLATE_NOOP("Command", "Vertically"), {}, "canvas", "same"},
+        // Tidy and the gap (#839): no default keys; the handlers are in canvas_commands.cpp.
+        {"node.tidy", QT_TRANSLATE_NOOP("Command", "Lay the selected nodes out left to right by their links"), QT_TRANSLATE_NOOP("Command", "Tidy"), {}, "canvas", "added"},
+        {"node.arrange-gap", QT_TRANSLATE_NOOP("Command", "Set the gap Tidy and Distribute leave between nodes"), QT_TRANSLATE_NOOP("Command", "Gap…"), {}, "canvas", "added"},
         // Node pictures (#263): a node's own override of the picture mode; handlers are bound below.
         {"node.picture-show", QT_TRANSLATE_NOOP("Command", "Show the node's picture whatever the picture mode says"),
          QT_TRANSLATE_NOOP("Command", "Show picture"), {}, "canvas", "added"},
@@ -255,6 +258,8 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
         registry.setEnabledWhen(QString::fromLatin1(id), [model] { return model->selectedIds().size() >= 2; });
     for (const char *id : {"node.distribute-horizontal", "node.distribute-vertical"})
         registry.setEnabledWhen(QString::fromLatin1(id), [model] { return model->selectedIds().size() >= 3; });
+    // Tidy lays out what is linked, so it needs two nodes; the gap is a setting of the workflow, always there.
+    registry.setEnabledWhen("node.tidy", [model] { return model->selectedIds().size() >= 2; });
     // Edit text…: a node with a text input (#715).
     // From a text field that holds the focus it needs no selection: the field's own node is the one (the window finds it).
     registry.setEnabledWhen("node.edit-text", [model, &registry] {

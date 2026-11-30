@@ -9,8 +9,6 @@ namespace fugue::align {
 
 namespace {
 
-constexpr qreal kMinGap = 24; // world units, the room distribute always leaves between two nodes
-
 // Positions are saved as whole numbers; a move smaller than that is no move.
 QPointF whole(QPointF p) { return QPointF(std::round(p.x()), std::round(p.y())); }
 
@@ -49,7 +47,7 @@ QHash<QString, QPointF> alignTo(const QList<Box> &boxes, Edge edge) {
     return moves;
 }
 
-QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis) {
+QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis, qreal setGap) {
     QHash<QString, QPointF> moves;
     if (boxes.size() < 3)
         return moves;
@@ -72,7 +70,7 @@ QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis) {
     }
     // Nodes that already overlap, or fill the span, would get a negative gap and stay on top of one
     // another: keep a minimum gap and let the run grow past the last node's end instead.
-    const qreal gap = std::max(kMinGap, (last - first - total) / qreal(order.size() - 1));
+    const qreal gap = setGap > 0 ? setGap : std::max(kDefaultGap, (last - first - total) / qreal(order.size() - 1));
     qreal at = first;
     for (const Box *box : order) {
         put(moves, *box, across ? QPointF(at, box->rect.top()) : QPointF(box->rect.left(), at));
@@ -81,7 +79,7 @@ QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis) {
     return moves;
 }
 
-QHash<QString, QPointF> arrange(const QList<Box> &boxes, const QString &mode) {
+QHash<QString, QPointF> arrange(const QList<Box> &boxes, const QString &mode, qreal gap) {
     if (mode == QLatin1String("left"))
         return alignTo(boxes, Edge::Left);
     if (mode == QLatin1String("right"))
@@ -91,9 +89,9 @@ QHash<QString, QPointF> arrange(const QList<Box> &boxes, const QString &mode) {
     if (mode == QLatin1String("bottom"))
         return alignTo(boxes, Edge::Bottom);
     if (mode == QLatin1String("horizontal"))
-        return distribute(boxes, Axis::Horizontal);
+        return distribute(boxes, Axis::Horizontal, gap);
     if (mode == QLatin1String("vertical"))
-        return distribute(boxes, Axis::Vertical);
+        return distribute(boxes, Axis::Vertical, gap);
     return {};
 }
 

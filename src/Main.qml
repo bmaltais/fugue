@@ -254,6 +254,7 @@ ApplicationWindow {
         // The file pickers, the save and trust and recovery questions, the drop area.
         WorkflowDialogs { anchors.fill: parent; canvasView: fugueCanvas; graphHidden: win.graphHidden; noticeInset: win.stripWidth }
         GroupDialogs { anchors.fill: parent }
+        ArrangeGapDialog {}
         RemoteConsentQuestion {}
         HostDownloadQuestion {}
         AppBuilderDialog { anchors.fill: parent }

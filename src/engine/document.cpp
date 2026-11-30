@@ -469,6 +469,8 @@ public:
             return true;
         };
 
+        field(o, path, "gap", [](const QJsonValue &v) { return v.isDouble() && v.toDouble() >= 8 && v.toDouble() <= 400; },
+              "a number from 8 to 400");
         if (o.contains("nodes") && object(o.value("nodes"), path + ".nodes")) {
             const QJsonObject nodes = o.value("nodes").toObject();
             for (auto it = nodes.begin(); it != nodes.end(); ++it) {

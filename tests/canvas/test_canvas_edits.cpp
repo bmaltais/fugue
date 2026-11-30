@@ -134,6 +134,72 @@ private slots:
         QVERIFY(canvas.selectionAll("pinned"));
     }
 
+    // #839: Tidy puts the selection left to right by its links as one undo step, with the room the workflow sets; the Frame
+    // keeps its node, a pinned node stays, the bend of a wire that moved goes, and Distribute uses the same gap.
+    void tidyLaysOutBySelectionLinksInOneStepWithTheSetGap() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        QCOMPARE(canvas.arrangeGap(), 24.0);
+        QVERIFY(!canvas.arrangeGapIsSet());
+        canvas.select({"save"});
+        canvas.beginMove("save");
+        canvas.moveBy(-900, 600); // save is now far left and below what feeds it
+        canvas.endMove();
+        canvas.select({"save", "gen", "prompt"});
+        const int steps = canvas.undoStack()->count();
+        QVERIFY(canvas.tidySelection());
+        QCOMPARE(canvas.undoStack()->count(), steps + 1);
+        const QRectF prompt = canvas.nodeRect("prompt"), gen = canvas.nodeRect("gen"), save = canvas.nodeRect("save");
+        QVERIFY(prompt.right() + 24 <= gen.left()); // the Frame's room is between prompt and gen as well
+        QCOMPARE(gen.right() + 24, save.left());
+        const QRectF frame = [&] {
+            for (const QJsonValue &f : canvas.document().layout.value("frames").toArray()) {
+                const QJsonArray r = f.toObject().value("rect").toArray();
+                return QRectF(r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble());
+            }
+            return QRectF();
+        }();
+        QVERIFY(frame.contains(prompt));
+        QVERIFY(!frame.intersects(gen));
+        QVERIFY(!canvas.document().layout.value("links").toObject().contains("save.image")); // the bend is gone
+        QVERIFY(!canvas.tidySelection()); // tidy again moves nothing: no step
+        QCOMPARE(canvas.undoStack()->count(), steps + 1);
+        canvas.undo();
+        QVERIFY(canvas.document().layout.value("links").toObject().contains("save.image"));
+        QCOMPARE(canvas.nodeRect("save").topLeft(), QPointF(640 - 900, 120 + 600));
+
+        // The gap is the workflow's: kept in the file, one step, and Tidy and Distribute use it.
+        canvas.setArrangeGap(60);
+        QCOMPARE(canvas.arrangeGap(), 60.0);
+        QCOMPARE(canvas.document().layout.value("gap").toDouble(), 60.0);
+        canvas.setArrangeGap(5000); // clamped
+        QCOMPARE(canvas.arrangeGap(), 400.0);
+        canvas.setArrangeGap(60);
+        canvas.select({"gen", "save"});
+        QVERIFY(canvas.tidySelection());
+        QCOMPARE(canvas.nodeRect("save").left() - canvas.nodeRect("gen").right(), 60.0);
+        canvas.select({"prompt", "gen", "save"});
+        QVERIFY(canvas.alignSelection("horizontal"));
+        QList<QRectF> row{canvas.nodeRect("prompt"), canvas.nodeRect("gen"), canvas.nodeRect("save")};
+        std::sort(row.begin(), row.end(), [](const QRectF &a, const QRectF &b) { return a.left() < b.left(); });
+        QCOMPARE(row[1].left() - row[0].right(), 60.0);
+        QCOMPARE(row[2].left() - row[1].right(), 60.0);
+        canvas.setArrangeGap(0);
+        QVERIFY(!canvas.arrangeGapIsSet());
+        QVERIFY(!canvas.document().layout.contains("gap"));
+        QCOMPARE(canvas.arrangeGap(), 24.0);
+        canvas.undo();
+        QCOMPARE(canvas.arrangeGap(), 60.0); // the setting is part of the undo steps
+
+        // A pinned node stays.
+        canvas.select({"gen"});
+        canvas.togglePinned();
+        const QPointF pinned = canvas.position("gen");
+        canvas.select({"prompt", "gen", "save"});
+        canvas.tidySelection();
+        QCOMPARE(canvas.position("gen"), pinned);
+    }
+
     // #58: align puts the selection on its outermost edge, distribute evens the gaps; each is one
     // undo step, a pinned node stays, and what would not move makes no step.
     void alignAndDistributeAreOneUndoStepEach() {

@@ -48,9 +48,18 @@ QVariantMap align(bool hideWhenOff) {
                        {"node.align-left", "node.align-right", "node.align-top", "node.align-bottom"}, hideWhenOff);
 }
 
+// The gap Tidy and Distribute leave (#839) is a setting of the workflow, not of the selection: it is in the bar's
+// submenu, and always there; the node's menu keeps only what acts on the selected nodes.
 QVariantMap distribute(bool hideWhenOff) {
-    return arrangeMenu(QT_TRANSLATE_NOOP("Menu", "&Distribute"),
-                       {"node.distribute-horizontal", "node.distribute-vertical"}, hideWhenOff);
+    QVariantMap menu = arrangeMenu(QT_TRANSLATE_NOOP("Menu", "&Distribute"),
+                                   {"node.distribute-horizontal", "node.distribute-vertical"}, hideWhenOff);
+    if (!hideWhenOff) {
+        QVariantList items = menu.value("items").toList();
+        items.append(separator());
+        items.append(command("node.arrange-gap"));
+        menu.insert("items", items);
+    }
+    return menu;
 }
 
 // The picture mode (#263), a choice of three with a check on the one in force.
@@ -132,7 +141,7 @@ QVariantList graph() {
         submenu(QT_TRANSLATE_NOOP("Menu", "&Node"),
                 {command("edit.rename"), ifOn("node.edit-text"), colors(), command("edit.clone"), command("edit.delete"), separator(),
                  command("node.bypass"), command("node.mute"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"),
-                 ifOn("node.picture-hide"), ifOn("node.picture-default"), align(false),
+                 ifOn("node.picture-hide"), ifOn("node.picture-default"), command("node.tidy"), align(false),
                  distribute(false), separator(), command("node.open-image"), command("node.copy-image"),
                  command("node.save-image"), separator(), command("frame.make"), command("group.make"),
                  command("group.ungroup"), command("group.enter"), command("group.leave"), command("group.make-unique"),
@@ -218,7 +227,7 @@ QVariantList canvas() {
 QVariantList node() {
     return {ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), separator(), command("node.bypass"),
             command("node.mute"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"), ifOn("node.picture-hide"),
-            ifOn("node.picture-default"), colors(), align(true), distribute(true), separator(),
+            ifOn("node.picture-default"), colors(), ifOn("node.tidy"), align(true), distribute(true), separator(),
             ifOn("node.open-image"), ifOn("node.copy-image"), ifOn("node.save-image"), ifOn("compare.copy-a"), ifOn("compare.copy-b"),
             ifOn("compare.copy-view"), separator(),
             command("edit.copy"),

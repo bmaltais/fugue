@@ -813,6 +813,7 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
   [5.4](#54-exposed-inputs-and-outputs)), and `increment`: the seed inputs the canvas adds one to
   after each run it starts ([6.2](#62-widgets)), and `picture` (`show` or `hide`: the node's own choice of showing its picture, over the picture mode, [12.7](#127-inspection)).
 - `frames`: Frames ([5.1](#51-frame)).
+- `gap`: the room, in world units (8 to 400, default 24), that Tidy and Distribute leave between nodes (#839). Absent is the default; set from Node > Distribute > Gap….
 - `links`: reroute points, keyed by the target `<node id>.<input name>`, with `#<index>` added
   for an item of a list input (`merge.images#1`). A row of a repeating input is an input of its own (`apply.lora_2`, 6.1.2).
 - `comments`: free text notes on the canvas.
@@ -4199,6 +4200,17 @@ between three or more, in the order they start, never closer than 24 units: node
 the span get that gap and the run grows past it (ComfyUI's Align Selected To and Distribute Nodes).
 They have no default keys; they are in the Node menu, and in the node's menu when enough nodes are
 selected (two to align, three to distribute). A pinned node stays where it is. One undo step each.
+
+Tidy (#839): `node.tidy` lays the selected nodes out left to right by their links (`src/canvas/tidy.h`, a pure function of the
+nodes' real boxes, the wires between them, the pinned set, the Frames, a gap and the layout direction). A node sits one column
+right of its latest input; a node with nothing before it sits next to what reads it. Each column is ordered, and every node
+placed, so wires run level from the port row they leave to the one they enter (a list input's item row included), nodes at
+least the gap apart. Pinned nodes and nodes with no link in the selection stay, and the rest flow around them (and keep clear of
+a Frame that holds none of them). The nodes of a Frame are laid out together inside it and the Frame is rebuilt around them with
+the room it had (at most its title band). A cycle is cut at its back wires, so it ends in some order and never hangs. In a
+right-to-left layout the flow runs from the right. Reroute points of wires between moved nodes are dropped. Tidying the result
+again moves nothing. One undo step; it needs two nodes. `node.arrange-gap` (Node > Distribute > Gap…) sets `layout.gap`; with it
+set, Distribute puts exactly that gap between neighbours (unset it evens them over their span, as above).
 
 Tab enters a group when exactly one group is selected and opens node search otherwise, inside a
 group too. A command states the context it applies in, and the more specific context owns the key.
