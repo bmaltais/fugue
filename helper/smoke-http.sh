@@ -59,7 +59,9 @@ check "wrong key: 401" 401 "$(code -X POST -H 'Authorization: Bearer nope' -d '{
 check "the 401 body" unauthorized "$(curl -s -X POST -d '{}' "$url/describe" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])')"
 describe="$(curl -s "${auth[@]}" -X POST -d '{}' "$url/describe")"
 check "describe" "1 sdcpp False True" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["protocol"], d["engine"], d["shares_filesystem"], d["free_memory_bytes"] > 0)' "$describe")"
-check "describe capabilities" "text.encode latent.sample latent.decode latent.encode image.upscale image.restore" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["capabilities"]))' "$describe")"
+check "describe capabilities" "text.encode latent.sample latent.decode latent.encode image.upscale image.restore" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["capabilities"][:6]))' "$describe")"
+# image.reconstruct only where ONNX Runtime opened, and then build.onnxruntime is its version.
+check "describe: image.reconstruct with build.onnxruntime" "True" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); c=d["capabilities"][6:]; print(c in ([], ["image.reconstruct"]) and (c == []) == (d["build"].get("onnxruntime") is None))' "$describe")"
 check "bad JSON: 400" 400 "$(code "${auth[@]}" -X POST -d '{nope' "$url/describe")"
 check "unknown capability: 400" 400 "$(code "${auth[@]}" -X POST -d '{"capability":"x.y"}' "$url/submit")"
 miss='{"capability":"latent.decode","params":{"context":{"vae_path":{"name":"vae/absent.safetensors","size":5}}},"inputs":{"latent":{"data":"AAAA","format":"latent"}}}'

@@ -50,6 +50,33 @@ progress bar); `tests/engine/test_helper_restore.cpp` tests it in the app's suit
 program to `sd_dgl_check` (`cmake --build build-helper-<backend> --target fugue-helper-restore-test && ctest --test-dir build-helper-<backend>`;
 CI runs it). A cancel reaches a running restore through `sd_dgl_ctx_cancel`.
 
+## Reconstruct (`image.reconstruct`, VGGT)
+
+One photo to a point cloud and its camera for the 3D View node: VGGT-1B as akretz's ONNX export
+(`vggt_fp16.onnx` and its weights `vggt_fp16.onnx_data` beside it; CC-BY-NC-4.0) through ONNX Runtime's C++ API. No Python.
+The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.md#81-capabilities).
+
+- **Build:** `FUGUE_HELPER_ONNXRUNTIME` (on by default) uses ONNX Runtime's headers when CMake finds them (`onnxruntime_cxx_api.h`;
+  on Arch any of `onnxruntime-cuda`, `onnxruntime-cpu`, `onnxruntime-opt-rocm`). Only the headers: the helper links nothing of ONNX
+  Runtime (`ORT_API_MANUAL_INIT`) and opens `libonnxruntime.so.1` itself on the first reconstruct or `describe` (dlopen; first
+  `$FUGUE_ONNXRUNTIME`, then beside the binary, then the system's). A host without the library runs everything else, and its
+  `describe` neither lists `image.reconstruct` nor gives `build.onnxruntime`. The library must be at least the headers' version.
+- **Device:** `auto` takes ONNX Runtime's CUDA provider when the library has it and it starts, else the processor; `cuda` refuses
+  instead of falling back. The session lives for one job: the card is free for the next model. Arch's `onnxruntime-cuda` 1.29.0-3
+  leaves `libcudnn.so.9` out of its CUDA provider's needed libraries, so the helper loads cuDNN globally before it starts the provider.
+- **Time:** a job is about 15 s on the 3090 with Arch's 1.29, nearly all of it the session (the run is 0.2 to 0.7 s); the same
+  helper on ONNX Runtime 1.32 (`FUGUE_ONNXRUNTIME=<the pip wheel's libonnxruntime.so.1.32.0>`) makes it in 2.6 s. Numbers: spec 8.1.
+- **What is not shared with the engine:** the CUDA provider has its own CUDA runtime and cuDNN; both run in the same process on
+  the same device. The helper frees its own models first when the card has less than twice the weights free.
+- `src/reconstruct.h` holds the parts with no ONNX Runtime (the Pillow-exact resize, the camera, the points, the PLY, the reading
+  of the `.onnx` protobuf); `test/reconstruct_test.cpp` tests them (`cmake --build build-helper-<backend> --target
+  fugue-helper-reconstruct-test && ctest --test-dir build-helper-<backend> -R reconstruct`; CI runs it).
+- **Packaging:** the Arch package would list `onnxruntime` in `makedepends` (headers) and the three variants as `optdepends`. The
+  portable tarballs and the RunPod image are built in Ubuntu 22.04 without ONNX Runtime, so they have no reconstruct today: they
+  would need the headers in `bin/package-helper`'s container, and the image the CUDA 12 build of the same ONNX Runtime release
+  (`libonnxruntime.so.1`, `libonnxruntime_providers_cuda.so`, `libonnxruntime_providers_shared.so`) plus cuDNN 9 for CUDA 12. The
+  GB10 (aarch64, CUDA 13) has no prebuilt GPU ONNX Runtime: a CPU one runs it slowly, a GPU one is built from source.
+
 ## The seam
 
 Since upstream's Diffusion Graph Language (6cd0ef1) a generation is a DGL program: C++ renders one from
@@ -150,7 +177,7 @@ that died with such a line last in its log as `out_of_memory` (`HelperProvider::
 | `POST /fugue/v1/models` `{"hash"?: true, "names"?: [...]}` (#735) | `{"models": [{"name", "size", "sha256" or null, "folder", "family" or null}], "truncated", "unhashed", "hashing", "hash_started"}`: every regular file under the `--models` roots, `name` relative to its root with `/`, never a file that is not inside a root once symlinks are resolved (the check of `inside()`), at most 4000 (`truncated`). `sha256` only from the remembered hashes (`model-hashes.json`); `hash: true` queues up to 8 files for the helper's one worker thread (only the ones in `names` when given, else the first without a hash; queue of 16, no duplicates, `busy: true` when full) and `hashing` counts the files still queued: ask again for the hashes. `rescan: true` walks the roots again (the walk is kept 30 s). Only files with a model extension (`.safetensors .gguf .ckpt .pt .pt2 .pth .bin .sft .pkl`) are listed, the first root wins for a repeated name, and a linked folder that leaves a root is not entered. `family` is the engine's name for a diffusion model or checkpoint (`diffusion_models/`, `unet/`, `checkpoints/`), read from the header (read by the worker, never on a request's thread, and only while no job runs). Read-only; `describe` lists `"operations": ["models"]`. A helper built before it answers 404 `not_found`, which Fugue reads as "models unknown" |
 | `POST /fugue/v1/submit` `{"capability", "params", "inputs"}` | `{"job"}`; no `output_dir`, each job has a private work dir |
 | `POST /fugue/v1/status`, `/cancel` `{"job"}` | as over stdio |
-| `POST /fugue/v1/result` `{"job"}` | `{"outputs": {NAME: {"file": i, "format": "png\|conditioning\|latent", "size"} or a list}, "used", "stats"?}`; `stats` is `{"peak_vram_mb", "held_vram_mb", "seconds"}`, each when it can be told (`seconds`: the job's own time, from its start on the worker to its end, for the run time estimate of a job sent before its node began): the device memory the job held at its peak (what was free while the helper last held no model, less the least free while the job ran, sampled every 50 ms; the runtime's own context is not in it, another program's use during the job moves it), and what the helper's loaded models took when it ended (`src/peak_memory.h`) |
+| `POST /fugue/v1/result` `{"job"}` | `{"outputs": {NAME: {"file": i, "format": "png\|conditioning\|latent\|y4m\|ply", "size"} or a list}, "used", "stats"?}`; `stats` is `{"peak_vram_mb", "held_vram_mb", "seconds"}`, each when it can be told (`seconds`: the job's own time, from its start on the worker to its end, for the run time estimate of a job sent before its node began): the device memory the job held at its peak (what was free while the helper last held no model, less the least free while the job ran, sampled every 50 ms; the runtime's own context is not in it, another program's use during the job moves it), and what the helper's loaded models took when it ended (`src/peak_memory.h`) |
 | `GET /fugue/v1/result/<job>/<i>` | the bytes of output file `i`, `application/octet-stream` |
 | `POST /fugue/v1/shutdown` `{}` | `{}`; does nothing |
 | `POST /fugue/v1/upload_begin`, `upload_chunk`, `upload_status`, `upload_end`, `upload_cancel` | the chunked upload of large inputs: [Uploads](#uploads-735) |

@@ -102,7 +102,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7) and the pod's idle stop: the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
@@ -125,6 +125,22 @@ else()
   message(WARNING "OpenSSL not found: this fugue-helper cannot fetch models by source (--cache)")
 endif()
 target_link_libraries(fugue-helper PRIVATE fugue_helper_tls)
+# ONNX Runtime for image.reconstruct (VGGT, src/reconstruct.h): optional, and only its headers are needed to build. The helper opens
+# libonnxruntime.so.1 itself on first use (dlopen; ORT_API_MANUAL_INIT), so the same binary starts on a host without it and simply does
+# not offer the capability; a package lists onnxruntime as an optional dependency. The library must be at least the headers' version
+# (ORT_API_VERSION). ON (the default) uses the headers when they are found; OFF leaves the operation out.
+option(FUGUE_HELPER_ONNXRUNTIME "image.reconstruct through ONNX Runtime, opened at run time" ON)
+if(FUGUE_HELPER_ONNXRUNTIME)
+  find_path(FUGUE_ONNXRUNTIME_INCLUDE onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime onnxruntime/core/session)
+  if(FUGUE_ONNXRUNTIME_INCLUDE)
+    target_include_directories(fugue-helper SYSTEM PRIVATE ${FUGUE_ONNXRUNTIME_INCLUDE})
+    target_compile_definitions(fugue-helper PRIVATE FUGUE_HELPER_ONNX ORT_API_MANUAL_INIT)
+    target_link_libraries(fugue-helper PRIVATE ${CMAKE_DL_LIBS})
+    message(STATUS "fugue-helper: image.reconstruct, with ONNX Runtime's headers in ${FUGUE_ONNXRUNTIME_INCLUDE}")
+  else()
+    message(STATUS "fugue-helper: no ONNX Runtime headers, so no image.reconstruct")
+  endif()
+endif()
 # cpp-httplib (--serve-http) is in stable-diffusion.cpp's thirdparty/ too.
 target_include_directories(fugue-helper SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_compile_definitions(fugue-helper PRIVATE FUGUE_BACKEND="${FUGUE_HELPER_BACKEND}" FUGUE_HELPER_VERSION="${helper_version}"
@@ -189,3 +205,11 @@ target_include_directories(fugue-helper-job-refs-test SYSTEM PRIVATE ${sdcpp_SOU
 target_include_directories(fugue-helper-job-refs-test PRIVATE src)
 target_compile_options(fugue-helper-job-refs-test PRIVATE -Wall -Wextra)
 add_test(NAME job-refs COMMAND fugue-helper-job-refs-test)
+
+# image.reconstruct's pure parts (src/reconstruct.h): the preprocessing against Pillow's bytes, the camera, the points, the PLY and the
+# .onnx check. No ONNX Runtime, no model: not built by default.
+add_executable(fugue-helper-reconstruct-test EXCLUDE_FROM_ALL test/reconstruct_test.cpp src/reconstruct.h)
+target_include_directories(fugue-helper-reconstruct-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-reconstruct-test PRIVATE src)
+target_compile_options(fugue-helper-reconstruct-test PRIVATE -Wall -Wextra)
+add_test(NAME reconstruct COMMAND fugue-helper-reconstruct-test)
