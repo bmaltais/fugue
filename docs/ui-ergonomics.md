@@ -1996,3 +1996,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Learned place (the mark sits where the unsaved dot does, before the title), Floor (no new press target), Tokens (`error`, the tab color, the Lucide glyphs the node header uses for the same states), Words (the tooltip's own sentences), Stable layout (the tab keeps its width; the title gives up room), Right-to-left (a Layout row, mirrored with the strip).
 - Control: `src/workflow/WorkflowTabs.qml` (`tabRunMark`), `CanvasRuns.tabStates`, `tabTip`, `revealFailure`; tests/canvas/test_tab_run_state.cpp.
 - Not checked by a person: the look on a real display (offscreen grabs only; a real run in a background tab was not driven by `bin/look-shot`).
+### 2026-11-30 Tidy and the gap (#839; decided without the owner, to confirm)
+
+- Control: Node menu > Tidy (`node.tidy`, also in the node's menu from two selected nodes) and Node > Distribute > Gap… (`node.arrange-gap`, `src/canvas/ArrangeGapDialog.qml`); no default keys; the layout is `src/canvas/tidy.*`.
+- Old: Align and Distribute only; Distribute always left at least 24 units.
+- New: Tidy lays the selection out left to right by its links as one undo step. The gap is a number in a small dialog (Enter applies, Escape closes), kept in the workflow (`layout.gap`) so a template keeps its spacing, and used by Tidy and by Distribute.
+- Convention: ComfyUI has Align and Distribute but no layout command; Blender's node editor has none built in (add-ons only). Photoshop's Distribute takes a spacing value, as the gap here does (recalled, not re-read). Tidy goes past them: columns from the graph, wires level at the real port rows, pinned nodes and Frames respected.
+- Why a dialog and not a field in the menu: the menus hold commands, and a number is a question (Hick; the kit's `Question`, as Expand selection asks its pixels).
+- Rules met: Learned place (beside Align and Distribute), keyboard (Tab, Enter, Escape; the commands are in the palette and the keymap).
+

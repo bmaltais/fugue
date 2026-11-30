@@ -704,6 +704,38 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // Tidy and the gap (#839): Tidy runs from its command as one step (it needs two nodes), and Gap… asks for a number in a
+    // dialog: Enter applies it, one step, kept in the workflow; Escape leaves it.
+    void tidyRunsAndTheGapIsAskedInADialog() {
+        App app(load(framed));
+        QVERIFY(app.open());
+        app.model.select({"a"});
+        QVERIFY(!app.commands.isEnabled("node.tidy")); // one node: disabled
+        app.model.select({"a", "b", "c"});
+        QVERIFY(app.commands.isEnabled("node.tidy"));
+        const int steps = app.model.undoStack()->count();
+        QVERIFY(app.commands.run("node.arrange-gap"));
+        QTRY_VERIFY(isOpen(app.window, "arrangeGapAsk"));
+        QQuickItem *field = NEED("arrangeGapField");
+        QCOMPARE(field->property("text").toString(), QString("24"));
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_7); QTest::keyClick(app.window, Qt::Key_0); // the field has the focus with its text selected
+        app.key(Qt::Key_Return);
+        QTRY_VERIFY(!isOpen(app.window, "arrangeGapAsk"));
+        QCOMPARE(app.model.arrangeGap(), 70.0);
+        QCOMPARE(app.model.undoStack()->count(), steps + 1);
+
+        QVERIFY(app.commands.run("node.arrange-gap"));
+        QTRY_VERIFY(isOpen(app.window, "arrangeGapAsk"));
+        QTest::keyClick(app.window, Qt::Key_3); // below 8: Enter waits
+        app.key(Qt::Key_Return);
+        QVERIFY(isOpen(app.window, "arrangeGapAsk"));
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "arrangeGapAsk"));
+        QCOMPARE(app.model.arrangeGap(), 70.0);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // The color picker (#52): Colors > Custom… opens it, a click on the hue slider and the field sets
     // the color, OK is one undo step that stores "#rrggbb", and the color comes back as a
     // recent one. Escape leaves everything as it was.

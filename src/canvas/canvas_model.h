@@ -564,6 +564,14 @@ public:
     // "bottom" (the selection shares that edge) or "horizontal" or "vertical" (equal gaps between
     // the nodes; three or more). A pinned node stays. One undo step; false when nothing moved.
     Q_INVOKABLE bool alignSelection(const QString &mode);
+    // Tidy (#839): the selected nodes laid out left to right by their links (canvas/tidy.h), in the
+    // gap below. One undo step; false when nothing moved.
+    Q_INVOKABLE bool tidySelection();
+    // The room Tidy and Distribute leave between nodes: layout.gap, remembered with the workflow, 24 until set.
+    // setArrangeGap clamps it to 8..400 and is one undo step; 0 puts the setting back to unset.
+    Q_INVOKABLE qreal arrangeGap() const;
+    Q_INVOKABLE bool arrangeGapIsSet() const;
+    Q_INVOKABLE void setArrangeGap(qreal gap);
     // The edit.rename command (#55): the title the canvas shows, layout.nodes.<id>.title; empty
     // goes back to the type's name. One undo step.
     // On a group card it renames the group (#74, as ComfyUI renames a subgraph from its node's
@@ -841,6 +849,7 @@ signals:
     void pasted(const fugue::Document &document);
     void framesChanged();
     void reroutesChanged();
+    void arrangeGapRequested(); // the Gap… command: the view asks for a number (#839)
     void metricsChanged();
     void linkDragChanged();
     void selectionChanged();

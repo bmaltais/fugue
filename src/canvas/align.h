@@ -12,6 +12,11 @@
 
 namespace fugue::align {
 
+// The room Distribute and Tidy leave between two nodes unless the workflow sets another, and the range it may be set in.
+constexpr qreal kDefaultGap = 24;
+constexpr qreal kMinGap = 8;
+constexpr qreal kMaxGap = 400;
+
 struct Box {
     QString id;
     QRectF rect;         // as drawn, in world units
@@ -29,10 +34,12 @@ QHash<QString, QPointF> alignTo(const QList<Box> &boxes, Edge edge);
 // the nodes do not fit the span with a gap of 24 units (or already overlap), the gap is 24 and the
 // run grows past the span. A pinned node stays
 // where it is, so the gaps around it are not equal. Fewer than three boxes: nothing moves.
-QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis);
+// With a `gap` above 0 (the workflow's setting, #839) the gap is that one: the run starts where the
+// first node starts and ends wherever the gaps put it.
+QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis, qreal gap = 0);
 
 // The editor's mode names: "left", "right", "top", "bottom", "horizontal", "vertical".
 // Moves for the selection, empty for a name it does not know.
-QHash<QString, QPointF> arrange(const QList<Box> &boxes, const QString &mode);
+QHash<QString, QPointF> arrange(const QList<Box> &boxes, const QString &mode, qreal gap = 0);
 
 } // namespace fugue::align

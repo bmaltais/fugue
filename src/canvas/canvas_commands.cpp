@@ -100,6 +100,8 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         commands.setHandler(QStringLiteral("node.align-") + QLatin1String(mode), [model, mode] { model->alignSelection(QLatin1String(mode)); });
     for (const char *mode : {"horizontal", "vertical"})
         commands.setHandler(QStringLiteral("node.distribute-") + QLatin1String(mode), [model, mode] { model->alignSelection(QLatin1String(mode)); });
+    commands.setHandler("node.tidy", [model] { model->tidySelection(); });
+    commands.setHandler("node.arrange-gap", [model] { emit model->arrangeGapRequested(); });
     commands.setHandler("frame.delete", [model, &commands] {
         model->deleteFrame(commands.target().value("frame").toString());
     });

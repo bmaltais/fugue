@@ -63,7 +63,7 @@ A run executes the sinks (Save, Preview) and what they need; a node no sink depe
 - Links must match port types exactly; there are no implicit conversions. A single value feeding a
   list input is wrapped; a list cannot feed a single input.
 - Leave `layout` out: the canvas places nodes that have no position. Write the file yourself;
-  an open Fugue window picks up changes to it.
+  an open Fugue window picks up changes to it. A person can lay the nodes out by their links with Node > Tidy.
 - Optional per node: `mode` (`"bypass"` or `"mute"`), `provider` (pin a provider instance). A workflow-level Run on choice (graph.run_on in the file: local or a provider instance name; absent is automatic) sends the helper-run stage nodes to that host.
 - A model input left unset means any ready model of that type. Run `fugue model list` to see what
   is on disk, and `fugue model get <file|template id>` to download the models a workflow names.
