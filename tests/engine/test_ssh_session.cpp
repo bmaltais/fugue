@@ -29,6 +29,7 @@
 #include "fake_http.h"
 #include "fugue_version.h"
 #include "provider_support.h"
+#include "../test_shard.h"
 
 using namespace fugue;
 using fugue::test::await;
@@ -672,8 +673,8 @@ private slots:
     void activityKeepsASessionAliveAndStopsItAfterTheIdleTime() {
         addHost(QStringLiteral("gx10"));
         SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));
-        host.firstIdleMs = 120;
-        host.idleMs = 240;
+        host.firstIdleMs = 250; // 5 times the 50 ms between touches: a loaded machine's late wake-up must not end the session early
+        host.idleMs = 400;
         const auto session = SshSession::forHost(host);
         QObject listener;
         int ended = 0;
@@ -681,7 +682,7 @@ private slots:
         bool up = false;
         session->acquire(&listener, [&](const SshTunnel &, const Error &) { up = true; });
         FUGUE_WAIT_VERIFY(up, 5000);
-        for (int i = 0; i < 6; ++i) { // 6 x 50 ms of activity: longer than firstIdleMs, and longer than idleMs in all
+        for (int i = 0; i < 10; ++i) { // 10 x 50 ms of activity: longer than firstIdleMs, and longer than idleMs in all
             session->touch();
             QTest::qWait(50);
         }
@@ -1237,5 +1238,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestSshSession)
+FUGUE_TEST_MAIN(TestSshSession, QCoreApplication)
 #include "test_ssh_session.moc"
