@@ -6,7 +6,6 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonDocument>
-#include <QImage>
 #include <QTemporaryDir>
 #include <QMimeData>
 #include <QQuickStyle>
@@ -26,6 +25,8 @@
 #include "../engine/fake_http.h"
 #include "../test_shard.h"
 #include "../window_grab.h"
+#include "../idle_frames.h"
+#include "../scroll_checks.h"
 
 using namespace canvas_test;
 using namespace fugue;
@@ -1297,20 +1298,16 @@ private:
         QCOMPARE(app.settings.applyLookPreset(preset), QString());
         QTRY_VERIFY(find(app.window, "appInput-seed"));
         qInfo() << "the App view's first frame after open," << preset << ":" << opened.elapsed() << "ms";
-        // Wait on the condition, not a fixed time: the page settles when a half second passes with no frame (the preset's colour
-        // changes and the frosted controls' measure, 150 ms later, animate once); from then on it must stay so for half a second.
-        int frames = 0;
-        const auto connection = connect(app.window, &QQuickWindow::frameSwapped, this, [&frames] { ++frames; });
-        bool quiet = false;
-        for (int i = 0; i < 20 && !quiet; ++i) {
-            frames = 0;
-            QTest::qWait(500);
-            quiet = frames == 0;
-        }
-        QVERIFY2(quiet, "the App view never stopped drawing");
-        QTest::qWait(500);
-        disconnect(connection);
+        // Wait on the condition, not a fixed time: the page settles when 300 ms pass with no frame (the preset's colour changes and
+        // the frosted controls' measure, 150 ms later, animate once); from then on it must stay so for half a second.
+        const int frames = test_support::framesOnceSettled(app.window);
+        QVERIFY2(frames >= 0, "the App view never stopped drawing");
         QCOMPARE(frames, 0);
+        // The form's scroll bar shows (the fixture's form is taller than the page) with no track at rest: Material's fade wrote the
+        // track's opacity to 1 when the bar showed (#823).
+        QQuickItem *bar = scroll_checks::barOf(find(app.window, "appForm"));
+        QVERIFY(bar && bar->isVisible());
+        QCOMPARE(bar->property("background").value<QQuickItem *>()->opacity(), 0.0);
         qDeleteAll(app.engine.rootObjects());
     }
 

@@ -166,7 +166,6 @@ class TestAppShelfWindow : public QObject {
         rig.shelf.setLanding(app.workflows.nothingOpen());
         QTRY_VERIFY(find(app.window, "appShelfGrid"));
         find(app.window, "appShelfGrid")->forceActiveFocus(); // the search field's blinking cursor is a frame of its own
-        QTest::mouseMove(app.window, QPoint(5, 5));
         const int frames = test_support::framesOnceSettled(app.window);
         QVERIFY2(frames >= 0, "the shelf never stopped drawing");
         QCOMPARE(frames, 0);
