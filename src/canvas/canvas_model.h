@@ -385,6 +385,8 @@ public:
     // Moves the canvas's view there: setView, and viewMoveRequested for the canvas to follow.
     void moveView(qreal centerX, qreal centerY, qreal zoom);
 
+    // The model names shown whole, extension and all, because another file has the same name without it (#840).
+    void setModelNamesKeepingExtension(const QSet<QString> &names);
     int textSize() const { return m_textSize; }
     // Lays every node and wire out again: one reset of each list.
     void setTextSize(int size);
@@ -1125,6 +1127,7 @@ private:
     QHash<QString, QList<int>> m_linksOf; // node id -> link rows touching it
     QSet<QString> m_selected;
     QVariantMap m_view;
+    QSet<QString> m_keepExtension;
     int m_textSize = 12;
     qreal m_headerHeight = 28;  // 7u, rounded
     qreal m_rowHeight = 24;     // 6u

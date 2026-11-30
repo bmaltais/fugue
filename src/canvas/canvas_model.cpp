@@ -10,6 +10,7 @@
 #include "engine/group_library.h"
 #include "engine/groups.h"
 #include "engine/input_use.h"
+#include "engine/model_name.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
 #include "search/node_search.h"
@@ -392,6 +393,17 @@ void CanvasModel::moveView(qreal centerX, qreal centerY, qreal zoom) {
     emit viewMoveRequested();
 }
 
+// The names whose extension stays because another file has the same name without it (#840). Set by the model picker's list.
+void CanvasModel::setModelNamesKeepingExtension(const QSet<QString> &names) {
+    if (names == m_keepExtension)
+        return;
+    m_nodeList->beginResetModel();
+    m_keepExtension = names;
+    for (NodeRow &row : m_rows)
+        layOut(row);
+    m_nodeList->endResetModel();
+}
+
 void CanvasModel::setTextSize(int size) {
     if (size <= 0 || size == m_textSize)
         return;
@@ -637,7 +649,7 @@ qreal CanvasModel::autoWidth(const NodeRow &row, const Node &node) const {
         if (value.kind() == InputValue::Kind::Literal && value.literal().isString())
             text = value.literal().toString();
         else if (picker && value.kind() == InputValue::Kind::Resource)
-            text = value.handle().value(QStringLiteral("name")).toString();
+            text = modelShownName(value.handle().value(QStringLiteral("name")).toString(), m_keepExtension);
         if (text.isEmpty())
             continue;
         needed = std::max(needed, node_size::lineWidgetWidth(port.label, text, m_textSize) + (picker ? glyph : 0));
@@ -1108,6 +1120,12 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
             map.insert("setOnGroupLinked", value.kind() == InputValue::Kind::Link);
         }
         map.insert("value", displayValue(value, port, &isDefault));
+        // A model file's name is shown without its extension (#840); the whole name is for the row's tooltip.
+        if (value.kind() == InputValue::Kind::Resource) {
+            const QString whole = value.handle().value("name").toString();
+            if (whole != map.value("value").toString())
+                map.insert("fullName", whole);
+        }
         map.insert("isDefault", isDefault);
         // The word shown for an unset input that has no default: not a value to start typing from.
         map.insert("placeholder", isDefault && port.defaultValue.isUndefined() && !map.value("value").toString().isEmpty());
@@ -1168,7 +1186,7 @@ QString CanvasModel::displayValue(const InputValue &value, const Port &port, boo
     switch (value.kind()) {
     case InputValue::Kind::Literal: return literal(value.literal());
     case InputValue::Kind::Auto: return tr("random");
-    case InputValue::Kind::Resource: return value.handle().value("name").toString();
+    case InputValue::Kind::Resource: return modelShownName(value.handle().value("name").toString(), m_keepExtension);
     case InputValue::Kind::List: return QStringLiteral("[%1]").arg(value.items().size());
     case InputValue::Kind::Link: return {};
     }

@@ -1212,7 +1212,7 @@ private slots:
         for (const QVariant &entry : app.popup("widgetMenu")->property("entries").toList())
             rows.insert(entry.toMap().value("text").toString(), entry.toMap());
         QCOMPARE(rows.value("here").value("place").toString(), QString("local"));
-        QCOMPARE(rows.value("turbo.safetensors").value("place").toString(), QString("local"));
+        QCOMPARE(rows.value("turbo").value("place").toString(), QString("local"));
         QCOMPARE(rows.value("shared").value("place").toString(), QString("host"));
         QCOMPARE(rows.value("shared").value("placeHost").toString(), QString("gx10"));
         QVERIFY(!rows.value("shared").value("dim").toBool());
@@ -1252,7 +1252,7 @@ private slots:
             rows << (e.value("heading").toBool() ? "# " : "") + e.value("text").toString()
                         + (e.value("detail").toString().isEmpty() ? QString() : " | " + e.value("detail").toString());
         }
-        QCOMPARE(rows, (QStringList{"Any ready model", "# " + models.filePath("image-model"), "turbo.safetensors | 2 MB",
+        QCOMPARE(rows, (QStringList{"Any ready model", "# " + models.filePath("image-model"), "turbo | safetensors  2 MB",
                                     "Type a name…"}));
         app.key(Qt::Key_Down);
         app.key(Qt::Key_Return);
@@ -1261,7 +1261,7 @@ private slots:
                      QJsonValue(QJsonObject{{"resource", "fugue/image-model"}, {"name", "turbo.safetensors"},
                                             {"hash", sha256(bytes)}}));
         QTRY_COMPARE(canvas_test::item(app.widget("all", "model"), "widgetValue")->property("text").toString(),
-                     QString("turbo.safetensors"));
+                     QString("turbo"));
         QCOMPARE(app.steps(), 1);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
@@ -1293,14 +1293,19 @@ private slots:
         QVERIFY(canvas_test::item(app.window->contentItem(), "widgetMenuSearch")); // shown, and has the keys
 
         app.type("klein 9");
-        QTRY_COMPARE(rows(), (QStringList{"# " + models.filePath("image-model"), "flux-2-klein-9b-Q8_0.gguf",
+        QTRY_COMPARE(rows(), (QStringList{"# " + models.filePath("image-model"), "flux-2-klein-9b-Q8_0",
                                           "Type a name…"}));
         app.key(Qt::Key_Escape); // empties the field, the menu stays
         QTRY_COMPARE(rows().size(), 7);
         QVERIFY(app.menuOpen());
 
+        app.type("safetensors"); // the extension is hidden, the search still finds it (#840)
+        QTRY_COMPARE(rows(), (QStringList{"# " + models.filePath("image-model"), "sdxl/RealVisXL", "Type a name…"}));
+        app.key(Qt::Key_Escape);
+        QTRY_COMPARE(rows().size(), 7);
+
         app.type("sdxl"); // the subfolder is part of the name
-        QTRY_COMPARE(rows(), (QStringList{"# " + models.filePath("image-model"), "sdxl/RealVisXL.safetensors",
+        QTRY_COMPARE(rows(), (QStringList{"# " + models.filePath("image-model"), "sdxl/RealVisXL",
                                           "Type a name…"}));
         app.key(Qt::Key_Return); // the first match
         QTRY_VERIFY(!app.menuOpen());
@@ -1502,8 +1507,8 @@ private slots:
             }
             return out;
         };
-        QTRY_COMPARE(rows().join('|'), (QStringList{"None", "# Fits klein9b.safetensors", "qwen_3_8b.safetensors", "# Other",
-                                                    "qwen_3_4b.safetensors (dim)", "mystery.safetensors", "t5xxl.safetensors (dim)",
+        QTRY_COMPARE(rows().join('|'), (QStringList{"None", "# Fits klein9b", "qwen_3_8b", "# Other",
+                                                    "qwen_3_4b (dim)", "mystery", "t5xxl (dim)",
                                                     "Family: All", "Type a name…"})
                                            .join('|'));
         app.key(Qt::Key_Down); // None is first (the text encoder is optional since 1.4.0), then the one that fits
@@ -1519,7 +1524,7 @@ private slots:
         for (const QVariant &entry : menu->property("entries").toList())
             if (entry.toMap().value("checked").toBool())
                 checked << entry.toMap().value("text").toString();
-        QCOMPARE(checked, QStringList{"klein9b.safetensors"});
+        QCOMPARE(checked, QStringList{"klein9b"});
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -1572,8 +1577,8 @@ private slots:
             }
             return out;
         };
-        QTRY_COMPARE(rows(), (QStringList{"# Fits klein9b.safetensors", "b-klein9b.safetensors", "# Other",
-                                          "a-klein4b.safetensors (dim)", "Type a name…"}));
+        QTRY_COMPARE(rows(), (QStringList{"# Fits klein9b", "b-klein9b", "# Other",
+                                          "a-klein4b (dim)", "Type a name…"}));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

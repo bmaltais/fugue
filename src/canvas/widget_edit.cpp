@@ -14,6 +14,7 @@
 #include "engine/model_family.h"
 #include "engine/model_inspect.h"
 #include "engine/model_library.h"
+#include "engine/model_name.h"
 #include "engine/model_speed.h"
 #include "engine/model_use.h"
 #include "engine/registry.h"
@@ -1052,6 +1053,12 @@ void WidgetEdit::requestModels(const QString &node, const QString &input) {
     const PortType &portType = target(node, input).spec->type.type;
     const QString type = portType.toString();
     m_diskModels.insert(key, listDiskModels(library(), portType, hashes()));
+    // Two files that differ only by extension keep it on a node's model field too (#840).
+    QStringList diskNames;
+    for (const QList<Model> &models : std::as_const(m_diskModels))
+        for (const Model &model : models)
+            diskNames.append(model.name);
+    m_canvas->setModelNamesKeepingExtension(modelNamesKeepingExtension(diskNames));
     listHostModels(node, input);
     if (!m_catalogSet)
         m_catalog = ModelCatalog::load(); // read each time: a file dropped in the catalog folder shows
@@ -1243,7 +1250,7 @@ void WidgetEdit::requestMarks(const QString &node, const QString &input) {
 }
 
 QString WidgetEdit::fitsModel(const QString &node, const QString &input) const {
-    return m_fits.value(fitsKey(node, input)).model;
+    return modelDisplayName(m_fits.value(fitsKey(node, input)).model); // for the "Fits <model>" heading: a label (#840)
 }
 
 QVariantList WidgetEdit::models(const QString &node, const QString &input) const {
@@ -1264,6 +1271,7 @@ QVariantList WidgetEdit::models(const QString &node, const QString &input) const
             }
         list.append(entry);
     }
+    keepCollidingExtensions(list);
     for (const CatalogModel &model : m_catalogMissing.value(key))
         list.append(catalogRow(model));
     return list;

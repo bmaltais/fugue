@@ -403,6 +403,27 @@ private slots:
         QVERIFY(port(node(canvas, "edit"), "inputs", "images").value("list").toBool());
     }
 
+    // #840: a model field shows the file name without .gguf/.safetensors, the whole name stays in `fullName` (the tooltip) and in the
+    // document; a name another file shares but for the extension keeps it, so the two read apart on the node.
+    void aModelFieldHidesTheExtensionUnlessAnotherFileSharesTheName() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(R"({
+          "fugue": 1,
+          "graph": {"nodes": {"load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {
+            "diffusion_model": {"resource": "fugue/diffusion-model", "name": "flux-2-klein-9b-Q8_0.gguf", "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}}}
+        })"));
+        QVariantMap shown = port(node(canvas, "load"), "inputs", "diffusion_model");
+        QCOMPARE(shown.value("value").toString(), QString("flux-2-klein-9b-Q8_0"));
+        QCOMPARE(shown.value("fullName").toString(), QString("flux-2-klein-9b-Q8_0.gguf"));
+        canvas.setModelNamesKeepingExtension({QStringLiteral("flux-2-klein-9b-Q8_0.gguf"), QStringLiteral("flux-2-klein-9b-Q8_0.safetensors")});
+        shown = port(node(canvas, "load"), "inputs", "diffusion_model");
+        QCOMPARE(shown.value("value").toString(), QString("flux-2-klein-9b-Q8_0.gguf"));
+        QVERIFY(!shown.contains("fullName"));
+        QCOMPARE(canvas.document().graph.nodes.value("load").inputs.value("diffusion_model").handle().value("name").toString(),
+                 QString("flux-2-klein-9b-Q8_0.gguf"));
+    }
+
     void valueInputsShowTheirValues() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(threeNodes));

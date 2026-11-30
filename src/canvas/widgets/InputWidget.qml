@@ -528,7 +528,8 @@ Rectangle {
                                                                                                        : m.name === state.current)
             if (isRemoteCurrent)
                 state.currentMarked = true
-            entries.push({ text: m.title, detail: (m.family ? m.family + "  " : "") + sizeText(m.size),
+            entries.push({ text: m.title, detail: (m.family ? m.family + "  " : "") + formatText(m) + sizeText(m.size),
+                           tip: m.fullName, keywords: m.fullName,
                            value: { remote: m.handle, host: m.host }, place: "host", placeHost: m.host, note: m.note,
                            checked: isRemoteCurrent })
             return
@@ -543,7 +544,8 @@ Rectangle {
                                                                                                  : m.name === state.current)
             if (isCurrent)
                 state.currentMarked = true
-            entries.push({ text: m.title, detail: (recommended ? qsTr("Recommended") + "  " : "") + sizeText(m.size),
+            entries.push({ text: m.title, detail: (recommended ? qsTr("Recommended") + "  " : "") + formatText(m) + sizeText(m.size),
+                           tip: m.fullName, keywords: m.fullName,
                            value: { disk: m.path }, dim: m.fits === false,
                            place: "local", note: m.fitNote ? m.fitNote : (m.engineNote ? m.engineNote : (recommended ? m.recommendedWhy : "")),
                            checked: isCurrent })
@@ -556,6 +558,10 @@ Rectangle {
         entries.push({ text: m.title, detail: status, note: m.note, value: { handle: m.handle },
                        place: m.cloud ? "cloud" : m.host !== "" ? "host" : "local", placeHost: m.cloud ? m.cloud : m.host, dim: m.hostOffline,
                        checked: m.name === state.current && state.currentHash === undefined })
+    }
+    // The file format's tag before the size ("GGUF  "), so two files that differ only by extension read apart (#840).
+    function formatText(m: var): string {
+        return m.format ? m.format + "  " : ""
     }
     // The model families of the listed files, in order of first appearance.
     function familiesOf(files) {

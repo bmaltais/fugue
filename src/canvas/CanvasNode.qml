@@ -548,9 +548,10 @@ Item {
                     HoverHandler { id: inputHover }
                     readonly property bool valueCut: widgetLoader.item !== null && (widgetLoader.item as InputWidget).valueCut
                     ToolTip.visible: (overMe || under) && !face.dragging && face.full && shown && !hasItems
-                                     && ((modelData.description || "") !== "" || valueCut || modelData.setOnGroup === true)
+                                     && ((modelData.description || "") !== "" || valueCut || modelData.fullName !== undefined || modelData.setOnGroup === true)
                     ToolTip.delay: node.look.tooltipDelay
-                    ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "<br>" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (valueCut ? "<br>" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
+                    ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "<br>" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (modelData.fullName !== undefined ? "<br>" + node.cutTip(modelData.fullName, 12)
+                                          : valueCut ? "<br>" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
 
                     Loader {
                         id: widgetLoader
