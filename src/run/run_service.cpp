@@ -18,7 +18,10 @@
 #include <QPointer>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <memory>
 #include <utility>
 
@@ -185,7 +188,7 @@ public:
         }
         for (const Downloading &down : std::as_const(m_downloads))
             if (down.worker) // the fetch asks its host to stop and ends within a poll; one that does not is left: it owns what it uses
-                down.worker->wait(m_setup.downloadStopWaitMs);
+                down.worker->waitDone(m_setup.downloadStopWaitMs);
         m_downloads.clear();
         closeGate(); // a fetch that ends later has nobody to tell
         for (const Parked &parked : std::as_const(m_parked))
@@ -729,7 +732,10 @@ public:
             if (RunThread *owner = gate->owner)
                 QMetaObject::invokeMethod(owner, [owner, call] { call(owner); }, Qt::QueuedConnection);
         };
-        QThread *thread = QThread::create([post, serial, plan, instances, stop, fetch, hashes] {
+        const auto worker = std::make_shared<FetchThread>();
+        // A plain thread, detached: it owns (by copy or shared_ptr) all it uses, so one that outlives this object (a host that does not answer
+        // while the window quits) touches nothing freed, and there is no QThread object to leak or to destroy while it runs.
+        std::thread([worker, post, serial, plan, instances, stop, fetch, hashes] {
             QElapsedTimer sinceTold;
             QString lastStage;
             int lastIndex = -1;
@@ -744,10 +750,9 @@ public:
             };
             const Errors errors = runHostDownloads(plan, instances, *hashes, progress, [stop] { return stop->load(); }, fetch);
             post([serial, errors](RunThread *self) { self->downloadsDone(serial, errors); });
-        });
-        connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-        down.worker = thread;
-        thread->start();
+            worker->finish();
+        }).detach();
+        down.worker = worker;
     }
 
     void chooseHostDownloadVariant(const QString &id, int item, int variant) {
@@ -1292,6 +1297,21 @@ private:
         QList<ProviderInstance> instances; // the instances as they were when the question was made
     };
     QList<Asking> m_askings;
+    // The end of a fetch thread, which the state shares with the thread: waited for at shutdown, up to a time.
+    struct FetchThread {
+        std::mutex mutex;
+        std::condition_variable ended;
+        bool done = false;
+        void finish() {
+            std::lock_guard<std::mutex> lock(mutex);
+            done = true;
+            ended.notify_all();
+        }
+        bool waitDone(int ms) {
+            std::unique_lock<std::mutex> lock(mutex);
+            return ended.wait_for(lock, std::chrono::milliseconds(ms), [this] { return done; });
+        }
+    };
     // The download question (spec 8.3): the runs of one batch that wait for it, and then for their fetches, which run on a thread of their own.
     struct Downloading {
         int serial = 0;
@@ -1301,7 +1321,7 @@ private:
         int revision = 1;
         bool started = false;
         std::shared_ptr<std::atomic<bool>> stop;
-        QPointer<QThread> worker;
+        std::shared_ptr<FetchThread> worker;
     };
     QList<Downloading> m_downloads;
     int m_downloadSerial = 0;
