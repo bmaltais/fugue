@@ -1,0 +1,43 @@
+{
+  "manifest": 1,
+  "id": "fugue/change-mask",
+  "version": "1.0.0",
+  "name": "Change Mask",
+  "description": "A soft mask of where an edit model really changed a picture, so Composite Masked can keep the original everywhere else. Both pictures are blurred a little and compared by how different their colours look (CIELAB delta E), after the edit's overall colour and brightness drift is matched to the original; small specks are dropped, small holes filled, and the mask is grown and feathered. The edit may be another size but must show the same framing: it is stretched to the original. Put Align to Original before it when the edit model shifts the picture.",
+  "category": "Image/Mask",
+  "keywords": ["change", "difference", "diff", "edit", "keep", "unchanged", "compare", "restore", "protect", "preserve", "drift"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "original", "type": "image", "label": "Original",
+     "description": "The picture the edit was made from."},
+    {"name": "edited", "type": "image", "label": "Edited",
+     "description": "The edit model's result: the same framing, any size (it is stretched to the original)."},
+    {"name": "threshold", "type": "number", "label": "Threshold", "default": 10, "min": 0.1, "max": 100, "step": 0.5,
+     "section": "Change detection",
+     "description": "How different a pixel must look to count as changed, in delta E: about 2 is just visible, 5 a clearly different colour. Lower catches fainter changes and more noise. Fainter pixels next to a change join it down to half this, so a shadow stays with its object."},
+    {"name": "blur", "type": "number", "label": "Blur", "default": 3, "min": 0, "max": 64, "step": 1, "integer": true,
+     "section": "Change detection",
+     "description": "Blur radius in pixels applied to both pictures before they are compared, so the model's fine grain is not mistaken for a change."},
+    {"name": "match_colors", "type": "boolean", "label": "Match colours", "default": true,
+     "section": "Change detection",
+     "description": "First move the edit's overall colour and brightness to the original's, measured outside the changed areas, so a drift over the whole picture is not a change."},
+    {"name": "min_area", "type": "number", "label": "Smallest change", "default": 400, "min": 0, "max": 1000000, "step": 50, "integer": true,
+     "section": "Clean up",
+     "description": "Changed areas smaller than this many pixels are dropped as noise, and unchanged holes smaller than this inside a change are filled."},
+    {"name": "close", "type": "number", "label": "Fill gaps", "default": 8, "min": 0, "max": 256, "step": 1, "integer": true,
+     "section": "Clean up",
+     "description": "Gaps narrower than about twice this many pixels between changed areas are closed."},
+    {"name": "grow", "type": "number", "label": "Margin", "default": 12, "min": 0, "max": 256, "step": 1, "integer": true,
+     "section": "Clean up",
+     "description": "Pixels added around the changed areas, evenly in every direction."},
+    {"name": "feather", "type": "number", "label": "Feather", "default": 16, "min": 0, "max": 512, "step": 1, "integer": true,
+     "section": "Clean up",
+     "description": "How far the edge of the mask fades outward, in pixels."}
+  ],
+  "outputs": [
+    {"name": "mask", "type": "image", "role": "mask", "label": "Mask",
+     "description": "White where the edit changed the picture, at the original's size; exactly black where the original is kept."},
+    {"name": "preview", "type": "image", "label": "Preview",
+     "description": "The edit at the original's size with the part the mask keeps tinted red."}
+  ]
+}

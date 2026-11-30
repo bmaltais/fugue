@@ -10,6 +10,7 @@ namespace fugue::nodes {
 
 void addBasicKernels(Kernels &kernels);           // basic.cpp
 void addCanvasKernels(Kernels &kernels);          // canvas_nodes.cpp
+void addChangeMaskKernels(Kernels &kernels);      // change_mask.cpp
 void addAlignToOriginalKernels(Kernels &kernels); // align_to_original.cpp
 void addColorMatchKernels(Kernels &kernels);      // color_match.cpp
 void addComponentKernels(Kernels &kernels);       // components.cpp

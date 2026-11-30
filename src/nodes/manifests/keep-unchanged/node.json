@@ -1,9 +1,9 @@
 {
   "manifest": 1,
   "id": "fugue/keep-unchanged",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "Keep unchanged areas",
-  "description": "After an edit model redraws a picture, keep the original everywhere the edit did not really change it: a soft mask of the changed areas, and the edit pasted through it onto the original, so the rest stays the original pixel for pixel. The edit must have the same framing as the original, only resized: it is stretched to the original's size, so a cropped edit would be displaced.",
+  "description": "After an edit model redraws a picture, keep the original everywhere the edit did not really change it: the edit is lined up with the original (Align to Original), a soft mask of the changed areas is found (Change Mask), and the edit is pasted through it onto the original, so the rest stays the original pixel for pixel. The edit must have the same framing as the original, only resized: it is stretched to the original's size, so a cropped edit would be displaced.",
   "category": "Image/Mask",
   "keywords": [
     "edit",
@@ -14,7 +14,9 @@
     "restore",
     "protect",
     "preserve",
-    "compare"
+    "compare",
+    "align",
+    "drift"
   ],
   "runtime": {
     "kind": "group",
@@ -33,63 +35,71 @@
       "description": "The edit model's result. It may be another size or aspect ratio, but the same framing (resized, not cropped or padded); it is stretched to the original's size first."
     },
     {
+      "name": "change_threshold",
+      "type": "number",
+      "label": "Threshold",
+      "description": "How different a pixel must look to count as changed, in delta E: about 2 is just visible, 5 a clearly different colour. Lower catches fainter changes and more noise. Fainter pixels next to a change join it down to half this, so a shadow stays with its object. (Version 1's Threshold, a summed RGB difference, is not carried over.)",
+      "default": 10,
+      "section": "Change detection",
+      "min": 0.1,
+      "max": 100,
+      "step": 0.5
+    },
+    {
       "name": "blur",
       "type": "number",
       "label": "Blur",
       "description": "Blur radius in pixels applied to both pictures before they are compared, so the model's fine grain is not mistaken for a change.",
-      "default": 4,
-      "min": 1,
-      "max": 31,
+      "default": 3,
+      "section": "Change detection",
+      "min": 0,
+      "max": 64,
       "step": 1,
-      "integer": true,
+      "integer": true
+    },
+    {
+      "name": "match_colors",
+      "type": "boolean",
+      "label": "Match colours",
+      "description": "First move the edit's overall colour and brightness to the original's, measured outside the changed areas, so a drift over the whole picture is not a change.",
+      "default": true,
       "section": "Change detection"
     },
     {
-      "name": "threshold",
+      "name": "min_area",
       "type": "number",
-      "label": "Threshold",
-      "description": "How different a pixel must be to count as changed: the summed difference of red, green and blue, 0 to 1. Lower catches fainter changes and more noise.",
-      "default": 0.12,
+      "label": "Smallest change",
+      "description": "Changed areas smaller than this many pixels are dropped as noise, and unchanged holes smaller than this inside a change are filled.",
+      "default": 400,
+      "section": "Clean up",
       "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "section": "Change detection"
-    },
-    {
-      "name": "speck",
-      "type": "number",
-      "label": "Speck size",
-      "description": "Changed areas narrower than about twice this many pixels are dropped as noise.",
-      "default": 12,
-      "min": 0,
-      "max": 256,
-      "step": 1,
-      "integer": true,
-      "section": "Clean up"
+      "max": 1000000,
+      "step": 50,
+      "integer": true
     },
     {
       "name": "close",
       "type": "number",
       "label": "Fill gaps",
-      "description": "Unchanged gaps narrower than about twice this many pixels inside a changed area are filled.",
-      "default": 24,
+      "description": "Gaps narrower than about twice this many pixels between changed areas are closed.",
+      "default": 8,
+      "section": "Clean up",
       "min": 0,
       "max": 256,
       "step": 1,
-      "integer": true,
-      "section": "Clean up"
+      "integer": true
     },
     {
       "name": "margin",
       "type": "number",
       "label": "Margin",
-      "description": "Pixels added around the changed areas. A larger margin (about 28) also catches dark-to-dark changes.",
-      "default": 16,
+      "description": "Pixels added around the changed areas, evenly in every direction.",
+      "default": 12,
+      "section": "Clean up",
       "min": 0,
       "max": 256,
       "step": 1,
-      "integer": true,
-      "section": "Clean up"
+      "integer": true
     },
     {
       "name": "feather",
@@ -97,11 +107,11 @@
       "label": "Feather",
       "description": "How far the edge of the mask fades outward, in pixels.",
       "default": 16,
+      "section": "Clean up",
       "min": 0,
       "max": 256,
       "step": 1,
-      "integer": true,
-      "section": "Clean up"
+      "integer": true
     }
   ],
   "outputs": [
@@ -115,6 +125,12 @@
       "type": "image",
       "label": "Mask",
       "role": "mask"
+    },
+    {
+      "name": "preview",
+      "type": "image",
+      "label": "Preview",
+      "description": "The edit at the original's size with the part the mask keeps tinted red."
     }
   ]
 }

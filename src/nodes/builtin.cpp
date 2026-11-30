@@ -31,6 +31,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addBasicKernels(kernels);
     addCanvasKernels(kernels);
     addAlignToOriginalKernels(kernels);
+    addChangeMaskKernels(kernels);
     addColorMatchKernels(kernels);
     addComponentKernels(kernels);
     addCropStitchKernels(kernels);

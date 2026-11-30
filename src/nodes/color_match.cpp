@@ -178,6 +178,8 @@ Pixels colorMatch(const Pixels &image, const Pixels &reference, const Pixels *we
     return out;
 }
 
+std::array<double, 3> cielabOf(float r, float g, float b) { return toCielab(r, g, b); }
+
 Pixels matchColor(const Pixels &image, const Pixels &reference, const Pixels *weights, float strength,
                   const MatchColorOptions &options, bool *allMasked) {
     if (allMasked)
