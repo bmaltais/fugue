@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <tuple>
 #include <utility>
@@ -29,6 +30,9 @@ constexpr double kLow = 0.5;           // the hysteresis: an area spreads into p
 constexpr double kMinMeasured = 0.05;  // the colour match needs at least this share of the picture outside the changes
 constexpr float kZero = 1e-4f;         // a mask value under this is 0
 constexpr double kFramingTolerance = 0.03;
+constexpr double kSpreadFloor = 3.0;   // delta E: a spread under this is not scaled to, nor from
+constexpr double kMinScale = 0.5, kMaxScale = 2.0;
+constexpr float kOpaque = 0.5f / 255.0f; // alpha above this is a pixel to compare
 
 using Planes = std::array<std::vector<float>, 3>;
 
@@ -101,18 +105,19 @@ std::vector<uint8_t> shrunk(const std::vector<uint8_t> &set, int width, int heig
 // The connected areas of the pixels where `in(i)` holds: a label per pixel (-1 outside them) and their count.
 template <typename In>
 int labelled(int width, int height, bool eight, In in, std::vector<int> &label) {
-    label.assign(size_t(width) * height, -1);
-    std::vector<int> stack;
+    const size_t total = size_t(width) * size_t(height);
+    label.assign(total, -1);
+    std::vector<size_t> stack;
     int count = 0;
-    for (int start = 0; start < width * height; ++start) {
-        if (label[size_t(start)] >= 0 || !in(size_t(start)))
+    for (size_t start = 0; start < total; ++start) {
+        if (label[start] >= 0 || !in(start))
             continue;
-        label[size_t(start)] = count;
+        label[start] = count;
         stack.push_back(start);
         while (!stack.empty()) {
-            const int i = stack.back();
+            const size_t i = stack.back();
             stack.pop_back();
-            const int x = i % width, y = i / width;
+            const int x = int(i % size_t(width)), y = int(i / size_t(width));
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
                     if ((dx == 0 && dy == 0) || (!eight && dx != 0 && dy != 0))
@@ -120,11 +125,11 @@ int labelled(int width, int height, bool eight, In in, std::vector<int> &label) 
                     const int nx = x + dx, ny = y + dy;
                     if (nx < 0 || ny < 0 || nx >= width || ny >= height)
                         continue;
-                    const size_t n = size_t(ny) * width + nx;
+                    const size_t n = size_t(ny) * size_t(width) + size_t(nx);
                     if (label[n] >= 0 || !in(n))
                         continue;
                     label[n] = count;
-                    stack.push_back(int(n));
+                    stack.push_back(n);
                 }
         }
         ++count;
@@ -190,17 +195,70 @@ Spread spreadOf(const Planes &lab, const std::vector<uint8_t> &use) {
     return s;
 }
 
-// `in` at width x height, its colour channels only: box-averaged when it shrinks, bilinear when it grows.
+// A channel value held to 0..1, a non-finite one as 0 (an infinity to its end).
+float sane(float v) {
+    if (std::isnan(v))
+        return 0.0f;
+    return std::clamp(v, 0.0f, 1.0f);
+}
+
+// `in` at width x height: box-averaged when it shrinks, bilinear when it grows.
+Pixels at(Pixels p, int width, int height) {
+    if (p.width == width && p.height == height)
+        return p;
+    const bool shrinks = double(width) * height < double(p.width) * p.height;
+    return resample(p, width, height, shrinks ? ResizeMethod::Area : ResizeMethod::Bilinear);
+}
+
+// `in`'s colour channels at width x height, made sane.
 Pixels colorAt(const Pixels &in, int width, int height) {
     Pixels rgb(in.width, in.height, 3);
     const size_t n = size_t(in.width) * in.height;
     for (size_t i = 0; i < n; ++i)
         for (size_t c = 0; c < 3; ++c)
-            rgb.data[i * 3 + c] = in.data[i * in.channels + c];
-    if (in.width == width && in.height == height)
-        return rgb;
-    const bool shrinks = double(width) * height < double(in.width) * in.height;
-    return resample(rgb, width, height, shrinks ? ResizeMethod::Area : ResizeMethod::Bilinear);
+            rgb.data[i * 3 + c] = sane(in.data[i * in.channels + c]);
+    return at(std::move(rgb), width, height);
+}
+
+// 1 where `in` is opaque enough to compare, at width x height; all 1 without an alpha channel.
+std::vector<uint8_t> opaqueAt(const Pixels &in, int width, int height) {
+    const size_t n = size_t(width) * height;
+    if (in.channels < 4)
+        return std::vector<uint8_t>(n, 1);
+    Pixels alpha(in.width, in.height, 1);
+    for (size_t i = 0; i < alpha.data.size(); ++i)
+        alpha.data[i] = sane(in.data[i * in.channels + 3]);
+    alpha = at(std::move(alpha), width, height);
+    std::vector<uint8_t> out(n);
+    for (size_t i = 0; i < n; ++i)
+        out[i] = alpha.data[i] > kOpaque ? 1 : 0;
+    return out;
+}
+
+// The median of b - a over the pixels `use` marks, per channel (0 when none).
+std::array<double, 3> medianShift(const Planes &a, const Planes &b, const std::vector<uint8_t> &use) {
+    std::array<double, 3> out{};
+    std::vector<float> d;
+    d.reserve(use.size());
+    for (size_t c = 0; c < 3; ++c) {
+        d.clear();
+        for (size_t i = 0; i < use.size(); ++i)
+            if (use[i])
+                d.push_back(b[c][i] - a[c][i]);
+        if (d.empty())
+            continue;
+        const auto mid = d.begin() + std::ptrdiff_t(d.size() / 2);
+        std::nth_element(d.begin(), mid, d.end());
+        out[c] = *mid;
+    }
+    return out;
+}
+
+// The scale that takes a spread `from` to `to`: held to kMinScale..kMaxScale, and 1 when either is under the floor.
+double scaleOf(double to, double from) {
+    if (to < kSpreadFloor || from < kSpreadFloor)
+        return 1.0;
+    return std::clamp(to / from, kMinScale, kMaxScale);
 }
 
 } // namespace
@@ -243,33 +301,50 @@ ChangeMap measureChanges(const Pixels &original, const Pixels &edited, const Cha
     Planes b = labOf(colorAt(edited, w, h), blur);
     if (stop())
         return ChangeMap();
-    map.distance = deltaE(a, b);
+    // Transparent in either picture: nothing to compare there.
+    std::vector<uint8_t> opaque = opaqueAt(original, w, h);
+    const std::vector<uint8_t> editOpaque = opaqueAt(edited, w, h);
+    size_t opaqueCount = 0;
+    for (size_t i = 0; i < n; ++i)
+        opaqueCount += (opaque[i] = opaque[i] && editOpaque[i] ? 1 : 0);
+    const auto distanceOf = [&](const Planes &edit) {
+        std::vector<float> d = deltaE(a, edit);
+        for (size_t i = 0; i < n; ++i)
+            if (!opaque[i])
+                d[i] = 0.0f;
+        return d;
+    };
 
-    if (options.matchColors) {
-        // The rough changes, grown so their soft edges and shadows stay out of the statistics too.
+    if (options.matchColors && opaqueCount > 0) {
+        // a. The whole picture's median drift, so a strong one does not hide every pixel from the statistics.
+        const std::array<double, 3> shift = medianShift(a, b, opaque);
+        for (size_t c = 0; c < 3; ++c)
+            for (float &v : b[c])
+                v = float(v - shift[c]);
+        // b. The rough changes, grown so their soft edges and shadows stay out of the statistics too.
+        const std::vector<float> first = distanceOf(b);
         std::vector<uint8_t> rough(n);
         for (size_t i = 0; i < n; ++i)
-            rough[i] = map.distance[i] >= options.threshold ? 1 : 0;
+            rough[i] = first[i] >= options.threshold ? 1 : 0;
         rough = grown(rough, w, h, 2 * close + blur + 2);
         std::vector<uint8_t> outside(n);
         size_t count = 0;
         for (size_t i = 0; i < n; ++i)
-            count += (outside[i] = rough[i] ? 0 : 1);
-        if (double(count) >= kMinMeasured * double(n)) {
+            count += (outside[i] = !rough[i] && opaque[i] ? 1 : 0);
+        if (double(count) >= kMinMeasured * double(opaqueCount)) {
             const Spread from = spreadOf(b, outside), to = spreadOf(a, outside);
-            const auto ratio = [](double target, double source) { return source > 1e-6 ? target / source : 1.0; };
-            const double lScale = ratio(to.l, from.l), abScale = ratio(to.chroma, from.chroma);
+            const double lScale = scaleOf(to.l, from.l), abScale = scaleOf(to.chroma, from.chroma);
             for (size_t i = 0; i < n; ++i) {
                 b[0][i] = float((b[0][i] - from.mean[0]) * lScale + to.mean[0]);
                 b[1][i] = float((b[1][i] - from.mean[1]) * abScale + to.mean[1]);
                 b[2][i] = float((b[2][i] - from.mean[2]) * abScale + to.mean[2]);
             }
-            map.distance = deltaE(a, b);
             map.colorsMatched = true;
         }
         if (stop())
             return ChangeMap();
     }
+    map.distance = distanceOf(b);
 
     // Hysteresis: an area of pixels above threshold x kLow is kept when at least minArea of its pixels are above the
     // threshold.
@@ -309,8 +384,11 @@ ChangeMap measureChanges(const Pixels &original, const Pixels &edited, const Cha
     return map;
 }
 
-Pixels changeMaskOf(const ChangeMap &map, int width, int height, const ChangeOptions &options) {
-    if (map.changed.empty() || width <= 0 || height <= 0)
+Pixels changeMaskOf(const ChangeMap &map, int width, int height, const ChangeOptions &options,
+                    const std::function<bool()> &cancelled) {
+    const auto stop = [&] { return cancelled && cancelled(); };
+    if (map.changed.empty() || width <= 0 || height <= 0 || map.width <= 0 || map.height <= 0 ||
+        map.changed.size() != size_t(map.width) * size_t(map.height))
         return Pixels();
     Pixels hard(map.width, map.height, 1);
     for (size_t i = 0; i < map.changed.size(); ++i)
@@ -323,11 +401,17 @@ Pixels changeMaskOf(const ChangeMap &map, int width, int height, const ChangeOpt
         for (size_t i = 0; i < set.size(); ++i)
             set[i] = stretched.data[i] >= 0.5f ? 1 : 0;
     }
+    if (stop())
+        return Pixels();
     set = grown(set, width, height, options.grow);
+    if (stop())
+        return Pixels();
     Pixels mask(width, height, 1);
     for (size_t i = 0; i < set.size(); ++i)
         mask.data[i] = set[i] ? 1.0f : 0.0f;
     mask = featherMask(mask, options.feather, FeatherDirection::Outward);
+    if (stop())
+        return Pixels();
     for (float &v : mask.data)
         v = v < kZero ? 0.0f : std::min(v, 1.0f);
     return mask;
@@ -384,10 +468,20 @@ public:
                     .arg(std::abs(aspect - 1.0) * 100.0, 0, 'f', 1),
                 QStringLiteral("Give it the edit of this very picture, resized but not cropped.")));
 
+        const auto cancelled = [&] { return context.cancelled && context.cancelled(); };
+        const auto cancelledError = [] { return makeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")); };
         const ChangeMap map = measureChanges(original.value(), edited.value(), options, context.cancelled);
-        if (context.cancelled && context.cancelled())
-            return makeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled."));
-        const Pixels mask = changeMaskOf(map, original->width, original->height, options);
+        if (cancelled())
+            return cancelledError();
+        if (options.matchColors && !map.colorsMatched)
+            warnings << warning(makeInputError(
+                QStringLiteral("color_match_unsure"), QStringLiteral("match_colors"),
+                QStringLiteral("Most of the picture changed, so the edit's colour drift could only be estimated from the whole picture; "
+                               "the mask may take in areas whose colour only drifted."),
+                QStringLiteral("If the whole picture was meant to change, the mask is right as it is; otherwise raise Threshold.")));
+        const Pixels mask = changeMaskOf(map, original->width, original->height, options, context.cancelled);
+        if (cancelled())
+            return cancelledError();
 
         Values out;
         const Result<Values> maskOut = namedOutput(mask, "mask");
@@ -398,6 +492,8 @@ public:
         Pixels fitted = edited.value();
         if (fitted.width != original->width || fitted.height != original->height)
             fitted = resample(fitted, original->width, original->height, ResizeMethod::Bilinear);
+        if (cancelled())
+            return cancelledError();
         const Result<Values> preview = imageOutput(overlayMask(fitted, mask, {1.0f, 0.231f, 0.188f}, 0.45f));
         if (!preview.ok())
             return preview;

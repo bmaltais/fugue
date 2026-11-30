@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "engine/registry.h"
@@ -151,6 +152,105 @@ private slots:
                 for (int c = 0; c < 3; ++c)
                     edited.at(x, y, c) *= 0.88f;
         QCOMPARE(share(maskOf(original, edited)), 0.0);
+    }
+
+    void aFlatWhiteBackgroundKeepsAnAddedObject() {
+        // A product shot: the original is pure white, so outside the change it has no spread at all. Scaling the edit
+        // to that spread would collapse it to one colour and erase the object.
+        const Pixels white(W, H, 3, 1.0f);
+        Pixels edited = white;
+        unsigned s = 7u;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    s = s * 1664525u + 1013904223u;
+                    edited.at(x, y, c) = inObject(x, y) ? 0.75f : 1.0f - 0.01f * float((s >> 24) & 0xFF) / 255.0f;
+                }
+        const nodes::ChangeMap map = nodes::measureChanges(white, edited, ChangeOptions());
+        QVERIFY(map.colorsMatched);
+        const Pixels mask = nodes::changeMaskOf(map, W, H, ChangeOptions());
+        QCOMPARE(mask.at(OX + OW / 2, OY + OH / 2, 0), 1.0f);
+        QCOMPARE(mask.at(OX + 2, OY + 2, 0), 1.0f);
+        QVERIFY(share(mask, 0.5f) < 0.15);
+    }
+
+    void aSmoothedBackgroundDoesNotFlood() {
+        // The original's background has a fine pattern the blur leaves at a spread under 3; the edit drew it smooth
+        // (as an edit model loses fine detail) with a little grain. The ratio of those spreads (about 80) would blow
+        // the grain up to the pattern's size: the background would no longer stay under half the threshold.
+        Pixels original(W, H, 3), edited(W, H, 3);
+        unsigned s = 99u;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    s = s * 1664525u + 1013904223u;
+                    original.at(x, y, c) = 0.5f + 0.07f * std::sin(x * 0.6f) * std::sin(y * 0.6f);
+                    edited.at(x, y, c) = inObject(x, y) ? (c == 0 ? 0.85f : 0.15f) : 0.5f + 0.004f * (float((s >> 24) & 0xFF) / 255.0f - 0.5f);
+                }
+        const nodes::ChangeMap map = nodes::measureChanges(original, edited, ChangeOptions());
+        float background = 0.0f;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (x < OX - 30 || x >= OX + OW + 30 || y < OY - 30 || y >= OY + OH + 30)
+                    background = std::max(background, map.distance[size_t(y) * W + x]);
+        QVERIFY2(background < 5.0f, qPrintable(QString::number(background)));
+        const Pixels mask = nodes::changeMaskOf(map, W, H, ChangeOptions());
+        QCOMPARE(mask.at(OX + OW / 2, OY + OH / 2, 0), 1.0f);
+        QVERIFY(share(mask, 0.5f) < 0.15);
+    }
+
+    void aStrongWhiteBalanceShiftIsStillMatched() {
+        // A drift above the threshold everywhere: the rough map alone would cover the whole picture and leave nothing to
+        // measure; the whole picture's median finds it first.
+        const Pixels original = picture();
+        Pixels edited = edit(original, false); // the object, its shadow and grain, no drift yet
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                edited.at(x, y, 0) = std::clamp(edited.at(x, y, 0) + 0.10f, 0.0f, 1.0f);
+                edited.at(x, y, 2) = std::clamp(edited.at(x, y, 2) - 0.10f, 0.0f, 1.0f);
+            }
+        const nodes::ChangeMap map = nodes::measureChanges(original, edited, ChangeOptions());
+        QVERIFY(*std::min_element(map.distance.begin(), map.distance.end()) >= 0.0f);
+        QVERIFY(map.colorsMatched);
+        const Pixels mask = nodes::changeMaskOf(map, W, H, ChangeOptions());
+        QCOMPARE(mask.at(OX + OW / 2, OY + OH / 2, 0), 1.0f);
+        QVERIFY(share(mask, 0.5f) < 0.2);
+    }
+
+    void transparentAndNonFinitePixelsAreSafe() {
+        // Left of x = 60 the original is transparent and the edit there is anything: unchanged. A NaN and an infinity
+        // in the edit come out as finite distances.
+        Pixels original(W, H, 4);
+        const Pixels base = picture();
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                for (int c = 0; c < 3; ++c)
+                    original.at(x, y, c) = base.at(x, y, c);
+                original.at(x, y, 3) = x < 60 ? 0.0f : 1.0f;
+            }
+        Pixels edited = base;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < 60; ++x)
+                edited.at(x, y, 1) = 0.0f;
+        edited.at(200, 150, 0) = std::numeric_limits<float>::quiet_NaN();
+        edited.at(201, 150, 1) = std::numeric_limits<float>::infinity();
+        ChangeOptions options;
+        options.grow = 0;
+        options.feather = 0;
+        const nodes::ChangeMap map = nodes::measureChanges(original, edited, options);
+        QVERIFY(std::all_of(map.distance.begin(), map.distance.end(), [](float v) { return std::isfinite(v); }));
+        QCOMPARE(share(nodes::changeMaskOf(map, W, H, options)), 0.0);
+    }
+
+    void aMismatchedMapOrACancelGivesNoMask() {
+        nodes::ChangeMap map;
+        map.width = 10;
+        map.height = 10;
+        map.changed.assign(99, 1);
+        QVERIFY(nodes::changeMaskOf(map, 10, 10, ChangeOptions()).data.empty());
+        map.changed.assign(100, 1);
+        QCOMPARE(nodes::changeMaskOf(map, 10, 10, ChangeOptions()).data.size(), size_t(100));
+        QVERIFY(nodes::changeMaskOf(map, 10, 10, ChangeOptions(), [] { return true; }).data.empty());
     }
 
     void specksAreDroppedAndHolesFilled() {

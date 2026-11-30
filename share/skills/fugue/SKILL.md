@@ -174,7 +174,8 @@ Every failure has a stable `code`. Fix by code, not by message text:
   that came back empty were left out of a list), `alignment_unsure`, `alignment_beyond_limits` and
   `alignment_scale_unmeasured` (Align to Original passed the edit through, or could not measure one
   axis), `framing_mismatch` (Change Mask: the edit's shape differs from the original's, so it may not
-  line up). A model warning becomes an error when a run reaches that node.
+  line up), `color_match_unsure` (Change Mask: most of the picture changed, so the colour drift was
+  only roughly taken out). A model warning becomes an error when a run reaches that node.
 - Host files read by name (run warnings on the node; the run goes on): `model_unverified_on_host` (the host
   has the workflow's file by its name and exact size but has not hashed it: the run uses it now and the host
   hashes it in the background), `model_other_size_on_host` (the host's file of that name and another size,
