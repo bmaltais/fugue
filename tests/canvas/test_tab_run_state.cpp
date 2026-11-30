@@ -196,6 +196,18 @@ private slots:
         QCOMPARE(r.stateOf(0), QStringLiteral("waiting"));
     }
 
+    // A document replaced in the shown tab takes its waiting nodes with it: the mark must not come back when the tab goes to the background.
+    void aReplacedDocumentLeavesNoWaitingMark() {
+        RunApp r(kWaiting);
+        QVERIFY(!r.runs->start().isEmpty());
+        r.app.workflows.newWorkflow();
+        QTRY_COMPARE(r.stateOf(0), QStringLiteral("waiting"));
+        r.app.workflows.setCurrent(0);
+        r.app.model.setDocument(load(kDone));
+        r.app.workflows.setCurrent(1);
+        QVERIFY(r.stateOf(0).isEmpty());
+    }
+
     void aRunningTabSaysSoAndTheStateEndsWithTheRun() {
         RunApp r(kHeld);
         QVERIFY(!r.runs->start().isEmpty());
@@ -250,6 +262,9 @@ private slots:
         QVERIFY(mark && mark->isVisible());
         g_release.store(true);
         QTRY_COMPARE(r.stateOf(0), QStringLiteral("done"));
+        // Done is exactly opaque, wherever the running mark's breath stopped; the tooltip's words follow the state.
+        QTRY_COMPARE(mark->opacity(), 1.0);
+        QCOMPARE(tab->property("runTip").toString(), QStringLiteral("Done"));
         QTRY_COMPARE(nameOf(tab), QStringLiteral("Untitled, done"));
         r.app.workflows.setCurrent(0);
         QTRY_COMPARE(nameOf(item(r.app.window->contentItem(), "tab-0")), QStringLiteral("Untitled"));

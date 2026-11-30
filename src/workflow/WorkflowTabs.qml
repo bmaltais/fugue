@@ -105,9 +105,21 @@ Item {
                     if (failed)
                         App.runs.revealFailure()
                 }
+                // The tooltip's words are read when it opens, and once a second while it stays open on a running tab (the time left
+                // moves); the timer rests whenever the tooltip is closed.
+                property string runTip: ""
+                function readTip() { runTip = runState !== "" ? App.runs.tabTip(modelData.id) : "" }
+                onRunStateChanged: readTip()
                 ToolTip.visible: hovered && runState !== ""
                 ToolTip.delay: root.look.tooltipDelay
-                ToolTip.text: runState !== "" ? App.runs.tabTip(modelData.id) : ""
+                ToolTip.text: runTip
+                ToolTip.onVisibleChanged: if (ToolTip.visible) readTip()
+                Timer {
+                    interval: 1000
+                    repeat: true
+                    running: tabButton.ToolTip.visible && tabButton.runState === "running"
+                    onTriggered: tabButton.readTip()
+                }
                 // A double click renames, as a sheet tab in Excel or Google Sheets does; the two clicks have made the tab current.
                 onDoubleClicked: { tabButton.rename() }
                 function rename() {
@@ -236,6 +248,7 @@ Item {
                     }
                     Glyph {
                         // The run's state, a quiet mark in the tab's color (an error's in the error color); the running one breathes slowly.
+                        id: runMark
                         objectName: "tabRunMark"
                         visible: tabButton.runState !== ""
                         Layout.leftMargin: tabButton.modelData.unsaved ? 0 : 2 * root.look.unit
@@ -244,8 +257,11 @@ Item {
                             : tabButton.runState === "done" ? "check" : tabButton.runState === "failed" ? "triangle-alert" : ""
                         color: tabButton.runState === "failed" ? root.look.error : tabButton.tabColor
                         font.pixelSize: 12
+                        // Any other state, and a stopped animation, is exactly opaque.
+                        opacity: 1
                         SequentialAnimation on opacity {
                             running: tabButton.runState === "running" && tabButton.visible
+                            onRunningChanged: if (!running) runMark.opacity = 1
                             loops: Animation.Infinite
                             NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
                             NumberAnimation { to: 1; duration: 1400; easing.type: Easing.InOutSine }

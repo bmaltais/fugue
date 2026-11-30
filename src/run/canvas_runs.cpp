@@ -900,6 +900,14 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
 void CanvasRuns::showTab() {
     m_shownTab = currentTab();
     m_endedMark.remove(m_shownTab); // viewed: its done and failed marks have been seen
+    // A node that waited in a document since replaced is no longer a waiting one: the tab's mark, read from these states once it is in the
+    // background, must not outlive the nodes it was about.
+    {
+        const Document whole = m_canvas->document();
+        for (auto it = m_tabs[m_shownTab].nodes.begin(); it != m_tabs[m_shownTab].nodes.end(); ++it)
+            if (it->state == QLatin1String("waiting") && !whole.graph.nodes.contains(topOf(it.key())))
+                it->state = QStringLiteral("stale");
+    }
     noteRunsOn();
     readNodes();
     // The cards made already asked with the last tab's files.
