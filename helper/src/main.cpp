@@ -1838,10 +1838,10 @@ public:
                 described["pod"] = true;
             if (const std::string gpu = deviceName(); !gpu.empty())
                 described["gpu"] = gpu;
-            // The GPU's own memory (#602), as the last job left it (the device is not asked here: on CUDA that makes a context): what a
-            // workflow's estimate is compared with. held_bytes is what this helper's loaded models take, which it gives up for a run that
-            // needs the room; no free_bytes when the device does not tell it. free_memory_bytes stays MemAvailable.
-            // Once a job ran (its context is there) the free memory is read now, as another program may have taken some since.
+            // The GPU's own memory (#602): what a workflow's estimate is compared with. Sent only once a job ran, so describe never makes a
+            // CUDA context on an idle host; free_bytes is then read now, as another program may have taken some since the job. held_bytes
+            // is what this helper's loaded models take, which it gives up for a run that needs the room; no free_bytes when the device
+            // does not tell it. free_memory_bytes stays MemAvailable.
             if (const size_t total = g_held.total(); total > 0) {
                 described["gpu_memory"] = {{"total_bytes", total}, {"held_bytes", g_held.held()}};
                 if (const std::optional<size_t> free = fugue_helper::knownFree(deviceMemory()))
