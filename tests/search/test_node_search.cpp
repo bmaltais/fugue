@@ -138,7 +138,7 @@ private slots:
         auto *r = search->results();
         const QModelIndex i = r->index(0);
         QCOMPARE(r->data(i, SearchResults::Category).toString(), QString("Image/Transform"));
-        QCOMPARE(r->data(i, SearchResults::Version).toString(), QString("1.0.0"));
+        QCOMPARE(r->data(i, SearchResults::Version).toString(), QString("1.1.0"));
         const QVariantList inputs = r->data(i, SearchResults::Inputs).toList();
         QCOMPARE(inputs.first().toMap().value("type").toString(), QString("image"));
         const QVariantList outputs = r->data(i, SearchResults::Outputs).toList();

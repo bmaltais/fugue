@@ -22,6 +22,7 @@
 
 #include "engine/edge_fill.h"
 #include "engine/mask_ops.h"
+#include "engine/picture_identity.h"
 #include "engine/vips.h"
 #include "nodes/picture_sizes.h"
 #include "nodes/pixel_io.h"
@@ -247,6 +248,13 @@ public:
         const Pixels &in = loaded.value();
         // ComfyUI ImageCrop: the origin is held inside the image, the far edge is a Python slice.
         // Also held at 0, which the manifest's minimum already asks for.
+        // A picture other than the one the frame was set for (spec 12.7, `source`) is taken whole: the canvas resets the frame
+        // to match, and this run already shows it, so the frame is not cut twice. No `source`, or a picture with no
+        // identity, cuts with the numbers.
+        const QString source = context.input("source").text();
+        const QString identity = context.input("image").isMedia() ? pictureIdentity(context.input("image").media().hash()) : QString();
+        if (!source.isEmpty() && !identity.isEmpty() && source != identity)
+            return imageOutput(in);
         const int x = std::clamp(toInt(context.input("x")), 0, in.width - 1);
         const int y = std::clamp(toInt(context.input("y")), 0, in.height - 1);
         const QSize size = ps::crop(QSize(in.width, in.height), x, y, toInt(context.input("width")), toInt(context.input("height")));

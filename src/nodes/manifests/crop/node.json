@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/crop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Crop",
   "description": "Cut a rectangle out of an image. A rectangle that runs past the edge stops at the edge.",
   "category": "Image/Transform",
@@ -13,7 +13,9 @@
     {"name": "x", "type": "number", "label": "X", "default": 0, "min": 0, "max": 16384, "step": 1, "integer": true},
     {"name": "y", "type": "number", "label": "Y", "default": 0, "min": 0, "max": 16384, "step": 1, "integer": true},
     {"name": "width", "type": "number", "label": "Width", "default": 512, "min": 1, "max": 16384, "step": 1, "integer": true},
-    {"name": "height", "type": "number", "label": "Height", "default": 512, "min": 1, "max": 16384, "step": 1, "integer": true}
+    {"name": "height", "type": "number", "label": "Height", "default": 512, "min": 1, "max": 16384, "step": 1, "integer": true},
+    {"name": "source", "type": "text", "label": "Source", "default": "", "internal": true,
+     "description": "The identity of the picture the crop was set for (the hash its thumbnail is kept under). A different picture at the input resets the crop to the whole of it."}
   ],
   "outputs": [
     {"name": "image", "type": "image", "label": "Image"}

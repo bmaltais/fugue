@@ -2073,6 +2073,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.thumbnailFile = state.value("thumbnailFile").toString();
     run.thumbnailSize = state.value("thumbnailSize").toSizeF();
     run.thumbnailText = state.value("thumbnailText").toString();
+    run.thumbnailId = state.value("thumbnailId").toString();
     run.thumbnailDim = state.value("thumbnailDim").toBool();
     run.liveFrame = state.value("liveFrame").toString();
     run.liveAspect = state.value("liveAspect", 1).toReal();
@@ -2097,6 +2098,8 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
                  NodeList::Compare, NodeList::Media, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
+    if (!run.thumbnailId.isEmpty() && before.thumbnailId != run.thumbnailId && isCrop(node))
+        cropSees(node, run.thumbnailId, run.thumbnailSize.toSize());
 }
 
 int CanvasModel::itemCount(const QString &node) const {

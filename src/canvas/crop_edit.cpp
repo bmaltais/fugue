@@ -33,6 +33,7 @@ bool CanvasModel::setCropRect(const QString &node, const QVariantMap &rect) {
     const QVariantMap now = cropRect(node);
     if (now.isEmpty() || !now.value("editable").toBool())
         return false;
+    const QString id = m_run.value(node).thumbnailId;
     QStringList changed;
     for (const char *name : kCropInputs)
         if (rect.contains(QLatin1String(name)) && rect.value(QLatin1String(name)).toInt() != now.value(QLatin1String(name)).toInt())
@@ -42,6 +43,9 @@ bool CanvasModel::setCropRect(const QString &node, const QVariantMap &rect) {
     beginEdit();
     for (const QString &name : std::as_const(changed))
         widgets()->setValue(node, name, rect.value(name).toInt());
+    // The crop now belongs to the picture it was framed on.
+    if (!id.isEmpty())
+        widgets()->setText(node, QStringLiteral("source"), id);
     endEdit(tr("Crop"));
     return true;
 }
@@ -97,3 +101,24 @@ QString CanvasModel::linkedFrom(const QString &node, const QString &input) const
     return m_document.graph.nodes.contains(from) ? from : QString();
 }
 
+
+void CanvasModel::cropSees(const QString &node, const QString &id, const QSize &size) {
+    if (!cropRect(node).value("editable").toBool())
+        return;
+    // The picture the node was set for: the one the file records, else the one this session saw first (no step for that).
+    QString &seen = m_cropSeen[scopePath() + QLatin1Char('|') + node];
+    QString recorded = m_document.graph.nodes.value(node).inputs.value(QStringLiteral("source")).literal().toString();
+    if (recorded.isEmpty())
+        recorded = seen;
+    seen = id;
+    if (recorded.isEmpty() || recorded == id || !size.isValid())
+        return;
+    const int limit = 16384;
+    beginEdit();
+    widgets()->setValue(node, QStringLiteral("x"), 0);
+    widgets()->setValue(node, QStringLiteral("y"), 0);
+    widgets()->setValue(node, QStringLiteral("width"), qMin(size.width(), limit));
+    widgets()->setValue(node, QStringLiteral("height"), qMin(size.height(), limit));
+    widgets()->setText(node, QStringLiteral("source"), id);
+    endEdit(tr("Reset crop"));
+}

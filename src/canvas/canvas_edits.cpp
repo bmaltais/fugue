@@ -675,12 +675,70 @@ void CanvasModel::selectAll() {
     select(ids, QStringLiteral("replace"));
 }
 
+// A deleted node keeps the flow connected, as ComfyUI's Delete does (LGraphNode.connectInputToOutput, spec 3.5a): each output
+// of the node takes the source of the node's first linked input of a compatible type, and every input fed by that output is
+// linked to that source instead. An output with no such input is dropped; a link that does not fit its new target (the types
+// differ, a cycle) is dropped. The nodes go one after the other, so a chain of selected nodes is bridged across.
+void CanvasModel::bridgeDeleted(Document &document, const QStringList &ids) const {
+    const QSet<QString> gone(ids.begin(), ids.end());
+    for (const QString &id : ids) {
+        const int r = rowOf(id);
+        if (r < 0 || !document.graph.nodes.contains(id) || m_rows[size_t(r)].missing)
+            continue;
+        const NodeRow &row = m_rows[size_t(r)];
+        const Node deleted = document.graph.nodes.value(id);
+        for (const Port &out : row.outputs) {
+            const PortSpec outType = resolvedType(id, out.name, true).value_or(out.type.value_or(PortSpec{}));
+            if (!out.type)
+                continue;
+            std::optional<PortRef> source;
+            for (const Port &in : row.inputs) {
+                const InputValue value = deleted.inputs.value(in.name);
+                if (!in.type || value.kind() != InputValue::Kind::Link)
+                    continue;
+                const PortSpec inType = resolvedType(id, in.name, false).value_or(*in.type);
+                if (compatibility(inType, outType) == Compatibility::Compatible || compatibility(outType, inType) == Compatibility::Compatible) {
+                    source = value.from();
+                    break;
+                }
+            }
+            if (!source || source->node == id)
+                continue;
+            const PortRef through{id, out.name};
+            for (auto target = document.graph.nodes.begin(); target != document.graph.nodes.end(); ++target) {
+                if (target.key() == id)
+                    continue;
+                for (auto input = target->inputs.begin(); input != target->inputs.end(); ++input) {
+                    const auto feeds = [&](const InputValue &value) { return value.kind() == InputValue::Kind::Link && value.from() == through; };
+                    const bool listed = input->kind() == InputValue::Kind::List;
+                    if (!feeds(*input) && !(listed && std::any_of(input->items().begin(), input->items().end(), feeds)))
+                        continue;
+                    // Gone nodes are bridged on their own turn; the others must take the link as a person's would.
+                    if (!gone.contains(target.key()) && !problem(source->node, source->port, target.key(), input.key(), false).isEmpty())
+                        continue;
+                    if (listed) {
+                        QList<InputValue> items = input->items();
+                        for (InputValue &item : items)
+                            if (feeds(item))
+                                item = InputValue::link(*source);
+                        *input = InputValue::list(items);
+                    } else {
+                        *input = InputValue::link(*source);
+                    }
+                }
+            }
+        }
+        document.graph.nodes.remove(id);
+    }
+}
+
 void CanvasModel::deleteSelection() {
     const QStringList ids = selectedIds();
     if (ids.isEmpty())
         return;
     const QSet<QString> gone(ids.begin(), ids.end());
     Document document = this->scopeDocument();
+    bridgeDeleted(document, ids);
     for (const QString &id : ids)
         document.graph.nodes.remove(id);
     for (Node &node : document.graph.nodes)

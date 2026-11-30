@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QUndoStack>
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
@@ -50,6 +51,35 @@ const char *switchDoc = R"({
   "layout": {"nodes": {"a": {"pos": [0, 0]}, "n": {"pos": [0, 200]}, "sw": {"pos": [300, 100]}, "save": {"pos": [640, 100]}}}
 })";
 
+
+// load -> blur -> invert -> save, and blur -> prev (a second reader of blur).
+const char *imageChain = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "load": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}},
+    "blur": {"type": "fugue/blur", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}}},
+    "inv": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "blur.image"}}},
+    "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "inv.image"}}},
+    "prev": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "blur.image"}}}
+  }},
+  "layout": {"nodes": {"load": {"pos": [0, 0]}, "blur": {"pos": [300, 0]}, "inv": {"pos": [600, 0]},
+                       "save": {"pos": [900, 0]}, "prev": {"pos": [600, 300]}}}
+})";
+
+const char *cropDoc = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "load": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}},
+    "crop": {"type": "fugue/crop", "version": "1.1.0", "inputs": {"image": {"from": "load.image"}, "x": 20, "y": 10, "width": 40, "height": 30}}
+  }},
+  "layout": {"nodes": {"load": {"pos": [0, 0]}, "crop": {"pos": [300, 0]}}}
+})";
+
+QVariantMap shown(const QString &id, int width, int height) {
+    return {{"state", "cached"}, {"thumbnail", "file:///t/" + id + "-320.png"}, {"thumbnailSize", QSizeF(width, height)},
+            {"thumbnailAspect", qreal(height) / width}, {"thumbnailId", id}};
+}
+
 QVariantMap row(QAbstractItemModel *model, int index) {
     QVariantMap values;
     const QHash<int, QByteArray> roles = model->roleNames();
@@ -92,6 +122,102 @@ class TestCanvasModel : public QObject {
 
 private slots:
     void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
+
+    // Delete keeps the flow connected (spec 3.5a): load -> blur -> inv -> save loses blur and load feeds inv.
+    void deleteBridgesAroundTheNode() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(imageChain));
+        canvas.select({"blur"});
+        canvas.deleteSelection();
+        QVERIFY(node(canvas, "blur").isEmpty());
+        QCOMPARE(link(canvas, "inv.image").value("fromNode").toString(), QString("load"));
+        // The second reader of blur's output is bridged too.
+        QCOMPARE(link(canvas, "prev.value").value("fromNode").toString(), QString("load"));
+        QCOMPARE(link(canvas, "save.image").value("fromNode").toString(), QString("inv"));
+        // One undo step restores the node and both links.
+        canvas.undo();
+        QVERIFY(!node(canvas, "blur").isEmpty());
+        QCOMPARE(link(canvas, "inv.image").value("fromNode").toString(), QString("blur"));
+        QCOMPARE(link(canvas, "prev.value").value("fromNode").toString(), QString("blur"));
+        QCOMPARE(link(canvas, "blur.image").value("fromNode").toString(), QString("load"));
+        QVERIFY(!canvas.canUndo() || canvas.undoText() != QString("Delete"));
+    }
+
+    void deleteBridgesAcrossAChainOfSelectedNodes() {
+        for (const QStringList &order : {QStringList{"blur", "inv"}, QStringList{"inv", "blur"}}) {
+            CanvasModel canvas(&m_registry);
+            canvas.setDocument(document(imageChain));
+            canvas.select(order);
+            canvas.deleteSelection();
+            QCOMPARE(link(canvas, "save.image").value("fromNode").toString(), QString("load"));
+            QCOMPARE(link(canvas, "prev.value").value("fromNode").toString(), QString("load"));
+            canvas.undo();
+            QCOMPARE(link(canvas, "save.image").value("fromNode").toString(), QString("inv"));
+            QCOMPARE(link(canvas, "inv.image").value("fromNode").toString(), QString("blur"));
+        }
+    }
+
+    // Types that do not fit, or an output nothing feeds into, leave no link; the other links of the nodes still go.
+    void deleteDropsWhatCannotBeBridged() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(threeNodes));
+        canvas.select({"gen"});
+        canvas.deleteSelection(); // prompt (text) -> gen -> save (image): no image input to carry on
+        QVERIFY(node(canvas, "gen").isEmpty());
+        QVERIFY(link(canvas, "save.image").isEmpty());
+        QVERIFY(!node(canvas, "prompt").isEmpty());
+        canvas.undo();
+        QCOMPARE(link(canvas, "save.image").value("fromNode").toString(), QString("gen"));
+    }
+
+    // An unlinked input has nothing to carry: the node's outputs go empty.
+    void deleteWithNothingLinkedInLeavesTheReadersEmpty() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(imageChain));
+        canvas.select({"load"});
+        canvas.deleteSelection();
+        QVERIFY(link(canvas, "blur.image").isEmpty());
+        QVERIFY(!node(canvas, "blur").isEmpty());
+    }
+
+    // The Crop (#73) resets to the whole picture when a new picture reaches it, keeps its frame for the same one.
+    void cropResetsOnANewPicture() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(cropDoc));
+        const auto rect = [&] { return canvas.cropRect("crop"); };
+        const auto text = [&](const char *name) { return canvas.document().graph.nodes.value("crop").inputs.value(name).literal().toString(); };
+        // The first picture it sees leaves the frame and the file alone (no step).
+        canvas.setRunState("crop", shown("aaa", 200, 100));
+        QCOMPARE(rect().value("width").toInt(), 40);
+        QVERIFY(!canvas.canUndo());
+        // The same picture again (a cache hit), also at another time: kept.
+        canvas.setRunState("crop", shown("aaa", 200, 100));
+        QCOMPARE(rect().value("width").toInt(), 40);
+        // A new picture, the same size: reset to all of it, in one step.
+        const int steps = canvas.undoStack()->count();
+        canvas.setRunState("crop", shown("bbb", 200, 100));
+        QCOMPARE(rect().value("x").toInt(), 0);
+        QCOMPARE(rect().value("y").toInt(), 0);
+        QCOMPARE(rect().value("width").toInt(), 200);
+        QCOMPARE(rect().value("height").toInt(), 100);
+        QCOMPARE(text("source"), QString("bbb"));
+        QCOMPARE(canvas.undoStack()->count(), steps + 1);
+        QCOMPARE(canvas.undoText(), QString("Reset crop"));
+        canvas.undo();
+        QCOMPARE(rect().value("width").toInt(), 40);
+        // A person frames the new picture: the frame is kept for it, and reset for the next.
+        canvas.setRunState("crop", shown("ccc", 300, 300));
+        QCOMPARE(rect().value("width").toInt(), 300);
+        QVERIFY(canvas.setCropRect("crop", {{"x", 5}, {"width", 50}}));
+        QCOMPARE(text("source"), QString("ccc"));
+        canvas.setRunState("crop", shown("ccc", 300, 300));
+        QCOMPARE(rect().value("width").toInt(), 50);
+        // A live frame has no identity and never resets.
+        QVariantMap live = shown("ddd", 64, 64);
+        live.remove("thumbnailId");
+        canvas.setRunState("crop", live);
+        QCOMPARE(rect().value("width").toInt(), 50);
+    }
 
     // The manifest's description reaches the port map, for the hover help on a node's row (#hover).
     void portsCarryTheirDescription() {
