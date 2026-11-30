@@ -601,6 +601,14 @@ CanvasRuns::Picture CanvasRuns::cropSource(const QString &tab, const QString &no
     return pictureOf(tab, m_nodeInfo.value(node).cropFrom);
 }
 
+// A picture's identity as the canvas sees it: the name its thumbnail is kept under, which is the hash of the picture's
+// content (a file without one: of its path, time and size). The same pixels from a cache hit give the same name.
+// (The file preview of a Load Image before it runs has none: its name is made another way than a result's.)
+QString CanvasRuns::pictureId(const QString &thumbnailUrl) {
+    const QString file = QUrl(thumbnailUrl).toLocalFile();
+    return file.isEmpty() ? QString() : QFileInfo(file).completeBaseName().section(QLatin1Char('-'), 0, 0);
+}
+
 // The picture a node `from` shows: its result, else the image of its input file.
 CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &from) const {
     const auto nodes = m_tabs.value(tab).nodes;
@@ -611,12 +619,13 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
     if (found->items.size() >= 2) {
         const ItemView &chosen = selectedItem(*found, rowFor(from));
         if (!chosen.thumbnail.isEmpty() && chosen.width > 0 && chosen.height > 0)
-            return {chosen.thumbnail, chosen.imagePath, chosen.width, chosen.height};
+            return {chosen.thumbnail, chosen.imagePath, chosen.width, chosen.height, pictureId(chosen.thumbnail)};
     }
     if (!found->thumbnail.isEmpty() && found->text.isEmpty() && found->thumbnailWidth > 0 && found->thumbnailHeight > 0)
-        return {found->thumbnail, found->imagePath, found->thumbnailWidth, found->thumbnailHeight};
+        return {found->thumbnail, found->imagePath, found->thumbnailWidth, found->thumbnailHeight,
+                found->live ? QString() : pictureId(found->thumbnail)};
     if (!found->inputThumbnail.isEmpty() && !found->inputMissing)
-        return {found->inputThumbnail, expandHome(m_nodeInfo.value(from).imageFile), found->inputWidth, found->inputHeight};
+        return {found->inputThumbnail, expandHome(m_nodeInfo.value(from).imageFile), found->inputWidth, found->inputHeight, {}};
     return {};
 }
 
@@ -683,7 +692,10 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         // A Crop shows what arrives at its input, never its own result: the frame is drawn over it.
         // So does a node that paints a mask over an input (Paint Mask), the mask drawn over it.
         if (cropped.width > 0 && cropped.height > 0)
+        {
             image(cropped.thumbnail, cropped.width, cropped.height, {});
+            state.insert("thumbnailId", cropped.id);
+        }
         else
             text(tr("No picture yet"), 0.5, true);
     } else if (!view.items.isEmpty() && selectedItem(view, row).state != QLatin1String("pending")

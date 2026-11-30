@@ -275,7 +275,9 @@ private:
     struct Picture {
         QString thumbnail, path;
         int width = 0, height = 0;
+        QString id; // the picture's identity (its thumbnail's hash); empty for a live frame
     };
+    static QString pictureId(const QString &thumbnailUrl);
     Picture cropSource(const QString &tab, const QString &node) const;
     Picture pictureOf(const QString &tab, const QString &from) const;
     void flushProgress();

@@ -494,7 +494,7 @@ public:
     // Whether the selected node has an item to step to in that direction.
     bool canStepItem(int delta) const;
 
-    // Removes the selected nodes and every link into or out of them.
+    // Removes the selected nodes and every link into or out of them, after linking what fed each one to what it fed (spec 3.5a).
     Q_INVOKABLE void deleteSelection();
     // Bypass or mute (3.5) the selection, `mode` being "bypass" or "mute": every selected
     // node takes the mode, unless all of them have it already, and then all go back to normal.
@@ -576,6 +576,11 @@ public:
     // Writes the four numbers as one undo step (named "Crop"), only those that changed; false when
     // nothing changed, the node is no Crop or one of the four is linked.
     Q_INVOKABLE bool setCropRect(const QString &node, const QVariantMap &rect);
+private:
+    // A run showed a Crop the picture `id` (the hash it is kept under), `size` its pixels. A node that has no recorded picture takes the one it last saw this session (none: nothing); one set for another picture is reset to the whole of this one (x, y 0, the size), as one undo step "Reset crop", and
+    // records it. The same picture again (a cache hit) keeps the crop. Nothing while a number is linked.
+    void cropSees(const QString &node, const QString &id, const QSize &size);
+public:
     // The painted mask of a node (spec 14.4, #174): the node's first input of widget `mask`, empty for
     // a node with none. `maskState` is {input, over, path, editable}: the input's name, the image
     // input it is painted over ("" for the node's own file, as Load Image), the stored literal as it
@@ -648,6 +653,7 @@ public:
     // is, the last end pushes one command named `text` when the content changed.
     // An edit that begins while a mouse gesture (a move, a link drag, a resize) is open ends
     // that gesture first, so the gesture's step holds the gesture alone.
+    void bridgeDeleted(fugue::Document &document, const QStringList &ids) const;
     void beginEdit();
     void endEdit(const QString &text);
     // Makes the document this one as one undo step named `text`, touching only what differs
@@ -904,6 +910,7 @@ private:
         QString predictedSize; // the check's prediction (#601), shown quieter than a measured size
         QString thumbnailFile;
         QString thumbnailText;
+        QString thumbnailId; // a Crop: the identity of the picture at its input (empty for a live frame)
         bool thumbnailDim = false;
         QString liveFrame;
         qreal liveAspect = 1;
@@ -1067,6 +1074,7 @@ private:
     std::vector<QRectF> m_frameStart;
 
     std::unique_ptr<QUndoStack> m_undo;
+    QHash<QString, QString> m_cropSeen; // a Crop (by scope and id) -> the picture a run showed it last, for one with no recorded source
     int m_editDepth = 0;
     Snapshot m_editBefore;
     std::optional<QPointF> m_pointer;
