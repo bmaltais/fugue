@@ -25,7 +25,7 @@ failures=0
 fetch() { # name [VAR=value...]
   local name=$1 port st=""
   shift
-  port=$((20000 + RANDOM % 20000))
+  port=$((20000 + RANDOM % 12000)) # below the ephemeral range (32768 and up)
   env "$@" "$helper" --serve-http --listen 127.0.0.1 --port "$port" --key-file "$work/key" --models "$work/models" --cache "$work/cache" >>"$work/log" 2>&1 &
   pid=$!
   local url="http://127.0.0.1:$port/fugue/v1"

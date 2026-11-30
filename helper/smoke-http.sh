@@ -25,7 +25,9 @@ export TMPDIR="$work/tmp" # the helper's job folders are made here
 export XDG_STATE_HOME="$work/state" # where the helper keeps its hashes of model files
 export XDG_CACHE_HOME="$work/xdg-cache" # where the uploads go (never the real ~/.cache)
 chmod 600 "$work/key"
-port=$((20000 + RANDOM % 20000))
+# Ports below the kernel's ephemeral range (32768 and up), where an outgoing connection's own port could already hold one, and in
+# separate ranges so the servers of one run never pick the same one.
+port=$((20000 + RANDOM % 4000))
 url="http://127.0.0.1:$port/fugue/v1"
 failures=0
 
@@ -253,10 +255,10 @@ check "no --cache: models says so" False "$(curl -s "${auth[@]}" -X POST -d '{}'
 mkdir -p "$work/srv"
 head -c 200000 /dev/urandom > "$work/srv/fetched.safetensors"
 fsha="$(sha256sum "$work/srv/fetched.safetensors" | cut -d' ' -f1)"
-fport=$((40000 + RANDOM % 10000))
+fport=$((24000 + RANDOM % 4000))
 (cd "$work/srv" && exec python3 -m http.server "$fport" --bind 127.0.0.1 >/dev/null 2>&1) &
 srvpid=$!
-cport=$((20000 + RANDOM % 20000))
+cport=$((28000 + RANDOM % 4000))
 curl_url="http://127.0.0.1:$cport/fugue/v1"
 "$helper" --serve-http --listen 127.0.0.1 --port "$cport" --key-file "$work/key" --models "$work/models" --cache "$work/cache" \
   --fetch-test-base "http://127.0.0.1:$fport" 2>"$work/log2" &
@@ -311,7 +313,7 @@ check "a model upload whose bytes do not match its sha" upload_hash_mismatch "$(
 check "... leaves no file and no part" "no 0" "$( [[ -e $work/cache/vae/bad.safetensors ]] && echo yes || echo no) $(n=0; for f in "$work/cache/.parts/up-$bad"*; do [[ -e $f ]] && n=$((n + 1)); done; echo "$n")"
 # Startup refusals: a cache that is or holds a models folder (its eviction could remove the person's files), a test base that is not
 # loopback, a --fetch-hosts that is an IP address or a single label.
-refused() { if "$helper" --serve-http --listen 127.0.0.1 --port $((20000 + RANDOM % 20000)) --key-file "$work/key" "$@" 2>/dev/null; then echo started; else echo refused; fi; }
+refused() { if "$helper" --serve-http --listen 127.0.0.1 --port $((20000 + RANDOM % 4000)) --key-file "$work/key" "$@" 2>/dev/null; then echo started; else echo refused; fi; }
 check "a cache equal to a models folder is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work/models'")"
 check "a cache holding a models folder is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work'")"
 check "a test base that is not loopback is refused" refused "$(timeout 5 bash -c "$(declare -f refused); helper='$helper'; work='$work'; refused --models '$work/models' --cache '$work/c2' --fetch-test-base http://example.org:80")"
