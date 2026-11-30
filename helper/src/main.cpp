@@ -992,8 +992,10 @@ const OnnxRuntime &onnxRuntime() {
             names.push_back(own);
         std::error_code ec;
         const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-        if (!ec) // a tarball may carry the library beside the binary
+        if (!ec) { // beside the binary, then in its lib/, where the portable tarballs carry a CPU build (bin/package-helper)
             names.push_back((self.parent_path() / "libonnxruntime.so.1").string());
+            names.push_back((self.parent_path() / "lib" / "libonnxruntime.so.1").string());
+        }
         names.push_back("libonnxruntime.so.1");
         names.push_back("libonnxruntime.so");
         void *library = nullptr;

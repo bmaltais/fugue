@@ -49,7 +49,7 @@ every scope, so a cache saved by a pull request is read by that branch alone and
 | ccache, `package.yml` (x86, aarch64) | `package[-aarch64]-ccache-<same hash>-<sha>` | the same two |
 | ccache, CUDA helper aarch64 (`helper-tarballs.yml`, `build-aarch64`) | `helper-aarch64-ccache-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
 | ccache, `helper-tarballs.yml` (cuda, vulkan, cpu) | `helper-tarball-<backend>-<hash helper/CMakeLists.txt, bin/package-helper>-<sha>` | the same two |
-| tool downloads (CMake, Vulkan SDK), `helper-tarballs.yml` | `helper-tools-<backend>-<hash of the pinned versions and checksums in bin/package-helper>` | none: saved once when missing |
+| tool downloads (CMake, Vulkan SDK, ONNX Runtime's NuGet package), `helper-tarballs.yml` | `helper-tools-<backend>-<hash of the pinned versions and checksums in bin/package-helper>` | none: saved once when missing |
 | `helper-image.yml`, a manual run from main | restores the two `helper-tarball-cuda-` and `helper-tools-cuda-` rows above with the same keys and never saves them (only `helper-tarballs.yml` does) | the same |
 | ccache, `helper.yml` | `helper-vulkan-<hash helper/CMakeLists.txt, bin/build-helper>-<sha>` | the same two |
 | ccache, `appimage.yml` | `appimage-ccache-<Qt version>-<sha>` | `...-<Qt version>-`, then `appimage-ccache-` |
@@ -62,8 +62,8 @@ main has saved anything. Each main run saves one new entry per key, and older on
 
 Each job sets `CCACHE_MAXSIZE` (a ceiling, on-disk compressed): test 400 MB x86 and 400 MB aarch64 (run 46182480696 used 0.2 and 0.1 GB), package 1.5 GB and 1.5 GB (the x86 one was at 100.4% of 0.8 GB with 2947 cleanups),
 helper aarch64 1.5 GB, helper Vulkan 800 MB, tarballs CUDA 1.5 GB, Vulkan 500 MB, CPU 500 MB, AppImage 400 MB (run 46182480822 used 0.17 GB). That is about
-9 GB of ccache, about 1.2 GB for Qt, CMake and libvips, and about 0.5 GB for the tool downloads (CMake about 50 MB each for
-cuda and cpu, CMake plus the Vulkan SDK for vulkan), which is one generation at the ceilings and fits the 10 GB limit only
+9 GB of ccache, about 1.2 GB for Qt, CMake and libvips, and about 0.9 GB for the tool downloads (CMake about 50 MB and ONNX Runtime's NuGet package about 130 MB each for
+cuda, vulkan and cpu, plus the Vulkan SDK for vulkan), which is one generation at the ceilings and fits the 10 GB limit only
 because real entries are smaller and the prune keeps one entry per prefix. The CUDA ceilings are provisional (1.5 GB until
 measured). After the first main runs, read the "Cache saved" sizes in the logs (or `gh cache list`) and trim the ceilings.
 The tool downloads sit in their own folder (`FUGUE_TOOLS_DIR`, default `~/.cache/fugue-package-helper/tools`; `/tools` in the

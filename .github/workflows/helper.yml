@@ -52,7 +52,8 @@ jobs:
         run: bash tests/pins.sh
 
       - name: Install the helper's build dependencies
-        run: pacman -S --noconfirm --needed base-devel ccache cmake shaderc spirv-headers vulkan-headers vulkan-icd-loader
+        # onnxruntime-cpu: the headers of image.reconstruct (packaging/PKGBUILD's makedepends_x86_64), so its code is compiled here too.
+        run: pacman -S --noconfirm --needed base-devel ccache cmake shaderc spirv-headers vulkan-headers vulkan-icd-loader onnxruntime-cpu
 
       - name: Restore the compiler cache
         uses: actions/cache/restore@v6
