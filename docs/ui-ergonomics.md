@@ -129,6 +129,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
   - **Right drag pans, a right click opens the node menu** (medium-high): the old viewer's RMB pan, and the Graph's right click is unchanged.
   - **Chrome on hover or focus only**, bottom left, 24u wide or more (high: the picture is the content; CompareView's zoom chips do the same). The photo overlay starts hidden at 50% (medium).
   - **Steps ease, drags do not** (medium-high): the old viewer damped everything (0.15 a frame); a damped drag lags the pointer, and the frame must show the numbers the render uses.
+  - **The cloud belongs to its photo** (owner, 2026-11-30): when the photo changes (another node or port linked, another picture or file, the node feeding it will run or runs), the face hides the cloud and shows Make 3D again; the camera numbers do not count. Nothing is deleted, so the same photo linked again (or an undo) shows the cloud at once.
 - Not done: a large viewport window, fly and walk modes, orbit around a clicked point, orthographic view (spec 14.6 says why).
 
 ### 2026-11-30 Node footer: what is known of a node's work, in words, at the bottom of its box (#758; owner's decisions of 2026-11-28 and the agent's, confidence per point, the owner's to overturn)

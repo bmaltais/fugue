@@ -21,6 +21,7 @@
 #include <atomic>
 
 #include "../test_paths.h"
+#include "canvas/widget_edit.h"
 #include "canvas_app.h"
 #include "../disk_pack.h"
 #include "../test_home_guard.h"
@@ -3312,6 +3313,71 @@ echo '{"outputs": {"text": "painted"}}'
         feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.625}, {"item", 2}, {"items", 4}});
         QCOMPARE(states(), (QStringList{"cached", "done", "running", "pending"}));
         QCOMPARE(r.runs->activeItem(), 2);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+    // A 3D view's face (spec 14.6): the cloud it made belongs to the photo it was made from. The camera numbers do not matter;
+    // another photo (a new link, another file, an upstream that will run) hides it, and the same photo again shows it.
+    void aNewPhotoHidesTheCloudAndTheOldPhotoBringsItBack() {
+        QTemporaryDir files;
+        const auto picture = [&](const QString &name) {
+            QImage image(32, 16, QImage::Format_RGB32);
+            image.fill(Qt::darkCyan);
+            const QString path = files.filePath(name);
+            image.save(path, "PNG");
+            return path;
+        };
+        const QString a = picture("a.png"), b = picture("b.png"), c = picture("c.png");
+        RunApp r(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "%1"}},
+            "b": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "%2"}},
+            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {"image": {"from": "a.image"}}}
+          }}, "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [0, 300]}, "view": {"pos": [400, 0]}}, "view": {"center": [300, 200], "zoom": 1}}})")
+                     .arg(a, b).toUtf8());
+        QVERIFY(r.app.open());
+        const QString run = r.runs->start();
+        QVERIFY(!run.isEmpty());
+        const auto event = [&](const char *kind, const QString &node, const QJsonObject &outputs = {}) {
+            emit r.service->event(run, QJsonObject{{"event", kind}, {"node", node}, {"outputs", outputs}});
+        };
+        const auto viewing = [&] { return r.role("view", NodeList::Viewport).toMap().contains("points"); };
+        QVERIFY(!viewing());
+        event("node.done", "a");
+        event("node.done", "view", {{"points", QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points.ply")}}}});
+        QVERIFY(viewing());
+
+        // (a) The camera is not the photo.
+        QVERIFY(r.app.model.setViewCamera("view", {{"azimuth", 25.0}}));
+        QVERIFY(viewing());
+        // (b) Another node feeds the photo; undo puts the old one back (c).
+        QVERIFY(r.app.model.connectPorts("b", "image", "view", "image"));
+        QVERIFY(!viewing());
+        r.app.model.undo();
+        QVERIFY(viewing());
+        // (c) Linking the first node again after the other one.
+        QVERIFY(r.app.model.connectPorts("b", "image", "view", "image"));
+        QVERIFY(!viewing());
+        QVERIFY(r.app.model.connectPorts("a", "image", "view", "image"));
+        QVERIFY(viewing());
+        // No photo: no cloud to show, and the cloud is not lost.
+        QVERIFY(r.app.model.disconnectInput("view", "image"));
+        QVERIFY(!viewing());
+        r.app.model.undo();
+        QVERIFY(viewing());
+        // Another file in the node that feeds it.
+        r.app.model.widgets()->setText("a", "file", c);
+        QVERIFY(!viewing());
+        r.app.model.undo();
+        QVERIFY(viewing());
+        // (d) The node that feeds the photo will run: its picture may change.
+        event("node.running", "a");
+        QVERIFY(!viewing());
+        event("node.done", "a");
+        QVERIFY(viewing());
+        // A run of the view makes the cloud of the photo it reads now.
+        QVERIFY(r.app.model.connectPorts("b", "image", "view", "image"));
+        QVERIFY(!viewing());
+        event("node.done", "view", {{"points", QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points2.ply")}}}});
+        QVERIFY(viewing());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 };

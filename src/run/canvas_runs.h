@@ -290,6 +290,9 @@ private:
         QString imagePath;     // the full image behind `thumbnail`, for Open, Copy and Save Image
         QVariantMap media;     // a video or sound result's player: type, url, label, width, height, duration, file
         QString points;        // a 3D view's last point cloud (spec 14.6): the fugue/points output's file, else empty
+        QString cloudSource;   // the photo that cloud was made from (spec 14.6): the link's "node.port" (path id), its picture's id
+        QString cloudPicture;  // (empty while not known: the first time it is, it is taken as the cloud's) and its file's path
+        QString cloudFile;
         QVariantMap compare;   // Compare Images: a, b, difference, composite ({url, source, width, height})
         bool live = false;     // `thumbnail` is a preview of the run going on now (9.4)
         QString text;          // a text, number or media label shown in the slot
@@ -353,6 +356,14 @@ private:
     static QString pictureId(const QString &thumbnailUrl);
     Picture cropSource(const QString &tab, const QString &node) const;
     Picture pictureOf(const QString &tab, const QString &from) const;
+    // The photo a 3D view reads now (spec 14.6): its link's source, the picture's id and the file of a Load Image there.
+    struct Photo {
+        QString source, picture, file;
+        bool stale = false; // the node feeding it will run (or runs): its picture may change
+    };
+    Photo photoOf(const QString &tab, const QString &node) const;
+    // Whether the cloud the view holds was made from the photo it reads now; adopts the picture's id the first time it is known.
+    static bool cloudMatches(NodeView &view, const Photo &now);
     void flushProgress();
     void setContext();
     void readNodes();
@@ -391,6 +402,7 @@ private:
         QString cropFrom;         // the path id of the node that feeds the followed input, if one does
         bool views = false;       // a 3D view (spec 14.6): an output of type fugue/points; its face is a viewport
         QString overlayFrom;      // and the path id of the node that feeds its image input: the photo over the view
+        QString overlayPort;      // and the output of that node the link comes from
         // The slot shows the picture arriving at an input of the node, not its own result.
         bool followsInput() const { return crops || !paintsOver.isEmpty(); }
     };

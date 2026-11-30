@@ -669,6 +669,27 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
     return {};
 }
 
+CanvasRuns::Photo CanvasRuns::photoOf(const QString &tab, const QString &node) const {
+    const NodeInfo info = m_nodeInfo.value(node);
+    Photo photo;
+    if (info.overlayFrom.isEmpty())
+        return photo;
+    photo.source = info.overlayFrom + QLatin1Char('.') + info.overlayPort;
+    photo.picture = pictureOf(tab, info.overlayFrom).id;
+    photo.file = m_nodeInfo.value(info.overlayFrom).imageFile;
+    const QString feeding = aggregate(m_tabs.value(tab).nodes.value(info.overlayFrom));
+    photo.stale = feeding == QLatin1String("stale") || feeding == QLatin1String("running");
+    return photo;
+}
+
+bool CanvasRuns::cloudMatches(NodeView &view, const Photo &now) {
+    if (view.cloudSource != now.source || view.cloudFile != now.file || now.stale)
+        return false;
+    if (view.cloudPicture.isEmpty())
+        view.cloudPicture = now.picture; // a cloud read from the cache before the photo's picture was known
+    return view.cloudPicture == now.picture || now.picture.isEmpty();
+}
+
 void CanvasRuns::show(const QString &tab, const QString &node) {
     if (tab != m_shownTab)
         return;
@@ -685,7 +706,20 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     const QString row = rowFor(node);
     if (row.isEmpty())
         return;
-    const NodeView view = m_tabs.value(tab).nodes.value(node);
+    bool cloudHidden = false;
+    const NodeView view = [&] {
+        NodeView found = m_tabs.value(tab).nodes.value(node);
+        // A 3D view whose photo is not the one its cloud was made from has no cloud to show: Make 3D comes back (spec 14.6).
+        // The cloud is kept, so the same photo linked again shows it.
+        if (!found.points.isEmpty() && m_nodeInfo.value(node).views) {
+            NodeView &kept = m_tabs[tab].nodes[node];
+            if (!cloudMatches(kept, photoOf(tab, node))) {
+                found.points.clear();
+                cloudHidden = true;
+            }
+        }
+        return found;
+    }();
     QVariantMap state{{"state", aggregate(view)}, {"progress", progressOf(view)}, {"seconds", view.seconds},
                       {"error", view.error},      {"warnings", view.warnings}, {"values", view.values}, {"texts", view.texts}, {"textKey", view.textKey},
                       {"notice", view.notice},    {"errorDetail", view.errorDetail}, {"errorPack", view.pack}, {"runsOn", view.runsOn}};
@@ -776,6 +810,11 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         text(tr("No result yet"), 0.5, true);
     else if (info.views)
         text(tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
+    if (cloudHidden) {
+        for (const char *key : {"thumbnail", "thumbnailAspect", "thumbnailSize", "thumbnailInfo", "thumbnailFile"})
+            state.remove(QLatin1String(key));
+        text(tr("No point cloud yet"), 0.75, true);
+    }
     // A 3D view (spec 14.6): its viewport, once it made a cloud, with the photo at its image input for the overlay.
     if (info.picture && info.views && !view.points.isEmpty())
         state.insert("viewport", QVariantMap{{"points", view.points}, {"overlay", pictureOf(tab, info.overlayFrom).thumbnail}});
@@ -1157,6 +1196,12 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 const QJsonObject outputs = event.value("outputs").toObject();
                 // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
                 view.points.clear();
+                {
+                    const Photo photo = photoOf(tab, top);
+                    view.cloudSource = photo.source;
+                    view.cloudPicture = photo.picture;
+                    view.cloudFile = photo.file;
+                }
                 for (auto it = outputs.begin(); it != outputs.end(); ++it)
                     if (it.value().toObject().value("data").toString() == QLatin1String("fugue/points")) {
                         view.points = it.value().toObject().value("path").toString();
@@ -1628,8 +1673,10 @@ void CanvasRuns::readNodes() {
                     if (input.type.type.id != QLatin1String("image"))
                         continue;
                     const InputValue image = it->inputs.value(input.name);
-                    if (image.kind() == InputValue::Kind::Link)
+                    if (image.kind() == InputValue::Kind::Link) {
                         info.overlayFrom = keyFor(image.from().node);
+                        info.overlayPort = image.from().port;
+                    }
                     break;
                 }
             }
@@ -1695,7 +1742,8 @@ void CanvasRuns::refreshInputs() {
             // A picture shown or hidden (the mode, the node's override): its slot comes or goes (#263).
             const bool pictureChanged = before.value(node).picture != m_nodeInfo.value(node).picture;
             if (!before.contains(node) || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom
-                || before.value(node).overlayFrom != m_nodeInfo.value(node).overlayFrom || pictureChanged)
+                || before.value(node).overlayFrom != m_nodeInfo.value(node).overlayFrom
+                || before.value(node).overlayPort != m_nodeInfo.value(node).overlayPort || pictureChanged)
                 show(m_shownTab, node);
             if (pictureChanged)
                 requestInputPreview(node);
