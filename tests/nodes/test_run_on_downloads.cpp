@@ -265,6 +265,44 @@ private slots:
         QVERIFY(namesFor(made.needs, "sample_back").contains("qwen_2.5_vl_7b_fp8_scaled.safetensors"));
     }
 
+    // The family is read from a file's name here and from its header in the helper. A Qwen-Image file whose name also matches an earlier
+    // rule (here Krea 2) is still one whose edit sample reads the text encoder, so the pod is asked for it: else the job fails with
+    // model_missing after the other downloads.
+    void aQwenImageFileNamedLikeAnotherFamilyStillReadsItsTextEncoder() {
+        Rig rig;
+        QString text = QString::fromUtf8(QJsonDocument(templateJson(QStringLiteral("camera-angles"))).toJson());
+        text.replace(QStringLiteral("qwen-image-edit-2511-Q4_K_M.gguf"), QStringLiteral("qwen-image-edit-krea2-Q4_K_M.gguf"));
+        QJsonObject json = QJsonDocument::fromJson(text.toUtf8()).object();
+        QJsonObject graph = json.value("graph").toObject();
+        QJsonObject nodes = graph.value("nodes").toObject();
+        QJsonObject sample = nodes.value("sample_back").toObject();
+        sample.insert("provider", pod);
+        nodes.insert("sample_back", sample);
+        graph.insert("nodes", nodes);
+        json.insert("graph", graph);
+        const Planned made = plan(rig, loaded(json), QStringLiteral("camera-angles"));
+        QVERIFY(namesFor(made.needs, "sample_back").contains("qwen-image-edit-krea2-Q4_K_M.gguf"));
+        QVERIFY(namesFor(made.needs, "sample_back").contains("qwen_2.5_vl_7b_fp8_scaled.safetensors"));
+    }
+
+    // A stage the check says fails reads nothing on the pod either: preRunRefusals does not ask for what only it reads (as modelReaders).
+    void aFailingStageIsNotAskedForFilesOnThePod() {
+        Rig rig;
+        const Document document = kreaSamplerOnPod();
+        const CompiledGraph graph = compiled(document, rig.registry);
+        RunOptions options;
+        options.workflow = fugue_test::sourceDir() + QStringLiteral("/templates/krea2-turbo-style-reference/workflow.fugue");
+        GraphCheck check = checkGraph(graph, rig.environment(), options);
+        const auto hasNot = [](const QString &, const QJsonObject &) { return HostHas::Lacks; };
+        QList<HostModelNeed> lacking;
+        preRunRefusals(graph, check, rig.registry, {}, hasNot, {}, nullptr, nullptr, &lacking);
+        QVERIFY(!lacking.isEmpty()); // the Sampler would run: it needs its files
+        check.states.insert("style/sample", NodeState::Error);
+        lacking.clear();
+        preRunRefusals(graph, check, rig.registry, {}, hasNot, {}, nullptr, nullptr, &lacking);
+        QVERIFY(lacking.isEmpty());
+    }
+
     // A stage the check says will not run (here: its style picture is not found, so Load Image fails and all after it are skipped) reads
     // nothing, here or on the pod: it does not count as a reader on this computer for want of a pin.
     void aStageThatWillNotRunReadsNothing() {
