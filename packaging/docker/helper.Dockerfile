@@ -38,9 +38,10 @@ RUN apt-get update -qq \
  && chown -R fugue:fugue /workspace
 COPY --from=helper /dist/fugue-helper-cuda /usr/local/bin/fugue-helper-cuda
 COPY --from=helper /dist/licenses /usr/share/doc/fugue-helper/licenses
-COPY packaging/docker/helper-entrypoint.sh /usr/local/bin/fugue-helper-entrypoint
 # A libgomp-less or driver-less start fails here, at build time, not on a rented GPU.
+# (Only the binary matters to this check, so it sits before the entrypoint: an entrypoint edit rebuilds the layers below it, not this one.)
 RUN ! env -u LD_LIBRARY_PATH ldd /usr/local/bin/fugue-helper-cuda | grep 'not found' | grep -v libcuda.so.1
+COPY packaging/docker/helper-entrypoint.sh /usr/local/bin/fugue-helper-entrypoint
 
 LABEL org.opencontainers.image.source="https://github.com/bmaltais/fugue" \
       org.opencontainers.image.description="fugue-helper (CUDA): Fugue's generation helper, serving over HTTP" \
