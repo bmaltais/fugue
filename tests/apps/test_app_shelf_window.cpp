@@ -13,6 +13,7 @@
 #include "../test_paths.h"
 #include "../test_shard.h"
 #include "../canvas/canvas_app.h"
+#include "../idle_frames.h"
 #include "apps/app_shelf.h"
 #include "apps/app_window.h"
 #include "run/canvas_runs.h"
@@ -45,33 +46,6 @@ void saveGrab(QQuickWindow *window, const QString &name) {
 }
 
 QQuickItem *find(QQuickWindow *window, const QString &name) { return shown(window->contentItem(), name); }
-
-// The performance budget's measure: the window is let to settle (no frame swapped for 300 ms; -1 if it never does within 10 s), then the
-// frames it swaps in the next 500 ms are counted. Polled in 50 ms steps, not in fixed 500 ms windows.
-int framesOnceSettled(QQuickWindow *window) {
-    int frames = 0;
-    const auto connection = QObject::connect(window, &QQuickWindow::frameSwapped, window, [&frames] { ++frames; });
-    QElapsedTimer quietFor;
-    quietFor.start();
-    int seen = 0;
-    bool settled = false;
-    for (int waited = 0; waited < 10000 && !settled; waited += 50) {
-        QTest::qWait(50);
-        if (frames != seen) {
-            seen = frames;
-            quietFor.restart();
-        }
-        settled = quietFor.elapsed() >= 300;
-    }
-    int result = -1;
-    if (settled) {
-        frames = 0;
-        QTest::qWait(500);
-        result = frames;
-    }
-    QObject::disconnect(connection);
-    return result;
-}
 
 // Taps the item of this name once it is where it will stay: a control made just now is placed over the next frames (the grid
 // learns its width). Found again each time, as the window may make it again meanwhile.
@@ -193,7 +167,7 @@ class TestAppShelfWindow : public QObject {
         QTRY_VERIFY(find(app.window, "appShelfGrid"));
         find(app.window, "appShelfGrid")->forceActiveFocus(); // the search field's blinking cursor is a frame of its own
         QTest::mouseMove(app.window, QPoint(5, 5));
-        const int frames = framesOnceSettled(app.window);
+        const int frames = test_support::framesOnceSettled(app.window);
         QVERIFY2(frames >= 0, "the shelf never stopped drawing");
         QCOMPARE(frames, 0);
         qDeleteAll(app.engine.rootObjects());

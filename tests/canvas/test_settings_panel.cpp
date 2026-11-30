@@ -415,13 +415,8 @@ private slots:
 
     // The performance budget (docs/canvas-look.md 20.17, #467): Settings, settled on its Theme page (sliders, switches, choosers), swaps
     // no frame, in the Calm and the Flat look.
-    void anIdleSettingsWindowDoesNotRedraw_data() {
-        QTest::addColumn<QString>("preset");
-        QTest::newRow("calm") << "calm";
-        QTest::newRow("flat") << "flat";
-    }
-    void anIdleSettingsWindowDoesNotRedraw() {
-        QFETCH(QString, preset);
+private:
+    void idleSettingsWindowDoesNotRedraw(const QString &preset) {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QCOMPARE(app.settings.applyLookPreset(preset), QString());
@@ -446,6 +441,11 @@ private slots:
         disconnect(connection);
         QCOMPARE(frames, 0);
     }
+
+private slots:
+    // One function per look (not a data row), so the two are separate shards.
+    void anIdleSettingsWindowDoesNotRedrawCalm() { idleSettingsWindowDoesNotRedraw("calm"); }
+    void anIdleSettingsWindowDoesNotRedrawFlat() { idleSettingsWindowDoesNotRedraw("flat"); }
 
     // The page list is alphabetical by title, opens on General, and Up and Down walk it in that order.
     void thePagesAreAlphabeticalAndOpenOnGeneral() {

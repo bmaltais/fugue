@@ -11,6 +11,7 @@
 
 #include "../canvas/canvas_app.h"
 #include "../window_grab.h"
+#include "../idle_frames.h"
 #include "../test_shard.h"
 
 using namespace canvas_test;
@@ -31,33 +32,18 @@ QRectF sceneRect(QQuickItem *item) { return QRectF(item->mapToScene(QPointF(0, 0
 // The Calm look: the window tests' fixture has no gap between cards, these tests measure it.
 void calm(App &app) { QCOMPARE(app.settings.applyLookPreset("calm"), QString()); }
 
-// The performance budget's measure: the window is let to settle (no frame swapped for 300 ms; -1 if it never does within 10 s), then the
-// frames it swaps in the next 500 ms are counted. Polled in 50 ms steps, not in fixed 500 ms windows.
-int framesOnceSettled(QQuickWindow *window) {
-    int frames = 0;
-    const auto connection = QObject::connect(window, &QQuickWindow::frameSwapped, window, [&frames] { ++frames; });
-    QElapsedTimer quietFor;
-    quietFor.start();
-    int seen = 0;
-    bool settled = false;
-    for (int waited = 0; waited < 10000 && !settled; waited += 50) {
-        QTest::qWait(50);
-        if (frames != seen) {
-            seen = frames;
-            quietFor.restart();
-        }
-        settled = quietFor.elapsed() >= 300;
-    }
-    int result = -1;
-    if (settled) {
-        frames = 0;
-        QTest::qWait(500);
-        result = frames;
-    }
-    QObject::disconnect(connection);
-    return result;
+// The rounded items larger than `limit` across, shown or not. The software renderer, the one offscreen tests have, draws a rounded
+// Rectangle through a corner pixmap of (2 x radius) squared and makes it for a hidden one too: the Canvas area's hidden brush rings,
+// 19000 px across over an empty view, were 4 GB of pixmaps and 1.7 s in the frame after the area opened (#796).
+QStringList hugeRoundedItems(QQuickItem *from, qreal limit) {
+    QStringList found;
+    const QVariant radius = from->property("radius");
+    if (radius.isValid() && radius.toDouble() * 2 > limit)
+        found << QStringLiteral("%1 '%2' radius %3").arg(from->metaObject()->className(), from->objectName()).arg(radius.toDouble());
+    for (QQuickItem *child : from->childItems())
+        found << hugeRoundedItems(child, limit);
+    return found;
 }
-
 
 } // namespace
 
@@ -74,9 +60,10 @@ class TestPanelsKitWindow : public QObject {
         QTRY_VERIFY(named(app, "areaHost"));
         app.canvas->forceActiveFocus(); // a field's blinking cursor is a frame of its own
         QTest::mouseMove(app.window, QPoint(500, 500));
-        const int frames = framesOnceSettled(app.window);
+        const int frames = test_support::framesOnceSettled(app.window);
         QVERIFY2(frames >= 0, "the window never stopped drawing");
         QCOMPARE(frames, 0);
+        QCOMPARE(hugeRoundedItems(app.window->contentItem(), 4096), QStringList());
     }
 
 private slots:
