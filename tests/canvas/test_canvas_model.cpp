@@ -186,16 +186,24 @@ private slots:
         canvas.setDocument(document(cropDoc));
         const auto rect = [&] { return canvas.cropRect("crop"); };
         const auto text = [&](const char *name) { return canvas.document().graph.nodes.value("crop").inputs.value(name).literal().toString(); };
+        // The reset comes on the next pass of the event loop, never inside setRunState (the run layer calls it inside its loops).
+        const auto see = [&](const QVariantMap &state) {
+            canvas.setRunState("crop", state);
+            QCoreApplication::processEvents();
+        };
         // The first picture it sees leaves the frame and the file alone (no step).
-        canvas.setRunState("crop", shown("aaa", 200, 100));
+        see(shown("aaa", 200, 100));
         QCOMPARE(rect().value("width").toInt(), 40);
         QVERIFY(!canvas.canUndo());
         // The same picture again (a cache hit), also at another time: kept.
-        canvas.setRunState("crop", shown("aaa", 200, 100));
+        see(shown("aaa", 200, 100));
         QCOMPARE(rect().value("width").toInt(), 40);
         // A new picture, the same size: reset to all of it, in one step.
         const int steps = canvas.undoStack()->count();
         canvas.setRunState("crop", shown("bbb", 200, 100));
+        QCOMPARE(canvas.undoStack()->count(), steps);
+        QCOMPARE(rect().value("width").toInt(), 40);
+        QCoreApplication::processEvents();
         QCOMPARE(rect().value("x").toInt(), 0);
         QCOMPARE(rect().value("y").toInt(), 0);
         QCOMPARE(rect().value("width").toInt(), 200);
@@ -206,17 +214,23 @@ private slots:
         canvas.undo();
         QCOMPARE(rect().value("width").toInt(), 40);
         // A person frames the new picture: the frame is kept for it, and reset for the next.
-        canvas.setRunState("crop", shown("ccc", 300, 300));
+        see(shown("ccc", 300, 300));
         QCOMPARE(rect().value("width").toInt(), 300);
         QVERIFY(canvas.setCropRect("crop", {{"x", 5}, {"width", 50}}));
         QCOMPARE(text("source"), QString("ccc"));
-        canvas.setRunState("crop", shown("ccc", 300, 300));
+        see(shown("ccc", 300, 300));
         QCOMPARE(rect().value("width").toInt(), 50);
         // A live frame has no identity and never resets.
         QVariantMap live = shown("ddd", 64, 64);
         live.remove("thumbnailId");
-        canvas.setRunState("crop", live);
+        see(live);
         QCOMPARE(rect().value("width").toInt(), 50);
+        // A reset still to come is dropped when another document replaces this one first.
+        canvas.setRunState("crop", shown("eee", 80, 80));
+        canvas.setDocument(document(cropDoc));
+        QCoreApplication::processEvents();
+        QCOMPARE(rect().value("width").toInt(), 40);
+        QVERIFY(!canvas.canUndo());
     }
 
     // The manifest's description reaches the port map, for the hover help on a node's row (#hover).
