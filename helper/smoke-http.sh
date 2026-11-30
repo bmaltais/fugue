@@ -167,6 +167,28 @@ status="$(curl -s "${auth[@]}" -X POST -d "{\"job\":\"$job\"}" "$url/status")"
 check "the right sha256 passes the models stage" no "$(python3 -c 'import json,sys; e=json.loads(sys.argv[1]).get("error"); print("yes" if e and e["code"]=="model_missing" else "no")' "$status")"
 check "the hash is kept for a restart" "$good" "$(python3 -c 'import json,sys; print(next(iter(json.load(open(sys.argv[1])).values()))["sha256"])' "$work/state/fugue/model-hashes.json")"
 
+# A text encoder the stage does not read and the host lacks is stood in for (helper/src/stage_reads.h), not refused: a decode, and a sample
+# with no reference images, go on to the engine (and fail there on the 1000 zero bytes of the VAE, not with model_missing). A sample with
+# reference images (an edit) may read it, so it is refused with model_missing before the engine opens anything.
+llm='{"name":"absent-llm.safetensors","size":5000,"sha256":"sha256:'"$bad"'"}'
+ref1="$(python3 -c 'import base64, struct, zlib
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\0\xff")) + chunk(b"IEND", b"")
+print(base64.b64encode(png).decode())')"
+noencoder() { # capability, extra params, input json -> the job's error code ("none" when it has none)
+  local id st
+  id="$(curl -s "${auth[@]}" -X POST -d "{\"capability\":\"$1\",\"params\":{\"width\":8,\"height\":8$2,\"context\":{\"vae_path\":{\"name\":\"small.safetensors\",\"size\":1000},\"llm_path\":$llm}},\"inputs\":$3}" "$url/submit" | python3 -c 'import json,sys; print(json.load(sys.stdin)["job"])')"
+  for _ in $(seq 50); do
+    st="$(curl -s "${auth[@]}" -X POST -d "{\"job\":\"$id\"}" "$url/status")"
+    [[ $(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["state"])' "$st") == error ]] && break; sleep 0.1
+  done
+  python3 -c 'import json,sys; e=json.loads(sys.argv[1]).get("error"); print(e["code"] if e else "none")' "$st"
+}
+latent='{"latent":{"data":"AAAA","format":"latent"}}'
+check "a decode with no text encoder on the host is not refused for it" no "$([[ $(noencoder latent.decode "" "$latent") == model_missing ]] && echo yes || echo no)"
+check "a sample without reference images is not refused for it" no "$([[ $(noencoder latent.sample "" '{"conditioning":{"data":"AAAA","format":"conditioning"}}') == model_missing ]] && echo yes || echo no)"
+check "an edit sample with no text encoder on the host: model_missing" model_missing "$(noencoder latent.sample ",\"ref_images\":[{\"data\":\"$ref1\",\"format\":\"png\"}]" '{"conditioning":{"data":"AAAA","format":"conditioning"}}')"
+
 # A mask is read and checked before any model loads: one of another size than the request and one
 # that is no image are input_invalid. (A mask on a video model and an inpaint model without its
 # picture need a loaded model: helper/README.md, "Moving the pin".)

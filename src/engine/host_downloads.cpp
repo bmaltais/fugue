@@ -580,7 +580,14 @@ SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &doc
     SourceLookup lookup;
     // The hash of a file here: remembered by path, size and time, so only a file never hashed is read (a 7 GB file takes about half a minute once).
     const auto store = hashes ? std::shared_ptr<FileHashes>() : std::make_shared<FileHashes>(FileHashes::defaultPath());
-    lookup.localHash = [hashes, store](const QString &path) { return (hashes ? hashes : store.get())->hash(path); };
+    // Our own store (the CLI's) is saved after each file, as the check of a model list does: else the next run reads the same file again. A caller's
+    // store (the run service's) is saved by the caller.
+    lookup.localHash = [hashes, store](const QString &path) {
+        const QString hash = (hashes ? hashes : store.get())->hash(path);
+        if (store && !hash.isEmpty())
+            store->save();
+        return hash;
+    };
     lookup.loadKnown = [registry] { return knownModelSources(registry); };
     lookup.documentModels = documentModels;
     const auto library = std::make_shared<ModelLibrary>(ModelLibrary::current(registry));

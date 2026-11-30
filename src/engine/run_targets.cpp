@@ -1,6 +1,7 @@
 #include "engine/run_targets.h"
 
 #include <QEventLoop>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
 
@@ -278,9 +279,13 @@ fugue_helper::StageFacts stageFacts(const CompiledGraph &graph, const Registry &
         const QString resource = handle.value(QStringLiteral("resource")).toString();
         if (resource != QLatin1String("fugue/diffusion-model") && resource != QLatin1String("fugue/model"))
             continue;
-        const QString family = modelFamily(resource, handle.value(QStringLiteral("name")).toString());
-        if (family.isEmpty())
-            return facts; // not known: it reads it
+        const QString name = handle.value(QStringLiteral("name")).toString();
+        const QString family = modelFamily(resource, name);
+        // The helper reads the family from the header, not the name, and the first rule that matches a name wins here: a file named for
+        // Qwen-Image or MOSS-Image as well as another family ("qwen-image-krea2") is taken for one that reads it, as an unknown one is.
+        static const QRegularExpression named(QStringLiteral("qwen[-_ ]?image|moss"), QRegularExpression::CaseInsensitiveOption);
+        if (family.isEmpty() || named.match(name).hasMatch())
+            return facts; // not known, or not sure: it reads it
         known = true;
         qwen |= family == QLatin1String("Qwen-Image");
     }
@@ -512,13 +517,14 @@ Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const
     QSet<QString> refusedNodes;
     for (const Error &error : refused)
         refusedNodes.insert(error.node);
-    // A node whose target is down is refused already; one whose result is cached sends nothing, so needs nothing on the host.
+    // A node whose target is down is refused already; one whose result is cached sends nothing, so needs nothing on the host. One that
+    // fails or is skipped never sends a job either (modelReaders drops it too), so a file only it reads is not asked for.
     QMap<QString, QString> pins = check.pins;
     for (const QString &node : std::as_const(refusedNodes))
         pins.remove(node);
     for (auto it = pins.begin(); it != pins.end();) {
         const NodeState state = check.states.value(it.key(), NodeState::Stale);
-        it = (state == NodeState::Stale || state == NodeState::Error) ? std::next(it) : pins.erase(it);
+        it = state == NodeState::Stale ? std::next(it) : pins.erase(it);
     }
     const QList<HostModelNeed> needs = hostModelNeeds(graph, registry, pins);
     if (needs.isEmpty())
