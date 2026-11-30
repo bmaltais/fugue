@@ -497,6 +497,16 @@ public:
         std::lock_guard<std::mutex> lock(m_hookMutex);
         m_roomHook = std::move(hook);
     }
+    // Which upload parts are owned (by sha256): asked by the sweep of orphan parts, which leaves an owned `up-<sha>.part` alone. Under its own
+    // mutex, as the room hook is, so clearing it (the owner's destructor) waits for a call in progress.
+    void setPartOwner(std::function<bool(const std::string &)> owner) {
+        std::lock_guard<std::mutex> lock(m_ownerMutex);
+        m_partOwner = std::move(owner);
+    }
+    bool partOwned(const std::string &stem) {
+        std::lock_guard<std::mutex> lock(m_ownerMutex);
+        return m_partOwner && stem.compare(0, 3, "up-") == 0 && m_partOwner(stem.substr(3));
+    }
     // Runs the hook: what `models` and `fetch_status` do before they tell the room, so a quiet upload's room is not hidden until the next begin.
     void refreshRoom() {
         std::lock_guard<std::mutex> lock(m_hookMutex);
@@ -531,6 +541,8 @@ public:
         }
         if (::unlink(from.c_str()) != 0) {
             const int why = errno;
+            if (why == ENOENT)
+                return 0; // `from` is gone already (another name for the file went): `to` is the only name now, and stays
             ::unlink(to.c_str());
             return why;
         }
@@ -767,6 +779,15 @@ private:
         if (m_manifest.erase(name))
             saveManifest();
     }
+    // Forgets `name` only while the manifest still says it is this content (another fetch may have replaced the entry since).
+    void forgetIf(const std::string &name, const std::string &sha, uint64_t size) {
+        std::lock_guard<std::mutex> lock(m_manifestMutex);
+        const auto entry = m_manifest.find(name);
+        if (entry != m_manifest.end() && entry->second.first == sha && entry->second.second == size) {
+            m_manifest.erase(entry);
+            saveManifest();
+        }
+    }
 
     // The bytes of the cache's files, walked once at start; then kept by the receiver and by removeFile.
     uint64_t walkBytes() const {
@@ -816,7 +837,7 @@ private:
             const std::string stem = it->path().stem().string();
             std::error_code e2;
             const auto age = fs::file_time_type::clock::now() - it->last_write_time(e2);
-            if (it->path().extension() == ".part" && !active.count(stem) && !e2 && age > limit)
+            if (it->path().extension() == ".part" && !active.count(stem) && !e2 && age > limit && !partOwned(stem))
                 removeFile(it->path());
         }
     }
@@ -910,11 +931,13 @@ private:
             for (const Evictable &each : toRead) {
                 if (m_busy && m_busy())
                     return false; // a job started meanwhile: its files are in use
-                std::string sha = hashOfFile(each.path);
+                const std::string sha = hashOfFile(each.path);
+                if (sha.empty())
+                    continue; // not read (too many open files, no permission): that is no proof it is another file; it is not removed now, nor forgotten
                 struct stat st {};
-                if (sha.empty() || sha != each.sha || ::stat(each.path.c_str(), &st) != 0 || static_cast<uint64_t>(st.st_size) != each.size ||
+                if (sha != each.sha || ::stat(each.path.c_str(), &st) != 0 || static_cast<uint64_t>(st.st_size) != each.size ||
                     static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec != each.mtime) {
-                    forget(each.name); // not what was fetched: not ours, left where it is
+                    forgetIf(each.name, each.sha, each.size); // not what was fetched: not ours, left where it is
                     continue;
                 }
                 verified[each.name] = {each.size, each.atime, each.mtime, each.sha};
@@ -1360,6 +1383,8 @@ private:
     std::atomic<uint64_t> m_used{0};
     std::atomic<uint64_t> m_reserved{0}; // bytes the open downloads and uploads still have to write (freeBytes counts them as taken)
     std::mutex m_hookMutex;
+    std::mutex m_ownerMutex;
+    std::function<bool(const std::string &)> m_partOwner;
     std::function<void()> m_roomHook;
     std::mutex m_placeMutex;             // the check and the rename of a file without RENAME_NOREPLACE are one step
     std::mutex m_roomMutex;              // makeRoom and the reservation that follows are one step

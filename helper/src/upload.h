@@ -110,34 +110,40 @@ inline bool hashFilePrefix(const fs::path &path, uint64_t size, Sha256 &hash, st
 }
 
 // The hash of a part kept from an earlier upload, taken in the background: a begin that has to read many GB again would pass the
-// RunPod proxy's limit of about 100 s a request. A begin asks `poll`, which starts the read and answers "hashing" (the same for each ask
-// until it has ended), then hands the hash over; the client asks again after a short wait. The first ask never answers at once.
+// RunPod proxy's limit of about 100 s a request. A begin asks `poll`, which starts the read (the first ask never answers at once) and says
+// "hashing" until it has ended; `take` then hands the hash over, once, to exactly one caller. The client asks again after a short wait.
+// A finished result nobody asks for within kKept is dropped, and its thread joined.
 class PartHasher {
 public:
+    enum class State { Hashing, Ready, Failed };
+
     PartHasher() = default;
     PartHasher(const PartHasher &) = delete;
     PartHasher &operator=(const PartHasher &) = delete;
     ~PartHasher() {
-        std::map<std::string, Entry> all;
+        std::vector<Entry> all;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            all.swap(m_entries);
+            for (auto &[key, entry] : m_entries)
+                all.push_back(std::move(entry));
+            m_entries.clear();
         }
-        for (auto &[key, entry] : all)
+        for (Entry &entry : all)
             end(entry);
     }
 
-    // The first `size` bytes of `path`, under `key`. True while they are being read (`hashed`: how many so far); false once read, with
-    // `ok` whether the file was whole and `hash` its hash (handed over once). A read begun for another size is dropped and begun again.
-    bool poll(const std::string &key, const fs::path &path, uint64_t size, uint64_t &hashed, bool &ok, Sha256 &hash) {
-        Entry stale;
-        std::shared_ptr<Job> job;
-        bool started = false;
+    // The first `size` bytes of `path`, under `key`: starts the read when none is under way for that size (one for another size is dropped).
+    // Hashing: still being read (`hashed` bytes so far). Ready: it was read whole, `take` it. Failed: the file was not whole or not readable
+    // (said once; the entry is gone).
+    State poll(const std::string &key, const fs::path &path, uint64_t size, uint64_t &hashed) {
+        std::vector<Entry> gone;
+        State state = State::Hashing;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            reap(gone);
             auto found = m_entries.find(key);
-            if (found != m_entries.end() && found->second.job->size != size) {
-                stale = std::move(found->second);
+            if (found != m_entries.end() && (found->second.job->size != size || found->second.job->outcome == Outcome::Cancelled)) {
+                gone.push_back(std::move(found->second));
                 m_entries.erase(found);
                 found = m_entries.end();
             }
@@ -146,23 +152,71 @@ public:
                 entry.job = std::make_shared<Job>();
                 entry.job->size = size;
                 entry.thread = std::thread([job = entry.job, path] {
-                    job->ok = hashFilePrefix(path, job->size, job->hash, &job->done, &job->cancel);
-                    job->finished = true;
+                    const bool ok = hashFilePrefix(path, job->size, job->hash, &job->done, &job->cancel);
+                    job->outcome = job->cancel ? Outcome::Cancelled : ok ? Outcome::Ok : Outcome::Failed;
                 });
-                found = m_entries.emplace(key, std::move(entry)).first;
-                started = true;
+                entry.used = std::chrono::steady_clock::now();
+                m_entries.emplace(key, std::move(entry));
+                hashed = 0;
+            } else {
+                found->second.used = std::chrono::steady_clock::now();
+                const Outcome outcome = found->second.job->outcome;
+                hashed = std::min<uint64_t>(found->second.job->done.load(), size);
+                if (outcome == Outcome::Ok) {
+                    state = State::Ready;
+                } else if (outcome == Outcome::Failed) {
+                    state = State::Failed;
+                    gone.push_back(std::move(found->second));
+                    m_entries.erase(found);
+                }
             }
-            job = found->second.job;
         }
-        end(stale);
-        if (started || !job->finished) {
-            hashed = std::min<uint64_t>(job->done.load(), size);
-            return true;
+        for (Entry &entry : gone)
+            end(entry);
+        return state;
+    }
+    // The hash of a read that is Ready, for one caller: the entry is removed in the same step, so a second `take` finds nothing (false).
+    bool take(const std::string &key, uint64_t size, Sha256 &hash) {
+        Entry entry;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto found = m_entries.find(key);
+            if (found == m_entries.end() || found->second.job->size != size || found->second.job->outcome != Outcome::Ok)
+                return false;
+            entry = std::move(found->second);
+            m_entries.erase(found);
         }
-        forget(key); // handed over once: a begin that fails later reads the part again
-        ok = job->ok;
-        hash = std::move(job->hash);
-        return false;
+        hash = std::move(entry.job->hash);
+        end(entry);
+        return true;
+    }
+    // A hash taken and not used (the begin that took it was refused): kept for the next begin of the same part.
+    void put(const std::string &key, uint64_t size, Sha256 &&hash) {
+        Entry entry;
+        entry.job = std::make_shared<Job>();
+        entry.job->size = size;
+        entry.job->done = size;
+        entry.job->hash = std::move(hash);
+        entry.job->outcome = Outcome::Ok;
+        entry.used = std::chrono::steady_clock::now();
+        std::vector<Entry> gone;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            reap(gone);
+            auto old = m_entries.find(key);
+            if (old != m_entries.end()) {
+                gone.push_back(std::move(old->second));
+                m_entries.erase(old);
+            }
+            m_entries.emplace(key, std::move(entry));
+        }
+        for (Entry &each : gone)
+            end(each);
+    }
+    // A read is under way or kept for `key`.
+    bool has(const std::string &key) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_entries.count(key) > 0;
     }
     // The read for `key` is not wanted (its upload began, ended or was cancelled, or its part was removed).
     void forget(const std::string &key) {
@@ -179,18 +233,32 @@ public:
     }
 
 private:
+    static constexpr std::chrono::minutes kKept{5};
+    enum class Outcome { Running, Ok, Failed, Cancelled };
     struct Job {
         uint64_t size = 0;
         std::atomic<uint64_t> done{0};
         std::atomic<bool> cancel{false};
-        std::atomic<bool> finished{false};
-        bool ok = false; // set before `finished`
-        Sha256 hash;
+        std::atomic<Outcome> outcome{Outcome::Running};
+        Sha256 hash; // written by the thread before `outcome` is set
     };
     struct Entry {
         std::shared_ptr<Job> job;
         std::thread thread;
+        std::chrono::steady_clock::time_point used;
     };
+    // Under m_mutex: the finished entries nobody has asked for lately are moved to `gone`, to be joined after the lock is let go.
+    void reap(std::vector<Entry> &gone) {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = m_entries.begin(); it != m_entries.end();) {
+            if (it->second.job->outcome != Outcome::Running && now - it->second.used > kKept) {
+                gone.push_back(std::move(it->second));
+                it = m_entries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     static void end(Entry &entry) {
         if (!entry.job)
             return;
@@ -290,12 +358,12 @@ public:
                 m_hasher.forget(sha);
             } else {
                 uint64_t hashed = 0;
-                bool ok = false;
-                if (m_hasher.poll(sha, part, have, hashed, ok, upload->hash))
-                    return {{"id", sha}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};
-                if (!ok) {
+                const PartHasher::State state = m_hasher.poll(sha, part, have, hashed);
+                if (state == PartHasher::State::Failed) { // not readable whole: it is not trusted
                     upload->hash = Sha256();
                     have = 0;
+                } else if (state == PartHasher::State::Hashing || !m_hasher.take(sha, have, upload->hash)) {
+                    return {{"id", sha}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};
                 }
             }
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -317,7 +385,6 @@ public:
                                                  " free; the blobs that jobs use are kept)");
             m_reserved += size - have;
             m_uploads[sha] = upload;
-            m_hasher.forget(sha);
             return {{"id", sha}, {"state", "receiving"}, {"received", have}, {"size", size}, {"chunk_most", m_config.chunkMost}};
         }
     }
@@ -424,6 +491,7 @@ public:
         const std::optional<std::string> id = text(body, "id");
         if (!id)
             return error("input_invalid", "\"id\" is a string");
+        m_hasher.forget(*id); // a read of its kept part is not wanted either (joined here, outside the store's lock)
         std::shared_ptr<Upload> upload = find(*id);
         if (!upload)
             return noUpload(*id);

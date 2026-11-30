@@ -663,6 +663,48 @@ int main() {
                    !fs::exists(fetchConfig.cache / "loras/good.safetensors") && fs::exists(fetchConfig.cache / "loras/spoiled.safetensors"),
                "a need the good file meets removes it, and the spoiled one is left where it is");
     }
+    {
+        // Two begins that find the same finished read: exactly one gets the hash, the other finds nothing and does not touch it (#826).
+        TempDir dir;
+        const std::string bytes = bytesOf(5000, 'q');
+        std::ofstream(dir.path / "part", std::ios::binary) << bytes;
+        PartHasher hasher;
+        int bothGot = 0, noneGot = 0, wrongHash = 0;
+        for (int round = 0; round < 100; ++round) {
+            const std::string key = "k" + std::to_string(round);
+            uint64_t hashed = 0;
+            PartHasher::State state = hasher.poll(key, dir.path / "part", bytes.size(), hashed);
+            for (int asked = 0; asked < 2000 && state == PartHasher::State::Hashing; ++asked) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                state = hasher.poll(key, dir.path / "part", bytes.size(), hashed);
+            }
+            std::atomic<int> got{0};
+            std::atomic<int> bad{0};
+            const auto grab = [&] {
+                Sha256 hash;
+                if (hasher.take(key, bytes.size(), hash)) {
+                    ++got;
+                    if (hash.hex() != shaOf(bytes))
+                        ++bad;
+                }
+            };
+            std::thread one(grab), two(grab);
+            one.join();
+            two.join();
+            bothGot += got == 2;
+            noneGot += got == 0;
+            wrongHash += bad.load();
+        }
+        expect(bothGot == 0 && noneGot == 0 && wrongHash == 0, "of two takes of one finished read exactly one gets the hash, whole");
+        uint64_t hashed = 0;
+        expect(hasher.poll("gone", dir.path / "nothing", 10, hashed) == PartHasher::State::Hashing, "a read of a missing file starts");
+        PartHasher::State state = PartHasher::State::Hashing;
+        for (int asked = 0; asked < 2000 && state == PartHasher::State::Hashing; ++asked) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            state = hasher.poll("gone", dir.path / "nothing", 10, hashed);
+        }
+        expect(state == PartHasher::State::Failed && !hasher.has("gone"), "a read that failed is said once and its entry is gone");
+    }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

@@ -44,8 +44,18 @@ public:
         : m_fetcher(fetcher), m_chunkMost(chunkMost), m_openMost(openMost), m_idleSlot(idleSlot) {
         // Before room is made for anything: an upload no request has touched for idleSlot gives its promised room back (its part stays).
         m_fetcher.setRoomHook([this] { releaseIdle(); });
+        // Its parts are not swept as orphans while an upload (or a read of the part for one) owns them.
+        m_fetcher.setPartOwner([this](const std::string &sha) {
+            if (m_hasher.has(kPrefix + sha))
+                return true;
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_uploads.count(kPrefix + sha) > 0;
+        });
     }
-    ~ModelUploads() { m_fetcher.setRoomHook({}); }
+    ~ModelUploads() {
+        m_fetcher.setRoomHook({});
+        m_fetcher.setPartOwner({});
+    }
 
     bool enabled() const { return m_fetcher.uploadsEnabled(); }
     bool owns(const std::string &id) const override { return id.compare(0, 6, kPrefix) == 0; }
@@ -64,7 +74,6 @@ public:
         const std::string name = body["name"].get<std::string>();
         const std::string id = kPrefix + sha;
 
-        std::shared_ptr<Upload> upload;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (const auto found = m_uploads.find(id); found != m_uploads.end()) {
@@ -80,38 +89,48 @@ public:
             m_fetcher.dropUploadPart(sha);
             have = 0;
         }
-        // A part of an earlier upload: its bytes are hashed again, in the background (a part of many GB takes longer than a request may), so
-        // the upload goes on from its end. Until that is done begin answers "hashing"; the client asks again.
-        Sha256 hash;
-        if (have == 0) {
-            m_hasher.forget(id);
-        } else {
-            uint64_t hashed = 0;
-            bool ok = false;
-            if (m_hasher.poll(id, partFile, have, hashed, ok, hash))
-                return {{"id", id}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};
-            if (!ok) { // not readable whole: it is not trusted, and goes
-                hash = Sha256();
-                m_fetcher.dropUploadPart(sha);
-                have = 0;
-            }
-        }
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_failures.erase(id);
         }
+        // The checks that need no read of the part come first (the name, a file in place, the room, a slot), so a begin that will be refused
+        // does not spend minutes reading a kept part.
         bool done = false;
         uint64_t owed = 0; // the room reserved for what is still to come; every way out of here gives it back or hands it to the upload
         if (const json refused = m_fetcher.checkUpload(name, sha, size, have, done, owed); !refused.is_null())
             return refused;
         if (done)
             return answer(id, "done", size, size);
-        upload = std::make_shared<Upload>();
+        if (!slotAvailable()) {
+            m_fetcher.releaseOwed(owed);
+            return error("upload_busy", std::to_string(openCount()) + " uploads are under way; finish or cancel one first");
+        }
+        // A part of an earlier upload: its bytes are hashed again, in the background (a part of many GB takes longer than a request may), so
+        // the upload goes on from its end. Until that is done begin answers "hashing"; the client asks again.
+        Sha256 hash;
+        bool hashTaken = false;
+        if (have == 0) {
+            m_hasher.forget(id);
+        } else {
+            uint64_t hashed = 0;
+            const PartHasher::State state = m_hasher.poll(id, partFile, have, hashed);
+            if (state == PartHasher::State::Failed) { // not readable whole: it is not trusted, and goes
+                m_fetcher.dropUploadPart(sha);
+                m_fetcher.reserveMore(owed, have); // its bytes are owed again
+                have = 0;
+            } else if (state == PartHasher::State::Hashing || !m_hasher.take(id, have, hash)) {
+                m_fetcher.releaseOwed(owed); // nothing is held while the part is read
+                return {{"id", id}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};
+            } else {
+                hashTaken = true;
+            }
+        }
+        const uint64_t hashedBytes = have;
+        const auto upload = std::make_shared<Upload>();
         upload->owed = owed;
         upload->sha = sha;
         upload->name = name;
         upload->size = size;
-        upload->hash = std::move(hash);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (const auto found = m_uploads.find(id); found != m_uploads.end()) {
@@ -120,13 +139,15 @@ public:
             }
             if (m_uploads.size() >= m_openMost && !freeSlot()) {
                 m_fetcher.releaseOwed(upload->owed);
+                if (hashTaken)
+                    m_hasher.put(id, hashedBytes, std::move(hash)); // kept for the begin that comes after a slot is free
                 return error("upload_busy", std::to_string(m_uploads.size()) + " uploads are under way; finish or cancel one first");
             }
+            upload->hash = std::move(hash);
             upload->touched = std::chrono::steady_clock::now();
             upload->received = have;
             m_uploads[id] = upload;
         }
-        m_hasher.forget(id);
         return answer(id, "receiving", have, size);
     }
 
@@ -267,6 +288,21 @@ private:
     };
 
     static json error(const std::string &code, const std::string &message) { return {{"error", {{"code", code}, {"message", message}}}}; }
+    size_t openCount() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_uploads.size();
+    }
+    // Whether a begin could take a slot now: one is free, or an upload has been idle long enough to give its up (it is taken at registration).
+    bool slotAvailable() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_uploads.size() < m_openMost)
+            return true;
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto &[id, upload] : m_uploads)
+            if (now - upload->touched >= m_idleSlot)
+                return true;
+        return false;
+    }
     // The reason an end failed, kept for a short time: a second end that waited on the mutex meanwhile finds no upload, and says why.
     json failed(const std::string &id, json why) {
         std::lock_guard<std::mutex> lock(m_mutex);
