@@ -30,6 +30,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QPair>
 #include <QSet>
@@ -150,6 +151,21 @@ public:
     };
     // {"parts": [words], "tip": the same in sentences, one a line}; {} when there is nothing to say. Parts are joined by " · ".
     static QVariantMap footerView(const FooterFacts &facts);
+    // What the last check says of the footers (#758), added up by every level of each path once per check, so a group card's is its inside's
+    // and a node's footer is a lookup. `nodes` is the check's {path: {state, ...}}, `time` RunTimeEstimate::toJson (or its node_seconds),
+    // `gpu` gpuEstimateJson.
+    struct FooterSums {
+        double seconds = 0;      // the times of the nodes with a history
+        double staleSeconds = 0; // of those, the ones that would run
+        bool timed = false;
+        bool staleTimed = false;
+        bool missing = false;    // a node that would run has no history, or its items are not counted
+        qint64 heldMb = 0;       // the most a stage holds
+        std::optional<qint64> measuredMb;
+        QMap<QString, qint64> files; // model files read, MB by name, each once
+        QString place;
+    };
+    static QHash<QString, FooterSums> footerSums(const QJsonObject &nodes, const QJsonObject &time, const QJsonObject &gpu);
     // A time a run took, as a node's footer says it: "6.2 s", "42 s", "1.5 min"; empty under a tenth of a second.
     static QString tookText(double seconds);
     QString lastStatus() const;
@@ -297,6 +313,7 @@ private:
         QJsonObject gpu; // the last check's memory estimate (#602)
         QJsonObject time; // the last check's run time estimate (#603)
         QJsonObject timeAtStart; // the estimate the running run began with: what the time left counts down from
+        QHash<QString, FooterSums> footer; // the last check's footer sums (footerSums), by path id of every level
     };
 
     // Path ids and the level shown: a path's card (empty when the level has none for it), and
@@ -311,6 +328,8 @@ private:
     // The hashes picked on a waiting node, read from its `picks` input.
     QStringList picksOf(const QString &row) const;
     int m_waitingTold = 0;
+    bool m_collecting = false;                 // showTab: show() collects the states here and the model takes them at once
+    QHash<QString, QVariantMap> m_collected;   // by row
     bool m_startingContinue = false;
     QHash<QString, QJsonObject> m_sentSeeds; // run id -> the seed literals it was started with
     QSet<QString> m_continueRuns;            // the runs a Continue started

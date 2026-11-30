@@ -940,6 +940,40 @@ private slots:
         QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), canvas.headerHeight());
     }
 
+    // A resized node's pinned height is its body's: its footer coming and going moves its bottom by the band's 3u and keeps the spare
+    // room, and what is stored does not hold the band (#758).
+    void aPinnedHeightKeepsItsRoomWhenTheFooterComesAndGoes() {
+        CanvasModel canvas(&m_registry);
+        Document doc = document(threeNodes);
+        QJsonObject layout = doc.layout;
+        QJsonObject nodes = layout.value("nodes").toObject();
+        QJsonObject gen = nodes.value("gen").toObject();
+        gen.insert("size", QJsonArray{0, 600});
+        nodes.insert("gen", gen);
+        layout.insert("nodes", nodes);
+        doc.layout = layout;
+        canvas.setDocument(doc);
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), 600.0);
+        canvas.setRunState("gen", {{"state", "cached"}, {"footer", QStringList{"Cached"}}});
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), 612.0);
+        canvas.setRunState("gen", {{"state", ""}});
+        QCOMPARE(node(canvas, "gen").value("nodeHeight").toDouble(), 600.0);
+        canvas.setRunState("gen", {{"state", "cached"}, {"footer", QStringList{"Cached"}}});
+        QCOMPARE(canvas.document().layout.value("nodes").toObject().value("gen").toObject().value("size").toArray().at(1).toDouble(), 600.0);
+    }
+
+    // A level or a tab shown sets every node's state in one pass (#758): the listed nodes change once, the others are cleared.
+    void runStatesAreSetInOnePass() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(threeNodes));
+        canvas.setRunState("save", {{"state", "cached"}, {"footer", QStringList{"Cached"}}});
+        QSignalSpy changed(canvas.nodes(), &QAbstractItemModel::dataChanged);
+        canvas.setRunStates({{"gen", QVariantMap{{"state", "stale"}, {"footer", QStringList{"Will run"}}}}});
+        QCOMPARE(changed.count(), 2); // gen set, save cleared: one change each
+        QCOMPARE(node(canvas, "gen").value("footer").toStringList(), QStringList{"Will run"});
+        QVERIFY(node(canvas, "save").value("footer").toStringList().isEmpty());
+    }
+
     // #19 fills these from a run; with no run they are empty, so a node never run shows no state.
     void runStateIsEmptyUntilARunSetsIt() {
         CanvasModel canvas(&m_registry);

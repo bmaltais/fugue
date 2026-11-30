@@ -250,6 +250,8 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_nodeList->beginResetModel();
     m_linkList->beginResetModel();
     m_document = document;
+    // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
+    m_run.clear();
     m_rows.clear();
     m_rowOf.clear();
     m_selected.clear();
@@ -710,6 +712,9 @@ void CanvasModel::layOut(NodeRow &row) const {
     const qreal maxTall = qRound(40 * unit());
     const qreal textWidth = row.width - 10 * unit(); // the well's inset and padding, both sides
     bool canGrow = hasThumbnail; // an item takes what a pinned height adds
+    // The footer's band (docs/canvas-look.md 4.8) takes the bottom padding and 3u more. A pinned height is the body's without it, so a
+    // footer that comes or goes moves the node's bottom by its 3u and the spare room stays.
+    const qreal growth = footerGrowth(row);
     // One pass; `extra` is what a pinned height adds to the item that grows.
     auto build = [&](qreal extra) {
         qreal top = m_headerHeight + m_padTop;
@@ -852,10 +857,10 @@ void CanvasModel::layOut(NodeRow &row) const {
             row.action = QRectF(m_thumbInset, top + unit(), row.width - 2 * m_thumbInset, qRound(8 * unit()));
             top = row.action.bottom();
         }
-        row.height = top + (footerOf(row.id).first.isEmpty() ? m_padBottom : m_footerHeight) + (hasThumbnail || grows ? 0 : extra);
+        row.height = top + m_padBottom + (hasThumbnail || grows ? 0 : extra) + growth;
     };
     build(0);
-    const qreal content = row.height;
+    const qreal content = row.height - growth;
     if (row.pinnedHeight <= 0)
         return;
     // Room that nothing takes, over content that has shrunk since (a thumbnail cleared), was
@@ -864,6 +869,10 @@ void CanvasModel::layOut(NodeRow &row) const {
     row.pinnedOver = std::max(row.pinnedOver, content);
     if (row.pinnedHeight > content + 0.5 && !spareOnly)
         build(row.pinnedHeight - content);
+}
+
+qreal CanvasModel::footerGrowth(const NodeRow &row) const {
+    return row.collapsed || footerOf(row.id).first.isEmpty() ? 0 : m_footerHeight - m_padBottom;
 }
 
 bool CanvasModel::relayOut(int r, QList<int> roles, bool resized) {
@@ -1874,12 +1883,12 @@ void CanvasModel::resizeBy(qreal dx, qreal dy) {
     } else {
         row.sized = true;
         row.width = std::round(std::clamp(m_resizeStart.width() + (m_resizeWest ? -dx : dx), minWidth(), maxWidth()));
-        row.pinnedHeight = std::round(m_resizeStart.height() + (m_resizeNorth ? -dy : dy));
+        row.pinnedHeight = std::round(m_resizeStart.height() + (m_resizeNorth ? -dy : dy) - footerGrowth(row));
     }
     row.pinnedOver = 0; // pinned over the content as it is now
     relayOut(r, {}, true);
     if (row.pinnedHeight > 0)
-        row.pinnedHeight = std::round(row.height); // never stored below what the content needs
+        row.pinnedHeight = std::round(row.height - footerGrowth(row)); // never stored below what the content needs; without the footer's band
     // The opposite corner stays where it was, whatever size the limits allowed.
     const QPointF pos(m_resizeWest ? m_resizeStart.right() - row.width : m_resizeStart.x(),
                       m_resizeNorth ? m_resizeStart.bottom() - row.height : m_resizeStart.y());
@@ -2320,6 +2329,17 @@ void CanvasModel::comparePeekEnd(const QString &node, double heldMs) {
 QSizeF CanvasModel::previewSize(const QString &node) const {
     const auto run = m_run.constFind(node);
     return run == m_run.constEnd() || run->thumbnail.isEmpty() ? QSizeF() : run->thumbnailSize;
+}
+
+void CanvasModel::setRunStates(const QHash<QString, QVariantMap> &states) {
+    const QStringList ids = m_run.keys();
+    for (const QString &id : ids)
+        if (!states.contains(id)) {
+            setRunState(id, {});
+            m_run.remove(id);
+        }
+    for (auto it = states.cbegin(); it != states.cend(); ++it)
+        setRunState(it.key(), it.value());
 }
 
 void CanvasModel::clearRunState() {

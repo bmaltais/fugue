@@ -238,6 +238,8 @@ class CanvasModel : public QObject {
     // The footer's band at the bottom of a node that has one, in place of the body's bottom padding (docs/canvas-look.md 4.8): that
     // padding and 3u, 20 px Flat and 18 px Compact at the default text size.
     Q_PROPERTY(qreal footerHeight READ footerHeight NOTIFY metricsChanged)
+    // The body's padding under its last item: 2u Flat, 1.5u Compact (the footer's band takes it).
+    Q_PROPERTY(qreal padBottom READ padBottom NOTIFY metricsChanged)
     Q_PROPERTY(qreal unit READ unit NOTIFY metricsChanged)
     // While a link is dragged: the port it started from ({node, port, output, color, x, y}),
     // else empty. Ports bind their dimming to this, so it changes at the start and end only.
@@ -384,6 +386,7 @@ public:
     qreal headerHeight() const { return m_headerHeight; }
     qreal rowHeight() const { return m_rowHeight; }
     qreal footerHeight() const { return m_footerHeight; }
+    qreal padBottom() const { return m_padBottom; }
     qreal unit() const { return m_textSize / 3.0; }
     // A node's width when the layout sets none: 60u (longer text values widen it, up to the maximum).
     qreal defaultWidth() const { return m_defaultWidth; }
@@ -529,6 +532,8 @@ public:
     // name -> the last value as text)}. Missing keys are empty. Kept across edits of the node.
     Q_INVOKABLE void setRunState(const QString &node, const QVariantMap &state);
     Q_INVOKABLE void clearRunState();
+    // Every node's run state at once: the listed ones set, the others cleared, each node laid out once (a level or a tab shown).
+    void setRunStates(const QHash<QString, QVariantMap> &states);
     // Only a running node's progress (0 to 1): one role, no layout, for a run's frequent updates.
     void setRunProgress(const QString &node, qreal progress);
     // The node's title as the canvas shows it; empty when there is no such node.
@@ -971,6 +976,8 @@ private:
     void layOut(NodeRow &row) const;
     // A node's footer: a bypassed or muted node's word, else what the run and the check said ({parts, tip}); no parts, no footer.
     QPair<QStringList, QString> footerOf(const QString &node) const;
+    // What the footer adds to the node's height: 3u while it has one (the band takes the bottom padding too), else 0.
+    qreal footerGrowth(const NodeRow &row) const;
     qreal autoWidth(const NodeRow &row, const fugue::Node &node) const;
     // layOut again and emit what changed (plus `roles`); the node's wires follow.
     // `resized`: the caller already changed the size state, so nothing before it to compare with.

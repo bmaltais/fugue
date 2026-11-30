@@ -578,6 +578,20 @@ private slots:
         QVERIFY(height > bare);
         // The footer row (drawn at the bottom) is wholly below the picture.
         QVERIFY2(slot.bottom() + r.app.model.rowHeight() <= height, qPrintable(QString("slot bottom %1, row %2, height %3").arg(slot.bottom()).arg(r.app.model.rowHeight()).arg(height)));
+        // With the node footer (#758) under it, the group's row is drawn in the row the model reserved, between the picture and the band.
+        for (const bool footer : {false, true}) {
+            QVariantMap state{{"state", "cached"}, {"thumbnail", QUrl::fromLocalFile(QDir(QDir::tempPath()).filePath("fugue-footer-test.png")).toString()},
+                              {"thumbnailAspect", 0.5}, {"thumbnailInfo", "64 \u00d7 32"}};
+            if (footer)
+                state.insert("footer", QStringList{"Cached", "6.2 s"});
+            r.app.model.setRunState("grp", state);
+            const qreal tall = r.role("grp", NodeList::Height).toReal();
+            QCOMPARE(tall, height + (footer ? 3 * r.app.model.unit() : 0));
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = item(item(r.app.window->contentItem(), "node-grp"), "groupRow")) && row->height() > 0);
+            QTRY_COMPARE(row->y() + row->height(), tall - (footer ? r.app.model.footerHeight() : r.app.model.padBottom()));
+            QVERIFY(row->y() >= r.role("grp", NodeList::ThumbnailRect).toRectF().bottom() - 0.5);
+        }
     }
 
     // A group that exposes a Load Image's file on its face shows that picture before any run, as a Load Image does,

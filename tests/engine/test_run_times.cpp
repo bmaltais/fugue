@@ -250,6 +250,10 @@ private slots:
         // And the run that does it records one item's time again (it divides by the 1 that ran, not the 8).
         times.run(graph);
         QCOMPARE(*times.store->expected(key), 10.0);
+        // Cached, its footer's time is its items' (#758): one item's time times the eight, as a node that would run is counted.
+        const GraphCheck cached = checkGraph(graph, times.environment(), {});
+        QCOMPARE(cached.states.value("u"), NodeState::Cached);
+        QCOMPARE(estimateRunTime(graph, cached, times.world.registry, *times.store).perNode.value("u"), 80.0);
     }
 
     // A list from a node that has not run has a length only a run knows: the estimate is at least one item's.

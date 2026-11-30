@@ -227,9 +227,10 @@ Item {
                 const at = node.items.findIndex(entry => entry.state === "running")
                 return at < 0 ? "" : qsTr("%1 of %2").arg(at + 1).arg(node.items.length) + " \u00b7 "
             }
-            // The footer's band at the bottom (the model adds it to the node's height while there are words); what sits on the bottom
-            // edge above it (a group's row, a placeholder's note) moves up by it.
+            // The footer's band at the bottom, in place of the body's bottom padding (the model lays it out while there are words).
             readonly property real footerBand: node.footer.length > 0 && !node.collapsed ? node.canvasModel.footerHeight : 0
+            // What lies under the last row the model reserved (a group's row, a placeholder's note): the band, else the padding.
+            readonly property real bottomInset: footerBand > 0 ? footerBand : node.canvasModel.padBottom
             Accessible.role: Accessible.Grouping
             Accessible.name: node.title
             Accessible.description: node.footerTip
@@ -917,9 +918,10 @@ Item {
                     // A group card's footer: how many nodes it holds, and a button that enters it (as
                     // ComfyUI's "Enter subgraph", #74; Tab and a double-click on the body too).
                     Loader {
+                        objectName: "groupRow"
                         active: node.groupSize > 0 && face.full && !node.collapsed
                         x: 3 * face.u
-                        y: node.height - 2 * face.u - node.canvasModel.rowHeight - face.footerBand
+                        y: node.height - face.bottomInset - node.canvasModel.rowHeight
                         width: node.width - 6 * face.u
                         height: node.canvasModel.rowHeight
                         sourceComponent: Item {
@@ -1273,7 +1275,7 @@ Item {
                     Text {
                         visible: node.missing && face.full && !node.collapsed
                         x: 3 * face.u
-                        y: node.height - 2 * face.u - node.canvasModel.rowHeight - face.footerBand
+                        y: node.height - face.bottomInset - node.canvasModel.rowHeight
                         width: node.width - 6 * face.u
                         height: node.canvasModel.rowHeight
                         verticalAlignment: Text.AlignVCenter

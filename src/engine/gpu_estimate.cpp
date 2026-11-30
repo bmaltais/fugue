@@ -136,8 +136,11 @@ QJsonObject GpuPlaceEstimate::toJson() const {
         json.insert("last_run_mb", *lastRunMb);
     QJsonArray list;
     for (const GpuStageEstimate &stage : stages) {
-        QJsonObject item{{"node", stage.node}, {"capability", stage.capability}, {"weights_mb", stage.weightsMb}, {"work_mb", stage.workMb},
-                         {"held_mb", stage.heldMb}, {"need_mb", stage.needMb}};
+        QJsonObject files;
+        for (auto it = stage.files.cbegin(); it != stage.files.cend(); ++it)
+            files.insert(it.key(), it.value());
+        QJsonObject item{{"node", stage.node}, {"capability", stage.capability}, {"weights_mb", stage.weightsMb}, {"files", files},
+                         {"work_mb", stage.workMb}, {"held_mb", stage.heldMb}, {"need_mb", stage.needMb}};
         if (stage.measuredMb)
             item.insert("measured_mb", *stage.measuredMb);
         if (stage.sizeAssumed)
@@ -190,9 +193,11 @@ QList<GpuPlaceEstimate> estimateGpuMemory(const QList<GpuWork> &work, const QLis
         const QList<GpuFile> read = readFiles(item);
         const auto [workMb, leastWorkMb] = workOf(item);
         qint64 own = 0;
-        for (const GpuFile &file : read)
-            own += mbOf(heldBytes(file));
         GpuStageEstimate stage;
+        for (const GpuFile &file : read) {
+            own += mbOf(heldBytes(file));
+            stage.files.insert(file.name, mbOf(heldBytes(file)));
+        }
         stage.node = item.node;
         stage.capability = item.capability;
         stage.weightsMb = own;

@@ -3034,7 +3034,8 @@ it as a module folder and run it with no code of its own in Fugue.
   run before; "at least 40 s" when some have not; "Cached" when nothing would run), and while the run goes the same place counts down
   "25 s left" with the run's clock (`RunClock`, once a second, no frame while idle); `fugue validate` prints `Run time: about 40 s`
   and its `--json` has `run_time` (`{seconds, nodes, known, at_least, unknown, uncounted, node_seconds}`; `node_seconds` is each
-  node's own expected time, a cached one's too, which its footer shows, #758). Each node that ends (`node.done`, in the window
+  node's own expected time, a cached one's too, which its footer shows, #758). With no estimate of the whole run the window's check
+  still carries `node_seconds` (and `unknown`, `uncounted`), without `nodes`, so the footers keep their times and the toolbar says nothing. Each node that ends (`node.done`, in the window
   and in `fugue run` alike: the scheduler gives its `RunEnvironment::times`) records its seconds under a key of its type, the place
   it was routed to, its model files (resource and name), the size written on it or on the latent it reads, its frames and its
   steps, `denoise`, and a video's `duration` and `fps` (`runTimeKey`); a time is kept per item (a node's seconds divided by the
@@ -4251,7 +4252,8 @@ On each node: the last value on each output port (thumbnail, number, text excerp
 (#758, docs/canvas-look.md 4.8) that says in words its state, its time (the last run's, or the expected one from the runs of the same
 work, [8.10](#810-gpu-memory-and-the-helper), #603), its size where the picture does not show it (#601), the GPU memory it would hold
 ([8.10](#810-gpu-memory-and-the-helper), #602) and a Save node's folder,
-each only when known. Errors show on
+each only when known. A node with a footer is 12 px taller, and files are not laid out again for it: nodes stacked closer than that in a
+user's workflow overlap, and a node can stick out of a frame's stored rectangle (docs/canvas-look.md 4.8). Errors show on
 the node and in an error panel with the node's path id.
 
 A double click on a node's picture (Preview, Save Image, Load Image, any result; a video's, its player, [14.2](#142-m4-the-rest-of-v01)) opens it in a large

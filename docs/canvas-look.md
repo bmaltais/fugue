@@ -260,9 +260,19 @@ and its hairline stay at every tier, so a node does not change height with the z
 | Line | the band's last 3.5u, text at `padX` from both sides, centred vertically |
 | Hairline | 1 px above the line: Flat, `hairline` across the box inside its edge; Compact, `kitSeparator` inset by the card's padding, only when the card draws separators |
 | Below it | the notice and error chips (4.7) hang under the box as before, so they sit below the footer |
+| Pinned height | a resized node's stored height is its body's, without the band's 3u: a footer that comes or goes moves its bottom by 3u and keeps its spare room |
+| A group's sums | a group card adds up its inside: the times of the inner nodes that would run (or, cached, of all with a history), the most a stage holds, and each model file once |
 
-The words come from the run and the last check (`CanvasRuns::footerView`, made when a node's state is restated, never per frame); a
-mode's word (Bypassed, Muted) from the model (`CanvasModel::footerOf`). The item is made with `createObject` only while there are words.
+**A known effect (2026-11-30).** A node with a footer is 3u (12 px) taller than it was, and no file is laid out again for it: in a
+user's workflow, nodes stacked less than 12 px apart now overlap, and a node near a frame's bottom edge can stick out of the frame's
+stored rectangle. The shipped templates hold it. Not built: a frame grown to fit its members on load would be cheap (a frame lists its
+`nodes`, so its rectangle can take their bounding box when the layout is read), but it would change what a file says without an edit.
+
+The words come from the run and the last check (`CanvasRuns::footerView`, made when a node's state is restated, never per frame; the
+check's times and memory are added up by path once per check, `CanvasRuns::footerSums`, so a node's footer is a lookup); a mode's word
+(Bypassed, Muted) from the model (`CanvasModel::footerOf`). A level entered or left, or a tab shown, sets every card's state in one
+pass (`CanvasModel::setRunStates`), so a footer is not emptied and filled again. The item is made with `createObject` only while
+there are words.
 
 ## 5. Ports (spec 12.6)
 

@@ -5,6 +5,8 @@
 // Seam: CanvasRuns::footerView, a pure function; no window.
 
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QtTest>
 
 #include "run/canvas_runs.h"
@@ -77,6 +79,42 @@ private slots:
         QVERIFY(tip(facts).contains("Saved to ~/Pictures/fugue/out_0001.png"));
         facts.state = "stale"; // its next run writes a new file: the last one's folder is not news
         QCOMPARE(parts(facts), QStringList{"Will run"});
+    }
+
+    // A check's times and memory are added up once by every level of each path (#758): a group card's footer is its inside's, the
+    // nodes that would run when it would, each model file once however many stages read it.
+    void aGroupAddsUpItsInsideOnce() {
+        const QJsonObject nodes{{"g/encode", QJsonObject{{"state", "cached"}}}, {"g/sample", QJsonObject{{"state", "stale"}}},
+                                {"g/decode", QJsonObject{{"state", "stale"}}}, {"other", QJsonObject{{"state", "stale"}}}};
+        const QJsonObject time{{"node_seconds", QJsonObject{{"g/encode", 3.0}, {"g/sample", 14.0}, {"other", 1.0}}},
+                               {"unknown", QJsonArray{"g/decode"}}};
+        const auto stage = [](const QString &node, qint64 held, const QJsonObject &files) {
+            return QJsonObject{{"node", node}, {"held_mb", held}, {"files", files}};
+        };
+        const QJsonObject gpu{{"places", QJsonArray{QJsonObject{
+            {"kind", "local"}, {"gpu", "RTX"},
+            {"stages", QJsonArray{stage("g/encode", 4000, {{"te.gguf", 3000}}),
+                                  stage("g/sample", 12000, {{"model.safetensors", 7000}, {"lora.safetensors", 200}}),
+                                  stage("g/decode", 9000, {{"vae.safetensors", 300}, {"model.safetensors", 7000}})}}}}}};
+        const auto sums = CanvasRuns::footerSums(nodes, time, gpu);
+        const CanvasRuns::FooterSums g = sums.value("g");
+        QCOMPARE(g.seconds, 17.0);      // cached, what its inside took
+        QCOMPARE(g.staleSeconds, 14.0); // would run: the sampler only (the decode never ran)
+        QVERIFY(g.missing);
+        QCOMPARE(g.heldMb, qint64(12000));
+        qint64 model = 0;
+        for (const qint64 mb : g.files)
+            model += mb;
+        QCOMPARE(model, qint64(10500)); // model.safetensors once
+        QCOMPARE(sums.value("g/encode").seconds, 3.0);
+        QVERIFY(!sums.value("g/encode").missing);
+        QCOMPARE(sums.value("other").staleSeconds, 1.0);
+        QVERIFY(!sums.contains("g/x"));
+    }
+
+    // The nodes' own times without an estimate of the whole run (a never-run node added beside cached ones): the toolbar says nothing.
+    void nodeTimesAloneAreNoRunEstimate() {
+        QVERIFY(CanvasRuns::runTimeView(QJsonObject{{"node_seconds", QJsonObject{{"a", 3.0}}}, {"unknown", QJsonArray{"b"}}}).isEmpty());
     }
 
     void everyStateHasItsWord() {

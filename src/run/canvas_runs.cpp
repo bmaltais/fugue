@@ -542,7 +542,7 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     // The time left counts down only for a plain full run of the graph the shown estimate was made on: nothing targeted, from a node,
     // run first, or held; no edit since that check; and no other run ahead of it.
     if (target.isEmpty() && from.isEmpty() && !first && toHold.isEmpty() && extra.isEmpty() && m_order.size() == 1 && !m_checkTimer.isActive() &&
-        m_asked.tab.isEmpty() && !m_tabs.value(tab).time.isEmpty())
+        m_asked.tab.isEmpty() && m_tabs.value(tab).time.contains("nodes"))
         m_countdown.insert(id);
     TabRuns &runs = m_tabs[tab];
     ++runs.busy;
@@ -784,50 +784,25 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         if (measured.isEmpty() || info.followsInput() || (facts.state == QLatin1String("stale") && measured != view.predictedSize))
             facts.size = view.predictedSize;
     }
-    // The footer (#758): what is known of the node's work, from the run and the last check; a group card adds up its inside.
+    // The footer (#758): what is known of the node's work, from the run and the last check (added up once per check, footerSums).
     facts.seconds = view.seconds;
-    static const TabRuns none;
-    const auto found = m_tabs.constFind(tab);
-    const TabRuns &runs = found != m_tabs.cend() ? *found : none;
-    const auto inside = [&node](const QString &path) { return path == node || path.startsWith(node + QLatin1Char('/')); };
     {
-        const QJsonObject each = runs.time.value("node_seconds").toObject();
-        double sum = 0;
-        bool any = false;
-        // A group that would run adds up the inner nodes that would; one that is cached, what its inside took.
-        const bool willRun = facts.state == QLatin1String("stale") || facts.state == QLatin1String("running");
-        const auto counted = [&](const QString &path) {
-            if (path == node || !willRun)
-                return inside(path);
-            const QString inner = view.inner.value(path);
-            return inside(path) && (inner == QLatin1String("stale") || inner == QLatin1String("running"));
-        };
-        for (auto it = each.begin(); it != each.end(); ++it)
-            if (counted(it.key())) {
-                sum += it.value().toDouble();
-                any = true;
+        static const TabRuns none;
+        const auto found = m_tabs.constFind(tab);
+        const TabRuns &runs = found != m_tabs.cend() ? *found : none;
+        const auto sums = runs.footer.constFind(node);
+        if (sums != runs.footer.cend()) {
+            // A node (or group) that would run says what that takes; a cached one, what its work took.
+            const bool willRun = facts.state == QLatin1String("stale") || facts.state == QLatin1String("running");
+            if (willRun ? sums->staleTimed : sums->timed) {
+                facts.expected = willRun ? sums->staleSeconds : sums->seconds;
+                facts.expectedAtLeast = willRun && sums->missing;
             }
-        bool missing = false;
-        for (const char *list : {"unknown", "uncounted"})
-            for (const QJsonValue &path : runs.time.value(QLatin1String(list)).toArray())
-                missing |= inside(path.toString());
-        if (any) {
-            facts.expected = sum;
-            facts.expectedAtLeast = missing;
-        }
-    }
-    for (const QJsonValue &value : runs.gpu.value("places").toArray()) {
-        const QJsonObject place = value.toObject();
-        for (const QJsonValue &stageValue : place.value("stages").toArray()) {
-            const QJsonObject stage = stageValue.toObject();
-            if (!inside(stage.value("node").toString()))
-                continue;
-            facts.heldMb = std::max(facts.heldMb, qint64(stage.value("held_mb").toDouble()));
-            facts.modelMb += qint64(stage.value("weights_mb").toDouble());
-            if (stage.contains("measured_mb"))
-                facts.measuredMb = std::max(facts.measuredMb.value_or(0), qint64(stage.value("measured_mb").toDouble()));
-            const QString label = place.value("kind") == "local" ? tr("This computer") : place.value("label").toString();
-            facts.place = place.value("gpu").toString().isEmpty() ? label : QStringLiteral("%1 (%2)").arg(label, place.value("gpu").toString());
+            facts.heldMb = sums->heldMb;
+            facts.measuredMb = sums->measuredMb;
+            for (const qint64 mb : sums->files)
+                facts.modelMb += mb;
+            facts.place = sums->place;
         }
     }
     if (info.savesFile) {
@@ -862,7 +837,10 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     if (shown != m_shown.end() && shown.value() == state)
         return;
     m_shown.insert(node, state);
-    m_canvas->setRunState(row, state);
+    if (m_collecting)
+        m_collected.insert(row, state);
+    else
+        m_canvas->setRunState(row, state);
 }
 
 void CanvasRuns::showTab() {
@@ -874,10 +852,15 @@ void CanvasRuns::showTab() {
         requestInputPreview(keyFor(node));
     m_pendingProgress.clear();
     m_shown.clear();
-    m_canvas->clearRunState();
+    // Every card's state in one pass: a node keeps its footer and picture until its new state replaces them, rather than being
+    // emptied and filled again (a level entered or left, a tab switched).
     const TabRuns runs = m_tabs.value(m_shownTab);
+    m_collecting = true;
+    m_collected.clear();
     for (auto it = runs.nodes.cbegin(); it != runs.nodes.cend(); ++it)
         show(m_shownTab, it.key());
+    m_collecting = false;
+    m_canvas->setRunStates(std::exchange(m_collected, {}));
     m_running = runningNodes();
     emit runningNodesChanged();
     emit errorsChanged();
@@ -1424,6 +1407,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         if (asked.tab == m_shownTab)
             emit runTimeChanged();
     }
+    runs.footer = footerSums(nodes, runTime, gpu); // once per check, so each node's footer is a lookup
     QHash<QString, NodeView> next;
     QSet<QString> waited; // the nodes the last run ended at: they keep waiting while the check says they would run (9.10)
     for (auto it = nodes.begin(); it != nodes.end(); ++it) {
@@ -1795,7 +1779,7 @@ QVariantMap CanvasRuns::runTime() const {
 }
 
 QVariantMap CanvasRuns::runTimeView(const QJsonObject &time, double elapsed) {
-    if (time.isEmpty())
+    if (!time.contains("nodes")) // no estimate (perhaps the nodes' own times only, for their footers)
         return {};
     const int nodes = time.value("nodes").toInt();
     const double seconds = time.value("seconds").toDouble();
@@ -1874,6 +1858,47 @@ QString CanvasRuns::tookText(double seconds) {
         return {};
     return seconds < 10 ? tr("%1 s").arg(QString::number(seconds, 'f', 1)) : seconds < 60 ? tr("%1 s").arg(qRound(seconds))
                                                                                          : tr("%1 min").arg(QString::number(seconds / 60, 'f', 1));
+}
+
+QHash<QString, CanvasRuns::FooterSums> CanvasRuns::footerSums(const QJsonObject &nodes, const QJsonObject &time, const QJsonObject &gpu) {
+    QHash<QString, FooterSums> sums;
+    const QJsonObject each = time.value("node_seconds").toObject();
+    for (auto it = each.begin(); it != each.end(); ++it) {
+        const bool stale = nodes.value(it.key()).toObject().value("state").toString() == QLatin1String("stale");
+        for (const QString &level : levelsOf(it.key())) {
+            FooterSums &sum = sums[level];
+            sum.seconds += it.value().toDouble();
+            sum.timed = true;
+            if (stale) {
+                sum.staleSeconds += it.value().toDouble();
+                sum.staleTimed = true;
+            }
+        }
+    }
+    for (const char *list : {"unknown", "uncounted"})
+        for (const QJsonValue &path : time.value(QLatin1String(list)).toArray())
+            for (const QString &level : levelsOf(path.toString()))
+                sums[level].missing = true;
+    for (const QJsonValue &value : gpu.value("places").toArray()) {
+        const QJsonObject place = value.toObject();
+        const QString label = place.value("kind") == "local" ? tr("This computer") : place.value("label").toString();
+        const QString where = place.value("gpu").toString().isEmpty() ? label : QStringLiteral("%1 (%2)").arg(label, place.value("gpu").toString());
+        for (const QJsonValue &stageValue : place.value("stages").toArray()) {
+            const QJsonObject stage = stageValue.toObject();
+            const QJsonObject files = stage.value("files").toObject();
+            for (const QString &level : levelsOf(stage.value("node").toString())) {
+                FooterSums &sum = sums[level];
+                sum.heldMb = std::max(sum.heldMb, qint64(stage.value("held_mb").toDouble()));
+                if (stage.contains("measured_mb"))
+                    sum.measuredMb = std::max(sum.measuredMb.value_or(0), qint64(stage.value("measured_mb").toDouble()));
+                // Each model file once, however many of the stages inside read it.
+                for (auto file = files.begin(); file != files.end(); ++file)
+                    sum.files.insert(file.key(), qint64(file.value().toDouble()));
+                sum.place = where;
+            }
+        }
+    }
+    return sums;
 }
 
 QVariantMap CanvasRuns::footerView(const FooterFacts &facts) {

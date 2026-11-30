@@ -280,7 +280,7 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
             ++estimate.cached;
             // What its result took to make, by the runs of the same work: its footer says it in a new session too (#758).
             if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance)))
-                estimate.perNode.insert(path, *took);
+                estimate.perNode.insert(path, *took * total.value(path).value_or(1)); // per item, times its items, as a stale node's
         }
         if (state != NodeState::Stale)
             continue;
