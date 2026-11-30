@@ -12,7 +12,9 @@
 //      a name and a size, and size is taken from the file itself when the handle has none;
 //   3. a file the person swapped in (model_use.h, "Opened with your file") has none of these, but the workflow's own file it stands in for does:
 //      the host gets that one (`originalOf`), from the workflow's source and with its hash, and the run it starts reads it there;
-//   4. none: the model is listed as one Fugue does not know where to download, and the run stays refused.
+//   4. none: the model is listed as one Fugue does not know where to download, and the run stays refused, unless the file is on this computer
+//      and the host takes a model Fugue sends (helper `upload_model`): the row is then "Upload from this computer" (#756, `uploadable`), which the
+//      person's yes in the question, or `--upload-missing` of the CLI, carries out after the downloads, with the same progress and stop.
 // A known source with no sha256 gets the hash of the local file (engine/file_hashes.h, remembered), so the host checks the download against it.
 
 #include <QJsonArray>
@@ -55,6 +57,14 @@ struct LocalModel {
     qint64 size = -1;
 };
 
+// Whether, and how well, a host takes a model sent from this computer (#756).
+struct UploadOffer {
+    bool ok = false;       // its helper takes uploads of models, with room for the file
+    double speed = -1;     // bytes a second of the last upload to it; -1 none measured
+    int persists = -1;     // 1: the file stays for later runs; 0: it does not (a RunPod pod with no network volume); -1: not known
+};
+using UploadOfferFn = std::function<UploadOffer(const QString &host, qint64 size)>;
+
 struct SourceLookup {
     // The known sources: set, or read by `loadKnown` the first time a handle has no source of its own (a hundred templates are not read
     // for a run whose models name theirs).
@@ -79,6 +89,8 @@ struct SourceLookup {
     std::function<QString(const QString &resource)> hostFolder;
     // The paired hosts that can fetch a source (hostFetchFunction); null: every host is taken to, and the host says no itself.
     HostFetchFn offers;
+    // Whether a host takes a file of this computer that has no source (#756); null: none does.
+    UploadOfferFn uploadOffer;
     // How a host has a file by its name (HostModelCache::fileFunction, #814): one of the name and size that it has not hashed is used at once
     // (no download), one of the name and another size is asked about. Null: not asked (every lacking file is a download).
     HostFileFn hostFile;
@@ -124,6 +136,12 @@ struct HostDownload {
     QString via;
     QString why;       // when it cannot be fetched: the plain reason, shown instead of the source
     bool unknownSource = false; // no source is known for it (`why` says so)
+    // No source is known, but the file is on this computer (`localPath`) and the host takes it by upload (#756): the question offers "Upload from
+    // this computer", and the run's yes (or `--upload-missing`) sends it. `why` still says there is no source. `uploadSpeed` is the last
+    // upload's bytes a second (-1: none measured), `uploadPersists` whether the file stays on the host (1, 0, or -1 unknown).
+    bool uploadable = false;
+    double uploadSpeed = -1;
+    int uploadPersists = -1;
     // The model is the workflow's own file that the person's file stands in for: `model` and `hostName` are the original's, `substitute` is the
     // person's file's name, `replaces` its hash and `replacement` the handle the run reads on the host (resource, hash, name).
     QString substitute;
@@ -149,6 +167,10 @@ struct HostDownload {
     qint64 memoryMb = -1;    // what the host has free for the model, when it says
 
     bool downloadable() const { return why.isEmpty(); }
+    // A fetch or an upload can get it there.
+    bool gettable() const { return downloadable() || uploadable; }
+    // The sentence that says how long sending it takes: "about 20 minutes at the speed of the last upload", or that it is measured once it starts.
+    QString uploadTimeText() const;
     // One model on one host: what makes two questions' lists the same.
     // (the replaced hash and the file that replaces it are part of it: two runs with different swapped-in files are not one question)
     QString key() const;
@@ -160,12 +182,14 @@ struct HostDownloadPlan {
     QList<HostDownload> items;
 
     bool isEmpty() const { return items.isEmpty(); }
-    // Every model has a source and a host that can fetch it: the run may be offered "Download and run".
+    // Every model has a source and a host that can fetch it, or a file here to upload: the run may be offered "Download and run".
     bool allDownloadable() const;
     // Some model has to be fetched, or a host's file of the same name and another size confirmed (not every one is there already): the run asks.
     bool needsDownload() const;
-    // The models to fetch (not a `sameName` one: nothing is fetched for it).
+    // The models to fetch (not a `sameName` one: nothing is fetched for it, and not an upload).
     QList<HostDownload> toFetch() const;
+    // The files of this computer to send (#756), after the fetches.
+    QList<HostDownload> toUpload() const;
     // What the question lists: the models to fetch and the host files to confirm.
     QList<HostDownload> toAsk() const;
     // The files that are on their hosts by name and size and not verified (`byName`), which the hosts are asked to hash.
@@ -173,6 +197,8 @@ struct HostDownloadPlan {
     // What the run reads in place of the person's files: their hashes to the workflow's own handles.
     Uses uses() const;
     qint64 totalBytes() const;
+    // The bytes to send from this computer.
+    qint64 uploadBytes() const;
     // Chooses version `variant` of item `item` of toFetch(): the file, its source and its hash are the version's, and the run reads that file on the
     // host (uses()). False for an index that is out of range.
     bool choose(int item, int variant);
@@ -200,12 +226,14 @@ struct DownloadProgress {
     int count = 0;
     QString model;
     QString host;
-    QString stage;      // "hashing" (the local file, for the check) or "fetching"
+    QString stage;      // "hashing" (the local file, for the check), "fetching" or "uploading"
     qint64 received = 0;
     qint64 total = 0;
 };
 using FetchHostFn = std::function<Errors(const ProviderInstance &, const HostFetchJob &, const std::function<void(qint64, qint64)> &,
                                          const std::function<bool()> &)>;
+using UploadHostFn = std::function<Errors(const ProviderInstance &, const HostUploadJob &, const std::function<void(qint64, qint64)> &,
+                                          const std::function<bool()> &)>;
 
 // The one line a run says of a replacement: "gx10 runs x.safetensors in place of your y.safetensors".
 QString replacementNote(const HostDownload &item);
@@ -214,12 +242,13 @@ QString unverifiedNote(const HostDownload &item);
 // The warning of a file that a host hashed and that is not the workflow's (#814): its results were dropped.
 QString differsNote(const SettledUse &settled);
 
-// Has each host fetch its files one after the other, blocking (the calling thread's own event loops). A file with no sha256 is hashed here
+// Has each host fetch its files one after the other, then takes the files this computer sends (#756, `toUpload`), blocking (the calling thread's own event loops). A file with no sha256 is hashed here
 // first (remembered in `hashes`); the first failure or a stop ends it, errors and all. `cancelled` is polled. `fetch` defaults to
-// fetchOnHost on the instance; a test gives a fake host. Errors: `cancelled`, or what the host said (`download_failed`).
+// fetchOnHost on the instance, `upload` to uploadOnHost (which also remembers the speed of the upload, upload_speed.h); a test gives a fake
+// host. Errors: `cancelled`, or what the host said (`download_failed`, `upload_failed`).
 Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstance> &instances, FileHashes &hashes,
                         const std::function<void(const DownloadProgress &)> &progress, const std::function<bool()> &cancelled,
-                        const FetchHostFn &fetch = {});
+                        const FetchHostFn &fetch = {}, const UploadHostFn &upload = {});
 
 // Makes the `lookup` a window or a CLI run uses: Fugue's known sources (read lazily, only when a handle has none of its own), the model
 // folders in effect, the hosts that can fetch. `registry` gives the type folders.

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <thread>
 
@@ -14,6 +15,7 @@
 #include "httplib.h"
 
 #include "http_gate.h"
+#include "model_upload.h"
 #include "runpod_idle.h"
 #include "sha256.h"
 #include "upload.h"
@@ -160,8 +162,8 @@ int main() {
         expect(again.second.value("state", "") == "done" && again.second.value("received", 0) == 10000, "the same content again: \"already have it\", nothing to send");
         expect(helper.post("upload_status", {{"id", sha}}).second.value("state", "") == "done", "upload_status of a blob is done");
         expect(helper.post("upload_end", {{"id", sha}}).second.value("blob", "") == sha, "an end whose answer was lost answers the same");
-        expect(code(helper.post("upload_begin", {{"sha256", sha}, {"size", 5}, {"kind", "model"}}).second) == "input_invalid",
-               "a model upload (#756) is refused by this helper");
+        expect(code(helper.post("upload_begin", {{"sha256", sha}, {"size", 5}, {"kind", "model"}}).second) == "fetch_disabled",
+               "a model upload (#756) is refused by a helper with no cache");
         expect(helper.post("upload_status", {{"id", "nope"}}).first == 404, "an unknown upload is 404");
     }
     {
@@ -389,6 +391,68 @@ int main() {
         Helper helper(config(dir.path, 5000));
         expect(helper.store.info().value("used_bytes", 0) == 3000, "an adopt's leftover is counted");
         expect(helper.send(bytesOf(4000, 's'), 4096).first == 200 && !fs::exists(left), "... and removed to make room, as an orphan part");
+    }
+    {
+        // A model upload (#756): the same begin, chunks and end with "kind": "model" and a name; the file lands in the cache and is listed.
+        TempDir dir;
+        std::map<std::string, std::string> learned; // path to sha256
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 10000;
+        Fetcher fetcher(fetchConfig, [&](const std::string &name, const std::string &sha) { return learned.count((fetchConfig.cache / name).string()) && learned[(fetchConfig.cache / name).string()] == sha; },
+                        [&learned](const std::string &path, const std::string &sha) { learned[path] = sha; });
+        ModelUploads models(fetcher, 4096, 1);
+        BlobStore store(config(dir.path / "blobs"));
+        httplib::Server server;
+        server.set_pre_routing_handler(keyedGate(kKey, nullptr, store.chunkMost()));
+        installUploadRoutes(server, store, &models);
+        const int port = server.bind_to_any_port("127.0.0.1");
+        std::thread serving([&] { server.listen_after_bind(); });
+        server.wait_until_ready();
+        const auto post = [&](const std::string &op, const json &body) {
+            httplib::ClientImpl c("127.0.0.1", port);
+            keyed(c, kKey);
+            const auto res = c.Post("/fugue/v1/" + op, body.dump(), "application/json");
+            return res ? json::parse(res->body, nullptr, false) : json();
+        };
+        const auto chunk = [&](const std::string &id, uint64_t offset, const std::string &bytes) {
+            httplib::ClientImpl c("127.0.0.1", port);
+            keyed(c, kKey);
+            const auto res = c.Post("/fugue/v1/upload_chunk?id=" + id + "&offset=" + std::to_string(offset), bytes, "application/octet-stream");
+            return res ? json::parse(res->body, nullptr, false) : json();
+        };
+        const std::string bytes = bytesOf(6000, 'm'), sha = shaOf(bytes);
+        const json begin{{"sha256", sha}, {"size", bytes.size()}, {"kind", "model"}, {"name", "loras/mine.safetensors"}};
+        expect(code(post("upload_begin", {{"sha256", sha}, {"size", 6000}, {"kind", "model"}, {"name", "../x.safetensors"}})) == "input_invalid", "a model name leaving the cache is refused");
+        expect(code(post("upload_begin", {{"sha256", sha}, {"size", 6000}, {"kind", "model"}, {"name", "loras/x.ckpt"}})) == "input_invalid", "a pickle format is refused");
+        expect(code(post("upload_begin", {{"sha256", sha}, {"size", 60000}, {"kind", "model"}, {"name", "loras/big.safetensors"}})) == "upload_quota", "a file over the cache's quota is refused");
+        const json begun = post("upload_begin", begin);
+        const std::string id = begun.value("id", "");
+        expect(id == "model-" + sha && begun.value("state", "") == "receiving", "begin gives the model's id");
+        expect(!chunk(id, 0, bytes.substr(0, 4096)).contains("error") && code(chunk(id, 0, bytes.substr(0, 10))) == "upload_offset", "chunks go in order");
+        // The connection is lost: begin again says where to go on.
+        const json again = post("upload_begin", begin);
+        expect(again.value("received", 0) == 4096, "begin again says the bytes received");
+        expect(code(post("upload_end", {{"id", id}})) == "upload_incomplete", "end before every byte is refused");
+        expect(!fs::exists(dir.path / "cache/loras/mine.safetensors"), "the model is not in place before the end");
+        chunk(id, 4096, bytes.substr(4096));
+        const json done = post("upload_end", {{"id", id}});
+        expect(done.value("state", "") == "done" && readAll((dir.path / "cache/loras/mine.safetensors").string()) == bytes, "end puts the file in the cache at its name");
+        expect(learned.count((dir.path / "cache/loras/mine.safetensors").string()) == 1, "the helper's index is told");
+        expect(!fs::exists(fetcher.uploadPart(sha)), "no part is left");
+        expect(post("upload_begin", begin).value("state", "") == "done", "begin of what is there says done");
+        expect(code(post("upload_begin", {{"sha256", shaOf("other")}, {"size", 5}, {"kind", "model"}, {"name", "loras/mine.safetensors"}})) == "fetch_exists", "another file at that name is not replaced");
+        const std::string bad = bytesOf(100, 'b');
+        post("upload_begin", {{"sha256", shaOf("not it")}, {"size", bad.size()}, {"kind", "model"}, {"name", "loras/bad.safetensors"}});
+        chunk("model-" + shaOf("not it"), 0, bad);
+        expect(code(post("upload_end", {{"id", "model-" + shaOf("not it")}})) == "upload_hash_mismatch" && !fs::exists(dir.path / "cache/loras/bad.safetensors"), "wrong content is removed, never placed");
+        post("upload_begin", {{"sha256", shaOf("x1")}, {"size", 100}, {"kind", "model"}, {"name", "loras/x1.safetensors"}});
+        expect(code(post("upload_begin", {{"sha256", shaOf("x2")}, {"size", 100}, {"kind", "model"}, {"name", "loras/x2.safetensors"}})) == "upload_busy", "the open uploads are limited");
+        expect(post("upload_cancel", {{"id", "model-" + shaOf("x1")}}).value("state", "") == "cancelled", "cancel stops it");
+        expect(post("upload_begin", {{"sha256", shaOf("x2")}, {"size", 100}, {"kind", "model"}, {"name", "loras/x2.safetensors"}}).value("state", "") == "receiving", "... and frees its slot");
+        server.stop();
+        serving.join();
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

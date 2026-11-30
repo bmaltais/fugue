@@ -122,6 +122,7 @@ constexpr qint64 kMaxDownloadBytes = qint64(4) << 30; // the largest file taken 
 constexpr qint64 kInlineMost = qint64(48) << 20;      // with uploads, what may still go inline (as base64, a third larger)
 constexpr int kChunkRetries = 3;                      // failed chunks in a row before the upload fails
 constexpr int kRetryDelayMs = 1000;
+constexpr int kStopWaitMs = 3000;           // how long a stopped model upload waits for the host to say it dropped the part
 
 // Each file a job sends: the {"path"} of its inputs (and their lists), and its reference images.
 QStringList jobFiles(const JobRequest &request) {
@@ -793,6 +794,148 @@ void RemoteHelperProvider::uploadProgress(const QString &id) {
 void RemoteHelperProvider::uploadFailed(const QString &id, const Error &error) {
     m_uploads.remove(id);
     fail(id, error);
+}
+
+struct RemoteHelperProvider::ModelSend {
+    QString path, name, sha, id; // id: the host's, "model-<sha256>"
+    qint64 size = 0;
+    qint64 offset = 0;           // the bytes the host has
+    int retries = 0;             // failed chunks in a row
+    std::function<void(qint64)> progress;
+    Reply<Nothing> reply;
+    bool finished = false;
+    bool stopping = false;       // a stop was asked: the host is told to drop the part, and the upload ends when it answered
+    QPointer<QNetworkReply> inFlight;
+    void end(const Result<Nothing> &result) {
+        if (finished)
+            return;
+        finished = true;
+        reply(result);
+    }
+};
+
+std::function<void()> RemoteHelperProvider::uploadModel(const QString &path, const QString &name, const QString &sha256, qint64 size,
+                                                        const std::function<void(qint64)> &progress, Reply<Nothing> reply) {
+    auto send = std::make_shared<ModelSend>();
+    send->path = path;
+    send->name = name;
+    send->sha = sha256.startsWith(QLatin1String("sha256:")) ? sha256.mid(7) : sha256;
+    send->id = QStringLiteral("model-") + send->sha;
+    send->size = size;
+    send->progress = progress;
+    send->reply = std::move(reply);
+    // The chunk size and the operations are learned from describe, which a run has asked already; a provider made for this asks first.
+    const auto go = [this, send] {
+        if (!takesModelUploads())
+            return send->end(Result<Nothing>(makeError(QStringLiteral("upload_failed"),
+                                                       QStringLiteral("%1 could not take %2: its helper is too old to take models by upload.").arg(m_options.where, send->name),
+                                                       QStringLiteral("Update its helper (`fugue pair`), and start it with --cache DIR."))));
+        modelBegin(send);
+    };
+    if (m_described)
+        QTimer::singleShot(0, this, go);
+    else
+        post(QStringLiteral("describe"), {}, [this, send, go](const Result<QJsonObject> &answer) {
+            if (!answer)
+                return send->end(Result<Nothing>(answer.errors()));
+            learn(answer.value());
+            go();
+        }, true);
+    return [this, send] {
+        if (send->finished || send->stopping)
+            return;
+        send->stopping = true;
+        if (send->inFlight)
+            send->inFlight->abort();
+        // The upload ends once the host has been told (it removes the part), or after a few seconds when it does not answer.
+        const Error stopped = makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped. %1 drops what it had of %2.").arg(m_options.where, send->name));
+        post(QStringLiteral("upload_cancel"), QJsonObject{{"id", send->id}}, [send, stopped](const Result<QJsonObject> &) { send->end(Result<Nothing>(stopped)); });
+        QTimer::singleShot(kStopWaitMs, this, [send, stopped] { send->end(Result<Nothing>(stopped)); });
+    };
+}
+
+void RemoteHelperProvider::modelBegin(const std::shared_ptr<ModelSend> &send) {
+    if (send->finished || send->stopping)
+        return;
+    post(QStringLiteral("upload_begin"), QJsonObject{{"sha256", send->sha}, {"size", double(send->size)}, {"kind", "model"}, {"name", send->name}},
+         [this, send](const Result<QJsonObject> &answer) {
+             if (send->finished || send->stopping)
+                 return;
+             if (!answer)
+                 return send->end(Result<Nothing>(answer.errors()));
+             if (answer->value("state").toString() == QLatin1String("done")) { // the host has these bytes at that name already
+                 send->progress(send->size);
+                 return send->end(Result<Nothing>(Nothing{}));
+             }
+             send->offset = qint64(answer->value("received").toDouble());
+             send->progress(send->offset);
+             modelChunk(send);
+         });
+}
+
+void RemoteHelperProvider::modelChunk(const std::shared_ptr<ModelSend> &send) {
+    if (send->finished || send->stopping)
+        return;
+    if (send->offset >= send->size)
+        return modelEnd(send);
+    if (tunnelDown())
+        return send->end(Result<Nothing>(unreachable(QString())));
+    if (!keyVerified())
+        return withKeyCheck([this, send] { modelChunk(send); }, [send](const Error &error) { send->end(Result<Nothing>(error)); });
+    QFile source(send->path);
+    QByteArray bytes;
+    if (source.open(QIODevice::ReadOnly) && source.seek(send->offset))
+        bytes = source.read(std::min(m_chunkMost, send->size - send->offset));
+    if (bytes.isEmpty())
+        return send->end(Result<Nothing>(makeError(QStringLiteral("upload_failed"), QStringLiteral("Cannot read %1 to send it to %2.").arg(send->path, m_options.where))));
+    const qint64 length = bytes.size();
+    QNetworkReply *reply = request(QStringLiteral("POST"), QStringLiteral("/fugue/v1/upload_chunk?id=%1&offset=%2").arg(send->id).arg(send->offset), bytes,
+                                   QByteArrayLiteral("application/octet-stream"));
+    send->inFlight = reply;
+    transferring();
+    connect(reply, &QNetworkReply::finished, this, [this, send, reply, length] {
+        const Result<QJsonObject> answer = send->stopping ? Result<QJsonObject>(makeError(QStringLiteral("cancelled"), QString())) : parse(reply);
+        reply->deleteLater();
+        if (send->finished || send->stopping)
+            return;
+        if (!answer) {
+            if (++send->retries > kChunkRetries)
+                return send->end(Result<Nothing>(answer.errors()));
+            return modelResume(send);
+        }
+        send->retries = 0;
+        send->offset = qint64(answer->value("received").toDouble(double(send->offset + length)));
+        send->progress(send->offset);
+        modelChunk(send);
+    });
+}
+
+void RemoteHelperProvider::modelResume(const std::shared_ptr<ModelSend> &send) {
+    // After a wait the host says how much it has (upload_status); an upload it no longer knows is begun again, which answers the bytes of its part.
+    QTimer::singleShot(kRetryDelayMs, this, [this, send] {
+        if (send->finished || send->stopping)
+            return;
+        post(QStringLiteral("upload_status"), QJsonObject{{"id", send->id}}, [this, send](const Result<QJsonObject> &answer) {
+            if (send->finished || send->stopping)
+                return;
+            if (!answer)
+                return modelBegin(send);
+            send->offset = qint64(answer->value("received").toDouble());
+            send->progress(send->offset);
+            modelChunk(send);
+        });
+    });
+}
+
+void RemoteHelperProvider::modelEnd(const std::shared_ptr<ModelSend> &send) {
+    post(QStringLiteral("upload_end"), QJsonObject{{"id", send->id}}, [send](const Result<QJsonObject> &answer) {
+        if (send->finished || send->stopping)
+            return;
+        if (!answer)
+            return send->end(Result<Nothing>(answer.errors()));
+        send->progress(send->size);
+        send->end(Result<Nothing>(Nothing{}));
+    });
 }
 
 void RemoteHelperProvider::status(const QString &job, Reply<JobStatus> reply) {

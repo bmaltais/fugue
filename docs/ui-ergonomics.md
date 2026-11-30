@@ -1898,3 +1898,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Taken without the owner (each to confirm): no Key row for ssh (high); Test is a chip in its own row, not at the end of the card, since it checks the settings above it (medium-high); the Test line is the row's hint, three lines at most (medium).
 - Not checked by a person: the row on a real display (no picture was taken); the text of a long error wraps to three lines.
 
+### 2026-11-30 Download question: the Upload from this computer row (#756; decided without the owner, to confirm)
+
+- Control: `src/run/HostDownloadQuestion.qml`, a row (`hostDownloadUpload`, `hostDownloadUploadFile`, `hostDownloadUploadKept`) and the yes button (`hostDownloadYes`).
+- Old: a model no source is known for was listed in the error ink as "Not on <host>, and Fugue doesn't know where to download it", and only Cancel was offered.
+- New: when the file is on this computer and the host takes uploads, the row reads "Upload from this computer to <host>", then the file's path, its size and the time, and, in the error ink, that a pod with no network volume does not keep it. The yes says "Upload and run" ("Download, upload and run" with fetches too); the progress label reads "Uploading X (n of m)".
+- Convention: the question as it was (one yes, Cancel, the same progress bar and Cancel while it goes); Dropbox and Syncthing name the file that leaves the machine and how long it takes.
+- Rules met: Primary (the yes is the one default, Enter), Words (the file, its size, the time and what happens to it), Keyboard (unchanged: Enter, Escape), Right-to-left (the same column layout).
+- Taken without the owner (each to confirm): no per-row switch, the one yes carries the upload and the row is the consent (medium-high; a switch would be a second control to get wrong while the question already names the file); the estimate comes only from the last upload's speed, with no speed-test upload (high, as the issue asks).
+- Not checked by a person: the question on a real display (no picture was taken).

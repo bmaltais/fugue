@@ -217,6 +217,7 @@ QJsonObject HostModelList::toJson() const {
                        {"fetch", QJsonObject{{"enabled", fetchEnabled},
                                              {"free_bytes", double(fetchFreeBytes)},
                                              {"quota_bytes", fetchQuotaBytes < 0 ? QJsonValue() : QJsonValue(double(fetchQuotaBytes))},
+                                             {"upload", uploadModels},
                                              {"hosts", QJsonArray::fromStringList(fetchHosts)}}}};
 }
 
@@ -242,6 +243,7 @@ HostModelList HostModelList::fromJson(const QJsonObject &object) {
     list.hashing = object.value("hashing").toInt();
     const QJsonObject fetch = object.value("fetch").toObject();
     list.fetchEnabled = fetch.value("enabled").toBool();
+    list.uploadModels = fetch.value("upload").toBool();
     list.fetchFreeBytes = fetch.value("free_bytes").isDouble() ? qint64(fetch.value("free_bytes").toDouble()) : -1;
     list.fetchQuotaBytes = fetch.value("quota_bytes").isDouble() ? qint64(fetch.value("quota_bytes").toDouble()) : -1;
     for (const QJsonValue &host : fetch.value("hosts").toArray())

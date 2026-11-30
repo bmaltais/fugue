@@ -103,6 +103,15 @@ public:
     virtual void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply);
     virtual void fetchStatus(const QString &name, Reply<QJsonObject> reply);
     void fetchCancel(const QString &name, Reply<QJsonObject> reply);
+    // A model of this computer sent into the host's cache (#756, helper/README.md "Models"): `upload_begin` with "kind": "model" and the
+    // name ("<folder>/<file>"), the chunks (resumed from the host's count after a failed one, as a job's upload is), `upload_end`; the host
+    // checks the size and the sha256 (hex, hashed by the caller) and lists the file. `progress` hears the bytes the host has. The reply is
+    // Nothing, or the error (`upload_failed`, `cancelled`, `provider_unreachable`). Returns what stops it: it asks the host to drop the part
+    // (the reply is then `cancelled`). A RunPod pod counts each chunk as activity (transferring()).
+    std::function<void()> uploadModel(const QString &path, const QString &name, const QString &sha256, qint64 size,
+                                      const std::function<void(qint64 sent)> &progress, Reply<Nothing> reply);
+    // The host's describe lists "upload_model" (after a describe).
+    bool takesModelUploads() const { return m_operations.contains(QLatin1String("upload_model")); }
     // Kept results (#735, engine/remote_data.h): `blob_keep` (which the host no longer has; the rest leased again) and
     // `GET blob/<sha>`, streamed into `path`. A helper without them has none.
     void keepBlobs(const QStringList &blobs, Reply<QStringList> reply) override;
@@ -170,6 +179,11 @@ private:
     void endFile(const QString &id);
     void uploadProgress(const QString &id);
     void uploadFailed(const QString &id, const Error &error);
+    struct ModelSend;
+    void modelBegin(const std::shared_ptr<ModelSend> &send);
+    void modelChunk(const std::shared_ptr<ModelSend> &send);
+    void modelResume(const std::shared_ptr<ModelSend> &send);
+    void modelEnd(const std::shared_ptr<ModelSend> &send);
 
     // `mayStart`: describe and submit start a module that is not running; the other operations
     // belong to a job of the running one, which has died if it is not (its jobs then fail).

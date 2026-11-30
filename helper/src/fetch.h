@@ -287,7 +287,7 @@ public:
 
     // What `models` and `fetch_status` tell the client about the cache.
     json info() const {
-        json out{{"enabled", enabled()}};
+        json out{{"enabled", enabled()}, {"upload", uploadsEnabled()}}; // upload: a model Fugue sends is taken (model_upload.h)
         if (!enabled())
             return out;
         out["tls"] = tlsBuilt();
@@ -422,6 +422,59 @@ public:
     static bool fetchableExtension(const std::string &extension) {
         const std::string ext = lowerCase(extension);
         return ext == ".safetensors" || ext == ".gguf" || ext == ".sft" || ext == ".json";
+    }
+
+    // ---- model uploads (#756, model_upload.h): a file sent by Fugue lands in the cache like a fetched one ----
+
+    // Uploads need a cache folder, not TLS.
+    bool uploadsEnabled() const { return !m_config.cache.empty(); }
+    // The part of an upload of this content; a name of its own, so a download of the same content never shares it.
+    fs::path uploadPart(const std::string &sha) const { return m_config.cache / ".parts" / ("up-" + sha + ".part"); }
+    // Before bytes are taken: null when `name` may be sent (`have`: a file of this content is at that name already, nothing to send),
+    // else the error. Room is made for `size - partBytes` more bytes, as a download makes it.
+    json checkUpload(const std::string &name, const std::string &sha, uint64_t size, uint64_t partBytes, bool &have) {
+        have = false;
+        if (!uploadsEnabled())
+            return error("fetch_disabled", "this helper has no --cache folder, so it takes no models");
+        if (const std::string why = checkName(name); !why.empty())
+            return error("input_invalid", why);
+        if (m_config.maxBytes && size > m_config.maxBytes)
+            return error("upload_quota", "the file is " + std::to_string(size) + " bytes and the cache's quota is " + std::to_string(m_config.maxBytes));
+        if (m_have && m_have(name, sha)) {
+            have = true;
+            return nullptr;
+        }
+        std::error_code ec;
+        const fs::path target = m_config.cache / name;
+        if (fs::exists(fs::symlink_status(target, ec)))
+            return error("fetch_exists", "another file is at " + name + " already; it is not replaced");
+        if (!makeRoom(size > partBytes ? size - partBytes : 0, target))
+            return error("upload_quota", "no room for " + std::to_string(size - partBytes) + " more bytes in the cache (" + std::to_string(freeBytes()) + " free" +
+                                             (m_busy && m_busy() ? ", and a job is running so no cached file is removed)" : ")"));
+        return nullptr;
+    }
+    // Bytes written to an upload's part.
+    void uploadBytes(uint64_t added) { m_used += added; }
+    void dropUploadPart(const std::string &sha) { removeFile(uploadPart(sha)); }
+    // The whole part, size and hash checked by the caller: moved to `name`, remembered like a fetched file (listed, resolved, evicted).
+    // {} or the error's code and message.
+    std::pair<std::string, std::string> placeUpload(const std::string &name, const std::string &sha, uint64_t size) {
+        std::error_code ec;
+        const fs::path part = uploadPart(sha), target = m_config.cache / name;
+        if (const std::string why = checkName(name); !why.empty())
+            return {"input_invalid", why};
+        if (fs::exists(fs::symlink_status(target, ec)))
+            return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
+        fs::create_directories(target.parent_path(), ec);
+        fs::rename(part, target, ec);
+        if (ec)
+            return {"upload_failed", "cannot move the file into place: " + ec.message()};
+        struct timespec now[2] = {{0, UTIME_NOW}, {0, UTIME_NOW}}; // the newest in the eviction order
+        ::utimensat(AT_FDCWD, target.c_str(), now, 0);
+        remember(name, sha, size);
+        if (m_learned)
+            m_learned(target.string(), sha);
+        return {};
     }
 
     // ---- the checks, public for the tests ----

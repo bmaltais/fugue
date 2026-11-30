@@ -264,8 +264,8 @@ Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonOb
 
 Reply startRun(const Command &command, Context &context) {
     if (command.has("sweep")) {
-        if (command.has("fetch-missing") || command.has("use-host-files"))
-            return Reply::failure(makeError("usage", QStringLiteral("--%1 does not go with --sweep.").arg(command.has("fetch-missing") ? "fetch-missing" : "use-host-files"),
+        if (command.has("fetch-missing") || command.has("use-host-files") || command.has("upload-missing"))
+            return Reply::failure(makeError("usage", QStringLiteral("--%1 does not go with --sweep.").arg(command.has("fetch-missing") ? "fetch-missing" : command.has("upload-missing") ? "upload-missing" : "use-host-files"),
                                             "Get the models onto the host first (`fugue model get <workflow> --on <host>`)."));
         return sweepRun(command, context);
     }
@@ -281,6 +281,7 @@ Reply startRun(const Command &command, Context &context) {
     FetchMissing fetchMissing;
     fetchMissing.offered = true;
     fetchMissing.allowed = command.has("fetch-missing");
+    fetchMissing.uploadAllowed = command.has("upload-missing");
     fetchMissing.useHostFiles = command.has("use-host-files");
     Errors hostNotes; // what the run says on its nodes of the host files it reads by name (#814)
     fetchMissing.notes = &hostNotes;

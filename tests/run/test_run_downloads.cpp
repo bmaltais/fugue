@@ -178,6 +178,11 @@ class TestRunDownloads : public QObject {
                     return HostHas::Lacks;
                 };
                 lookup.hostMemoryMb = [self](const QString &) -> std::optional<qint64> { return self->memoryMb; };
+                if (!self->localFile.isEmpty()) {
+                    const QString path = self->localFile;
+                    lookup.local = [path](const QJsonObject &) -> std::optional<LocalModel> { return LocalModel{path, QFileInfo(path).size()}; };
+                    lookup.uploadOffer = [self](const QString &, qint64) { return self->offer; };
+                }
                 lookup.hostFile = [self](const QString &, const QJsonObject &handle, qint64 size) -> std::optional<HostFileMatch> {
                     std::lock_guard<std::mutex> lock(self->mutex);
                     return self->hostList.match(handle, size);
@@ -196,9 +201,25 @@ class TestRunDownloads : public QObject {
                     return self->onFetch(job, cancelled);
                 return {};
             };
+            setup.uploadOnHost = [self](const ProviderInstance &, const HostUploadJob &job, const std::function<void(qint64, qint64)> &progress,
+                                        const std::function<bool()> &cancelled) -> Errors {
+                ++self->uploadCalls;
+                {
+                    std::lock_guard<std::mutex> lock(self->mutex);
+                    self->uploaded.append(QJsonObject{{"name", job.name}, {"sha256", job.sha256}, {"size", double(job.size)}, {"path", job.path}});
+                }
+                progress(job.size / 2, job.size);
+                return self->onUpload ? self->onUpload(job, cancelled) : Errors();
+            };
             service = std::make_unique<RunService>(setup);
         }
         qint64 memoryMb = -1;
+        // #756: a file of this computer that has no source, whether the host takes it, and the uploads the host got.
+        QString localFile;
+        UploadOffer offer;
+        std::atomic<int> uploadCalls{0};
+        QList<QJsonObject> uploaded;
+        std::function<Errors(const HostUploadJob &, const std::function<bool()> &)> onUpload;
         ~Rig() { service.reset(); }
 
         // A run of one node placed on the host, reading `handle`.
@@ -731,6 +752,127 @@ private slots:
         QCOMPARE(sourceless.size(), 1);
         QVERIFY(sourceless.first().message.contains("doesn't know where to download it"));
         QCOMPARE(fetched, 0);
+    }
+
+    // #756: no source is known, the file is here and the host takes uploads: the question offers "Upload from this computer" with the file, its
+    // size and an estimate from the last upload's speed (or says the time is measured once it starts), says a pod with no volume does not keep
+    // it, and the yes sends the file (hashed here first) through the same progress and the same run.
+    void aModelWithNoSourceIsUploadedWhenTheHostTakesItAndTheFileIsHere() {
+        Rig rig;
+        QFile file(rig.dir.filePath("mine.safetensors"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QByteArray(3000, 'm')) == 3000);
+        file.close();
+        rig.localFile = file.fileName();
+        rig.offer = UploadOffer{true, 1000.0, 0};
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        QStringList stages;
+        QString queuedRun;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &run, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.downloading"))
+                stages << event.value("stage").toString();
+            if (event.value("event").toString() == QLatin1String("run.queued"))
+                queuedRun = run;
+        });
+        const QString run = rig.service->start(rig.request(handleOf("mine.safetensors", {}, 3000)));
+        QTRY_COMPARE(asked.size(), 1);
+        const QJsonObject plan = asked.first().at(1).toJsonObject();
+        const QJsonObject row = plan.value("models").toArray().first().toObject();
+        QVERIFY(plan.value("downloadable").toBool());
+        QCOMPARE(plan.value("uploads").toInt(), 1);
+        QCOMPARE(plan.value("fetches").toInt(), 0);
+        QVERIFY(row.value("uploadable").toBool());
+        QCOMPARE(row.value("upload_path").toString(), file.fileName()); // what leaves this machine is named
+        QCOMPARE(row.value("upload_persists").toInt(), 0);
+        QVERIFY2(row.value("upload_time").toString().contains("last upload"), qPrintable(row.value("upload_time").toString()));
+        QCOMPARE(rig.uploadCalls.load(), 0); // nothing is sent before the yes
+
+        rig.service->answerHostDownloads(run, true, asked.first().at(2).toInt());
+        QTRY_COMPARE(queuedRun, run);
+        QCOMPARE(rig.uploadCalls.load(), 1);
+        QCOMPARE(rig.fetchCalls.load(), 0);
+        QCOMPARE(rig.uploaded.first().value("name").toString(), QStringLiteral("loras/mine.safetensors"));
+        QCOMPARE(rig.uploaded.first().value("size").toDouble(), 3000.0);
+        QVERIFY(rig.uploaded.first().value("sha256").toString().startsWith("sha256:"));
+        QVERIFY(stages.contains("uploading"));
+    }
+
+    void anUploadThatIsStoppedEndsTheRunAsCancelled() {
+        Rig rig;
+        QFile file(rig.dir.filePath("mine.safetensors"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QByteArray(100, 'm')) == 100);
+        file.close();
+        rig.localFile = file.fileName();
+        rig.offer = UploadOffer{true, -1, 1};
+        rig.onUpload = [](const HostUploadJob &, const std::function<bool()> &cancelled) -> Errors {
+            for (int i = 0; i < 500 && !cancelled(); ++i)
+                QThread::msleep(10);
+            return cancelled() ? Errors{makeError("cancelled", "stopped")} : Errors();
+        };
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        QJsonObject done;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.done"))
+                done = event;
+        });
+        const QString run = rig.service->start(rig.request(handleOf("mine.safetensors", {}, 100)));
+        QTRY_COMPARE(asked.size(), 1);
+        const QJsonObject row = asked.first().at(1).toJsonObject().value("models").toArray().first().toObject();
+        QVERIFY(row.value("upload_time").toString().contains("measured once it starts")); // no speed yet
+        rig.service->answerHostDownloads(run, true, asked.first().at(2).toInt());
+        QTRY_COMPARE(rig.uploadCalls.load(), 1);
+        rig.service->cancel(run); // the same Cancel as for a download
+        QTRY_VERIFY(!done.isEmpty());
+        QCOMPARE(done.value("status").toString(), QStringLiteral("cancelled"));
+    }
+
+    // #756 on the command line: opt-in. Without --upload-missing the model still refuses the run, and the message names the flag; with it the
+    // file is sent and the run goes on. A host that does not take uploads keeps the old refusal.
+    void theCliSendsAFileOnlyWithUploadMissing() {
+        QTemporaryDir home;
+        QFile file(home.filePath("mine.safetensors"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QByteArray(500, 'm')) == 500);
+        file.close();
+        cli::Context context;
+        static QStringList logged;
+        logged.clear();
+        context.log = [](const QString &line) { logged << line; };
+        ProviderInstance gx;
+        gx.name = QStringLiteral("gx10");
+        int sent = 0;
+        bool takes = true;
+        cli::FetchMissing options;
+        options.offered = true;
+        options.sourceLookup = [&](const Registry *, const QJsonArray &) {
+            SourceLookup lookup = lookupOf({});
+            const QString path = file.fileName();
+            lookup.local = [path](const QJsonObject &) -> std::optional<LocalModel> { return LocalModel{path, 500}; };
+            lookup.uploadOffer = [&takes](const QString &, qint64) { return UploadOffer{takes, -1, 1}; };
+            return lookup;
+        };
+        options.upload = [&](const ProviderInstance &, const HostUploadJob &job, const std::function<void(qint64, qint64)> &progress, const std::function<bool()> &) {
+            ++sent;
+            progress(job.size, job.size);
+            return job.name == "loras/mine.safetensors" && job.path == file.fileName() ? Errors() : Errors{makeError("upload_failed", "wrong job")};
+        };
+        const QList<HostModelNeed> lacking = {need(handleOf("mine.safetensors", {}, 500))};
+        const Errors refused = cli::hostDownloadProblems(lacking, {gx}, context, options);
+        QCOMPARE(refused.size(), 1);
+        QCOMPARE(refused.first().code, QStringLiteral("model_missing"));
+        QVERIFY2(refused.first().hint.contains("--upload-missing"), qPrintable(refused.first().hint));
+        QVERIFY2(refused.first().message.contains(file.fileName()), qPrintable(refused.first().message)); // the file that would leave is named
+        QCOMPARE(sent, 0);
+        options.uploadAllowed = true;
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(sent, 1);
+        QVERIFY(!logged.filter("Uploading (1 of 1)").isEmpty());
+        // A host that takes no uploads: refused as before, the flag unmentioned.
+        sent = 0;
+        takes = false;
+        const Errors plain = cli::hostDownloadProblems(lacking, {gx}, context, options);
+        QCOMPARE(plain.size(), 1);
+        QVERIFY(plain.first().message.contains("doesn't know where to download it"));
+        QVERIFY(!plain.first().hint.contains("--upload-missing"));
+        QCOMPARE(sent, 0);
     }
 
     // #762: the CLI says "runs X in place of your Y" only for a run that goes on, not for one refused for want of --fetch-missing.

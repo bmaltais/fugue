@@ -22,6 +22,7 @@
 #include "engine/model_offers.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
+#include "engine/upload_speed.h"
 #include "engine/result_cache.h"
 #include "engine/run_targets.h"
 #include "fake_http.h"
@@ -524,6 +525,155 @@ private slots:
         QVERIFY(script->cancelled);
         QCOMPARE(errors.size(), 1);
         QCOMPARE(errors.first().code, QStringLiteral("cancelled"));
+    }
+
+    // ---- #756: a file of this computer sent into the host's cache ----
+
+private:
+    // A fake host that takes models by upload: describe lists it, the chunks are kept by offset, the end says done (the file then in its list).
+    struct UploadScript {
+        QByteArray received;
+        QJsonObject beginBody;
+        int chunks = 0;
+        int loseChunk = 0;      // the n-th chunk (1-based) answers 502 once
+        bool cancelled = false;
+        QString endCode;        // an error code for upload_end
+    };
+    std::shared_ptr<UploadScript> scriptUpload(bool takesModels = true, qint64 chunkMost = 4096) {
+        auto script = std::make_shared<UploadScript>();
+        m_host.on("POST", "/fugue/v1/describe", [takesModels, chunkMost](const HttpRequest &) {
+            QJsonArray operations{"models", "upload"};
+            if (takesModels)
+                operations.append("upload_model");
+            return HttpResponse{200, json({{"operations", operations}, {"upload", QJsonObject{{"chunk_most", double(chunkMost)}}}})};
+        });
+        m_host.on("POST", "/fugue/v1/upload_begin", [script](const HttpRequest &request) {
+            script->beginBody = QJsonDocument::fromJson(request.body).object();
+            return HttpResponse{200, json({{"id", "model-" + script->beginBody.value("sha256").toString()}, {"state", "receiving"},
+                                          {"received", script->received.size()}, {"size", script->beginBody.value("size")}})};
+        });
+        m_host.on("POST", "/fugue/v1/upload_chunk", [script](const HttpRequest &request) {
+            if (script->loseChunk > 0 && ++script->chunks == script->loseChunk)
+                return HttpResponse{502, json({{"error", QJsonObject{{"code", "x"}, {"message", "bad gateway"}}}})};
+            if (request.query.contains("offset=" + QByteArray::number(script->received.size())))
+                script->received += request.body;
+            return HttpResponse{200, json({{"received", script->received.size()}})};
+        });
+        m_host.on("POST", "/fugue/v1/upload_status", [script](const HttpRequest &) { return HttpResponse{200, json({{"state", "receiving"}, {"received", script->received.size()}})}; });
+        m_host.on("POST", "/fugue/v1/upload_end", [script](const HttpRequest &) {
+            if (!script->endCode.isEmpty())
+                return HttpResponse{400, json({{"error", QJsonObject{{"code", script->endCode}, {"message", "the bytes sent hash to another sha256"}}}})};
+            return HttpResponse{200, json({{"state", "done"}, {"size", script->received.size()}})};
+        });
+        m_host.on("POST", "/fugue/v1/upload_cancel", [script](const HttpRequest &) {
+            script->cancelled = true;
+            return HttpResponse{200, json({{"state", "cancelled"}})};
+        });
+        answer(withFetch(reply(QJsonArray{entry("loras/mine.safetensors", 10000, kHash)})));
+        return script;
+    }
+    HostUploadJob uploadJob(QByteArray *bytes) const {
+        *bytes = QByteArray(10000, 'u');
+        for (int i = 0; i < bytes->size(); ++i)
+            (*bytes)[i] = char('a' + (i * 7 + i / 13) % 26);
+        QFile file(m_dir.filePath(QStringLiteral("mine.safetensors")));
+        if (!file.open(QIODevice::WriteOnly) || file.write(*bytes) != bytes->size())
+            qFatal("cannot write the test file");
+        HostUploadJob job;
+        job.name = QStringLiteral("loras/mine.safetensors");
+        job.sha256 = "sha256:" + kHash;
+        job.size = bytes->size();
+        job.path = file.fileName();
+        return job;
+    }
+
+private slots:
+    void theLastUploadsSpeedGivesTheNextEstimate() {
+        const QString path = m_dir.filePath(QStringLiteral("speeds.json"));
+        QVERIFY(!lastUploadSpeed("gx10", path));
+        recordUploadSpeed("gx10", 5000, 10, path); // too little to say anything
+        recordUploadSpeed("gx10", 100 << 20, 0.2, path);
+        QVERIFY(!lastUploadSpeed("gx10", path));
+        recordUploadSpeed("gx10", qint64(100) << 20, 10, path);
+        recordUploadSpeed("pod", qint64(10) << 20, 10, path);
+        QCOMPARE(*lastUploadSpeed("gx10", path), double(10 << 20));
+        QCOMPARE(*lastUploadSpeed("pod", path), double(1 << 20)); // each host its own
+        recordUploadSpeed("gx10", qint64(50) << 20, 10, path);
+        QCOMPARE(*lastUploadSpeed("gx10", path), double(5 << 20)); // the last one counts
+        // 7.7 GB at 3 MB/s is about 43 minutes.
+        QCOMPARE(uploadTimeText(7700000000, 3e6), QStringLiteral("about 45 minutes"));
+        QCOMPARE(uploadTimeText(50000000, 3e6), QStringLiteral("under a minute"));
+        QCOMPARE(uploadTimeText(7700000000, 1e6), QStringLiteral("about 2 h 10 min"));
+        QVERIFY(uploadTimeText(1, 0).isEmpty());
+    }
+
+    void aListSaysWhetherTheHostTakesUploadedModels() {
+        QJsonObject list = withFetch(reply(QJsonArray{}));
+        QJsonObject fetch = list.value("fetch").toObject();
+        fetch.insert("upload", true);
+        list.insert("fetch", fetch);
+        answer(list);
+        HostModelCache kept = cache();
+        refreshed(kept);
+        QVERIFY(cache().cached(instance()).uploadModels); // from the file: the next process
+        answer(withFetch(reply(QJsonArray{})));
+        refreshed(kept);
+        QVERIFY(!cache().cached(instance()).uploadModels); // an older helper says nothing
+    }
+
+    void theHostGetsTheFileInChunksAndTheNewListIsKept() {
+        const auto script = scriptUpload();
+        QByteArray bytes;
+        const HostUploadJob job = uploadJob(&bytes);
+        HostModelCache kept = cache();
+        QList<qint64> got;
+        const Errors errors = uploadOnHost(instance(), job, [&](qint64 sent, qint64 total) { got << sent; QCOMPARE(total, qint64(10000)); }, [] { return false; }, reach(), 20, &kept);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().message));
+        QCOMPARE(script->received, bytes);
+        QCOMPARE(script->beginBody.value("kind").toString(), QStringLiteral("model"));
+        QCOMPARE(script->beginBody.value("name").toString(), QStringLiteral("loras/mine.safetensors"));
+        QCOMPARE(script->beginBody.value("sha256").toString(), kHash); // bare hex
+        QCOMPARE(script->beginBody.value("size").toInt(), 10000);
+        QVERIFY(got.contains(4096) && got.last() == 10000);
+        QVERIFY(kept.cached(instance()).byHash("sha256:" + kHash)); // listed on the host now
+    }
+
+    void aLostChunkResumesFromTheHostsCount() {
+        const auto script = scriptUpload();
+        script->loseChunk = 2;
+        QByteArray bytes;
+        const HostUploadJob job = uploadJob(&bytes);
+        HostModelCache kept = cache();
+        QVERIFY(uploadOnHost(instance(), job, {}, [] { return false; }, reach(), 20, &kept).isEmpty());
+        QCOMPARE(script->received, bytes); // no byte twice, none missing
+    }
+
+    void aStopAsksTheHostToDropThePart() {
+        const auto script = scriptUpload(true, 100); // a hundred chunks: the stop comes while they go
+        QByteArray bytes;
+        const HostUploadJob job = uploadJob(&bytes);
+        HostModelCache kept = cache();
+        const Errors errors = uploadOnHost(instance(), job, {}, [&] { return script->received.size() > 0; }, reach(), 20, &kept);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().code, QStringLiteral("cancelled"));
+        QTRY_VERIFY(script->cancelled);
+        QVERIFY(script->received.size() < bytes.size());
+    }
+
+    void aHostWithoutUploadOrWithAMismatchSaysWhy() {
+        QByteArray bytes;
+        const HostUploadJob job = uploadJob(&bytes);
+        scriptUpload(false); // describe does not list upload_model
+        const Errors old = uploadOnHost(instance(), job, {}, [] { return false; }, reach(), 20);
+        QCOMPARE(old.size(), 1);
+        QCOMPARE(old.first().code, QStringLiteral("upload_failed"));
+        QVERIFY(old.first().message.contains("too old"));
+        const auto script = scriptUpload();
+        script->endCode = QStringLiteral("upload_hash_mismatch");
+        const Errors bad = uploadOnHost(instance(), job, {}, [] { return false; }, reach(), 20);
+        QCOMPARE(bad.size(), 1);
+        QCOMPARE(bad.first().code, QStringLiteral("upload_failed"));
+        QVERIFY(bad.first().message.contains("gx10") && bad.first().message.contains("sha256"));
     }
 
     // The picker's group: files under one of the type's folders, as remote rows with the handle a pick stores.

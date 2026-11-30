@@ -1,5 +1,6 @@
 #include "engine/host_downloads.h"
 
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonValue>
 #include <QSet>
@@ -17,7 +18,9 @@
 #include "engine/model_library.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
+#include "engine/runpod.h"
 #include "engine/templates.h"
+#include "engine/upload_speed.h"
 
 namespace fugue {
 
@@ -298,6 +301,12 @@ QJsonObject HostDownload::toJson() const {
                        {"downloadable", downloadable()},
                        {"why", why},
                        {"unknown_source", unknownSource},
+                       {"uploadable", uploadable},
+                       {"upload_file", uploadable ? QFileInfo(handle.value(QStringLiteral("name")).toString()).fileName() : QString()},
+                       {"upload_path", uploadable ? localPath : QString()},
+                       {"upload_speed", uploadable && uploadSpeed > 0 ? QJsonValue(uploadSpeed) : QJsonValue()},
+                       {"upload_time", uploadable ? uploadTimeText() : QString()},
+                       {"upload_persists", uploadable ? uploadPersists : -1},
                        {"via", via},
                        {"substitute", substitute},
                        {"same_name", sameName},
@@ -308,8 +317,16 @@ QJsonObject HostDownload::toJson() const {
                        {"memory_mb", memoryMb >= 0 ? QJsonValue(double(memoryMb)) : QJsonValue()}};
 }
 
+QString HostDownload::uploadTimeText() const {
+    if (!uploadable)
+        return {};
+    if (uploadSpeed > 0)
+        return QStringLiteral("%1 at the speed of the last upload").arg(fugue::uploadTimeText(size, uploadSpeed));
+    return QStringLiteral("the time is measured once it starts");
+}
+
 bool HostDownloadPlan::allDownloadable() const {
-    return std::all_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return item.downloadable(); });
+    return std::all_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return item.gettable(); });
 }
 
 bool HostDownloadPlan::needsDownload() const {
@@ -319,7 +336,15 @@ bool HostDownloadPlan::needsDownload() const {
 QList<HostDownload> HostDownloadPlan::toFetch() const {
     QList<HostDownload> list;
     for (const HostDownload &item : items)
-        if (!item.present && !item.sameName)
+        if (!item.present && !item.sameName && !item.uploadable)
+            list.append(item);
+    return list;
+}
+
+QList<HostDownload> HostDownloadPlan::toUpload() const {
+    QList<HostDownload> list;
+    for (const HostDownload &item : items)
+        if (!item.present && item.uploadable)
             list.append(item);
     return list;
 }
@@ -355,6 +380,13 @@ qint64 HostDownloadPlan::totalBytes() const {
     return total;
 }
 
+qint64 HostDownloadPlan::uploadBytes() const {
+    qint64 total = 0;
+    for (const HostDownload &item : toUpload())
+        total += std::max<qint64>(0, item.size);
+    return total;
+}
+
 QStringList HostDownloadPlan::hosts() const {
     QStringList hosts;
     for (const HostDownload &item : items)
@@ -376,7 +408,8 @@ QJsonObject HostDownloadPlan::toJson() const {
     for (const HostDownload &item : toAsk())
         list.append(item.toJson());
     return QJsonObject{{"models", list}, {"hosts", QJsonArray::fromStringList(hosts())}, {"bytes", double(totalBytes())},
-                       {"downloadable", allDownloadable()}, {"fetches", int(toFetch().size())}};
+                       {"downloadable", allDownloadable()}, {"fetches", int(toFetch().size())}, {"uploads", int(toUpload().size())},
+                       {"upload_bytes", double(uploadBytes())}};
 }
 
 Errors HostDownloadPlan::refusal() const {
@@ -400,6 +433,10 @@ QStringList HostDownloadPlan::lines() const {
         if (item.sameName)
             lines << (item.downloadable() ? QStringLiteral("%1%2: %3 has a file named %4 (%5). Use it?").arg(item.model, size, item.host, item.hostFile, sizeText(item.hostSize))
                                           : QStringLiteral("%1%2: %3 has a file named %4 (%5), and %6").arg(item.model, size, item.host, item.hostFile, sizeText(item.hostSize), item.why));
+        else if (item.uploadable)
+            lines << QStringLiteral("%1%2: not on %3, and Fugue doesn't know where to download it. It can send %4 from this computer (%5%6).")
+                         .arg(item.model, size, item.host, item.localPath, item.uploadTimeText(),
+                              item.uploadPersists == 0 ? QStringLiteral("; it is not kept for later runs: no network volume") : QString());
         else
             lines << (item.downloadable() ? QStringLiteral("%1%2: %3 gets it from %4.").arg(item.model, size, item.host, item.sourceHost())
                                           : QStringLiteral("%1%2: not on %3, and %4").arg(item.model, size, item.host, item.why));
@@ -466,6 +503,13 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
         if (!found) {
             item.why = QStringLiteral("Fugue doesn't know where to download it.");
             item.unknownSource = true;
+            // The file is here and the host takes a model sent to it: the question offers the upload (#756).
+            if (lookup.uploadOffer && !item.localPath.isEmpty() && item.size > 0 && !item.hostName.isEmpty()) {
+                const UploadOffer offer = lookup.uploadOffer(item.host, item.size);
+                item.uploadable = offer.ok;
+                item.uploadSpeed = offer.speed;
+                item.uploadPersists = offer.persists;
+            }
         } else {
             item.source = found->url;
             item.sha256 = found->sha256;
@@ -517,28 +561,40 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
 }
 
 Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstance> &instances, FileHashes &hashes,
-                        const std::function<void(const DownloadProgress &)> &progress, const std::function<bool()> &cancelled, const FetchHostFn &fetch) {
+                        const std::function<void(const DownloadProgress &)> &progress, const std::function<bool()> &cancelled, const FetchHostFn &fetch,
+                        const UploadHostFn &upload) {
     const auto stopped = [&] { return cancelled && cancelled(); };
     const auto cancelledError = [] { return Errors{makeError(QStringLiteral("cancelled"), QStringLiteral("The downloads were stopped."))}; };
-    const QList<HostDownload> items = plan.toFetch();
+    const QList<HostDownload> fetches = plan.toFetch();
+    const QList<HostDownload> uploads = plan.toUpload();
+    QList<HostDownload> items = fetches;
+    items += uploads;
     const int count = int(items.size());
     for (int at = 0; at < count; ++at) {
         const HostDownload &item = items.at(at);
+        const bool sending = item.uploadable;
         if (stopped())
             return cancelledError();
         const auto host = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == item.host; });
         if (host == instances.cend())
-            return Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("%1 is not a provider instance.").arg(item.host))};
+            return Errors{makeError(sending ? QStringLiteral("upload_failed") : QStringLiteral("download_failed"), QStringLiteral("%1 is not a provider instance.").arg(item.host))};
         DownloadProgress now;
         now.index = at;
         now.count = count;
         now.model = item.model;
         now.host = item.host;
         QString sha256 = item.sha256;
+        qint64 size = item.size;
+        if (sending) {
+            // The file as it is now: the host checks the bytes against this hash and size.
+            size = QFileInfo(item.localPath).size();
+            if (size <= 0)
+                return Errors{makeError(QStringLiteral("upload_failed"), QStringLiteral("%1 could not be read to send it to %2.").arg(item.localPath, item.host))};
+        }
         if (sha256.isEmpty()) {
             // The host checks the download against the hash of the file the workflow reads: hashed here once, remembered by path, size and time.
             now.stage = QStringLiteral("hashing");
-            now.total = item.size;
+            now.total = size;
             if (progress)
                 progress(now);
             sha256 = hashes.hash(item.localPath, [&](qint64 done, qint64 total) {
@@ -550,31 +606,89 @@ Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstan
             });
             if (sha256.isEmpty())
                 return stopped() ? cancelledError()
-                                 : Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("%1 could not be read to check the download.").arg(item.localPath))};
+                                 : Errors{makeError(sending ? QStringLiteral("upload_failed") : QStringLiteral("download_failed"),
+                                                    QStringLiteral("%1 could not be read to check the %2.").arg(item.localPath, sending ? QStringLiteral("upload") : QStringLiteral("download")))};
             hashes.save();
         }
-        HostFetchJob job;
-        job.name = item.hostName;
-        job.sha256 = sha256;
-        job.size = item.size;
-        job.source = item.source;
-        now.stage = QStringLiteral("fetching");
+        now.stage = sending ? QStringLiteral("uploading") : QStringLiteral("fetching");
         now.received = 0;
-        now.total = item.size;
+        now.total = size;
         if (progress)
             progress(now);
         const auto onBytes = [&](qint64 received, qint64 total) {
             now.received = received;
-            now.total = total > 0 ? total : item.size;
+            now.total = total > 0 ? total : size;
             if (progress)
                 progress(now);
         };
-        const Errors failed = fetch ? fetch(*host, job, onBytes, cancelled) : fetchOnHost(*host, job, onBytes, cancelled);
+        Errors failed;
+        if (sending) {
+            HostUploadJob job;
+            job.name = item.hostName;
+            job.sha256 = sha256;
+            job.size = size;
+            job.path = item.localPath;
+            if (upload) {
+                failed = upload(*host, job, onBytes, cancelled);
+            } else {
+                // The speed of this upload is what the next question's estimate is made from (not for a fake host: a test gives `upload`).
+                QElapsedTimer sinceFirst;
+                qint64 first = -1;
+                failed = uploadOnHost(*host, job, [&](qint64 sent, qint64 total) {
+                    if (first < 0) {
+                        first = sent;
+                        sinceFirst.start();
+                    }
+                    onBytes(sent, total);
+                }, cancelled);
+                if (failed.isEmpty() && first >= 0)
+                    recordUploadSpeed(item.host, size - first, sinceFirst.elapsed() / 1000.0);
+            }
+        } else {
+            HostFetchJob job;
+            job.name = item.hostName;
+            job.sha256 = sha256;
+            job.size = item.size;
+            job.source = item.source;
+            failed = fetch ? fetch(*host, job, onBytes, cancelled) : fetchOnHost(*host, job, onBytes, cancelled);
+        }
         if (!failed.isEmpty())
             return failed;
     }
     return {};
 }
+
+namespace {
+
+// What the providers.json of now says of a host that may take a model Fugue sends (#756): a paired helper or a RunPod pod whose last `models`
+// list says its cache takes uploads and has the room; the speed of the last upload to it; whether the file stays there (a pod keeps it only on a
+// network volume).
+UploadOfferFn uploadOfferFunction(const HostModelCache &cache) {
+    QList<ProviderInstance> paired;
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        for (const ProviderInstance &instance : loaded.value())
+            if (instance.enabled && isPairedHelper(instance))
+                paired.append(instance);
+    if (paired.isEmpty())
+        return {};
+    return [&cache, paired](const QString &host, qint64 size) {
+        UploadOffer offer;
+        for (const ProviderInstance &instance : paired) {
+            if (instance.name != host)
+                continue;
+            const HostModelList list = cache.cached(instance);
+            if (!list.supported || !list.known() || !list.uploadModels || (list.fetchFreeBytes >= 0 && list.fetchFreeBytes < size))
+                return offer;
+            offer.ok = true;
+            offer.persists = instance.type == QLatin1String("runpod") ? (RunPodSettings::fromInstance(instance).volumeId.isEmpty() ? 0 : 1) : 1;
+            if (const std::optional<double> speed = lastUploadSpeed(host))
+                offer.speed = *speed;
+        }
+        return offer;
+    };
+}
+
+} // namespace
 
 SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes) {
     SourceLookup lookup;
@@ -606,6 +720,7 @@ SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &doc
         return type ? library->layoutFolderName(*type) : QString();
     };
     lookup.offers = hostFetchFunction(HostModelCache::shared());
+    lookup.uploadOffer = uploadOfferFunction(HostModelCache::shared());
     lookup.hostHas = HostModelCache::shared().hasFunction();
     lookup.hostFile = HostModelCache::shared().fileFunction();
     // What a paired host (a RunPod pod too) last said it has free (describe): the memory its model has to fit.

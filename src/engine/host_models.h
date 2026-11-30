@@ -70,6 +70,7 @@ struct HostModelList {
     qint64 fetchFreeBytes = -1;   // room left in it (its quota, or the disk); -1 unknown
     qint64 fetchQuotaBytes = -1;  // -1: no quota
     QStringList fetchHosts;       // the source hosts it takes (huggingface.co, and the --fetch-hosts)
+    bool uploadModels = false;    // the cache also takes a model Fugue sends (`upload_*` with "kind": "model", #756)
 
     bool known() const { return fetchedAt.isValid(); }
     // The file of this content ("sha256:<hex>" as a handle has it, or bare hex), or null.

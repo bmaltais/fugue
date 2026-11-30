@@ -134,6 +134,7 @@
 #include "fetch.h"
 #include "job_refs.h"
 #include "model_pick.h"
+#include "model_upload.h"
 #include "restore.h"
 #include "runpod_idle.h"
 #include "serve_flags.h"
@@ -1715,6 +1716,8 @@ public:
     void setIdleExit(fugue_helper::IdleExit *idleExit) { m_idleExit = idleExit; }
     // Over HTTP: the blob store of the chunked uploads (upload.h); a job's input may name one of its blobs. Null: no uploads.
     void setBlobs(fugue_helper::BlobStore *blobs) { m_blobs = blobs; }
+    // A model sent by upload_* with "kind": "model" goes into the fetch cache (model_upload.h, #756). Null: refused.
+    void setModelUploads(fugue_helper::ModelUploads *models) { m_modelUploads = models; }
     // A job is queued or running: the files it may use are not removed from the fetch cache.
     bool busy() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -1838,7 +1841,7 @@ public:
         post("fetch_cancel", [this](const json &body) { return m_fetcher ? m_fetcher->cancel(body) : fetchOff(); });
         post("submit", [this](const json &body) { return submitHttp(body); });
         if (m_blobs && m_blobs->enabled())
-            fugue_helper::installUploadRoutes(http, *m_blobs);
+            fugue_helper::installUploadRoutes(http, *m_blobs, m_modelUploads);
         for (const char *op : {"status", "cancel", "result"})
             post(op, [this, op](const json &body) {
                 json message = body;
@@ -1893,6 +1896,7 @@ private:
     fugue_helper::IdleStop *m_idle = nullptr;
     fugue_helper::IdleExit *m_idleExit = nullptr;
     fugue_helper::BlobStore *m_blobs = nullptr;
+    fugue_helper::ModelUploads *m_modelUploads = nullptr;
     fugue_helper::JobRefs m_refs; // under m_mutex
 
     json operations() const {
@@ -1902,6 +1906,8 @@ private:
         if (m_blobs && m_blobs->enabled()) {
             ops.push_back("upload");
             ops.push_back("blob"); // keep_outputs, blob_keep and GET blob/<sha>
+            if (m_modelUploads && m_modelUploads->enabled())
+                ops.push_back("upload_model"); // upload_begin with "kind": "model" (model_upload.h)
         }
         if (m_models)
             ops.push_back("job_refs"); // an input may name another job's output (job_refs.h)
@@ -2819,10 +2825,13 @@ int serveHttp(int argc, char **argv) {
     if (blobMaxGb > 0)
         blobConfig.maxBytes = static_cast<uint64_t>(blobMaxGb * 1e9);
     fugue_helper::BlobStore blobs(blobConfig);
-    if (blobs.enabled())
+    fugue_helper::ModelUploads modelUploads(fetcher, blobConfig.chunkMost);
+    if (blobs.enabled()) {
         server.setBlobs(&blobs);
-    else
+        server.setModelUploads(&modelUploads);
+    } else {
         std::fprintf(stderr, "fugue-helper: cannot use %s for uploads, so job inputs come inline only\n", blobDir.empty() ? "(no folder)" : blobDir.c_str());
+    }
     std::unique_ptr<fugue_helper::IdleStop> idle;
     if (idleConfig.idleMinutes > 0) {
         idle = std::make_unique<fugue_helper::IdleStop>(idleConfig, [&server, &fetcher] { return server.busy() || fetcher.working(); });

@@ -91,6 +91,7 @@ struct RunSetup {
     HostHasFn hostHas;
     std::function<SourceLookup(const Registry *, const QJsonArray &documentModels)> sourceLookup;
     FetchHostFn fetchOnHost;
+    UploadHostFn uploadOnHost; // how a file of this computer is sent to a host that has no source for it (#756; default uploadOnHost)
     // How long closing the window waits for fetches to stop (they ask their host to, and a host that does not answer is left behind).
     int downloadStopWaitMs = 5000;
     // A host's file a run reads by name and size before the host hashed it (#814): the kept lists and uses (default HostModelCache::shared()),

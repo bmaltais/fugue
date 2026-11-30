@@ -28,7 +28,8 @@
 //   no queued or running job holds (acquire/release) and no lease keeps (a kept output is leased for 30 minutes, blob_keep renews).
 //   Only files this store named (64 hex digits, and parts) are ever removed.
 // - A part that no request has touched for a day is removed (an hour for one found when the helper starts).
-// - `kind` is "input" (a job's input). "model" is kept for a model upload into the fetch cache (#756) and refused until then.
+// - `kind` is "input" (a job's input), or "model": a model for the fetch cache, which model_upload.h takes (#756); a helper with no `--cache`
+//   refuses it.
 
 #include <algorithm>
 #include <atomic>
@@ -88,6 +89,18 @@ inline std::string blobDigest(const std::string &text) {
     return hex;
 }
 
+// The model uploads (model_upload.h), which the same routes serve for `"kind": "model"` and the ids that start with "model-".
+class ModelUploadApi {
+public:
+    virtual ~ModelUploadApi() = default;
+    virtual bool owns(const std::string &id) const = 0;
+    virtual json begin(const json &body) = 0;
+    virtual json chunk(const std::string &id, const std::string &offset, const std::string &bytes) = 0;
+    virtual json status(const json &body) = 0;
+    virtual json end(const json &body) = 0;
+    virtual json cancel(const json &body) = 0;
+};
+
 class BlobStore {
 public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
@@ -133,7 +146,7 @@ public:
         const uint64_t size = body["size"].get<uint64_t>();
         const std::optional<std::string> kind = body.contains("kind") ? text(body, "kind") : std::optional<std::string>("input");
         if (kind && *kind == "model")
-            return error("input_invalid", "this helper takes uploads of job inputs only (\"kind\": \"input\"), not models");
+            return error("fetch_disabled", "this helper has no --cache folder, so it takes no models");
         if (!kind || *kind != "input")
             return error("input_invalid", "\"kind\" is \"input\"");
         if (m_config.maxBytes && size > m_config.maxBytes)
@@ -682,7 +695,8 @@ private:
 };
 
 // The blob operations on the helper's server (after keyedGate). The answers are the store's; an error's HTTP status follows its code.
-inline void installUploadRoutes(httplib::Server &http, BlobStore &store) {
+// `models`: where the model uploads go (null: refused, as a helper without a cache says).
+inline void installUploadRoutes(httplib::Server &http, BlobStore &store, ModelUploadApi *models = nullptr) {
     const auto send = [](httplib::Response &res, const json &body) {
         int status = 200;
         if (body.contains("error")) {
@@ -697,22 +711,26 @@ inline void installUploadRoutes(httplib::Server &http, BlobStore &store) {
         }
         replyJson(res, body, status);
     };
-    const auto keyed = [&http, &store, send](const char *name, json (BlobStore::*call)(const json &)) {
-        http.Post(std::string("/fugue/v1/") + name, [&store, send, call](const httplib::Request &req, httplib::Response &res) {
+    const auto keyed = [&http, &store, models, send](const char *name, json (BlobStore::*call)(const json &), json (ModelUploadApi::*modelCall)(const json &)) {
+        http.Post(std::string("/fugue/v1/") + name, [&store, models, send, call, modelCall](const httplib::Request &req, httplib::Response &res) {
             const json body = req.body.empty() ? json::object() : json::parse(req.body, nullptr, false);
             if (body.is_discarded() || !body.is_object())
                 return send(res, gateError("input_invalid", "the body is not a JSON object"));
-            send(res, (store.*call)(body));
+            const bool forModels = models && modelCall &&
+                                   ((body.contains("kind") && body["kind"].is_string() && body["kind"].get<std::string>() == "model") ||
+                                    (body.contains("id") && body["id"].is_string() && models->owns(body["id"].get<std::string>())));
+            send(res, forModels ? (models->*modelCall)(body) : (store.*call)(body));
         });
     };
-    keyed("upload_begin", &BlobStore::begin);
-    keyed("upload_status", &BlobStore::status);
-    keyed("upload_end", &BlobStore::end);
-    keyed("upload_cancel", &BlobStore::cancel);
-    keyed("blob_keep", &BlobStore::keep);
+    keyed("upload_begin", &BlobStore::begin, &ModelUploadApi::begin);
+    keyed("upload_status", &BlobStore::status, &ModelUploadApi::status);
+    keyed("upload_end", &BlobStore::end, &ModelUploadApi::end);
+    keyed("upload_cancel", &BlobStore::cancel, &ModelUploadApi::cancel);
+    keyed("blob_keep", &BlobStore::keep, nullptr);
     // The bytes are the body as they are (no base64): a chunk of 32 MB is a 32 MB request.
-    http.Post("/fugue/v1/upload_chunk", [&store, send](const httplib::Request &req, httplib::Response &res) {
-        send(res, store.chunk(req.get_param_value("id"), req.get_param_value("offset"), req.body));
+    http.Post("/fugue/v1/upload_chunk", [&store, models, send](const httplib::Request &req, httplib::Response &res) {
+        const std::string id = req.get_param_value("id");
+        send(res, models && models->owns(id) ? models->chunk(id, req.get_param_value("offset"), req.body) : store.chunk(id, req.get_param_value("offset"), req.body));
     });
     // A blob's bytes, streamed from its file (a kept output can be larger than a reply held in memory should be).
     http.Get(R"(/fugue/v1/blob/([0-9a-fA-F]{64}))", [&store, send](const httplib::Request &req, httplib::Response &res) {

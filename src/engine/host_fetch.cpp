@@ -168,4 +168,64 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
     return errors;
 }
 
+Errors uploadOnHost(const ProviderInstance &instance, const HostUploadJob &job, const std::function<void(qint64, qint64)> &progress,
+                    const std::function<bool()> &cancelled, const HostModelCache::Make &make, int pollMs, HostModelCache *keepIn) {
+    Result<std::shared_ptr<Provider>> made = make ? make(instance) : createProvider(instance);
+    if (!made)
+        return made.errors();
+    const std::shared_ptr<Provider> provider = made.value();
+    auto *remote = dynamic_cast<RemoteHelperProvider *>(provider.get());
+    if (!remote)
+        return Errors{makeError(QStringLiteral("upload_failed"), QStringLiteral("%1 is not a Fugue helper on a paired host.").arg(instance.name))};
+
+    QEventLoop loop;
+    Errors errors;
+    bool finished = false;
+    const auto end = [&](Errors result) {
+        if (finished)
+            return;
+        finished = true;
+        errors = std::move(result);
+        loop.quit();
+    };
+    const auto failed = [&](const Errors &why) {
+        const Error error = why.value(0);
+        if (error.code == QLatin1String("cancelled") || error.code == QLatin1String("provider_unreachable"))
+            return why;
+        return Errors{makeError(QStringLiteral("upload_failed"), QStringLiteral("%1 could not take %2: %3").arg(instance.name, job.name, error.message),
+                                error.code == QLatin1String("not_found") ? QStringLiteral("Its helper is too old to take models by upload; update it (`fugue pair`).")
+                                : error.code == QLatin1String("fetch_disabled") ? QStringLiteral("Start its helper with --cache DIR to let it keep models.")
+                                : error.code == QLatin1String("fetch_exists") ? QStringLiteral("A different file of that name is on the host; it is not replaced.")
+                                                                              : QString())};
+    };
+
+    // A stop is noticed on a timer; the provider then asks the host to drop the part and ends the upload as cancelled.
+    std::function<void()> stop;
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, &loop, [&] {
+        if (!finished && stop && cancelled && cancelled()) {
+            watch.stop();
+            stop();
+        }
+    });
+    watch.start(pollMs);
+    stop = remote->uploadModel(job.path, job.name, job.sha256, job.size, [&](qint64 sent) {
+        if (progress)
+            progress(sent, job.size);
+    }, [&](const Result<Nothing> &result) {
+        if (!result)
+            return end(failed(result.errors()));
+        // After the file is in place: the host's list again, so readiness sees it.
+        remote->listModels(false, {}, [&](const Result<QJsonObject> &answer) {
+            if (answer)
+                (keepIn ? *keepIn : HostModelCache::shared()).record(instance, answer.value());
+            end({});
+        });
+    });
+    if (!finished)
+        loop.exec();
+    watch.stop();
+    return errors;
+}
+
 } // namespace fugue
