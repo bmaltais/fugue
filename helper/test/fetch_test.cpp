@@ -515,6 +515,23 @@ int main() {
         expect(pick().file == "/etc/ssl/certs/ca-certificates.crt", "an empty SSL_CERT_FILE is not set");
     }
 
+    // placeByLink (#826): the move by a hard link and an unlink never leaves a file with two names, and never replaces one.
+    {
+        const fs::path from = root / "linkfrom", to = root / "linkto";
+        fs::create_directories(from);
+        fs::create_directories(to);
+        std::ofstream(from / "f.part") << "bytes";
+        expect(Fetcher::placeByLink(from / "f.part", to / "f.safetensors") == 0 && !fs::exists(from / "f.part") && fs::exists(to / "f.safetensors"), "a link and an unlink move the file");
+        std::ofstream(from / "g.part") << "bytes";
+        expect(Fetcher::placeByLink(from / "g.part", to / "f.safetensors") == EEXIST && fs::exists(from / "g.part"), "a name that is taken is not replaced");
+        if (::geteuid() != 0) { // root's unlink does not fail on a folder it may not write
+            fs::permissions(from, fs::perms::owner_read | fs::perms::owner_exec); // the part's folder cannot be written: its name cannot go
+            const int why = Fetcher::placeByLink(from / "g.part", to / "g.safetensors");
+            fs::permissions(from, fs::perms::owner_all);
+            expect(why == EACCES && fs::exists(from / "g.part") && !fs::exists(to / "g.safetensors"), "an unlink that fails takes the new link away: no file has two names");
+        }
+    }
+
     server.stop();
     serving.join();
     std::error_code ec;

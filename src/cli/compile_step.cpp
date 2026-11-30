@@ -1,6 +1,11 @@
 #include "cli/compile_step.h"
 
 #include <QFileInfo>
+#include <QHash>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
 
 #include "cli/canvas_run.h"
 #include "cli/process.h"
@@ -102,6 +107,19 @@ Result<QJsonObject> allowRemoteFingerprints(const QStringList &names, const Cont
     return fingerprints;
 }
 
+// The plan hashes a local file nobody hashed before (a big model takes half a minute or more) before the question appears: its progress goes to
+// stderr, "hashing <file>: n%", at each 10%, so the wait is not silent. A file already hashed is not read, and says nothing.
+static std::function<void(const QString &, int)> hashingOnStderr() {
+    return [last = std::make_shared<QHash<QString, int>>()](const QString &path, int percent) {
+        const int step = percent / 10 * 10;
+        const auto seen = last->constFind(path);
+        if (seen != last->constEnd() && *seen >= step)
+            return;
+        last->insert(path, step);
+        std::fprintf(stderr, "hashing %s: %d%%\n", QFileInfo(path).fileName().toLocal8Bit().constData(), step);
+    };
+}
+
 Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<ProviderInstance> &instances, Context &context,
                             const FetchMissing &fetchMissing) {
     HostModelCache &kept = fetchMissing.hostModels ? *fetchMissing.hostModels : HostModelCache::shared();
@@ -132,7 +150,7 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
     if (lacking.isEmpty())
         return {};
     SourceLookup lookup = fetchMissing.sourceLookup ? fetchMissing.sourceLookup(&context.registry, fetchMissing.documentModels)
-                                                    : defaultSourceLookup(&context.registry, fetchMissing.documentModels);
+                                                    : defaultSourceLookup(&context.registry, fetchMissing.documentModels, nullptr, hashingOnStderr());
     if (!fetchMissing.readers.isEmpty())
         lookup.readers = fetchMissing.readers;
     const HostDownloadPlan plan = planHostDownloads(lacking, lookup);

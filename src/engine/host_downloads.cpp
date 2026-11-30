@@ -702,14 +702,19 @@ UploadOfferFn uploadOfferFunction(const HostModelCache &cache) {
 
 } // namespace
 
-SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes) {
+SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes,
+                                 const std::function<void(const QString &path, int percent)> &hashing) {
     SourceLookup lookup;
     // The hash of a file here: remembered by path, size and time, so only a file never hashed is read (a 7 GB file takes about half a minute once).
     const auto store = hashes ? std::shared_ptr<FileHashes>() : std::make_shared<FileHashes>(FileHashes::defaultPath());
     // Our own store (the CLI's) is saved after each file, as the check of a model list does: else the next run reads the same file again. A caller's
     // store (the run service's) is saved by the caller.
-    lookup.localHash = [hashes, store](const QString &path) {
-        const QString hash = (hashes ? hashes : store.get())->hash(path);
+    lookup.localHash = [hashes, store, hashing](const QString &path) {
+        const HashProgress progress = [&](qint64 done, qint64 total) {
+            hashing(path, total > 0 ? int(done * 100 / total) : 100);
+            return true;
+        };
+        const QString hash = hashing ? (hashes ? hashes : store.get())->hash(path, progress) : (hashes ? hashes : store.get())->hash(path);
         if (store && !hash.isEmpty())
             store->save();
         return hash;

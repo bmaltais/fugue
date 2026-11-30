@@ -160,6 +160,7 @@ private:
         qint64 done = 0;       // of the files already on the host
         qint64 offset = 0;     // of the file being sent
         int retries = 0;       // failed chunks in a row
+        int hashWaits = 0;     // begins the host answered "hashing" to, in a row
         std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
         QPointer<QNetworkReply> inFlight;
     };

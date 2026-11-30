@@ -542,6 +542,8 @@ private:
         int loseChunk = 0;      // the n-th chunk (1-based) answers 502 once
         bool cancelled = false;
         QString endCode;        // an error code for upload_end
+        int hashingBegins = 0;  // the first n begins answer "hashing": the host reads a kept part again (#826)
+        int begins = 0;
     };
     std::shared_ptr<UploadScript> scriptUpload(bool takesModels = true, qint64 chunkMost = 4096) {
         auto script = std::make_shared<UploadScript>();
@@ -553,6 +555,9 @@ private:
         });
         m_host.on("POST", "/fugue/v1/upload_begin", [script](const HttpRequest &request) {
             script->beginBody = QJsonDocument::fromJson(request.body).object();
+            if (++script->begins <= script->hashingBegins)
+                return HttpResponse{200, json({{"id", "model-" + script->beginBody.value("sha256").toString()}, {"state", "hashing"}, {"received", 0}, {"hashed", 0},
+                                               {"size", script->beginBody.value("size")}})};
             return HttpResponse{200, json({{"id", "model-" + script->beginBody.value("sha256").toString()}, {"state", "receiving"},
                                           {"received", script->received.size()}, {"size", script->beginBody.value("size")}})};
         });
@@ -642,6 +647,18 @@ private slots:
         QCOMPARE(script->beginBody.value("size").toInt(), 10000);
         QVERIFY(got.contains(4096) && got.last() == 10000);
         QVERIFY(kept.cached(instance()).byHash("sha256:" + kHash)); // listed on the host now
+    }
+
+    // A host that reads a kept part again answers "hashing" to begin (#826): the upload asks again, with a wait, and then goes on from its count.
+    void beginIsAskedAgainWhileTheHostIsHashing() {
+        const auto script = scriptUpload();
+        script->hashingBegins = 3;
+        QByteArray bytes;
+        const HostUploadJob job = uploadJob(&bytes);
+        HostModelCache kept = cache();
+        QVERIFY(uploadOnHost(instance(), job, {}, [] { return false; }, reach(), 20, &kept).isEmpty());
+        QCOMPARE(script->begins, 4);
+        QCOMPARE(script->received, bytes);
     }
 
     void aLostChunkResumesFromTheHostsCount() {

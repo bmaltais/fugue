@@ -41,8 +41,10 @@ inline void replyJson(httplib::Response &res, const nlohmann::json &body, int st
 inline nlohmann::json gateError(const std::string &code, const std::string &message) { return {{"error", {{"code", code}, {"message", message}}}}; }
 
 // `idle`: null off a pod. `activity`: told each keyed request's operation (for --idle-exit). `chunkMost`: the largest upload_chunk body.
-inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop *idle, uint64_t chunkMost, std::function<void(const std::string &)> activity = nullptr) {
-    return [key = std::move(key), idle, chunkMost, activity = std::move(activity)](const httplib::Request &req, httplib::Response &res) {
+// `chunkArrived`: told the upload id of each upload_chunk that passes, before its body is read (the upload is not idle while it arrives).
+inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop *idle, uint64_t chunkMost, std::function<void(const std::string &)> activity = nullptr,
+                                                   std::function<void(const std::string &)> chunkArrived = nullptr) {
+    return [key = std::move(key), idle, chunkMost, activity = std::move(activity), chunkArrived = std::move(chunkArrived)](const httplib::Request &req, httplib::Response &res) {
         const std::string given = req.get_header_value("Authorization");
         const std::string prefix = "Bearer ";
         if (given.compare(0, prefix.size(), prefix) != 0 || !sameBytes(given.substr(prefix.size()), key)) {
@@ -68,6 +70,8 @@ inline httplib::Server::HandlerWithResponse keyedGate(std::string key, IdleStop 
                 replyJson(res, gateError("upload_too_large", "a chunk is at most " + std::to_string(chunkMost) + " bytes"), 413);
                 return httplib::Server::HandlerResponse::Handled;
             }
+            if (chunkArrived)
+                chunkArrived(req.get_param_value("id"));
         }
         return httplib::Server::HandlerResponse::Unhandled;
     };

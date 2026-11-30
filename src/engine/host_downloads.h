@@ -252,7 +252,9 @@ Errors runHostDownloads(const HostDownloadPlan &plan, const QList<ProviderInstan
 
 // Makes the `lookup` a window or a CLI run uses: Fugue's known sources (read lazily, only when a handle has none of its own), the model
 // folders in effect, the hosts that can fetch. `registry` gives the type folders.
-// `hashes` remembers the hash of a local file (null: its own store, hashes.json of now).
-SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes = nullptr);
+// `hashes` remembers the hash of a local file (null: its own store, hashes.json of now). `hashing`: told how far a file not hashed before is read
+// (the plan hashes a big local file before anything is asked; the CLI says so on stderr).
+SourceLookup defaultSourceLookup(const Registry *registry, const QJsonArray &documentModels, FileHashes *hashes = nullptr,
+                                 const std::function<void(const QString &path, int percent)> &hashing = nullptr);
 
 } // namespace fugue
