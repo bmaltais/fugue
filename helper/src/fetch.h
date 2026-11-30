@@ -515,17 +515,26 @@ public:
         int why = errno;
         if (why != EINVAL && why != ENOSYS && why != ENOTSUP)
             return why;
-        if (::link(from.c_str(), to.c_str()) == 0) {
-            ::unlink(from.c_str());
-            return 0;
-        }
-        why = errno;
-        if (why == EXDEV || why == EEXIST)
-            return why;
+        if (const int linked = placeByLink(from, to); linked != -1)
+            return linked;
         std::error_code ec; // no hard links here either
         if (fs::exists(fs::symlink_status(to, ec)))
             return EEXIST;
         return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+    }
+    // `from` moved to `to` by a hard link and an unlink, never replacing: 0; an errno (EXDEV, EEXIST, or the unlink's: then the new link is removed
+    // again, so the file never has two names); -1 when this file system takes no hard links (the caller goes on to another way).
+    static int placeByLink(const fs::path &from, const fs::path &to) {
+        if (::link(from.c_str(), to.c_str()) != 0) {
+            const int why = errno;
+            return why == EXDEV || why == EEXIST ? why : -1;
+        }
+        if (::unlink(from.c_str()) != 0) {
+            const int why = errno;
+            ::unlink(to.c_str());
+            return why;
+        }
+        return 0;
     }
     // The folder's entry for a file just renamed, on the disk.
     static void syncDirOf(const fs::path &file) {
@@ -741,9 +750,11 @@ private:
                 ::close(fd);
         }
         std::error_code ec;
-        if (written)
+        if (written) {
             fs::rename(temp, manifestPath(), ec);
-        else
+            if (!ec)
+                syncDirOf(manifestPath()); // the new name is on the disk too, not only the bytes
+        } else
             fs::remove(temp, ec);
     }
     void remember(const std::string &name, const std::string &sha, uint64_t size) {
@@ -833,34 +844,91 @@ private:
         return std::min(disk, m_config.maxBytes > used ? m_config.maxBytes - used : 0);
     }
 
-    // Bytes the cache's removable files (the manifest's) would free: what making room could at most gain.
-    uint64_t evictableBytes(const fs::path &keep) {
-        uint64_t total = 0;
+    // A file of the manifest that eviction may remove: the checks that need no read of its bytes. Counting and removing use this one
+    // predicate, so what is counted is what can go (a file whose content is not the manifest's is found by the read, and then dropped
+    // from the manifest before anything is removed).
+    struct Evictable {
+        std::string name;
+        fs::path path;
+        std::string sha;
+        uint64_t size = 0;
+        int64_t atime = 0;
+        int64_t mtime = 0;
+    };
+    std::vector<Evictable> evictables(const fs::path &keep) {
+        std::vector<Evictable> found;
         std::lock_guard<std::mutex> lock(m_manifestMutex);
         for (const auto &[name, entry] : m_manifest) {
             const fs::path path = m_config.cache / name;
             std::error_code ec;
-            if (path != keep && !fs::is_symlink(path, ec) && fs::is_regular_file(path, ec) && fs::file_size(path, ec) == entry.second)
-                total += entry.second;
+            if (path == keep || fs::is_symlink(path, ec) || !fs::is_regular_file(path, ec) || fs::file_size(path, ec) != entry.second || !checkName(name).empty())
+                continue; // not the file that was fetched any more: not ours to remove
+            struct stat st {};
+            if (::stat(path.c_str(), &st) != 0)
+                continue;
+            found.push_back({name, path, entry.first, entry.second, static_cast<int64_t>(st.st_atim.tv_sec) * 1000000000 + st.st_atim.tv_nsec,
+                             static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec});
         }
+        return found;
+    }
+    // Bytes the cache's removable files (the manifest's) would free: what making room could at most gain.
+    uint64_t evictableBytes(const fs::path &keep) {
+        uint64_t total = 0;
+        for (const Evictable &each : evictables(keep))
+            total += each.size;
         return total;
     }
 
+    // A file whose content was read and found to be the manifest's: what it was then, so it is removed only while it is still that.
+    struct Verified {
+        uint64_t size = 0;
+        int64_t atime = 0; // the order of removal is the one before the read touched the file
+        int64_t mtime = 0;
+        std::string sha;
+    };
+    using VerifiedFiles = std::map<std::string, Verified>;
+
     // makeRoom, and the room is then reserved for the caller (m_reserved) in the same step, so two downloads or uploads that begin together
     // cannot both be promised the same free bytes. `owed` is the caller's own reservation: released as its bytes arrive (settle) or at its end.
+    // Reading a candidate's bytes (minutes for a big model) is done outside the room mutex, which only decides and removes: each pass asks
+    // which files to read, reads them, and decides again under the mutex with the files as they are then.
     bool makeRoomReserved(uint64_t need, const fs::path &keep, uint64_t &owed) {
         refreshRoom();
-        std::lock_guard<std::mutex> one(m_roomMutex);
-        if (!makeRoom(need, keep))
-            return false;
-        m_reserved += need;
-        owed += need;
-        return true;
+        VerifiedFiles verified;
+        for (int pass = 0; pass < 8; ++pass) {
+            std::vector<Evictable> toRead;
+            {
+                std::lock_guard<std::mutex> one(m_roomMutex);
+                if (makeRoom(need, keep, verified, toRead)) {
+                    m_reserved += need;
+                    owed += need;
+                    return true;
+                }
+            }
+            if (toRead.empty())
+                return false;
+            for (const Evictable &each : toRead) {
+                if (m_busy && m_busy())
+                    return false; // a job started meanwhile: its files are in use
+                std::string sha = hashOfFile(each.path);
+                struct stat st {};
+                if (sha.empty() || sha != each.sha || ::stat(each.path.c_str(), &st) != 0 || static_cast<uint64_t>(st.st_size) != each.size ||
+                    static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec != each.mtime) {
+                    forget(each.name); // not what was fetched: not ours, left where it is
+                    continue;
+                }
+                verified[each.name] = {each.size, each.atime, each.mtime, each.sha};
+            }
+        }
+        return false;
     }
 
-    // Makes `need` more bytes fit the quota and the disk by removing stale parts, then the files this fetcher fetched that were used longest ago.
-    // The busy check is made again before each removal; nothing else in the folder is ever touched. False if it cannot.
-    bool makeRoom(uint64_t need, const fs::path &keep) {
+    // Under m_roomMutex. Makes `need` more bytes fit the quota and the disk by removing stale parts, then the files this fetcher fetched that were
+    // used longest ago, but only files in `verified` (their content is the manifest's). True when it fits. False when it does not: `toRead` then
+    // has the files to read next (empty: nothing more can be done), and nothing was removed for the candidates not yet read.
+    // The busy check is made again before each removal; nothing else in the folder is ever touched.
+    bool makeRoom(uint64_t need, const fs::path &keep, const VerifiedFiles &verified, std::vector<Evictable> &toRead) {
+        toRead.clear();
         if (freeBytes() >= need)
             return true;
         if (m_busy && m_busy())
@@ -868,52 +936,51 @@ private:
         sweepParts(false);
         if (freeBytes() >= need)
             return true;
+        std::vector<Evictable> candidates = evictables(keep);
+        for (Evictable &each : candidates)
+            if (const auto read = verified.find(each.name); read != verified.end())
+                each.atime = read->second.atime;
         // A size that cannot fit even with every removable file gone removes nothing: the cache is not emptied for a file that will not come.
-        if (freeBytes() + evictableBytes(keep) < need)
+        uint64_t gain = 0;
+        for (const Evictable &each : candidates)
+            gain += each.size;
+        if (freeBytes() + gain < need)
             return false;
-        struct Candidate {
-            std::string name;
-            fs::path path;
-            int64_t atime;
-        };
-        std::vector<Candidate> candidates;
-        {
-            std::lock_guard<std::mutex> lock(m_manifestMutex);
-            for (const auto &[name, entry] : m_manifest) {
-                const fs::path path = m_config.cache / name;
-                std::error_code ec;
-                if (path == keep || fs::is_symlink(path, ec) || !fs::is_regular_file(path, ec) || fs::file_size(path, ec) != entry.second)
-                    continue; // not the file that was fetched any more: not ours to remove
-                struct stat st {};
-                if (::stat(path.c_str(), &st) == 0)
-                    candidates.push_back({name, path, static_cast<int64_t>(st.st_atim.tv_sec) * 1000000000 + st.st_atim.tv_nsec});
-            }
+        std::sort(candidates.begin(), candidates.end(), [](const Evictable &a, const Evictable &b) { return a.atime < b.atime; });
+        // The files to go, oldest first, until the room is enough; the ones not read yet are asked for instead, and nothing goes before all are read.
+        std::vector<const Evictable *> going;
+        uint64_t projected = freeBytes();
+        for (const Evictable &each : candidates) {
+            if (projected >= need)
+                break;
+            const auto read = verified.find(each.name);
+            const bool sure = read != verified.end() && read->second.size == each.size && read->second.mtime == each.mtime && read->second.sha == each.sha;
+            if (sure)
+                going.push_back(&each);
+            else
+                toRead.push_back(each);
+            projected += each.size;
         }
-        std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.atime < b.atime; });
-        for (const Candidate &each : candidates) {
+        if (!toRead.empty() || projected < need)
+            return false;
+        for (const Evictable *each : going) {
             if (freeBytes() >= need)
                 break;
             if (m_busy && m_busy())
                 break; // a job started meanwhile: its files are in use
-            // Still the file that was fetched: its name is a valid one, and its size and content are the manifest's.
-            std::string sha;
-            uint64_t size = 0;
             {
                 std::lock_guard<std::mutex> lock(m_manifestMutex);
-                const auto entry = m_manifest.find(each.name);
-                if (entry == m_manifest.end())
-                    continue;
-                sha = entry->second.first;
-                size = entry->second.second;
+                const auto entry = m_manifest.find(each->name);
+                if (entry == m_manifest.end() || entry->second.first != each->sha || entry->second.second != each->size)
+                    continue; // changed since it was read
             }
-            std::error_code ec;
-            if (!checkName(each.name).empty() || fs::file_size(each.path, ec) != size || hashOfFile(each.path) != sha) {
-                forget(each.name); // not what was fetched: not ours, left where it is
+            struct stat st {};
+            if (::stat(each->path.c_str(), &st) != 0 || static_cast<uint64_t>(st.st_size) != each->size ||
+                static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec != each->mtime)
                 continue;
-            }
-            std::fprintf(stderr, "fugue-helper: cache: removing %s to make room\n", printable(each.path.string(), 300).c_str());
-            removeFile(each.path);
-            forget(each.name);
+            std::fprintf(stderr, "fugue-helper: cache: removing %s to make room\n", printable(each->path.string(), 300).c_str());
+            removeFile(each->path);
+            forget(each->name);
         }
         return freeBytes() >= need;
     }

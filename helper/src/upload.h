@@ -47,6 +47,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -89,11 +90,126 @@ inline std::string blobDigest(const std::string &text) {
     return hex;
 }
 
+// Hashes the first `size` bytes of a file into `hash`; `done` counts the bytes hashed so far and `cancel` stops it. False when the file is
+// shorter, unreadable or cancelled.
+inline bool hashFilePrefix(const fs::path &path, uint64_t size, Sha256 &hash, std::atomic<uint64_t> *done = nullptr, const std::atomic<bool> *cancel = nullptr) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<char> buffer(4u << 20);
+    uint64_t left = size;
+    while (left > 0 && in) {
+        if (cancel && cancel->load())
+            return false;
+        in.read(buffer.data(), static_cast<std::streamsize>(std::min<uint64_t>(left, buffer.size())));
+        const auto got = static_cast<uint64_t>(in.gcount());
+        hash.update(reinterpret_cast<const unsigned char *>(buffer.data()), got);
+        left -= got;
+        if (done)
+            *done += got;
+    }
+    return left == 0;
+}
+
+// The hash of a part kept from an earlier upload, taken in the background: a begin that has to read many GB again would pass the
+// RunPod proxy's limit of about 100 s a request. A begin asks `poll`, which starts the read and answers "hashing" (the same for each ask
+// until it has ended), then hands the hash over; the client asks again after a short wait. The first ask never answers at once.
+class PartHasher {
+public:
+    PartHasher() = default;
+    PartHasher(const PartHasher &) = delete;
+    PartHasher &operator=(const PartHasher &) = delete;
+    ~PartHasher() {
+        std::map<std::string, Entry> all;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            all.swap(m_entries);
+        }
+        for (auto &[key, entry] : all)
+            end(entry);
+    }
+
+    // The first `size` bytes of `path`, under `key`. True while they are being read (`hashed`: how many so far); false once read, with
+    // `ok` whether the file was whole and `hash` its hash (handed over once). A read begun for another size is dropped and begun again.
+    bool poll(const std::string &key, const fs::path &path, uint64_t size, uint64_t &hashed, bool &ok, Sha256 &hash) {
+        Entry stale;
+        std::shared_ptr<Job> job;
+        bool started = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            auto found = m_entries.find(key);
+            if (found != m_entries.end() && found->second.job->size != size) {
+                stale = std::move(found->second);
+                m_entries.erase(found);
+                found = m_entries.end();
+            }
+            if (found == m_entries.end()) {
+                Entry entry;
+                entry.job = std::make_shared<Job>();
+                entry.job->size = size;
+                entry.thread = std::thread([job = entry.job, path] {
+                    job->ok = hashFilePrefix(path, job->size, job->hash, &job->done, &job->cancel);
+                    job->finished = true;
+                });
+                found = m_entries.emplace(key, std::move(entry)).first;
+                started = true;
+            }
+            job = found->second.job;
+        }
+        end(stale);
+        if (started || !job->finished) {
+            hashed = std::min<uint64_t>(job->done.load(), size);
+            return true;
+        }
+        forget(key); // handed over once: a begin that fails later reads the part again
+        ok = job->ok;
+        hash = std::move(job->hash);
+        return false;
+    }
+    // The read for `key` is not wanted (its upload began, ended or was cancelled, or its part was removed).
+    void forget(const std::string &key) {
+        Entry entry;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto found = m_entries.find(key);
+            if (found == m_entries.end())
+                return;
+            entry = std::move(found->second);
+            m_entries.erase(found);
+        }
+        end(entry);
+    }
+
+private:
+    struct Job {
+        uint64_t size = 0;
+        std::atomic<uint64_t> done{0};
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> finished{false};
+        bool ok = false; // set before `finished`
+        Sha256 hash;
+    };
+    struct Entry {
+        std::shared_ptr<Job> job;
+        std::thread thread;
+    };
+    static void end(Entry &entry) {
+        if (!entry.job)
+            return;
+        entry.job->cancel = true;
+        if (entry.thread.joinable())
+            entry.thread.join();
+    }
+
+    std::mutex m_mutex;
+    std::map<std::string, Entry> m_entries;
+};
+
 // The model uploads (model_upload.h), which the same routes serve for `"kind": "model"` and the ids that start with "model-".
 class ModelUploadApi {
 public:
     virtual ~ModelUploadApi() = default;
     virtual bool owns(const std::string &id) const = 0;
+    // A chunk for `id` has reached the door and its body is not read yet: the upload is not idle.
+    virtual void arriving(const std::string &id) = 0;
     virtual json begin(const json &body) = 0;
     virtual json chunk(const std::string &id, const std::string &offset, const std::string &bytes) = 0;
     virtual json status(const json &body) = 0;
@@ -165,14 +281,22 @@ public:
                     have = 0;
                 }
             }
-            // A part of an earlier upload (the helper restarted, or the upload lost its slot): its bytes are hashed again, outside the
-            // lock, so the upload goes on from its end.
+            // A part of an earlier upload (the helper restarted, or the upload lost its slot): its bytes are hashed again, in the background
+            // (a part of many GB takes longer than a request may), so the upload goes on from its end.
             auto upload = std::make_shared<Upload>();
             upload->sha = sha;
             upload->size = size;
-            if (have > 0 && !hashInto(part, have, upload->hash)) {
-                upload->hash = Sha256();
-                have = 0;
+            if (have == 0) {
+                m_hasher.forget(sha);
+            } else {
+                uint64_t hashed = 0;
+                bool ok = false;
+                if (m_hasher.poll(sha, part, have, hashed, ok, upload->hash))
+                    return {{"id", sha}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};
+                if (!ok) {
+                    upload->hash = Sha256();
+                    have = 0;
+                }
             }
             std::lock_guard<std::mutex> lock(m_mutex);
             if (const json answer = existing(sha, size); !answer.is_null())
@@ -193,6 +317,7 @@ public:
                                                  " free; the blobs that jobs use are kept)");
             m_reserved += size - have;
             m_uploads[sha] = upload;
+            m_hasher.forget(sha);
             return {{"id", sha}, {"state", "receiving"}, {"received", have}, {"size", size}, {"chunk_most", m_config.chunkMost}};
         }
     }
@@ -230,6 +355,13 @@ public:
             m_reserved -= std::min<uint64_t>(m_reserved, bytes.size());
         upload->touched = m_clock();
         return {{"id", id}, {"received", upload->received.load()}, {"size", upload->size}};
+    }
+
+    // A chunk for `id` has reached the door, before its body is read (a 32 MB chunk on a slow line takes minutes): the upload is not idle.
+    void arriving(const std::string &id) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (const auto found = m_uploads.find(id); found != m_uploads.end())
+            found->second->touched = m_clock();
     }
 
     json status(const json &body) {
@@ -561,18 +693,7 @@ private:
             m_used -= std::min<uint64_t>(m_used, size);
     }
 
-    static bool hashInto(const fs::path &path, uint64_t size, Sha256 &hash) {
-        std::ifstream in(path, std::ios::binary);
-        std::vector<char> buffer(4u << 20);
-        uint64_t left = size;
-        while (left > 0 && in) {
-            in.read(buffer.data(), static_cast<std::streamsize>(std::min<uint64_t>(left, buffer.size())));
-            const auto got = static_cast<uint64_t>(in.gcount());
-            hash.update(reinterpret_cast<const unsigned char *>(buffer.data()), got);
-            left -= got;
-        }
-        return left == 0;
-    }
+    static bool hashInto(const fs::path &path, uint64_t size, Sha256 &hash) { return hashFilePrefix(path, size, hash); }
 
     // Under m_mutex: a blob is safe from eviction until at least `time` from now.
     void lease(const std::string &sha, std::chrono::minutes time) {
@@ -685,6 +806,7 @@ private:
     Clock m_clock;
     bool m_ok = false;
     std::mutex m_mutex;
+    PartHasher m_hasher; // the parts of earlier uploads read again for begin
     std::map<std::string, std::shared_ptr<Upload>> m_uploads; // by id, the sha256
     std::map<std::string, int> m_held;                         // blobs the jobs hold, by sha256
     std::map<std::string, std::chrono::steady_clock::time_point> m_leases; // kept outputs, safe from eviction until then
@@ -693,6 +815,16 @@ private:
     uint64_t m_adopted = 0;                                     // names the adopts' temporary files
     std::set<std::string> m_adopting;                           // the temporary files of the adopts under way
 };
+
+// What the gate tells when a chunk arrives (keyedGate's `chunkArrived`): the upload of that id, input or model, is touched.
+inline std::function<void(const std::string &)> chunkArrival(BlobStore &store, ModelUploadApi *models = nullptr) {
+    return [&store, models](const std::string &id) {
+        if (models && models->owns(id))
+            models->arriving(id);
+        else
+            store.arriving(id);
+    };
+}
 
 // The blob operations on the helper's server (after keyedGate). The answers are the store's; an error's HTTP status follows its code.
 // `models`: where the model uploads go (null: refused, as a helper without a cache says).

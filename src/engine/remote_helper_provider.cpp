@@ -126,6 +126,8 @@ constexpr int kRetryDelayMs = 1000;
 std::atomic<int> g_testPollMs{0};  // setTimingForTest
 std::atomic<int> g_testRetryMs{0};
 int retryDelayMs() { return g_testRetryMs.load() > 0 ? g_testRetryMs.load() : kRetryDelayMs; }
+// The wait before begin is asked again of a host that is reading a kept part again ("hashing"): short at first, longer as it goes (a part of many GB takes minutes).
+int hashingDelayMs(int asked) { return std::max(1, std::min(retryDelayMs() * 3, retryDelayMs() / 4 * (1 + asked))); }
 constexpr int kStopWaitMs = 3000;           // how long a stopped model upload waits for the host to say it dropped the part
 
 // Each file a job sends: the {"path"} of its inputs (and their lists), and its reference images.
@@ -701,6 +703,11 @@ void RemoteHelperProvider::beginFile(const QString &id) {
                  return;
              if (!answer)
                  return uploadFailed(id, answer.error());
+             if (answer->value("state").toString() == QLatin1String("hashing")) { // it reads the part it kept again: asked again after a wait
+                 QTimer::singleShot(hashingDelayMs(upload->hashWaits++), this, [this, id] { beginFile(id); });
+                 return;
+             }
+             upload->hashWaits = 0;
              if (answer->value("state").toString() == QLatin1String("done")) { // the host has these bytes already
                  upload->done += file.size;
                  upload->offset = 0;
@@ -810,6 +817,7 @@ struct RemoteHelperProvider::ModelSend {
     qint64 size = 0;
     qint64 offset = 0;           // the bytes the host has
     int retries = 0;             // failed chunks in a row
+    int hashWaits = 0;           // begins the host answered "hashing" to, in a row
     std::function<void(qint64)> progress;
     Reply<Nothing> reply;
     bool finished = false;
@@ -877,6 +885,11 @@ void RemoteHelperProvider::modelBegin(const std::shared_ptr<ModelSend> &send) {
                  return;
              if (!answer)
                  return send->end(Result<Nothing>(answer.errors()));
+             if (answer->value("state").toString() == QLatin1String("hashing")) { // it reads the part it kept again: asked again after a wait
+                 QTimer::singleShot(hashingDelayMs(send->hashWaits++), this, [this, send] { modelBegin(send); });
+                 return;
+             }
+             send->hashWaits = 0;
              if (answer->value("state").toString() == QLatin1String("done")) { // the host has these bytes at that name already
                  send->progress(send->size);
                  return send->end(Result<Nothing>(Nothing{}));

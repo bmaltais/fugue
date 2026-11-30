@@ -38,6 +38,7 @@ namespace fugue_helper {
 class ModelUploads : public ModelUploadApi {
 public:
     static constexpr const char *kPrefix = "model-";
+    static constexpr std::chrono::minutes kFailureKept{2};
 
     explicit ModelUploads(Fetcher &fetcher, uint64_t chunkMost = 32ull << 20, size_t openMost = 2, std::chrono::milliseconds idleSlot = std::chrono::seconds(120))
         : m_fetcher(fetcher), m_chunkMost(chunkMost), m_openMost(openMost), m_idleSlot(idleSlot) {
@@ -73,10 +74,31 @@ public:
                 return answer(id, "receiving", found->second->received, size);
             }
         }
-        uint64_t have = fileBytes(m_fetcher.uploadPart(sha));
+        const fs::path partFile = m_fetcher.uploadPart(sha);
+        uint64_t have = fileBytes(partFile);
         if (have > size) {
             m_fetcher.dropUploadPart(sha);
             have = 0;
+        }
+        // A part of an earlier upload: its bytes are hashed again, in the background (a part of many GB takes longer than a request may), so
+        // the upload goes on from its end. Until that is done begin answers "hashing"; the client asks again.
+        Sha256 hash;
+        if (have == 0) {
+            m_hasher.forget(id);
+        } else {
+            uint64_t hashed = 0;
+            bool ok = false;
+            if (m_hasher.poll(id, partFile, have, hashed, ok, hash))
+                return {{"id", id}, {"state", "hashing"}, {"received", 0}, {"hashed", hashed}, {"size", size}};
+            if (!ok) { // not readable whole: it is not trusted, and goes
+                hash = Sha256();
+                m_fetcher.dropUploadPart(sha);
+                have = 0;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_failures.erase(id);
         }
         bool done = false;
         uint64_t owed = 0; // the room reserved for what is still to come; every way out of here gives it back or hands it to the upload
@@ -89,7 +111,7 @@ public:
         upload->sha = sha;
         upload->name = name;
         upload->size = size;
-        std::lock_guard<std::mutex> one(upload->mutex); // a request for this upload waits for the part to be read again
+        upload->hash = std::move(hash);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (const auto found = m_uploads.find(id); found != m_uploads.end()) {
@@ -101,17 +123,17 @@ public:
                 return error("upload_busy", std::to_string(m_uploads.size()) + " uploads are under way; finish or cancel one first");
             }
             upload->touched = std::chrono::steady_clock::now();
+            upload->received = have;
             m_uploads[id] = upload;
         }
-        // A part of an earlier upload: its bytes are hashed again so the upload goes on from its end.
-        if (have > 0 && !hashPart(sha, have, upload->hash)) {
-            upload->hash = Sha256();
-            m_fetcher.dropUploadPart(sha);
-            m_fetcher.reserveMore(upload->owed, have); // its bytes are owed again
-            have = 0;
-        }
-        upload->received = have;
+        m_hasher.forget(id);
         return answer(id, "receiving", have, size);
+    }
+
+    void arriving(const std::string &id) override {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (const auto found = m_uploads.find(id); found != m_uploads.end())
+            found->second->touched = std::chrono::steady_clock::now();
     }
 
     json chunk(const std::string &id, const std::string &offsetText, const std::string &bytes) override {
@@ -173,6 +195,8 @@ public:
             uint64_t size = 0;
             if (!sha.empty() && !asked.empty() && m_fetcher.placedAt(sha, asked, size))
                 return {{"id", id}, {"state", "done"}, {"name", asked}, {"size", size}};
+            if (const json why = failureOf(id); !why.is_null())
+                return why;
             return noUpload(id);
         }
         std::lock_guard<std::mutex> one(upload->mutex); // a begin or an end that comes while it is being placed waits here
@@ -180,6 +204,8 @@ public:
             uint64_t size = 0;
             if (!asked.empty() && m_fetcher.placedAt(upload->sha, asked, size))
                 return {{"id", id}, {"state", "done"}, {"name", asked}, {"size", size}};
+            if (const json why = failureOf(id); !why.is_null())
+                return why; // the end before this one failed: the same reason, not "no upload"
             return noUpload(id);
         }
         if (!asked.empty() && asked != upload->name)
@@ -192,17 +218,17 @@ public:
         if (got != upload->sha || fileBytes(part) != upload->size) {
             drop(upload);
             m_fetcher.dropUploadPart(upload->sha);
-            return error("upload_hash_mismatch", "the bytes sent hash to " + got + ", not " + upload->sha + "; the upload is removed, send it again");
+            return failed(id, error("upload_hash_mismatch", "the bytes sent hash to " + got + ", not " + upload->sha + "; the upload is removed, send it again"));
         }
         // The upload stays in the map while the file is placed, under its mutex: nothing else starts a second attempt on it.
-        const auto failed = m_fetcher.placeUpload(upload->name, upload->sha, upload->size);
+        const auto placed = m_fetcher.placeUpload(upload->name, upload->sha, upload->size);
         drop(upload);
-        if (!failed.first.empty()) {
+        if (!placed.first.empty()) {
             // A name taken or a bad name will not pass: the part goes. Anything else (a full disk, a mount) may: the whole part stays, and
             // begin and end again place it without sending a byte.
-            if (failed.first == "fetch_exists" || failed.first == "input_invalid" || failed.first == "fetch_other_filesystem")
+            if (placed.first == "fetch_exists" || placed.first == "input_invalid" || placed.first == "fetch_other_filesystem")
                 m_fetcher.dropUploadPart(upload->sha);
-            return error(failed.first, failed.second);
+            return failed(id, error(placed.first, placed.second));
         }
         return {{"id", id}, {"state", "done"}, {"name", upload->name}, {"size", upload->size}};
     }
@@ -214,6 +240,7 @@ public:
             const std::string sha = owns(id) ? digestOf(id.substr(6)) : std::string();
             if (sha.empty())
                 return noUpload(id);
+            m_hasher.forget(id);
             m_fetcher.dropUploadPart(sha);
             return {{"id", id}, {"state", "cancelled"}};
         }
@@ -240,6 +267,20 @@ private:
     };
 
     static json error(const std::string &code, const std::string &message) { return {{"error", {{"code", code}, {"message", message}}}}; }
+    // The reason an end failed, kept for a short time: a second end that waited on the mutex meanwhile finds no upload, and says why.
+    json failed(const std::string &id, json why) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = m_failures.begin(); it != m_failures.end();)
+            it = now - it->second.second > kFailureKept ? m_failures.erase(it) : std::next(it);
+        m_failures[id] = {why, now};
+        return why;
+    }
+    json failureOf(const std::string &id) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto found = m_failures.find(id);
+        return found != m_failures.end() && std::chrono::steady_clock::now() - found->second.second <= kFailureKept ? found->second.first : json();
+    }
     static json noUpload(const std::string &id) {
         std::string shown;
         for (const char c : id.substr(0, 80))
@@ -281,18 +322,6 @@ private:
             return;
         ::fsync(fd);
         ::close(fd);
-    }
-    bool hashPart(const std::string &sha, uint64_t size, Sha256 &hash) const {
-        std::ifstream in(m_fetcher.uploadPart(sha), std::ios::binary);
-        std::vector<char> buffer(4u << 20);
-        uint64_t left = size;
-        while (left > 0 && in) {
-            in.read(buffer.data(), static_cast<std::streamsize>(std::min<uint64_t>(left, buffer.size())));
-            const auto got = static_cast<uint64_t>(in.gcount());
-            hash.update(reinterpret_cast<const unsigned char *>(buffer.data()), got);
-            left -= got;
-        }
-        return left == 0;
     }
     void releaseIdle() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -346,6 +375,8 @@ private:
     std::chrono::milliseconds m_idleSlot;
     std::mutex m_mutex;
     std::map<std::string, std::shared_ptr<Upload>> m_uploads; // by id, "model-<sha256>"
+    std::map<std::string, std::pair<json, std::chrono::steady_clock::time_point>> m_failures; // the last failed end of each id, for kFailureKept
+    PartHasher m_hasher;                                                                       // the parts of earlier uploads read again for begin
 };
 
 } // namespace fugue_helper

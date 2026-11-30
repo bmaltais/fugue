@@ -2,11 +2,14 @@
 // beyond loopback. The store is a temporary folder; quotas are a few KB.
 // Run: cmake --build build-helper-<backend> --target fugue-helper-upload-test && ctest --test-dir build-helper-<backend>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -66,9 +69,10 @@ struct Helper {
     std::thread thread;
     int port = 0;
 
-    Helper(BlobConfig config, IdleStop *idle = nullptr, BlobStore::Clock clock = [] { return steady_clock::now(); })
+    Helper(BlobConfig config, IdleStop *idle = nullptr, BlobStore::Clock clock = [] { return steady_clock::now(); },
+           std::function<void(const std::string &)> arrived = nullptr)
         : store(std::move(config), std::move(clock)) {
-        server.set_pre_routing_handler(keyedGate(kKey, idle, store.chunkMost()));
+        server.set_pre_routing_handler(keyedGate(kKey, idle, store.chunkMost(), nullptr, std::move(arrived)));
         installUploadRoutes(server, store);
         port = server.bind_to_any_port("127.0.0.1");
         thread = std::thread([this] { server.listen_after_bind(); });
@@ -88,6 +92,17 @@ struct Helper {
             return {0, json()};
         return {res->status, json::parse(res->body, nullptr, false)};
     }
+    // upload_begin, asked again while the helper reads a kept part again ("hashing"): the answer that is not that one.
+    std::pair<int, json> beginReady(const json &body) const {
+        std::pair<int, json> answer;
+        for (int asked = 0; asked < 1000; ++asked) {
+            answer = post("upload_begin", body);
+            if (answer.second.value("state", "") != "hashing")
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return answer;
+    }
     std::pair<int, json> chunk(const std::string &id, uint64_t offset, const std::string &bytes) const {
         httplib::ClientImpl c("127.0.0.1", port);
         keyed(c, kKey);
@@ -98,7 +113,7 @@ struct Helper {
     }
     // begin, every chunk of `size` bytes, end: the end's answer.
     std::pair<int, json> send(const std::string &bytes, size_t chunkSize, const std::string &sha = {}) const {
-        const auto begun = post("upload_begin", {{"sha256", sha.empty() ? shaOf(bytes) : sha}, {"size", bytes.size()}});
+        const auto begun = beginReady({{"sha256", sha.empty() ? shaOf(bytes) : sha}, {"size", bytes.size()}});
         if (begun.first != 200)
             return begun;
         const std::string id = begun.second.value("id", "");
@@ -194,7 +209,10 @@ int main() {
         }
         // The helper restarted with two chunks of the part on disk: begin takes up where it ends.
         Helper helper(config(dir.path));
-        const auto begun = helper.post("upload_begin", {{"sha256", sha}, {"size", bytes.size()}});
+        const auto reading = helper.post("upload_begin", {{"sha256", sha}, {"size", bytes.size()}});
+        expect(reading.first == 200 && reading.second.value("state", "") == "hashing" && reading.second.value("received", 1) == 0,
+               "a kept part is read again in the background: begin says \"hashing\" and takes no slot yet");
+        const auto begun = helper.beginReady({{"sha256", sha}, {"size", bytes.size()}});
         expect(begun.second.value("received", 0) == 8192, "after a restart upload_begin answers the bytes of the part");
         helper.chunk(sha, 8192, bytes.substr(8192));
         const auto ended = helper.post("upload_end", {{"id", sha}});
@@ -311,7 +329,7 @@ int main() {
         expect(helper.post("upload_begin", {{"sha256", shaOf(c)}, {"size", 6000}}).second.value("state", "") == "receiving",
                "an upload idle for minutes gives its slot to a new one");
         expect(helper.chunk(shaOf(a), 4096, a.substr(4096)).first == 404, "the one that lost its slot is no longer under way");
-        const auto resumed = helper.post("upload_begin", {{"sha256", shaOf(a)}, {"size", 6000}});
+        const auto resumed = helper.beginReady({{"sha256", shaOf(a)}, {"size", 6000}});
         expect(resumed.second.value("received", 0) == 4096, "... and a begin of it again resumes its part");
         helper.chunk(shaOf(a), 4096, a.substr(4096));
         expect(helper.post("upload_end", {{"id", shaOf(a)}}).second.value("blob", "") == shaOf(a), "the resumed upload ends whole");
@@ -515,6 +533,135 @@ int main() {
                "x asks again, is refused, and its part stays");
         models.cancel({{"id", "model-" + shaOf(y)}});
         expect(!models.chunk("model-" + shaOf(x), "4096", x.substr(4096, 4096)).contains("error"), "with the room back, x goes on from where it was");
+    }
+    {
+        // A model part kept from before (#826): begin reads it again in the background and says "hashing" until done; it takes no slot meanwhile.
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 100000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 1);
+        const std::string bytes = bytesOf(9000, 'r'), sha = shaOf(bytes);
+        const json begin{{"sha256", sha}, {"size", bytes.size()}, {"kind", "model"}, {"name", "loras/r.safetensors"}};
+        std::ofstream(fetcher.uploadPart(sha), std::ios::binary) << bytes.substr(0, 4096);
+        const json first = models.begin(begin);
+        expect(first.value("state", "") == "hashing" && first.value("received", 1) == 0, "begin of a kept part answers hashing, with nothing received");
+        json ready = first;
+        for (int asked = 0; asked < 1000 && ready.value("state", "") == "hashing"; ++asked) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            ready = models.begin(begin);
+        }
+        expect(ready.value("state", "") == "receiving" && ready.value("received", 0) == 4096, "asked again, it answers the bytes of the part");
+        const std::string id = "model-" + sha;
+        models.chunk(id, "4096", bytes.substr(4096, 4096));
+        models.chunk(id, "8192", bytes.substr(8192));
+        expect(models.end({{"id", id}, {"name", "loras/r.safetensors"}}).value("state", "") == "done" &&
+                   readAll((fetchConfig.cache / "loras/r.safetensors").string()) == bytes,
+               "the hash taken in the background is the part's: the upload ends whole");
+    }
+    {
+        // A chunk that is still arriving keeps its upload's slot (#826): the gate touches the upload before the body is read.
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 100000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 1, std::chrono::milliseconds(300));
+        const std::string a = bytesOf(100, 'a'), b = bytesOf(100, 'b');
+        const auto begin = [&](const std::string &bytes) {
+            return models.begin({{"sha256", shaOf(bytes)}, {"size", bytes.size()}, {"kind", "model"}, {"name", "loras/" + shaOf(bytes).substr(0, 6) + ".safetensors"}});
+        };
+        expect(begin(a).value("state", "") == "receiving", "a begins");
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        models.arriving("model-" + shaOf(a)); // its chunk's headers came; the body is slow
+        expect(code(begin(b)) == "upload_busy", "an upload whose chunk is arriving keeps its slot");
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        expect(begin(b).value("state", "") == "receiving", "... and loses it once it has been quiet for the idle time");
+
+        // The gate tells the id of a chunk before its body: the client's body waits until the gate has been told.
+        BlobStore store(config(dir.path / "blobs"));
+        httplib::Server server;
+        std::atomic<bool> told{false};
+        std::string toldId;
+        std::mutex toldMutex;
+        server.set_pre_routing_handler(keyedGate(kKey, nullptr, store.chunkMost(), nullptr, [&](const std::string &id) {
+            std::lock_guard<std::mutex> lock(toldMutex);
+            toldId = id;
+            told = true;
+        }));
+        installUploadRoutes(server, store);
+        const int port = server.bind_to_any_port("127.0.0.1");
+        std::thread serving([&] { server.listen_after_bind(); });
+        server.wait_until_ready();
+        httplib::ClientImpl client("127.0.0.1", port);
+        keyed(client, kKey);
+        bool toldBeforeBody = false;
+        const std::string body(100, 'z');
+        client.Post("/fugue/v1/upload_chunk?id=" + std::string(64, 'c') + "&offset=0", httplib::Headers(), body.size(),
+                    [&](size_t offset, size_t length, httplib::DataSink &sink) {
+                        if (offset == 0) {
+                            for (int waited = 0; waited < 200 && !told; ++waited)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                            toldBeforeBody = told;
+                        }
+                        return sink.write(body.data() + offset, length);
+                    },
+                    "application/octet-stream");
+        {
+            std::lock_guard<std::mutex> lock(toldMutex);
+            expect(toldBeforeBody && toldId == std::string(64, 'c'), "the gate is told the chunk's upload before its body is sent");
+        }
+        server.stop();
+        serving.join();
+    }
+    {
+        // The reason of a failed end is kept (#826): an end that comes after it says why, not "no upload".
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 100000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 2);
+        const std::string bad = bytesOf(100, 'b');
+        const std::string id = "model-" + shaOf("not it");
+        models.begin({{"sha256", shaOf("not it")}, {"size", bad.size()}, {"kind", "model"}, {"name", "loras/bad.safetensors"}});
+        models.chunk(id, "0", bad);
+        expect(code(models.end({{"id", id}})) == "upload_hash_mismatch", "the first end fails on the hash");
+        expect(code(models.end({{"id", id}})) == "upload_hash_mismatch", "an end after it gets the same reason");
+        models.begin({{"sha256", shaOf("not it")}, {"size", bad.size()}, {"kind", "model"}, {"name", "loras/bad.safetensors"}});
+        models.cancel({{"id", id}});
+        expect(code(models.end({{"id", id}})) == "input_invalid", "a new begin clears it");
+    }
+    {
+        // Eviction counts what it can remove (#826): a file whose bytes are not the manifest's is no room. The cache with it counted would
+        // evict the good file first and still fall short.
+        TempDir dir;
+        FetchConfig fetchConfig;
+        fetchConfig.cache = dir.path / "cache";
+        fetchConfig.reserveBytes = 0;
+        fetchConfig.maxBytes = 10000;
+        Fetcher fetcher(fetchConfig);
+        ModelUploads models(fetcher, 4096, 2);
+        const std::string good = bytesOf(4000, 'g'), spoiled = bytesOf(4000, 's');
+        for (const auto &[bytes, name] : {std::pair{good, std::string("loras/good.safetensors")}, std::pair{spoiled, std::string("loras/spoiled.safetensors")}}) {
+            const std::string id = "model-" + shaOf(bytes);
+            models.begin({{"sha256", shaOf(bytes)}, {"size", bytes.size()}, {"kind", "model"}, {"name", name}});
+            for (size_t at = 0; at < bytes.size(); at += 4096)
+                models.chunk(id, std::to_string(at), bytes.substr(at, 4096));
+            models.end({{"id", id}, {"name", name}});
+        }
+        std::ofstream(fetchConfig.cache / "loras/spoiled.safetensors", std::ios::binary | std::ios::trunc) << std::string(4000, 'X'); // another content, the same size
+        const std::string big = bytesOf(9000, 'B');
+        expect(code(models.begin({{"sha256", shaOf(big)}, {"size", big.size()}, {"kind", "model"}, {"name", "loras/big.safetensors"}})) == "upload_quota", "a need only the spoiled file could meet is refused");
+        expect(fs::exists(fetchConfig.cache / "loras/good.safetensors") && fs::exists(fetchConfig.cache / "loras/spoiled.safetensors"), "... and nothing was removed for it");
+        const std::string small = bytesOf(3000, 'S');
+        expect(models.begin({{"sha256", shaOf(small)}, {"size", small.size()}, {"kind", "model"}, {"name", "loras/small.safetensors"}}).value("state", "") == "receiving" &&
+                   !fs::exists(fetchConfig.cache / "loras/good.safetensors") && fs::exists(fetchConfig.cache / "loras/spoiled.safetensors"),
+               "a need the good file meets removes it, and the spoiled one is left where it is");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

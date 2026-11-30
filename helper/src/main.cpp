@@ -1797,7 +1797,7 @@ public:
         http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_idle, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
             if (m_idleExit)
                 m_idleExit->admit(op);
-        }));
+        }, m_blobs ? fugue_helper::chunkArrival(*m_blobs, m_modelUploads) : std::function<void(const std::string &)>()));
         http.set_socket_options(fugue_helper::listenSocketOptions); // not the library's default, which shares the port (SO_REUSEPORT)
         http.set_error_handler([](const httplib::Request &, httplib::Response &res) {
             if (!res.body.empty())
