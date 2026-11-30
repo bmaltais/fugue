@@ -15,6 +15,7 @@
 #include "engine/host_downloads.h"
 #include "engine/input_use.h"
 #include "engine/run_targets.h"
+#include "engine/run_times.h"
 
 namespace fugue::cli {
 
@@ -45,6 +46,8 @@ struct Validation {
     QJsonObject nodes;
     // The GPU memory a run would hold at its peak, per place (engine/gpu_estimate.h, #602); none when nothing would run on a GPU.
     QList<GpuPlaceEstimate> gpu;
+    // How long a run would take, from the runs before it (engine/run_times.h, #603); hasEstimate() false when not known.
+    RunTimeEstimate runTime;
 };
 
 // Nothing runs. checkGraph() asks the providers to describe themselves only when some

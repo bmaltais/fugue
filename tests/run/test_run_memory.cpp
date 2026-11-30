@@ -56,6 +56,34 @@ private slots:
         QCOMPARE(view.value("text").toString(), QString("21 / 24 GB"));
     }
 
+    // #603: the same toolbar's time readout, a pure function of the check's estimate and the seconds of the run gone by.
+    void theTimeIsAboutWhatTheRunsBeforeTook() {
+        QVERIFY(CanvasRuns::runTimeView({}).isEmpty()); // no history: no readout
+        const QJsonObject time{{"seconds", 41.0}, {"nodes", 3}, {"known", 3}, {"at_least", false}};
+        QCOMPARE(CanvasRuns::runTimeView(time).value("text").toString(), QString("about 40 s"));
+        QJsonObject partial = time;
+        partial.insert("known", 2);
+        partial.insert("at_least", true);
+        QCOMPARE(CanvasRuns::runTimeView(partial).value("text").toString(), QString("at least 40 s"));
+        QVERIFY(CanvasRuns::runTimeView(partial).value("tip").toString().contains("2 of 3 nodes"));
+    }
+
+    void aCachedRunTakesNoTime() {
+        const QJsonObject time{{"seconds", 0.0}, {"nodes", 0}, {"known", 0}, {"at_least", false}};
+        QCOMPARE(CanvasRuns::runTimeView(time).value("text").toString(), QString("Cached"));
+        QVERIFY(CanvasRuns::runTimeView(time, 3).isEmpty()); // a run that goes has nothing to count down
+    }
+
+    void whileItRunsTheTimeLeftCountsDown() {
+        const QJsonObject time{{"seconds", 41.0}, {"nodes", 3}, {"known", 3}, {"at_least", false}};
+        QCOMPARE(CanvasRuns::runTimeView(time, 0).value("text").toString(), QString("40 s left"));
+        QCOMPARE(CanvasRuns::runTimeView(time, 21).value("text").toString(), QString("20 s left"));
+        QCOMPARE(CanvasRuns::runTimeView(time, 60).value("text").toString(), QString("almost done"));
+        QJsonObject partial = time;
+        partial.insert("at_least", true);
+        QVERIFY(CanvasRuns::runTimeView(partial, 5).isEmpty()); // a partial estimate is not a time left
+    }
+
     void theWorstPlaceIsShownAndEveryPlaceIsInTheTip() {
         QJsonObject host = place("offloads", 9000, 9000, "host", "gx10");
         host.insert("total_mb", 8192);

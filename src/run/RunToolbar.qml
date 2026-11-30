@@ -15,7 +15,8 @@ import "../canvas"
 //            increment gives each its own number
 //   chunk 3: where the workflow runs (#405), a summary chip with a popover (the default, and the nodes not on it), shown when the caller
 //            gives `runOnEntries`; and the GPU memory the run would hold at its peak (#602), "19 / 24 GB" with a warning glyph when
-//            it is tight or does not fit, its tooltip saying it per place; a press shows the stage that peaks (`memoryChosen`)
+//            it is tight or does not fit, its tooltip saying it per place; a press shows the stage that peaks (`memoryChosen`);
+//            and how long it takes (#603), "about 40 s" from the runs before it, "25 s left" while it goes, "Cached" when nothing would run
 //   chunk 4: Cancel (destructive: its own chunk, 3u before it as between the others)
 //   chunk 5: the queue: a toggle for the panel, with the number of runs going and waiting
 //
@@ -46,6 +47,8 @@ Item {
     property bool runOnBilled: false
     // The memory estimate (CanvasRuns::gpuMemoryView): {"text", "tone", "tip", "node"}; empty: no chip.
     property var memory: ({})
+    // How long the run takes (CanvasRuns::runTimeView): {"text", "tip"}; empty: no readout.
+    property var runTime: ({})
     readonly property real u: look.unit
 
     signal menuAboutToOpen
@@ -199,7 +202,7 @@ Item {
             // Chunk 3: Run on, and the memory the run would hold.
             Row {
                 spacing: bar.u
-                visible: bar.runOnEntries.length > 0 || (bar.memory.text ?? "") !== ""
+                visible: bar.runOnEntries.length > 0 || (bar.memory.text ?? "") !== "" || (bar.runTime.text ?? "") !== ""
                 RunOnSummary {
                     objectName: "runToolbarRunOn"
                     visible: bar.runOnEntries.length > 0
@@ -226,6 +229,15 @@ Item {
                     text: bar.memory.text ?? ""
                     tip: bar.memory.tip ?? ""
                     onTapped: bar.memoryChosen(bar.memory.node ?? "")
+                }
+                ViewButton {
+                    id: runTimeReadout
+                    objectName: "runTimeReadout"
+                    visible: (bar.runTime.text ?? "") !== ""
+                    look: bar.look
+                    flat: true
+                    text: bar.runTime.text ?? ""
+                    tip: bar.runTime.tip ?? ""
                 }
             }
 

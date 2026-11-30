@@ -68,12 +68,13 @@ Errors registerProviders(Registry &registry) {
 Process::Process(const Context &context) : Process(context, ResultCache::defaultRoot(), FileHashes::defaultPath()) {}
 
 Process::Process(const Context &context, const QString &cacheRoot, const QString &hashesPath)
-    : cache(cacheRoot), hashes(hashesPath) {
+    : cache(cacheRoot), hashes(hashesPath), times(QFileInfo(hashesPath).absolutePath() + QStringLiteral("/run_times.json")) {
     cache.setLimit(CachePolicy::current().resultsBytes);
     environment.registry = &context.registry;
     environment.kernels = &context.kernels;
     environment.cache = &cache;
     environment.hashes = &hashes;
+    environment.times = &times;
     // 8.10. Read only when a GPU node needs it, so a command that runs none sets up no Vulkan.
     environment.freeGpuMemoryMb = [this] {
         return gpu.freeMb().value_or(std::numeric_limits<qint64>::max()); // not measured: room enough

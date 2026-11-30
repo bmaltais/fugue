@@ -16,6 +16,7 @@
 #include "engine/file_roots.h"
 #include "engine/groups.h"
 #include "engine/paths.h"
+#include "engine/run_times.h"
 #include "engine/registry.h"
 #include "workflow/workflows.h"
 
@@ -449,8 +450,10 @@ void CanvasRuns::setClockSource(RunClock::Now now) {
 void CanvasRuns::tickClock() {
     if (m_active.isEmpty())
         m_clockTimer.stop();
-    if (m_tabs.value(m_shownTab).clock.running())
+    if (m_tabs.value(m_shownTab).clock.running()) {
         emit clockChanged();
+        emit runTimeChanged(); // the time left moves with the clock
+    }
 }
 
 void CanvasRuns::noteWaiting() {
@@ -806,6 +809,7 @@ void CanvasRuns::showTab() {
     emit runningNodesChanged();
     emit errorsChanged();
     emit gpuMemoryChanged();
+    emit runTimeChanged();
     emit clockChanged();
     noteWaiting();
     scheduleCheck(false);
@@ -844,6 +848,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         if (m_order.contains(run)) {
             runs.clock = RunClock(m_clockNow);
             runs.clock.start();
+            runs.timeAtStart = runs.time; // the time left counts down from what the check said when it began
             m_clockTimer.start();
             if (tab == m_shownTab)
                 emit clockChanged();
@@ -926,8 +931,11 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         runs.lastStatus = status;
         if (runs.clock.running() && m_order.contains(run)) {
             runs.clock.stop(status);
-            if (tab == m_shownTab)
+            runs.timeAtStart = {};
+            if (tab == m_shownTab) {
                 emit clockChanged();
+                emit runTimeChanged();
+            }
         }
         if (m_order.removeAll(run) > 0)
             --runs.busy;
@@ -1322,7 +1330,7 @@ void CanvasRuns::checkNow() {
 }
 
 void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors,
-                           const QJsonObject &gpu) {
+                           const QJsonObject &gpu, const QJsonObject &runTime) {
     if (ticket != m_ticket || m_asked.tab.isEmpty())
         return;
     const Ticket asked = std::exchange(m_asked, {});
@@ -1334,6 +1342,11 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         runs.gpu = gpu;
         if (asked.tab == m_shownTab)
             emit gpuMemoryChanged();
+    }
+    if (runs.time != runTime) {
+        runs.time = runTime;
+        if (asked.tab == m_shownTab)
+            emit runTimeChanged();
     }
     QHash<QString, NodeView> next;
     QSet<QString> waited; // the nodes the last run ended at: they keep waiting while the check says they would run (9.10)
@@ -1698,6 +1711,31 @@ QString CanvasRuns::lastPicture() const {
 QVariantMap CanvasRuns::gpuMemory() const {
     const QString tab = m_shownTab;
     return gpuMemoryView(m_tabs.value(tab).gpu, [this, tab](const QString &path) { return nodeTitle(tab, path); });
+}
+
+QVariantMap CanvasRuns::runTime() const {
+    const TabRuns &runs = m_tabs.value(m_shownTab);
+    return runs.clock.running() ? runTimeView(runs.timeAtStart, double(runs.clock.seconds())) : runTimeView(runs.time);
+}
+
+QVariantMap CanvasRuns::runTimeView(const QJsonObject &time, double elapsed) {
+    if (time.isEmpty())
+        return {};
+    const int nodes = time.value("nodes").toInt();
+    const double seconds = time.value("seconds").toDouble();
+    const bool atLeast = time.value("at_least").toBool();
+    if (nodes == 0)
+        return elapsed >= 0 ? QVariantMap{} : QVariantMap{{"text", tr("Cached")}, {"tip", tr("Every node is cached: a run takes no time worth saying.")}};
+    const QString basis = tr("From the last runs of the same nodes: %1 of %2 nodes have run before.").arg(time.value("known").toInt()).arg(nodes);
+    if (elapsed >= 0) {
+        // While it goes: what is left of the estimate. One that only counts some of the nodes is not a time left.
+        if (atLeast)
+            return {};
+        const double left = seconds - elapsed;
+        return {{"text", left >= 1 ? tr("%1 left").arg(roughDuration(left)) : tr("almost done")}, {"tip", basis}};
+    }
+    const QString how = roughDuration(seconds);
+    return {{"text", seconds < 1 ? how : atLeast ? tr("at least %1").arg(how) : tr("about %1").arg(how)}, {"tip", basis}};
 }
 
 QVariantMap CanvasRuns::gpuMemoryView(const QJsonObject &gpu, const std::function<QString(const QString &)> &title) {

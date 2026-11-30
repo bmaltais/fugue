@@ -116,6 +116,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-30 Run toolbar: how long the run takes, from the runs before it (#603; decided by the agent, confidence medium, the owner's to overturn)
+
+- Control: `src/run/RunToolbar.qml` (`runTimeReadout`, a flat `ViewButton` in chunk 3 after `runMemory`), its `runTime` input; `CanvasRuns.runTime` (`runTimeView`), bound in `src/Main.qml`.
+- Old: nothing said before a run how long it would take.
+- New: after each check the bar shows "about 40 s" (the nodes that would run, from the last times of the same nodes), "at least 40 s" when some of them never ran, "Cached" when nothing would run, and nothing when none of them ran before. While the run goes it counts down, "25 s left", then "almost done"; the run clock's tick (once a second, only while a run goes) moves it, so nothing draws while idle (canvas-look 20.17). The tooltip says how many of the nodes had a history.
+- Why: next to the memory readout, as both say what a run will cost before Run is pressed. It is a readout, flat, with no press action: a chip that does nothing on a press is the one oddity, taken because a plain label would be a new kit part for one line (medium).
+- Rules met: Floor (7u, as the bar's buttons), Primary (none added), Gaps (1u inside chunk 3), Learned place (chunks keep their order), Keyboard (a Tab stop with the tooltip read as its description).
+- Not checked by a person: the readout in a real window, at every theme and text size, right to left.
+
 ### 2026-11-30 Run toolbar: the GPU memory the run would hold, and whether it fits (#602; decided by the agent, confidence medium-high, the owner's to overturn)
 
 - Control: `src/run/RunToolbar.qml` (`runMemory`, a flat `ViewButton` in chunk 3 after `runToolbarRunOn`, the two now one `Row` of 1u gap), its `memory` input and `memoryChosen(node)`; `CanvasRuns.gpuMemory` (`gpuMemoryView`), bound in `src/Main.qml`; `ViewButton.warning` (new: the error ink for a readout that warns) and its `Accessible.description` (the tip, for a button that has a label).

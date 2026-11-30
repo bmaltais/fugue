@@ -33,6 +33,7 @@
 #include "engine/host_models.h"
 #include "engine/ids.h"
 #include "engine/run_targets.h"
+#include "engine/run_times.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
 #include "engine/remote_data.h"
@@ -2878,6 +2879,12 @@ private:
         launchItem(n);
     }
 
+    // The node ran for `seconds`: kept for the run time estimate under the key the check makes of the same node (#603).
+    void recordTime(const NodeRun &n, double seconds) {
+        if (m_env.times && m_env.registry)
+            m_env.times->record(runTimeKey(m_graph, n.path, *m_env.registry, m_outcome.routes.value(n.path).instance), seconds);
+    }
+
     // Every item has ended: the node's outputs are theirs joined in item order, recorded under the node's key.
     void finishMapped(NodeRun &n) {
         const Result<Values> joined = joinItems(n);
@@ -2897,6 +2904,7 @@ private:
         n.cursor = -1;
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
+        recordTime(n, seconds);
         emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.shown));
         advance();
     }
@@ -3164,6 +3172,7 @@ private:
         n.shown = shownBy(n);
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
+        recordTime(n, seconds);
         emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}},
                             n.shown));
         advance();

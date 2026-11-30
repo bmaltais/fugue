@@ -6,6 +6,7 @@
 
 #include "cli/commands.h"
 #include "engine/file_hashes.h"
+#include "engine/run_times.h"
 #include "engine/gpu_memory.h"
 #include "engine/result_cache.h"
 #include "engine/scheduler.h"
@@ -31,6 +32,7 @@ struct Process {
 
     ResultCache cache;
     FileHashes hashes;
+    RunTimes times; // how long each kind of node took (run_times.json beside the hashes), for the run time estimate (#603)
     GpuMemoryProbe gpu; // free GPU memory (8.10) for environment.freeGpuMemoryMb
     RunEnvironment environment;
 };

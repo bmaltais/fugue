@@ -92,6 +92,7 @@
 namespace fugue {
 
 class FileHashes;
+class RunTimes;
 
 // What a process needs to run graphs. Everything pointed at must outlive the
 // runs that use it. One environment serves every run of a process.
@@ -105,6 +106,8 @@ struct RunEnvironment {
     // Optional. Shared by the runs of a process so a model stays loaded
     // between them. Without it there is no residency preference.
     ResidentModels *models = nullptr;
+    // Optional. Gets the time of each node that runs (node.done), for the run time estimate (engine/run_times.h, #603).
+    RunTimes *times = nullptr;
 
     // Free GPU memory in MB, measured as 8.10 says (GpuMemoryProbe); unset
     // means it is not measured. Before a GPU node that declares

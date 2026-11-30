@@ -2821,5 +2821,15 @@
   "%1: about %2 GB of %3 GB at its peak, in %4.": "%1: about %2 GB of %3 GB at its peak, in %4.",
   "A size not known before the run is taken as 1024 × 1024.": "A size not known before the run is taken as 1024 × 1024.",
   "How much of its memory is free is not known.": "How much of its memory is free is not known.",
-  "The last run of the same work held %1 GB.": "The last run of the same work held %1 GB."
+  "The last run of the same work held %1 GB.": "The last run of the same work held %1 GB.",
+  "Cached": "Cached",
+  "Every node is cached: a run takes no time worth saying.": "Every node is cached: a run takes no time worth saying.",
+  "From the last runs of the same nodes: %1 of %2 nodes have run before.": "From the last runs of the same nodes: %1 of %2 nodes have run before.",
+  "%1 left": "%1 left",
+  "almost done": "almost done",
+  "at least %1": "at least %1",
+  "about %1": "about %1",
+  "under 1 s": "under 1 s",
+  "%1 h": "%1 h",
+  "%1 h %2 min": "%1 h %2 min"
 }
