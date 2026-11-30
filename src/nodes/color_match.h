@@ -4,6 +4,8 @@
 // at the seam of an inpaint or an outpaint. Plain functions on float pixel buffers, no libvips and
 // no node types, as mask_ops.h.
 
+#include <array>
+
 #include "nodes/resample.h"
 
 namespace fugue::nodes {
@@ -35,5 +37,9 @@ struct MatchColorOptions {
 };
 Pixels matchColor(const Pixels &image, const Pixels &reference, const Pixels *weights, float strength,
                   const MatchColorOptions &options, bool *allMasked = nullptr);
+
+// An sRGB colour (0..1) in CIELAB (D65): L 0..100, a and b about -128..127. Match Color's conversion; Change Mask
+// (#621) compares in it.
+std::array<double, 3> cielabOf(float r, float g, float b);
 
 } // namespace fugue::nodes
