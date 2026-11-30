@@ -79,6 +79,9 @@ struct SourceLookup {
     std::function<QString(const QString &resource)> hostFolder;
     // The paired hosts that can fetch a source (hostFetchFunction); null: every host is taken to, and the host says no itself.
     HostFetchFn offers;
+    // How a host has a file by its name (HostModelCache::fileFunction, #814): one of the name and size that it has not hashed is used at once
+    // (no download), one of the name and another size is asked about. Null: not asked (every lacking file is a download).
+    HostFileFn hostFile;
 };
 
 struct FoundSource {
@@ -128,6 +131,15 @@ struct HostDownload {
     QJsonObject replacement;
     bool replaceRefused = false; // the file that would replace the person's is also read on this computer or another host: no replacement
     bool present = false; // the host has the original already: nothing to download, the run only reads it
+    // The host has a file of this name that it has not verified (#814): `hostFile` and `hostSize` are its own. `byName`: the exact size
+    // the workflow records, not hashed yet: present, nothing is asked, the run reads it by name and size and the host hashes it in the
+    // background. `sameName`: another size (or none recorded): the question asks "Use it?" in place of a download, and a yes reads it.
+    // `replacement` is then the handle the run reads there (hostFileHandle), unless a reader of the file is elsewhere (the run then sends
+    // the hash and the host checks the file before it loads it; for `sameName` the run stays refused, `why` says so).
+    bool byName = false;
+    bool sameName = false;
+    QString hostFile;
+    qint64 hostSize = -1;
     // The versions to choose among (the file the workflow names first); fewer than two: no choice. `variant` is the one chosen: the fields
     // above (model, hostName, size, source, sha256, replacement) are its.
     QList<DownloadVariant> variants;
@@ -149,10 +161,14 @@ struct HostDownloadPlan {
     bool isEmpty() const { return items.isEmpty(); }
     // Every model has a source and a host that can fetch it: the run may be offered "Download and run".
     bool allDownloadable() const;
-    // Some model has to be fetched (not every one is there already).
+    // Some model has to be fetched, or a host's file of the same name and another size confirmed (not every one is there already): the run asks.
     bool needsDownload() const;
-    // The models to fetch, as a question lists them.
+    // The models to fetch (not a `sameName` one: nothing is fetched for it).
     QList<HostDownload> toFetch() const;
+    // What the question lists: the models to fetch and the host files to confirm.
+    QList<HostDownload> toAsk() const;
+    // The files that are on their hosts by name and size and not verified (`byName`), which the hosts are asked to hash.
+    QList<HostDownload> unverified() const;
     // What the run reads in place of the person's files: their hashes to the workflow's own handles.
     Uses uses() const;
     qint64 totalBytes() const;
@@ -192,6 +208,10 @@ using FetchHostFn = std::function<Errors(const ProviderInstance &, const HostFet
 
 // The one line a run says of a replacement: "gx10 runs x.safetensors in place of your y.safetensors".
 QString replacementNote(const HostDownload &item);
+// What a run says on each node that reads a host's file it has not verified (#814): matched by name and size, or the person's yes to another size.
+QString unverifiedNote(const HostDownload &item);
+// The warning of a file that a host hashed and that is not the workflow's (#814): its results were dropped.
+QString differsNote(const SettledUse &settled);
 
 // Has each host fetch its files one after the other, blocking (the calling thread's own event loops). A file with no sha256 is hashed here
 // first (remembered in `hashes`); the first failure or a stop ends it, errors and all. `cancelled` is polled. `fetch` defaults to

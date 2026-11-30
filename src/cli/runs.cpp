@@ -257,8 +257,9 @@ Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonOb
 
 Reply startRun(const Command &command, Context &context) {
     if (command.has("sweep")) {
-        if (command.has("fetch-missing"))
-            return Reply::failure(makeError("usage", "--fetch-missing does not go with --sweep.", "Get the models onto the host first (`fugue model get <workflow> --on <host>`)."));
+        if (command.has("fetch-missing") || command.has("use-host-files"))
+            return Reply::failure(makeError("usage", QStringLiteral("--%1 does not go with --sweep.").arg(command.has("fetch-missing") ? "fetch-missing" : "use-host-files"),
+                                            "Get the models onto the host first (`fugue model get <workflow> --on <host>`)."));
         return sweepRun(command, context);
     }
     const QString file = command.positionals.at(0);
@@ -273,6 +274,7 @@ Reply startRun(const Command &command, Context &context) {
     FetchMissing fetchMissing;
     fetchMissing.offered = true;
     fetchMissing.allowed = command.has("fetch-missing");
+    fetchMissing.useHostFiles = command.has("use-host-files");
     Uses replacements;
     fetchMissing.replacements = &replacements;
     fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records

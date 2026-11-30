@@ -85,6 +85,11 @@ Result<QJsonObject> allowRemoteFingerprints(const QStringList &names, const Cont
 
 Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<ProviderInstance> &instances, Context &context,
                             const FetchMissing &fetchMissing) {
+    HostModelCache &kept = fetchMissing.hostModels ? *fetchMissing.hostModels : HostModelCache::shared();
+    // A file a run read by name and size that its host has hashed since, and that is another file (#814).
+    for (const SettledUse &settled : kept.takeSettled())
+        if (!settled.matches)
+            context.log(differsNote(settled));
     if (lacking.isEmpty())
         return {};
     SourceLookup lookup = fetchMissing.sourceLookup ? fetchMissing.sourceLookup(&context.registry, fetchMissing.documentModels)
@@ -96,23 +101,61 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
     if (fetchMissing.replacements)
         *fetchMissing.replacements = plan.uses();
     for (const HostDownload &item : plan.items)
-        if (!item.replaces.isEmpty() && item.downloadable())
+        if (!item.replaces.isEmpty() && item.downloadable() && !item.byName && !item.sameName)
             context.log(replacementNote(item)); // the run reads the workflow's own file there
+    // The files the hosts have by name and size and not hashed: used now, and the hosts are asked to hash them (#814).
+    QMap<QString, QStringList> toHash;
+    for (const HostDownload &item : plan.unverified()) {
+        context.log(unverifiedNote(item));
+        if (!toHash[item.host].contains(item.hostFile))
+            toHash[item.host] << item.hostFile;
+        const auto instance = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == item.host; });
+        if (instance == instances.cend() || item.replacement.isEmpty())
+            continue;
+        UnverifiedUse use;
+        use.name = item.hostFile;
+        use.size = item.hostSize;
+        use.expects = item.replaces;
+        use.model = item.model;
+        use.nodes = item.nodes.split(QStringLiteral(", "), Qt::SkipEmptyParts);
+        kept.addUnverified(*instance, use);
+    }
+    if (!toHash.isEmpty()) {
+        if (fetchMissing.askToHash)
+            fetchMissing.askToHash(toHash);
+        else
+            askHostsToHash(instances, toHash, 8000, {}, &kept);
+    }
     if (!plan.needsDownload())
         return {}; // the hosts have the workflow's own files: the run reads them there
-    if (!plan.allDownloadable() || !fetchMissing.allowed) {
+    const bool fetches = !plan.toFetch().isEmpty();
+    const bool toConfirm = std::any_of(plan.items.cbegin(), plan.items.cend(), [](const HostDownload &item) { return item.sameName; });
+    if (!plan.allDownloadable() || (fetches && !fetchMissing.allowed) || (toConfirm && !fetchMissing.useHostFiles)) {
+        QStringList flags;
+        if (fetches && !fetchMissing.allowed)
+            flags << QStringLiteral("--fetch-missing");
+        if (toConfirm && !fetchMissing.useHostFiles)
+            flags << QStringLiteral("--use-host-files");
         Error error = makeError(QStringLiteral("model_missing"),
                                 QStringLiteral("%1 does not have these models:\n  %2").arg(hosts, plan.lines().join(QLatin1String("\n  "))),
-                                plan.allDownloadable() && !fetchMissing.offered
+                                plan.allDownloadable() && fetches && !fetchMissing.offered
                                     ? QStringLiteral("Get the models onto the host first (`fugue model get <workflow> --on <host>`), or choose another place for the nodes (Run on).")
+                                : plan.allDownloadable() && !fetches
+                                    ? QStringLiteral("Run again with --use-host-files to use the host's own file of that name, or put the workflow's file there.")
                                 : plan.allDownloadable()
-                                    ? QStringLiteral("Run again with --fetch-missing to have %1 download them (%2), or choose another place for the nodes (Run on).")
-                                          .arg(hosts, sizeText(plan.totalBytes()))
+                                    ? QStringLiteral("Run again with %1 to have %2 download them (%3)%4, or choose another place for the nodes (Run on).")
+                                          .arg(flags.join(QStringLiteral(" ")), hosts, sizeText(plan.totalBytes()),
+                                               toConfirm ? QStringLiteral(" and use its own files of the same names") : QString())
                                     : QStringLiteral("Put the files in the host's model folder, or choose another place for the nodes (Run on). Fugue downloads only "
                                                      "models whose source it knows."));
         error.node = lacking.first().node;
         return {error};
     }
+    for (const HostDownload &item : plan.items)
+        if (item.sameName)
+            context.log(unverifiedNote(item)); // --use-host-files: the run reads the host's own file
+    if (!fetches)
+        return {};
     context.log(QStringLiteral("%1 downloads %2 model(s), %3, before the run:").arg(hosts).arg(plan.items.size()).arg(sizeText(plan.totalBytes())));
     for (const QString &line : plan.lines())
         context.log(QStringLiteral("  ") + line);

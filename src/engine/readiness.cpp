@@ -524,8 +524,10 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                 const QJsonValue sizeValue = handle.take(QStringLiteral("size"));
                 // A model not hashed yet (a file picked here) is known to the host by name and size, as its helper resolves it.
                 const QString hash = modelUseKey(handle);
-                QJsonObject asked = handle; // what a host is asked: the handle, with its size when it has no hash to go by
-                if (handle.value(QStringLiteral("hash")).toString().isEmpty() && sizeValue.isDouble())
+                // What a host is asked: the handle with its size, which a file the host has not hashed is matched by (#814; with no hash,
+                // the name and size are all there is to go by).
+                QJsonObject asked = handle;
+                if (sizeValue.isDouble())
                     asked.insert(QStringLiteral("size"), sizeValue);
                 if (hash.isEmpty()) // neither a hash nor a name: nothing to look for
                     continue;
@@ -586,7 +588,7 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                         unknown = true;
                         continue;
                     }
-                    if (has == HostHas::Has)
+                    if (has == HostHas::Has || has == HostHas::ByName) // by name and size: the run uses it at once and the host verifies it (#814)
                         continue;
                     QString name = handle.value(QStringLiteral("name")).toString();
                     qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;
@@ -643,9 +645,9 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
         const QList<MissingModel> absent = library.missing(entries, hashes);
         HostAvailability onHosts; // one host with every missing model of this list, else why none counts
         if (env.hostHaving && !absent.isEmpty()) {
-            QList<QJsonObject> handles;
+            QList<QJsonObject> handles; // with the sizes recorded: a host's file of that name and size counts before it is hashed (#814)
             for (const MissingModel &model : absent)
-                handles.append(model.handle);
+                handles.append(withRecordedSize(model.handle, model.size));
             QList<QJsonObject> here; // the list's hashed models that are on this machine: the host must have those too
             for (const QJsonValue entry : entries) {
                 const QJsonObject handle = entry.toObject();

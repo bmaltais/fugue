@@ -1324,7 +1324,7 @@ private:
             const Result<QString> dir = m_folder->nodeDir(n.path);
             if (!dir)
                 return fail(n, dir.error());
-            const Result<Values> stored = m_env.cache->store(n.key, n.type->id, outputs, dir.value(), usedBy(n), *m_env.hashes);
+            const Result<Values> stored = m_env.cache->store(n.key, n.type->id, outputs, dir.value(), usedBy(n), *m_env.hashes, madeWith(n));
             if (!stored)
                 return fail(n, stored.error());
             outputs = stored.value();
@@ -2120,6 +2120,17 @@ private:
         return instances;
     }
 
+    // The host files not verified yet that the node's inputs name (#814): its result is marked with them, so a hash that turns out another
+    // drops it (HostModelCache::settle).
+    static QStringList madeWith(const NodeRun &n) {
+        QStringList marks;
+        for (auto it = n.inputs.cbegin(); it != n.inputs.cend(); ++it)
+            for (const QString &mark : hostFileMarks(it.value().toJson()))
+                if (!marks.contains(mark))
+                    marks << mark;
+        return marks;
+    }
+
     bool modelFilesElsewhere(const NodeRun &n, QStringList &missingHashes) {
         const bool pairedHelper = std::any_of(m_candidates.cbegin(), m_candidates.cend(), [](const Candidate &candidate) {
             return candidate.instance.enabled && isPairedHelper(candidate.instance);
@@ -2836,7 +2847,7 @@ private:
         if (!checkOutputs(n, outputs, bad))
             return failed(n, itemError(n, index, bad));
         const Result<Values> stored =
-            m_env.cache->store(item.key, n.type->id, outputs, itemDir(n, index), usedBy(n), *m_env.hashes);
+            m_env.cache->store(item.key, n.type->id, outputs, itemDir(n, index), usedBy(n), *m_env.hashes, madeWith(n));
         if (!stored)
             return failed(n, itemError(n, index, stored.error()));
         if (m_env.models)
@@ -2864,7 +2875,7 @@ private:
             warning.node = n.path;
             m_outcome.errors.append(warning);
         }
-        const Result<Values> stored = m_env.cache->store(n.key, n.type->id, joined.value(), n.workDir, usedBy(n), *m_env.hashes);
+        const Result<Values> stored = m_env.cache->store(n.key, n.type->id, joined.value(), n.workDir, usedBy(n), *m_env.hashes, madeWith(n));
         if (!stored)
             return failed(n, stored.error());
         dropLink(n, true); // what is left of the early jobs of its items is not wanted
@@ -3122,7 +3133,7 @@ private:
         if (!checkOutputs(n, outputs, bad))
             return failed(n, bad);
 
-        const Result<Values> stored = m_env.cache->store(n.key, n.type->id, outputs, n.workDir, usedBy(n), *m_env.hashes);
+        const Result<Values> stored = m_env.cache->store(n.key, n.type->id, outputs, n.workDir, usedBy(n), *m_env.hashes, madeWith(n));
         if (!stored)
             return failed(n, stored.error());
 

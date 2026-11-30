@@ -341,6 +341,7 @@ private:
     QList<DownloadAsk> m_downloadAsks; // runs waiting for the download question, or for the downloads it started, oldest first
     QHash<QString, int> m_answeredRevision; // run -> the question revision answered here, until its run.done (a late copy is dropped)
     QHash<QString, QString> m_tabOf; // run id -> tab id
+    QHash<QString, QString> m_endedTabOf; // the same for runs that ended, for a warning said later (`run.warnings`, #814); the last few
     QStringList m_order;
     QSet<QString> m_first; // the waiting runs started ahead of the queue (they keep their order)
     int m_batch = 1;

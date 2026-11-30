@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "engine/host_availability.h"
 #include "engine/providers.h"
@@ -36,6 +37,20 @@ struct HostModel {
     QString handleName() const { return folder.isEmpty() ? name : name.mid(folder.size() + 1); }
     QJsonObject toJson() const;
     static HostModel fromJson(const QJsonObject &object);
+};
+
+// How a host's list has the file a hashed handle names (#814): by its hash, else by its name, as the helper's look() finds a name (the
+// relative name, a path that ends in "/<name>", or the same file name in any folder).
+struct HostFileMatch {
+    enum Kind {
+        None,        // no file of that name
+        Hash,        // the file of that content
+        NameAndSize, // a file of that name and the exact size the workflow records, not hashed yet: used at once, verified in the background
+        OtherSize,   // a file of that name with another size, or with no size known to compare: the run asks before it uses it
+        Differs,     // a file of that name and size whose hash is another: not the file (offered as a download, as None is)
+    };
+    Kind kind = None;
+    HostModel file; // the host's file (every kind but None)
 };
 
 struct HostModelList {
@@ -59,12 +74,50 @@ struct HostModelList {
     bool known() const { return fetchedAt.isValid(); }
     // The file of this content ("sha256:<hex>" as a handle has it, or bare hex), or null.
     const HostModel *byHash(const QString &hash) const;
+    // How the list has the file `handle` names (#814). `size` is the size the workflow records for it (-1: not known); a handle with no hash
+    // is None (a file picked here and never hashed is found by name in hasFunction, as before).
+    HostFileMatch match(const QJsonObject &handle, qint64 size) const;
     QJsonObject toJson() const;
     static HostModelList fromJson(const QJsonObject &object);
 };
 
 // A paired helper's list from the host's reply (what a test's fake host sends too).
 HostModelList parseHostModels(const QString &host, const QJsonObject &reply, const QDateTime &now);
+
+// The handle a run on `host` reads in place of the workflow's for a file the host has by name and has not verified (#814; NameAndSize, or
+// OtherSize after the person's yes): {resource, name (the host's, relative to its root), size, on_host, expects (the hash the workflow names)}.
+// It has no `hash`, so its identity (2.5) and every cache key made with it differ from those of the workflow's handle: a result made with the
+// host's file never passes for one made with the pinned model. The helper finds the file by name and size and hashes nothing.
+QJsonObject hostFileHandle(const QString &resource, const QString &host, const HostModel &file, const QString &expects);
+// "<host>\n<name>\n<size>" of such a handle: the mark a result made with it carries (ResultCache::store), "" for any other handle.
+QString hostFileMark(const QJsonObject &handle);
+// The marks of every such handle in `value`, nested ones too (a derived model's parts), without repeats.
+QStringList hostFileMarks(const QJsonValue &value);
+
+// The match on one named paired host's kept list (HostFileMatch), with `size` the size the workflow records; nullopt when the host is no
+// paired helper or its list is not known, failed or is older than 10 minutes.
+using HostFileFn = std::function<std::optional<HostFileMatch>(const QString &host, const QJsonObject &handle, qint64 size)>;
+
+// A file a run read on a host by its name and size before the host had hashed it (#814): kept per host until a list has its hash.
+struct UnverifiedUse {
+    QString name;       // the host's name for the file
+    qint64 size = 0;
+    QString expects;    // "sha256:<hex>": the file the workflow names
+    QString model;      // the workflow's name for it, for the messages
+    QStringList nodes;  // the nodes that read it there (the latest run's)
+    QDateTime since;
+    QString mark(const QString &host) const { return host + QLatin1Char('\n') + name + QLatin1Char('\n') + QString::number(size); }
+    QJsonObject toJson() const;
+    static UnverifiedUse fromJson(const QJsonObject &object);
+};
+// A use a list settled: the host hashed the file.
+struct SettledUse {
+    QString host;
+    UnverifiedUse use;
+    QString hash;        // "sha256:<hex>", what the host found
+    bool matches = false;
+    int dropped = 0;     // the results made with it that were removed (when it does not match)
+};
 
 class HostModelCache {
 public:
@@ -104,15 +157,34 @@ public:
     HostHasFn hasFunction() const;
     // The same over `instances` given (a test's; the no-argument form reads providers.json).
     HostHasFn hasFunction(const QList<ProviderInstance> &instances) const;
+    // How one named paired host has a file (HostFileFn), over the providers.json of now, or over `instances`.
+    HostFileFn fileFunction() const;
+    HostFileFn fileFunction(const QList<ProviderInstance> &instances) const;
+
+    // The files runs read on the host by name and size and that wait for its hash (#814), kept in <folder>/<id>.unverified.json. A use of
+    // the same file for the same hash replaces the one kept (its nodes are the latest run's). Any thread.
+    void addUnverified(const ProviderInstance &instance, const UnverifiedUse &use) const;
+    QList<UnverifiedUse> unverified(const ProviderInstance &instance) const;
+    // Every list kept (a refresh, record()) settles the uses whose file it lists hashed: one that matches is an ordinary file from then on;
+    // one that does not has the results made with it removed from the result cache (their mark, ResultCache::dropMadeWith). What was
+    // settled since the last call, for the warnings; any thread.
+    QList<SettledUse> takeSettled() const;
+    // The result cache those results are removed from (default ResultCache::defaultRoot(); a test's own).
+    void setResultsRoot(const QString &root) { m_resultsRoot = root; }
 
     static constexpr int kTtlSeconds = 300;
     static constexpr int kUsableSeconds = 600; // a list older than this does not make a model available
 
 private:
     QString pathOf(const ProviderInstance &instance) const;
+    QString unverifiedPathOf(const ProviderInstance &instance) const;
     void keep(const ProviderInstance &instance, const HostModelList &list) const;
+    void settle(const ProviderInstance &instance, const HostModelList &list) const;
 
     QString m_folder;
+    QString m_resultsRoot;
+    mutable QMutex m_settledMutex;
+    mutable QList<SettledUse> m_settled;
     struct Parsed {
         QDateTime mtime;
         qint64 size = 0;

@@ -21,8 +21,17 @@ using HostAvailabilityFn = std::function<HostAvailability(const QList<QJsonObjec
 // Whether one named paired host has one model file, by its kept list (#405, "Run on" a host: that host's list counts, not this
 // machine's files). Unknown: no fresh, error-free list, the host is not a paired helper, or the handle has no hash.
 // NotAHost: the name is no paired helper or RunPod instance (this machine's helper, a model server, a service): its nodes read this machine's files.
-enum class HostHas { Has, Lacks, Unknown, NotAHost };
+// ByName (#814): the handle has a hash and a size, and the host lists a file of its name and that exact size that it has not hashed yet:
+// it is there (no download), and not verified. A run reads it by name and size and the host is asked to hash it (host_downloads.h).
+enum class HostHas { Has, Lacks, Unknown, NotAHost, ByName };
 using HostHasFn = std::function<HostHas(const QString &host, const QJsonObject &handle)>;
+
+// `handle` with the size the workflow records for it (when `size` > 0): what a host's file it has not hashed yet is matched by (#814).
+inline QJsonObject withRecordedSize(QJsonObject handle, qint64 size) {
+    if (size > 0)
+        handle.insert(QStringLiteral("size"), double(size));
+    return handle;
+}
 
 // Whether a handle names a model FILE a host must have: one with a hash, or one with no hash whose name is a model file (it ends in a
 // model extension: a file picked here and not hashed yet, which the host's helper finds by name, with the size when the handle has one).

@@ -123,6 +123,14 @@ QList<HostModelNeed> hostModelLacks(const QList<HostModelNeed> &needs, const Hos
 // `make` and `keepIn` (default the shared cache) are for tests.
 void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs = 8000, const HostModelCache::Make &make = {},
                   CheckAbort *abort = nullptr, HostModelCache *keepIn = nullptr);
+// askHostsOnce that also asks each host of `names` to hash those files (the `models` operation's `hash` with `names`, #814): the host answers at
+// once and hashes in the background. For a command line; the window's run thread uses requestHostHashes, which does not wait.
+void askHostsToHash(const QList<ProviderInstance> &instances, const QMap<QString, QStringList> &names, int timeoutMs = 8000,
+                    const HostModelCache::Make &make = {}, HostModelCache *keepIn = nullptr);
+// The same for one host, without waiting: the reply is kept (`keepIn->record()`, which settles what it can) and `done` is told from the event
+// loop whether the host answered. The calling thread needs an event loop.
+void requestHostHashes(const ProviderInstance &instance, const QStringList &names, const std::function<void(bool answered)> &done = {},
+                       const HostModelCache::Make &make = {}, HostModelCache *keepIn = nullptr);
 // The whole check a run makes before it queues, for the window and the CLI: placementRefusals(), then each placed node's models against
 // the host's list (asked once, by askHostsOnce, when it is unknown). Only a node that would run needs its models there: a cached result
 // sends nothing (`check.states`). `hostHas` and `make` are for tests (default: the kept lists, real providers).

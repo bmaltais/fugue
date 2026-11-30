@@ -15,6 +15,7 @@
 #include "cli/commands.h"
 #include "cli/compile_step.h"
 #include "engine/host_downloads.h"
+#include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "nodes/builtin.h"
 #include "run/run_service.h"
@@ -95,6 +96,11 @@ class TestRunDownloads : public QObject {
         QJsonArray documentModels;
         std::atomic<bool> hostHas{false};
         std::atomic<int> fetchCalls{0};
+        // #814: what the host lists (by name, for the plan), what it answers a request to hash, and the names it was asked to hash.
+        HostModelList hostList;
+        QJsonObject hostReply;
+        QList<QStringList> hashAsks;
+        std::unique_ptr<HostModelCache> kept;
 
         Rig() {
             RunSetup setup;
@@ -102,7 +108,7 @@ class TestRunDownloads : public QObject {
                 nodes::addBuiltinNodeTypes(registry); // the port types (fugue/diffusion-model)
                 const Errors added = registry.addManifest(json("{'manifest': 1, 'id': 'fugue/with-model', 'version': '1.0.0', 'name': 'Fake', 'runtime': {'kind': 'builtin'}, 'capabilities': ['latent.sample'],"
                                                "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/diffusion-model', 'optional': true}],"
-                                               "'outputs': [{'name': 'text', 'type': 'text'}]}"));
+                                               "'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]}")); // the fake kernel's two
                 if (!added.isEmpty())
                     qFatal("%s", qPrintable(added.first().message));
             };
@@ -139,6 +145,21 @@ class TestRunDownloads : public QObject {
             setup.thumbnailDir = root + "/thumbnails";
             setup.collectGarbage = false;
             setup.downloadStopWaitMs = 100;
+            kept = std::make_unique<HostModelCache>(root + "/host_models");
+            kept->setResultsRoot(setup.cacheRoot);
+            setup.hostModels = kept.get();
+            setup.verifyIntervalMs = 50;
+            setup.askToHash = [self](const ProviderInstance &instance, const QStringList &names, const std::function<void(bool)> &done) {
+                QJsonObject reply;
+                {
+                    std::lock_guard<std::mutex> lock(self->mutex);
+                    self->hashAsks.append(names);
+                    reply = self->hostReply;
+                }
+                if (!reply.isEmpty())
+                    self->kept->record(instance, reply);
+                QTimer::singleShot(0, [done] { done(true); });
+            };
             setup.hostHas = [self](const QString &, const QJsonObject &handle) {
                 // The host has the workflow's own file once it was fetched (what a re-read list says), nothing else.
                 std::lock_guard<std::mutex> lock(self->mutex);
@@ -157,6 +178,10 @@ class TestRunDownloads : public QObject {
                     return HostHas::Lacks;
                 };
                 lookup.hostMemoryMb = [self](const QString &) -> std::optional<qint64> { return self->memoryMb; };
+                lookup.hostFile = [self](const QString &, const QJsonObject &handle, qint64 size) -> std::optional<HostFileMatch> {
+                    std::lock_guard<std::mutex> lock(self->mutex);
+                    return self->hostList.match(handle, size);
+                };
                 return lookup;
             };
             setup.fetchOnHost = [self](const ProviderInstance &, const HostFetchJob &job, const std::function<void(qint64, qint64)> &progress,
@@ -204,6 +229,47 @@ class TestRunDownloads : public QObject {
             return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
         }
     };
+
+    // The rig's host, as its provider registers it: what its kept uses are filed under.
+    static ProviderInstance gx10Instance() {
+        ProviderInstance instance;
+        instance.name = QStringLiteral("gx10");
+        instance.type = QStringLiteral("http");
+        instance.address = QStringLiteral("http://192.168.1.5:8787");
+        return instance;
+    }
+
+    // What the host lists (#814): one file, hashed or not.
+    static HostModelList listOf(const QString &name, qint64 size, const QString &sha = {}) {
+        HostModelList list;
+        list.host = QStringLiteral("gx10");
+        list.fetchedAt = QDateTime::currentDateTimeUtc();
+        HostModel file;
+        file.name = name;
+        file.size = size;
+        file.sha256 = sha;
+        file.folder = name.section('/', 0, 0);
+        list.models = {file};
+        return list;
+    }
+
+    // The node's job on the fake host ends with a result, so the run ends.
+    static void finishJobs(Rig &rig) {
+        QTRY_VERIFY([&] {
+            QStringList jobs;
+            rig.service->onRunThread([&] {
+                jobs = rig.host->jobs();
+                for (const QString &job : std::as_const(jobs))
+                    rig.host->finish(job, {{"result.txt", "a picture"}});
+            });
+            return !jobs.isEmpty();
+        }());
+    }
+
+    static QJsonArray recordedModels(qint64 size = kSize) {
+        return QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", kHash}, {"name", "flux-2-klein-4b.safetensors"},
+                                      {"source", kHub + "flux-2-klein-4b.safetensors"}, {"size", double(size)}}};
+    }
 
     static QJsonObject modelOf(const QJsonObject &workflow) {
         return workflow.value("graph").toObject().value("nodes").toObject().value("s").toObject().value("inputs").toObject().value("model").toObject();
@@ -665,6 +731,158 @@ private slots:
         QCOMPARE(sourceless.size(), 1);
         QVERIFY(sourceless.first().message.contains("doesn't know where to download it"));
         QCOMPARE(fetched, 0);
+    }
+
+    // #814: the host lists the workflow's file by its name and exact size and has not hashed it: no question, the run starts at once and
+    // reads the host's file by name and size (a handle with no hash), its node says it is not verified, and the host is asked to hash it.
+    void aFileTheHostHasByNameAndSizeIsUsedAtOnceAndHashed() {
+        Rig rig;
+        rig.documentModels = recordedModels();
+        const QString onHost = QStringLiteral("diffusion_models/flux-2-klein-4b.safetensors");
+        rig.hostList = listOf(onHost, kSize);
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        QString queuedRun;
+        QJsonObject done;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &run, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.queued"))
+                queuedRun = run;
+            if (event.value("event").toString() == QLatin1String("run.done"))
+                done = event;
+        });
+        const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(queuedRun, run);
+        QCOMPARE(asked.size(), 0);
+        QCOMPARE(rig.fetchCalls.load(), 0);
+        const QJsonObject read = modelOf(rig.workflowOf(run));
+        QVERIFY(!read.contains("hash"));
+        QCOMPARE(read.value("name").toString(), onHost);
+        QCOMPARE(read.value("size").toDouble(), double(kSize));
+        QCOMPARE(read.value("on_host").toString(), QStringLiteral("gx10"));
+        QCOMPARE(read.value("expects").toString(), kHash);
+        {
+            std::lock_guard<std::mutex> lock(rig.mutex);
+            QVERIFY(!rig.hashAsks.isEmpty());
+            QCOMPARE(rig.hashAsks.first(), QStringList{onHost}); // only that file
+        }
+        finishJobs(rig);
+        QTRY_VERIFY(!done.isEmpty());
+        bool said = false;
+        for (const QJsonValue &error : done.value("errors").toArray())
+            said |= error.toObject().value("code").toString() == QLatin1String("model_unverified_on_host") && error.toObject().value("node").toString() == QLatin1String("s");
+        QVERIFY(said);
+        QCOMPARE(rig.kept->unverified(gx10Instance()).size(), 1); // waits for the host's hash
+    }
+
+    // #814: the hash arrives and is another file's: the node is warned (after the run ended) and the result made with it is dropped.
+    void aHashThatDiffersWarnsTheNodeAndDropsItsResult() {
+        Rig rig;
+        rig.documentModels = recordedModels();
+        const QString onHost = QStringLiteral("diffusion_models/flux-2-klein-4b.safetensors");
+        rig.hostList = listOf(onHost, kSize);
+        QJsonObject done;
+        QJsonObject warned;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.done"))
+                done = event;
+            if (event.value("event").toString() == QLatin1String("run.warnings"))
+                warned = event;
+        });
+        rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        finishJobs(rig);
+        QTRY_VERIFY(!done.isEmpty());
+        const auto marked = [&] {
+            int count = 0;
+            for (const QFileInfo &info : QDir(rig.dir.path() + "/results/keys").entryInfoList({"*.json"}, QDir::Files)) {
+                QFile file(info.absoluteFilePath());
+                if (file.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(file.readAll()).object().contains("made_with"))
+                    ++count;
+            }
+            return count;
+        };
+        QCOMPARE(marked(), 1); // the node's result, keyed by the host's file, not by the workflow's hash
+        QVERIFY(warned.isEmpty());
+        {
+            std::lock_guard<std::mutex> lock(rig.mutex);
+            rig.hostReply = QJsonObject{{"models", QJsonArray{QJsonObject{{"name", onHost}, {"size", double(kSize)}, {"sha256", kOtherHash.mid(7)},
+                                                                          {"folder", "diffusion_models"}}}}};
+        }
+        QTRY_VERIFY(!warned.isEmpty()); // asked again on the next tick, which finds the hash
+        const QJsonObject warning = warned.value("errors").toArray().first().toObject();
+        QCOMPARE(warning.value("code").toString(), QStringLiteral("model_hash_differs"));
+        QCOMPARE(warning.value("node").toString(), QStringLiteral("s"));
+        QVERIFY2(warning.value("message").toString().contains("dropped"), qPrintable(warning.value("message").toString()));
+        QCOMPARE(marked(), 0);
+        QVERIFY(rig.kept->unverified(gx10Instance()).isEmpty());
+    }
+
+    // #814: the host has a file of the name and another size: one question, "Use it?", in place of a download; a yes runs it with that file.
+    void aFileOfTheSameNameAndAnotherSizeIsAskedAboutOnce() {
+        Rig rig;
+        rig.documentModels = recordedModels();
+        const QString onHost = QStringLiteral("diffusion_models/flux-2-klein-4b.safetensors");
+        rig.hostList = listOf(onHost, kSize + 1000);
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        QString queuedRun;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &run, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.queued"))
+                queuedRun = run;
+        });
+        const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(asked.size(), 1);
+        const QJsonObject plan = asked.first().at(1).toJsonObject();
+        QCOMPARE(plan.value("fetches").toInt(), 0);
+        QVERIFY(plan.value("downloadable").toBool());
+        const QJsonObject row = plan.value("models").toArray().first().toObject();
+        QVERIFY(row.value("same_name").toBool());
+        QCOMPARE(row.value("host_file").toString(), onHost);
+        QCOMPARE(row.value("host_size").toDouble(), double(kSize + 1000));
+        rig.service->answerHostDownloads(run, true, asked.first().at(2).toInt());
+        QTRY_COMPARE(queuedRun, run);
+        QCOMPARE(rig.fetchCalls.load(), 0);
+        QCOMPARE(modelOf(rig.workflowOf(run)).value("size").toDouble(), double(kSize + 1000));
+        QVERIFY(!modelOf(rig.workflowOf(run)).contains("hash"));
+        QVERIFY(rig.kept->unverified(gx10Instance()).isEmpty()); // chosen knowingly: nothing waits to be dropped
+    }
+
+    // #814 on the command line: a file the host has by name and size runs at once (the replacement) and is asked to be hashed; one of another
+    // size refuses with the list and names --use-host-files, which uses it.
+    void theCliUsesAHostsFileByNameAndAsksForAnotherSize() {
+        QTemporaryDir home;
+        cli::Context context;
+        static QStringList logged; // the log is a plain function: a static it can reach
+        logged.clear();
+        context.log = [](const QString &line) { logged << line; };
+        ProviderInstance gx;
+        gx.name = QStringLiteral("gx10");
+        HostModelList list = listOf(QStringLiteral("diffusion_models/a.safetensors"), 100);
+        HostModelCache kept(home.filePath("host_models"));
+        QMap<QString, QStringList> asked;
+        cli::FetchMissing options;
+        options.offered = true;
+        options.hostModels = &kept;
+        options.askToHash = [&](const QMap<QString, QStringList> &names) { asked = names; };
+        options.sourceLookup = [&list](const Registry *, const QJsonArray &) {
+            SourceLookup lookup = lookupOf({known("a.safetensors", 100, kHub + "a.safetensors", kHash)});
+            lookup.hostFile = [&list](const QString &, const QJsonObject &handle, qint64 size) -> std::optional<HostFileMatch> { return list.match(handle, size); };
+            return lookup;
+        };
+        Uses replacements;
+        options.replacements = &replacements;
+        const QList<HostModelNeed> lacking = {need(handleOf("a.safetensors", kHash))};
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(asked.value("gx10"), QStringList{QStringLiteral("diffusion_models/a.safetensors")});
+        QCOMPARE(replacements.value(kHash).value("on_host").toString(), QStringLiteral("gx10"));
+        QVERIFY(std::any_of(logged.cbegin(), logged.cend(), [](const QString &line) { return line.contains("by name and size"); }));
+        QCOMPARE(kept.unverified(gx).size(), 1);
+
+        list = listOf(QStringLiteral("diffusion_models/a.safetensors"), 120);
+        const Errors refused = cli::hostDownloadProblems(lacking, {gx}, context, options);
+        QCOMPARE(refused.size(), 1);
+        QVERIFY2(refused.first().message.contains("has a file named diffusion_models/a.safetensors"), qPrintable(refused.first().message));
+        QVERIFY(refused.first().hint.contains("--use-host-files"));
+        options.useHostFiles = true;
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(replacements.value(kHash).value("size").toDouble(), 120.0);
     }
 };
 

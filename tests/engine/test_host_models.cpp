@@ -15,11 +15,13 @@
 #include <atomic>
 
 #include "engine/host_fetch.h"
+#include "engine/file_hashes.h"
 #include "engine/host_models.h"
 #include "engine/model_library.h"
 #include "engine/model_offers.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
+#include "engine/result_cache.h"
 #include "engine/run_targets.h"
 #include "fake_http.h"
 #include "provider_support.h"
@@ -566,6 +568,135 @@ private slots:
         QCOMPARE(vaes.size(), 1);
         QVERIFY(!vaes.first().handle.contains("hash")); // not hashed on the host yet
         QVERIFY(vaes.first().note.contains("hashed"));
+    }
+
+    // #814: a file of the workflow's name and exact size that the host has not hashed is there (used at once, not verified); another size is
+    // asked about; the same name and size hashed to another content is not the file; a name the host lacks is a download as before.
+    void aFileOfTheNameAndSizeNotHashedIsThereButNotVerified() {
+        const QString other(64, 'd');
+        answer(reply(QJsonArray{entry("diffusion_models/minimax.safetensors", 2000, ""), entry("vae/ae.safetensors", 300, ""),
+                                entry("text_encoders/qwen.safetensors", 900, other)}));
+        HostModelCache kept(m_dir.filePath(QStringLiteral("kept-byname")));
+        refreshed(kept);
+        const HostModelList list = kept.cached(instance());
+        const QJsonObject diffusion{{"resource", "fugue/diffusion-model"}, {"hash", "sha256:" + kHash}, {"name", "minimax.safetensors"}};
+        const QJsonObject encoder{{"resource", "fugue/text-encoder"}, {"hash", "sha256:" + QString(64, 'b')}, {"name", "qwen.safetensors"}};
+        const QJsonObject absent{{"resource", "fugue/vae"}, {"hash", "sha256:" + QString(64, 'e')}, {"name", "flux-vae.safetensors"}};
+        const HostFileMatch exact = list.match(diffusion, 2000);
+        QCOMPARE(exact.kind, HostFileMatch::NameAndSize);
+        QCOMPARE(exact.file.name, QStringLiteral("diffusion_models/minimax.safetensors"));
+        QCOMPARE(list.match(diffusion, 2100).kind, HostFileMatch::OtherSize);
+        QCOMPARE(list.match(diffusion, -1).kind, HostFileMatch::OtherSize); // no size to compare: asked, never taken as the file
+        QCOMPARE(list.match(encoder, 900).kind, HostFileMatch::Differs);
+        QCOMPARE(list.match(absent, 300).kind, HostFileMatch::None);
+        // The same over the kept lists, as Get ready, the pre-run plan and the scheduler's readers ask.
+        const HostHasFn has = kept.hasFunction({instance()});
+        QCOMPARE(has("gx10", withRecordedSize(diffusion, 2000)), HostHas::ByName);
+        QCOMPARE(has("gx10", diffusion), HostHas::Lacks); // no recorded size: not matched by name alone
+        QCOMPARE(has("gx10", withRecordedSize(encoder, 900)), HostHas::Lacks);
+        QCOMPARE(kept.fileFunction({instance()})("gx10", diffusion, 2000)->kind, HostFileMatch::NameAndSize);
+        QVERIFY(!kept.fileFunction({instance()})("elsewhere", diffusion, 2000));
+        QCOMPARE(kept.availability({instance()}, {withRecordedSize(diffusion, 2000)}).host, QStringLiteral("gx10"));
+        QCOMPARE(kept.availability({instance()}, {diffusion}).host, QString());
+    }
+
+    // #814: the host is asked to hash only the named files; a list with the hash that matches makes the file an ordinary one and forgets
+    // the use; one that differs drops the results made with it (by their mark) and says so once.
+    void aHashThatArrivesSettlesTheFileAndDropsTheResultsOfAnotherFile() {
+        const QString name = QStringLiteral("diffusion_models/minimax.safetensors");
+        answer(reply(QJsonArray{entry(name, 2000, ""), entry("vae/ae.safetensors", 300, "")}));
+        HostModelCache kept(m_dir.filePath(QStringLiteral("kept-settle")));
+        const QString results = m_dir.filePath(QStringLiteral("results-settle"));
+        kept.setResultsRoot(results);
+        const int before = int(m_host.requestsTo("POST", "/fugue/v1/models").size());
+        askHostsToHash({instance()}, {{QStringLiteral("gx10"), {name}}}, 5000, reach(), &kept);
+        QCOMPARE(int(m_host.requestsTo("POST", "/fugue/v1/models").size()), before + 1);
+        const QJsonObject body = QJsonDocument::fromJson(m_host.requestsTo("POST", "/fugue/v1/models").last().body).object();
+        QCOMPARE(body.value("hash").toBool(), true);
+        QCOMPARE(body.value("names").toArray(), QJsonArray{name});
+
+        HostModel file;
+        file.name = name;
+        file.size = 2000;
+        const QJsonObject standIn = hostFileHandle("fugue/diffusion-model", "gx10", file, "sha256:" + kHash);
+        UnverifiedUse use;
+        use.name = name;
+        use.size = 2000;
+        use.expects = "sha256:" + kHash;
+        use.model = QStringLiteral("minimax.safetensors");
+        use.nodes = {QStringLiteral("sampler")};
+        QCOMPARE(use.mark("gx10"), hostFileMark(standIn));
+        kept.addUnverified(instance(), use);
+        // A result made with the host's file, and one made with nothing of it.
+        ResultCache cache(results);
+        FileHashes hashes(m_dir.filePath(QStringLiteral("hashes-settle.json")));
+        QVERIFY(cache.store("sha256:" + QString(64, '1'), "fugue/x", {{"text", Value(QJsonValue("made with it"))}}, m_dir.path(), {}, hashes,
+                            hostFileMarks(QJsonObject{{"derived", QJsonObject{{"base", standIn}}}})).ok());
+        QVERIFY(cache.store("sha256:" + QString(64, '2'), "fugue/x", {{"text", Value(QJsonValue("other"))}}, m_dir.path(), {}, hashes).ok());
+
+        // Still not hashed: nothing settles.
+        refreshed(kept);
+        QVERIFY(kept.takeSettled().isEmpty());
+        QCOMPARE(kept.unverified(instance()).size(), 1);
+        // The hash arrives and differs: warned once, the marked result dropped, the other kept.
+        answer(reply(QJsonArray{entry(name, 2000, QString(64, 'f')), entry("vae/ae.safetensors", 300, "")}));
+        refreshed(kept);
+        const QList<SettledUse> settled = kept.takeSettled();
+        QCOMPARE(settled.size(), 1);
+        QVERIFY(!settled.first().matches);
+        QCOMPARE(settled.first().dropped, 1);
+        QCOMPARE(settled.first().use.nodes, QStringList{QStringLiteral("sampler")});
+        QVERIFY(!cache.contains("sha256:" + QString(64, '1')));
+        QVERIFY(cache.contains("sha256:" + QString(64, '2')));
+        QVERIFY(kept.unverified(instance()).isEmpty());
+        QVERIFY(kept.takeSettled().isEmpty());
+
+        // Another use of a file whose hash arrives and matches: verified, an ordinary file from then on, its results kept.
+        const QString vae = QStringLiteral("vae/ae.safetensors");
+        use.name = vae;
+        use.size = 300;
+        kept.addUnverified(instance(), use);
+        QVERIFY(cache.store("sha256:" + QString(64, '3'), "fugue/x", {{"text", Value(QJsonValue("vae"))}}, m_dir.path(), {}, hashes,
+                            {use.mark("gx10")}).ok());
+        answer(reply(QJsonArray{entry(name, 2000, QString(64, 'f')), entry(vae, 300, kHash)}));
+        refreshed(kept);
+        const QList<SettledUse> verified = kept.takeSettled();
+        QCOMPARE(verified.size(), 1);
+        QVERIFY(verified.first().matches);
+        QVERIFY(cache.contains("sha256:" + QString(64, '3')));
+        QVERIFY(kept.unverified(instance()).isEmpty());
+        const QJsonObject ae{{"resource", "fugue/vae"}, {"hash", "sha256:" + kHash}, {"name", "ae.safetensors"}};
+        QCOMPARE(kept.hasFunction({instance()})("gx10", withRecordedSize(ae, 300)), HostHas::Has);
+    }
+
+    // #814, cache safety: the handle a run reads for a host's file it has not verified has no hash, so a result made with it is keyed apart
+    // from the workflow's handle and can never be found under the key that names the template's hash (spec 10.1).
+    void aResultMadeWithAnUnverifiedFileNeverSatisfiesThePinnedKey() {
+        const QJsonObject pinned{{"resource", "fugue/diffusion-model"}, {"hash", "sha256:" + kHash}, {"name", "minimax.safetensors"}};
+        HostModel file;
+        file.name = QStringLiteral("diffusion_models/minimax.safetensors");
+        file.size = 2000;
+        const QJsonObject standIn = hostFileHandle("fugue/diffusion-model", "gx10", file, "sha256:" + kHash);
+        QVERIFY(!standIn.contains("hash"));
+        const auto keyOf = [](const QJsonObject &handle) {
+            KeyParts parts;
+            parts.type = QStringLiteral("fugue/sample");
+            parts.inputs = QJsonObject{{"model", Value(QJsonValue(handle)).identity()}, {"seed", 7}};
+            return cacheKey(parts);
+        };
+        QVERIFY(resourceIdentity(standIn) != resourceIdentity(pinned));
+        QVERIFY(keyOf(standIn) != keyOf(pinned));
+        // The same file on another host, or of another size, is keyed apart too.
+        QVERIFY(keyOf(standIn) != keyOf(hostFileHandle("fugue/diffusion-model", "spark", file, "sha256:" + kHash)));
+        HostModel bigger = file;
+        bigger.size = 2001;
+        QVERIFY(keyOf(standIn) != keyOf(hostFileHandle("fugue/diffusion-model", "gx10", bigger, "sha256:" + kHash)));
+        ResultCache cache(m_dir.filePath(QStringLiteral("results-key")));
+        FileHashes hashes(m_dir.filePath(QStringLiteral("hashes-key.json")));
+        QVERIFY(cache.store(keyOf(standIn), "fugue/sample", {{"text", Value(QJsonValue("unverified"))}}, m_dir.path(), {}, hashes,
+                            {hostFileMark(standIn)}).ok());
+        QVERIFY(cache.peek(keyOf(standIn), hashes).has_value());
+        QVERIFY(!cache.peek(keyOf(pinned), hashes).has_value());
     }
 };
 

@@ -485,9 +485,9 @@ QList<MissingModel> ModelLibrary::missing(const QJsonArray &named, FileHashes &h
                     size.isDouble() && size.toDouble() >= 0 ? qint64(size.toDouble()) : -1});
     }
     if (m_hostHaving && !out.isEmpty()) { // one paired host has all of them: not missing (#735)
-        QList<QJsonObject> handles;
+        QList<QJsonObject> handles; // with the sizes recorded: a host's file of that name and size counts before it is hashed (#814)
         for (const MissingModel &model : std::as_const(out))
-            handles.append(model.handle);
+            handles.append(withRecordedSize(model.handle, model.size));
         if (!m_hostHaving(handles, here).host.isEmpty())
             return {};
     }

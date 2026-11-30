@@ -1,6 +1,7 @@
 #include "engine/host_models.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -18,6 +19,7 @@
 #include "engine/model_library.h"
 #include "engine/paths.h"
 #include "engine/remote_helper_provider.h"
+#include "engine/result_cache.h"
 
 namespace fugue {
 
@@ -78,6 +80,112 @@ const HostModel *HostModelList::byHash(const QString &hash) const {
         if (model.sha256 == want)
             return &model;
     return nullptr;
+}
+
+namespace {
+// Whether the host's file is named as the handle names it, as the helper's look() finds a name: the relative name itself, a path that ends in
+// "/<name>", or the same file name in any folder. Not by the type's folder: hosts use ComfyUI's folder names ("loras"), Fugue's types their
+// own ("lora"), and the helper finds the file either way.
+bool namedLike(const HostModel &model, const QString &name) {
+    if (name.isEmpty())
+        return false;
+    const QString base = name.section(QLatin1Char('/'), -1);
+    return model.name == name || model.name.endsWith(QLatin1Char('/') + name) || model.name.section(QLatin1Char('/'), -1) == base;
+}
+} // namespace
+
+HostFileMatch HostModelList::match(const QJsonObject &handle, qint64 size) const {
+    HostFileMatch found;
+    const QString hash = handle.value(QStringLiteral("hash")).toString();
+    if (hash.isEmpty())
+        return found;
+    if (const HostModel *same = byHash(hash)) {
+        found.kind = HostFileMatch::Hash;
+        found.file = *same;
+        return found;
+    }
+    const QString name = handle.value(QStringLiteral("name")).toString();
+    const HostModel *other = nullptr;
+    const HostModel *differs = nullptr;
+    for (const HostModel &model : models) {
+        if (!namedLike(model, name))
+            continue;
+        if (size > 0 && model.size == size) {
+            if (model.sha256.isEmpty()) {
+                found.kind = HostFileMatch::NameAndSize;
+                found.file = model;
+                return found;
+            }
+            if (!differs)
+                differs = &model;
+        } else if (!other) {
+            other = &model;
+        }
+    }
+    if (other) {
+        found.kind = HostFileMatch::OtherSize;
+        found.file = *other;
+    } else if (differs) {
+        found.kind = HostFileMatch::Differs;
+        found.file = *differs;
+    }
+    return found;
+}
+
+QJsonObject hostFileHandle(const QString &resource, const QString &host, const HostModel &file, const QString &expects) {
+    return QJsonObject{{"resource", resource}, {"name", file.name}, {"size", double(file.size)}, {"on_host", host}, {"expects", expects}};
+}
+
+QString hostFileMark(const QJsonObject &handle) {
+    const QString host = handle.value(QStringLiteral("on_host")).toString();
+    if (host.isEmpty() || !handle.value(QStringLiteral("resource")).isString() || handle.contains(QStringLiteral("hash")))
+        return {};
+    return host + QLatin1Char('\n') + handle.value(QStringLiteral("name")).toString() + QLatin1Char('\n')
+           + QString::number(qint64(handle.value(QStringLiteral("size")).toDouble()));
+}
+
+namespace {
+void marksIn(const QJsonValue &value, QStringList &out) {
+    if (value.isArray()) {
+        for (const QJsonValue &item : value.toArray())
+            marksIn(item, out);
+        return;
+    }
+    if (!value.isObject())
+        return;
+    const QJsonObject object = value.toObject();
+    if (const QString mark = hostFileMark(object); !mark.isEmpty()) {
+        if (!out.contains(mark))
+            out << mark;
+        return;
+    }
+    for (const QJsonValue &part : object)
+        if (part.isObject() || part.isArray())
+            marksIn(part, out);
+}
+} // namespace
+
+QStringList hostFileMarks(const QJsonValue &value) {
+    QStringList marks;
+    marksIn(value, marks);
+    return marks;
+}
+
+QJsonObject UnverifiedUse::toJson() const {
+    return QJsonObject{{"name", name}, {"size", double(size)}, {"expects", expects}, {"model", model},
+                       {"nodes", QJsonArray::fromStringList(nodes)}, {"since", since.toString(Qt::ISODate)}};
+}
+
+UnverifiedUse UnverifiedUse::fromJson(const QJsonObject &object) {
+    UnverifiedUse use;
+    use.name = object.value("name").toString();
+    use.size = qint64(object.value("size").toDouble());
+    use.expects = object.value("expects").toString();
+    use.model = object.value("model").toString();
+    for (const QJsonValue &node : object.value("nodes").toArray())
+        use.nodes << node.toString();
+    use.since = QDateTime::fromString(object.value("since").toString(), Qt::ISODate);
+    return use;
 }
 
 QJsonObject HostModelList::toJson() const {
@@ -159,6 +267,113 @@ QString HostModelCache::pathOf(const ProviderInstance &instance) const {
     return folder + QLatin1Char('/') + QString::fromLatin1(id.toHex().left(24)) + QStringLiteral(".json");
 }
 
+QString HostModelCache::unverifiedPathOf(const ProviderInstance &instance) const {
+    QString path = pathOf(instance);
+    path.chop(5);
+    return path + QStringLiteral(".unverified.json");
+}
+
+namespace {
+QMutex &unverifiedMutex() { // one reader or writer of the kept uses at a time, from any thread
+    static QMutex mutex;
+    return mutex;
+}
+QList<UnverifiedUse> readUses(const QString &path) {
+    QList<UnverifiedUse> uses;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return uses;
+    for (const QJsonValue &value : QJsonDocument::fromJson(file.read(1 << 20)).object().value("uses").toArray())
+        if (UnverifiedUse use = UnverifiedUse::fromJson(value.toObject()); !use.name.isEmpty() && use.size > 0)
+            uses.append(use);
+    return uses;
+}
+void writeUses(const QString &path, const QList<UnverifiedUse> &uses) {
+    if (uses.isEmpty()) {
+        QFile::remove(path);
+        return;
+    }
+    QJsonArray array;
+    for (const UnverifiedUse &use : uses)
+        array.append(use.toJson());
+    QDir().mkpath(QFileInfo(path).path());
+    QSaveFile out(path);
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(QJsonObject{{"uses", array}}).toJson(QJsonDocument::Compact));
+        out.commit();
+    }
+}
+constexpr int kMostUses = 64;
+constexpr qint64 kUseDays = 30; // a use whose file never got a hash (the host lost it) is forgotten after this long
+} // namespace
+
+void HostModelCache::addUnverified(const ProviderInstance &instance, const UnverifiedUse &use) const {
+    QMutexLocker lock(&unverifiedMutex());
+    const QString path = unverifiedPathOf(instance);
+    QList<UnverifiedUse> uses = readUses(path);
+    uses.removeIf([&](const UnverifiedUse &kept) { return kept.name == use.name && kept.size == use.size && kept.expects == use.expects; });
+    UnverifiedUse added = use;
+    if (!added.since.isValid())
+        added.since = QDateTime::currentDateTimeUtc();
+    uses.append(added);
+    while (uses.size() > kMostUses)
+        uses.removeFirst();
+    writeUses(path, uses);
+}
+
+QList<UnverifiedUse> HostModelCache::unverified(const ProviderInstance &instance) const {
+    QMutexLocker lock(&unverifiedMutex());
+    return readUses(unverifiedPathOf(instance));
+}
+
+QList<SettledUse> HostModelCache::takeSettled() const {
+    QMutexLocker lock(&m_settledMutex);
+    return std::exchange(m_settled, {});
+}
+
+void HostModelCache::settle(const ProviderInstance &instance, const HostModelList &list) const {
+    if (!list.known() || !list.supported || !list.error.isEmpty())
+        return;
+    QList<SettledUse> settled;
+    {
+        QMutexLocker lock(&unverifiedMutex());
+        const QString path = unverifiedPathOf(instance);
+        const QList<UnverifiedUse> uses = readUses(path);
+        if (uses.isEmpty())
+            return;
+        QList<UnverifiedUse> left;
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        for (const UnverifiedUse &use : uses) {
+            const auto file = std::find_if(list.models.cbegin(), list.models.cend(),
+                                           [&](const HostModel &model) { return model.name == use.name && model.size == use.size; });
+            if (file == list.models.cend() || file->sha256.isEmpty()) {
+                if (!use.since.isValid() || use.since.daysTo(now) < kUseDays)
+                    left.append(use);
+                continue;
+            }
+            SettledUse done;
+            done.host = instance.name;
+            done.use = use;
+            done.hash = file->handleHash();
+            done.matches = done.hash == use.expects;
+            settled.append(done);
+        }
+        writeUses(path, left);
+    }
+    if (settled.isEmpty())
+        return;
+    for (SettledUse &done : settled) {
+        if (done.matches)
+            continue;
+        // Another file than the workflow's: what was made with it goes (its keys are never the pinned model's, but they are what a run
+        // reading the same name and size would find again).
+        ResultCache results(m_resultsRoot.isEmpty() ? ResultCache::defaultRoot() : m_resultsRoot);
+        done.dropped = int(results.dropMadeWith(done.use.mark(instance.name)).size());
+    }
+    QMutexLocker lock(&m_settledMutex);
+    m_settled += settled;
+}
+
 HostModelList HostModelCache::cached(const ProviderInstance &instance) const {
     HostModelList list;
     list.host = instance.name;
@@ -206,6 +421,8 @@ void HostModelCache::keep(const ProviderInstance &instance, const HostModelList 
         out.write(QJsonDocument(list.toJson()).toJson(QJsonDocument::Compact));
         out.commit();
     }
+    writer.unlock();
+    settle(instance, list);
 }
 
 void HostModelCache::refresh(const ProviderInstance &instance, bool hash, const QStringList &names, Done done, const Make &make) {
@@ -307,14 +524,19 @@ HostAvailability HostModelCache::availability(const QList<ProviderInstance> &ins
         const HostModelList list = cached(instance);
         if (!list.supported || !list.known())
             continue;
+        // A file of the handle's name and recorded size that the host has not hashed counts too (#814): the run uses it at once.
+        const auto has = [&list](const QJsonObject &handle) {
+            const HostFileMatch::Kind kind = list.match(handle, qint64(handle.value(QStringLiteral("size")).toDouble(-1))).kind;
+            return kind == HostFileMatch::Hash || kind == HostFileMatch::NameAndSize;
+        };
         int have = 0;
-        for (const QString &hash : hashes)
-            have += list.byHash(hash) ? 1 : 0;
+        for (const QJsonObject &handle : missing)
+            have += has(handle) ? 1 : 0;
         if (have == 0)
             continue;
         QStringList lacking; // the document's local-only models this host lacks
         for (const QJsonObject &handle : local)
-            if (!list.byHash(handle.value("hash").toString()))
+            if (!has(handle))
                 lacking << handle.value("name").toString();
         const QString why = !list.error.isEmpty()
                                 ? QObject::tr("%1 has it, but its list could not be refreshed (%2).").arg(instance.name, list.error)
@@ -376,19 +598,44 @@ HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances) 
         const HostModelList list = cached(*found);
         if (!list.known() || !list.supported || !list.error.isEmpty() || list.fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) > kUsableSeconds)
             return HostHas::Unknown;
-        if (!hash.isEmpty())
-            return list.byHash(hash) ? HostHas::Has : HostHas::Lacks;
-        // No hash (a file picked here, not hashed): as the helper's look() finds it, in any folder. Its path is the name, ends in
-        // "/<name>", or has the name's file name; and the size matches when the handle has one. Not by the type's folder: hosts use
-        // ComfyUI's folder names ("loras"), Fugue's types their own ("lora"), and the helper finds the file either way.
-        const QString name = handle.value(QStringLiteral("name")).toString();
-        const QString base = name.section(QLatin1Char('/'), -1);
         const QJsonValue size = handle.value(QStringLiteral("size"));
+        if (!hash.isEmpty()) {
+            // With the size the workflow records, a file of its name and size that the host has not hashed is there, not verified (#814).
+            const HostFileMatch::Kind kind = list.match(handle, size.isDouble() ? qint64(size.toDouble()) : -1).kind;
+            return kind == HostFileMatch::Hash ? HostHas::Has : kind == HostFileMatch::NameAndSize ? HostHas::ByName : HostHas::Lacks;
+        }
+        // No hash (a file picked here, not hashed): as the helper's look() finds it, in any folder (namedLike); and the size matches when
+        // the handle has one.
+        const QString name = handle.value(QStringLiteral("name")).toString();
         const auto same = std::find_if(list.models.cbegin(), list.models.cend(), [&](const HostModel &model) {
-            const bool named = model.name == name || model.name.endsWith(QLatin1Char('/') + name) || model.name.section(QLatin1Char('/'), -1) == base;
-            return named && (!size.isDouble() || size.toDouble() <= 0 || model.size == qint64(size.toDouble()));
+            return namedLike(model, name) && (!size.isDouble() || size.toDouble() <= 0 || model.size == qint64(size.toDouble()));
         });
         return same != list.models.cend() ? HostHas::Has : HostHas::Lacks;
+    };
+}
+
+HostFileFn HostModelCache::fileFunction() const {
+    QList<ProviderInstance> instances;
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        instances = loaded.value();
+    return fileFunction(instances);
+}
+
+HostFileFn HostModelCache::fileFunction(const QList<ProviderInstance> &instances) const {
+    QList<ProviderInstance> paired;
+    for (const ProviderInstance &instance : instances)
+        if (instance.enabled && isPairedHelper(instance))
+            paired.append(instance);
+    if (paired.isEmpty())
+        return {};
+    return [this, paired](const QString &host, const QJsonObject &handle, qint64 size) -> std::optional<HostFileMatch> {
+        const auto found = std::find_if(paired.cbegin(), paired.cend(), [&host](const ProviderInstance &i) { return i.name == host; });
+        if (found == paired.cend())
+            return std::nullopt;
+        const HostModelList list = cached(*found);
+        if (!list.known() || !list.supported || !list.error.isEmpty() || list.fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) > kUsableSeconds)
+            return std::nullopt;
+        return list.match(handle, size);
     };
 }
 

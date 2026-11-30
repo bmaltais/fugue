@@ -1873,6 +1873,15 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Decisions (each to confirm): Yes is the default (high); a stopped RunPod pod is not started by this question: the run refuses first as before ("Start the RunPod pod first"), since a pod costs money and a run never starts one (medium-high); the swapped-in file (a person's own file in place of a template's) is replaced by the workflow's own file for the run on the host only, the document and local runs keep the person's file (medium-high); versions come only from the catalogs and templates, never a live repository listing (the coordinator's decision).
 - Not checked by a person: the dialog on a real display; the pictures were taken offscreen.
 
+### 2026-11-29 Download on run: a host's file of the model's name (#814, owner's design; confidence medium-high)
+
+- Control: `src/run/HostDownloadQuestion.qml`, one more label in a `hostDownloadModel` block (`hostDownloadSameName`), and the text of `hostDownloadYes`.
+- Old: a file the host had by the exact name and size but had not hashed was a download row ("gx10 does not have these models", 48 GB).
+- New: that file asks nothing (the run starts; the node says the file is matched by name and size, not verified). A file of the name and another size is a row of the same question: "gx10-helper has a file named X (size). Use it?"; with nothing to fetch the heading is "Use the files gx10 has?" and the yes **Use and run**. No new control: the rows and answers are the question's own.
+- Rules met: Primary (still one), Words (the host, the file and its size named; the yes says what it does), Keyboard and Right-to-left as the question's.
+- Decisions: the ask is once per run batch, in the same question as the downloads, so one yes covers both (medium-high); Cancel is the only no, there is no "download it instead" here: Get ready still offers "Get it on <host>" for such a file (medium).
+- Not checked by a person: the dialog on a real display.
+
 ### 2026-11-28 Providers page: the SSH host row (epic #735; decided without the owner, to confirm)
 
 - Control: an `ssh` row of `ProvidersPage.qml` (`providerAddress-N` as the Destination, `providerField-N-jump`, `providerField-N-models`, the Advanced `providerField-N-helper`, `-cache`, `-cache_max_gb`, `-idle_timeout_s`, and `providerTest-N`), the preset "SSH host" of Add a service > Your own machines (`provider_presets.cpp`); `SettingsModel::testProvider` and `providerTests`.

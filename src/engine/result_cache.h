@@ -106,8 +106,11 @@ public:
     // user's file, a file a Save node wrote, a store blob passed through) is
     // left alone and recorded by path and hash. Media handles must have a
     // file and a hash already (MediaHandle::saved).
+    // `madeWith` marks a result made with a host's file that was not verified (#814, host_models.h hostFileMark): dropMadeWith() finds it.
     Result<Values> store(const QString &key, const QString &nodeType, const Values &outputs,
-                         const QString &nodeDir, const UsedBy &by, FileHashes &hashes);
+                         const QString &nodeDir, const UsedBy &by, FileHashes &hashes, const QStringList &madeWith = {});
+    // Removes every record made with the marked host file (it turned out not to be the workflow's), not a frozen one. Returns the keys.
+    QStringList dropMadeWith(const QString &mark);
 
     // The outputs recorded under `key`, or nothing. A record whose file is
     // gone or no longer has the recorded content is a miss, and is removed.

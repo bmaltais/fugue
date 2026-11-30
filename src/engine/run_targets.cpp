@@ -382,7 +382,8 @@ QList<HostModelNeed> hostModelLacks(const QList<HostModelNeed> &needs, const Hos
                 *unknownHosts << need.host;
             continue;
         }
-        if (has != HostHas::Lacks || named.contains(need.node + QLatin1Char('\n') + need.model))
+        // A file the host has by name and size only (#814) is not verified there: download on run decides (planHostDownloads).
+        if ((has != HostHas::Lacks && has != HostHas::ByName) || named.contains(need.node + QLatin1Char('\n') + need.model))
             continue;
         named.insert(need.node + QLatin1Char('\n') + need.model);
         lacking.append(need);
@@ -402,8 +403,11 @@ Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hos
     return refused;
 }
 
-void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs, const HostModelCache::Make &make, CheckAbort *abort,
-                  HostModelCache *keepIn) {
+namespace {
+
+// askHostsOnce, and with `hashNames` (host to names) the request to hash those files too.
+void askHosts(const QList<ProviderInstance> &instances, const QStringList &hosts, const QMap<QString, QStringList> &hashNames, int timeoutMs,
+              const HostModelCache::Make &make, CheckAbort *abort, HostModelCache *keepIn) {
     HostModelCache &cache = keepIn ? *keepIn : HostModelCache::shared();
     struct Waiting {
         int left = 0;
@@ -421,7 +425,8 @@ void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &h
             continue;
         providers.push_back(made.value());
         ++waiting->left;
-        remote->listModels(false, {}, [waiting, &loop, &cache, instance](const Result<QJsonObject> &answer) {
+        const QStringList names = hashNames.value(instance.name);
+        remote->listModels(!names.isEmpty(), names, [waiting, &loop, &cache, instance](const Result<QJsonObject> &answer) {
             if (waiting->over) // after the wait ended: the loop is gone
                 return;
             if (answer)
@@ -444,6 +449,42 @@ void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &h
     // A host that has not answered still has its request out: its provider lives on a while (until the reply, or this long), as a refresh's does.
     if (waiting->left > 0)
         QTimer::singleShot(15000, [providers] {});
+}
+
+} // namespace
+
+void askHostsOnce(const QList<ProviderInstance> &instances, const QStringList &hosts, int timeoutMs, const HostModelCache::Make &make, CheckAbort *abort,
+                  HostModelCache *keepIn) {
+    askHosts(instances, hosts, {}, timeoutMs, make, abort, keepIn);
+}
+
+void askHostsToHash(const QList<ProviderInstance> &instances, const QMap<QString, QStringList> &names, int timeoutMs, const HostModelCache::Make &make,
+                    HostModelCache *keepIn) {
+    askHosts(instances, names.keys(), names, timeoutMs, make, nullptr, keepIn);
+}
+
+void requestHostHashes(const ProviderInstance &instance, const QStringList &names, const std::function<void(bool answered)> &done,
+                       const HostModelCache::Make &make, HostModelCache *keepIn) {
+    HostModelCache *cache = keepIn ? keepIn : &HostModelCache::shared();
+    const Result<std::shared_ptr<Provider>> made = make ? make(instance) : createProvider(instance);
+    auto *remote = made && isPairedHelper(instance) && instance.enabled ? dynamic_cast<RemoteHelperProvider *>(made.value().get()) : nullptr;
+    if (!remote) {
+        QTimer::singleShot(0, [done] {
+            if (done)
+                done(false);
+        });
+        return;
+    }
+    // The provider lives as long as its request: the reply's callback holds it.
+    const std::shared_ptr<Provider> provider = made.value();
+    remote->listModels(true, names, [provider, cache, instance, done](const Result<QJsonObject> &answer) {
+        if (answer)
+            cache->record(instance, answer.value());
+        QTimer::singleShot(0, [done, ok = answer.ok(), provider] {
+            if (done)
+                done(ok);
+        });
+    });
 }
 
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,
