@@ -2851,5 +2851,17 @@
   "Skipped: a node before it is muted or failed.": "Skipped: a node before it is muted or failed.",
   "Will run": "Will run",
   "Will run: something it reads changed since its last result, or it has none yet.": "Will run: something it reads changed since its last result, or it has none yet.",
-  "Its runs took %1.": "Its runs took %1."
+  "Its runs took %1.": "Its runs took %1.",
+  "3D view": "3D view",
+  "Drag to orbit, Shift+drag to pan, Ctrl+drag or the wheel to zoom. Home: the photo's view.": "Drag to orbit, Shift+drag to pan, Ctrl+drag or the wheel to zoom. Home: the photo's view.",
+  "Link a picture to Photo first: the point cloud is made from it.": "Link a picture to Photo first: the point cloud is made from it.",
+  "Make 3D": "Make 3D",
+  "Move view": "Move view",
+  "No point cloud yet": "No point cloud yet",
+  "Photo": "Photo",
+  "Photo opacity": "Photo opacity",
+  "Reading the 3D…": "Reading the 3D…",
+  "Runs this node only: about 15 s the first time": "Runs this node only: about 15 s the first time",
+  "The 3D view needs a GPU.": "The 3D view needs a GPU.",
+  "The point cloud could not be read.": "The point cloud could not be read."
 }
