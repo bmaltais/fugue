@@ -2870,5 +2870,12 @@
   "Drag the grip, or Alt+Up and Alt+Down, to change the order.": "Drag the grip, or Alt+Up and Alt+Down, to change the order.",
   "Move the list item up: it is read one place earlier": "Move the list item up: it is read one place earlier",
   "Move the list item down: it is read one place later": "Move the list item down: it is read one place later",
-  "Disconnect the list item": "Disconnect the list item"
+  "Disconnect the list item": "Disconnect the list item",
+  "Failed: %1": "Failed: %1",
+  "Waiting for your pick": "Waiting for your pick",
+  "%1 (on %2)": "%1 (on %2)",
+  "running": "running",
+  "done": "done",
+  "failed": "failed",
+  "waiting for a pick": "waiting for a pick"
 }
