@@ -492,7 +492,17 @@ public:
         return true;
     }
     // Called before room is made for a download or an upload, so uploads that have gone quiet give back the room they were promised.
-    void setRoomHook(std::function<void()> hook) { m_roomHook = std::move(hook); }
+    // The hook runs under its own mutex, so setting it (the owner's destructor clears it) waits for a call in progress, and none is made after.
+    void setRoomHook(std::function<void()> hook) {
+        std::lock_guard<std::mutex> lock(m_hookMutex);
+        m_roomHook = std::move(hook);
+    }
+    // Runs the hook: what `models` and `fetch_status` do before they tell the room, so a quiet upload's room is not hidden until the next begin.
+    void refreshRoom() {
+        std::lock_guard<std::mutex> lock(m_hookMutex);
+        if (m_roomHook)
+            m_roomHook();
+    }
     // An upload that gave its room back asks for what it still has to send (false: no room now; its part stays).
     bool reclaimRoom(const std::string &name, uint64_t need, uint64_t &owed) { return makeRoomReserved(need, m_config.cache / name, owed); }
     // Moves `from` to `to` without ever replacing a file: 0, or an errno (EEXIST: the name is taken; EXDEV: another file system). RENAME_NOREPLACE;
@@ -538,7 +548,7 @@ public:
         if (why == EEXIST)
             return {"fetch_exists", "another file is at " + name + " already; it is not replaced"};
         if (why == EXDEV) // nothing is copied: a copy would be bytes nobody reserved room for, and a half-copied file under a name
-            return {"upload_failed", fs::path(name).parent_path().string() + " is on another file system than the cache; the received part is kept"};
+            return {"fetch_other_filesystem", fs::path(name).parent_path().string() + " is on another file system than the cache, so a model cannot be placed there; the part is removed"};
         if (why != 0)
             return {"upload_failed", "cannot move the file into place: " + std::string(std::strerror(why)) + "; the received file is kept, send the end again"};
         syncDirOf(target);
@@ -839,8 +849,7 @@ private:
     // makeRoom, and the room is then reserved for the caller (m_reserved) in the same step, so two downloads or uploads that begin together
     // cannot both be promised the same free bytes. `owed` is the caller's own reservation: released as its bytes arrive (settle) or at its end.
     bool makeRoomReserved(uint64_t need, const fs::path &keep, uint64_t &owed) {
-        if (m_roomHook)
-            m_roomHook();
+        refreshRoom();
         std::lock_guard<std::mutex> one(m_roomMutex);
         if (!makeRoom(need, keep))
             return false;
@@ -1283,6 +1292,7 @@ private:
     fs::path m_canonCache;
     std::atomic<uint64_t> m_used{0};
     std::atomic<uint64_t> m_reserved{0}; // bytes the open downloads and uploads still have to write (freeBytes counts them as taken)
+    std::mutex m_hookMutex;
     std::function<void()> m_roomHook;
     std::mutex m_placeMutex;             // the check and the rename of a file without RENAME_NOREPLACE are one step
     std::mutex m_roomMutex;              // makeRoom and the reservation that follows are one step

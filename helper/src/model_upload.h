@@ -200,7 +200,7 @@ public:
         if (!failed.first.empty()) {
             // A name taken or a bad name will not pass: the part goes. Anything else (a full disk, a mount) may: the whole part stays, and
             // begin and end again place it without sending a byte.
-            if (failed.first == "fetch_exists" || failed.first == "input_invalid")
+            if (failed.first == "fetch_exists" || failed.first == "input_invalid" || failed.first == "fetch_other_filesystem")
                 m_fetcher.dropUploadPart(upload->sha);
             return error(failed.first, failed.second);
         }
@@ -298,11 +298,11 @@ private:
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto now = std::chrono::steady_clock::now();
         for (const auto &[id, upload] : m_uploads) {
-            if (upload->released || upload->working || now - upload->touched < m_idleSlot)
+            if (upload->working || now - upload->touched < m_idleSlot)
                 continue;
             std::unique_lock<std::mutex> one(upload->mutex, std::try_to_lock);
-            if (!one.owns_lock())
-                continue; // a chunk is being written
+            if (!one.owns_lock() || upload->released)
+                continue; // a chunk is being written, or its room is back already
             m_fetcher.releaseOwed(upload->owed);
             upload->released = true;
         }

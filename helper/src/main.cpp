@@ -1831,13 +1831,20 @@ public:
                     if (name.is_string())
                         only.push_back(name.get<std::string>());
             json listed = m_models->list(body.value("hash", false), only, body.value("rescan", false));
-            if (m_fetcher)
+            if (m_fetcher) {
+                m_fetcher->refreshRoom(); // an upload gone quiet gives its room back before the room is told
                 listed["fetch"] = m_fetcher->info(); // so the client knows, from the list it keeps, where a model may be fetched
+            }
             return listed;
         });
         // Fetching a model by source into --cache (fetch.h): the answers are the fetch's own, {"name","state",...} or an error.
         post("fetch", [this](const json &body) { return m_fetcher ? m_fetcher->submit(body) : fetchOff(); });
-        post("fetch_status", [this](const json &body) { return m_fetcher ? m_fetcher->status(body) : fetchOff(); });
+        post("fetch_status", [this](const json &body) {
+            if (!m_fetcher)
+                return fetchOff();
+            m_fetcher->refreshRoom(); // before status() takes its lock
+            return m_fetcher->status(body);
+        });
         post("fetch_cancel", [this](const json &body) { return m_fetcher ? m_fetcher->cancel(body) : fetchOff(); });
         post("submit", [this](const json &body) { return submitHttp(body); });
         if (m_blobs && m_blobs->enabled())

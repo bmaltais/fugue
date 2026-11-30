@@ -498,7 +498,7 @@ int main() {
         fetchConfig.reserveBytes = 0;
         fetchConfig.maxBytes = 10000;
         Fetcher fetcher(fetchConfig);
-        ModelUploads models(fetcher, 4096, 4, std::chrono::milliseconds(150));
+        ModelUploads models(fetcher, 4096, 4, std::chrono::milliseconds(1000)); // a loaded machine has a second between two calls here
         const std::string x = bytesOf(8000, 'x'), y = bytesOf(5000, 'y');
         const auto begin = [&](const std::string &bytes, const std::string &name) {
             return models.begin({{"sha256", shaOf(bytes)}, {"size", bytes.size()}, {"kind", "model"}, {"name", name}});
@@ -506,7 +506,10 @@ int main() {
         expect(begin(x, "loras/x.safetensors").value("state", "") == "receiving", "x begins");
         expect(!models.chunk("model-" + shaOf(x), "0", x.substr(0, 4096)).contains("error"), "x sends one chunk and goes quiet");
         expect(code(begin(y, "loras/y.safetensors")) == "upload_quota", "while x is not idle its room is kept");
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        expect(fetcher.info().value("free_bytes", uint64_t(0)) == 2000, "the room told counts what the quiet upload owes, until it is swept");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        fetcher.refreshRoom(); // what `models` and `fetch_status` do before they tell the room
+        expect(fetcher.info().value("free_bytes", uint64_t(0)) == 5904, "the room told no longer counts a quiet upload's room");
         expect(begin(y, "loras/y.safetensors").value("state", "") == "receiving", "a begin that fits only after the release succeeds");
         expect(code(models.chunk("model-" + shaOf(x), "4096", x.substr(4096, 4096))) == "upload_quota" && fs::file_size(fetcher.uploadPart(shaOf(x))) == 4096,
                "x asks again, is refused, and its part stays");
