@@ -553,7 +553,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   the major dots remain. Needs `Qt6::ShaderTools` and `qt_add_shaders` (installed here).
 - **Marquee**: 1 px `accent` edge, `accent` at 10% fill.
 - **Zoom and run pills**: like the breadcrumb, bottom left (zoom percent) and top right (run
-  state: spinner, "Running", node and percent, "1 of 3"). Each of these bars, and the selection
+  state: spinner, "Running", node and percent, the run's clock "· 0:42", "1 of 3"; after a run its total, "Done in 1:23", until the next run). Each of these bars, and the selection
   toolbar, can be hidden from the View menu's Bars and panels, and focus mode (H) hides them all (spec 12.15). The
   line that says how to get focus mode back is a pill like these, `popup` fill,
   7u tall, centered 4u above the window's bottom edge, for 4 s.

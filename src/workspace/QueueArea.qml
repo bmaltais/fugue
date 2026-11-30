@@ -60,12 +60,8 @@ AreaView {
         step(true)
     }
 
-    function clock(seconds) {
-        const s = Math.max(0, Math.floor(seconds))
-        const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60
-        return h > 0 ? h + ":" + String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0")
-                     : m + ":" + String(r).padStart(2, "0")
-    }
+    // m:ss, and h:mm:ss from an hour on: one function, C++ (RunClock::format), which the run pill and the App view use too.
+    function clock(seconds) { return App.runQueue ? App.runQueue.clock(seconds) : "" }
     function ago(ms) {
         const s = Math.max(0, (now - ms) / 1000)
         if (s < 60)

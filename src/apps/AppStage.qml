@@ -580,9 +580,11 @@ Item {
             Text {
                 objectName: "appSizeLine"
                 Layout.fillWidth: true
-                text: stage.isList ? qsTr("Item %1 of %2").arg(stage.itemIndex + 1).arg(stage.current.items.length)
-                                     + (stage.pick.width > 0 ? qsTr(" · %1 × %2").arg(stage.pick.width).arg(stage.pick.height) : "")
-                    : stage.isImage ? view.sizeNotice : ""
+                text: [stage.isList ? qsTr("Item %1 of %2").arg(stage.itemIndex + 1).arg(stage.current.items.length)
+                                       + (stage.pick.width > 0 ? qsTr(" · %1 × %2").arg(stage.pick.width).arg(stage.pick.height) : "")
+                      : stage.isImage ? view.sizeNotice : "", total].filter(part => part !== "").join(" · ")
+                // The run's total ("Done in 1:23"): the newest take's; a take from History has none of its own.
+                readonly property string total: stage.appView.takeIndex === 0 ? stage.appView.runTime : ""
                 color: stage.look.label
                 font.pixelSize: stage.look.labelSize
                 elide: Text.ElideRight
