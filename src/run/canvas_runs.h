@@ -39,6 +39,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <functional>
+#include <optional>
 
 #include <memory>
 
@@ -134,6 +135,23 @@ public:
     // {"text": "19 / 24 GB", "tone": "" | "warn" | "error", "tip": a sentence a place, "node": the path of the stage to show}.
     // The place shown is the one that fits worst. `title` names a node by its path.
     static QVariantMap gpuMemoryView(const QJsonObject &gpu, const std::function<QString(const QString &)> &title = {});
+    // What a node's footer says (docs/canvas-look.md 4.8, #758): its state in a word, then what is known of its work, each only when known.
+    struct FooterFacts {
+        QString state;            // the state the card shows: cached, stale, running, frozen, skipped, error, waiting; empty for none
+        double seconds = -1;      // its last run's time; negative when it has not run in this session
+        std::optional<double> expected; // what it would take, from the runs before it (#603); none when it never ran
+        bool expectedAtLeast = false;   // `expected` leaves some of its work out (an inner node that never ran, items not counted)
+        QString size;             // its picture's size where the picture's chip does not say it ("1024 × 1024")
+        qint64 heldMb = 0;        // the GPU memory its place holds while it runs (#602); 0 when it runs on no GPU
+        qint64 modelMb = 0;       // the model files it reads
+        std::optional<qint64> measuredMb; // what the last run of the same work held
+        QString place;            // where that memory is: "This computer (NVIDIA GeForce RTX 3090)", a host's name
+        QString saved;            // the file a Save node wrote, its whole path
+    };
+    // {"parts": [words], "tip": the same in sentences, one a line}; {} when there is nothing to say. Parts are joined by " · ".
+    static QVariantMap footerView(const FooterFacts &facts);
+    // A time a run took, as a node's footer says it: "6.2 s", "42 s", "1.5 min"; empty under a tenth of a second.
+    static QString tookText(double seconds);
     QString lastStatus() const;
     QVariantMap remoteQuestion() const;
     QVariantMap downloadQuestion() const;

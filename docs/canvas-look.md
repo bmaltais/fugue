@@ -77,7 +77,7 @@ in `u` and in px at `t = 12`; round to whole pixels.
 | Node title | `t` | DemiBold (600) | `text` |
 | Port and widget label | `round(t × 11/12)` | Normal | `label` |
 | Widget value | `round(t × 11/12)` | Medium (500) | `text` |
-| Caption (time, status word, chips) | `max(9, round(t × 10/12))` | Normal | `label` |
+| Caption (the footer, status word, chips) | `max(9, round(t × 10/12))` | Normal | `label` |
 | Frame title | `round(t × 4/3)` | DemiBold | `frame-<role>-title` |
 | Search field | `round(t × 5/4)` | Normal | `text` |
 | Search result name | `round(t × 13/12)` | DemiBold | `text` |
@@ -95,7 +95,7 @@ _This section and 5 to 9 describe the Flat face. The Compact face (the default, 
 
 ```
  ┌───────────────────────────────────────┐  1 px hairline, corner r
- │ ■ Generate Image          6.2 s  ✓    │  header 7u: kind mark, title, meta
+ │ ■ Generate Image                 ✓    │  header 7u: kind mark, title, meta (glyphs only)
  ├───────────────────────────────────────┤
  │                          image  ■─────┼─ outputs first, right-aligned, 6u rows
  │              4818231   seed used  ○   │  last value as a chip
@@ -105,6 +105,8 @@ _This section and 5 to 9 describe the Flat face. The Compact face (the default, 
  │ ┌─────────────────────────────────┐   │
  │ │          thumbnail              │   │  inset 1.5u, aspect kept
  │ └─────────────────────────────────┘   │
+ ├───────────────────────────────────────┤  footer (4.8): a hairline, then one line
+ │ Cached · 6.2 s · 1024 × 1024          │  of words in the caption style
  └───────────────────────────────────────┘
 ```
 
@@ -130,7 +132,7 @@ _This section and 5 to 9 describe the Flat face. The Compact face (the default, 
 | Padding | 3u left, 2.5u right; 1.5u between parts |
 | Kind mark | 8 px: the shape and color of the node's first output type (a sink: its first input); a group shows the layers glyph instead |
 | Title | elides at the right; the display title from layout when set |
-| Meta (right) | caption text, then 14 px glyphs 1u apart: where it runs (16.1b, only off this machine or off the workflow default), warnings, pin, state (section 9) |
+| Meta (right) | 14 px glyphs 1u apart, no text (#758: the words a caption said, the time, the size, the state's word, are the footer's, 4.8): where it runs (16.1b), warnings, pin, state (section 9) |
 | Progress | while running: 2 px bar along the header's bottom edge, `accent` on `hairline` |
 
 ### 4.3 Rows
@@ -231,6 +233,36 @@ selected, as a click on its row there does.
 A node that cannot run now (a check's warning of spec 8.5: no model, no provider) gets the same chip
 in `well` with the rule and glyph in `label`: what is missing and how to fix it, until a run or an
 edit says more.
+
+### 4.8 Footer (#758, built 2026-11-30)
+
+What is known of the node's work, in words, at the bottom of the box: the header keeps the glyphs (state, warnings, pin, where it runs),
+the footer says the rest. One line, `label` colour, caption size, tabular figures, the parts joined by ` · ` and elided at the end (a Save
+node's folder, which ends its line, in the middle, so the folder's own name stays); its tooltip says each part in a sentence, and it is the
+node's accessible description (`Accessible.description` of the face, whose name is the title).
+
+| Part | When | Shown |
+| --- | --- | --- |
+| State | always, while the node has one | Cached, Will run (stale), the percent while running ("2 of 4 · 40%" for a mapped node), Frozen, Skipped, Failed, Paused (a run ended at it), Bypassed, Muted |
+| Time | cached, frozen, paused | the last run's time this session ("6.2 s", "42 s", "1.6 min"; nothing under a tenth of a second); not run this session, what the runs of the same work took ("about 15 s", `RunTimes`, #603) |
+| | will run, running | the expected time from the runs of the same work ("about 40 s", "under 1 s", "at least 5 s" when some of it never ran or its items are not counted); nothing for work that never ran |
+| Size | where the picture's chip does not say it | the size of #601 (no picture slot, a chip that measures the input, a stale node whose next size differs) |
+| GPU memory | will run, running, on a GPU (#602) | what its place holds while it runs ("18 GB VRAM"), then its model files ("9.4 GB model"); the tooltip names the place and the last measured run |
+| Folder | a Save node that has written | the folder, `~` for the home ("~/Pictures/fugue"); its chip names the file |
+
+Nothing is shown that is not known: no dashes, no zeros, no guesses. A node with no words (not part of any run: no sink reads it) has no
+footer and pays no item for it. A collapsed node has none (it is its header), and the text is drawn at the full tier only (14); the band
+and its hairline stay at every tier, so a node does not change height with the zoom.
+
+| Part | Value |
+| --- | --- |
+| Band | at the bottom of the box, in place of the body's bottom padding: that padding and 3u (20 px Flat, 18 px Compact): a node with a footer is 3u taller, which the shipped templates' gaps hold (`test_template_overlap` gives every node one) |
+| Line | the band's last 3.5u, text at `padX` from both sides, centred vertically |
+| Hairline | 1 px above the line: Flat, `hairline` across the box inside its edge; Compact, `kitSeparator` inset by the card's padding, only when the card draws separators |
+| Below it | the notice and error chips (4.7) hang under the box as before, so they sit below the footer |
+
+The words come from the run and the last check (`CanvasRuns::footerView`, made when a node's state is restated, never per frame); a
+mode's word (Bypassed, Muted) from the model (`CanvasModel::footerOf`). The item is made with `createObject` only while there are words.
 
 ## 5. Ports (spec 12.6)
 
@@ -477,15 +509,15 @@ from `CanvasModel::dragProblem` at label size in `text`, with the two type names
 Glyphs are [Lucide](https://lucide.dev) icons (ISC license), bundled as a subset icon font
 (section 16) and drawn with `Text`, so they recolor for free and never fall back to another font.
 
-| State | Edge | Header | Glyph (Lucide name) | Caption | Opacity | Other |
+| State | Edge | Header | Glyph (Lucide name) | Footer's word (4.8) | Opacity | Other |
 | --- | --- | --- | --- | --- | --- | --- |
-| Cached (default) | `hairline` | `header` | `check`, `label` | time taken (`6.2 s`) | 1 | the quiet case: most nodes look like this |
+| Cached (default) | `hairline` | `header` | `check`, `label` | Cached, then the time taken (`6.2 s`) | 1 | the quiet case: most nodes look like this |
 | Hover | `hairline-strong` | | | | 1 | widget port marks appear |
 | Selected | 2 px `accent` ring outside a 2 px gap, its outer corner `r + 4` (0 when `r` is 0) | | | | 1 | shadow level 2 (level 4 while dragged); attached wires highlight |
-| Stale (would run) | `hairline` | | `refresh-cw`, `label` | none, or the predicted size (italic) | 1 | |
-| Running | `accent`, its opacity pulsing 1 to 0.45 | progress bar | `loader-circle`, rotating | percent | 1 | dots travel the incoming wires |
+| Stale (would run) | `hairline` | | `refresh-cw`, `label` | Will run, then the expected time, size and GPU memory | 1 | |
+| Running | `accent`, its opacity pulsing 1 to 0.45 | progress bar | `loader-circle`, rotating | percent, then the expected time | 1 | dots travel the incoming wires |
 | Frozen | `hairline` | | `snowflake`, `text` | "Frozen" | 1 | |
-| Error | 1 px `error` | `error-header` | `triangle-alert`, `error` | | 1 | error chip under the node (4.7) |
+| Error | 1 px `error` | `error-header` | `triangle-alert`, `error` | Failed | 1 | error chip under the node (4.7) |
 | Bypassed | dashed `bypass-edge` | `bypass-header` | `corner-down-right` | "Bypassed" | 1 (body `bypass-body`) | the node tinted magenta; a dashed line in the type color from the input to the output it feeds (spec 3.5) |
 | Muted | `hairline` | | `ban` | "Muted" | 0.4 | the whole node faded, untinted; its outgoing wires 0.4 |
 | Skipped | `hairline` | | `skip-forward` | "Skipped" | 0.6 | an upstream node is muted |
@@ -495,11 +527,11 @@ Glyphs are [Lucide](https://lucide.dev) icons (ISC license), bundled as a subset
 | Collapsed | | header only, corner `r` all round | | | 1 | width fits the title plus 24u (kind mark, meta, padding), at most 60u; one port mark at each end |
 | Group (a node type) | `hairline` | layers glyph for the kind mark | `layers` | | 1 | a second card offset (1u, 1u) behind it; a caption row "4 nodes · Tab to enter" |
 
-A size known before a run (#601): a node with no other caption says the size of its picture (or latent, or mask) in its header's meta, `label`
-colour in italics at caption size (`1024 × 1024`), as the dry check worked it out from the pictures upstream and the node's own numbers. It shows
-where the chip does not say it: no measured size, a chip that measures the node's input (Crop, Paint Mask), or a stale node whose last result is
-another size (an edit moved it). A measured size is the black chip on the picture (4.6); a result's time takes the caption's place; an error and
-an unknown size show nothing. It gives way to the title: it is hidden when the title in full, the size and the other meta do not fit the header.
+A size known before a run (#601) is a part of the footer (4.8; it was the header's italic caption until #758), as the dry check worked it out
+from the pictures upstream and the node's own numbers. It shows where the chip does not say it: no measured size, a chip that measures the
+node's input (Crop, Paint Mask), or a stale node whose last result is another size (an edit moved it). A measured size is the black chip on
+the picture (4.6); an error and an unknown size show nothing. The state's word before it ("Will run", "Cached") says whether it is the next
+run's or the last one's, so it needs no italics.
 
 **Bypassed and muted** (owner feedback 2026-11-19). ComfyUI's litegraph draws a bypassed node
 (mode 4) in magenta (`#FF00FF`) at alpha 0.2 and a muted one (mode 2, "Never") at alpha 0.4, so
@@ -664,7 +696,7 @@ the zoom; everything below binds to the tier, never to the zoom itself.
 Thumbnails stay in every tier: at a distance a graph is recognised by its images, as in Substance.
 
 **Per-node item budget** at the full tier (a 3-output, 5-input node with a thumbnail): box, header,
-bevel, kind mark, title, meta (up to 3 glyph `Text`s and a caption), and per row a label, a port
+bevel, kind mark, title, meta (up to 3 glyph `Text`s), the footer (a hairline and a `Text`, 4.8), and per row a label, a port
 mark and at most one well with two texts and a glyph. Rows are made lazily when first in view at
 a readable zoom, as #16 already does; keep that.
 
@@ -708,7 +740,7 @@ One component, `src/canvas/FugueScrollBar.qml`, attached as `ScrollBar.vertical`
 
 `src/canvas/PlaceBadge.qml` (#164): where a model is available from, one 16px Lucide glyph in `label`, `monitor` for this machine, `server` for a paired host and `cloud` for a service off this machine, with a tooltip in words ("On this machine", "Shared by gx10", "Host offline: gx10", "Runs on fal.ai", "Runs on fal.ai or Replicate"; an offline host's badge is 55% opaque). The glyph is never the only signal, and the badge takes no press (informational), so it has no hit-area floor. A Templates card shows its badges on a pill (`body` fill, `hairline-strong` edge, 1u inset from the preview's lower left corner) so the card keeps its height and the badge reads on any preview, light or dark; a model menu row shows its badge left of the row's detail text. The `cloud` kind is decided by the engine, never by a guess: the model is offered by an enabled provider instance whose `placementOf` (`engine/remote_consent.h`) is `OffMachine` (`ListedModel::cloud`, set in `listOfferedModels`, read by `placesOf`, `templates()[].clouds`); the tooltip lists those instances' names. No network call is made, and a model no configured instance offers has no badge (the card's readiness says what is missing). App cards, Templates cards and model menu rows draw it the same way.
 
-The same three glyphs are the **Run on mark** (`src/canvas/RunOnBadge.qml`, #405, 2026-11-28), in the header's meta row, right after the caption: 14 px, `monitor` for this computer, `server` for a paired host or another machine's model server, `cloud` for a RunPod pod or a service, never `pin` (that is Pin in place). Every node a provider serves (a type with run capabilities) has one, a plain local graph included (the quiet `monitor`, so the way to change it is always in sight; 2026-11-28 "Run on mark always"); Fugue's own kernel nodes (Text, Number, Save, Expression) have none, and a collapsed node or a compact face makes none, as with the warning count. A node that follows the default has the quiet glyph in `label`; a node set to run elsewhere (its own pin, or a node the default cannot run) has the same glyph in `text` on a pill (`selectedRow` fill, 1px `hairlineStrong` edge, the `current` of a chip); a pod that is not well reads in `error`. An inner node of a group is a follower ("From the group: RunPod"). It is a button with a 24 px hit area, Tab focus and Enter or Space, named in words ("Runs on RunPod, pinned"), and counted in the meta row's `otherWidth` so the title elides before it. The tooltip says where the node runs and what a press does.
+The same three glyphs are the **Run on mark** (`src/canvas/RunOnBadge.qml`, #405, 2026-11-28), first in the header's meta row: 14 px, `monitor` for this computer, `server` for a paired host or another machine's model server, `cloud` for a RunPod pod or a service, never `pin` (that is Pin in place). Every node a provider serves (a type with run capabilities) has one, a plain local graph included (the quiet `monitor`, so the way to change it is always in sight; 2026-11-28 "Run on mark always"); Fugue's own kernel nodes (Text, Number, Save, Expression) have none, and a collapsed node or a compact face makes none, as with the warning count. A node that follows the default has the quiet glyph in `label`; a node set to run elsewhere (its own pin, or a node the default cannot run) has the same glyph in `text` on a pill (`selectedRow` fill, 1px `hairlineStrong` edge, the `current` of a chip); a pod that is not well reads in `error`. An inner node of a group is a follower ("From the group: RunPod"). It is a button with a 24 px hit area, Tab focus and Enter or Space, named in words ("Runs on RunPod, pinned"), and counted in the meta row's width so the title elides before it. The tooltip says where the node runs and what a press does.
 
 ### 16.2 Tooltips
 

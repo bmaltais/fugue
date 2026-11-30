@@ -89,6 +89,10 @@ private slots:
         QVERIFY(!estimate.atLeast());
         QVERIFY2(std::abs(estimate.seconds - took) <= 0.2 * took, qPrintable(QString("%1 vs %2").arg(estimate.seconds).arg(took)));
         QCOMPARE(estimate.line(), QString("about 40 s"));
+        // Each node's own share, for its card's footer (#758): the slow one takes nearly all of it.
+        QCOMPARE(estimate.perNode.size(), 3);
+        QVERIFY(estimate.perNode.value("b") >= 39);
+        QCOMPARE(estimate.toJson().value("node_seconds").toObject().value("b").toDouble(), estimate.perNode.value("b"));
         // And it holds: the second run really takes that long.
         const Ran second = times.run(times.graph("two"));
         QVERIFY(std::abs(estimate.seconds - secondsOf(second)) <= 0.2 * secondsOf(second));
@@ -103,6 +107,7 @@ private slots:
         QVERIFY(estimate.hasEstimate());
         QCOMPARE(estimate.seconds, 0.0);
         QVERIFY(estimate.line().startsWith("nothing to run"));
+        QVERIFY(estimate.perNode.value("b") >= 39); // what the cached slow node took, for its footer (#758)
     }
 
     // Only the nodes that would run count: the first node changes none of what the slow node reads, so a cached `a` adds nothing.
@@ -133,6 +138,7 @@ private slots:
         QCOMPARE(estimate.known, 2); // fugue/text and fugue/save ran; fugue/join never
         QVERIFY(estimate.atLeast());
         QCOMPARE(estimate.unknown, QStringList{"b"});
+        QVERIFY(!estimate.perNode.contains("b")); // its footer says no time rather than a guess
         QCOMPARE(estimate.line().left(8), QString("at least"));
         QVERIFY(!estimate.line().contains("about"));
     }

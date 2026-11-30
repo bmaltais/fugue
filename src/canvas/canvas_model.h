@@ -129,7 +129,8 @@ public:
         Warnings,  // list of warning messages
         Thumbnail, // the last image or video frame, as a URL
         ThumbnailInfo, // its info chip ("1024 × 1024")
-        PredictedSize, // the size its picture will have, known before a run ("1024 × 1024"); empty when unknown or measured (#601)
+        Footer,        // the footer's words (docs/canvas-look.md 4.8, #758): [state, time, size, memory, folder], each when known; empty: no footer
+        FooterTip,     // the same in sentences, one a line: its tooltip and the node's accessible description
         ThumbnailFile, // the file a Save Image wrote, shown beside the size
         ThumbnailRect, // where it sits in the node, from the node's top left
         ThumbnailText, // text in the thumbnail's place: a shown text or number, a label ("Video · 0:04")
@@ -234,6 +235,9 @@ class CanvasModel : public QObject {
     Q_PROPERTY(QString nodeStyle READ nodeStyle WRITE setNodeStyle NOTIFY metricsChanged)
     Q_PROPERTY(qreal headerHeight READ headerHeight NOTIFY metricsChanged)
     Q_PROPERTY(qreal rowHeight READ rowHeight NOTIFY metricsChanged)
+    // The footer's band at the bottom of a node that has one, in place of the body's bottom padding (docs/canvas-look.md 4.8): that
+    // padding and 3u, 20 px Flat and 18 px Compact at the default text size.
+    Q_PROPERTY(qreal footerHeight READ footerHeight NOTIFY metricsChanged)
     Q_PROPERTY(qreal unit READ unit NOTIFY metricsChanged)
     // While a link is dragged: the port it started from ({node, port, output, color, x, y}),
     // else empty. Ports bind their dimming to this, so it changes at the start and end only.
@@ -379,6 +383,7 @@ public:
     void setNodeStyle(const QString &style);
     qreal headerHeight() const { return m_headerHeight; }
     qreal rowHeight() const { return m_rowHeight; }
+    qreal footerHeight() const { return m_footerHeight; }
     qreal unit() const { return m_textSize / 3.0; }
     // A node's width when the layout sets none: 60u (longer text values widen it, up to the maximum).
     qreal defaultWidth() const { return m_defaultWidth; }
@@ -907,7 +912,8 @@ private:
         qreal thumbnailAspect = 1;
         QSizeF thumbnailSize;
         QString thumbnailInfo;
-        QString predictedSize; // the check's prediction (#601), shown quieter than a measured size
+        QStringList footer; // the footer's words from the run and the check (CanvasRuns::footerView); a mode's word replaces them (footerOf)
+        QString footerTip;
         QString thumbnailFile;
         QString thumbnailText;
         QString thumbnailId; // a Crop: the identity of the picture at its input (empty for a live frame)
@@ -963,6 +969,8 @@ private:
     // there though the inner node holds nothing for it. Empty at the top.
     QSet<QString> exposedOn(const fugue::Document &level, const QString &node) const;
     void layOut(NodeRow &row) const;
+    // A node's footer: a bypassed or muted node's word, else what the run and the check said ({parts, tip}); no parts, no footer.
+    QPair<QStringList, QString> footerOf(const QString &node) const;
     qreal autoWidth(const NodeRow &row, const fugue::Node &node) const;
     // layOut again and emit what changed (plus `roles`); the node's wires follow.
     // `resized`: the caller already changed the size state, so nothing before it to compare with.
@@ -1024,6 +1032,7 @@ private:
     qreal m_emptyTallRowHeight = 44; // 11u: one that is empty (the caption and a line)
     qreal m_padTop = 4;         // 1u
     qreal m_padBottom = 8;      // 2u
+    qreal m_footerHeight = 20;  // the bottom padding and 3u
     qreal m_defaultWidth = 240; // 60u
     qreal m_thumbInset = 6;     // 1.5u: a picture's inset from the sides
     bool m_compact = false;     // the Compact node style (setNodeStyle)

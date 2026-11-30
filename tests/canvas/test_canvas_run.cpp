@@ -686,7 +686,6 @@ private slots:
         const QString run = r.runs->start();
         QVERIFY(!run.isEmpty());
         // The events are the test's, checked at once: the real run fails soon (no model) and would end them.
-        const qreal bare = r.role("top", NodeList::Height).toReal();
         const auto shown = [&](const QString &node) { return r.role(node, NodeList::Thumbnail).toString().startsWith("file://"); };
         const auto event = [&](const char *kind, const QString &node, bool frame) {
             QJsonObject e{{"event", kind}, {"node", node}};
@@ -695,10 +694,11 @@ private slots:
                                                                            {"width", 64}, {"height", 32}, {"source", file}}}});
             emit r.service->event(run, e);
         };
-        for (const QString node : {"top", "hid", "grp/inner"}) {
+        for (const QString node : {"top", "hid", "grp/inner"})
             event("node.running", node, false);
+        const qreal bare = r.role("top", NodeList::Height).toReal(); // running: its footer is there (#758)
+        for (const QString node : {"top", "hid", "grp/inner"})
             event("node.preview", node, true);
-        }
         QCOMPARE(overlays(r.app.window->contentItem()), 2); // top and grp, not hid
         QVERIFY(!shown("top"));
         QVERIFY(!shown("grp"));
@@ -1458,16 +1458,23 @@ private slots:
         picture.close();
         RunApp r(graph);
         QVERIFY(r.app.open());
-        QVERIFY(r.role("rz", NodeList::PredictedSize).toString().isEmpty()); // no file yet: nothing is guessed
+        // The size is a part of the node's footer (#758), where the picture's chip does not say it.
+        const auto size = [&r](const char *id) {
+            for (const QString &part : r.role(id, NodeList::Footer).toStringList())
+                if (part.contains(QChar(0x00d7)))
+                    return part;
+            return QString();
+        };
+        QVERIFY(size("rz").isEmpty()); // no file yet: nothing is guessed
         QSignalSpy checked(r.runs.get(), &CanvasRuns::checkApplied);
         QVERIFY(r.app.model.widgets()->setText("src", "file", picture.fileName()).isEmpty());
-        QTRY_COMPARE(r.role("rz", NodeList::PredictedSize).toString(), QStringLiteral("32 \u00d7 24"));
-        QCOMPARE(r.role("up", NodeList::PredictedSize).toString(), QStringLiteral("64 \u00d7 48"));
+        QTRY_COMPARE(size("rz"), QStringLiteral("32 \u00d7 24"));
+        QCOMPARE(size("up"), QStringLiteral("64 \u00d7 48"));
         QCOMPARE(r.state("up"), QStringLiteral("stale"));
         // An edit moves it, at the next check.
         checked.clear();
         QVERIFY(r.app.model.widgets()->setValue("rz", "width", 40).isEmpty());
-        QTRY_COMPARE(r.role("up", NodeList::PredictedSize).toString(), QStringLiteral("80 \u00d7 60"));
+        QTRY_COMPARE(size("up"), QStringLiteral("80 \u00d7 60"));
         QVERIFY(r.jobs().isEmpty()); // no run
         QVERIFY(r.app.warnings.isEmpty());
 
@@ -1477,10 +1484,10 @@ private slots:
         QTRY_VERIFY(checked.size() >= 1);
         QTRY_COMPARE(r.state("up"), QStringLiteral("error"));
         QVERIFY2(r.role("up", NodeList::Error).toString().contains("16384"), qPrintable(r.role("up", NodeList::Error).toString()));
-        QVERIFY(r.role("up", NodeList::PredictedSize).toString().isEmpty());
+        QVERIFY(size("up").isEmpty());
         QVERIFY(r.jobs().isEmpty());
         QVERIFY(r.app.model.widgets()->setValue("rz", "width", 40).isEmpty());
-        QTRY_COMPARE(r.role("up", NodeList::PredictedSize).toString(), QStringLiteral("80 \u00d7 60"));
+        QTRY_COMPARE(size("up"), QStringLiteral("80 \u00d7 60"));
 
         // After a run, an edit makes the node stale: its chip still says the last result's size, and the caption the new one.
         QVERIFY(r.app.commands.trigger("view.picture-all")); // every node shows its picture, so its chip
@@ -1489,16 +1496,16 @@ private slots:
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.first().at(1).toString(), QStringLiteral("ok"));
         QTRY_COMPARE(r.role("up", NodeList::ThumbnailInfo).toString(), QStringLiteral("80 \u00d7 60"));
-        QVERIFY(r.role("up", NodeList::PredictedSize).toString().isEmpty()); // measured: nothing to add
+        QVERIFY(size("up").isEmpty()); // measured: nothing to add
         QVERIFY(r.app.model.widgets()->setValue("rz", "width", 64).isEmpty());
-        QTRY_COMPARE(r.role("up", NodeList::PredictedSize).toString(), QStringLiteral("128 \u00d7 96"));
+        QTRY_COMPARE(size("up"), QStringLiteral("128 \u00d7 96"));
         QCOMPARE(r.role("up", NodeList::ThumbnailInfo).toString(), QStringLiteral("80 \u00d7 60"));
         // Where the node shows no picture (so no chip), the stale node says the size its next run makes, not the last one's (#671).
         QVERIFY(r.app.commands.trigger("view.picture-sinks"));
         QTRY_COMPARE(r.role("up", NodeList::ThumbnailInfo).toString(), QString());
-        QCOMPARE(r.role("up", NodeList::PredictedSize).toString(), QStringLiteral("128 \u00d7 96"));
+        QCOMPARE(size("up"), QStringLiteral("128 \u00d7 96"));
         // A cached node is not predicted at all: the check reports the size it really has (#671), which is the chip's.
-        QCOMPARE(r.role("src", NodeList::PredictedSize).toString(), QString());
+        QCOMPARE(size("src"), QString());
     }
 
     // #600: a kernel's own check() error (Expression's formula that does not parse) shows on its node
@@ -1725,12 +1732,15 @@ private slots:
         QCOMPARE(r.state("words"), QStringLiteral("cached"));
         QCOMPARE(r.state("gen"), QStringLiteral("cached"));
         QCOMPARE(r.state("grp"), QStringLiteral("cached"));
+        // The footer says the state in a word (#758), the one the header's mark says as a glyph.
+        QCOMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Cached"));
 
         // A new text: everything that reads it would run.
         QVERIFY(r.app.model.widgets()->setText("words", "text", "a dog").isEmpty());
         QTRY_COMPARE(checked.size(), 3); // after the edit pause
         QCOMPARE(r.state("words"), QStringLiteral("stale"));
         QCOMPARE(r.state("gen"), QStringLiteral("stale"));
+        QCOMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Will run"));
         QVERIFY(!r.role("gen", NodeList::Thumbnail).toString().isEmpty()); // the last image stays
     }
 
@@ -2732,6 +2742,53 @@ echo '{"outputs": {"text": "painted"}}'
             }
             QVERIFY(around(r, "gen").save(base + "-error-open.png"));
         }
+    }
+
+    // Not a check: the node footer's pictures (#758) after a run, and after an edit that makes nodes run again, in the dark and the
+    // light look, Compact and Flat. Skips unless FUGUE_SHOT_DIR names a folder.
+    void savesTheFooterAfterARunWhenAsked() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
+        QTemporaryDir out;
+        const QString folder = out.filePath("Pictures/fugue");
+        QVERIFY(QDir().mkpath(folder));
+        const QByteArray graph = QStringLiteral(R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "words": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a cat"}},
+    "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": {"from": "words.text"}, "seed": 5}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "gen.image"}}},
+    "save": {"type": "fugue/save-image", "version": "1.0.0",
+             "inputs": {"image": {"from": "gen.image"}, "name": "cat", "folder": "%1", "embed": "none"}}
+  }},
+  "layout": {"nodes": {"words": {"pos": [0, 0], "collapsed": true}, "gen": {"pos": [280, 0]}, "show": {"pos": [580, 0]},
+                       "save": {"pos": [880, 0]}},
+             "view": {"center": [450, 250], "zoom": 1}}
+})").arg(folder).toUtf8();
+        for (const QString &style : {QStringLiteral("compact"), QStringLiteral("flat")})
+            for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
+                const QString base = QString::fromLocal8Bit(dir) + "/footer-" + style + "-" + theme;
+                RunApp r(graph, false, imageDescription(), Look{theme, -1, style});
+                QVERIFY(r.app.open());
+                r.app.window->resize(1400, 820);
+                QSignalSpy checked(r.runs.get(), &CanvasRuns::checkApplied);
+                QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+                r.app.key(Qt::Key_Return, Qt::ControlModifier);
+                QTRY_COMPARE(r.jobs().size(), 1);
+                QTest::qWait(1300); // the generator takes a moment, so its footer has a time to say
+                r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", png(512, 384)}}); });
+                QTRY_COMPARE(finished.size(), 1);
+                QTRY_VERIFY(checked.size() >= 1);
+                QTest::qWait(500);
+                QVERIFY(test_support::grab(r.app.window).save(base + "-after-run.png"));
+                checked.clear();
+                QVERIFY(r.app.model.widgets()->setText("words", "text", "a dog").isEmpty());
+                QTRY_VERIFY(checked.size() >= 1);
+                QTRY_COMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Will run"));
+                QTest::qWait(500);
+                QVERIFY(test_support::grab(r.app.window).save(base + "-edited.png"));
+            }
     }
 
     // The toolbar's queue button and Alt+Q toggle the one Queue area (#648): it takes the bottom of the Graph's area, the button shows

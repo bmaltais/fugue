@@ -29,8 +29,20 @@ QString topOf(const QString &path) { return path.section('/', 0, 0); }
 // The path ids from the outermost group instance down to the node: "g7", "g7/inner3",
 // "g7/inner3/s2". Each level keeps its own view, so a group shows what its inside does and,
 // entered, its inner nodes show their own.
-// "1024 \u00d7 1024", how a picture's size reads on a node (a measured one in its chip, a predicted one in its header).
+// "1024 \u00d7 1024", how a picture's size reads on a node (a measured one in its chip, a predicted one in its footer).
 QString sizeText(int width, int height) { return QStringLiteral("%1 \u00d7 %2").arg(width).arg(height); }
+
+// Whole gigabytes from 10 up, one decimal below (the estimate is about a tenth either way).
+QString gbText(double mb) {
+    const double value = mb / 1024.0;
+    return value >= 10 ? QString::number(qRound(value)) : QString::number(value, 'f', 1);
+}
+
+// A path under the home folder as "~/...", as a person reads it.
+QString tildePath(const QString &path) {
+    const QString home = QDir::homePath();
+    return path == home ? QStringLiteral("~") : path.startsWith(home + QLatin1Char('/')) ? QLatin1Char('~') + path.mid(home.size()) : path;
+}
 
 // The size a node's check predicted for its picture (#601): `sizes` is {"<output>": [width, height]}. The output the node is
 // known by, the picture first, then the latent, then a mask; none when it predicted nothing.
@@ -765,12 +777,68 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     }
     // A size known before a run (#601) shows where the chip does not already say it: no measured size, a chip that measures the
     // node's input (Crop, Paint Mask), or a node that would run again whose last result is another size (an edit moved it).
+    FooterFacts facts;
+    facts.state = aggregate(view);
     if (!view.predictedSize.isEmpty()) {
         const QString measured = state.value("thumbnailInfo").toString();
-        const bool stale = aggregate(view) == QLatin1String("stale");
-        if (measured.isEmpty() || info.followsInput() || (stale && measured != view.predictedSize))
-            state.insert("predictedSize", view.predictedSize);
+        if (measured.isEmpty() || info.followsInput() || (facts.state == QLatin1String("stale") && measured != view.predictedSize))
+            facts.size = view.predictedSize;
     }
+    // The footer (#758): what is known of the node's work, from the run and the last check; a group card adds up its inside.
+    facts.seconds = view.seconds;
+    static const TabRuns none;
+    const auto found = m_tabs.constFind(tab);
+    const TabRuns &runs = found != m_tabs.cend() ? *found : none;
+    const auto inside = [&node](const QString &path) { return path == node || path.startsWith(node + QLatin1Char('/')); };
+    {
+        const QJsonObject each = runs.time.value("node_seconds").toObject();
+        double sum = 0;
+        bool any = false;
+        // A group that would run adds up the inner nodes that would; one that is cached, what its inside took.
+        const bool willRun = facts.state == QLatin1String("stale") || facts.state == QLatin1String("running");
+        const auto counted = [&](const QString &path) {
+            if (path == node || !willRun)
+                return inside(path);
+            const QString inner = view.inner.value(path);
+            return inside(path) && (inner == QLatin1String("stale") || inner == QLatin1String("running"));
+        };
+        for (auto it = each.begin(); it != each.end(); ++it)
+            if (counted(it.key())) {
+                sum += it.value().toDouble();
+                any = true;
+            }
+        bool missing = false;
+        for (const char *list : {"unknown", "uncounted"})
+            for (const QJsonValue &path : runs.time.value(QLatin1String(list)).toArray())
+                missing |= inside(path.toString());
+        if (any) {
+            facts.expected = sum;
+            facts.expectedAtLeast = missing;
+        }
+    }
+    for (const QJsonValue &value : runs.gpu.value("places").toArray()) {
+        const QJsonObject place = value.toObject();
+        for (const QJsonValue &stageValue : place.value("stages").toArray()) {
+            const QJsonObject stage = stageValue.toObject();
+            if (!inside(stage.value("node").toString()))
+                continue;
+            facts.heldMb = std::max(facts.heldMb, qint64(stage.value("held_mb").toDouble()));
+            facts.modelMb += qint64(stage.value("weights_mb").toDouble());
+            if (stage.contains("measured_mb"))
+                facts.measuredMb = std::max(facts.measuredMb.value_or(0), qint64(stage.value("measured_mb").toDouble()));
+            const QString label = place.value("kind") == "local" ? tr("This computer") : place.value("label").toString();
+            facts.place = place.value("gpu").toString().isEmpty() ? label : QStringLiteral("%1 (%2)").arg(label, place.value("gpu").toString());
+        }
+    }
+    if (info.savesFile) {
+        const QVariantMap media = state.value("media").toMap();
+        facts.saved = !media.isEmpty() ? QUrl(media.value("url").toString()).toLocalFile()
+                      : !view.items.isEmpty() ? selectedItem(view, row).imagePath
+                                              : view.imagePath;
+    }
+    const QVariantMap footer = footerView(facts);
+    state.insert("footer", footer.value("parts"));
+    state.insert("footerTip", footer.value("tip"));
     // The run ended at this node (9.10): what it asks of you, and the Continue that answers. A Choose Images with more than one picture
     // needs a pick first (a click on its strip); with one, Continue takes it.
     if (view.state == QLatin1String("waiting") && !info.waits.isEmpty()) {
@@ -1752,11 +1820,7 @@ QVariantMap CanvasRuns::gpuMemoryView(const QJsonObject &gpu, const std::functio
     const QJsonArray places = gpu.value("places").toArray();
     if (places.isEmpty())
         return {};
-    // Whole gigabytes from 10 up, one decimal below (the estimate is about a tenth either way).
-    const auto gb = [](double mb) {
-        const double value = mb / 1024.0;
-        return value >= 10 ? QString::number(qRound(value)) : QString::number(value, 'f', 1);
-    };
+    const auto gb = gbText;
     const auto rank = [](const QString &fit) { return fit == "offloads" ? 3 : fit == "tight" ? 2 : fit == "unknown" ? 1 : 0; };
     QJsonObject shown = places.first().toObject();
     QStringList tips;
@@ -1803,6 +1867,84 @@ QVariantMap CanvasRuns::gpuMemoryView(const QJsonObject &gpu, const std::functio
             {"tip", tips.join(QLatin1Char('\n'))},
             // A press shows the stage the warning is about: the one that does not fit by itself, else the peak.
             {"node", shown.value(fit == "offloads" ? "need_node" : "peak_node").toString()}};
+}
+
+QString CanvasRuns::tookText(double seconds) {
+    if (seconds < 0.05)
+        return {};
+    return seconds < 10 ? tr("%1 s").arg(QString::number(seconds, 'f', 1)) : seconds < 60 ? tr("%1 s").arg(qRound(seconds))
+                                                                                         : tr("%1 min").arg(QString::number(seconds / 60, 'f', 1));
+}
+
+QVariantMap CanvasRuns::footerView(const FooterFacts &facts) {
+    QStringList parts, tips;
+    const QString &state = facts.state;
+    // The state in a word: the header's mark says it as a glyph, the footer in words (and the tip in a sentence).
+    if (state == QLatin1String("cached")) {
+        parts << tr("Cached");
+        tips << tr("Cached: its last result is used again, so it does not run.");
+    } else if (state == QLatin1String("stale")) {
+        parts << tr("Will run");
+        tips << tr("Will run: something it reads changed since its last result, or it has none yet.");
+    } else if (state == QLatin1String("running")) {
+        parts << tr("Running");
+        tips << tr("Running.");
+    } else if (state == QLatin1String("frozen")) {
+        parts << tr("Frozen");
+        tips << tr("Frozen: it keeps its result and does not run.");
+    } else if (state == QLatin1String("skipped")) {
+        parts << tr("Skipped");
+        tips << tr("Skipped: a node before it is muted or failed.");
+    } else if (state == QLatin1String("error")) {
+        parts << tr("Failed");
+        tips << tr("Failed: what went wrong is under the node.");
+    } else if (state == QLatin1String("waiting")) {
+        parts << tr("Paused");
+        tips << tr("Paused: the run waits for you here.");
+    }
+    // Its time: what the last run took, or, when it would run, what it is expected to take.
+    const bool willRun = state == QLatin1String("stale") || state == QLatin1String("running");
+    if (willRun && facts.expected) {
+        const double expected = *facts.expected;
+        const QString rough = roughDuration(std::max(expected, facts.expectedAtLeast ? 1.0 : 0.0));
+        parts << (facts.expectedAtLeast ? tr("at least %1").arg(rough) : expected < 1 ? rough : tr("about %1").arg(rough));
+        tips << (facts.expectedAtLeast ? tr("Expected: at least %1, from the last runs of the same work; some of it never ran.").arg(rough)
+                                       : tr("Expected: %1, from the last runs of the same work.").arg(expected < 1 ? rough : tr("about %1").arg(rough)));
+    } else if (state == QLatin1String("cached") || state == QLatin1String("frozen") || state == QLatin1String("waiting")) {
+        if (const QString took = tookText(facts.seconds); !took.isEmpty()) {
+            parts << took;
+            tips << tr("Last run: %1.").arg(took);
+        } else if (facts.seconds < 0 && facts.expected && *facts.expected >= 1) {
+            // Not run in this session: what the runs of the same work took, as roughly as the run toolbar says it.
+            const QString rough = tr("about %1").arg(roughDuration(*facts.expected));
+            parts << rough;
+            tips << tr("Its runs took %1.").arg(rough);
+        }
+    }
+    if (!facts.size.isEmpty()) {
+        parts << facts.size;
+        tips << tr("Size: %1.").arg(facts.size);
+    }
+    // GPU memory, for the work it would do (#602): what its place holds while it runs, then its own model files.
+    if (willRun && facts.heldMb > 0) {
+        parts << tr("%1 GB VRAM").arg(gbText(double(facts.heldMb)));
+        if (facts.modelMb > 0)
+            parts << tr("%1 GB model").arg(gbText(double(facts.modelMb)));
+        QString tip = facts.modelMb > 0 ? tr("GPU memory on %1: about %2 GB while it runs; its model files are %3 GB.")
+                                              .arg(facts.place, gbText(double(facts.heldMb)), gbText(double(facts.modelMb)))
+                                        : tr("GPU memory on %1: about %2 GB while it runs.").arg(facts.place, gbText(double(facts.heldMb)));
+        if (facts.measuredMb)
+            tip += QLatin1Char(' ') + tr("The last run of the same work held %1 GB.").arg(gbText(double(*facts.measuredMb)));
+        tips << tip;
+    }
+    // Where a Save node put its result: the folder (its chip names the file).
+    if (!facts.saved.isEmpty() && !willRun) {
+        parts << tildePath(QFileInfo(facts.saved).absolutePath());
+        tips << tr("Saved to %1").arg(tildePath(facts.saved));
+    }
+    if (parts.isEmpty())
+        return {};
+    return {{"parts", parts}, {"tip", tips.join(QLatin1Char('\n'))}};
 }
 
 QVariantList CanvasRuns::errors() const {

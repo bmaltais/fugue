@@ -1,6 +1,6 @@
 // A finished run must never make a shipped template's nodes overlap (#163). The templates are the
 // bundled ones; each node that can show a picture gets the largest result slot a run can give it
-// (the tallest picture), and no node rectangle may touch another. Also: a result slot is bounded
+// (the tallest picture) and every node its footer (#758), and no node rectangle may touch another. Also: a result slot is bounded
 // (docs/canvas-look.md 4.6), whatever the picture's aspect.
 
 #include <QDir>
@@ -129,10 +129,13 @@ private slots:
                                                  QString::number(rects[b].second.height()))));
         };
         check("before the run");
-        // The worst result a run can give: every node that shows a picture, at the tallest the slot goes.
-        for (const QString &id : ids)
+        // The worst result a run can give: every node that shows a picture, at the tallest the slot goes, and every node a footer (#758).
+        for (const QString &id : ids) {
+            QVariantMap state{{"state", "cached"}, {"footer", QStringList{"Cached", "6.2 s"}}};
             if (shows(id))
-                canvas.setRunState(id, {{"state", "cached"}, {"thumbnail", "file:///x.png"}, {"thumbnailAspect", 3.0}});
+                state.insert({{"thumbnail", "file:///x.png"}, {"thumbnailAspect", 3.0}});
+            canvas.setRunState(id, state);
+        }
         check("after the run");
     }
 };
