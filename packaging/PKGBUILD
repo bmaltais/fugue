@@ -56,7 +56,7 @@ checkdepends=(
   'noto-fonts'
 )
 # Fugue's fork, a commit on its `fugue` branch: upstream 3b12781f plus Fugue's engine commits.
-_sdcpp=51cb9359fbfcecefc99452d3c1df72fdf43c1c03
+_sdcpp=41b7e1c6d7d0966849089dee2b89f8b027e00f7d
 _ggml=eeda9ec48fc84a3df0bb9dcc19ae9053075a2539
 _cutlass=ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e
 _src=${FUGUE_SRC:+file://$FUGUE_SRC}
@@ -68,7 +68,7 @@ source=("$pkgbase::git+$_src${FUGUE_REF:+#$FUGUE_REF}"
         "cutlass-$_cutlass.tar.gz::https://github.com/NVIDIA/cutlass/archive/$_cutlass.tar.gz")
 sha256sums=('SKIP'
             'SKIP'
-            '3e7390d50b2a91f056516109536a367b54d9d435f54a43bfb8d72d9fd9c67989'
+            '0ffff76a72efa340721451cfc38a9759462c26d079d364ca6e45ac14aa86d18d'
             '8bd7adc7eb1366d31670467951d21eb1a5f55e8f6d89b9b91909ffb0246ac5d2'
             '36429479df2ab1cd1c7981c2d34e786106326ccfefc8846f902f76151a65e112')
 
