@@ -71,7 +71,7 @@ QString capabilityLabel(const QString &capability) {
         {QStringLiteral("latent.decode"), QStringLiteral("decode an image")},
         {QStringLiteral("latent.encode"), QStringLiteral("encode an image")},
         {QStringLiteral("image.upscale"), QStringLiteral("upscale an image")},
-        {QStringLiteral("image.restore"), QStringLiteral("restore a face")},
+        {QStringLiteral("image.restore"), QStringLiteral("restore an image")},
         {QStringLiteral("image.reconstruct"), QStringLiteral("make a point cloud from a photo")}};
     return labels.value(capability, capability);
 }
