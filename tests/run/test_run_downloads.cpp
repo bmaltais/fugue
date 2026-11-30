@@ -787,7 +787,7 @@ private slots:
             if (event.value("event").toString() == QLatin1String("run.warnings"))
                 warned = event;
         });
-        rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        const QString run = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
         finishJobs(rig);
         QTRY_VERIFY(!done.isEmpty());
         const auto marked = [&] {
@@ -813,6 +813,10 @@ private slots:
         QVERIFY2(warning.value("message").toString().contains("dropped"), qPrintable(warning.value("message").toString()));
         QCOMPARE(marked(), 0);
         QVERIFY(rig.kept->unverified(gx10Instance()).isEmpty());
+        // Kept with the run, for a window that opens it later.
+        QFile events(rig.dir.path() + "/runs/" + run + "/events.jsonl");
+        QVERIFY(events.open(QIODevice::ReadOnly));
+        QVERIFY(events.readAll().contains("\"run.warnings\""));
     }
 
     // #814: the host has a file of the name and another size: one question, "Use it?", in place of a download; a yes runs it with that file.
@@ -849,9 +853,7 @@ private slots:
     void theCliUsesAHostsFileByNameAndAsksForAnotherSize() {
         QTemporaryDir home;
         cli::Context context;
-        static QStringList logged; // the log is a plain function: a static it can reach
-        logged.clear();
-        context.log = [](const QString &line) { logged << line; };
+        context.log = [](const QString &) {};
         ProviderInstance gx;
         gx.name = QStringLiteral("gx10");
         HostModelList list = listOf(QStringLiteral("diffusion_models/a.safetensors"), 100);
@@ -868,11 +870,16 @@ private slots:
         };
         Uses replacements;
         options.replacements = &replacements;
+        Errors notes;
+        options.notes = &notes;
         const QList<HostModelNeed> lacking = {need(handleOf("a.safetensors", kHash))};
         QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(notes.size(), 1); // the node's warning, for the output and the run
+        QCOMPARE(notes.first().code, QStringLiteral("model_unverified_on_host"));
+        QCOMPARE(notes.first().node, QStringLiteral("s"));
+        QCOMPARE(notes.first().severity, Error::Severity::Warning);
         QCOMPARE(asked.value("gx10"), QStringList{QStringLiteral("diffusion_models/a.safetensors")});
         QCOMPARE(replacements.value(kHash).value("on_host").toString(), QStringLiteral("gx10"));
-        QVERIFY(std::any_of(logged.cbegin(), logged.cend(), [](const QString &line) { return line.contains("by name and size"); }));
         QCOMPARE(kept.unverified(gx).size(), 1);
 
         list = listOf(QStringLiteral("diffusion_models/a.safetensors"), 120);
@@ -881,8 +888,12 @@ private slots:
         QVERIFY2(refused.first().message.contains("has a file named diffusion_models/a.safetensors"), qPrintable(refused.first().message));
         QVERIFY(refused.first().hint.contains("--use-host-files"));
         options.useHostFiles = true;
+        notes.clear();
         QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
         QCOMPARE(replacements.value(kHash).value("size").toDouble(), 120.0);
+        QCOMPARE(notes.size(), 1);
+        QCOMPARE(notes.first().code, QStringLiteral("model_other_size_on_host"));
+        QVERIFY2(notes.first().message.contains("its size differs"), qPrintable(notes.first().message));
     }
 };
 

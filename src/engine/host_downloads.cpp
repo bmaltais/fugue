@@ -262,18 +262,25 @@ QString replacementNote(const HostDownload &item) {
 }
 
 QString unverifiedNote(const HostDownload &item) {
-    if (item.sameName)
-        return QStringLiteral("%1 runs its own %2 (%3), which you chose to use: it is not verified to be the workflow's file.")
-            .arg(item.host, item.hostFile, sizeText(item.hostSize));
+    if (item.sameName) // what is known of it: a size or a hash says it is another file; with neither, it is only not verified
+        return QStringLiteral("%1 runs its own %2 (%3), which you chose to use: %4")
+            .arg(item.host, item.hostFile, sizeText(item.hostSize),
+                 item.size > 0 && item.hostSize != item.size ? QStringLiteral("it is not the workflow's file (its size differs).")
+                 : !item.hostHash.isEmpty()                  ? QStringLiteral("it is not the workflow's file (its hash differs).")
+                                                             : QStringLiteral("it is not verified to be the workflow's file."));
     return QStringLiteral("%1 has %2 by name and size (%3) and has not verified it yet: it is hashing it to check it is the workflow's file.")
         .arg(item.host, item.hostFile, sizeText(item.hostSize));
 }
 
 QString differsNote(const SettledUse &settled) {
+    QString what = settled.dropped > 0 ? QStringLiteral("The %1 result(s) made with it were dropped.").arg(settled.dropped)
+                                       : QStringLiteral("No result made with it is kept.");
+    if (settled.frozenKept > 0)
+        what = (settled.dropped > 0 ? QStringLiteral("The %1 result(s) made with it were dropped; ").arg(settled.dropped) : QString())
+               + QStringLiteral("%1 frozen result(s) made with it are kept, because Fugue never removes a frozen result: unfreeze them to let them go.")
+                     .arg(settled.frozenKept);
     return QStringLiteral("%1 hashed %2: it is not the workflow's %3 (its hash differs). %4")
-        .arg(settled.host, settled.use.name, settled.use.model.isEmpty() ? QStringLiteral("file") : settled.use.model,
-             settled.dropped > 0 ? QStringLiteral("The %1 result(s) made with it were dropped.").arg(settled.dropped)
-                                 : QStringLiteral("Results made with it are not used again."));
+        .arg(settled.host, settled.use.name, settled.use.model.isEmpty() ? QStringLiteral("file") : settled.use.model, what);
 }
 
 QJsonObject HostDownload::toJson() const {
@@ -441,6 +448,7 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
             const bool alone = !lookup.readers.contains(baseHash) || lookup.readers.value(baseHash) == QStringList{need.host};
             item.hostFile = named->file.name;
             item.hostSize = named->file.size;
+            item.hostHash = named->file.handleHash();
             item.byName = named->kind == HostFileMatch::NameAndSize;
             item.sameName = !item.byName;
             item.present = item.byName;

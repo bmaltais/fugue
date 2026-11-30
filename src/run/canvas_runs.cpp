@@ -795,6 +795,11 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
     if (!m_tabOf.contains(run) && !late)
         return;
     const QString tab = late ? m_endedTabOf.value(run) : m_tabOf.value(run);
+    if (late) { // its tab may be closed: the warning then stays with the run (its events), and no tab entry is made for it
+        const QVariantList open = m_workflows->tabs();
+        if (!m_tabs.contains(tab) || std::none_of(open.cbegin(), open.cend(), [&](const QVariant &each) { return each.toMap().value("id").toString() == tab; }))
+            return;
+    }
     TabRuns &runs = m_tabs[tab];
     const QString path = event.value("node").toString();
 

@@ -102,7 +102,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7) and the pod's idle stop: the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that

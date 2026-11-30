@@ -21,7 +21,9 @@
 #include "engine/queue.h"
 #include "engine/document.h"
 #include "engine/json.h"
+#include "engine/host_models.h"
 #include "engine/remote_consent.h"
+#include "engine/run_targets.h"
 #include "engine/sweep.h"
 
 namespace fugue::cli {
@@ -207,7 +209,7 @@ Plan graphToRun(const Command &command, Context &context) {
 } // namespace
 
 Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonObject &document, const QString &file, bool first, Context &context,
-                                   const QJsonObject &allowRemote, const QStringList &alsoRead) {
+                                   const QJsonObject &allowRemote, const QStringList &alsoRead, const Errors &notes) {
     const Result<RunFolder> folder = RunFolder::create(context.runsRoot);
     if (!folder)
         return folder.errors();
@@ -231,6 +233,11 @@ Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonOb
         return written;
     }
     folder->queued(workflow);
+    if (!notes.isEmpty()) { // before the queue entry: the worker reads them when it starts
+        QJsonObject state = folder->state();
+        state.insert("notes", toJson(notes));
+        folder->writeState(state);
+    }
 
     const Queue queue(context.queueDir);
     if (!queue.enqueue(folder->id(), workflow, first)) {
@@ -275,6 +282,8 @@ Reply startRun(const Command &command, Context &context) {
     fetchMissing.offered = true;
     fetchMissing.allowed = command.has("fetch-missing");
     fetchMissing.useHostFiles = command.has("use-host-files");
+    Errors hostNotes; // what the run says on its nodes of the host files it reads by name (#814)
+    fetchMissing.notes = &hostNotes;
     Uses replacements;
     fetchMissing.replacements = &replacements;
     fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records
@@ -293,7 +302,7 @@ Reply startRun(const Command &command, Context &context) {
             return Reply::failure(ran.errors());
         ranDocument = changed.toJson();
     }
-    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote);
+    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote, {}, hostNotes);
     if (!folder)
         return Reply::failure(folder.errors());
 
@@ -306,7 +315,7 @@ Reply startRun(const Command &command, Context &context) {
         return reply;
     }
     Reply reply = Reply::success(QJsonObject{{"run", folder->id()}, {"status", runStatusName(RunStatus::Queued)}}, folder->id());
-    reply.errors = plan.notes; // warnings only
+    reply.errors = plan.notes + hostNotes; // warnings only
     return reply;
 }
 
@@ -424,6 +433,8 @@ int work(const QString &runId, Context &context) {
     collectGarbageIfDue(context, process);
     RunOptions options;
     options.warnings = providerProblems;
+    for (const QJsonValue &note : folder->state().value("notes").toArray()) // what `fugue run` found the run says of itself (startCompiledRun)
+        options.warnings << Error::fromJson(note.toObject());
     options.workflow = folder->state().value("workflow").toObject().value("path").toString();
     options.document = folder->workflow();
     options.roots = folder->roots();
@@ -431,6 +442,18 @@ int work(const QString &runId, Context &context) {
         const QList<ProviderInstance> instances = registeredInstances(context.registry);
         options.remoteAllowed = RemoteConsent().allowedNames(instances);
         options.remoteAllowed += RemoteConsent::matching(folder->remoteAllowed(), instances);
+    }
+    // An SSH host's helper lives only as long as this process's session (8.7): the files a run reads there by name and size are asked to be
+    // hashed from here too, so the host hashes them while the job runs (`fugue run`'s own ask ended with its process). #814
+    for (const ProviderInstance &instance : registeredInstances(context.registry)) {
+        if (!instance.enabled || instance.type != QLatin1String("ssh"))
+            continue;
+        QStringList names;
+        for (const UnverifiedUse &use : HostModelCache::shared().unverified(instance))
+            if (!names.contains(use.name))
+                names << use.name;
+        if (!names.isEmpty())
+            requestHostHashes(instance, names);
     }
     const RunOutcome outcome = runGraph(*graph, *folder, process.environment, options, &g_cancel);
     queue.remove(runId);

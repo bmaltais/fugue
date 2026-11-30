@@ -64,6 +64,9 @@ struct FetchMissing {
     QMap<QString, QStringList> readers; // filled by remoteConsentProblems: the hosts that read each model hash (modelReaders)
     // Tests: the kept lists and uses (default HostModelCache::shared()) and how hosts are asked to hash named files (default askHostsToHash).
     HostModelCache *hostModels = nullptr;
+    // Out: the run's warnings on its nodes (#814: model_unverified_on_host, model_other_size_on_host, model_hash_differs), for its output and
+    // the run itself. Null: they are said on the log instead.
+    Errors *notes = nullptr;
     std::function<void(const QMap<QString, QStringList> &names)> askToHash;
 };
 

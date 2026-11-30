@@ -105,23 +105,34 @@ HostFileMatch HostModelList::match(const QJsonObject &handle, qint64 size) const
         return found;
     }
     const QString name = handle.value(QStringLiteral("name")).toString();
+    const QString base = name.section(QLatin1Char('/'), -1);
     const HostModel *other = nullptr;
     const HostModel *differs = nullptr;
+    const HostModel *unhashed = nullptr;
+    int sameSize = 0; // the listed files of this file name and size, in any folder of any root
     for (const HostModel &model : models) {
+        if (size > 0 && model.size == size && model.name.section(QLatin1Char('/'), -1) == base)
+            ++sameSize;
         if (!namedLike(model, name))
             continue;
         if (size > 0 && model.size == size) {
-            if (model.sha256.isEmpty()) {
-                found.kind = HostFileMatch::NameAndSize;
-                found.file = model;
-                return found;
-            }
-            if (!differs)
+            if (model.sha256.isEmpty() && !unhashed)
+                unhashed = &model;
+            else if (!model.sha256.isEmpty() && !differs)
                 differs = &model;
         } else if (!other) {
             other = &model;
         }
     }
+    // Used at once only when that one file can be meant: with two of the name and size (two roots, two folders) the helper could load
+    // another than the one the host then hashes, so the person is asked instead.
+    if (unhashed && sameSize == 1) {
+        found.kind = HostFileMatch::NameAndSize;
+        found.file = *unhashed;
+        return found;
+    }
+    if (unhashed && !other)
+        other = unhashed;
     if (other) {
         found.kind = HostFileMatch::OtherSize;
         found.file = *other;
@@ -303,22 +314,52 @@ void writeUses(const QString &path, const QList<UnverifiedUse> &uses) {
         out.commit();
     }
 }
-constexpr int kMostUses = 64;
-constexpr qint64 kUseDays = 30; // a use whose file never got a hash (the host lost it) is forgotten after this long
+// A use names a file of the host's list, which holds at most kMostModels: one use per listed file and expected hash fits many times over. A
+// use that goes (this cap, or kUseDays with no hash) cannot be settled any more: its results are dropped then, as unverified for good.
+constexpr int kMostUses = 4 * kMostModels;
+constexpr qint64 kUseDays = ResultCache::kDroppedDays; // a use whose file never got a hash (the host lost it) is forgotten after this long
+// The same content: hex, with or without "sha256:", in any case (byHash's rule).
+bool sameHash(const QString &a, const QString &b) {
+    const auto hex = [](const QString &hash) { return hash.section(QLatin1Char(':'), -1).toLower(); };
+    return !a.isEmpty() && hex(a) == hex(b);
+}
+// The marks of `gone` that no use of `left` still holds.
+QStringList marksGone(const QString &host, const QList<UnverifiedUse> &gone, const QList<UnverifiedUse> &left) {
+    QStringList marks;
+    for (const UnverifiedUse &use : gone) {
+        const QString mark = use.mark(host);
+        if (!marks.contains(mark) && std::none_of(left.cbegin(), left.cend(), [&](const UnverifiedUse &kept) { return kept.mark(host) == mark; }))
+            marks << mark;
+    }
+    return marks;
+}
 } // namespace
 
 void HostModelCache::addUnverified(const ProviderInstance &instance, const UnverifiedUse &use) const {
-    QMutexLocker lock(&unverifiedMutex());
-    const QString path = unverifiedPathOf(instance);
-    QList<UnverifiedUse> uses = readUses(path);
-    uses.removeIf([&](const UnverifiedUse &kept) { return kept.name == use.name && kept.size == use.size && kept.expects == use.expects; });
-    UnverifiedUse added = use;
-    if (!added.since.isValid())
-        added.since = QDateTime::currentDateTimeUtc();
-    uses.append(added);
-    while (uses.size() > kMostUses)
-        uses.removeFirst();
-    writeUses(path, uses);
+    QList<UnverifiedUse> evicted;
+    QList<UnverifiedUse> uses;
+    {
+        QMutexLocker lock(&unverifiedMutex());
+        const QString path = unverifiedPathOf(instance);
+        uses = readUses(path);
+        uses.removeIf([&](const UnverifiedUse &kept) { return kept.name == use.name && kept.size == use.size && sameHash(kept.expects, use.expects); });
+        UnverifiedUse added = use;
+        if (!added.since.isValid())
+            added.since = QDateTime::currentDateTimeUtc();
+        uses.append(added);
+        while (uses.size() > kMostUses)
+            evicted.append(uses.takeFirst());
+        writeUses(path, uses);
+    }
+    dropForgotten(marksGone(instance.name, evicted, uses));
+}
+
+void HostModelCache::dropForgotten(const QStringList &marks) const {
+    if (marks.isEmpty())
+        return;
+    ResultCache results(m_resultsRoot.isEmpty() ? ResultCache::defaultRoot() : m_resultsRoot);
+    for (const QString &mark : marks)
+        results.dropMadeWith(mark);
 }
 
 QList<UnverifiedUse> HostModelCache::unverified(const ProviderInstance &instance) const {
@@ -335,6 +376,7 @@ void HostModelCache::settle(const ProviderInstance &instance, const HostModelLis
     if (!list.known() || !list.supported || !list.error.isEmpty())
         return;
     QList<SettledUse> settled;
+    QStringList forgotten;
     {
         QMutexLocker lock(&unverifiedMutex());
         const QString path = unverifiedPathOf(instance);
@@ -342,6 +384,7 @@ void HostModelCache::settle(const ProviderInstance &instance, const HostModelLis
         if (uses.isEmpty())
             return;
         QList<UnverifiedUse> left;
+        QList<UnverifiedUse> expired;
         const QDateTime now = QDateTime::currentDateTimeUtc();
         for (const UnverifiedUse &use : uses) {
             const auto file = std::find_if(list.models.cbegin(), list.models.cend(),
@@ -349,26 +392,32 @@ void HostModelCache::settle(const ProviderInstance &instance, const HostModelLis
             if (file == list.models.cend() || file->sha256.isEmpty()) {
                 if (!use.since.isValid() || use.since.daysTo(now) < kUseDays)
                     left.append(use);
+                else
+                    expired.append(use);
                 continue;
             }
             SettledUse done;
             done.host = instance.name;
             done.use = use;
             done.hash = file->handleHash();
-            done.matches = done.hash == use.expects;
+            done.matches = sameHash(done.hash, use.expects);
             settled.append(done);
         }
         writeUses(path, left);
+        forgotten = marksGone(instance.name, expired, left);
     }
+    dropForgotten(forgotten);
     if (settled.isEmpty())
         return;
     for (SettledUse &done : settled) {
         if (done.matches)
             continue;
         // Another file than the workflow's: what was made with it goes (its keys are never the pinned model's, but they are what a run
-        // reading the same name and size would find again).
+        // reading the same name and size would find again), and so does what is stored with it from now on (the tombstone).
         ResultCache results(m_resultsRoot.isEmpty() ? ResultCache::defaultRoot() : m_resultsRoot);
-        done.dropped = int(results.dropMadeWith(done.use.mark(instance.name)).size());
+        const ResultCache::Dropped dropped = results.dropMadeWith(done.use.mark(instance.name));
+        done.dropped = int(dropped.keys.size());
+        done.frozenKept = dropped.frozenKept;
     }
     QMutexLocker lock(&m_settledMutex);
     m_settled += settled;

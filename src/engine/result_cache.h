@@ -109,8 +109,17 @@ public:
     // `madeWith` marks a result made with a host's file that was not verified (#814, host_models.h hostFileMark): dropMadeWith() finds it.
     Result<Values> store(const QString &key, const QString &nodeType, const Values &outputs,
                          const QString &nodeDir, const UsedBy &by, FileHashes &hashes, const QStringList &madeWith = {});
-    // Removes every record made with the marked host file (it turned out not to be the workflow's), not a frozen one. Returns the keys.
-    QStringList dropMadeWith(const QString &mark);
+    // Removes every record made with the marked host file (it turned out not to be the workflow's, #814). A frozen one is kept and
+    // counted: a freeze is the person's, and Fugue never removes a frozen result (10.4). The mark stays dropped (a tombstone,
+    // dropped/<hash of the mark>, for kDroppedDays), so a record stored with it afterwards (a node that ended after the host's hash came
+    // back) is removed as it is written.
+    struct Dropped {
+        QStringList keys;
+        int frozenKept = 0;
+    };
+    Dropped dropMadeWith(const QString &mark);
+    bool isDropped(const QString &mark) const;
+    static constexpr int kDroppedDays = 30; // as long as Fugue keeps a use that waits for its hash (HostModelCache)
 
     // The outputs recorded under `key`, or nothing. A record whose file is
     // gone or no longer has the recorded content is a miss, and is removed.

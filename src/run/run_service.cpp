@@ -357,7 +357,7 @@ public:
         // What arrived during the check starts after this run, one by one from the event loop, never nested in this call.
         QTimer::singleShot(0, this, [this] { settleAfterCheck(); });
         // A host's file read by name and size that the check's lists showed hashed to another file (#814): said on this run's nodes that read it.
-        const auto hexOf = [](const QString &hash) { return hash.section(QLatin1Char(':'), -1); };
+        const auto hexOf = [](const QString &hash) { return hash.section(QLatin1Char(':'), -1).toLower(); }; // as byHash compares
         for (const SettledUse &settled : drainSettled())
             for (const HostModelNeed &need : std::as_const(lacking))
                 if (!settled.matches && need.host == settled.host
@@ -636,7 +636,11 @@ public:
                     warning.node = node;
                     errors.append(warning.toJson());
                 }
-                emit event(run.id, {{"event", "run.warnings"}, {"errors", errors}});
+                const QJsonObject late{{"event", "run.warnings"}, {"errors", errors}};
+                // Kept with the run (its events), so a window opened later shows it too (replay).
+                if (const Result<RunFolder> folder = RunFolder::open(m_context.runsRoot, run.id))
+                    folder->appendEvent(late);
+                emit event(run.id, late);
             }
         }
         return settled;
@@ -892,7 +896,7 @@ public:
         const Result<RunFolder> folder = RunFolder::open(m_context.runsRoot, id);
         if (!folder)
             return;
-        static const QStringList kinds{"node.done", "node.cached", "node.waiting", "node.skipped", "node.error", "run.done"};
+        static const QStringList kinds{"node.done", "node.cached", "node.waiting", "node.skipped", "node.error", "run.done", "run.warnings"};
         for (const QJsonObject &e : folder->events())
             if (kinds.contains(e.value("event").toString()))
                 emit event(id, withThumbnails(e));

@@ -22,6 +22,8 @@ Question {
     readonly property bool downloading: info.downloading === true
     // Nothing to fetch: every row is a host's own file of the model's name and another size, to use or not (#814).
     readonly property bool onlyUse: info.fetches === 0
+    // Some rows download and some ask to use the host's own file of the name: a heading for both.
+    readonly property bool someUse: models.some(m => m.same_name === true)
     readonly property real fraction: downloading && info.progress_total > 0 ? Math.min(1, info.progress_received / info.progress_total) : -1
     // The hosts that get models, for the heading: "gx10" or "gx10 and Pod".
     readonly property string hostsText: (info.hosts || []).join(", ")
@@ -49,6 +51,7 @@ Question {
             textFormat: Text.PlainText
             text: ask.downloading ? qsTr("Downloading to %1").arg(ask.hostsText)
                 : ask.canDownload && ask.onlyUse ? qsTr("Use the files %1 has?").arg(ask.hostsText)
+                : ask.canDownload && ask.someUse ? qsTr("%1 needs these models for this run").arg(ask.hostsText)
                 : ask.canDownload ? qsTr("%1 does not have these models").arg(ask.hostsText)
                 : qsTr("This run cannot start: %1 does not have these models").arg(ask.hostsText)
         }
@@ -139,6 +142,7 @@ Question {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             text: ask.canDownload && ask.onlyUse ? qsTr("The run reads the host's file, and its nodes say it is not the workflow's own.")
+                : ask.canDownload && ask.someUse ? qsTr("%1 downloads the others itself, and the run starts when they are all there.").arg(ask.hostsText)
                 : ask.canDownload ? qsTr("%1 downloads each file itself, and the run starts when they are all there.").arg(ask.hostsText)
                                   : qsTr("Put the missing files in the host's model folder, or choose another place to run (Run on).")
         }

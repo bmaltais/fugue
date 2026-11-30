@@ -172,7 +172,9 @@ jobs have finished (and while a queued job still has to read one of them: [Linke
   a file of the same name and another content is never used. A hash is computed once per (path,
   size, mtime) and kept in memory and in `model-hashes.json` under `$XDG_STATE_HOME/fugue/`
   (`~/.local/state/fugue/`), so a restart does not read a 10 GB file again. A handle without
-  `sha256` is taken by name as before. The roots are indexed at start and once more on a miss. A
+  `sha256` is taken by name as before, except that a `name` that is a listed file's exact relative path (what `models` lists)
+  is that file first, in the order of the roots (`src/model_pick.h`, #814): Fugue runs a job on a file it matched by name and
+  size before the host hashed it, and the job must read the very file the host is asked to hash. The roots are indexed at start and once more on a miss. A
   name with `..`, an absolute one or a malformed `sha256` is `input_invalid`; no file is
   `model_missing`, naming the file and the roots searched, or, when files had the name but not the
   content, listing them ("the sha256 differs"). Hashing can take a minute on first use, so a

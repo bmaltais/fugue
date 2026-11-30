@@ -117,6 +117,7 @@ struct SettledUse {
     QString hash;        // "sha256:<hex>", what the host found
     bool matches = false;
     int dropped = 0;     // the results made with it that were removed (when it does not match)
+    int frozenKept = 0;  // the frozen ones made with it, which are kept (a freeze is the person's: Fugue never removes one, 10.4)
 };
 
 class HostModelCache {
@@ -180,6 +181,8 @@ private:
     QString unverifiedPathOf(const ProviderInstance &instance) const;
     void keep(const ProviderInstance &instance, const HostModelList &list) const;
     void settle(const ProviderInstance &instance, const HostModelList &list) const;
+    // The results made with uses that can no longer be settled (evicted, or kept too long with no hash): dropped, as unverified for good.
+    void dropForgotten(const QStringList &marks) const;
 
     QString m_folder;
     QString m_resultsRoot;

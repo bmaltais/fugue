@@ -463,6 +463,10 @@ void askHostsToHash(const QList<ProviderInstance> &instances, const QMap<QString
     askHosts(instances, names.keys(), names, timeoutMs, make, nullptr, keepIn);
 }
 
+namespace {
+constexpr int kHashAskMs = 30000; // the host answers a request to hash at once (it hashes in the background)
+} // namespace
+
 void requestHostHashes(const ProviderInstance &instance, const QStringList &names, const std::function<void(bool answered)> &done,
                        const HostModelCache::Make &make, HostModelCache *keepIn) {
     HostModelCache *cache = keepIn ? keepIn : &HostModelCache::shared();
@@ -475,16 +479,30 @@ void requestHostHashes(const ProviderInstance &instance, const QStringList &name
         });
         return;
     }
-    // The provider lives as long as its request: the reply's callback holds it.
-    const std::shared_ptr<Provider> provider = made.value();
-    remote->listModels(true, names, [provider, cache, instance, done](const Result<QJsonObject> &answer) {
+    // The provider lives as long as its request, or until the wait for it ends: a host that never answers is given up after kHashAskMs,
+    // `done` is told once, and the provider goes (its request with it), so nothing is held for ever and the next ask may go.
+    struct Asked {
+        std::shared_ptr<Provider> provider;
+        std::function<void(bool)> done;
+        bool over = false;
+    };
+    const auto asked = std::make_shared<Asked>(Asked{made.value(), done, false});
+    const auto end = [asked](bool ok) {
+        if (asked->over)
+            return;
+        asked->over = true;
+        if (asked->done)
+            asked->done(ok);
+        QTimer::singleShot(0, [provider = std::move(asked->provider)] {}); // not from inside its own reply
+    };
+    remote->listModels(true, names, [asked, end, cache, instance](const Result<QJsonObject> &answer) {
+        if (asked->over)
+            return;
         if (answer)
             cache->record(instance, answer.value());
-        QTimer::singleShot(0, [done, ok = answer.ok(), provider] {
-            if (done)
-                done(ok);
-        });
+        QTimer::singleShot(0, [end, ok = answer.ok()] { end(ok); });
     });
+    QTimer::singleShot(kHashAskMs, [end] { end(false); });
 }
 
 Errors preRunRefusals(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const QList<ProviderInstance> &instances,

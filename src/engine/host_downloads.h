@@ -140,6 +140,7 @@ struct HostDownload {
     bool sameName = false;
     QString hostFile;
     qint64 hostSize = -1;
+    QString hostHash; // the host's hash of its file, when it has one (a sameName file hashed to another content)
     // The versions to choose among (the file the workflow names first); fewer than two: no choice. `variant` is the one chosen: the fields
     // above (model, hostName, size, source, sha256, replacement) are its.
     QList<DownloadVariant> variants;

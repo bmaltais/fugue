@@ -14,6 +14,7 @@
 
 #include <atomic>
 
+#include "engine/host_downloads.h"
 #include "engine/host_fetch.h"
 #include "engine/file_hashes.h"
 #include "engine/host_models.h"
@@ -24,6 +25,7 @@
 #include "engine/result_cache.h"
 #include "engine/run_targets.h"
 #include "fake_http.h"
+#include "../../helper/src/model_pick.h"
 #include "provider_support.h"
 
 using namespace fugue;
@@ -697,6 +699,102 @@ private slots:
                             {hostFileMark(standIn)}).ok());
         QVERIFY(cache.peek(keyOf(standIn), hashes).has_value());
         QVERIFY(!cache.peek(keyOf(pinned), hashes).has_value());
+    }
+
+    // #814 review: two listed files of one name and size (two roots, or two folders) are never used at once: the helper could load one and
+    // the host hash the other. The person is asked; and the helper reads a listed file's exact relative name first (model_pick.h), so a
+    // job reads the very file the host is asked to hash.
+    void twoFilesOfTheNameAndSizeAreAskedAboutAndTheHelperReadsTheListedOne() {
+        HostModelList list;
+        list.fetchedAt = QDateTime::currentDateTimeUtc();
+        HostModel first; // the first root's, hashed: another content of the same size
+        first.name = QStringLiteral("checkpoints/x.safetensors");
+        first.size = 2000;
+        first.sha256 = QString(64, 'd');
+        HostModel second; // the second root's, not hashed
+        second.name = QStringLiteral("x.safetensors");
+        second.size = 2000;
+        list.models = {first, second};
+        const QJsonObject handle{{"resource", "fugue/checkpoint"}, {"hash", "sha256:" + kHash}, {"name", "x.safetensors"}};
+        const HostFileMatch matched = list.match(handle, 2000);
+        QCOMPARE(matched.kind, HostFileMatch::OtherSize);
+        QCOMPARE(matched.file.name, QStringLiteral("x.safetensors"));
+        list.models = {second};
+        QCOMPARE(list.match(handle, 2000).kind, HostFileMatch::NameAndSize); // alone, it is used at once
+
+        // The helper's side: its files in the roots' order; the name the stand-in carries is the listed one.
+        struct File {
+            std::string rel;
+            std::uintmax_t size;
+            int root;
+        };
+        const std::vector<File> files{{"checkpoints/x.safetensors", 2000, 1}, {"x.safetensors", 2000, 2}};
+        const auto any = [](const File &) { return true; };
+        const File *read = fugue_helper::exactListed(files, "x.safetensors", 2000, any);
+        QVERIFY(read);
+        QCOMPARE(read->root, 2);
+        QCOMPARE(fugue_helper::exactListed(files, "checkpoints/x.safetensors", 2000, any)->root, 1);
+        QVERIFY(!fugue_helper::exactListed(files, "x.safetensors", 2001, any)); // another size: the usual search
+        QVERIFY(!fugue_helper::exactListed(files, "x.safetensors", std::nullopt, [](const File &f) { return f.root != 2; }));
+    }
+
+    // #814 review: a hash that differs arrives before the node stores its result (a small file): the mark stays dropped, so the record is not
+    // kept. A frozen result made with it is kept and the note says so. Hashes compare in any case. A use kept too long with no hash is
+    // forgotten, and its results go with it.
+    void aMarkDroppedBeforeTheStoreKeepsNothingAndAFrozenResultIsKeptAndSaid() {
+        const QString name = QStringLiteral("diffusion_models/small.safetensors");
+        answer(reply(QJsonArray{entry(name, 20, ""), entry("vae/old.safetensors", 30, "")}));
+        HostModelCache kept(m_dir.filePath(QStringLiteral("kept-race")));
+        const QString results = m_dir.filePath(QStringLiteral("results-race"));
+        kept.setResultsRoot(results);
+        ResultCache cache(results);
+        FileHashes hashes(m_dir.filePath(QStringLiteral("hashes-race.json")));
+        UnverifiedUse use;
+        use.name = name;
+        use.size = 20;
+        use.expects = "sha256:" + kHash.toUpper(); // a workflow may write its hash in capitals
+        use.model = QStringLiteral("small.safetensors");
+        kept.addUnverified(instance(), use);
+        const QString mark = use.mark("gx10");
+        QVERIFY(cache.store("sha256:" + QString(64, '4'), "fugue/x", {{"text", Value(QJsonValue("frozen"))}}, m_dir.path(), {}, hashes, {mark}).ok());
+        QVERIFY(cache.freeze("sha256:" + QString(64, '4')));
+        // The hash comes back first, and differs.
+        answer(reply(QJsonArray{entry(name, 20, QString(64, 'f')), entry("vae/old.safetensors", 30, "")}));
+        refreshed(kept);
+        const QList<SettledUse> settled = kept.takeSettled();
+        QCOMPARE(settled.size(), 1);
+        QVERIFY(!settled.first().matches);
+        QCOMPARE(settled.first().frozenKept, 1);
+        QVERIFY(cache.contains("sha256:" + QString(64, '4')));
+        QVERIFY2(differsNote(settled.first()).contains("frozen result(s) made with it are kept"), qPrintable(differsNote(settled.first())));
+        // Then the node ends and stores: not kept.
+        QVERIFY(cache.store("sha256:" + QString(64, '5'), "fugue/x", {{"text", Value(QJsonValue("late"))}}, m_dir.path(), {}, hashes, {mark}).ok());
+        QVERIFY(!cache.contains("sha256:" + QString(64, '5')));
+        QVERIFY(cache.isDropped(mark));
+
+        // The same hash in another case matches.
+        const QString vae = QStringLiteral("vae/old.safetensors");
+        use.name = vae;
+        use.size = 30;
+        use.expects = "sha256:" + kHash.toUpper();
+        kept.addUnverified(instance(), use);
+        answer(reply(QJsonArray{entry(name, 20, QString(64, 'f')), entry(vae, 30, kHash)}));
+        refreshed(kept);
+        const QList<SettledUse> verified = kept.takeSettled();
+        QCOMPARE(verified.size(), 1);
+        QVERIFY(verified.first().matches);
+
+        // A use that waited longer than its time with no hash is forgotten, and its results dropped.
+        const QString lost = QStringLiteral("diffusion_models/lost.safetensors");
+        answer(reply(QJsonArray{entry(lost, 40, "")}));
+        use.name = lost;
+        use.size = 40;
+        use.since = QDateTime::currentDateTimeUtc().addDays(-ResultCache::kDroppedDays - 1);
+        kept.addUnverified(instance(), use);
+        QVERIFY(cache.store("sha256:" + QString(64, '6'), "fugue/x", {{"text", Value(QJsonValue("old"))}}, m_dir.path(), {}, hashes, {use.mark("gx10")}).ok());
+        refreshed(kept);
+        QVERIFY(kept.unverified(instance()).isEmpty());
+        QVERIFY(!cache.contains("sha256:" + QString(64, '6')));
     }
 };
 
