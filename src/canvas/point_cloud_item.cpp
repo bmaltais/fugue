@@ -16,10 +16,9 @@ using namespace fugue;
 
 namespace {
 
-// Depth range of the view, in pivot depths: nearer than this is behind the camera for the render too (a point at
-// the camera's own place says nothing), further is the sky.
-constexpr double kNear = 0.02;
-constexpr double kFar = 200;
+// The depth range of the view is the render's (view3d::kNear, kFar).
+using view3d::kFar;
+using view3d::kNear;
 constexpr float kMaxPointSize = 64;
 // The old viewer's damping: 0.15 of the way a 60 Hz frame.
 constexpr double kDamping = 0.15;
@@ -103,7 +102,7 @@ public:
             for (int i = 0; i < 16; ++i)
                 values[i] = float(m[size_t(i)]);
             const QMatrix4x4 mvp = m_rhi->clipSpaceCorrMatrix() * QMatrix4x4(values); // row-major in
-            const float size[2] = {float(m_camera.lens * pixels.width() / source.width * m_scale), kMaxPointSize};
+            const float size[2] = {float(m_camera.lens * source.spacing * pixels.width() / source.width * m_scale), kMaxPointSize};
             updates->updateDynamicBuffer(m_uniforms.get(), 0, 64, mvp.constData());
             updates->updateDynamicBuffer(m_uniforms.get(), 64, 8, size);
         }
@@ -151,16 +150,21 @@ std::shared_ptr<PointVertices> PointCloudView::load(const QString &path) {
         return out;
     }
     out->source = cloud.source;
-    out->count = cloud.count();
-    out->data.resize(out->count * 4);
-    for (std::size_t i = 0; i < out->count; ++i) {
-        std::memcpy(&out->data[i * 4], &cloud.xyz[i * 3], 3 * sizeof(float));
+    out->data.resize(cloud.count() * 4);
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < cloud.count(); ++i) {
+        if (!cloud.confidence.empty() && !(cloud.confidence[i] > 0))
+            continue; // a point its maker could not place (the render leaves it out too)
+        const std::size_t at = kept++;
+        std::memcpy(&out->data[at * 4], &cloud.xyz[i * 3], 3 * sizeof(float));
         const quint32 rgba = quint32(cloud.rgb[i * 3]) | quint32(cloud.rgb[i * 3 + 1]) << 8 | quint32(cloud.rgb[i * 3 + 2]) << 16 | 0xffu << 24;
         unsigned char bytes[4];
         for (int b = 0; b < 4; ++b) // in memory r, g, b, a whatever the host's byte order
             bytes[b] = static_cast<unsigned char>(rgba >> (8 * b));
-        std::memcpy(&out->data[i * 4 + 3], bytes, 4);
+        std::memcpy(&out->data[at * 4 + 3], bytes, 4);
     }
+    out->count = kept;
+    out->data.resize(kept * 4);
     return out;
 }
 

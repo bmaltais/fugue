@@ -91,7 +91,7 @@ private:
     view3d::Camera m_camera; // the node's
     view3d::Camera m_shown;  // the one drawn: the node's, or on its way there
     bool m_smooth = true;
-    qreal m_pointScale = 1.15;
+    qreal m_pointScale = view3d::kPointScale;
     QElapsedTimer m_clock;
     QTimer m_easing;
     std::shared_ptr<const PointVertices> m_points;

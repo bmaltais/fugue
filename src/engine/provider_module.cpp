@@ -110,7 +110,7 @@ QList<ProviderModule> builtinProviderModules() {
     helper.transport = QStringLiteral("builtin"); // its program is found by helperProgram()
     helper.capabilities = {QStringLiteral("text.encode"), QStringLiteral("latent.sample"),
                            QStringLiteral("latent.decode"), QStringLiteral("latent.encode"),
-                           QStringLiteral("image.upscale"), QStringLiteral("image.restore")};
+                           QStringLiteral("image.upscale"), QStringLiteral("image.restore"), QStringLiteral("image.reconstruct")};
     ProviderModule fal;
     fal.id = QStringLiteral("fal");
     fal.version = QStringLiteral("1");

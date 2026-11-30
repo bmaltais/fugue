@@ -28,6 +28,10 @@ struct Source {
     double cx = 0; // principal point, in pixels
     double cy = 0;
     double pivot = 1; // the depth of the middle of the picture (> 0): the orbit's centre is (0, 0, pivot)
+    // Photo pixels between neighbouring points: 1 for a point a pixel, more for a cloud made on a coarser grid (the
+    // helper's VGGT cloud is 518 points on the longer side); points are drawn this much bigger. Not in the file:
+    // points::read works it out from the count.
+    double spacing = 1;
     bool valid() const { return width > 0 && height > 0 && fx > 0 && fy > 0 && pivot > 0; }
 };
 
@@ -47,6 +51,13 @@ struct Camera {
     }
     bool operator!=(const Camera &o) const { return !(*this == o); }
 };
+
+// How the view is drawn, the same on the face and in the render: a point's square is pointSize() times this (it
+// closes the cracks a moved view opens between neighbours), and only points nearer than kFar and further than kNear
+// pivot depths in front of the camera are drawn (a point at the camera's own place says nothing; further is the sky).
+constexpr double kPointScale = 1.15;
+constexpr double kNear = 0.02;
+constexpr double kFar = 200;
 
 // The range each number may take (the node's input limits); azimuth and roll also wrap into (-180, 180].
 struct Limits {
@@ -96,8 +107,9 @@ Vec3 unproject(const Source &source, double u, double v, double z);
 // correction (QRhi::clipSpaceCorrMatrix) goes on top. x_ndc = 2 (u + 0.5) / width - 1, y_ndc = 1 - 2 (v + 0.5) / height.
 std::array<double, 16> clipMatrix(const Camera &camera, const Source &source, double near, double far);
 
-// What a point drawn as a disc must measure on screen to cover the photo's pixel it came from, for a point at
-// source depth `sourceZ` seen at view depth `viewZ`, in pixels of a frame `frameWidth` pixels wide.
+// What a point drawn as a square must measure on screen to cover the photo's pixels it came from (Source::spacing of
+// them a side), for a point at source depth `sourceZ` seen at view depth `viewZ`, in pixels of a frame `frameWidth`
+// pixels wide.
 double pointSize(const Camera &camera, const Source &source, double sourceZ, double viewZ, double frameWidth);
 
 // Azimuth and roll wrapped into (-180, 180], then every number held inside the limits.

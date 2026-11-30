@@ -436,15 +436,55 @@ QJsonObject companionTokenizer(const QString &diffusionFile) {
 
 namespace {
 
-// `models` and the companion files of the diffusion models among them that are on this machine: the tokenizer of a MOSS Image model,
-// with its source and size from the catalog, so Get ready offers it like a model file of the workflow.
+QJsonObject companionIn(const ModelCatalog &catalog, const QJsonObject &handle) {
+    const QString hash = handle.value(QStringLiteral("hash")).toString();
+    if (!hash.startsWith(QLatin1String("sha256:")))
+        return {};
+    for (const CatalogModel &model : catalog.all()) {
+        if (model.companion.isEmpty() || QStringLiteral("sha256:") + model.sha256 != hash)
+            continue;
+        const CatalogModel *companion = catalog.find(model.companion);
+        if (!companion)
+            return {};
+        QJsonObject out = companion->handle();
+        out.insert(QStringLiteral("source"), companion->url);
+        out.insert(QStringLiteral("size"), double(companion->size));
+        return out;
+    }
+    return {};
+}
+
+} // namespace
+
+QJsonObject catalogCompanion(const QJsonObject &handle) {
+    const QString hash = handle.value(QStringLiteral("hash")).toString();
+    if (!hash.startsWith(QLatin1String("sha256:")))
+        return {};
+    return companionIn(ModelCatalog::load(), handle);
+}
+
+namespace {
+
+// `models` and the companion files of the models among them: the tokenizer of a MOSS Image model on this machine, and the companion
+// a catalog entry names (the weights of VGGT's graph), with their source and size from the catalog, so Get ready offers them like
+// model files of the workflow.
 QJsonArray withCompanions(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes) {
     QJsonArray out = models;
     QSet<QString> listed;
     for (const QJsonValue entry : models)
         listed.insert(entry.toObject().value(QStringLiteral("hash")).toString());
+    std::optional<ModelCatalog> catalog; // read once, at the first model with a sha256 hash
     for (const QJsonValue entry : models) {
         const QJsonObject handle = entry.toObject();
+        if (!catalog && handle.value(QStringLiteral("hash")).toString().startsWith(QLatin1String("sha256:")))
+            catalog = ModelCatalog::load();
+        if (const QJsonObject companion = catalog ? companionIn(*catalog, handle) : QJsonObject(); !companion.isEmpty()) {
+            const QString hash = companion.value(QStringLiteral("hash")).toString();
+            if (!listed.contains(hash)) {
+                listed.insert(hash);
+                out.append(companion);
+            }
+        }
         const QString resource = handle.value(QStringLiteral("resource")).toString();
         if (resource != QLatin1String("fugue/diffusion-model") && resource != QLatin1String("fugue/model"))
             continue;

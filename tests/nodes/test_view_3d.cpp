@@ -1,0 +1,215 @@
+// 3D View (spec 14.6): what the node asks the helper's image.reconstruct for, what it makes of the cloud that comes
+// back (the view, its blank areas, the cloud itself), and the kept cloud that lets a new camera draw with no job.
+// No model runs: the helper's job is driven through the kernel's request and outputs; the drawing is
+// test_view_render.cpp's.
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "engine/file_hashes.h"
+#include "engine/media.h"
+#include "engine/model_library.h"
+#include "engine/paths.h"
+#include "engine/points_file.h"
+#include "engine/registry.h"
+#include "engine/vips.h"
+#include "nodes/builtin.h"
+#include "nodes/kernels.h"
+
+#include <vips/vips8>
+
+using namespace fugue;
+
+namespace {
+
+// The catalog's VGGT graph and weights (src/catalog/vggt-models.json).
+const QString kGraphHash = QStringLiteral("sha256:11cd925f23b9796a863e02dbfb17f5fc037a89430ad94f5a6fc19d6512b1c599");
+const QString kWeightsHash = QStringLiteral("sha256:1054d341b8dee016dc7a2b1c2f1515d138d567472a4cbef4971b546f2cc3cce9");
+
+} // namespace
+
+class TestView3d : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    Registry m_registry;
+    Kernels m_kernels;
+    FileHashes m_hashes{m_dir.filePath("hashes.json")};
+    int m_runs = 0;
+
+    NodeContext context(Values inputs) {
+        const NodeType *type = m_registry.nodeType("fugue/view-3d");
+        for (const InputSpec &spec : type->inputs)
+            if (!inputs.contains(spec.name) && !spec.defaultValue.isUndefined())
+                inputs.insert(spec.name, Value(spec.defaultValue));
+        NodeContext c;
+        c.node = QStringLiteral("view");
+        c.type = type;
+        c.inputs = inputs;
+        c.workDir = m_dir.filePath(QString("work%1").arg(++m_runs));
+        QDir().mkpath(c.workDir);
+        c.hashes = &m_hashes;
+        c.registry = &m_registry;
+        return c;
+    }
+    // A file in the vggt folder, its hash remembered as `hash` (the content does not matter to the node).
+    QString modelFile(const QString &name, const QString &hash) {
+        const QString path = dataDir() + "/models/vggt/" + name;
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write("onnx") != 4)
+            qFatal("cannot write %s", qPrintable(path));
+        file.close();
+        m_hashes.remember(path, hash);
+        return path;
+    }
+    QJsonObject model() {
+        modelFile("vggt_fp16.onnx", kGraphHash);
+        return QJsonObject{{"resource", "fugue/vggt-model"}, {"hash", kGraphHash}, {"name", "vggt_fp16.onnx"}};
+    }
+    // A photo file of `format` (png or jpg), probed as a run gives it to the node (with its hash).
+    MediaHandle photo(const QString &format, int value = 90) {
+        const QString path = m_dir.filePath(QString("photo%1.%2").arg(++m_runs).arg(format));
+        (vips::VImage::black(32, 16, vips::VImage::option()->set("bands", 3)) + value).cast(VIPS_FORMAT_UCHAR).write_to_file(QFile::encodeName(path).constData());
+        return MediaHandle::probe(MediaType::Image, path, m_hashes).value();
+    }
+    Selection selection(bool shares = true) {
+        Selection chosen;
+        chosen.instance = QStringLiteral("local");
+        chosen.engine = QStringLiteral("fugue-helper");
+        chosen.model.status = ModelStatus::Ready;
+        chosen.sharesFilesystem = shares;
+        return chosen;
+    }
+    ProviderKernel &kernel() { return *m_kernels.provider("fugue/view-3d"); }
+    // What the helper would write: a flat wall filling the 32 x 16 photo, a point every 2 pixels (as VGGT's grid is
+    // coarser than the photo), into the job's folder as points.ply.
+    JobResult helperResult(const NodeContext &c) {
+        points::Cloud cloud;
+        cloud.source = view3d::Source{32, 16, 30, 30, 15.5, 7.5, 2.0};
+        for (int v = 0; v < 16; v += 2)
+            for (int u = 0; u < 32; u += 2) {
+                const view3d::Vec3 p = view3d::unproject(cloud.source, u + 0.5, v + 0.5, 2.0);
+                cloud.xyz.insert(cloud.xyz.end(), {float(p[0]), float(p[1]), float(p[2])});
+                cloud.rgb.insert(cloud.rgb.end(), {200, 100, 50});
+            }
+        const QString path = QDir(c.workDir).filePath("points.ply");
+        std::string error;
+        if (!points::write(path.toStdString(), cloud, &error))
+            qFatal("%s", error.c_str());
+        JobResult job;
+        job.outputs = QJsonObject{{"points", QJsonObject{{"path", path}}}};
+        return job;
+    }
+
+private slots:
+    void initTestCase() {
+        initVips();
+        nodes::addBuiltinNodeTypes(m_registry);
+        nodes::addBuiltinKernels(m_kernels);
+        modelFile("vggt_fp16.onnx_data", kWeightsHash);
+    }
+
+    void asksTheHelperToReconstructThePhotoWithTheModel() {
+        QCOMPARE(kernel().requirement(*m_registry.nodeType("fugue/view-3d"), {}).capability, QString("image.reconstruct"));
+        const MediaHandle png = photo("png");
+        NodeContext c = context({{"image", Value(png)}, {"model", Value(model())}});
+        const Result<JobRequest> r = kernel().request(c, selection());
+        QVERIFY2(r.ok(), qPrintable(r.errors().value(0).message));
+        QCOMPARE(r->capability, QString("image.reconstruct"));
+        QCOMPARE(r->params.value("context").toObject().value("model_path").toString(), dataDir() + "/models/vggt/vggt_fp16.onnx");
+        QCOMPARE(r->inputs.value("image").toObject().value("path").toString(), png.path()); // a PNG as it is
+        // Another format is written as a PNG the helper reads; a paired host gets the model's handle to find.
+        NodeContext jpeg = context({{"image", Value(photo("jpg"))}, {"model", Value(model())}});
+        const Result<JobRequest> j = kernel().request(jpeg, selection(false));
+        QVERIFY(j.ok());
+        QCOMPARE(j->inputs.value("image").toObject().value("path").toString(), QDir(jpeg.workDir).filePath("photo.png"));
+        QVERIFY(QFile::exists(QDir(jpeg.workDir).filePath("photo.png")));
+        QCOMPARE(j->params.value("context").toObject().value("model_path").toObject().value("sha256").toString(), kGraphHash);
+    }
+
+    void theWeightsMissingBesideTheGraphAreSaidBeforeAnything() {
+        QFile::rename(dataDir() + "/models/vggt/vggt_fp16.onnx_data", dataDir() + "/models/vggt.away");
+        NodeContext c = context({{"image", Value(photo("png", 91))}, {"model", Value(model())}});
+        const Result<JobRequest> r = kernel().request(c, selection());
+        const Errors checked = kernel().check(c);
+        QFile::rename(dataDir() + "/models/vggt.away", dataDir() + "/models/vggt/vggt_fp16.onnx_data");
+        QVERIFY(!r.ok());
+        QCOMPARE(r.errors().value(0).code, QString("model_missing"));
+        QCOMPARE(r.errors().value(0).input, QString("model"));
+        QVERIFY2(r.errors().value(0).message.contains("vggt_fp16.onnx_data"), qPrintable(r.errors().value(0).message));
+        QCOMPARE(checked.value(0).code, QString("model_missing"));
+        QVERIFY(kernel().check(c).isEmpty()); // back beside it
+        // Get ready lists the weights with the graph: the catalog's companion.
+        const QJsonObject companion = catalogCompanion(model());
+        QCOMPARE(companion.value("hash").toString(), kWeightsHash);
+        QCOMPARE(companion.value("resource").toString(), QString("fugue/vggt-weights"));
+        QVERIFY(companion.value("source").toString().endsWith("/vggt_fp16.onnx_data"));
+    }
+
+    void drawsTheViewItsBlankAreasAndPutsOutTheCloud() {
+        NodeContext c = context({{"image", Value(photo("png", 92))}, {"model", Value(model())}});
+        c.inputs.insert("azimuth", Value(25.0));
+        QVERIFY(kernel().request(c, selection()).ok());
+        const Result<Values> out = kernel().outputs(c, selection(), helperResult(c));
+        QVERIFY2(out.ok(), qPrintable(out.errors().value(0).message));
+        const QJsonObject points = out->value("points").json().toObject();
+        QCOMPARE(points.value("data").toString(), QString("fugue/points"));
+        QCOMPARE(points.value("path").toString(), QDir(c.workDir).filePath("points.ply"));
+        // The photo's size (under a megapixel); turned, the wall leaves a blank at one side, black in the view and white in
+        // the mask, and the wall in the middle keeps its colour.
+        const vips::VImage view = out->value("view").media().image().value();
+        const vips::VImage mask = out->value("mask").media().image().value();
+        QCOMPARE(view.width(), 32);
+        QCOMPARE(view.height(), 16);
+        QCOMPARE(mask.bands(), 1);
+        const double scale = view.format() == VIPS_FORMAT_UCHAR ? 1.0 : 255.0;
+        QVERIFY(mask.max() * scale > 254);
+        QVERIFY(mask.min() * scale < 1);
+        QVERIFY(std::abs(view.extract_area(14, 6, 4, 4)[0].avg() * scale - 200) < 2);
+        // With the neutral camera the photo comes back whole: nothing blank.
+        NodeContext neutral = context({{"image", Value(photo("png", 92))}, {"model", Value(model())}});
+        QCOMPARE(kernel().request(neutral, selection()).value().capability, QString()); // the same photo: kept
+        const Result<Values> whole = kernel().outputs(neutral, selection(), JobResult{});
+        QVERIFY(whole.ok());
+        QCOMPARE(whole->value("mask").media().image().value().max(), 0.0);
+    }
+
+    void aNewCameraOnTheSamePhotoAndModelAsksForNoJob() {
+        const MediaHandle image = photo("png", 93);
+        NodeContext first = context({{"image", Value(image)}, {"model", Value(model())}});
+        QCOMPARE(kernel().request(first, selection()).value().capability, QString("image.reconstruct"));
+        QVERIFY(kernel().outputs(first, selection(), helperResult(first)).ok());
+        NodeContext moved = context({{"image", Value(image)}, {"model", Value(model())}});
+        moved.inputs.insert("elevation", Value(10.0));
+        const Result<JobRequest> again = kernel().request(moved, selection());
+        QVERIFY(again.ok());
+        QVERIFY(again->capability.isEmpty()); // no job: the kept cloud is copied in and drawn
+        QVERIFY(QFile::exists(QDir(moved.workDir).filePath("points.ply")));
+        const Result<Values> out = kernel().outputs(moved, selection(), JobResult({}, {}, QJsonObject{{"seconds", 0.0}}));
+        QVERIFY2(out.ok(), qPrintable(out.errors().value(0).message));
+        // Another photo is not served from it.
+        NodeContext other = context({{"image", Value(photo("png", 94))}, {"model", Value(model())}});
+        QCOMPARE(kernel().request(other, selection()).value().capability, QString("image.reconstruct"));
+    }
+
+    void smoothFillsTheBlankAreasButTheMaskIsTheSame() {
+        const MediaHandle image = photo("png", 95);
+        Values in{{"image", Value(image)}, {"model", Value(model())}, {"azimuth", Value(30.0)}};
+        NodeContext black = context(in);
+        QVERIFY(kernel().request(black, selection()).ok());
+        const Result<Values> a = kernel().outputs(black, selection(), helperResult(black));
+        in.insert("blank_areas", Value(QStringLiteral("smooth")));
+        NodeContext smooth = context(in);
+        QVERIFY(kernel().request(smooth, selection()).value().capability.isEmpty());
+        const Result<Values> b = kernel().outputs(smooth, selection(), JobResult{});
+        QVERIFY(a.ok() && b.ok());
+        QCOMPARE(a->value("mask").media().image().value().avg(), b->value("mask").media().image().value().avg());
+        QVERIFY(b->value("view").media().image().value().avg() > a->value("view").media().image().value().avg());
+    }
+};
+
+QTEST_GUILESS_MAIN(TestView3d)
+#include "test_view_3d.moc"

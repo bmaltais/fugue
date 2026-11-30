@@ -71,6 +71,11 @@ struct MissingModel {
 // `diffusionFile` when its shape says it needs it (`ModelShape::needsQwen35Tokenizer`), else an empty object.
 QJsonObject companionTokenizer(const QString &diffusionFile);
 
+// The file a catalog model needs beside it (CatalogModel::companion: the weights of VGGT's ONNX graph), for the model
+// `handle` names: the companion's handle with its `source` and `size` from the catalog, or an empty object when the
+// catalog has no entry of that hash with a companion. Read from the catalog alone: no file is read.
+QJsonObject catalogCompanion(const QJsonObject &handle);
+
 class ModelLibrary {
 public:
     // How far resolve() may go to tell a handle's file.
@@ -173,7 +178,7 @@ public:
     void setHostHaving(HostHaving hostHaving) { m_hostHaving = std::move(hostHaving); }
 
     // The models `document` names (Document::models()) that are not here, in its order, then the companion files of its models
-    // (the Qwen3.5 tokenizer of a MOSS Image model, with the catalog's source and size). A check:
+    // (the Qwen3.5 tokenizer of a MOSS Image model, a catalog model's catalogCompanion, with the catalog's source and size). A check:
     // it reads no model file (Hashing::RememberedOnly).
     QList<MissingModel> missing(const Document &document, FileHashes &hashes) const;
     // The same for a list in Document::models()'s form (a template's).

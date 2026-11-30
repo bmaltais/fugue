@@ -48,6 +48,10 @@ struct CatalogModel {
     QString author;
     QString source;       // the page it is hosted on, for a person to read
     QStringList tags;
+    // The id of another entry whose file this one needs beside it in the same folder and a person never picks (a
+    // companion, such as the weights an ONNX graph names): Get ready lists it with this model and the picker fetches
+    // it with this one. Empty for most.
+    QString companion;
 
     // The handle that names it once it is on disk (2.5): {resource, hash: "sha256:…", name}.
     QJsonObject handle() const;

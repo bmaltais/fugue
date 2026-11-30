@@ -102,7 +102,8 @@
     "vae-decode",
     "vae-decode-video",
     "vae-encode",
-    "vae-encode-video"
+    "vae-encode-video",
+    "view-3d"
   ],
   "types": [
     {
@@ -291,6 +292,30 @@
       "version": 1,
       "kind": "data",
       "name": "Point cloud"
+    },
+    {
+      "id": "fugue/vggt-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "VGGT model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "vggt"
+      ]
+    },
+    {
+      "id": "fugue/vggt-weights",
+      "version": 1,
+      "kind": "resource",
+      "name": "VGGT weights",
+      "extensions": [
+        ".onnx_data"
+      ],
+      "folders": [
+        "vggt"
+      ]
     }
   ]
 }

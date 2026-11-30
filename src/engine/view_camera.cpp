@@ -111,7 +111,7 @@ std::array<double, 16> clipMatrix(const Camera &camera, const Source &source, do
 double pointSize(const Camera &camera, const Source &source, double sourceZ, double viewZ, double frameWidth) {
     if (viewZ <= 0 || source.width <= 0)
         return 0;
-    return sourceZ * camera.lens * (frameWidth / source.width) / viewZ;
+    return sourceZ * camera.lens * source.spacing * (frameWidth / source.width) / viewZ;
 }
 
 Camera clamped(const Camera &camera, const Limits &limits) {

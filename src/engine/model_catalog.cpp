@@ -97,6 +97,7 @@ ModelCatalog ModelCatalog::parse(const QByteArray &json, const QString &what) {
         model.source = text(entry, "source");
         for (const QJsonValue &tag : entry.value("tags").toArray())
             model.tags << tag.toString();
+        model.companion = text(entry, "companion").toLower();
         QString why;
         if (model.id.isEmpty() || model.resource.isEmpty() || model.title.isEmpty())
             why = QStringLiteral("it needs an id, a resource and a title");

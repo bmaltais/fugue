@@ -1559,9 +1559,20 @@ QString WidgetEdit::downloadCatalogModel(const QString &node, const QString &inp
     const Result<DownloadTarget> planned = planCatalogDownload(library(), *model, t.spec->type.type);
     if (!planned)
         return planned.error().message;
+    QList<DownloadTarget> targets{planned.value()};
+    // A file the model needs beside it (CatalogModel::companion, the weights of an ONNX graph) comes with it, into its folder,
+    // unless it is here already.
+    if (const CatalogModel *companion = model->companion.isEmpty() ? nullptr : m_catalog.find(model->companion)) {
+        if (!library().resolve(companion->handle(), hashes(), ModelLibrary::Hashing::RememberedOnly)) {
+            const Result<DownloadTarget> beside = planCatalogDownload(library(), *companion, t.spec->type.type);
+            if (!beside)
+                return beside.error().message;
+            targets.append(beside.value());
+        }
+    }
     m_downloading.append(Download{m_canvas->scopePath(), node, input, planned->path, model->resource, model->file,
                                   QStringLiteral("sha256:") + model->sha256});
-    m_downloads->add({planned.value()}, QStringLiteral("pick"));
+    m_downloads->add(targets, QStringLiteral("pick"));
     return {};
 }
 

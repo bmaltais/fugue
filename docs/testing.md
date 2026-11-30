@@ -47,7 +47,7 @@ window as a person does, without touching the desktop, use `bin/look-shot <out.p
 <fugue arguments>`: it runs Fugue in a hidden (headless) sway session on the real GPU, takes the picture with grim
 and stops both (a scratch `FUGUE_HOME` or a temporary home; never the owner's store). A test that needs the GPU
 itself (offscreen has no OpenGL) is skipped unless `FUGUE_GPU_SHOT` names a folder for its pictures; `bin/gpu-shot
-<test> [folder]` runs it in the same kind of hidden session (`test_viewport_gpu`: the 3D view's points, spec 14.6).
+<test> [folder]` runs it in the same kind of hidden session (`test_viewport_gpu`: the 3D view's points, spec 14.6; `test_viewport_face_gpu`: the 3D View node's face in the window, a real cloud with `FUGUE_GPU_SHOT_CLOUD`).
 
 `bin/build` and `bin/test` share one machine-wide lock, so only one big build or run happens at a time.
 A new build folder uses Ninja and lld when they are installed (a folder made with Make keeps Make; delete

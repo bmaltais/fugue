@@ -1,0 +1,42 @@
+{
+  "catalog": 1,
+  "models": [
+    {
+      "id": "vggt-1b-fp16-onnx",
+      "resource": "fugue/vggt-model",
+      "title": "VGGT 1B (fp16, ONNX)",
+      "description": "3D View's photo to 3D: the depth and the camera of one picture. Comes with its weights (2.4 GB, vggt_fp16.onnx_data), kept beside it. Non-commercial.",
+      "file": "vggt_fp16.onnx",
+      "url": "https://huggingface.co/akretz/VGGT-1B-onnx/resolve/9d8057a9b97dd0892c5abe09e8c506fa65085415/vggt_fp16.onnx",
+      "size": 4429215,
+      "sha256": "11cd925f23b9796a863e02dbfb17f5fc037a89430ad94f5a6fc19d6512b1c599",
+      "companion": "vggt-1b-fp16-onnx-data",
+      "architecture": "VGGT 1B (DINOv2 aggregator, camera and DPT depth heads)",
+      "license": "CC-BY-NC-4.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "commercial": false,
+      "attribution": true,
+      "author": "Meta AI and Oxford VGG (VGGT); ONNX export by Adrian Kretz",
+      "source": "https://huggingface.co/akretz/VGGT-1B-onnx",
+      "tags": ["vggt", "3d", "depth", "camera", "onnx"]
+    },
+    {
+      "id": "vggt-1b-fp16-onnx-data",
+      "resource": "fugue/vggt-weights",
+      "title": "VGGT 1B weights (fp16, ONNX)",
+      "description": "The weights of VGGT 1B's ONNX graph (vggt_fp16.onnx), which read them from beside it; downloaded with it.",
+      "file": "vggt_fp16.onnx_data",
+      "url": "https://huggingface.co/akretz/VGGT-1B-onnx/resolve/9d8057a9b97dd0892c5abe09e8c506fa65085415/vggt_fp16.onnx_data",
+      "size": 2385071170,
+      "sha256": "1054d341b8dee016dc7a2b1c2f1515d138d567472a4cbef4971b546f2cc3cce9",
+      "architecture": "VGGT 1B, the external weights of its ONNX graph",
+      "license": "CC-BY-NC-4.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "commercial": false,
+      "attribution": true,
+      "author": "Meta AI and Oxford VGG (VGGT); ONNX export by Adrian Kretz",
+      "source": "https://huggingface.co/akretz/VGGT-1B-onnx",
+      "tags": ["vggt", "3d", "onnx"]
+    }
+  ]
+}

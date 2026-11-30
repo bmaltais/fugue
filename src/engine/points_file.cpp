@@ -16,12 +16,15 @@ bool fail(std::string *error, const std::string &message) {
     return false;
 }
 
-// The header's lines in order, up to and with end_header; `offset` is where the data starts.
+// The header's lines in order, up to and with end_header; `offset` is where the data starts. A header longer than
+// 64 lines or 64 KB is not one of ours.
 bool headerLines(std::ifstream &in, std::vector<std::string> &lines, std::size_t &offset) {
     std::string line;
-    while (lines.size() < 32 && std::getline(in, line)) {
+    std::size_t bytes = 0;
+    while (lines.size() < 64 && bytes < 65536 && std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             return false; // a binary PLY's header ends lines with \n alone
+        bytes += line.size() + 1;
         lines.push_back(line);
         if (line == "end_header") {
             offset = std::size_t(in.tellg());
@@ -47,6 +50,21 @@ bool numbers(const std::string &line, const std::string &prefix, std::size_t cou
     return stream.eof() && out.size() == count;
 }
 
+bool startsWith(const std::string &line, const std::string &prefix) { return line.compare(0, prefix.size(), prefix) == 0; }
+
+// The bytes of a PLY scalar type, 0 for a name that is none.
+int scalarBytes(const std::string &type) {
+    if (type == "char" || type == "uchar" || type == "int8" || type == "uint8")
+        return 1;
+    if (type == "short" || type == "ushort" || type == "int16" || type == "uint16")
+        return 2;
+    if (type == "int" || type == "uint" || type == "float" || type == "int32" || type == "uint32" || type == "float32")
+        return 4;
+    if (type == "double" || type == "float64")
+        return 8;
+    return 0;
+}
+
 std::string text(double value) {
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
@@ -70,40 +88,90 @@ Header readHeader(const std::string &path, std::string *error) {
     std::vector<std::string> lines;
     std::size_t offset = 0;
     const std::string bad = "The point cloud " + path + " is not a Fugue point cloud (binary PLY with its camera)";
-    if (!headerLines(in, lines, offset) || lines.size() != 13)
+    if (!headerLines(in, lines, offset) || lines.size() < 3)
         return fail(error, bad + "."), header;
-    std::vector<double> v;
     if (lines[0] != "ply" || lines[1] != "format binary_little_endian 1.0")
         return fail(error, bad + ": not a little-endian binary PLY."), header;
-    if (!numbers(lines[2], "comment fugue points ", 1, v) || v[0] != kFormatVersion)
-        return fail(error, bad + ": an unknown version."), header;
-    if (!numbers(lines[3], "comment fugue source ", 6, v))
+    std::vector<double> v;
+    bool version = false, source = false, pivot = false, vertex = false;
+    int stride = 0;
+    int x = -1, y = -1, z = -1, red = -1, green = -1, blue = -1, confidence = -1; // byte offsets in a point
+    for (std::size_t i = 2; i + 1 < lines.size(); ++i) {
+        const std::string &line = lines[i];
+        if (startsWith(line, "comment fugue points ")) {
+            if (!numbers(line, "comment fugue points ", 1, v) || v[0] != kFormatVersion)
+                return fail(error, bad + ": an unknown version."), header;
+            version = true;
+        } else if (startsWith(line, "comment fugue source ")) {
+            if (!numbers(line, "comment fugue source ", 6, v))
+                return fail(error, bad + ": no source camera."), header;
+            if (v[0] != std::floor(v[0]) || v[1] != std::floor(v[1]) || v[0] > 1e6 || v[1] > 1e6)
+                return fail(error, bad + ": the picture size is not whole pixels."), header;
+            header.source.width = int(v[0]);
+            header.source.height = int(v[1]);
+            header.source.fx = v[2];
+            header.source.fy = v[3];
+            header.source.cx = v[4];
+            header.source.cy = v[5];
+            source = true;
+        } else if (startsWith(line, "comment fugue pivot ")) {
+            if (!numbers(line, "comment fugue pivot ", 1, v))
+                return fail(error, bad + ": no pivot depth."), header;
+            header.source.pivot = v[0];
+            pivot = true;
+        } else if (startsWith(line, "comment") || startsWith(line, "obj_info")) {
+            continue; // another tool's note, or the maker's (`comment fugue reconstruct {...}`)
+        } else if (startsWith(line, "element ")) {
+            if (vertex) // the points must be the file's only element
+                return fail(error, bad + ": it has more than points."), header;
+            if (!numbers(line, "element vertex ", 1, v) || v[0] < 0 || v[0] != std::floor(v[0]))
+                return fail(error, bad + ": no point count."), header;
+            if (v[0] > double(kMaxPoints))
+                return fail(error, "The point cloud " + path + " has more than 64 million points."), header;
+            header.count = std::uint64_t(v[0]);
+            vertex = true;
+        } else if (startsWith(line, "property ") && vertex) {
+            std::istringstream words(line.substr(9));
+            std::string type, name, extra;
+            words >> type >> name;
+            const int bytes = scalarBytes(type);
+            if (bytes == 0 || name.empty() || (words >> extra)) // a list, or a type PLY does not have
+                return fail(error, bad + ": its points have a property that is not a number (" + line.substr(9) + ")."), header;
+            const bool isFloat = type == "float" || type == "float32", isByte = type == "uchar" || type == "uint8";
+            int *at = name == "x" && isFloat ? &x : name == "y" && isFloat ? &y : name == "z" && isFloat ? &z
+                      : name == "red" && isByte ? &red : name == "green" && isByte ? &green : name == "blue" && isByte ? &blue
+                      : name == "confidence" && isFloat ? &confidence : nullptr;
+            if (at && *at < 0)
+                *at = stride;
+            stride += bytes;
+        } else {
+            return fail(error, bad + "."), header;
+        }
+    }
+    if (!version)
+        return fail(error, bad + ": no \"comment fugue points 1\" line."), header;
+    if (!source)
         return fail(error, bad + ": no source camera."), header;
-    header.source.width = int(v[0]);
-    header.source.height = int(v[1]);
-    header.source.fx = v[2];
-    header.source.fy = v[3];
-    header.source.cx = v[4];
-    header.source.cy = v[5];
-    if (v[0] != std::floor(v[0]) || v[1] != std::floor(v[1]) || v[0] > 1e6 || v[1] > 1e6)
-        return fail(error, bad + ": the picture size is not whole pixels."), header;
-    if (!numbers(lines[4], "comment fugue pivot ", 1, v))
+    if (!pivot)
         return fail(error, bad + ": no pivot depth."), header;
-    header.source.pivot = v[0];
     if (!header.source.valid())
         return fail(error, bad + ": its camera has no size, focal length or pivot."), header;
-    if (!numbers(lines[5], "element vertex ", 1, v) || v[0] < 0 || v[0] != std::floor(v[0]))
+    if (!vertex)
         return fail(error, bad + ": no point count."), header;
-    if (v[0] > double(kMaxPoints))
-        return fail(error, "The point cloud " + path + " has more than 64 million points."), header;
-    header.count = std::uint64_t(v[0]);
-    for (int i = 0; i < 6; ++i)
-        if (lines[size_t(6 + i)] != kProperties[i])
-            return fail(error, bad + ": its points are not x, y, z and red, green, blue."), header;
+    if (x < 0 || y < 0 || z < 0 || red < 0 || green < 0 || blue < 0)
+        return fail(error, bad + ": its points are not x, y, z (float) and red, green, blue (uchar)."), header;
+    header.stride = stride;
+    header.x = x;
+    header.y = y;
+    header.z = z;
+    header.red = red;
+    header.green = green;
+    header.blue = blue;
+    header.confidence = confidence;
     header.dataOffset = offset;
     in.seekg(0, std::ios::end);
     const std::uint64_t size = std::uint64_t(in.tellg());
-    if (size != offset + header.count * kBytesPerPoint)
+    if (size != offset + header.count * std::uint64_t(stride))
         return fail(error, "The point cloud " + path + " is cut short or has extra bytes."), header;
     return header;
 }
@@ -116,23 +184,33 @@ Cloud read(const std::string &path, std::string *error) {
         return fail(error, problem), cloud;
     std::ifstream in(path, std::ios::binary);
     in.seekg(std::streamoff(header.dataOffset));
-    std::vector<unsigned char> bytes(header.count * kBytesPerPoint);
+    const std::size_t stride = std::size_t(header.stride);
+    std::vector<unsigned char> bytes(header.count * stride);
     if (!in.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(bytes.size())))
         return fail(error, "Cannot read the point cloud " + path + "."), cloud;
+    const auto floatAt = [](const unsigned char *b) {
+        const std::uint32_t word = std::uint32_t(b[0]) | std::uint32_t(b[1]) << 8 | std::uint32_t(b[2]) << 16 | std::uint32_t(b[3]) << 24;
+        float value = 0;
+        std::memcpy(&value, &word, 4);
+        return value;
+    };
     cloud.source = header.source;
     cloud.xyz.resize(header.count * 3);
     cloud.rgb.resize(header.count * 3);
+    if (header.confidence >= 0)
+        cloud.confidence.resize(header.count);
+    const int axes[3] = {header.x, header.y, header.z}, colours[3] = {header.red, header.green, header.blue};
     for (std::size_t i = 0; i < header.count; ++i) {
-        const unsigned char *p = bytes.data() + i * kBytesPerPoint;
-        for (int axis = 0; axis < 3; ++axis) {
-            const unsigned char *b = p + axis * 4;
-            const std::uint32_t word = std::uint32_t(b[0]) | std::uint32_t(b[1]) << 8 | std::uint32_t(b[2]) << 16 | std::uint32_t(b[3]) << 24;
-            float value = 0;
-            std::memcpy(&value, &word, 4);
-            cloud.xyz[i * 3 + size_t(axis)] = value;
+        const unsigned char *p = bytes.data() + i * stride;
+        for (int c = 0; c < 3; ++c) {
+            cloud.xyz[i * 3 + size_t(c)] = floatAt(p + axes[c]);
+            cloud.rgb[i * 3 + size_t(c)] = p[colours[c]];
         }
-        std::memcpy(&cloud.rgb[i * 3], p + 12, 3);
+        if (header.confidence >= 0)
+            cloud.confidence[i] = floatAt(p + header.confidence);
     }
+    if (header.count > 0) // a cloud made on a coarser grid than the photo's pixels: each point stands for more of them
+        cloud.source.spacing = std::sqrt(double(cloud.source.width) * cloud.source.height / double(header.count));
     if (error)
         error->clear();
     return cloud;
