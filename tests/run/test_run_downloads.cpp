@@ -733,6 +733,31 @@ private slots:
         QCOMPARE(fetched, 0);
     }
 
+    // #762: the CLI says "runs X in place of your Y" only for a run that goes on, not for one refused for want of --fetch-missing.
+    void theCliSaysAReplacementOnlyWhenTheRunGoesOn() {
+        QTemporaryDir home;
+        cli::Context context;
+        static QStringList logged;
+        logged.clear();
+        context.log = [](const QString &line) { logged << line; };
+        ProviderInstance gx;
+        gx.name = QStringLiteral("gx10");
+        cli::FetchMissing options;
+        options.offered = true;
+        options.documentModels = QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", kFp8Hash}, {"name", "flux-2-klein-4b-fp8.safetensors"},
+                                                        {"source", kHub + "flux-2-klein-4b-fp8.safetensors"}, {"size", 3900000000.0}}};
+        options.sourceLookup = [&](const Registry *, const QJsonArray &) { return lookupOf({}, options.documentModels); };
+        options.fetch = [](const ProviderInstance &, const HostFetchJob &, const std::function<void(qint64, qint64)> &, const std::function<bool()> &) {
+            return Errors();
+        };
+        const QList<HostModelNeed> lacking = {need(handleOf("flux-2-klein-4b.safetensors", kHash, kSize))};
+        QVERIFY(!cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty()); // refused: --fetch-missing is not given
+        QVERIFY2(logged.filter("in place of").isEmpty(), qPrintable(logged.join('\n')));
+        options.allowed = true;
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(logged.filter("in place of").size(), 1);
+    }
+
     // #814: the host lists the workflow's file by its name and exact size and has not hashed it: no question, the run starts at once and
     // reads the host's file by name and size (a handle with no hash), its node says it is not verified, and the host is asked to hash it.
     void aFileTheHostHasByNameAndSizeIsUsedAtOnceAndHashed() {

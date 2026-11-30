@@ -303,6 +303,22 @@ private slots:
         QVERIFY(lacking.isEmpty());
     }
 
+    // The CLI's source lookup keeps the hash of a file it read (#762): the next run finds it in the store instead of reading the file again.
+    void theCliSourceLookupSavesTheHashesItMade() {
+        Rig rig;
+        QTemporaryDir dir;
+        QFile file(dir.filePath("m.safetensors"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(4096, 'x'));
+        file.close();
+        QFile::remove(FileHashes::defaultPath()); // the test's own home, not the real one
+        const SourceLookup lookup = defaultSourceLookup(&rig.registry, {});
+        const QString hash = lookup.localHash(file.fileName());
+        QVERIFY(!hash.isEmpty());
+        QVERIFY(QFile::exists(FileHashes::defaultPath()));
+        QCOMPARE(FileHashes(FileHashes::defaultPath()).hash(file.fileName()), hash);
+    }
+
     // A stage the check says will not run (here: its style picture is not found, so Load Image fails and all after it are skipped) reads
     // nothing, here or on the pod: it does not count as a reader on this computer for want of a pin.
     void aStageThatWillNotRunReadsNothing() {

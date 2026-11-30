@@ -341,6 +341,7 @@ public:
                 };
             }
             downloads = planHostDownloads(lacking, lookup);
+            m_process->hashes.save(); // what the plan hashed is kept even if this run is never started or is refused
         }
         const bool abortedMeanwhile = abort.wasAborted(); // a Cancel or another Run ended the check, or the wait for a host's list
         m_checkingRun.clear();

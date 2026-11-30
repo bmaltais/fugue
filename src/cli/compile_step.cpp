@@ -120,9 +120,12 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
     const QString hosts = plan.hosts().join(QLatin1String(", "));
     if (fetchMissing.replacements)
         *fetchMissing.replacements = plan.uses();
-    for (const HostDownload &item : plan.items)
-        if (!item.replaces.isEmpty() && item.downloadable() && !item.byName && !item.sameName)
-            context.log(replacementNote(item)); // the run reads the workflow's own file there
+    // Said once the run is going to start: a run refused below does not run the host's file in place of anything.
+    const auto sayReplacements = [&] {
+        for (const HostDownload &item : plan.items)
+            if (!item.replaces.isEmpty() && item.downloadable() && !item.byName && !item.sameName)
+                context.log(replacementNote(item)); // the run reads the workflow's own file there
+    };
     // The files the hosts have by name and size and not hashed: used now, and the hosts are asked to hash them (#814).
     QMap<QString, QStringList> toHash;
     for (const HostDownload &item : plan.unverified()) {
@@ -149,8 +152,10 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
         else
             askHostsToHash(instances, toHash, 8000, {}, &kept);
     }
-    if (!plan.needsDownload())
+    if (!plan.needsDownload()) {
+        sayReplacements();
         return {}; // the hosts have the workflow's own files: the run reads them there
+    }
     const bool fetches = !plan.toFetch().isEmpty();
     const bool toConfirm = std::any_of(plan.items.cbegin(), plan.items.cend(), [](const HostDownload &item) { return item.sameName; });
     if (!plan.allDownloadable() || (fetches && !fetchMissing.allowed) || (toConfirm && !fetchMissing.useHostFiles)) {
@@ -178,6 +183,7 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
         error.node = lacking.first().node;
         return {error};
     }
+    sayReplacements();
     for (const HostDownload &item : plan.items)
         if (item.sameName) // --use-host-files: the run reads the host's own file
             note(QStringLiteral("model_other_size_on_host"), unverifiedNote(item), item.nodes.split(QStringLiteral(", "), Qt::SkipEmptyParts));
