@@ -1957,3 +1957,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Primary (the yes is the one default, Enter), Words (the file, its size, the time and what happens to it), Keyboard (unchanged: Enter, Escape), Right-to-left (the same column layout).
 - Taken without the owner (each to confirm): no per-row switch, the one yes carries the upload and the row is the consent (medium-high; a switch would be a second control to get wrong while the question already names the file); the estimate comes only from the last upload's speed, with no speed-test upload (high, as the issue asks).
 - Not checked by a person: the question on a real display (no picture was taken).
+
+### 2026-11-30 Crop face: the dimmed outside at every zoom tier (owner's request)
+
+- Control: `src/canvas/CropThumbnail.qml` (new), `CropDim.qml` (new, the four strips `cropDimTop`, `cropDimBottom`, `cropDimLeft`, `cropDimRight`, now also drawn by `CropFrame`), `Thumbnail.painted`, the Loader in `CanvasNode.qml`.
+- Old: zoomed out (tier 1 and 2) a Crop node showed a plain thumbnail, so what the crop cuts away could not be seen.
+- New: the thumbnail keeps the grey over the cropped-away area (the same 0.55 black as the full face, from the same geometry). No frame line, handles or grid there: they are 24 px targets and would be noise below the readable zoom; a press is the thumbnail's, as before. A linked number draws no dim, as at full zoom.
+- Convention: Photoshop and Blender keep the crop's mask visible while the view is zoomed; the tiers exist so many nodes stay cheap, so four rectangles over the thumbnail stand in for the viewer.
+- Rules met: Learned place (one dim, one geometry), Primary (no new control).
+- Not checked by a person: the look on a real display (tested offscreen by geometry only).

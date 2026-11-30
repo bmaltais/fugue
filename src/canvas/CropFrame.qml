@@ -59,15 +59,18 @@ Item {
     readonly property real fh: shown.height * zoom
     readonly property real iw: imageSize.width * zoom
     readonly property real ih: imageSize.height * zoom
-    readonly property color dim: Qt.rgba(0, 0, 0, dimAlpha)
     // Ends a drag with nothing written; true when there was one.
     function cancel() { return pointer.cancel() }
 
     // The dimmed area: the four strips of the picture around the frame.
-    Rectangle { objectName: "cropDimTop"; visible: frame.hasFrame; x: frame.originX; y: frame.originY; width: frame.iw; height: Math.max(0, frame.fy - frame.originY); color: frame.dim }
-    Rectangle { objectName: "cropDimBottom"; visible: frame.hasFrame; x: frame.originX; y: frame.fy + frame.fh; width: frame.iw; height: Math.max(0, frame.originY + frame.ih - frame.fy - frame.fh); color: frame.dim }
-    Rectangle { objectName: "cropDimLeft"; visible: frame.hasFrame; x: frame.originX; y: frame.fy; width: Math.max(0, frame.fx - frame.originX); height: frame.fh; color: frame.dim }
-    Rectangle { objectName: "cropDimRight"; visible: frame.hasFrame; x: frame.fx + frame.fw; y: frame.fy; width: Math.max(0, frame.originX + frame.iw - frame.fx - frame.fw); height: frame.fh; color: frame.dim }
+    CropDim {
+        imageSize: frame.imageSize
+        originX: frame.originX
+        originY: frame.originY
+        zoom: frame.zoom
+        rect: frame.shown
+        alpha: frame.dimAlpha
+    }
 
     // The frame: a white line on a dark one, so it reads on any picture.
     Rectangle {

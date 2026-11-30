@@ -640,7 +640,7 @@ Item {
                 width: node.thumbnailRect.width
                 height: node.thumbnailRect.height
                 objectName: "thumbnail"
-                sourceComponent: !face.full ? thumbnailComponent : face.comparing ? compareComponent
+                sourceComponent: !face.full ? (face.cropping ? cropThumbnailComponent : thumbnailComponent) : face.comparing ? compareComponent
                                  : face.viewing ? viewportComponent : face.making ? makeComponent
                                  : face.cropping ? cropComponent : face.masked ? maskComponent
                                  : face.playable ? mediaComponent : thumbnailComponent
@@ -722,6 +722,21 @@ Item {
                                 font.pixelSize: node.look.captionSize
                             }
                         }
+                    }
+                }
+                Component {
+                    id: cropThumbnailComponent
+                    CropThumbnail {
+                        canvasModel: node.canvasModel
+                        nodeId: node.nodeId
+                        source: node.thumbnail
+                        info: node.thumbnailInfo
+                        file: node.thumbnailFile
+                        text: node.thumbnailText
+                        look: node.look
+                        full: face.full
+                        compact: face.compact
+                        opacity: node.thumbnailDim ? 0.5 : 1
                     }
                 }
                 Component {

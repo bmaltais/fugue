@@ -30,7 +30,7 @@ QString write(const QString &path, int width, int height) {
 }
 
 // load -> crop -> shown; load -> raw (a Preview of the whole picture).
-QByteArray graphOf(const QString &file, const QString &cropInputs = R"("x": 20, "y": 10, "width": 40, "height": 30)") {
+QByteArray graphOf(const QString &file, const QString &cropInputs = R"("x": 20, "y": 10, "width": 40, "height": 30)", double zoom = 1) {
     return QStringLiteral(R"({
   "fugue": 1,
   "graph": {"nodes": {
@@ -40,8 +40,8 @@ QByteArray graphOf(const QString &file, const QString &cropInputs = R"("x": 20, 
     "raw": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "load.image"}}}
   }},
   "layout": {"nodes": {"load": {"pos": [0, 0]}, "crop": {"pos": [300, 0]}, "shown": {"pos": [650, 0]}, "raw": {"pos": [0, 330]}},
-             "view": {"center": [500, 200], "zoom": 1}}
-})").arg(file, cropInputs).toUtf8();
+             "view": {"center": [500, 200], "zoom": %3}}
+})").arg(file, cropInputs).arg(zoom).toUtf8();
 }
 
 struct RunApp {
@@ -225,6 +225,38 @@ private slots:
         QVERIFY(qAbs(r.byName("cropDimLeft")->width() - 20 * scale) < 1.5);
         QVERIFY(qAbs(r.byName("cropDimTop")->height() - 10 * scale) < 1.5);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Zoomed out (tier 1), the face is the plain thumbnail with the same dimmed outside: four strips, no viewer, no frame.
+    void zoomedOutTheThumbnailKeepsTheDimmedOutside() {
+        QTemporaryDir files;
+        RunApp r(graphOf(write(files.filePath("a.png"), 100, 60), R"("x": 20, "y": 10, "width": 40, "height": 30)", 0.3));
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(r.byName("cropDimLeft"));
+        QTRY_VERIFY(r.byName("cropDimTop")->width() > 0);
+        QVERIFY(!r.byName("cropViewer"));
+        QVERIFY(!r.byName("cropFrame"));
+        // The strips are in the picture's own proportions: 100 x 60 pixels, the frame 20 in, 10 down, 40 x 30.
+        const qreal scale = r.byName("cropDimTop")->width() / 100;
+        QVERIFY(scale > 0);
+        QVERIFY(qAbs(r.byName("cropDimLeft")->width() - 20 * scale) < 1.5);
+        QVERIFY(qAbs(r.byName("cropDimTop")->height() - 10 * scale) < 1.5);
+        QVERIFY(qAbs(r.byName("cropDimRight")->width() - 40 * scale) < 1.5);
+        QVERIFY(qAbs(r.byName("cropDimBottom")->height() - 20 * scale) < 1.5);
+        // The frame moves with the numbers.
+        QVERIFY(r.app.model.setCropRect("crop", {{"x", 30}, {"y", 10}, {"width", 40}, {"height", 30}}));
+        QTRY_VERIFY(qAbs(r.byName("cropDimLeft")->width() - 30 * scale) < 1.5);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    void zoomedOutALinkedNumberDimsNothing() {
+        QTemporaryDir files;
+        RunApp r(graphOf(write(files.filePath("a.png"), 100, 60), R"("x": {"from": "load.width"}, "y": 10, "width": 40, "height": 30)", 0.3));
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(r.role("crop", NodeList::Thumbnail).toString().startsWith("file://"));
+        QTest::qWait(300);
+        QVERIFY(!r.byName("cropDimLeft"));
+        QVERIFY(!r.byName("cropViewer"));
     }
 
     // One drag, one undo step, however many moves it takes; typing moves the frame too.

@@ -20,6 +20,10 @@ Item {
     property bool compact: false
     readonly property real corner: compact ? Math.min(look.params.cornerWell * look.unit, 0.2 * Math.min(width, height)) : look.thumbCorner
 
+    // Where the picture is painted inside the thumbnail (it is fitted on the well); no size until it loads.
+    readonly property rect painted: Qt.rect((width - image.paintedWidth) / 2, (height - image.paintedHeight) / 2,
+                                            image.paintedWidth, image.paintedHeight)
+
     readonly property bool rounded: corner > 0 && GraphicsInfo.api !== GraphicsInfo.Software
 
     Rectangle {
