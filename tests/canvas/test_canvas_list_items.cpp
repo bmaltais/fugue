@@ -139,10 +139,13 @@ private slots:
                  QStringList({"Picture 1 ← Load Image · cat.png", "Picture 2 ← Load Image · hat.png"}));
         const QVariantMap refs = f.port("enc", "references");
         const qreal row = f.canvas.rowHeight();
-        // The label and two items: the "+" row is drawn only while a link is dragged, over the row below, and takes no room.
-        QCOMPARE(refs.value("rowHeight").toDouble(), 3 * row);
-        QCOMPARE(refs.value("addTop").toDouble(), refs.value("rowTop").toDouble() + 3 * row);
-        QCOMPARE(f.port("enc", "first_frame").value("rowTop").toDouble(), refs.value("rowTop").toDouble() + 3 * row);
+        // Two items and no label row: the "+" row is drawn only while a link is dragged, over the row below, and takes no room.
+        QCOMPARE(refs.value("rowHeight").toDouble(), 2 * row);
+        QCOMPARE(refs.value("addTop").toDouble(), refs.value("rowTop").toDouble() + 2 * row);
+        QCOMPARE(f.port("enc", "first_frame").value("rowTop").toDouble(), refs.value("rowTop").toDouble() + 2 * row);
+        // The hover help of a row names the input.
+        QCOMPARE(f.items("enc", "references").at(0).toMap().value("tip").toString(), QString("References, picture 1 of 2"));
+        QCOMPARE(f.items("enc", "references").at(1).toMap().value("tip").toString(), QString("References, picture 2 of 2"));
         QCOMPARE(f.wireEnd("enc", "references", 0), f.itemPoint("enc", "references", 0, 0));
         QCOMPARE(f.wireEnd("enc", "references", 1), f.itemPoint("enc", "references", 1, 0));
         // Pictures with no item_label are Images, and a source's own title is used (one link is item 0).
@@ -152,6 +155,26 @@ private slots:
         // A rename upstream is followed.
         f.canvas.renameNode("a", "Cat");
         QCOMPARE(f.labels("enc", "references").first(), QString("Picture 1 ← Cat · cat.png"));
+    }
+
+    // The label row stays while nothing is linked (its socket is the drop target) and goes with the first link: the node is
+    // one row shorter with items than the label plus its items were.
+    void theLabelRowIsOnlyThereWithNoItems() {
+        Fixture f;
+        const qreal row = f.canvas.rowHeight();
+        Document doc = f.canvas.document();
+        doc.graph.nodes["enc"].inputs.remove("references");
+        f.canvas.setDocument(doc);
+        QVERIFY(!f.port("enc", "references").contains("items"));
+        QCOMPARE(f.port("enc", "references").value("rowHeight").toDouble(), row);
+        const qreal bare = f.canvas.nodeRect("enc").height();
+        // A link dropped on the label row of the empty list becomes its first item.
+        const QRectF box = f.canvas.nodeRect("enc");
+        f.drag(f.output("a"), {box.left(), box.top() + f.port("enc", "references").value("y").toDouble()});
+        QCOMPARE(f.sources(), QStringList({"a"}));
+        QCOMPARE(f.port("enc", "references").value("rowHeight").toDouble(), row); // one item: the row replaces the label
+        QCOMPARE(f.canvas.nodeRect("enc").height(), bare);
+        QCOMPARE(f.items("enc", "references").size(), 1);
     }
 
     // Collapsed, or zoomed out past full detail, the node has one port for the list and every wire ends at it; the port says
@@ -175,7 +198,7 @@ private slots:
     }
 
     // A link dragged over the rows goes in where the line is: before an item on its upper half, after it on its lower half,
-    // last on the "+" row and the label. The hint names what it becomes. One undo step.
+    // last on the "+" row. The hint names what it becomes. One undo step.
     void aLinkDroppedBetweenRowsGoesInThere() {
         Fixture f;
         QSignalSpy line(&f.g, &CanvasGesture::insertAtChanged);
@@ -194,11 +217,16 @@ private slots:
         f.canvas.undo();
         QCOMPARE(f.sources(), QStringList({"a", "b"}));
 
+        // The lower half of the last row: at the end, and the "+" row is where the line goes.
+        f.drag(f.output("c"), f.itemPoint("enc", "references", 1, 60, 4));
+        QCOMPARE(f.sources(), QStringList({"a", "b", "c"}));
+        f.canvas.undo();
+
         // The lower half of the first row: after it.
         f.drag(f.output("c"), f.itemPoint("enc", "references", 0, 60, 4));
         QCOMPARE(f.sources(), QStringList({"a", "c", "b"}));
         f.canvas.undo();
-        // The "+" row and the label row: at the end.
+        // The "+" row: at the end.
         const QRectF box = f.canvas.nodeRect("enc");
         const QVariantMap refs = f.port("enc", "references");
         f.drag(f.output("c"), {box.left() + 60, box.top() + refs.value("addTop").toDouble() + 4});
@@ -210,8 +238,6 @@ private slots:
         QCOMPARE(f.sources(), QStringList({"a", "b"}));
         QCOMPARE(f.canvas.document().graph.nodes.value("enc").inputs.value("first_frame").from().node, QString("c"));
         f.canvas.undo();
-        f.drag(f.output("c"), {box.left() + 60, box.top() + refs.value("y").toDouble()});
-        QCOMPARE(f.sources(), QStringList({"a", "b", "c"}));
         QVERIFY(line.count() > 0);
     }
 
@@ -277,17 +303,16 @@ private slots:
         QVERIFY(f.canvas.itemFocus().isEmpty());
     }
 
-    // A grip drag past the list's ends puts the item first or last (a link dropped on the label row goes last, an item dragged
-    // up there goes first); off the node's width nothing moves.
+    // A grip drag past the list's ends puts the item first or last (a link dropped on the last row's lower half goes last, an item
+    // dragged up there goes first); off the node's width nothing moves.
     void anItemDraggedPastTheEndsGoesFirstOrLastAndOffTheNodeNowhere() {
         Fixture f;
         f.drag(f.itemPoint("enc", "references", 0, 0), f.itemPoint("enc", "references", 1, 60, 4)); // a, b -> b, a
         QCOMPARE(f.sources(), QStringList({"b", "a"}));
         const qreal grip = 4 * f.canvas.unit();
         const QRectF box = f.canvas.nodeRect("enc");
-        const qreal labelRow = box.top() + f.port("enc", "references").value("y").toDouble();
-        // Item 1 (a) up into the label row: first.
-        f.drag(f.itemPoint("enc", "references", 1, grip), {box.left() + grip, labelRow});
+        // Item 1 (a) up above the first row, still in the node: first.
+        f.drag(f.itemPoint("enc", "references", 1, grip), {box.left() + grip, f.itemPoint("enc", "references", 0).y() - 30});
         QCOMPARE(f.sources(), QStringList({"a", "b"}));
         // Item 0 (a) far below the "+" row, still over the node's width: last.
         f.drag(f.itemPoint("enc", "references", 0, grip), {box.left() + grip, box.bottom() + 200});

@@ -915,7 +915,7 @@ private:
         bool grows = false;
         // An input of a row its `enabled` item turns off (#714): drawn faded, as the row does nothing.
         bool rowOff = false;
-        // A list input with links, on an open node (12.6): its items, each a row under the label row (rowTop + (k + 1) rows).
+        // A list input with links, on an open node (12.6): its items, each a row in place of the label row (rowTop + k rows).
         // `addRow`: it can take another, so a dragged link shows the "+" row under the last item, over what is below (not laid out).
         // Empty otherwise: the port is one row.
         struct ItemRow {
@@ -931,8 +931,8 @@ private:
         bool addRow = false;
     };
     // The center of item `k`'s row of a list input with items, from the node's top; and the "+" row's top.
-    qreal itemY(const Port &port, int k) const { return port.rowTop + (k + 1.5) * m_rowHeight; }
-    qreal addRowTop(const Port &port) const { return port.rowTop + (qreal(port.items.size()) + 1) * m_rowHeight; }
+    qreal itemY(const Port &port, int k) const { return port.rowTop + (k + 0.5) * m_rowHeight; }
+    qreal addRowTop(const Port &port) const { return port.rowTop + qreal(port.items.size()) * m_rowHeight; }
     // Whether the port's item rows are drawn now: its wires end at them, and their sockets and rows are hit.
     bool showsItems(const Port &port) const { return m_itemRows && !port.items.empty() && !port.hidden; }
     // The items of a list input as rows (Port::items), from the node's value.

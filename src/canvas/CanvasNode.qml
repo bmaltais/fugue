@@ -526,9 +526,8 @@ Item {
                         && node.canvasModel.dragProblem(node.nodeId, modelData.name, false) !== ""
                     readonly property bool under: node.hoverKey === "i:" + modelData.name
                     readonly property bool sharesRow: modelData.sharesRow === true
-                    // With item rows, only the label row is the port's: an item row has its own tooltip.
+                    // With item rows the port has no row of its own: each item row has its tooltip.
                     readonly property bool overMe: inputHover.hovered && (!sharesRow || inputHover.point.position.x < width / 2)
-                                                   && (!hasItems || inputHover.point.position.y < node.canvasModel.rowHeight)
                     // A value input's row has its widget (widgets/InputWidget.qml, #48) across it, the
                     // label drawn over the widget's well; a linked one shows where its value comes from.
                     readonly property bool hasWidget: modelData.widget
@@ -548,7 +547,7 @@ Item {
                     // when the widget had to cut it short (a narrow node).
                     HoverHandler { id: inputHover }
                     readonly property bool valueCut: widgetLoader.item !== null && (widgetLoader.item as InputWidget).valueCut
-                    ToolTip.visible: (overMe || under) && !face.dragging && face.full && shown
+                    ToolTip.visible: (overMe || under) && !face.dragging && face.full && shown && !hasItems
                                      && ((modelData.description || "") !== "" || valueCut || modelData.setOnGroup === true)
                     ToolTip.delay: node.look.tooltipDelay
                     ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "<br>" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (valueCut ? "<br>" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
@@ -584,7 +583,7 @@ Item {
                         // The label; on a tall (multiline) well a caption line above its text, there
                         // whether it is filled or not (#74).
                         objectName: "inputLabel"
-                        visible: face.full && input.shown
+                        visible: face.full && input.shown && !input.hasItems
                         x: face.compact ? face.padX + (input.tall ? 2 * face.u : 0) : input.showsWidget ? 5 * face.u : 3 * face.u
                         y: input.tall ? Math.round(2 * face.u) : 0
                         width: face.compact ? (input.tall ? node.width - 2 * face.padX - 4 * face.u : face.splitX - face.padX - face.u)
@@ -601,7 +600,7 @@ Item {
                     // port itself, which reaches past the node's edge) or to a compatible link.
                     PortDot {
                         objectName: "inputDot-" + input.modelData.name
-                        visible: input.shown && node.tier <= 1
+                        visible: input.shown && node.tier <= 1 && !(input.hasItems && input.modelData.items[0].linked)
                                  && (!input.showsWidget || node.hovered || input.under || (face.dragging && !input.dim))
                         x: -width / 2
                         y: node.canvasModel.rowHeight / 2 - height / 2
@@ -658,7 +657,7 @@ Item {
                                     HoverHandler { id: itemHover }
                                     ToolTip.visible: itemHover.hovered && !face.dragging && itemRow.entry.source !== ""
                                     ToolTip.delay: node.look.tooltipDelay
-                                    ToolTip.text: node.plainHtml(itemRow.entry.label) + " ← " + node.plainHtml(itemRow.entry.source)
+                                    ToolTip.text: "<b>" + node.plainHtml(itemRow.entry.tip) + "</b><br>" + node.plainHtml(itemRow.entry.label) + " ← " + node.plainHtml(itemRow.entry.source)
                                                   + "<br><i>" + qsTr("Drag the grip, or Alt+Up and Alt+Down, to change the order.") + "</i>"
                                     Rectangle {
                                         x: face.u

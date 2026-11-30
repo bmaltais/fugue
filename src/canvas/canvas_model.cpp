@@ -805,9 +805,9 @@ void CanvasModel::layOut(NodeRow &row) const {
                 continue;
             }
             const bool tall = port.widgetType == QLatin1String("multiline") && port.widget && linksIn(value).isEmpty();
-            // A list input with items: its label row and a row per item. The "+" row is drawn only while a link is dragged, over
-            // what is under the list, so a template's layout grows by one row per linked item and no more.
-            qreal height = m_rowHeight * (1 + qreal(port.items.size()));
+            // A list input with items: a row per item, in place of its label row (the items name it on hover). The "+" row is
+            // drawn only while a link is dragged, over what is under the list, so a layout grows by one row per item and no more.
+            qreal height = m_rowHeight * std::max<qreal>(1, qreal(port.items.size()));
             if (tall) {
                 height = m_tallRowHeight;
                 // Empty: the caption and one line, so Text Template's four empty wells are not four tall boxes (#715).
@@ -1043,10 +1043,14 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
     // top}), the "+" row's top (-1 for none), and the label with the count for where one port stands for them all ("References (2)").
     if (!port.items.empty()) {
         QVariantList items;
+        const bool counted = std::none_of(port.items.begin(), port.items.end(), [](const Port::ItemRow &each) { return each.several; });
         for (int k = 0; k < int(port.items.size()); ++k) {
             const Port::ItemRow &item = port.items[size_t(k)];
+            // The row's hover help names the input, as the label row no longer does: "References, picture 1 of 2".
+            const QString tip = counted ? tr("%1, %2 of %3").arg(port.label, item.label.toLower()).arg(port.items.size())
+                                        : tr("%1, %2").arg(port.label, item.label.toLower());
             items.append(QVariantMap{{"item", k}, {"label", item.label}, {"source", item.source}, {"linked", item.linked},
-                                     {"fromNode", item.fromNode}, {"y", itemY(port, k)}});
+                                     {"fromNode", item.fromNode}, {"y", itemY(port, k)}, {"tip", tip}});
         }
         map.insert("items", items);
         map.insert("addTop", port.addRow ? addRowTop(port) : -1);
@@ -1592,9 +1596,9 @@ QString CanvasModel::itemLabel(const QString &node, const QString &input, int in
 
 std::pair<int, qreal> CanvasModel::insertionAt(const NodeRow &row, const Port &port, qreal y) const {
     const int count = int(port.items.size());
-    const qreal top = row.pos.y() + port.rowTop + m_rowHeight; // the first item's top
+    const qreal top = row.pos.y() + port.rowTop; // the first item's top
     if (y < top)
-        return {count, row.pos.y() + addRowTop(port)}; // the label row: at the end
+        return {0, top};
     const int k = int(std::floor((y - top) / m_rowHeight));
     if (k >= count)
         return {count, row.pos.y() + addRowTop(port)};
@@ -1617,7 +1621,7 @@ QVariantMap CanvasModel::listItemAt(qreal x, qreal y) const {
         const qreal top = row.pos.y() + port.rowTop;
         if (y < top || y >= top + port.rowHeight)
             continue;
-        const int k = int(std::floor((y - top) / m_rowHeight)) - 1; // -1: the label row
+        const int k = int(std::floor((y - top) / m_rowHeight));
         QVariantMap hit{{"node", id}, {"port", port.name}, {"item", std::min(k, int(port.items.size()))},
                         {"count", int(port.items.size())}, {"grip", false}, {"link", -1}, {"fromNode", QString()}};
         if (k >= 0 && k < int(port.items.size())) {
@@ -1678,9 +1682,9 @@ QVariantMap CanvasModel::listMoveAt(const QString &node, const QString &input, i
     const NodeRow &row = m_rows[size_t(r)];
     if (x < row.pos.x() || x > row.pos.x() + row.width)
         return {}; // off the node: the move is called off
-    // Unlike a dropped link, an item dragged above its list goes first (not last, as a drop on the label row does), and below it last.
+    // An item dragged above its list goes first, and below it last.
     const int count = int(port->items.size());
-    const qreal top = row.pos.y() + port->rowTop + m_rowHeight;
+    const qreal top = row.pos.y() + port->rowTop;
     const int index = y < top ? 0 : y >= top + count * m_rowHeight ? count : insertionAt(row, *port, y).first;
     const int to = index > from ? index - 1 : index; // where the item ends once it has left its place
     if (to == from)
