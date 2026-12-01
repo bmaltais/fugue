@@ -457,7 +457,8 @@ private slots:
     }
 
     // The lasso (#230): L picks it, a freehand drag around the picture's center selects it (the mask Quick Mask paints, no revision),
-    // Shift adds, Alt subtracts, Ctrl+Z takes it back, Escape drops a drag; Select > Inverse and Deselect work on it.
+    // Shift adds, Alt subtracts, both intersect, no key is the options bar's mode (#238), Ctrl+Z takes it back, Escape drops a drag; Select > Inverse
+    // and Deselect work on it.
     void theLassoSelectsFreehandAndTheSelectMenuWorksOnIt() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());
@@ -485,6 +486,16 @@ private slots:
         key(app, Qt::Key_Z, Qt::ControlModifier); // one step back: the selection, not the canvas
         QTRY_COMPARE(selection(app)->valueAt(128, 128), 255);
         QCOMPARE(revisions(), 1);
+        // The row's mode, the one Object select and the task bar have: Add keeps what is there, and Shift+Alt over it intersects.
+        click(app, "canvasViewSelectMode-add");
+        const int beside = 128 + int(70 / find(app.window, "canvasViewViewer")->property("imageScale").toReal()); // the canvas pixel 70 px to the right
+        lasso(20, {}, at + QPoint(70, 0));
+        QTRY_COMPARE(selection(app)->valueAt(beside, 128), 255);
+        QCOMPARE(selection(app)->valueAt(128, 128), 255);
+        lasso(30, Qt::ShiftModifier | Qt::AltModifier, at);
+        QTRY_COMPARE(selection(app)->valueAt(beside, 128), 0);
+        QCOMPARE(selection(app)->valueAt(128, 128), 255);
+        click(app, "canvasViewSelectMode-replace");
         QVERIFY(app.commands.trigger("canvas-view.invert-selection"));
         QTRY_COMPARE(selection(app)->valueAt(128, 128), 0);
         QVERIFY(app.commands.trigger("canvas-view.deselect"));

@@ -106,22 +106,11 @@ Flow {
         look: bar.look
         lead: false
         visible: bar.toolOptions && bar.selectModes && bar.model.joining
-        Repeater {
-            model: [{mode: "replace", text: qsTr("New"), tip: qsTr("The result is the selection")},
-                    {mode: "add", text: qsTr("Add"), tip: qsTr("The result is added to the selection (Shift)")},
-                    {mode: "subtract", text: qsTr("Subtract"), tip: qsTr("The result is taken from the selection (Alt)")},
-                    {mode: "intersect", text: qsTr("Intersect"), tip: qsTr("Only what is in the selection and in the result stays selected (Shift+Alt)")}]
-            delegate: ViewButton {
-                required property var modelData
-                objectName: bar.prefix + "SelectMode-" + modelData.mode
-                look: bar.look
-                text: modelData.text
-                tip: modelData.tip
-                accented: false
-                checkable: true
-                current: bar.model.selectMode === modelData.mode
-                onTapped: bar.model.selectMode = modelData.mode
-            }
+        SelectModeButtons {
+            look: bar.look
+            prefix: bar.prefix
+            tools: bar.model
+            keys: true
         }
     }
     // What the brush paints.

@@ -30,9 +30,8 @@ Item {
     // The lasso makes a SELECTION of the target (a MaskLayer, selectPolygon): it replaces it, Shift adds, Alt subtracts
     // (Photoshop's), Shift+Alt intersects. Off, the lasso paints or erases the target as the Mask editor's does.
     property bool selects: false
-    // How a lasso that selects joins its result when no key says: the surface's row of modes (MaskTools.selectMode, #238). Shift adds, Alt subtracts,
-    // both intersect, whatever the row says.
-    property string selectMode: "replace"
+    // The surface's tools: how a lasso that selects joins its result (MaskTools.modeFor: the keys, else the row of modes, #238).
+    property MaskTools tools: null
     // The Selection Brush (#380): Alt at the press subtracts instead of sizing the brush ([ and ] size it), and the tool is "selbrush".
     property bool altSubtracts: false
     // What a lasso or rectangle drag fills while it is on (the selection's red in the Canvas view).
@@ -220,11 +219,8 @@ Item {
                 done = true
             } else if (action === "lasso") {
                 if (path.length >= 3) {
-                    const held = modifiers | pressModifiers
-                    const how = (held & Qt.AltModifier) && (held & Qt.ShiftModifier) ? "intersect" : held & Qt.AltModifier ? "subtract"
-                              : held & Qt.ShiftModifier ? "add" : pen.selectMode
                     if (pen.selects) {
-                        done = pen.target.selectPolygon(path, how) // one that changes nothing is nothing done
+                        done = pen.target.selectPolygon(path, pen.tools.modeFor(modifiers | pressModifiers)) // one that changes nothing is nothing done
                     } else {
                         pen.target.fillPolygon(path, erases(alt))
                         done = true

@@ -9,15 +9,18 @@ import Fugue
 // intersect, else the row's mode). It draws `model.markers`: a 12 px circle per click (a + for New and Add, a minus for Subtract; hollow while the
 // click waits, runs or is held, filled while its result is the selection shown) and the box's outline, and the box while it is dragged. A marker takes
 // no pointer. The middle button and the wheel go to the viewer under it, as does a left drag with Space held; a press outside the picture is nobody's.
+// It is clipped: a zoomed picture's markers and boxes end at its own edge, not over the panels beside it.
 // The picture is never mirrored in right-to-left, so neither is this (the host sets LayoutMirroring.enabled: false).
 Item {
     id: pointer
+    clip: true
     required property CanvasLook look
     required property var viewer
     required property ObjectSelect model
     required property MaskTools tools
     property size imageSize: Qt.size(0, 0)
     property bool spaceHeld: false
+    property bool takes: true // the pointer is the tool's (Free Transform's box has it meanwhile)
     property string prefix: "canvasView"
     // A box is being dragged (Escape drops it: the host asks `cancel()`).
     readonly property bool dragging: area.live && area.dragging
@@ -33,7 +36,6 @@ Item {
         id: outline
         required property rect box
         property bool hollow: false
-        property real offset: 0
         ShapePath {
             strokeColor: Qt.rgba(0, 0, 0, 0.7)
             strokeWidth: 3
@@ -67,13 +69,14 @@ Item {
             objectName: pointer.prefix + "ObjectMarker"
             readonly property bool isBox: modelData.kind === "box"
             anchors.fill: parent
-            Outline {
+            Loader {
                 anchors.fill: parent
-                visible: marker.isBox
-                hollow: marker.modelData.hollow
-                box: marker.isBox ? Qt.rect(pointer.sx(marker.modelData.x1), pointer.sy(marker.modelData.y1),
-                                            pointer.sx(marker.modelData.x2) - pointer.sx(marker.modelData.x1),
-                                            pointer.sy(marker.modelData.y2) - pointer.sy(marker.modelData.y1)) : Qt.rect(0, 0, 0, 0)
+                active: marker.isBox
+                sourceComponent: Outline {
+                    hollow: marker.modelData.hollow
+                    box: Qt.rect(pointer.sx(marker.modelData.x1), pointer.sy(marker.modelData.y1),
+                                 pointer.sx(marker.modelData.x2) - pointer.sx(marker.modelData.x1), pointer.sy(marker.modelData.y2) - pointer.sy(marker.modelData.y1))
+                }
             }
             Item {
                 visible: !marker.isBox
@@ -102,7 +105,7 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         visible: !marker.modelData.hollow
-                        text: marker.modelData.sign ?? ""
+                        text: marker.modelData.sign
                         color: pointer.look.accentForeground
                         font.pixelSize: 10
                         font.bold: true
@@ -124,7 +127,7 @@ Item {
         id: area
         objectName: pointer.prefix + "ObjectPointer"
         anchors.fill: parent
-        enabled: !pointer.spaceHeld
+        enabled: pointer.takes && !pointer.spaceHeld
         acceptedButtons: Qt.LeftButton
         cursorShape: Qt.CrossCursor
         property bool live: false // the press began on the picture and is not dropped
@@ -165,8 +168,7 @@ Item {
             const a = pixelAt(pressAt.x, pressAt.y)
             if (dragging) {
                 const b = pixelAt(mouse.x, mouse.y)
-                // The edges of the box: the pixels it touches, from the left edge of the first to the right edge of the last.
-                pointer.model.drag(Math.floor(Math.min(a.x, b.x)), Math.floor(Math.min(a.y, b.y)), Math.ceil(Math.max(a.x, b.x)), Math.ceil(Math.max(a.y, b.y)), mode)
+                pointer.model.drag(Math.floor(a.x), Math.floor(a.y), Math.floor(b.x), Math.floor(b.y), mode)
             } else {
                 pointer.model.click(Math.floor(a.x), Math.floor(a.y), mode)
             }

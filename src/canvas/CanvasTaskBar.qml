@@ -73,7 +73,19 @@ Item {
     // This canvas's runs, and what the bar says of them.
     readonly property bool mine: actions !== null && actions.canvas === canvasId
     readonly property bool busy: actions !== null && actions.busy && mine
-    readonly property bool otherBusy: actions !== null && actions.busy && !mine
+    // A click's run (Object select, #238) is a fraction of a second after the first: for its first 500 ms no bar shows anything of it, so a click does
+    // not flash one or move what is under the pointer.
+    readonly property bool clicking: actions !== null && actions.busy && (actionRows.find(row => row.id === actions.action)?.needsPoints ?? false)
+    property bool slow: false
+    onClickingChanged: if (!clicking) slow = false
+    Timer {
+        interval: 500
+        running: bar.clicking && !bar.slow
+        onTriggered: bar.slow = true
+    }
+    readonly property bool hushed: clicking && !slow
+    readonly property bool showsBusy: busy && !hushed
+    readonly property bool otherBusy: actions !== null && actions.busy && !mine && !hushed
     property string chosen: "auto"
     readonly property var actionRows: actions ? actions.actions : []
     // The action Generate runs: the chosen one, or the one Auto stands for (Generative fill until there are others).
@@ -154,19 +166,8 @@ Item {
                                     : current.needsPrompt === true && !hasPrompt ? (selects ? qsTr("Type what to select") : qsTr("Type what to put in the selection"))
                                     : namesIt && promptField.text.trim().length > mostWords ? qsTr("Use fewer words to say what to select")
                                     : ""
-    // A click's run (Object select, #238) is a fraction of a second after the first: its status row, its shimmer and Cancel come only when one lasts
-    // (500 ms), so a click does not flash the bar or move what is under the pointer.
-    readonly property bool clicking: busy && (actionRows.find(row => row.id === actions.action)?.needsPoints ?? false)
-    property bool slow: false
-    onClickingChanged: if (!clicking) slow = false
-    Timer {
-        interval: 500
-        running: bar.clicking && !bar.slow
-        onTriggered: bar.slow = true
-    }
-    readonly property bool hushed: clicking && !slow
     readonly property bool hasWord: mine && actions !== null && (actions.error !== "" || actions.notice !== "")
-    readonly property bool shown: actions !== null && canvasId !== "" && (selection !== null || (busy && !hushed) || hasWord || boundsAction || optionalAction || wholeAction)
+    readonly property bool shown: actions !== null && canvasId !== "" && (selection !== null || showsBusy || hasWord || boundsAction || optionalAction || wholeAction)
     visible: shown
     // Where the bar may go when the picture is too narrow for it (a small area): the host's whole width, in this item's
     // coordinates. Then it docks across the foot of the picture rather than squeezing its controls.
@@ -214,7 +215,7 @@ Item {
     }
     // `mode`: how a select action's result goes in (the row's when not given).
     function generate(live, mode) {
-        if (!actions || busy)
+        if (!actions || busy || hushed)
             return
         if (blocker !== "") {
             if (live !== true)
@@ -419,7 +420,7 @@ Item {
         id: shimmer
         objectName: "canvasTaskShimmer"
         anchors.fill: parent
-        visible: bar.busy && !bar.hushed && bar.selection !== null
+        visible: bar.showsBusy && bar.selection !== null
         opacity: bar.actions !== null && bar.actions.liveFrame !== "" ? 0.5 : 1 // dimmed while a frame shows in the selection
         readonly property rect b: bar.selectionBox
         property real offset: 0
@@ -576,7 +577,7 @@ Item {
                     font.pixelSize: bar.look.labelSize
                     color: bar.look.text
                     placeholderText: bar.boundsAction ? qsTr("Describe the scene, or leave empty")
-                        : bar.takesClick || (bar.clicking && !bar.hushed) ? qsTr("Click an object or drag a box")
+                        : bar.takesClick ? qsTr("Click or drag a box")
                         : bar.selects ? (bar.namesIt ? (bar.looksInArea ? qsTr("What to select in the area") : qsTr("Name what to select"))
                                                      : qsTr("No words needed: press Select"))
                         : bar.current.hasPrompt === false ? qsTr("No prompt needed: press Generate")
@@ -629,9 +630,9 @@ Item {
                     Layout.row: 0
                     Layout.column: 3
                     look: bar.look
-                    visible: !bar.busy || bar.hushed
+                    visible: !bar.showsBusy
                     primary: true
-                    enabled: bar.blocker === "" && !bar.busy
+                    enabled: bar.blocker === ""
                     text: bar.selects ? qsTr("Select") : qsTr("Generate")
                     tip: bar.blocker !== "" ? bar.blocker : bar.selects ? qsTr("Make the selection (Enter)") : bar.liveOn ? qsTr("Keep the preview as a layer (Enter)") : qsTr("Generate into the selection (Enter)")
                     onTapped: bar.generate()
@@ -642,7 +643,7 @@ Item {
                     Layout.column: 4
                     danger: true
                     look: bar.look
-                    visible: bar.busy && !bar.hushed
+                    visible: bar.showsBusy
                     text: qsTr("Cancel")
                     tip: bar.actions !== null && bar.actions.selecting ? qsTr("Stop; the selection stays as it is (Esc)") : qsTr("Stop generating; nothing is added (Esc)")
                     onTapped: bar.actions.cancel()
@@ -696,7 +697,7 @@ Item {
                 objectName: "canvasTaskSelectRow"
                 readonly property string kitTone: "sea" // the Canvas view's: the mode that holds is in it, as the tools are (KitTone.js)
                 Layout.fillWidth: true
-                visible: bar.selects
+                visible: bar.selects && !bar.takesClick // a click's mode is the options bar's row, for the tool that makes it
                 spacing: bar.u
                 Text {
                     visible: !bar.narrow
@@ -706,22 +707,10 @@ Item {
                     font.pixelSize: bar.look.labelSize
                     text: qsTr("Selection")
                 }
-                Repeater {
-                    model: [{mode: "replace", text: qsTr("New"), tip: qsTr("The result is the selection")},
-                            {mode: "add", text: qsTr("Add"), tip: qsTr("The result is added to the selection")},
-                            {mode: "subtract", text: qsTr("Subtract"), tip: qsTr("The result is taken from the selection")},
-                            {mode: "intersect", text: qsTr("Intersect"), tip: qsTr("Only what is in the selection and in the result stays selected")}]
-                    delegate: ViewButton {
-                        required property var modelData
-                        objectName: "canvasTaskSelectMode-" + modelData.mode
-                        look: bar.look
-                        text: modelData.text
-                        tip: modelData.tip
-                        accented: false
-                        checkable: true
-                        current: bar.selectMode === modelData.mode
-                        onTapped: if (bar.tools !== null) bar.tools.selectMode = modelData.mode
-                    }
+                SelectModeButtons {
+                    look: bar.look
+                    prefix: "canvasTask"
+                    tools: bar.tools
                 }
                 // Another choice than the four modes (they are one choice, this is a second one), so a gap of its own before it.
                 Row {
@@ -774,11 +763,10 @@ Item {
                 Layout.fillWidth: true
                 spacing: 2 * bar.u
                 readonly property string of: bar.busy && bar.actions.runTotal > 1 ? qsTr("%1 of %2").arg(bar.actions.runNumber).arg(bar.actions.runTotal) : ""
-                readonly property string word: bar.hushed ? ""
-                                              : bar.busy && bar.actions.selecting && bar.actions.running
+                readonly property string word: bar.showsBusy && bar.actions.selecting && bar.actions.running
                                                   ? (bar.actions.progress >= 0 ? qsTr("Selecting… %1%").arg(Math.round(bar.actions.progress * 100)) : qsTr("Selecting…"))
-                                              : bar.mine && bar.actions.reading !== "" && !bar.actions.running ? bar.actions.reading
-                                              : bar.busy ? (bar.actions.running ? (bar.actions.progress >= 0 ? (of !== "" ? qsTr("Generating %1… %2%").arg(of).arg(Math.round(bar.actions.progress * 100))
+                                              : !bar.hushed && bar.mine && bar.actions.reading !== "" && !bar.actions.running ? bar.actions.reading
+                                              : bar.showsBusy ? (bar.actions.running ? (bar.actions.progress >= 0 ? (of !== "" ? qsTr("Generating %1… %2%").arg(of).arg(Math.round(bar.actions.progress * 100))
                                                                                                                        : qsTr("Generating… %1%").arg(Math.round(bar.actions.progress * 100)))
                                                                                                              : of !== "" ? qsTr("Generating %1…").arg(of) : qsTr("Generating…"))
                                                                                 : qsTr("Waiting for the GPU…"))
@@ -792,7 +780,7 @@ Item {
                                                                     + (bar.license !== "" ? " " + qsTr("License: %1.").arg(bar.license) : "")
                                                                     + (bar.onDisk !== "" ? " " + bar.onDisk : "")
                                               : bar.onDisk
-                readonly property bool isError: !bar.busy && bar.hasWord && bar.actions.error !== ""
+                readonly property bool isError: !bar.showsBusy && bar.hasWord && bar.actions.error !== ""
                 visible: word !== ""
                 Text {
                     objectName: "canvasTaskStatus"
@@ -819,7 +807,7 @@ Item {
                     objectName: "canvasTaskInstallPack"
                     look: bar.look
                     compact: true
-                    visible: !bar.busy && bar.missingPack && bar.current.packInstallable === true
+                    visible: !bar.showsBusy && bar.missingPack && bar.current.packInstallable === true
                     glyph: "download"
                     text: qsTr("Install…")
                     tip: qsTr("Install the %1 pack: Settings asks first, and the pack is not trusted until you allow it").arg(bar.current.packName ?? "")
@@ -829,7 +817,7 @@ Item {
                     objectName: "canvasTaskDownload"
                     look: bar.look
                     compact: true
-                    visible: !bar.busy && !(bar.actions && bar.actions.downloading) && !bar.missingPack && bar.missingModels && (bar.current.download ?? "") !== ""
+                    visible: !bar.showsBusy && !(bar.actions && bar.actions.downloading) && !bar.missingPack && bar.missingModels && (bar.current.download ?? "") !== ""
                              && (bar.onHead || bar.hasWord)
                     glyph: "download"
                     text: qsTr("Download")
@@ -840,7 +828,7 @@ Item {
                     objectName: "canvasTaskBackToLatest"
                     look: bar.look
                     compact: true
-                    visible: !bar.busy && !bar.hasWord && !bar.onHead
+                    visible: !bar.showsBusy && !bar.hasWord && !bar.onHead
                     text: qsTr("Back to latest")
                     tip: qsTr("Show the latest version of the canvas")
                     onTapped: bar.backToLatest()

@@ -1051,7 +1051,8 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
-    // A press that moves less than the drag distance is a click; Escape while a box is dragged drops it and asks for nothing.
+    // A press that moves less than the drag distance is a click; Escape while a box is dragged drops it and asks for nothing; Free Transform's presses
+    // are its own.
     void aShortPressIsAClickAndEscapeDropsABox() {
         Rig r;
         pickObjectSelectAndZoom(r);
@@ -1071,9 +1072,22 @@ private slots:
         QTest::keyClick(r.app.window, Qt::Key_Escape);
         QVERIFY(!pointer->property("dragging").toBool());
         QTest::mouseRelease(r.app.window, Qt::LeftButton, {}, where + QPoint(40, 30));
-        QTest::qWait(50);
-        QCOMPARE(jobsOf(r), 1); // the box asked for nothing, and the click that runs was not cancelled for it
+        // The release asks at once when it asks: the click that runs is all there is, not cancelled and with nothing behind it.
+        QObject *model = r.app.window->findChild<QObject *>("canvasViewObjectSelect");
+        const QVariantList markers = model->property("markers").toList();
+        QCOMPARE(markers.size(), 1);
+        QCOMPARE(markers.first().toMap().value("x").toInt(), 340);
         QVERIFY(r.actions->busy());
+        answer(r, 0, 0, 256);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(20, 20), 255);
+        QTRY_VERIFY(!r.actions->busy());
+        // While Free Transform has the pointer a press beside its box asks for nothing either.
+        QVERIFY(QMetaObject::invokeMethod(view(r.app), "startFreeTransform"));
+        QTRY_VERIFY(view(r.app)->property("freeTransform").toBool());
+        QMetaObject::invokeMethod(view(r.app), "nudgeLayer", Q_ARG(QVariant, 400), Q_ARG(QVariant, 0)); // the box is beside the press
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, where);
+        QVERIFY(!r.actions->busy());
+        QVERIFY(!model->property("active").toBool());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 

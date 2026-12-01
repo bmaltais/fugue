@@ -413,8 +413,9 @@ Item {
     // What Deselect can clear now: the free rectangle, the node's area (when its numbers are not linked or compared), the painted selection.
     readonly property bool deselectable: (rectSelected && (!regionValid || regionEditable)) || maskSelected
     // Escape clears the selection when nothing else wants it: no drag, no run of the task bar or the Graph.
-    readonly property bool escapeDeselects: deselectable && !freeTransform && !taskBar.busy && !dragging && !objectSelect.active && !objectPointer.dragging
-                                            && App.commands.entry("run.cancel").enabled !== true
+    readonly property bool escapeDeselects: deselectable && !freeTransform && !taskBar.busy && !dragging && !objectSelect.active && !objectPointer.dragging && !graphRuns
+    // A run of the Graph goes: the window's Escape is its Cancel, and two Shortcuts on one key would do nothing (entry() is read again at each change).
+    readonly property bool graphRuns: App.commands.activeKeys.length >= 0 && App.commands.entry("run.cancel").enabled === true
     // Escape drops what Object select has: the box being dragged, else the clicks that wait, run or are held (the run is cancelled).
     function escapeObject() {
         if (objectPointer.dragging) {
@@ -686,7 +687,7 @@ Item {
     // Object select's clicks (waiting, running, held) and its box being dragged: Escape drops them first, wherever the focus is (#238).
     Shortcut {
         sequence: "Escape"
-        enabled: root.keysHot && (objectSelect.active || objectPointer.dragging) && !root.lassoDragging
+        enabled: root.keysHot && (objectSelect.active || objectPointer.dragging) && !root.lassoDragging && !root.graphRuns
         onActivated: root.escapeObject()
     }
     // In a modal popup (the dialog) the window's shortcuts sleep: the view carries the keys of its own commands.
@@ -742,8 +743,9 @@ Item {
         landing: landing
         armed: root.tool === "object" && !root.compareOn && pictureView.visible
         onSaid: (words, refused) => root.selectionSays(words, refused)
-        // A click that could not run is held: the bar says what is missing, offers it, and its Select runs the click.
-        onHeldChanged: if (held) taskBar.takeObject(action, true)
+        onTaken: root.selectionWords = "" // what was said of the click before is over
+        // A click that could not run is held: the bar says what is missing, offers it (again at each such click), and its Select runs the click.
+        onHolding: taskBar.takeObject(action, true)
     }
     // Delayed: following a node moves the view to its canvas, which changes the nodes that read the canvas shown.
     Binding {
@@ -1811,6 +1813,24 @@ Item {
         mask: root.maskSelected ? selectionLayer : null
     }
 
+    // Object select's pointer and markers (#238), under the rulers, as the rest of what is drawn on the picture.
+    ObjectSelectPointer {
+        id: objectPointer
+        objectName: "canvasViewObjectSelectPointer"
+        anchors.fill: pictureView
+        LayoutMirroring.enabled: false
+        LayoutMirroring.childrenInherit: true
+        visible: root.tool === "object" && pictureView.visible && !root.compareOn
+        look: root.look
+        viewer: pictureView
+        model: objectSelect
+        tools: maskTools
+        imageSize: canvasData.pictureSize
+        spaceHeld: root.panKey
+        takes: !root.xfOpen
+        prefix: "canvasView"
+        onPressedAt: pictureView.forceActiveFocus()
+    }
 
     // The grid, the guides and the rulers (#253), over the frame: the grid under the guides, the rulers over both. Never mirrored (a
     // picture is not text). The guides take the pointer only along their own lines, with the hand and the region tools.
@@ -1924,7 +1944,7 @@ Item {
         viewer: pictureView
         target: root.paintTarget
         selects: root.lassoing
-        selectMode: maskTools.selectMode
+        tools: maskTools
         altSubtracts: root.tool === "selbrush"
         liveTint: root.selectionTint
         imageSize: canvasData.pictureSize
@@ -1955,24 +1975,6 @@ Item {
         zoomOut: maskTools.zoomOut
         spaceHeld: root.panKey
         prefix: "canvasView"
-    }
-
-    // Object select's pointer and markers (#238).
-    ObjectSelectPointer {
-        id: objectPointer
-        objectName: "canvasViewObjectSelectPointer"
-        anchors.fill: pictureView
-        LayoutMirroring.enabled: false
-        LayoutMirroring.childrenInherit: true
-        visible: root.tool === "object" && pictureView.visible && !root.compareOn
-        look: root.look
-        viewer: pictureView
-        model: objectSelect
-        tools: maskTools
-        imageSize: canvasData.pictureSize
-        spaceHeld: root.panKey
-        prefix: "canvasView"
-        onPressedAt: pictureView.forceActiveFocus()
     }
 
     // The Move tool and Free Transform (#236): the layer's box over the picture; the numbers are TransformGesture's.
