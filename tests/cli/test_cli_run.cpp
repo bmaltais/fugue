@@ -209,6 +209,28 @@ class TestCliRun : public QObject {
 
     QStringList queued() const { return QDir(queueDir()).entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name); }
 
+    // The worker of a run is gone: its entry is out of the queue and it let go of the engine lock, which it holds to its last act (its eviction
+    // comes after the run.done that `run --wait` returns at).
+    void workerHasEnded() const {
+        QTRY_VERIFY_WITH_TIMEOUT(Queue(queueDir()).entries().isEmpty() && Lock(path("state/fugue/engine.lock")).tryAcquire(), 30000);
+    }
+
+    // A result with a blob of its own in the worker's result store, for a run to evict (or not).
+    void seedResult() const {
+        const QByteArray bytes(64, 's');
+        const QString dir = path("seed");
+        QDir().mkpath(dir);
+        QFile file(dir + "/latent.bin");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(bytes);
+        file.close();
+        FileHashes hashes(path("seed-hashes.json"));
+        ResultCache cache(path("cache/fugue/results"));
+        QVERIFY(cache.store(sha256(bytes), "fugue/fake",
+                            {{"latent", QJsonObject{{"data", "fugue/latent"}, {"path", dir + "/latent.bin"}, {"hash", sha256(bytes)}}}}, dir,
+                            UsedBy{"/w/seed.fugue", "s"}, hashes).ok());
+    }
+
 private slots:
     void init() {
         delete m_dir;
@@ -787,22 +809,6 @@ private slots:
         QVERIFY(QDir(runsRoot() + "/20260101-000000-000-old2").exists()); // too soon to collect again
     }
 
-    // A result with a blob of its own in the worker's result store, for a run to evict (or not).
-    void seedResult() const {
-        const QByteArray bytes(64, 's');
-        const QString dir = path("seed");
-        QDir().mkpath(dir);
-        QFile file(dir + "/latent.bin");
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write(bytes);
-        file.close();
-        FileHashes hashes(path("seed-hashes.json"));
-        ResultCache cache(path("cache/fugue/results"));
-        QVERIFY(cache.store(sha256(bytes), "fugue/fake",
-                            {{"latent", QJsonObject{{"data", "fugue/latent"}, {"path", dir + "/latent.bin"}, {"hash", sha256(bytes)}}}}, dir,
-                            UsedBy{"/w/seed.fugue", "s"}, hashes).ok());
-    }
-
     // 10.5: the result limit applies when the last run ends. A worker that ends while another run holds the store (a run on another
     // lane) leaves the eviction to that one, and, being far over the limit, says so in `evict.due`. The same holder keeps the
     // collection of garbage of its start out (it needs the store alone).
@@ -814,6 +820,7 @@ private slots:
         RwLock other(RwLock::storePathFor(results));
         QVERIFY(other.tryShared());
         QCOMPARE(fugue({"run", path("flow.fugue"), "--wait"}).exitCode, 0);
+        workerHasEnded(); // `run --wait` returns at run.done: the worker evicts (or does not) after it
         QVERIFY(ResultCache(results).contains(sha256(QByteArray(64, 's'))));
         QVERIFY(QFile::exists(due));
         QVERIFY(!QFile::exists(path("state/fugue/gc.stamp"))); // refused for the same reason: tried again at the next run
@@ -821,6 +828,7 @@ private slots:
 
         write(path("state/fugue/gc.stamp"), "2026-12-01T00:00:00Z"); // too soon to collect: only the run's own end can evict
         QCOMPARE(fugue({"run", path("flow.fugue"), "--wait"}).exitCode, 0);
+        workerHasEnded();
         QVERIFY(!ResultCache(results).contains(sha256(QByteArray(64, 's'))));
         QVERIFY(!QFile::exists(due));
     }
