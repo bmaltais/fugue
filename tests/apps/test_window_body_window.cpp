@@ -513,13 +513,14 @@ private slots:
     void anEmptyTabsThisAppSaysWhyAndIsOff() {
         start(plainJson());
         app().workflows.newWorkflow();
-        QTRY_VERIFY(find("appsHome"));
+        QTRY_VERIFY(rig().shelf.landing());
+        QTRY_VERIFY(!row("app")->isEnabled());
         QCOMPARE(row("app")->property("tip").toString(), QString("This app: nothing to make one of yet. Build or open a workflow first (Ctrl+Alt+A)"));
         QVERIFY(QAccessible::queryAccessibleInterface(row("app"))->state().disabled);
         QVERIFY(!QAccessible::queryAccessibleInterface(row("graph"))->state().disabled);
         QVERIFY(!app().commands.isEnabled("view.show-app"));
         press("sideTab-app");
-        QVERIFY(find("appsHome"));
+        QVERIFY(!rig().view.noApp());
     }
 };
 
