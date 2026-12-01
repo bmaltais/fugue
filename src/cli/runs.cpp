@@ -21,6 +21,7 @@
 #include "cli/process.h"
 #include "cli/run_text.h"
 #include "engine/queue.h"
+#include "engine/rw_lock.h"
 #include "engine/document.h"
 #include "engine/input_binding.h"
 #include "engine/json.h"
@@ -428,6 +429,9 @@ int work(const QString &runId, Context &context) {
 
     const Queue queue(context.queueDir);
     Lock lock(context.lockPath, Queue::crossRootLockFor(context.lockPath));
+    // The result store's lock (rw_lock.h), shared for the run's life, taken after the engine lock (the order there says).
+    const QString resultsRoot = ResultCache::defaultRoot();
+    RwLock store(RwLock::storePathFor(resultsRoot));
     queue.setPid(runId, qint64(::getpid())); // before anything that ends dead runs: a slow start is not a worker that never came
     sweepLive(context);
 
@@ -445,8 +449,15 @@ int work(const QString &runId, Context &context) {
         }
         endDeadRuns(context, lock);
         const QList<QueueEntry> entries = queue.entries();
-        if (!entries.isEmpty() && entries.first().run == runId && lock.tryAcquire() && queue.activate(runId))
-            break;
+        if (!entries.isEmpty() && entries.first().run == runId && lock.tryAcquire()) {
+            // The cleaning that wants the store alone comes first, then the shared hold, once and without waiting: a clear
+            // that holds the store lets go of the engine lock only after it, so the lock goes back and the next pass tries again.
+            collectGarbageIfDue(context, resultsRoot);
+            if (store.tryShared() && queue.activate(runId))
+                break;
+            if (!store.sharedHeld())
+                lock.release();
+        }
         QThread::msleep(50);
     }
 
@@ -462,7 +473,6 @@ int work(const QString &runId, Context &context) {
         return 1;
     }
     Process process(context);
-    collectGarbageIfDue(context, process);
     RunOptions options;
     options.warnings = providerProblems;
     for (const QJsonValue &note : folder->state().value("notes").toArray()) // what `fugue run` found the run says of itself (startCompiledRun)
@@ -489,6 +499,7 @@ int work(const QString &runId, Context &context) {
     }
     const RunOutcome outcome = runGraph(*graph, *folder, process.environment, options, &g_cancel);
     queue.remove(runId);
+    process.cache.evictAtRunEnd(store); // lets the shared hold go, then evicts if no other run holds the store
     return outcome.status == RunStatus::Ok ? 0 : 1;
 }
 

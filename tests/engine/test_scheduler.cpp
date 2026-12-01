@@ -760,7 +760,10 @@ private slots:
                                                 " 's1': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r1.latent'}}},"
                                                 " 's2': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r2.latent'}}}}");
         const Ran first = world.run(graph);
-        // The run ends by fitting the store to its limit: r1 was used least recently.
+        // The run does not evict itself (it still holds the store shared, rw_lock.h): whoever started it does, as its last act.
+        QCOMPARE(world.cache->size(), qint64(20));
+        world.cache->evict();
+        // The store fits its limit: r1 was used least recently.
         QCOMPARE(world.cache->size(), qint64(10));
         QVERIFY(!world.cache->contains(first.outcome.keys.value("r1")));
         QVERIFY(world.cache->contains(first.outcome.keys.value("r2")));

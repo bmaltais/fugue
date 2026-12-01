@@ -37,8 +37,10 @@ struct Process {
     RunEnvironment environment;
 };
 
-// Garbage collection of 10.5 (the result store, and run folders 7 days after they
-// ended), at most once an hour: a stamp file in the state folder remembers when.
-void collectGarbageIfDue(const Context &context, Process &process);
+// Garbage collection of 10.5 (the result store at `resultsRoot`, and run folders 7 days after they
+// ended), at most once an hour: a stamp file in the state folder remembers when. Called with the engine
+// lock held, and before the caller takes its shared hold of the result store (rw_lock.h): it takes the
+// store alone, once, so while a run goes on another lane it does nothing and is tried again at the next call.
+void collectGarbageIfDue(const Context &context, const QString &resultsRoot);
 
 } // namespace fugue::cli

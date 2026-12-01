@@ -3724,7 +3724,8 @@ private:
             if (onEvent)
                 onEvent(done);
             m_env.hashes->save();
-            m_env.cache->evict();
+            // No eviction here: the run still holds the result store shared (rw_lock.h), which keeps eviction out. Whoever
+            // started the run evicts after it let that go (ResultCache::evictAtRunEnd).
         }
         if (onFinished)
             onFinished();

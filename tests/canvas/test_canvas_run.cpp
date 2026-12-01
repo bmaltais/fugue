@@ -35,6 +35,7 @@
 #include "engine/trust_store.h"
 #include "engine/queue.h"
 #include "engine/result_cache.h"
+#include "engine/rw_lock.h"
 #include "engine/embed.h"
 #include "engine/run_folder.h"
 #include "run/canvas_runs.h"
@@ -2118,6 +2119,27 @@ private slots:
 
         QVERIFY(queue.remove(QStringLiteral("cli-run")));
         worker.release();
+        QTRY_COMPARE(r.jobs().size(), 1);
+        r.runs->cancel();
+        QTRY_VERIFY(!r.runs->busy());
+    }
+
+    // A clear or a cleaning going on holds the result store alone (the store's lock, which a run on another lane has no engine lock to
+    // be kept out by): the run waits, with the engine lock let go between its tries, and starts when the clear has ended.
+    void aWindowRunWaitsForAClearGoingOnAndThenStarts() {
+        RunApp r(kGraph);
+        QVERIFY(r.app.open());
+        fugue::RwLock clearing(fugue::RwLock::storePathFor(r.app.dir.path() + "/results"));
+        QVERIFY(clearing.tryExclusive());
+
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!fugue::Queue(r.app.dir.path() + "/queue").entries().isEmpty());
+        QTest::qWait(300); // a few of the window's polls
+        QVERIFY(r.jobs().isEmpty());
+        QVERIFY(r.runs->busy() && !r.runs->running());
+        QTRY_VERIFY(fugue::Lock(r.app.dir.path() + "/engine.lock").tryAcquire()); // another process is not kept out of its turn
+
+        clearing.release();
         QTRY_COMPARE(r.jobs().size(), 1);
         r.runs->cancel();
         QTRY_VERIFY(!r.runs->busy());

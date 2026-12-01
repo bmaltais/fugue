@@ -23,6 +23,7 @@
 #include "engine/clock.h"
 #include "engine/json.h"
 #include "engine/paths.h"
+#include "engine/rw_lock.h"
 
 namespace fugue {
 
@@ -260,14 +261,20 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
         const QString suffix = QFileInfo(path).suffix().toLower();
         const QString name = suffix.isEmpty() ? hexOf(hash) : hexOf(hash) + QLatin1Char('.') + suffix;
         const QString blob = blobsDir() + QLatin1Char('/') + name;
-        if (QFile::exists(blob)) {
-            if (!QFile::remove(path))
-                return storeError(QStringLiteral("Cannot replace %1.").arg(path));
-        } else {
-            if (!QFile::rename(path, blob))
+        // The same content is the same blob: one that is there already, or that another run stores while this one
+        // moves its file (QFile::rename never replaces), is the one wanted, and this file only goes.
+        bool moved = false;
+        if (!QFile::exists(blob)) {
+            if (m_options.beforeBlobMove)
+                m_options.beforeBlobMove(blob);
+            moved = QFile::rename(path, blob);
+            if (!moved && !QFile::exists(blob))
                 return storeError(QStringLiteral("Cannot move %1 into the result cache.").arg(path));
-            QFile::setPermissions(blob, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
         }
+        if (moved)
+            QFile::setPermissions(blob, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+        else if (!QFile::remove(path))
+            return storeError(QStringLiteral("Cannot replace %1.").arg(path));
         // The run folder keeps the file under its old name (9.7). On another
         // filesystem a hard link cannot be made, so a copy stands in.
         if (!hardLink(blob, path) && !QFile::copy(blob, path))
@@ -584,6 +591,24 @@ QStringList ResultCache::evict() {
                 total -= bytes;
         }
     }
+    return removed;
+}
+
+QString ResultCache::evictDuePath() const { return QFileInfo(m_root).absoluteDir().filePath(QStringLiteral("evict.due")); }
+
+QStringList ResultCache::evictAtRunEnd(RwLock &store) {
+    store.release();
+    if (!store.tryExclusive()) {
+        if (m_options.limitBytes > 0 && size() > 2 * m_options.limitBytes) {
+            QFile due(evictDuePath());
+            if (QDir().mkpath(QFileInfo(due).absolutePath()) && due.open(QIODevice::WriteOnly))
+                due.write(QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toUtf8());
+        }
+        return {};
+    }
+    const QStringList removed = evict();
+    QFile::remove(evictDuePath());
+    store.release();
     return removed;
 }
 

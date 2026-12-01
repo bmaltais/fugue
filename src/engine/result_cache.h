@@ -34,6 +34,7 @@
 namespace fugue {
 
 class FileHashes;
+class RwLock;
 
 // The parts of a node's cache key (10.1).
 struct KeyParts {
@@ -94,6 +95,9 @@ public:
         // The time source for last-used times and grace periods; the system
         // clock when unset. Tests pass a fake one.
         Clock clock;
+        // For a test: called just before a file is moved into blobs/ as a new blob, so it can make another
+        // store's blob appear at that moment.
+        std::function<void(const QString &blob)> beforeBlobMove;
     };
 
     // $XDG_CACHE_HOME/fugue/results (~/.cache/fugue/results).
@@ -163,6 +167,15 @@ public:
     // not frozen, and the blobs nothing refers to any more, until the store
     // fits (10.5). Returns the keys removed.
     QStringList evict();
+    // The eviction at a run's end (10.5), for the caller that started the run. Eviction removes files a run on
+    // another lane may be reading, so it waits for the last run to end: `store` (the caller's hold of the store,
+    // rw_lock.h) is let go first, then taken alone, once. Taken: evict(), and `evict.due` goes. Refused: nothing
+    // is removed (the store may stay over its limit until the last run ends), and a store over twice its limit
+    // leaves the file `evict.due` beside the store's lock, for what decides whether another run may start.
+    // Returns the keys removed.
+    QStringList evictAtRunEnd(RwLock &store);
+    // The marker file: `<the folder holding the results folder>/evict.due`.
+    QString evictDuePath() const;
 
     // Clear all, one workflow's results, or one node's (10.5). A result
     // another workflow or node also uses only loses its `used_by` line.

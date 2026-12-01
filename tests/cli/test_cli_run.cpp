@@ -28,7 +28,11 @@
 #include <unistd.h>
 
 #include "../test_paths.h"
+#include "engine/file_hashes.h"
+#include "engine/hash.h"
 #include "engine/queue.h"
+#include "engine/result_cache.h"
+#include "engine/rw_lock.h"
 #include "cli/process.h"
 #include "engine/registry.h"
 #include "../engine/omarchy_fixture.h"
@@ -781,6 +785,61 @@ private slots:
         oldRun("20260101-000000-000-old2");
         QCOMPARE(fugue({"run", path("flow.fugue"), "--wait"}).exitCode, 0);
         QVERIFY(QDir(runsRoot() + "/20260101-000000-000-old2").exists()); // too soon to collect again
+    }
+
+    // A result with a blob of its own in the worker's result store, for a run to evict (or not).
+    void seedResult() const {
+        const QByteArray bytes(64, 's');
+        const QString dir = path("seed");
+        QDir().mkpath(dir);
+        QFile file(dir + "/latent.bin");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(bytes);
+        file.close();
+        FileHashes hashes(path("seed-hashes.json"));
+        ResultCache cache(path("cache/fugue/results"));
+        QVERIFY(cache.store(sha256(bytes), "fugue/fake",
+                            {{"latent", QJsonObject{{"data", "fugue/latent"}, {"path", dir + "/latent.bin"}, {"hash", sha256(bytes)}}}}, dir,
+                            UsedBy{"/w/seed.fugue", "s"}, hashes).ok());
+    }
+
+    // 10.5: the result limit applies when the last run ends. A worker that ends while another run holds the store (a run on another
+    // lane) leaves the eviction to that one, and, being far over the limit, says so in `evict.due`. The same holder keeps the
+    // collection of garbage of its start out (it needs the store alone).
+    void aWorkerEvictsAtItsEndOnlyWhenNoOtherRunHoldsTheStore() {
+        write(path("config/fugue/settings.json"), R"({"cache_results_gb": 0.000000001})"); // 1 byte
+        seedResult();
+        const QString results = path("cache/fugue/results");
+        const QString due = path("cache/fugue/evict.due");
+        RwLock other(RwLock::storePathFor(results));
+        QVERIFY(other.tryShared());
+        QCOMPARE(fugue({"run", path("flow.fugue"), "--wait"}).exitCode, 0);
+        QVERIFY(ResultCache(results).contains(sha256(QByteArray(64, 's'))));
+        QVERIFY(QFile::exists(due));
+        QVERIFY(!QFile::exists(path("state/fugue/gc.stamp"))); // refused for the same reason: tried again at the next run
+        other.release();
+
+        write(path("state/fugue/gc.stamp"), "2026-12-01T00:00:00Z"); // too soon to collect: only the run's own end can evict
+        QCOMPARE(fugue({"run", path("flow.fugue"), "--wait"}).exitCode, 0);
+        QVERIFY(!ResultCache(results).contains(sha256(QByteArray(64, 's'))));
+        QVERIFY(!QFile::exists(due));
+    }
+
+    // A clear (or a cleaning) holds the store alone: a run that has its turn waits, holding nothing of the engine, and starts when it ends.
+    void aRunWaitsForAClearGoingOnAndThenStarts() {
+        Held clearing(path("cache/fugue/store.lock"));
+        QVERIFY(clearing.fd >= 0);
+        const QString id = start("flow.fugue");
+        QVERIFY(!id.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Queue(queueDir()).find(id) && Queue(queueDir()).entries().first().pid > 0, 30000); // its worker is there
+        QTest::qWait(400); // a few of its tries
+        QCOMPARE(statusOf(id), QString("queued"));
+        QVERIFY(!Queue(queueDir()).entries().first().active);
+        // The engine lock is held only for a moment between its tries (the next worker, or a clear, is not kept out for good).
+        QTRY_VERIFY_WITH_TIMEOUT(Lock(path("state/fugue/engine.lock")).tryAcquire(), 5000);
+
+        clearing.release();
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(id), QString("ok"), 30000);
     }
 };
 

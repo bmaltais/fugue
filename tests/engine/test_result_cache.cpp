@@ -23,6 +23,7 @@
 #include "engine/json.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
+#include "engine/rw_lock.h"
 #include "engine/vips.h"
 
 using namespace fugue;
@@ -304,6 +305,81 @@ private slots:
         QVERIFY(!w.cache->contains(key(2)));
         QVERIFY(w.cache->contains(key(3)));
         QVERIFY(w.cache->evict().isEmpty());
+    }
+
+    // The same content is the same blob: two runs that make it, one after the other or at once, both succeed.
+    void twoStoresOfOneBlobBothSucceed() {
+        World w = world();
+        const QString first = storeData(w, key(1), "a", "same-bytes");
+        const QString second = storeData(w, key(2), "b", "same-bytes"); // there already
+        QCOMPARE(second, first);
+        QCOMPARE(w.cache->blobCount(), 1);
+        QCOMPARE(contents(first), QByteArray("same-bytes"));
+    }
+
+    void aBlobThatAppearsWhileAFileIsMovedIsTheOneWanted() {
+        World w = world();
+        ResultCache::Options options;
+        options.clock = [this] { return m_now; };
+        int moves = 0;
+        // Another run's store gets its file into blobs/ after this one looked and before it moved its own.
+        options.beforeBlobMove = [&](const QString &blob) {
+            ++moves;
+            QFile other(blob);
+            QVERIFY(other.open(QIODevice::WriteOnly));
+            other.write("same-bytes");
+        };
+        w.cache = std::make_unique<ResultCache>(w.root, options);
+        const QString path = storeData(w, key(1), "a", "same-bytes");
+        QCOMPARE(moves, 1);
+        QCOMPARE(w.cache->blobCount(), 1);
+        QCOMPARE(contents(path), QByteArray("same-bytes"));
+        QVERIFY(w.cache->lookup(key(1), UsedBy{"/w/a.fugue", "a"}, *w.hashes).has_value());
+    }
+
+    // --- eviction at a run's end (10.5, rw_lock.h) ---
+
+    void aRunAloneEvictsAtItsEnd() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        RwLock run(RwLock::storePathFor(w.root));
+        QVERIFY(run.tryShared()); // the run holds the store as it goes
+        QCOMPARE(w.cache->evictAtRunEnd(run), QStringList{key(1)});
+        QVERIFY(!run.sharedHeld() && !run.exclusiveHeld());
+        QCOMPARE(w.cache->size(), qint64(10));
+    }
+
+    void theLastOfTwoRunsToEndEvicts() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        RwLock first(RwLock::storePathFor(w.root)), second(RwLock::storePathFor(w.root));
+        QVERIFY(first.tryShared());
+        QVERIFY(second.tryShared());
+        QVERIFY(w.cache->evictAtRunEnd(first).isEmpty()); // another run is going: skipped
+        QCOMPARE(w.cache->size(), qint64(20));
+        QVERIFY(!QFile::exists(w.cache->evictDuePath())); // not yet twice the limit
+        QCOMPARE(w.cache->evictAtRunEnd(second), QStringList{key(1)});
+        QCOMPARE(w.cache->size(), qint64(10));
+    }
+
+    void aRefusedEvictionFarOverTheLimitLeavesAMarkerTheNextOneRemoves() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(3), "c", "cccccccccc");
+        RwLock first(RwLock::storePathFor(w.root)), second(RwLock::storePathFor(w.root));
+        QVERIFY(first.tryShared());
+        QVERIFY(second.tryShared());
+        QVERIFY(w.cache->evictAtRunEnd(first).isEmpty());
+        QVERIFY(QFile::exists(w.cache->evictDuePath())); // 30 bytes over a limit of 12: more than twice
+        QCOMPARE(w.cache->evictAtRunEnd(second).size(), 2);
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
     }
 
     void aBlobTwoRecordsShareStaysWhileOneOfThemDoes() {

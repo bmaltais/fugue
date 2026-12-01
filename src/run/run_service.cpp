@@ -45,6 +45,7 @@
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
 #include "engine/run_targets.h"
+#include "engine/rw_lock.h"
 #include "engine/scheduler.h"
 
 namespace fugue {
@@ -169,6 +170,7 @@ public:
         cli::sweepLive(m_context);
         m_thumbnails = m_setup.thumbnailDir.isEmpty() ? thumbnailsDir() : m_setup.thumbnailDir;
         m_lock = std::make_unique<Lock>(m_context.lockPath, Queue::crossRootLockFor(m_context.lockPath));
+        m_store = std::make_unique<RwLock>(RwLock::storePathFor(m_process->cache.root()));
         m_poll = new QTimer(this);
         m_poll->setInterval(50);
         connect(m_poll, &QTimer::timeout, this, &RunThread::poll);
@@ -205,6 +207,7 @@ public:
         m_waiting.clear();
         if (m_active)
             endActiveRun();
+        m_store.reset();
         m_lock.reset();
     }
 
@@ -229,6 +232,7 @@ public:
             m_process->hashes.save();
         }
         queue().remove(m_activeId);
+        m_process->cache.evictAtRunEnd(*m_store); // as the run's end does (begin)
     }
 
     // On the run thread once its event loop has ended (QThread::finished), so no check is
@@ -1048,9 +1052,21 @@ private:
                                        [&](const Waiting &w) { return w.folder.id() == first; });
         if (mine == m_waiting.end() || !m_lock->tryAcquire())
             return;
+        // The cleaning that wants the result store alone comes first (each tries once), then the run's shared hold of
+        // it (rw_lock.h), once and without waiting. When something holds the store alone the engine lock goes back at
+        // once and the next poll tries again, so a long clear never stops this thread, and Cancel still reaches it.
+        if (m_setup.collectGarbage) {
+            cli::collectGarbageIfDue(m_context, m_process->cache.root());
+            pruneThumbnails();
+        }
+        if (!m_store->tryShared()) {
+            m_lock->release();
+            return;
+        }
         if (!queue().activate(first)) {
             // Its entry went meanwhile (a `fugue runs cancel`): the lock goes back at once, or
             // every worker would wait on a window that runs nothing. The next poll ends the run.
+            m_store->release();
             m_lock->release();
             return;
         }
@@ -1066,6 +1082,7 @@ private:
         if (const Errors changed = changedSinceCompiled(waiting.graph); hasErrors(changed)) {
             queue().remove(id);
             emit event(id, waiting.folder.finish(RunStatus::Failed, changed, now()));
+            m_store->release();
             m_lock->release();
             return;
         }
@@ -1074,12 +1091,9 @@ private:
         if (hasErrors(providerProblems)) {
             queue().remove(id);
             emit event(id, waiting.folder.finish(RunStatus::Failed, providerProblems, now()));
+            m_store->release();
             m_lock->release();
             return;
-        }
-        if (m_setup.collectGarbage) {
-            cli::collectGarbageIfDue(m_context, *m_process);
-            pruneThumbnails();
         }
         waiting.options.warnings += providerProblems;
         waiting.options.remoteAllowed = RemoteConsent(consentPath()).allowedNames(cli::registeredInstances(m_context.registry));
@@ -1099,6 +1113,7 @@ private:
             queue().remove(id);
             m_active.release()->deleteLater();
             m_activeId.clear();
+            m_process->cache.evictAtRunEnd(*m_store); // lets the shared hold go, then evicts if no other run holds the store
             m_lock->release();
             if (m_checkTicket >= 0)
                 QTimer::singleShot(0, this, &RunThread::checkNow);
@@ -1109,9 +1124,13 @@ private:
 
     // Thumbnails are copies, made again when a result is shown and its copy is gone, so the
     // ones not shown for 7 days go, and the oldest past the limit (10.6), at most once an hour.
-    // The run's turn has come and its engine lock is held, so the cleaning takes none.
+    // The run's turn has come and its engine lock is held, so the cleaning takes none; it takes the result store's
+    // lock alone, once (a run on another lane keeps it for the next poll).
     void pruneThumbnails() {
         if (m_pruned.isValid() && m_pruned.elapsed() < 3600 * 1000)
+            return;
+        RwLock alone(RwLock::storePathFor(m_process->cache.root()));
+        if (!alone.tryExclusive())
             return;
         m_pruned.start();
         CacheFolders folders;
@@ -1317,6 +1336,7 @@ private:
     ResidentModels m_models;
     QString m_thumbnails;
     std::unique_ptr<Lock> m_lock;
+    std::unique_ptr<RwLock> m_store; // the run's shared hold of the result store, from its turn to its end
     QTimer *m_poll = nullptr;
     QList<Waiting> m_waiting;
     std::unique_ptr<Run> m_active;
