@@ -116,9 +116,12 @@ private slots:
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(models("z.gguf")));
         QCOMPARE(node(canvas, "load").value("nodeWidth").toDouble(), 240.0);
-        canvas.setDocument(document(models("flux-2-klein-4b.safetensors")));
+        canvas.setDocument(document(models("flux-2-klein-9b-distilled-Q8_0.safetensors")));
         const qreal wide = node(canvas, "load").value("nodeWidth").toDouble();
         QVERIFY2(wide > 240.0 && wide < 480.0, qPrintable(QString::number(wide)));
+        // The width is the shown name's, so the hidden extension takes no room (#840).
+        canvas.setDocument(document(models("flux-2-klein-9b-distilled-Q8_0.gguf")));
+        QCOMPARE(node(canvas, "load").value("nodeWidth").toDouble(), wide);
         canvas.setDocument(document(models(QString(200, 'x'))));
         QCOMPARE(node(canvas, "load").value("nodeWidth").toDouble(), 480.0);
     }
