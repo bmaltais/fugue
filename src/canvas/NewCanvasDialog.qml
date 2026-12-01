@@ -35,6 +35,10 @@ Question {
     NewCanvasModel {
         id: backend
         storeRoot: root.storeRoot
+        onClipboardContentChanged: {
+            if (root.opened)
+                backend.refreshClipboard()
+        }
         onCreated: id => {
             root.close()
             root.created(id)

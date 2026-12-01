@@ -52,6 +52,8 @@ QClipboard *clipboard() { return QGuiApplication::instance() ? QGuiApplication::
 NewCanvasModel::NewCanvasModel(QObject *parent) : QObject(parent) {
     connect(&m_choices, &CanvasChoices::changed, this, &NewCanvasModel::changed);
     m_name = m_choices.freeName(tr("Untitled"));
+    if (QClipboard *board = clipboard())
+        connect(board, &QClipboard::dataChanged, this, &NewCanvasModel::clipboardContentChanged);
 }
 
 void NewCanvasModel::setStoreRoot(const QString &root) {
@@ -243,7 +245,10 @@ void NewCanvasModel::readClipboard() {
 }
 
 void NewCanvasModel::refreshClipboard() {
+    const QSize before = m_clipboardPixels;
     readClipboard();
+    if (m_clipboardPixels != before)
+        m_error.clear(); // a reason about the picture that was there (or was not)
     if (m_source == QLatin1String("clipboard") && !clipboardAvailable())
         m_source = QStringLiteral("blank");
     emit changed();
