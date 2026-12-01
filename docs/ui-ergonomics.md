@@ -292,6 +292,19 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
   - **No step when the camera is already the photo's own view** (high): nothing changes.
 - Rules met: Predictable undo, Feedback (the viewport moves when the cloud arrives), Stable layout.
 
+### 2026-12-01 The 3D view in another shape than the photo (owner's request; design by the coordinator and the agent, confidence per point, the owner's to overturn)
+
+- Control: the Aspect row of `fugue/view-3d` (a choice: photo, 1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, custom), Width and Height shown only with custom; the viewport's frame (`ViewportView.qml`) and the photo laid over it; "Shape of the new picture" in the template's app.
+- Old: the view always had the photo's shape.
+- New: the frame on the node takes the shape at once, before a run, letterboxed as ever; the whole photo is in it, centred, and the scene beside it or above and below it shows; the photo overlay lies where the photo is in the frame.
+- Reference: comfyui-GaussianViewer's Image Ratio (Source, 1:1, 1:2, 4:3, 3:4, 16:9, 9:16; read in `web/viewer_gaussian_v2.html` and README_EN.md, CarlMarkswx, commit 65b81282). It cuts the output out of the viewer's canvas, so a wide ratio loses the photo's top and bottom, and it is a setting of the viewer's page. Better here: the frame grows instead of cutting; it is a plain input (the workflow, the app, `--set`, a sweep, a link), the size is known before a run, and the mask marks the new blanks for the fill.
+- Decisions:
+  - **The photo is contained, not cut** (medium-high, the coordinator's): a reframe is asked for to show more; Distance or Lens comes closer for a cut. Cost: at the photo's own view a much wider shape is mostly blank at both sides, and the fill invents it.
+  - **About the photo's pixels, sides in multiples of 16** (medium-high): the fill's size is then the view's, with no second resize. Cost: the ratio is a few tenths of a percent off.
+  - **Custom is the size asked for** (medium): a person who types 1920 wants 1920; the fill still works near a megapixel.
+  - **Ratios in words on a row, not buttons** (medium): the node has rows of choices (Blank areas), and the crop window's ratio buttons act on a frame dragged by hand.
+- Rules met: Feedback (the frame before the run), Recognition (the ratios by name), Stable layout (the viewport letterboxes; the node's slot takes the new shape with the next picture).
+
 ### 2026-11-30 Node footer: what is known of a node's work, in words, at the bottom of its box (#758; owner's decisions of 2026-11-28 and the agent's, confidence per point, the owner's to overturn)
 
 - Control: none pressable. `src/canvas/CanvasNode.qml` (the footer item, `footerParts`, made only while the node has words; the header's meta caption removed), `CanvasModel::footerOf` and the `footer`/`footerTip` roles (the band's height in `layOut`), `CanvasRuns::footerView` (the words, from the run and the last check), `RunTimeEstimate::perNode` (`node_seconds`). Look: docs/canvas-look.md 4.8.

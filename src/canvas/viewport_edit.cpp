@@ -48,7 +48,25 @@ QVariantMap CanvasModel::viewCamera(const QString &node) const {
         if (spec.contains("min") && spec.contains("max"))
             limits.insert(input, QVariantList{spec.value("min").toDouble(), spec.value("max").toDouble()});
     }
-    return {{"camera", camera}, {"limits", limits}, {"editable", editable}};
+    // The frame: a shape of the photo's the node asks for. One that is linked is not known before a run: the last view's size stands for it.
+    QVariantMap shape;
+    if (const QVariantMap aspectSpec = widgets()->spec(node, QStringLiteral("aspect")); !aspectSpec.isEmpty()) {
+        const auto held = [&](const QString &input) {
+            const QVariant value = widgets()->value(node, input);
+            return value.isValid() ? value : widgets()->spec(node, input).value("default");
+        };
+        const auto linked = [&](const QString &input) {
+            return m_document.graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link;
+        };
+        const QString aspect = held(QStringLiteral("aspect")).toString(), width = QStringLiteral("width"), height = QStringLiteral("height");
+        if (linked(QStringLiteral("aspect")) || (aspect == QLatin1String("custom") && (linked(width) || linked(height)))) {
+            if (const QSizeF last = m_run.value(node).thumbnailSize; last.width() > 0 && last.height() > 0)
+                shape = {{"aspect", "custom"}, {"width", qRound(last.width())}, {"height", qRound(last.height())}};
+        } else {
+            shape = {{"aspect", aspect}, {"width", held(width).toInt()}, {"height", held(height).toInt()}};
+        }
+    }
+    return {{"camera", camera}, {"limits", limits}, {"editable", editable}, {"shape", shape}};
 }
 
 bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) {

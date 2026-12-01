@@ -212,6 +212,9 @@ public:
     // absent. Called on the scheduler's thread, before a provider is selected (so also when none is).
     virtual Errors check(const NodeContext &context) const;
 
+    // As NodeKernel::outputSizes: the sizes of the pictures a run of these inputs would make.
+    virtual PictureSizes outputSizes(const NodeContext &context) const;
+
     // What else decides the job's answer that is not an input or the model: data the kernel reads
     // itself (the prompt template Enhance Prompt asks with, #140), as text that changes when it
     // does. It goes into the cache key (10.1), so a changed template is not served from the old

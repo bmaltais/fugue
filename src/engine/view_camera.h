@@ -14,6 +14,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 
 namespace fugue::view3d {
 
@@ -85,6 +86,33 @@ struct Intrinsics {
     int height = 0;
     double fx = 0, fy = 0, cx = 0, cy = 0;
 };
+
+// The shape of the view (the node's `aspect`): "photo", "<w>:<h>" or "custom" (width x height pixels as given).
+// A view has about as many pixels as the photo, at most kMaxViewPixels (an edit model works near a megapixel):
+// "photo" is the photo's size scaled down to that; a ratio has its sides rounded to the nearest multiple of
+// kViewMultiple (the longer one first, the shorter one from it), what the image models' latents step in, so no
+// model resizes it again; custom is the size asked for, each side held in kMinViewSide..kMaxViewSide.
+constexpr double kMaxViewPixels = 1e6;
+constexpr int kViewMultiple = 16;
+constexpr int kMinViewSide = 64;
+constexpr int kMaxViewSide = 4096;
+struct FrameShape {
+    std::string aspect = "photo";
+    int width = 0; // custom only
+    int height = 0;
+};
+struct FrameSize {
+    int width = 0;
+    int height = 0;
+    bool operator==(const FrameSize &o) const { return width == o.width && height == o.height; }
+};
+// Nothing for a shape that is none of these, or a photo with no size.
+std::optional<FrameSize> frameSize(int photoWidth, int photoHeight, const FrameShape &shape);
+// The photo's camera seen through a frame of `size`: the whole photo, centred, as large as fits in it (it fills the
+// frame's width or height; the rest of the frame shows more of the scene). The pivot and the axes stay, so a Camera means the
+// same in every frame. What comes back is a Source in the frame's pixels: every function here takes it as it takes the
+// photo's (only unproject, of the photo's own pixels, must not). A frame of the photo's own shape is the photo's camera as it is.
+Source framed(const Source &photo, const FrameShape &shape);
 
 // R = Ry(-azimuth) Rx(elevation) Rz(roll), with Ry(a) = [[cos a, 0, sin a], [0, 1, 0], [-sin a, 0, cos a]],
 // Rx(e) = [[1, 0, 0], [0, cos e, sin e], [0, -sin e, cos e]], Rz(r) = [[cos r, -sin r, 0], [sin r, cos r, 0], [0, 0, 1]].

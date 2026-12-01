@@ -657,7 +657,8 @@ public:
     // The 3D view (spec 14.6): a node with an output of type `fugue/points` gets a viewport on its face once it has
     // made one. `viewCamera` is {camera: {azimuth, elevation, roll, distance, target_x, target_y, target_z, lens} (the
     // values the node holds, its defaults for those never set; an input the node lacks is left out), limits: {name:
-    // [min, max]}, editable}; `editable` is false while any of them is linked. Empty for another node.
+    // [min, max]}, editable, shape: {aspect, width, height}}; `editable` is false while any of them is linked, `shape` (the frame's,
+    // view3d::FrameShape) is empty for the photo's. Empty for another node.
     Q_INVOKABLE bool isViewport(const QString &node) const;
     Q_INVOKABLE QVariantMap viewCamera(const QString &node) const;
     // Writes the camera numbers that changed as one undo step ("Move view"); false when nothing changed, the node has

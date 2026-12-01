@@ -2265,9 +2265,10 @@ private:
 
     // Under validate: what the node's kernel says of the sizes it would make, kept for the nodes downstream and the canvas (#601).
     void predictSizes(NodeRun &n) {
-        if (!n.kernel)
-            return;
-        n.sizes = n.kernel->outputSizes(checkContext(n));
+        if (n.providerKernel)
+            n.sizes = n.providerKernel->outputSizes(checkContext(n));
+        else if (n.kernel)
+            n.sizes = n.kernel->outputSizes(checkContext(n));
     }
 
     // What the node's kernel can tell before a run (NodeKernel::check), kept as errors in `checkErrors` (#600). A provider

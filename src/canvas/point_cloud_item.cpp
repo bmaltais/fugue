@@ -77,6 +77,7 @@ public:
         m_camera = view->shownCamera();
         m_scale = view->pointScale();
         m_points = view->points();
+        m_source = view->shownSource();
     }
 
     void render(QRhiCommandBuffer *cb) override {
@@ -94,9 +95,9 @@ public:
             }
         }
         const QSize pixels = renderTarget()->pixelSize();
-        const bool drawing = m_pipeline && m_vertices && m_uploaded && m_uploaded->source.valid() && pixels.width() > 0;
+        const bool drawing = m_pipeline && m_vertices && m_uploaded && m_source.valid() && pixels.width() > 0;
         if (drawing) {
-            const view3d::Source &source = m_uploaded->source;
+            const view3d::Source &source = m_source;
             const auto m = view3d::clipMatrix(m_camera, source, kNear * source.pivot, kFar * source.pivot);
             float values[16];
             for (int i = 0; i < 16; ++i)
@@ -127,6 +128,7 @@ private:
     std::unique_ptr<QRhiBuffer> m_vertices;
     std::shared_ptr<const PointVertices> m_points, m_uploaded;
     view3d::Camera m_camera;
+    view3d::Source m_source; // the frame's
     qreal m_scale = 1;
 };
 
@@ -262,11 +264,26 @@ void PointCloudView::setPointScale(qreal scale) {
     update();
 }
 
+void PointCloudView::setShape(const QVariantMap &shape) {
+    if (shape == m_shapeMap)
+        return;
+    m_shapeMap = shape;
+    m_shape = {};
+    if (const QString aspect = shape.value("aspect").toString(); !aspect.isEmpty())
+        m_shape.aspect = aspect.toStdString();
+    m_shape.width = shape.value("width").toInt();
+    m_shape.height = shape.value("height").toInt();
+    emit statusChanged();
+    update();
+}
+
 QVariantMap PointCloudView::sourceCamera() const {
     if (!m_points)
         return {};
-    const view3d::Source &s = m_points->source;
-    return {{"width", s.width}, {"height", s.height}, {"fx", s.fx}, {"fy", s.fy}, {"cx", s.cx}, {"cy", s.cy}, {"pivot", s.pivot}};
+    const view3d::Source s = shownSource(), &photo = m_points->source;
+    const double scale = s.fx / photo.fx;
+    return {{"width", s.width}, {"height", s.height}, {"fx", s.fx}, {"fy", s.fy}, {"cx", s.cx}, {"cy", s.cy}, {"pivot", s.pivot},
+            {"photoWidth", photo.width * scale}, {"photoHeight", photo.height * scale}};
 }
 
 void PointCloudView::setStatus(const QString &status, const QString &error) {

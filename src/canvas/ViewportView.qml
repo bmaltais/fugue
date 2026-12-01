@@ -5,11 +5,11 @@ import "../kit"
 
 // A 3D view's viewport (spec 14.6): the point cloud drawn live from a camera that the mouse, the wheel and the keys
 // move (ViewOrbit: Blender's navigation and the old GaussianViewer's keys), framed exactly as the node renders (the
-// photo's aspect, letterboxed), with the photo over it at an opacity the person sets. It knows nothing of nodes or
+// photo's aspect or the shape asked for, letterboxed), with the photo over it at an opacity the person sets. It knows nothing of nodes or
 // the canvas: give it a cloud, the camera numbers and their limits; it announces the camera a person settles on.
 //
 // Input:  points (a fugue/points file), overlay (the photo's picture url), camera ({azimuth, ...}), limits
-//         ({name: [min, max]}), editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any).
+//         ({name: [min, max]}), shape ({aspect, width, height}; empty: the photo's), editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any).
 // Output: committed(camera) once per gesture (one undo step), pressed, leave (Escape: the keys go back to the
 //         Graph), contextMenu(x, y) (a right click that did not drag).
 // Keys go to it only while it has the focus (a press in it, or Tab); a ring says so.
@@ -20,6 +20,7 @@ Item {
     property string overlay
     property var camera: ({})
     property var limits: ({})
+    property var shape: ({})
     property bool editable: true
     property int wheelModifiers: Qt.NoModifier
     property real cornerRadius: 0
@@ -40,7 +41,7 @@ Item {
     Accessible.name: qsTr("3D view")
     Accessible.description: qsTr("Drag to orbit, Shift+drag to pan, Ctrl+drag or the wheel to zoom. Home: the photo's view.")
 
-    // The view's frame: the photo's aspect, as large as fits, centred. What is outside it is not rendered.
+    // The view's frame: the photo's aspect or the shape asked for, as large as fits, centred. What is outside it is not rendered.
     readonly property real aspect: {
         const s = cloudItem.sourceCamera
         return s.width > 0 && s.height > 0 ? s.width / s.height : (width > 0 && height > 0 ? width / height : 1)
@@ -63,17 +64,22 @@ Item {
             anchors.fill: parent
             source: root.points
             camera: orbitModel.camera
+            shape: root.shape
             smooth: orbitModel.stepped
         }
         Image {
             objectName: "viewportOverlay"
-            anchors.fill: parent
+            // where the whole photo is in the frame, at the photo's own camera
+            readonly property var camera: cloudItem.sourceCamera
+            anchors.centerIn: parent
+            width: camera.width > 0 ? frame.width * camera.photoWidth / camera.width : frame.width
+            height: camera.height > 0 ? frame.height * camera.photoHeight / camera.height : frame.height
             source: root.overlay
             visible: root.overlayShown && root.overlay !== ""
             opacity: root.overlayAlpha
             asynchronous: true
             smooth: true
-            fillMode: Image.Stretch // the same picture, the same frame
+            fillMode: Image.Stretch // the same picture, the same place
         }
     }
 

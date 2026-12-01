@@ -37,13 +37,16 @@ class PointCloudView : public QQuickRhiItem {
     QML_ELEMENT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(QVariantMap camera READ camera WRITE setCamera NOTIFY cameraChanged)
+    // The frame's shape (view3d::FrameShape): {aspect, width, height}; empty is the photo's.
+    Q_PROPERTY(QVariantMap shape READ shape WRITE setShape NOTIFY statusChanged)
     Q_PROPERTY(bool smooth READ smooth WRITE setSmooth NOTIFY smoothChanged)
     // Points a little larger than their pixel close the cracks a moved view opens (1 = exactly the pixel).
     Q_PROPERTY(qreal pointScale READ pointScale WRITE setPointScale NOTIFY pointScaleChanged)
     // "none", "loading", "ready" or "error".
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString errorString READ errorString NOTIFY statusChanged)
-    // The file's photo camera, once read: {width, height, fx, fy, cx, cy, pivot}; empty before.
+    // The camera of the frame, once the file is read: {width, height, fx, fy, cx, cy, pivot}, in the frame's pixels (the photo's own, for
+    // its own shape), with photoWidth and photoHeight, the size the whole photo has in the middle of it; empty before.
     Q_PROPERTY(QVariantMap sourceCamera READ sourceCamera NOTIFY statusChanged)
     Q_PROPERTY(int pointCount READ pointCount NOTIFY statusChanged)
 
@@ -55,6 +58,8 @@ public:
     void setSource(const QString &path);
     QVariantMap camera() const;
     void setCamera(const QVariantMap &camera);
+    QVariantMap shape() const { return m_shapeMap; }
+    void setShape(const QVariantMap &shape);
     bool smooth() const { return m_smooth; }
     void setSmooth(bool smooth);
     qreal pointScale() const { return m_pointScale; }
@@ -66,6 +71,7 @@ public:
 
     // What is drawn now (the eased camera), for the renderer.
     view3d::Camera shownCamera() const { return m_shown; }
+    view3d::Source shownSource() const { return m_points ? view3d::framed(m_points->source, m_shape) : view3d::Source{}; }
     std::shared_ptr<const PointVertices> points() const { return m_points; }
 
     // Reads a file into vertices (its `error` says why not). Public for tests.
@@ -90,6 +96,8 @@ private:
     QString m_error;
     view3d::Camera m_camera; // the node's
     view3d::Camera m_shown;  // the one drawn: the node's, or on its way there
+    view3d::FrameShape m_shape;
+    QVariantMap m_shapeMap;
     bool m_smooth = true;
     qreal m_pointScale = view3d::kPointScale;
     QElapsedTimer m_clock;

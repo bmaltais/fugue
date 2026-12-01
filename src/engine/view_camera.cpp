@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace fugue::view3d {
 
@@ -69,6 +70,44 @@ Pose pose(const Camera &camera, const Source &source) {
 
 Intrinsics intrinsics(const Camera &camera, const Source &source) {
     return {source.width, source.height, source.fx * camera.lens, source.fy * camera.lens, source.cx, source.cy};
+}
+
+std::optional<FrameSize> frameSize(int photoWidth, int photoHeight, const FrameShape &shape) {
+    if (photoWidth <= 0 || photoHeight <= 0)
+        return std::nullopt;
+    if (shape.aspect == "custom")
+        return FrameSize{std::clamp(shape.width, kMinViewSide, kMaxViewSide), std::clamp(shape.height, kMinViewSide, kMaxViewSide)};
+    const double scale = std::min(1.0, std::sqrt(kMaxViewPixels / (double(photoWidth) * photoHeight)));
+    const FrameSize photo{std::max(8, int(std::lround(photoWidth * scale))), std::max(8, int(std::lround(photoHeight * scale)))};
+    if (shape.aspect == "photo")
+        return photo;
+    double across = 0, down = 0;
+    int read = 0;
+    if (std::sscanf(shape.aspect.c_str(), "%lf:%lf%n", &across, &down, &read) != 2 || read != int(shape.aspect.size()) || !(across > 0)
+        || !(down > 0) || !std::isfinite(across / down))
+        return std::nullopt;
+    const auto side = [](double length) { return std::max(1, int(std::lround(length / kViewMultiple))) * kViewMultiple; };
+    const double ratio = std::max(across, down) / std::min(across, down);
+    const int longer = std::min(side(std::sqrt(double(photo.width) * photo.height * ratio)), kMaxViewSide);
+    const int shorter = side(longer / ratio);
+    return across >= down ? FrameSize{longer, shorter} : FrameSize{shorter, longer};
+}
+
+Source framed(const Source &photo, const FrameShape &shape) {
+    const std::optional<FrameSize> size = shape.aspect == "photo" ? std::nullopt : frameSize(photo.width, photo.height, shape);
+    if (!size || !photo.valid())
+        return photo;
+    // Photo pixels a frame pixel: the photo fits in the frame whole, its middle on the frame's.
+    const double s = std::max(double(photo.width) / size->width, double(photo.height) / size->height);
+    Source out = photo;
+    out.width = size->width;
+    out.height = size->height;
+    out.fx = photo.fx / s;
+    out.fy = photo.fy / s;
+    out.cx = (photo.cx + 0.5 - photo.width / 2.0) / s + size->width / 2.0 - 0.5;
+    out.cy = (photo.cy + 0.5 - photo.height / 2.0) / s + size->height / 2.0 - 0.5;
+    out.spacing = photo.spacing / s;
+    return out;
 }
 
 std::optional<Projected> project(const Pose &pose, const Intrinsics &view, const Vec3 &point) {

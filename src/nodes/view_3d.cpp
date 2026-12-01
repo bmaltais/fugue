@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 
 #include <vips/vips8>
 
@@ -38,9 +39,8 @@ const QString kCapability = QStringLiteral("image.reconstruct");
 // What the clouds kept are made by: a change to the helper's cloud changes it, and the old ones are not used.
 const QString kCloudVersion = QStringLiteral("vggt-points-1");
 constexpr int kKeptClouds = 32;
-// The render: at most a megapixel (an edit model works near it), and the mask's growth and the smooth fill's reach in
+// The render's size is view3d::frameSize's; the mask's growth and the smooth fill's reach in
 // pixels of an 832 x 480 view, scaled with the view's size (the numbers of the 3D View pack this node replaces).
-constexpr double kMaxPixels = 1e6;
 constexpr double kReferencePixels = 832.0 * 480.0;
 constexpr double kCrack = 5; // a blank area narrower than this is a crack, filled from around it, not a blank to fill
 constexpr double kGrow = 4;
@@ -141,6 +141,16 @@ QString photoIdentity(const NodeContext &context) {
     return image.isMedia() ? pictureIdentity(image.media().hash()) : QString();
 }
 
+// The shape the node's `aspect`, `width` and `height` ask for.
+view3d::FrameShape shapeOf(const NodeContext &context) {
+    view3d::FrameShape shape;
+    if (const QString aspect = context.input(QStringLiteral("aspect")).text(); !aspect.isEmpty())
+        shape.aspect = aspect.toStdString();
+    shape.width = toInt(context.input(QStringLiteral("width")));
+    shape.height = toInt(context.input(QStringLiteral("height")));
+    return shape;
+}
+
 class View3dKernel : public ProviderKernel {
 public:
     // A camera set for another photo (`source`) does not apply: the photo is seen from its own view (spec 14.6; the canvas resets
@@ -166,6 +176,21 @@ public:
         Requirement requirement;
         requirement.capability = kCapability;
         return requirement;
+    }
+
+    // Both pictures have the frame's size, which the photo's size and the shape decide.
+    PictureSizes outputSizes(const NodeContext &context) const override {
+        const auto photo = context.inputSizes.constFind(QStringLiteral("image"));
+        if (photo == context.inputSizes.constEnd() || context.input(QStringLiteral("aspect")).isEmpty())
+            return {};
+        const view3d::FrameShape shape = shapeOf(context);
+        if (shape.aspect == "custom" && (context.input(QStringLiteral("width")).isEmpty() || context.input(QStringLiteral("height")).isEmpty()))
+            return {};
+        const std::optional<view3d::FrameSize> size = view3d::frameSize(photo->width(), photo->height(), shape);
+        if (!size)
+            return {};
+        const QSize made(size->width, size->height);
+        return {{QStringLiteral("view"), made}, {QStringLiteral("mask"), made}};
     }
 
     // The model's weights beside it, when the model picked is a known file here (nothing is hashed).
@@ -225,14 +250,21 @@ public:
             keep(points, keptCloud(context));
         }
         std::string problem;
-        const points::Cloud cloud = points::read(QFile::encodeName(points).toStdString(), &problem);
+        points::Cloud cloud = points::read(QFile::encodeName(points).toStdString(), &problem);
         if (!problem.empty())
             return makeError(QStringLiteral("node_failed"), QString::fromStdString(problem));
 
-        // The photo's size, at most a megapixel.
-        const view3d::Source &source = cloud.source;
-        const double scale = std::min(1.0, std::sqrt(kMaxPixels / (double(source.width) * source.height)));
-        const int width = std::max(8, int(std::lround(source.width * scale))), height = std::max(8, int(std::lround(source.height * scale)));
+        const view3d::FrameShape shape = shapeOf(context);
+        const std::optional<view3d::FrameSize> frameSize = view3d::frameSize(cloud.source.width, cloud.source.height, shape);
+        if (!frameSize) {
+            Error error = makeInputError(QStringLiteral("value_not_in_choices"), QStringLiteral("aspect"),
+                                         QStringLiteral("The aspect must be photo, custom or two numbers such as 16:9."));
+            if (const InputSpec *aspect = context.type ? context.type->input(QStringLiteral("aspect")) : nullptr; aspect && aspect->choices)
+                error.valid = QJsonArray::fromStringList(*aspect->choices);
+            return error;
+        }
+        const int width = frameSize->width, height = frameSize->height;
+        cloud.source = view3d::framed(cloud.source, shape);
         const double size = std::sqrt(double(width) * height / kReferencePixels);
         view3d::Frame frame = view3d::render(cloud, cameraOf(context), width, height);
         view3d::fillCracks(frame, std::max(1, int(std::lround(kCrack * size / 2))));
