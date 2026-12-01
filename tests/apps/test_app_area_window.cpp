@@ -107,8 +107,8 @@ struct Rig {
         app.appShelf = &shelf;
         runs.registerCommands(app.commands);
         app.runs = &runs;
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
-        bindLeftBar(&app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
+        bindLeftBar(app.windowView, &app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
         app.appView = &view;
     }
 };
@@ -306,13 +306,13 @@ private slots:
         QVERIFY(splitWithApp(app));
         QTRY_VERIFY(find(app.window, "appPage"));
         app.workflows.newWorkflow();
-        QTRY_VERIFY(find(app.window, "appAreaNote"));
+        QTRY_VERIFY(find(app.window, "noAppView"));
         QTRY_VERIFY(!find(app.window, "appPage"));
         QVERIFY(!rig.view.shown());
         QVERIFY(find(app.window, "sideTab-app")); // always in the bar
         app.workflows.setCurrent(0);
         QTRY_VERIFY(find(app.window, "appPage"));
-        QVERIFY(!find(app.window, "appAreaNote"));
+        QVERIFY(!find(app.window, "noAppView"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         qDeleteAll(app.engine.rootObjects());
     }
@@ -324,7 +324,7 @@ private slots:
         QTest::qWait(200);
         const QString before = window_items::describe(app.window->contentItem());
         QVERIFY(splitWithApp(app));
-        QTRY_VERIFY(find(app.window, "appAreaNote")); // not an app
+        QTRY_VERIFY(find(app.window, "noAppView")); // not an app
         QVERIFY(app.commands.trigger("area.close"));
         QTRY_VERIFY(!find(app.window, "areaHost"));
         QTest::qWait(200);

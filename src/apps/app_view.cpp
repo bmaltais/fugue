@@ -155,13 +155,14 @@ void AppView::show(const QString &tab, const Document &document, const QString &
             if (!errors.isEmpty())
                 m_problem = errors.first().message;
         }
-        m_noAppTabs.remove(tab); // it has an app now
         TabState &state = m_state[tab];
         state.outputs = m_app->outputs;
         if (!state.seen) {
             state.seen = true;
             state.graph = m_app->defaultView == QLatin1String("graph");
         }
+        if (m_noAppTabs.remove(tab)) // This app was what was shown, and it has an app now (a redo)
+            state.graph = false;
     }
     else if (!parsed && !m_told.contains(tab)) {
         m_told.insert(tab);
@@ -1050,6 +1051,7 @@ void AppView::setAreas(bool split, bool appActive) {
 }
 
 void AppView::showNoApp() {
+    emit viewAsked();
     if (m_app || m_split || m_tab.isEmpty() || m_noAppTabs.contains(m_tab))
         return;
     m_noAppTabs.insert(m_tab);
@@ -1062,6 +1064,7 @@ void AppView::hideNoApp() {
 }
 
 void AppView::openInGraph() {
+    emit viewAsked();
     hideNoApp();
     if (m_app && m_split) { // the graph is on screen already: bring it to the area that shows the App view
         emit areaViewRequested(false);
@@ -1074,7 +1077,7 @@ void AppView::openInGraph() {
 }
 
 void AppView::toggle() {
-    if (m_app && m_split)
+    if (m_split) // an app or not: an area with no app to show says so
         emit areaToggleRequested();
     else if (shown())
         openInGraph();
@@ -1083,6 +1086,7 @@ void AppView::toggle() {
 }
 
 void AppView::showApp() {
+    emit viewAsked();
     hideNoApp();
     if (m_app && m_split) { // an area shows it, in the active one or the next
         emit areaViewRequested(true);

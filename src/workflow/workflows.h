@@ -138,6 +138,8 @@ public:
     int count() const { return int(m_tabs.size()); }
     bool unsaved() const;
     bool unsaved(int index) const;
+    // The shown tab has changes its file does not (a template's tab, which no file has yet: changes since it was opened).
+    bool changedSinceOpened() const;
     // `<workflow> — <project> — Fugue`; the project part is left out for the Default project (spec 1.4.2).
     QString windowTitle() const;
     // The name of the project the window runs in, empty for the Default project; the title follows.
@@ -181,6 +183,8 @@ public:
     // output with its workflow embedded opens as a workflow, as openUrls does. Dropped on a
     // Load Image, an image always replaces its image, even one that has a workflow in it.
     Q_INVOKABLE void dropUrls(const QVariantList &urls, qreal x, qreal y);
+    // Some of the files become nodes (pictures with no workflow in them), so a window that does not show the Graph shows it first.
+    Q_INVOKABLE bool dropNeedsGraph(const QVariantList &urls) const;
     // A template (engine/templates.h) as a new tab with no file, named after it. The sample
     // images it names are taken into the inputs folder as a pasted image is (image_inputs.h),
     // so it runs as it opens and a save copies them beside the file. False (with a notice) when
@@ -445,6 +449,7 @@ signals:
     void templateCardsChanged();
     void tabsChanged();
     void currentChanged(int from, int to);
+    void tabAsked(); // a tab was asked for (setCurrent, a file opened again), the shown one too
     void tabClosed(const QString &id);
     void tabSaved(int index); // its document is its file's now
     void holderRenamed(const fugue::Holder &was, const fugue::Holder &now); // Fugue renamed the tab's file (renameTab)
@@ -469,6 +474,11 @@ signals:
     void tabColorRequested(int index);
 
 private:
+    struct Dropped {
+        QStringList images, workflows;
+        QString problem; // the last one that is no file to open
+    };
+    Dropped sortDropped(const QVariantList &urls, bool onLoadImage) const;
     // What openPackage hands openTemplate for the tab it makes (#394).
     struct PendingPackage {
         QString path;

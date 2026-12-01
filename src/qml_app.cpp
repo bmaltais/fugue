@@ -25,6 +25,12 @@ void exposeToQml(QQmlEngine &engine, const AppObjects &objects) {
     // The media browser's thumbnails (#133); the engine owns the provider.
     if (objects.mediaLibrary)
         engine.addImageProvider(QLatin1String(MediaLibrary::providerName), objects.mediaLibrary->makeProvider());
+    // The Graph's commands are on while the Graph is on screen, in every window there is (apps/window_view.h).
+    const auto canvasContext = [commands = objects.commands, window = objects.windowView] {
+        commands->setContextActive(QStringLiteral("canvas"), window->graphOnScreen());
+    };
+    QObject::connect(objects.windowView, &WindowView::changed, objects.commands, canvasContext);
+    canvasContext();
     auto *app = new QmlApp(objects, &engine);
     if (!engine.setExternalSingletonInstance("Fugue", "App", app))
         qFatal("the Fugue QML module has no App singleton to set");

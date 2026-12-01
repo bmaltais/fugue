@@ -1,6 +1,19 @@
 #include "apps/window_view.h"
 
+#include "apps/app_shelf.h"
+#include "apps/app_view.h"
+
 namespace fugue {
+
+Body bodyOf(const ViewFacts &facts) {
+    if (facts.split)
+        return Body::Split;
+    if (facts.library)
+        return Body::Library;
+    if (facts.appShown)
+        return Body::App;
+    return facts.noApp ? Body::NoApp : Body::Graph;
+}
 
 View litView(const ViewFacts &facts) {
     if (facts.library)
@@ -23,7 +36,20 @@ View toggleTarget(const ViewFacts &facts) {
     return facts.landing ? View::Library : View::App; // an empty tab has no app: the key flips it with the library, as it did
 }
 
-bool pageShown(const ViewFacts &facts) { return litView(facts) == View::App && !facts.split; }
+bool pageShown(const ViewFacts &facts) {
+    const Body body = bodyOf(facts);
+    return body == Body::App || body == Body::NoApp;
+}
+
+bool graphOnScreen(const ViewFacts &facts) {
+    const Body body = bodyOf(facts);
+    return body == Body::Graph || (body == Body::Split && !facts.graphHidden);
+}
+
+bool appOnScreen(const ViewFacts &facts) {
+    const Body body = bodyOf(facts);
+    return body == Body::App || (body == Body::Split && facts.appShown);
+}
 
 QString viewName(View view) {
     switch (view) {
@@ -44,6 +70,69 @@ View viewOfName(const QString &name) {
         if (viewName(view) == name)
             return view;
     return View::None;
+}
+
+void WindowView::follow(AppView *view) {
+    m_view = view;
+    if (view) {
+        connect(view, &AppView::appChanged, this, &WindowView::update);
+        connect(view, &AppView::shownChanged, this, &WindowView::update);
+        // Whatever asks for one of the tab's views (the builder's Apply, Show node, the bar) wants it on screen: the library shuts.
+        connect(view, &AppView::viewAsked, this, [this] {
+            if (m_shelf)
+                m_shelf->closeLibrary();
+        });
+    }
+    update();
+}
+
+void WindowView::follow(AppShelf *shelf) {
+    m_shelf = shelf;
+    if (shelf)
+        connect(shelf, &AppShelf::homeChanged, this, &WindowView::update);
+    update();
+}
+
+void WindowView::setAreas(bool split, bool appActive, bool graphHidden) {
+    m_split = split;
+    m_graphHidden = split && graphHidden;
+    if (split && m_shelf)
+        m_shelf->closeLibrary();
+    if (m_view)
+        m_view->setAreas(split, appActive);
+    update();
+}
+
+void WindowView::bringGraph() {
+    if (graphOnScreen())
+        return;
+    if (m_split) {
+        emit graphAreaWanted();
+        return;
+    }
+    if (m_shelf)
+        m_shelf->closeLibrary();
+    if (m_view)
+        m_view->openInGraph();
+}
+
+void WindowView::update() {
+    ViewFacts now;
+    now.split = m_split;
+    now.graphHidden = m_graphHidden;
+    if (m_shelf) {
+        now.library = m_shelf->libraryShown() && !m_split; // a split window's Apps is the dialog
+        now.landing = m_shelf->landing();
+    }
+    if (m_view) {
+        now.appShown = m_view->shown();
+        now.noApp = m_view->noApp();
+        now.isApp = m_view->isApp();
+    }
+    if (now == m_facts)
+        return;
+    m_facts = now;
+    emit changed();
 }
 
 } // namespace fugue

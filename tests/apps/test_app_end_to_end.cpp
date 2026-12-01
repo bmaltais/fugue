@@ -92,7 +92,7 @@ private slots:
         QList<RunRequest> started; // what the form bound, kept to look at; the run itself is the real one
         AppView view([&service, &started](const RunRequest &request) { started << request; return service.start(request); },
                      [&service](const QString &run) { service.cancel(run); }, &app.registry);
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
         app.appView = &view;
         QVERIFY(app.open());
 

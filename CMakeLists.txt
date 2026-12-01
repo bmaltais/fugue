@@ -334,7 +334,7 @@ target_link_libraries(fugue PRIVATE fugue_core fugue_cli fugue_nodes fugue_app_r
 set(fugue_test_shards
     test_canvas_view_window=17 test_canvas_run=12 test_cli_canvas=6 test_cli_canvas_act=3 test_menus=4 test_settings_panel=9
     test_side_panels_window=4 test_basic_cli=3 test_canvas_window=3
-    test_chrome_window=3 test_canvas_look=3 test_canvas_widgets=4 test_canvas_editing=2 test_canvas_mask_editor=2 test_packs_page=6 test_omarchy_provider=2 test_projects_window=3 test_area_split_window=3 test_canvas_layers_window=2 test_app_window=3 test_http_provider=2 test_cli_app=4 test_panels_kit_window=4 test_app_shelf_window=4 test_canvas_actions_window=3 test_canvas_group_window=2
+    test_chrome_window=3 test_canvas_look=3 test_canvas_widgets=4 test_canvas_editing=2 test_canvas_mask_editor=2 test_packs_page=6 test_omarchy_provider=2 test_projects_window=3 test_area_split_window=3 test_canvas_layers_window=2 test_app_window=3 test_http_provider=2 test_cli_app=4 test_panels_kit_window=4 test_app_shelf_window=4 test_left_bar_window=3 test_canvas_actions_window=3 test_canvas_group_window=2
     test_canvas_tools_window=2 test_region_picker=2 test_new_canvas_window=2 test_templates=2 test_ssh_session=2)
 # The tests' own sources are compiled at FUGUE_TEST_OPT instead of the build type's -O3: a test spends its time waiting
 # and in the libraries (compiled as usual), and -O1 compiles faster than -O3. Empty keeps the build type's flags.

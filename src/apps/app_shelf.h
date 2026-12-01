@@ -82,7 +82,8 @@ public:
     Q_INVOKABLE bool rename(const QString &id, const QString &title);
     bool atHome() const { return m_landing && !m_dismissed; }
     bool libraryShown() const { return m_libraryOpen || atHome(); }
-    // Apps in the left bar (app.show-all): the library over the shown tab; any other view, or another tab, closes it (closeLibrary).
+    // Apps in the left bar (app.show-all): the library over the shown tab; nothing while the shelf is home. Any other view, the tab asked for
+    // again or another tab closes it (closeLibrary).
     Q_INVOKABLE void openLibrary();
     Q_INVOKABLE void closeLibrary();
     bool landing() const { return m_landing; }

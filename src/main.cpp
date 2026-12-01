@@ -152,8 +152,6 @@ int main(int argc, char *argv[]) {
     fugue::Workflows workflows(&canvasModel, &registry, &commands, locations);
     fugue::registerFileCommands(commands, workflows);
     canvasModel.search()->registerCommands(commands);
-    // The canvas is always there for now; Tab and Shift+A reach node.search through it.
-    commands.setContextActive("canvas", true);
     // The canvas's edit, node and view commands; each edit is one step on its undo stack.
     registerCanvasCommands(commands, canvasModel);
     // The menus' commands that need the canvas, and when each can run (#50).
@@ -206,7 +204,8 @@ int main(int argc, char *argv[]) {
     // What a node asks a provider for, so the Needs panel can name a node the paired helper cannot take (#491).
     const auto capabilityKernels = std::make_shared<fugue::Kernels>();
     fugue::nodes::addBuiltinKernels(*capabilityKernels);
-    fugue::bindAppView(appView, workflows, canvasModel, runService, commands, runs,
+    fugue::WindowView windowView; // what the body is now: the one answer for the keys, the panels, the drops and the bar
+    fugue::bindAppView(windowView, appView, workflows, canvasModel, runService, commands, runs,
                        [capabilityKernels](const fugue::NodeType &type, const fugue::Values &inputs) {
                            return fugue::kernelRequirement(*capabilityKernels, type, inputs);
                        });
@@ -238,7 +237,7 @@ int main(int argc, char *argv[]) {
     sidePanels.registerCommands(commands);
     fugue::registerChromeCommands(commands, chrome);
     // After the chrome commands: it sets App inputs' rule, which the chrome rows would otherwise set again.
-    fugue::bindLeftBar(&sidePanels, appShelf, appView, workflows, &appLauncher, commands, appArgument.has_value());
+    fugue::bindLeftBar(windowView, &sidePanels, appShelf, appView, workflows, &appLauncher, commands, appArgument.has_value());
     fugue::NodeLibrary nodeLibrary(&registry);
     fugue::ModelBrowser modelBrowser(&registry, &canvasModel); // the model library panel (#444)
     modelBrowser.follow(&workflows);
@@ -267,7 +266,7 @@ int main(int argc, char *argv[]) {
     const fugue::AppObjects objects{&translator, &theme,   &commands, &canvasModel,  &workflows,
                                     &appSettings, &runs, &imageActions, &colorHistory, &layoutColors,
                                     &runBar,      &runQueue,    &sidePanels,   &nodeLibrary,  &recentFiles,  &chrome,
-                                    &mediaLibrary, &projects, &workspace, &canvasActions, &activeCanvas, &canvasBatch, &appView, &appLauncher, &appShelf, &runOn, &modelBrowser};
+                                    &mediaLibrary, &projects, &workspace, &canvasActions, &activeCanvas, &canvasBatch, &appView, &appLauncher, &appShelf, &runOn, &modelBrowser, &windowView};
     // The registry is filled again when the packs or the trust change, so what is installed is
     // usable with no restart (#70). Made after what it refreshes, so it goes first.
     fugue::RegistryReloader reloader(&registry, addNodeTypes);

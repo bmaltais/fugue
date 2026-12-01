@@ -84,3 +84,4 @@ arrow-right-from-line e45d
 move e125
 hard-drive e0f0
 square-dashed-mouse-pointer e50e
+rocket e286

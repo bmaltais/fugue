@@ -8,6 +8,7 @@
 // names it by the template's id when the catalog has it). In an app's own window the app is the one `--app` named, which also
 // covers a package. A tab with neither (a new unsaved workflow) is not available: there is nothing a launcher could start.
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -36,7 +37,9 @@ class AppLauncher : public QObject {
     Q_PROPERTY(bool keepable READ keepable NOTIFY changed)
 
 public:
-    using Spawn = std::function<bool(const QStringList &arguments)>;
+    // Starts a new Fugue with these arguments: its process, 0 when it could not be started.
+    using Spawn = std::function<qint64(const QStringList &arguments)>;
+    using Alive = std::function<bool(qint64 process)>;
 
     // `entries` is where the entries go (a test gives a scratch folder); `spawn` starts a new Fugue with these arguments (the
     // default starts this program, detached).
@@ -59,8 +62,11 @@ public:
     Q_INVOKABLE void remove();
     // The full window, with the app's workflow in a tab (`fugue --edit <ref>`).
     Q_INVOKABLE void openInFugue();
-    // The app's own window, in a process of its own (`fugue --app <ref>`): This app's corner list in the left bar.
-    Q_INVOKABLE void openOwnWindow();
+    // The app's own window, in a process of its own (`fugue --app <ref>`, the saved app): This app's corner list in the left bar. `unsaved`:
+    // the tab has changes its file does not, which the new window will not show, so the notice says so. While the window this one started
+    // for the app is still open, a second press says that instead of starting another (a Wayland client cannot raise another's window).
+    Q_INVOKABLE void openOwnWindow(bool unsaved = false);
+    void setAlive(Alive alive) { m_alive = std::move(alive); } // a test's; the real one asks the kernel
 
 signals:
     void changed();
@@ -70,6 +76,9 @@ signals:
 private:
     void refresh();
     QList<TemplateRoot> roots() const;
+    // A new Fugue in the project this window runs in: a project's root is in the environment, the Default's is said, because a Fugue
+    // started with no word of it opens the project a person last worked in.
+    qint64 start(QStringList arguments) const;
     // What the entry is for: the kept app's id once kept, else the app's own ref.
     QString refOf() const { return m_kept.isEmpty() ? m_app->ref : m_kept; }
 
@@ -79,6 +88,8 @@ private:
     const Registry *m_registry;
     LauncherEntries m_entries;
     Spawn m_spawn;
+    Alive m_alive;
+    QHash<QString, qint64> m_windows; // the process of each app's own window this one started, by the app's ref
     std::optional<AppRef> m_app;
     std::optional<AppRef> m_fixed;
     QString m_candidate;

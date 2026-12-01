@@ -105,7 +105,7 @@ Item {
                         KitChip {
                             objectName: "appNeedShow-" + row.modelData.key
                             look: panel.look
-                            glyph: "workflow"
+                            glyph: "waypoints"
                             tip: qsTr("Show in graph: the node that needs it")
                             round: true
                             visible: panel.jump && row.modelData.node !== ""

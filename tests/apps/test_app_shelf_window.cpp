@@ -138,8 +138,8 @@ struct Rig {
           shelf([&app] { return app.workflows.cachedTemplates(); }, [&app](const QString &id) { return app.workflows.openTemplateById(id); }) {
         runs.registerCommands(app.commands);
         app.runs = &runs;
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
-        bindLeftBar(&app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
+        bindLeftBar(app.windowView, &app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
         app.appView = &view;
         shelf.setBookmarksFile(app.dir.path() + "/app-bookmarks.json");
         shelf.setActions([&app](const QString &id, const QString &title) { return app.workflows.duplicateTemplate(id, title); },

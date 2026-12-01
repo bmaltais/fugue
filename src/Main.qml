@@ -49,13 +49,12 @@ ApplicationWindow {
     readonly property SettingsModel appSettingsModel: App.settings
     // The shown workflow has an app block (#385), and the window shows it as the App view.
     readonly property bool appIsApp: App.appView ? App.appView.isApp : false
-    // One area only: with several, the areas are the window's body and an area whose view type is App shows it (apps/AppArea.qml, #450).
-    // The library covers the tab it keeps, so the App page is not the body then.
-    readonly property bool appShown: (App.appView ? App.appView.shown : false) && !areaHost && !homeShown
-    // The apps shelf is the body (#388): nothing is open and the person has not asked for a blank graph, or Apps in the left bar was pressed.
-    readonly property bool homeShown: (App.appShelf ? App.appShelf.libraryShown : false) && !areaHost
-    // This app was pressed on a plain graph: "No app yet", with one button, is the body.
-    readonly property bool noAppShown: (App.appView ? App.appView.noApp : false) && !homeShown && !areaHost
+    // What the body is (apps/window_view.h): the graph, the App page, the apps shelf (nothing is open, #388, or Apps in the left bar),
+    // "No app yet", or the areas of a split, where an area whose view type is App shows it (apps/AppArea.qml, #450).
+    readonly property int bodyShown: App.windowView.body
+    readonly property bool appShown: bodyShown === WindowView.App
+    readonly property bool homeShown: bodyShown === WindowView.Library
+    readonly property bool noAppShown: bodyShown === WindowView.NoApp
 
     HelperNotice { id: helperNotice }
     // The width, place and delay of every tooltip in the window (canvas/ToolTipStyle.qml).
@@ -191,7 +190,7 @@ ApplicationWindow {
                 Layout.leftMargin: win.bodyMargin("left") + win.cardHalf
                 Layout.rightMargin: win.bodyMargin("right") + win.cardHalf
                 Layout.topMargin: active ? win.cardHalf : 0
-                active: !win.areaHost && !win.focusMode && !win.appShown && !win.homeShown && !win.noAppShown && App.workspace !== null
+                active: !win.areaHost && !win.focusMode && win.bodyShown === WindowView.Graph && App.workspace !== null
                 sourceComponent: AreaHeader {
                     areaId: App.workspace.graphArea
                     viewType: "graph"
@@ -201,7 +200,7 @@ ApplicationWindow {
             FugueCanvas {
                 id: fugueCanvas
                 objectName: "canvas"
-                visible: !win.appShown && !win.homeShown && !win.noAppShown && !win.graphHidden
+                visible: (win.areaHost !== null || win.bodyShown === WindowView.Graph) && !win.graphHidden
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 // The side panel (#56) takes its width from the canvas, on the side it docks.
@@ -251,11 +250,11 @@ ApplicationWindow {
             y: mainLayout.y + win.cardTop
             width: fugueCanvas.width
             height: win.cardBottom - win.cardTop
-            shown: !win.areaHost && !win.appShown && !win.homeShown && !win.noAppShown
+            shown: !win.areaHost && win.bodyShown === WindowView.Graph
         }
 
         // The file pickers, the save and trust and recovery questions, the drop area.
-        WorkflowDialogs { anchors.fill: parent; canvasView: fugueCanvas; graphHidden: win.graphHidden; noticeInset: win.stripWidth }
+        WorkflowDialogs { anchors.fill: parent; canvasView: fugueCanvas; bringGraph: then => win.bringGraph(then); noticeInset: win.stripWidth }
         GroupDialogs { anchors.fill: parent; noticeInset: win.stripWidth }
         ArrangeGapDialog {}
         RemoteConsentQuestion {}
@@ -293,7 +292,7 @@ ApplicationWindow {
     }
     // The App view (#385): a workflow with an app block as one simple screen, in the canvas's place. Made only while needed, as
     // the areas' host is, so any other window has none of these items (test_area_window). The way back to it from the graph is
-    // the window bar's App | Graph switch (menu/MenuBar.qml, #397).
+    // This app in the left bar (panels/SideTabStrip.qml).
     property Item appPageItem: null
     // The apps shelf in the same place while nothing is open (#388), made only then, for the same reason.
     property Item homeItem: null
@@ -329,6 +328,7 @@ ApplicationWindow {
     function syncNoApp() {
         if (noAppShown && !noAppItem) {
             noAppItem = noAppComponent.createObject(mainLayout) as Item
+            ;(noAppItem as NoAppView).focusButton()
         } else if (!noAppShown && noAppItem) {
             noAppItem.destroy()
             noAppItem = null
@@ -344,17 +344,16 @@ ApplicationWindow {
             appPageItem = null
         }
     }
-    // What the App view's store needs of the areas (#450): whether the window is split, and whether its active area shows the App.
+    // What the body needs of the areas (#450): whether the window is split, whether its active area shows the App, and whether none shows the Graph.
     function syncAppAreas() {
-        if (App.appView)
-            App.appView.setAreas(areaHost !== null, App.workspace ? App.workspace.viewOf(App.workspace.active) === "app" : false)
+        App.windowView.setAreas(areaHost !== null, App.workspace ? App.workspace.viewOf(App.workspace.active) === "app" : false, graphHidden)
     }
     Connections {
         target: App.workspace
         function onChanged() { win.syncAppAreas() }
         function onActiveChanged() { win.syncAppAreas() }
     }
-    // The key, the switch, the rail's Graph and the builder ask the App view for one view or the other; in a split the areas do it.
+    // The key, the left bar and the builder ask the App view for one view or the other; in a split the areas do it.
     Connections {
         target: App.appView
         function onAreaToggleRequested() { App.workspace?.toggleApp() }
@@ -379,25 +378,34 @@ ApplicationWindow {
     // No area shows the Graph (Blender's editors: any area can switch its view): it stays alive, hidden, with its run toolbar and
     // context menu, and the commands that act on it are off (the `canvas` context). It re-places itself when an area shows it again.
     readonly property bool graphHidden: areaHost !== null && App.workspace !== null && App.workspace.graphArea === 0
-    function syncGraphContext() {
-        if (App.commands)
-            App.commands.setContextActive("canvas", !graphHidden)
-    }
     // A search or a context menu open on the Graph closes with it (they would hang over nothing).
-    onGraphHiddenChanged: {
-        syncGraphContext()
-        if (graphHidden) {
+    readonly property bool graphOnScreen: App.windowView.graphOnScreen
+    onGraphOnScreenChanged: {
+        if (!graphOnScreen) {
             App.canvasModel.search.close()
             const menu = contextMenu.menu as Popup
             if (menu)
                 menu.close()
         }
     }
-    // What the Graph's own things (a library row, an opened workflow, the App | Graph switch) need: an area shows it, the active one
-    // when none does (as Ctrl+Alt+G).
+    // An opened workflow needs an area that shows the Graph, the active one when none does (as Ctrl+Alt+G); it has its own view otherwise.
     function showGraph() {
         if (graphHidden)
             App.commands.trigger("area.view-graph")
+    }
+    Connections {
+        target: App.windowView
+        function onGraphAreaWanted() { win.showGraph() }
+    }
+    // What edits the Graph from outside it (a panel's row, a dropped picture, the builder's pick) needs it on screen first: the library or
+    // No app yet goes, an area shows it. `then(brought)` runs once the canvas is placed.
+    function bringGraph(then) {
+        if (graphOnScreen) {
+            then(false)
+            return
+        }
+        App.windowView.bringGraph()
+        Qt.callLater(() => then(true))
     }
     function syncAreas() {
         const wasApp = areaHost !== null && App.appView !== null && App.appView.shown
@@ -609,7 +617,6 @@ ApplicationWindow {
         syncRunBar()
         syncSidePanel()
         syncAreas()
-        syncGraphContext()
         syncApp()
         syncHome()
         syncNoApp()
@@ -702,8 +709,8 @@ ApplicationWindow {
     // The tab strip (#159) on the left edge under the bars: made while the registry shows it
     // (focus mode hides it), and not at all in a window without side panels.
     // The bar is the same in the graph, the library and the App view; the App page (and No app yet) have no panels beside them: the bar's
-    // tools are Results there, and the open panel comes back with the graph (App.sidePanels.page, apps/window_view.h).
-    readonly property bool sidePanelsVisible: sidePanelsWanted && !App.sidePanels.page
+    // tools are Results there, and the open panel comes back with the graph (apps/window_view.h).
+    readonly property bool sidePanelsVisible: sidePanelsWanted && !App.windowView.page
     onSidePanelsVisibleChanged: syncSidePanel()
     readonly property bool stripWanted: sidePanelsWanted && win.chromeIsShown("side-tabs")
     readonly property real stripWidth: stripWanted && stripLoader.item ? (stripLoader.item as Item).width : 0
@@ -766,13 +773,6 @@ ApplicationWindow {
         }
         onLoaded: (item as Item).height = Qt.binding(() => stripLoader.height)
     }
-    // No area shows the Graph: neither This graph nor This app is lit then (the areas are the window's; the bar's rows follow).
-    Binding {
-        when: App.sidePanels !== null
-        target: App.sidePanels
-        property: "graphHidden"
-        value: win.graphHidden
-    }
     Connections {
         target: App.sidePanels
         function onTabChanged() { win.syncSidePanel() }
@@ -823,28 +823,27 @@ ApplicationWindow {
                                  : qsTr("%1 could not be deleted from the library.").arg(name)))
             }
             // A click adds the node in the middle of the view; a drop, where it was let go.
-            // With no area showing the Graph, a click brings it into the active area first.
+            // With the Graph not on screen (an area, the library), a click brings it first; so does a drop on the library.
             onNodeActivated: typeId => win.atGraphCentre(p => App.canvasModel.addNode(typeId, p.x, p.y))
-            onNodeDropped: (typeId, sceneX, sceneY) => {
-                const p = win.graphPoint(sceneX, sceneY)
-                if (p)
-                    App.canvasModel.addNode(typeId, p.x, p.y)
-            }
+            onNodeDropped: (typeId, sceneX, sceneY) => win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNode(typeId, p.x, p.y))
         }
     }
-    // Where a panel's row lands: the middle of the view, the Graph brought into the active area when none shows it...
+    // Where a panel's row lands: the middle of the view, the Graph brought on screen when it is not...
     function atGraphCentre(add) {
-        const hidden = win.graphHidden
-        win.showGraph()
-        const now = () => add(fugueCanvas.toWorld(fugueCanvas.width / 2, fugueCanvas.height / 2))
-        if (hidden)
-            Qt.callLater(now) // once the Graph is placed in its area
-        else
-            now()
+        win.bringGraph(() => add(fugueCanvas.toWorld(fugueCanvas.width / 2, fugueCanvas.height / 2)))
     }
-    // ... or the Graph's world point under a window point, null where the Graph is not.
+    // ... or where it is let go: the Graph's world point there, nothing over another area or a panel, and the middle of the view over the
+    // library, whose place the Graph then takes.
+    function atGraphPoint(sceneX, sceneY, add) {
+        const p = win.graphPoint(sceneX, sceneY)
+        const overLibrary = win.homeItem !== null && win.homeItem.contains(win.homeItem.mapFromItem(null, sceneX, sceneY))
+        if (p)
+            add(p)
+        else if (overLibrary)
+            win.atGraphCentre(add)
+    }
     function graphPoint(sceneX, sceneY) {
-        if (win.graphHidden)
+        if (!win.graphOnScreen)
             return null
         const at = fugueCanvas.mapFromItem(null, sceneX, sceneY)
         if (at.x < 0 || at.y < 0 || at.x > fugueCanvas.width || at.y > fugueCanvas.height)
@@ -867,11 +866,12 @@ ApplicationWindow {
                 return p ? App.modelBrowser.dropAt(key, p.x, p.y) : null
             }
             onFileActivated: key => win.atGraphCentre(p => say(App.modelBrowser.add(key, p.x, p.y)))
-            onFileSet: (key, node, input) => say(App.modelBrowser.set(key, node, input))
+            onFileSet: (key, node, input) => win.bringGraph(() => say(App.modelBrowser.set(key, node, input)))
             onFileDropped: (key, sceneX, sceneY) => {
-                const p = win.graphPoint(sceneX, sceneY)
-                if (p)
-                    say(App.modelBrowser.drop(key, p.x, p.y))
+                if (win.graphOnScreen)
+                    win.atGraphPoint(sceneX, sceneY, p => say(App.modelBrowser.drop(key, p.x, p.y)))
+                else
+                    win.atGraphPoint(sceneX, sceneY, p => say(App.modelBrowser.add(key, p.x, p.y))) // over the library: a loader, never a node nobody aimed at
             }
             // After a drop the keys act on the node dropped or dropped on.
             Connections {
@@ -933,7 +933,7 @@ ApplicationWindow {
                 else if (action === "folder") App.mediaLibrary.openFolder(item.path)
                 else if (action === "copy") App.mediaLibrary.copyPath(item.path)
                 else if (action === "favorite") App.mediaLibrary.toggleFavorite(item.path)
-                else if (action === "send") App.workflows.sendImage(item.path)
+                else if (action === "send") win.bringGraph(() => App.workflows.sendImage(item.path))
                 else if (action === "workflow") {
                     if (App.workflows.openPath(item.path))
                         win.showGraph()

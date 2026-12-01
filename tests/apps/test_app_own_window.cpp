@@ -99,7 +99,7 @@ struct Rig {
                          [this](const AppRef &chosen) { icons << chosen.ref; });
         runs.registerCommands(app.commands);
         app.runs = &runs;
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
         app.appView = &view;
         app.appLauncher = &launcher;
         QObject::connect(&launcher, &AppLauncher::notice, &app.workflows, &Workflows::notify);
@@ -155,7 +155,7 @@ private slots:
         // Open in Fugue: the full window, in a process of its own.
         tap(app.window, find(app.window, "appOpenInFugue"));
         QCOMPARE(rig.spawned.size(), 1);
-        QCOMPARE(rig.spawned.first(), (QStringList{"--edit", "test-app"}));
+        QCOMPARE(rig.spawned.first(), (QStringList{"--project", "default", "--edit", "test-app"}));
 
         // The Get ready sheet of the full window is this window's too, and closing the window asks nothing.
         app.workflows.readiness()->show();
@@ -235,7 +235,7 @@ private slots:
         QTRY_VERIFY(find(app.window, "appOpenInFugue"));
         tap(app.window, find(app.window, "appOpenInFugue"));
         QTRY_VERIFY(!rig.spawned.isEmpty());
-        QCOMPARE(rig.spawned.last(), (QStringList{"--edit", "second"}));
+        QCOMPARE(rig.spawned.last(), (QStringList{"--project", "default", "--edit", "second"}));
         qDeleteAll(app.engine.rootObjects());
     }
 

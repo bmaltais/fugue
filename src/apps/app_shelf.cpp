@@ -212,7 +212,7 @@ bool AppShelf::choose(const QString &id) {
 }
 
 void AppShelf::openLibrary() {
-    if (m_libraryOpen)
+    if (m_libraryOpen || atHome()) // the shelf is there already, and Start blank is its way out
         return;
     m_libraryOpen = true;
     emit homeChanged();

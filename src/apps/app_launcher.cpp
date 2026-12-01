@@ -8,7 +8,10 @@
 #include <QProcessEnvironment>
 #include <QVariantMap>
 
+#include <signal.h>
+
 #include "apps/app_view.h"
+#include "engine/fugue_home.h"
 #include "engine/share_package.h"
 #include "engine/templates.h"
 #include "workflow/workflows.h"
@@ -22,8 +25,10 @@ AppLauncher::AppLauncher(AppView *view, Workflows *workflows, QList<TemplateRoot
     if (!m_spawn)
         m_spawn = [](const QStringList &arguments) {
             const QString appImage = QProcessEnvironment::systemEnvironment().value(QStringLiteral("APPIMAGE"));
-            return QProcess::startDetached(appImage.isEmpty() ? QCoreApplication::applicationFilePath() : appImage, arguments);
+            qint64 process = 0;
+            return QProcess::startDetached(appImage.isEmpty() ? QCoreApplication::applicationFilePath() : appImage, arguments, {}, &process) ? process : 0;
         };
+    m_alive = [](qint64 process) { return ::kill(pid_t(process), 0) == 0; };
     connect(view, &AppView::appChanged, this, &AppLauncher::refresh);
     connect(workflows, &Workflows::tabsChanged, this, &AppLauncher::refresh);
     // The catalog moved (a fetch of new templates, a rename): the shown app is named again by the roots as they are now.
@@ -141,14 +146,33 @@ void AppLauncher::remove() {
     emit notice(why.isEmpty() ? tr("Taken out of the app launcher") : why);
 }
 
+qint64 AppLauncher::start(QStringList arguments) const {
+    if (fugueHome().isEmpty())
+        arguments = QStringList{QStringLiteral("--project"), QStringLiteral("default")} + arguments;
+    return m_spawn(arguments);
+}
+
 void AppLauncher::openInFugue() {
-    if (m_app && !m_spawn({QStringLiteral("--edit"), m_app->ref}))
+    if (m_app && !start({QStringLiteral("--edit"), m_app->ref}))
         emit notice(tr("Could not start Fugue."));
 }
 
-void AppLauncher::openOwnWindow() {
-    if (m_app && !m_spawn({QStringLiteral("--app"), refOf()}))
+void AppLauncher::openOwnWindow(bool unsaved) {
+    if (!m_app)
+        return;
+    const QString ref = refOf();
+    if (const qint64 open = m_windows.value(ref); open > 0 && m_alive(open)) {
+        emit notice(tr("%1 is already open in its own window.").arg(m_view->title()));
+        return;
+    }
+    const qint64 process = start({QStringLiteral("--app"), ref});
+    if (process <= 0) {
         emit notice(tr("Could not start Fugue."));
+        return;
+    }
+    m_windows.insert(ref, process);
+    if (unsaved)
+        emit notice(tr("The window opens the saved %1: your unsaved changes are not in it.").arg(m_view->title()));
 }
 
 } // namespace fugue

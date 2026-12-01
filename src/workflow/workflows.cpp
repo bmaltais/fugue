@@ -445,6 +445,10 @@ QVariantList Workflows::tabs() const {
     return list;
 }
 
+bool Workflows::changedSinceOpened() const {
+    return m_current >= 0 && unsaved(m_current) && (!m_tabs[size_t(m_current)].path.isEmpty() || m_canvas->canUndo());
+}
+
 bool Workflows::unsaved(int index) const {
     return index >= 0 && index < count() && m_tabs[size_t(index)].unsaved;
 }
@@ -794,7 +798,10 @@ void Workflows::setTabColor(int index, int color) {
 }
 
 void Workflows::setCurrent(int index) {
-    if (index == m_current || index < 0 || index >= count())
+    if (index < 0 || index >= count())
+        return;
+    emit tabAsked();
+    if (index == m_current)
         return;
     const int from = m_current;
     snapshotCurrent();
@@ -1008,32 +1015,37 @@ void Workflows::openUrls(const QVariantList &urls) {
     }
 }
 
-void Workflows::dropUrls(const QVariantList &urls, qreal x, qreal y) {
-    const QString onNode = m_canvas->nodeAt(x, y);
-    const bool onLoadImage = !m_images->imageInput(onNode).isEmpty();
-    QStringList images, workflows;
+Workflows::Dropped Workflows::sortDropped(const QVariantList &urls, bool onLoadImage) const {
+    Dropped out;
     for (const QVariant &url : urls) {
         const QString text = url.toString();
         const bool isFile = text.startsWith(QStringLiteral("file:")) || text.startsWith('/') || text.startsWith('~');
         const QString path = isFile ? toPath(text) : QString();
         if (path.isEmpty()) {
-            setNotice(tr("Only files can be opened, not %1.").arg(text));
+            out.problem = tr("Only files can be opened, not %1.").arg(text);
             continue;
         }
         // Only a regular file is opened at all: a pipe would wait for a writer forever.
         if (const QFileInfo info(path); info.exists() && !info.isFile() && !info.isDir()) {
-            setNotice(tr("Could not open %1: it is not a file.").arg(QFileInfo(path).fileName()));
+            out.problem = tr("Could not open %1: it is not a file.").arg(QFileInfo(path).fileName());
             continue;
         }
         QFile file(path);
         const bool image = file.open(QIODevice::ReadOnly) && sniffImage(file.read(16));
         file.close();
         // A picture with a workflow in it opens as that workflow, except onto a Load Image.
-        if (image && (onLoadImage || !readEmbeddedWorkflow(path).ok()))
-            images.append(path);
-        else
-            workflows.append(path);
+        (image && (onLoadImage || !readEmbeddedWorkflow(path).ok()) ? out.images : out.workflows).append(path);
     }
+    return out;
+}
+
+bool Workflows::dropNeedsGraph(const QVariantList &urls) const { return !sortDropped(urls, false).images.isEmpty(); }
+
+void Workflows::dropUrls(const QVariantList &urls, qreal x, qreal y) {
+    const QString onNode = m_canvas->nodeAt(x, y);
+    const auto [images, workflows, problem] = sortDropped(urls, !m_images->imageInput(onNode).isEmpty());
+    if (!problem.isEmpty())
+        setNotice(problem);
     if (!images.isEmpty())
         m_images->dropFiles(images, QPointF(x, y), onNode);
     for (const QString &path : workflows)

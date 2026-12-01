@@ -195,8 +195,8 @@ struct Rig {
         app.appShelf = &shelf;
         runs.registerCommands(app.commands);
         app.runs = &runs;
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs, std::move(requirementOf), std::move(probe));
-        bindLeftBar(&app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs, std::move(requirementOf), std::move(probe));
+        bindLeftBar(app.windowView, &app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
         app.appView = &view;
     }
 };
@@ -764,7 +764,7 @@ private slots:
         QList<RunRequest> started;
         AppView view([&started](const RunRequest &request) { started << request; return QStringLiteral("r%1").arg(started.size()); },
                      [](const QString &) {}, &app.registry);
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
         app.appView = &view;
         QVERIFY(app.open());
 
@@ -1184,7 +1184,7 @@ private slots:
         QList<RunRequest> started;
         AppView view([&started](const RunRequest &request) { started << request; return QStringLiteral("r%1").arg(started.size()); },
                      [](const QString &) {}, &app.registry);
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
         app.appView = &view;
         QVERIFY(app.open());
         for (const char *name : {"appInput-image", "appInput-mask", "appInput-tapered", "appInput-model", "appInput-seed",

@@ -27,7 +27,7 @@ struct CommandSpec {
     QStringList keys;    // default key bindings, as QKeySequence portable text ("Ctrl+S")
     QStringList gestures; // bindings that are not keys, shown but not rebindable ("Alt+drag")
     // Where the keys apply: app (everywhere), canvas, group-selected, compare, group (inside one),
-    // run (a run is in progress), canvas-view (over a Canvas view or while it has the focus: its tools, #230) or
+    // run (a run is in progress), cover (the library or No app yet is the body), canvas-view (over a Canvas view or while it has the focus: its tools, #230) or
     // canvas-layers (over a Canvas view's layers panel, #226). The
     // more specific context owns a key (12.4).
     QString context = QStringLiteral("app");
@@ -76,6 +76,9 @@ public:
     // False when the id is not registered.
     bool setEnabledWhen(const QString &id, Check check);
     bool setCheckedWhen(const QString &id, Check check);
+    // Adds a condition to a registered command that has a handler: off while `check` says no, by menu, key and trigger alike (a key
+    // runs the handler without asking setEnabledWhen's check). Call after the command's own handler and check are set.
+    void gate(const QString &id, Check check);
     // The command also runs (and its keys are live) while its context is off, when `check` holds: Ctrl+V goes to the App view in an
     // area while the Graph, and with it the `canvas` context, is hidden.
     bool setAlsoWhen(const QString &id, Check check);
@@ -122,7 +125,7 @@ public:
     Q_INVOKABLE QString commandOf(const QString &key, const QStringList &ids) const;
     // True for a command that acts on the Graph (its document, selection or view): the commands of the `canvas`, group
     // and compare contexts but the window's panels and bars, which share `canvas` (panel.*, the view.* bars and focus
-    // mode). Never one of `app` (quit, save, the document's undo, which is the region's too), `run`, `canvas-view` or `canvas-layers`.
+    // mode). Never one of `app` (quit, save, the document's undo, which is the region's too), `run`, `cover`, `canvas-view` or `canvas-layers`.
     // A Canvas view with the focus keeps these keys from the Graph behind it (Blender's rule: the keys are the focused
     // editor's).
     Q_INVOKABLE bool actsOnGraph(const QString &id) const;

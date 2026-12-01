@@ -21,7 +21,7 @@
 // Settings; it is never open and `toggle` and `setTab` ignore it) and a view (Apps, This app, This graph: exactly one is lit, from
 // apps/window_view.h's facts). Rows come in groups (Apps and Templates, This app and This graph, the tools, then Settings at the foot);
 // the strip (src/panels/SideTabStrip.qml, #159) draws a divider where the group changes. A row says whether it shows while the App
-// page is the window's body (`where`: the tools are Nodes, Models and Workflows, and Results there), so the strip, the keys and the
+// page is the window's body (`where`: the tools are Nodes, Models and Workflows, and Results there, or both in a split whose active area shows the App), so the strip, the keys and the
 // View menu all read the same list and no QML decides which rows exist.
 //
 // Commands: panel.nodes (N), panel.workflows (W) and panel.models (M), each toggling its panel and checked in the
@@ -55,8 +55,6 @@ class SidePanels : public QObject {
     // The lit view: "library", "app", "graph", or "" (no area shows the Graph). `page`: the App page is the body, so the tools are Results.
     Q_PROPERTY(QString view READ view NOTIFY rowsChanged)
     Q_PROPERTY(bool page READ page NOTIFY rowsChanged)
-    // No area shows the Graph (Main.qml tells: the areas are the window's): neither This graph nor This app is lit then.
-    Q_PROPERTY(bool graphHidden READ graphHidden WRITE setGraphHidden NOTIFY rowsChanged)
     // The strip's own place in the registry (id "side-tabs"): shown, but focus mode hides it.
     Q_PROPERTY(int width READ width WRITE setWidth NOTIFY widthChanged)
     Q_PROPERTY(int minWidth READ minWidth CONSTANT)
@@ -85,10 +83,8 @@ public:
     bool page() const { return pageShown(m_facts); }
     // The corner list of This app, as a CommandMenu's rows now: Make app… or Edit app…, Export for sharing…, Open in its own window.
     Q_INVOKABLE QVariantList corner() const;
-    bool graphHidden() const { return m_facts.graphHidden; }
-    void setGraphHidden(bool hidden);
-    // What the window shows now (bindLeftBar keeps it); the rows follow.
-    void setFacts(ViewFacts facts);
+    // What the window shows now (WindowView's, kept by bindLeftBar); the rows follow.
+    void setFacts(const ViewFacts &facts);
     const ViewFacts &facts() const { return m_facts; }
     void setTab(const QString &tab); // anything but a panel's tab is none
     void setDock(const QString &dock); // anything but "right" is "left"

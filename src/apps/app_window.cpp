@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 
+#include <QJsonValue>
 #include <QPointer>
 
 #include "apps/app_launcher.h"
@@ -23,10 +24,12 @@
 
 namespace fugue {
 
-void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunService &service, CommandRegistry &commands,
+void bindAppView(WindowView &window, AppView &view, Workflows &workflows, CanvasModel &canvas, RunService &service, CommandRegistry &commands,
                  CanvasRuns &runs, PairedRequirementOf requirementOf, PairedProbe probeSource) {
+    window.follow(&view);
     const auto shown = std::make_shared<QString>(); // the tab given to the view last, so a title change does not give it again
-    const auto give = [&view, &workflows, &canvas, shown](bool force) {
+    const auto block = std::make_shared<QJsonValue>(QJsonValue::Undefined); // ... and its workflow's app block then
+    const auto give = [&view, &workflows, &canvas, shown, block](bool force) {
         const QVariantList tabs = workflows.tabs();
         const int index = workflows.current();
         if (index < 0 || index >= tabs.size())
@@ -38,13 +41,20 @@ void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunSe
         if (!force && token == *shown)
             return;
         *shown = token;
-        view.show(id, canvas.document(), tab.value("path").toString(), tab.value("template").toString());
+        const Document document = canvas.document();
+        *block = document.extra.value(QStringLiteral("app"));
+        view.show(id, document, tab.value("path").toString(), tab.value("template").toString());
     };
     QObject::connect(&workflows, &Workflows::tabsChanged, &view, [give] { give(false); });
     QObject::connect(&view, &AppView::documentWanted, &view, [give] { give(true); });
     // The Run on control writes the canvas's document, and the view runs its own copy: it takes the choice as it changes (#405).
     const auto runOnNow = [&view, &canvas] { view.setWorkflowRunOn(canvas.document().graph.runOn); };
-    QObject::connect(&canvas, &CanvasModel::edited, &view, runOnNow);
+    QObject::connect(&canvas, &CanvasModel::edited, &view, [&view, &canvas, runOnNow, give, block] {
+        runOnNow();
+        // Undo and redo take the app's block out and bring it back (the builder says its own change when it is done, `applied`).
+        if (!canvas.appBuilder()->isOpen() && canvas.document().extra.value(QStringLiteral("app")) != *block)
+            give(true);
+    });
     QObject::connect(&canvas, &CanvasModel::documentReset, &view, runOnNow);
     QObject::connect(&workflows, &Workflows::tabClosed, &view, [&view, shown](const QString &id) {
         if (shown->startsWith(id + QLatin1Char('|')))
@@ -166,26 +176,35 @@ void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunSe
     commands.setEnabledWhen(QStringLiteral("view.toggle-app"), [] { return true; });
     commands.setCheckedWhen(QStringLiteral("view.toggle-app"), [&view] { return view.shown(); });
 
-    const auto run = [&view, &runs](bool first) {
-        if (view.shown())
+    // Run and Paste go to what is on screen (apps/window_view.h): the App's form, else the graph, and nothing while the library or No app
+    // yet covers them. The graph's own commands are the `canvas` context's (exposeToQml keeps it), the rest are gated here.
+    const auto run = [&window, &view, &runs](bool first) {
+        if (window.appOnScreen())
             view.run();
         else
             runs.start(first);
     };
     commands.setHandler(QStringLiteral("run.start"), [run] { run(false); });
     commands.setHandler(QStringLiteral("run.start-first"), [run] { run(true); });
-    // Ctrl+V and Edit > Paste: a picture on the clipboard goes into the app's picture input while the App view is shown; any
+    const auto uncovered = [&window] { return window.body() != WindowView::Library && window.body() != WindowView::NoApp; };
+    for (const char *id : {"run.start", "run.start-first"})
+        commands.gate(QString::fromLatin1(id), uncovered);
+    for (const char *id : {"run.to-here", "run.from-here"}) // the Graph's selection
+        commands.gate(QString::fromLatin1(id), [&window] { return window.graphOnScreen(); });
+    for (const char *id : {"edit.undo", "edit.redo"}) // an undo nobody can see; on No app yet it is the way to an app taken out
+        commands.gate(QString::fromLatin1(id), [&window] { return window.body() != WindowView::Library; });
+    // Ctrl+V and Edit > Paste: a picture on the clipboard goes into the app's picture input while the App is on screen; any
     // other paste (and the graph's) is the canvas's. A focused text field keeps Ctrl+V for text (the registry's own rule).
-    commands.setHandler(QStringLiteral("edit.paste"), [&view, graph = commands.handlerOf(QStringLiteral("edit.paste"))] {
-        if (view.shown())
+    commands.setHandler(QStringLiteral("edit.paste"), [&window, &view, graph = commands.handlerOf(QStringLiteral("edit.paste"))] {
+        if (window.appOnScreen())
             view.pasteToApp();
-        else if (graph)
+        else if (graph && window.graphOnScreen())
             graph();
     });
-    // With no area showing the Graph its context is off; an App area still takes the picture.
-    commands.setAlsoWhen(QStringLiteral("edit.paste"), [&view] { return view.shown(); });
-    // The window's Shortcut list (activeKeys) is made again on `changed` only: a shown App flips the paste on with no other change.
-    QObject::connect(&view, &AppView::shownChanged, &commands, &CommandRegistry::changed);
+    // With no Graph on screen its context is off; the App still takes the picture.
+    commands.setAlsoWhen(QStringLiteral("edit.paste"), [&window] { return window.appOnScreen(); });
+    // The window's Shortcut list (activeKeys) is made again on `changed` only: a body that flips the paste on changes nothing else.
+    QObject::connect(&window, &WindowView::changed, &commands, &CommandRegistry::changed);
     commands.setHandler(QStringLiteral("run.cancel"), [&view, &runs] {
         if (view.shown())
             view.cancel();
@@ -195,54 +214,37 @@ void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunSe
     give(true);
 }
 
-void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
+void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow) {
-    // What the window shows now (apps/window_view.h): the one place the lit view and the key's target come from.
-    const auto facts = [&shelf, &view] {
-        ViewFacts now;
-        now.split = view.split();
-        now.library = shelf.libraryShown() && !now.split; // a split window's Apps is the dialog
-        now.appShown = view.shown();
-        now.noApp = view.noApp();
-        now.isApp = view.isApp();
-        now.landing = shelf.landing();
-        return now;
-    };
-    const auto graphHidden = [bar] { return bar && bar->graphHidden(); };
     // Going to a view. Each switches and nothing else: no builder, no dialog opens by itself (Make an app is a button on No app yet).
-    const auto go = [&shelf, &view, &commands, graphHidden](View target) {
+    const auto go = [&window, &shelf, &view, &commands](View target) {
+        const bool split = window.facts().split;
         switch (target) {
         case View::Library:
-            if (view.split())
+            if (split)
                 emit commands.windowRequested(QStringLiteral("app.show-all")); // the dialog: the areas are the body
             else
                 shelf.openLibrary();
             break;
         case View::App:
-            shelf.closeLibrary();
-            if (view.isApp()) {
-                if (!view.split())
-                    view.showApp();
-                else if (!view.shown())
-                    view.toggle(); // the areas trade their views
-            } else if (view.split()) {
-                commands.trigger(QStringLiteral("app.make")); // the areas show views, not No app yet
+            if (split) {
+                if (litView(window.facts()) != View::App)
+                    view.toggle(); // the areas trade their views; the App's says when there is no app
+            } else if (view.isApp()) {
+                view.showApp();
             } else {
                 view.showNoApp(); // an empty tab never gets here: view.show-app is off there
             }
             break;
         case View::Graph:
-            shelf.closeLibrary();
             if (shelf.atHome())
                 shelf.dismiss(); // Start blank
-            if (graphHidden() && !view.shown())
-                commands.trigger(QStringLiteral("area.view-graph")); // the Graph comes into the active area
-            else if (view.split()) {
-                if (view.shown())
-                    view.toggle(); // the areas trade their views
-            } else {
+            if (!split)
                 view.openInGraph();
-            }
+            else if (litView(window.facts()) == View::App)
+                view.toggle(); // the areas trade their views
+            else if (window.facts().graphHidden)
+                commands.trigger(QStringLiteral("area.view-graph")); // the Graph comes into the active area
             break;
         case View::None:
             break;
@@ -250,50 +252,61 @@ void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &wor
     };
     commands.setHandler(QStringLiteral("view.show-app"), [go] { go(View::App); });
     commands.setHandler(QStringLiteral("view.show-graph"), [go] { go(View::Graph); });
-    commands.setEnabledWhen(QStringLiteral("view.show-app"), [facts] { return !facts().landing; });
-    // Ctrl+Alt+A does exactly what the other of the two would. In a split window the areas trade their views (Workspace::toggleApp).
-    commands.setHandler(QStringLiteral("view.toggle-app"), [&view, &commands, go, facts] {
-        if (!view.split())
-            go(toggleTarget(facts()));
-        else if (view.isApp())
-            view.toggle();
-        else
-            commands.trigger(QStringLiteral("app.make"));
+    commands.gate(QStringLiteral("view.show-app"), [&window] { return !window.facts().landing; });
+    // Ctrl+Alt+A does exactly what the other of the two would.
+    commands.setHandler(QStringLiteral("view.toggle-app"), [&window, go] { go(toggleTarget(window.facts())); });
+    commands.setCheckedWhen(QStringLiteral("view.toggle-app"), [&window] { return window.appOnScreen(); });
+    // Escape on the library and on No app yet. The shelf a window starts with has nothing to go back to (Start blank is its button): there
+    // the key does nothing, and never reaches a run that another tab has going.
+    commands.setHandler(QStringLiteral("view.back"), [&window, &shelf, go] {
+        if (!shelf.atHome())
+            go(toggleTarget(window.facts()));
     });
-    commands.setCheckedWhen(QStringLiteral("view.toggle-app"), [facts] {
-        const ViewFacts now = facts();
-        return now.appShown && litView(now) == View::App;
-    });
-    // App inputs (the App view's panel) only while the App view itself is shown: view.toggle-app is checked there only.
-    commands.setEnabledWhen(QStringLiteral("view.toggle-app-inputs"), [facts] {
-        const ViewFacts now = facts();
-        return now.appShown && !now.library;
-    });
-    commands.setEnabledWhen(QStringLiteral("app.results"), [facts] {
-        const ViewFacts now = facts();
-        return now.appShown && !now.library;
-    });
+    const auto cover = [&window, &commands] {
+        commands.setContextActive(QStringLiteral("cover"), window.body() == WindowView::Library || window.body() == WindowView::NoApp);
+    };
+    QObject::connect(&window, &WindowView::changed, &commands, cover);
+    // App inputs (the App view's panel) and Results are the App's, while it is on screen.
+    commands.setEnabledWhen(QStringLiteral("view.toggle-app-inputs"), [&window] { return window.appOnScreen(); });
+    commands.gate(QStringLiteral("app.results"), [&window] { return window.appOnScreen(); });
     if (launcher) {
-        commands.setHandler(QStringLiteral("app.open-own-window"), [launcher] { launcher->openOwnWindow(); });
+        commands.setHandler(QStringLiteral("app.open-own-window"), [launcher, &workflows] { launcher->openOwnWindow(workflows.changedSinceOpened()); });
         commands.setEnabledWhen(QStringLiteral("app.open-own-window"), [launcher, &view] { return view.isApp() && launcher->available(); });
         QObject::connect(launcher, &AppLauncher::changed, &commands, &CommandRegistry::changed);
     }
     if (ownWindow) // its page opens the Apps dialog itself, and there is no bar
         return;
+    window.follow(&shelf);
+    cover();
     commands.setHandler(QStringLiteral("app.show-all"), [go] { go(View::Library); });
-    // Another tab shown (the tab bar, File > New, a template opened): the library gives way to it.
-    QObject::connect(&workflows, &Workflows::currentChanged, &shelf, [&shelf] { shelf.closeLibrary(); });
+    // The builder works on the tab's workflow: it opens over the tab's own view, the graph for a plain one, never over a body that hides it.
+    for (const char *id : {"app.make", "app.edit"})
+        commands.setHandler(QString::fromLatin1(id), [&window, &shelf, &view, open = commands.handlerOf(QString::fromLatin1(id))] {
+            shelf.closeLibrary();
+            if (window.body() == WindowView::NoApp)
+                view.openInGraph();
+            if (open)
+                open();
+        });
+    // A tab asked for is shown: another one (the tab bar, File > New, a template opened), or the covered one again (its tab, its row in
+    // Workflows, its file). Another tab closing behind the library changes nothing here.
+    QObject::connect(&workflows, &Workflows::tabAsked, &shelf, &AppShelf::closeLibrary);
+    const auto idOf = [&workflows] {
+        const QVariantList tabs = workflows.tabs();
+        const int at = workflows.current();
+        return at >= 0 && at < tabs.size() ? tabs.at(at).toMap().value(QStringLiteral("id")).toString() : QString();
+    };
+    QObject::connect(&workflows, &Workflows::currentChanged, &shelf, [&shelf, idOf, last = idOf()]() mutable {
+        if (const QString now = idOf(); now != std::exchange(last, now))
+            shelf.closeLibrary();
+    });
     if (!bar)
         return;
-    const auto update = [bar, facts, &commands] {
-        bar->setFacts(facts());
-        emit commands.changed(); // the checked and enabled rows of the menus
-    };
-    QObject::connect(&shelf, &AppShelf::homeChanged, bar, update);
-    QObject::connect(&view, &AppView::appChanged, bar, update);
-    QObject::connect(&view, &AppView::shownChanged, bar, update);
-    QObject::connect(&workflows, &Workflows::tabsChanged, bar, update);
-    update();
+    for (const char *id : {"panel.nodes", "panel.models", "panel.workflows"}) // no panel beside the App page or No app yet
+        commands.gate(QString::fromLatin1(id), [&window] { return !window.page(); });
+    const auto tell = [&window, bar] { bar->setFacts(window.facts()); };
+    QObject::connect(&window, &WindowView::changed, bar, tell);
+    tell();
 }
 
 void bindOwnAppWindow(AppShelf &shelf, AppView &view, AppLauncher &launcher,

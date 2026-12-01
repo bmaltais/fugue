@@ -8,12 +8,14 @@ import "../kit"
 // "No app yet" (docs/ui-ergonomics.md, 2026-12-01 "The left bar"): This app was pressed on a plain graph. It says what an app is and has one
 // button, Make an app from this graph, which opens the builder as File > Make app… (Ctrl+Alt+M) does. Nothing opens by itself, and the way
 // back is This graph in the left bar (or Ctrl+Alt+A). It sits in the canvas's place, a kit panel like the shelf and the App page, and is made
-// by Main.qml only while AppView.noApp.
+// by Main.qml only while it is the body (apps/window_view.h), with the keyboard on its button, and by AppArea.qml in an area that shows the App.
 Item {
     id: view
     objectName: "noAppView"
+    readonly property bool empty: App.appShelf !== null && App.appShelf.landing // nothing to make an app of yet
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit
+    function focusButton() { make.forceActiveFocus(Qt.OtherFocusReason) }
     readonly property real gap: look.params.areaLayout === "panes" ? 0 : look.params.areaGap * u
 
     KitPanel {
@@ -50,7 +52,9 @@ Item {
                 font.pixelSize: view.look.textSize
             }
             ViewButton {
+                id: make
                 objectName: "noAppMake"
+                visible: !view.empty
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: view.u
                 look: view.look

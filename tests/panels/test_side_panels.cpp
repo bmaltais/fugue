@@ -210,7 +210,12 @@ private slots:
         ViewFacts split = page;
         split.split = true;
         panels.setFacts(split);
-        QVERIFY(tabsOf(panels.panels()).contains("workflows"));
+        // ... with Results beside them while the active area shows the App.
+        QCOMPARE(tabsOf(panels.panels()), (QStringList{"apps", "templates", "app", "graph", "nodes", "models", "workflows", "results", "settings"}));
+        QVERIFY(rowOf(panels.panels(), "results").value("enabled").toBool());
+        split.appShown = false;
+        panels.setFacts(split);
+        QVERIFY(!tabsOf(panels.panels()).contains("results"));
     }
     void exactlyOneViewIsLitAndTheFactsDecideWhich() {
         SidePanels panels({});
@@ -230,14 +235,18 @@ private slots:
         noApp.noApp = true;
         panels.setFacts(noApp);
         QCOMPARE(litTabs(panels.panels()), QStringList{"app"});
-        panels.setFacts({});
-        panels.setGraphHidden(true); // no area shows the Graph: none is lit
+        ViewFacts hidden; // no area shows the Graph: none is lit, unless the App is
+        hidden.split = hidden.graphHidden = true;
+        panels.setFacts(hidden);
         QCOMPARE(litTabs(panels.panels()), QStringList());
         QCOMPARE(panels.view(), QString());
-        QVERIFY(panels.graphHidden());
-        panels.setFacts(app); // the facts of the window do not undo what the areas said
-        QVERIFY(panels.graphHidden());
+        hidden.appShown = true;
+        panels.setFacts(hidden);
         QCOMPARE(panels.view(), QString("app"));
+        // Told the same facts, the rows are not made again.
+        QSignalSpy rows(&panels, &SidePanels::rowsChanged);
+        panels.setFacts(hidden);
+        QCOMPARE(rows.count(), 0);
     }
     void thisAppIsDimmedOnAPlainGraphAndNotOfferedOnAnEmptyTab() {
         SidePanels panels({});
@@ -245,6 +254,10 @@ private slots:
         panels.setFacts(plain);
         QVERIFY(rowOf(panels.panels(), "app").value("dim").toBool());
         QVERIFY(rowOf(panels.panels(), "app").value("enabled").toBool()); // dimmed but it works
+        ViewFacts noApp;
+        noApp.noApp = true;
+        panels.setFacts(noApp);
+        QVERIFY(!rowOf(panels.panels(), "app").value("dim").toBool()); // lit wins
         ViewFacts app;
         app.isApp = true;
         app.appShown = true;
@@ -255,6 +268,7 @@ private slots:
         empty.library = true;
         panels.setFacts(empty);
         QVERIFY(!rowOf(panels.panels(), "app").value("enabled").toBool());
+        QVERIFY(rowOf(panels.panels(), "app").value("tip").toString().contains("nothing to make one of yet")); // not "Press to make one"
         QVERIFY(rowOf(panels.panels(), "graph").value("enabled").toBool()); // Start blank
     }
     void theCornerListOfThisAppMakesOrEditsAndAlwaysExportsAndOpensItsOwnWindow() {

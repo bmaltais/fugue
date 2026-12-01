@@ -27,20 +27,22 @@ class CanvasRuns;
 class CommandRegistry;
 class RunService;
 class SidePanels;
+class WindowView;
 class Workflows;
 
 // Call after CanvasRuns::registerCommands (the handlers of run.* are replaced). Everything must outlive the window.
 // `requirementOf` says what a node of a type asks a provider for (nothing for a type that is no provider node): with it the Needs panel names the
 // node a paired helper cannot take (#491); without it no node is placed or refused. `probe` asks the paired hosts what they offer (a test
 // gives a fake; the default asks them, probePairedHelpers).
-void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunService &service, CommandRegistry &commands,
+void bindAppView(WindowView &window, AppView &view, Workflows &workflows, CanvasModel &canvas, RunService &service, CommandRegistry &commands,
                  CanvasRuns &runs, PairedRequirementOf requirementOf = {}, PairedProbe probe = {});
 
-// The left bar's views (call after bindAppView, and after the chrome commands: it sets App inputs' rule): the commands view.show-app,
-// view.show-graph and app.show-all (Apps), the key view.toggle-app (Ctrl+Alt+A: what the other of This app and This graph would do),
-// app.results and app.open-own-window, and the bar's facts (`bar`, may be null: SidePanels::setFacts) kept as the shelf, the view and the
-// tabs change. The library closes when another tab is shown. `ownWindow` is an app's own window: no bar, and its page opens the Apps dialog.
-void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
+// The left bar's views (call after bindAppView, and after the chrome commands and the panels': it sets App inputs' rule and gates the
+// panels' keys): the commands view.show-app, view.show-graph, view.back (Escape on the library and No app yet) and app.show-all (Apps),
+// the key view.toggle-app (Ctrl+Alt+A: what the other of This app and This graph would do), app.results and app.open-own-window, and the
+// bar's facts (`bar`, may be null) kept as the body changes. The library closes when a tab is asked for, the covered one too. `ownWindow`
+// is an app's own window: no bar and no library, and its page opens the Apps dialog.
+void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow = false);
 
 // An app's own window (`fugue --app`): the page's Apps choose another app, which opens in a tab of this window (the shelf's

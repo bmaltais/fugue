@@ -11,6 +11,7 @@
 #include "apps/app_launcher.h" // a QML type (AppLauncher, Add to launcher and Open in Fugue, #398): the module registers it from here
 #include "run/run_on_model.h" // a QML type (RunOnModel, #405)
 #include "apps/app_shelf.h" // a QML type (AppShelf, the apps shelf's store, #388): registered from here too
+#include "apps/window_view.h" // a QML type (WindowView, what the window's body is): registered from here too
 #include "apps/app_view.h" // a QML type (AppView, the App view's store, #385): the module registers it from here
 #include "canvas/active_canvas.h"
 #include "canvas/canvas_actions.h"
@@ -92,6 +93,7 @@ struct AppObjects {
     AppShelf *appShelf = nullptr;           // optional: the apps shelf, at home and File > Apps… (#388); QML reads null
     RunOnModel *runOn = nullptr;            // optional: where the workflow and its nodes run (#405); QML reads null
     ModelBrowser *modelBrowser = nullptr;   // optional, with sidePanels: the model library panel (#444); QML reads null
+    WindowView *windowView = nullptr;       // what the window's body is now (apps/window_view.h)
 };
 
 class QmlApp : public QObject {
@@ -126,6 +128,7 @@ class QmlApp : public QObject {
     Q_PROPERTY(fugue::AppShelf *appShelf READ appShelf CONSTANT)
     Q_PROPERTY(fugue::RunOnModel *runOn READ runOn CONSTANT)
     Q_PROPERTY(fugue::ModelBrowser *modelBrowser READ modelBrowser CONSTANT)
+    Q_PROPERTY(fugue::WindowView *windowView READ windowView CONSTANT)
 
 public:
     explicit QmlApp(const AppObjects &objects, QObject *parent = nullptr) : QObject(parent), m_objects(objects) {}
@@ -157,6 +160,7 @@ public:
     AppShelf *appShelf() const { return m_objects.appShelf; }
     RunOnModel *runOn() const { return m_objects.runOn; }
     ModelBrowser *modelBrowser() const { return m_objects.modelBrowser; }
+    WindowView *windowView() const { return m_objects.windowView; }
 
     // Puts `text` on the system clipboard as plain text (KitCopyButton: an error message a person pastes into a bug report).
     Q_INVOKABLE void copyText(const QString &text) const;

@@ -22,6 +22,8 @@ namespace {
 // Least to most specific (12.4: the more specific context owns the key).
 const QStringList kContexts = {QStringLiteral("app"), QStringLiteral("canvas"), QStringLiteral("group-selected"),
                                QStringLiteral("compare"), QStringLiteral("group"), QStringLiteral("run"),
+                               // The library or No app yet is over the tab (apps/window_view.h): Escape is the way back, never the run's
+                               QStringLiteral("cover"),
                                // #230: the pointer is over a Canvas view (or it has the focus): its tools' keys
                                QStringLiteral("canvas-view"),
                                // #226: the pointer is over a Canvas view's layers panel (or it has the focus): its keys win there
@@ -108,6 +110,19 @@ bool CommandRegistry::setEnabledWhen(const QString &id, Check check) {
         return false;
     m_entries[*it].enabledWhen = std::move(check);
     return true;
+}
+
+void CommandRegistry::gate(const QString &id, Check check) {
+    const auto it = m_index.constFind(id);
+    if (it == m_index.constEnd() || !m_entries[*it].handler)
+        return;
+    Entry &entry = m_entries[*it];
+    entry.handler = [check, inner = std::move(entry.handler)] {
+        if (check())
+            inner();
+    };
+    entry.enabledWhen = [check, inner = std::move(entry.enabledWhen)] { return check() && (!inner || inner()); };
+    emit changed();
 }
 
 bool CommandRegistry::setAlsoWhen(const QString &id, Check check) {
@@ -244,9 +259,9 @@ bool CommandRegistry::actsOnGraph(const QString &id) const {
     if (it == m_index.constEnd())
         return false;
     // The window's own contexts are not the Graph's: `app` (quit, undo, save: the document's undo is the region's too),
-    // `run` and the layers panel's.
+    // `run`, `cover` and the layers panel's.
     const QString &context = m_entries[*it].spec.context;
-    if (context == QLatin1String("app") || context == QLatin1String("run") || context == QLatin1String("canvas-layers") || context == QLatin1String("canvas-view"))
+    if (context == QLatin1String("app") || context == QLatin1String("run") || context == QLatin1String("cover") || context == QLatin1String("canvas-layers") || context == QLatin1String("canvas-view"))
         return false;
     // The panels and bars share the `canvas` context and act on the window.
     static const QStringList graphViews = {QStringLiteral("view.fit"), QStringLiteral("view.zoom-in"), QStringLiteral("view.zoom-out"),

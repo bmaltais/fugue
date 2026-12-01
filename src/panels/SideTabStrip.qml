@@ -7,18 +7,19 @@ import "../menu"
 // The left bar (docs/ui-ergonomics.md, 2026-12-01; #159 for its first form; ComfyUI's sidebar rail, VS Code's Activity Bar, Blender's
 // workspace tabs): one icon over a short word per row of the side panels table (App.sidePanels.panels), in groups with a line between
 // them, so the way into every view and panel is something to see and press, not a key to know: Apps and Templates, This app and
-// This graph, the tools (Nodes, Models, Workflows; Results while the App page is the body), Settings at the foot. It is the same bar
+// This graph, the tools (Nodes, Models, Workflows; Results while the App is on screen), Settings at the foot. It is the same bar
 // in the graph, the library and the App view.
 //
 // A row is a `panel` (a click opens it, a second closes it), an `action` (launches a command: Templates, Results, Settings) or a `view`
 // (Apps, This app, This graph: exactly one is lit, the rows say which). A lit or open row has a bar at the edge it opens from, a wash and
 // its accent: three signs, so colour is not the only one; the word is bold too. A dimmed row still works (This app on a plain graph
-// opens "No app yet"), and its tooltip says why it is dimmed; a row that is `enabled: false` (This app on an empty tab) does nothing.
+// opens "No app yet"), and its tooltip says why it is dimmed; a row that is `enabled: false` (This app on an empty tab) is disabled, and its
+// tooltip still says why.
 // The row for This app has a corner arrow and a right-click that open its list (App.sidePanels.corner: Make an app or Edit app, Export
 // for sharing, Open in its own window); the keys do the same (Menu, Shift+F10, Alt+Down on the row).
 //
-// Keys: Tab reaches each row in reading order, Up and Down (Home and End) move along the bar, Enter and Space press, the ring is for
-// keys only (FocusInput). It mirrors at the end edge in right-to-left, draws no animation (so reduced motion is unchanged), and its
+// Keys: Tab reaches each row in reading order, Up and Down (Home and End) move along the bar, Enter and Space press (each with no Ctrl, Shift or Alt), the ring is for
+// keys only (FocusInput). In a window too short for the words the rows are icons alone, never under 26px, and Settings stays under them. It mirrors at the end edge in right-to-left, draws no animation (so reduced motion is unchanged), and its
 // divider is the theme's `text` colour, the colour of the icons.
 //
 //   look; panels: the rows of App.sidePanels.panels (see SidePanels::panels)
@@ -37,11 +38,10 @@ Rectangle {
     readonly property real u: look.unit
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
     readonly property real stripWidth: 16.5 * u
-    readonly property real dividerHeight: 4 * u + 1
     width: stripWidth
     color: look.popup
-    Accessible.role: Accessible.PageTabList
-    Accessible.name: qsTr("Side panels")
+    Accessible.role: Accessible.ToolBar
+    Accessible.name: qsTr("Views and panels")
     LayoutMirroring.enabled: rightToLeft
     LayoutMirroring.childrenInherit: true
 
@@ -60,9 +60,14 @@ Rectangle {
     readonly property int bottomCount: bottomRows.length
     function rowsOf(edge: string): var { return edge === "top" ? topRows : bottomRows }
     readonly property int groupChanges: topRows.filter((p, i) => i > 0 && topRows[i - 1].group !== p.group).length
-    // A row is 14u (56px) tall, and 11u (44px, the floor) when the window is too short for them all: eight rows and two lines are what the
-    // window's least height (460px) holds at 44px.
-    readonly property real tabSize: Math.max(11 * u, Math.min(14 * u, (height - 2 * u - groupChanges * dividerHeight) / Math.max(1, panels.length)))
+    // A row is 14u (56px) tall, down to 11u (44px) when the window is too short for them all; shorter than that (a tiled window, large
+    // text) the words go and the rows take what there is.
+    readonly property real roomy: (height - 2 * u - groupChanges * (4 * u + 1)) / Math.max(1, panels.length)
+    readonly property bool words: roomy >= 11 * u
+    readonly property real dividerGap: words ? 2 * u : u / 2 // each side of a line
+    readonly property real dividerHeight: 2 * dividerGap + 1
+    readonly property real tabSize: words ? Math.floor(Math.min(14 * u, roomy))
+                                          : Math.max(26, Math.floor(Math.min(11 * u, (height - 2 * u - groupChanges * dividerHeight) / Math.max(1, panels.length))))
     // Where each top row starts and where each line sits: one place that knows, so the rows, the lines, the lit bar and the corner agree
     // (a Column with a line in every row made forty more items than the window has to carry).
     readonly property var topLayout: {
@@ -70,7 +75,7 @@ Rectangle {
         let y = u
         for (let i = 0; i < topRows.length; ++i) {
             if (i > 0 && topRows[i - 1].group !== topRows[i].group) {
-                lines.push(y + 2 * u)
+                lines.push(y + dividerGap)
                 y += dividerHeight
             }
             ys.push(y)
@@ -81,7 +86,7 @@ Rectangle {
     // The tab buttons, for the arrow keys.
     property var items: []
     function reachable(): var {
-        return strip.items.filter(item => item && item.visible).sort((a, b) => a.y - b.y)
+        return strip.items.filter(item => item && item.visible && item.enabled).sort((a, b) => a.y - b.y)
     }
     function step(from: Item, delta: int) {
         const list = strip.reachable()
@@ -110,6 +115,13 @@ Rectangle {
         menu.popupFit(strip, strip.rightToLeft ? -menu.implicitWidth : strip.stripWidth, y, 0, 0)
     }
 
+    // Qt gives a disabled item no hover (#281), so the bar itself watches for one and shows its tip.
+    readonly property Item offRow: {
+        const at = offHover.point.position
+        return offHover.hovered ? strip.items.find(item => item && !item.enabled && item.contains(item.mapFromItem(strip, at))) ?? null : null
+    }
+    HoverHandler { id: offHover; blocking: false }
+
     // One row: the same look and keys for a panel, an action and a view; only what a press asks for differs.
     component Tab: Rectangle {
         id: tab
@@ -125,20 +137,18 @@ Rectangle {
         readonly property string tip: keyText !== "" ? qsTr("%1 (%2)").arg(info.tip).arg(keyText) : info.tip
         readonly property color ink: open ? strip.look.accent : hover.hovered || activeFocus ? strip.look.text : strip.look.label
         function press() {
-            if (!info.enabled)
-                return
             if (info.kind === "panel")
                 strip.tabRequested(info.tab)
             else
                 strip.actionRequested(info.command)
         }
         objectName: "sideTab-" + info.tab
-        // Always enabled for the pointer, so a row that does nothing still shows its tip (it says why); `press` checks.
+        enabled: info.enabled === true
         x: strip.rightToLeft ? 1 : 0
         y: edge === "top" ? (strip.topLayout.ys[index] ?? 0) : strip.height - strip.u - strip.tabSize
         width: strip.stripWidth - 1
         height: strip.tabSize
-        color: open ? strip.look.selectedRow : hover.hovered && info.enabled ? strip.look.menuRow : "transparent"
+        color: open ? strip.look.selectedRow : hover.hovered ? strip.look.menuRow : "transparent"
         // The ring is for the keyboard (FocusInput), inside the row.
         border.width: activeFocus && FocusInput.keyboard ? 2 : 0
         border.color: strip.look.accent
@@ -153,8 +163,9 @@ Rectangle {
         Component.onDestruction: strip.items = strip.items.filter(item => item !== tab)
         Text {
             id: glyph
-            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.verticalCenter; bottomMargin: -strip.u * 0.5 + 2 }
-            // The glyph sits above the middle and the word below it: 24px of icon, a quarter unit apart, 11px of word.
+            anchors.horizontalCenter: parent.horizontalCenter
+            // The glyph sits above the middle and the word below it, half a unit apart; alone, in the middle.
+            y: strip.words ? parent.height / 2 + strip.u * 0.5 - 2 - height : (parent.height - height) / 2
             text: strip.look.glyph(tab.info.glyph)
             font.family: strip.look.iconFont
             font.pixelSize: 24
@@ -162,6 +173,7 @@ Rectangle {
             opacity: tab.dim ? 0.65 : 1
         }
         Text {
+            visible: strip.words
             anchors { horizontalCenter: parent.horizontalCenter; top: glyph.bottom; topMargin: strip.u / 2 }
             width: Math.min(implicitWidth, strip.stripWidth - 2 * strip.u)
             text: tab.info.word
@@ -175,9 +187,9 @@ Rectangle {
         }
         HoverHandler {
             id: hover
-            cursorShape: tab.info.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            cursorShape: Qt.PointingHandCursor
         }
-        ToolTip.visible: hover.hovered
+        ToolTip.visible: hover.hovered || strip.offRow === tab
         ToolTip.text: tab.tip
         ToolTip.delay: App.theme.look.tooltipDelay
         TapHandler {
@@ -196,16 +208,21 @@ Rectangle {
             if (tab.hasCorner && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
                                   || (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier))))
                 event.accepted = true
-            // Home and End are the bar's here, not the window's Fit and the like.
-            if (event.key === Qt.Key_Home || event.key === Qt.Key_End)
+            // Home and End are the bar's here, not the window's Fit and the like; with Ctrl, Shift or Alt they are the window's.
+            if (tab.bare(event) && (event.key === Qt.Key_Home || event.key === Qt.Key_End))
                 event.accepted = true
         }
+        function bare(event: var): bool { return (event.modifiers & ~Qt.KeypadModifier) === 0 }
         Keys.onPressed: event => {
             const alt = (event.modifiers & Qt.AltModifier) !== 0
             if (tab.hasCorner && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
                                   || (event.key === Qt.Key_Down && alt))) {
                 strip.openCorner(true)
-            } else if (event.key === Qt.Key_Down && !alt) {
+            } else if (!tab.bare(event)) {
+                return
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                tab.press()
+            } else if (event.key === Qt.Key_Down) {
                 strip.step(tab, 1)
             } else if (event.key === Qt.Key_Up) {
                 strip.step(tab, -1)
@@ -218,9 +235,6 @@ Rectangle {
             }
             event.accepted = true
         }
-        Keys.onReturnPressed: tab.press()
-        Keys.onEnterPressed: tab.press()
-        Keys.onSpacePressed: tab.press()
     }
     Repeater {
         model: strip.topCount
@@ -233,12 +247,12 @@ Rectangle {
     }
     // The lines between groups: the theme's `text` colour, the icons', 60% of the bar's width.
     Repeater {
-        model: strip.topLayout.lines
+        model: strip.groupChanges
         delegate: Rectangle {
-            required property real modelData
+            required property int index
             objectName: "sideTabDivider"
             x: strip.stripWidth * 0.2
-            y: modelData
+            y: strip.topLayout.lines[index] ?? 0
             width: strip.stripWidth * 0.6
             height: 1
             color: strip.look.text
@@ -265,13 +279,14 @@ Rectangle {
         id: corner
         objectName: "sideTabCorner"
         visible: strip.cornerIndex >= 0
-        readonly property real size: 5.5 * strip.u
+        readonly property real size: Math.min(strip.tabSize, Math.max(24, 6 * strip.u))
         width: size
         height: size
         x: strip.rightToLeft ? 1 : strip.stripWidth - 1 - width
         y: strip.cornerIndex >= 0 ? (strip.topLayout.ys[strip.cornerIndex] ?? 0) + strip.tabSize - height : 0
         clip: true
-        Accessible.role: Accessible.Button
+        Accessible.role: Accessible.ButtonMenu
+        Accessible.onPressAction: strip.openCorner(true)
         Accessible.name: qsTr("List for %1").arg(strip.cornerIndex >= 0 ? strip.topRows[strip.cornerIndex].word : "")
         Rectangle {
             width: corner.size * 0.9 * Math.SQRT2

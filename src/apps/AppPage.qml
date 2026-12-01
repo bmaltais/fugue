@@ -93,7 +93,7 @@ Rectangle {
     // hidden, never while the page is being made; the end card's width follows it, so a drag or a resized window is followed at once.
     property real openness: inputsShown ? 1 : 0
     property bool made: false
-    Component.onCompleted: Qt.callLater(() => page.made = true)
+    Component.onCompleted: Qt.callLater(() => { if (page) page.made = true }) // the page may be gone by then
     Behavior on openness {
         enabled: page.made && page.visible
         NumberAnimation { duration: page.look.params.durThumb; easing.type: Easing.OutCubic }
@@ -154,6 +154,7 @@ Rectangle {
         // left bar has Results and Apps, and this rail is not made.
         Loader {
             active: page.standalone
+            visible: active // no gap for a rail that is not there
             Layout.fillHeight: true
             sourceComponent: AppRail {
                 look: page.look
@@ -246,7 +247,7 @@ Rectangle {
                     HeroButton {
                         objectName: "appLauncherToggle"
                         visible: page.launchable
-                        glyph: "app-window"
+                        glyph: "rocket"
                         current: page.launcher !== null && page.launcher.listed
                         Accessible.name: qsTr("Add to the app launcher")
                         Accessible.checkable: true
@@ -272,7 +273,7 @@ Rectangle {
                     HeroButton {
                         objectName: "appOpenInFugue"
                         visible: page.standalone && page.launchable
-                        glyph: "workflow"
+                        glyph: "waypoints"
                         tip: qsTr("Open in Fugue: the workflow behind this app, in the full window")
                         onTapped: page.launcher.openInFugue()
                     }

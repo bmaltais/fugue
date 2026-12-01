@@ -20,9 +20,9 @@ Item {
     readonly property CanvasLook look: App.theme.look
     // The canvas, to turn a drop point into world coordinates.
     property FugueCanvas canvasView
-    // No area shows the Graph (Main.qml): a dropped file adds nothing to it.
-    property bool graphHidden: false
-    property real noticeInset: 0 // the rail at the window's left edge, which the notice keeps clear of
+    // Puts the Graph on screen when it is not (Main.qml), then calls `then(brought)`.
+    property var bringGraph: then => then(false)
+    property real noticeInset: 0 // the bar at the window's start edge (the right in a right-to-left window), which the notice keeps clear of
     property alias closeQuestion: closeAsk
     property alias trustQuestion: trustAsk
     property alias recoveryQuestion: recoverAsk
@@ -108,21 +108,20 @@ Item {
         onDropped: (drop) => {
             if (!drop.hasUrls)
                 return
-            if (root.graphHidden) {
-                // No area shows the Graph: it comes back into the active area, and the files go to the middle of its view (where it
-                // was is no place to aim at). A workflow opens as it would anyway.
-                const urls = drop.urls
-                App.commands.trigger("area.view-graph")
-                Qt.callLater(() => {
-                    const view = root.canvasView
-                    const w = view ? view.toWorld(view.width / 2, view.height / 2) : Qt.point(0, 0)
-                    App.workflows.dropUrls(urls, w.x, w.y)
-                })
-                return
+            const urls = drop.urls.map(url => url.toString()) // a copy: the drop is gone when the Graph has to be brought first
+            const view = root.canvasView
+            const at = view ? view.mapFromItem(dropArea, drop.x, drop.y) : Qt.point(0, 0)
+            const add = brought => {
+                // Where the Graph was not is no place to aim at: the middle of its view then.
+                const p = brought ? Qt.point(view.width / 2, view.height / 2) : at
+                const w = view ? view.toWorld(p.x, p.y) : p
+                App.workflows.dropUrls(urls, w.x, w.y)
             }
-            const p = root.canvasView ? root.canvasView.mapFromItem(dropArea, drop.x, drop.y) : Qt.point(0, 0)
-            const w = root.canvasView ? root.canvasView.toWorld(p.x, p.y) : p
-            App.workflows.dropUrls(drop.urls, w.x, w.y)
+            // A picture becomes a node, so the Graph is shown first; a workflow only opens, as it would anyway.
+            if (App.workflows.dropNeedsGraph(urls))
+                root.bringGraph(add)
+            else
+                add(false)
         }
     }
 
@@ -147,8 +146,8 @@ Item {
         returnFocus: root.canvasView
         announceChanges: !App.workflows.readingNotice // "Reading your file… 42%" is said once, not at every percent
         onDismissed: App.workflows.dismissNotice()
-        // By x, not anchors: the rail stays at the window's left when the layout is mirrored.
-        x: root.noticeInset + 2 * root.look.unit
+        // By x: the bar mirrors with the layout, and the notice keeps clear of it on the side it is.
+        x: (root.rightToLeft ? 0 : root.noticeInset) + 2 * root.look.unit
         width: root.width - root.noticeInset - 4 * root.look.unit
         anchors { bottom: parent.bottom; bottomMargin: 2 * root.look.unit }
         actions: Component {

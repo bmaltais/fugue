@@ -85,7 +85,7 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignHCenter
                 look: win.look
                 text: qsTr("Open in Fugue")
-                glyph: "workflow"
+                glyph: "waypoints"
                 primary: true
                 visible: App.appLauncher !== null && App.appLauncher.available
                 onTapped: App.appLauncher.openInFugue()

@@ -77,8 +77,8 @@ struct Rig {
         app.appShelf = &shelf;
         runs.registerCommands(app.commands);
         app.runs = &runs;
-        bindAppView(view, app.workflows, app.model, service, app.commands, runs);
-        bindLeftBar(&app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
+        bindAppView(app.windowView, view, app.workflows, app.model, service, app.commands, runs);
+        bindLeftBar(app.windowView, &app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
         app.appView = &view;
     }
 };

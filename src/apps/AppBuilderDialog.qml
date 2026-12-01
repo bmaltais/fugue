@@ -23,7 +23,7 @@ Item {
     property alias dialog: dialog
     // The dialog stepped aside for click-to-expose: it comes back when picking ends.
     property bool pickingAside: false
-    // Picking took the window from the App view to the graph: it goes back after.
+    // Picking took the window from the App view to the graph: it goes back after. (No app yet is left for the graph when the builder opens.)
     property bool leftAppView: false
 
     Connections {
@@ -403,10 +403,8 @@ Item {
                                 tip: qsTr("Click inputs and Save nodes in the graph to add them")
                                 onTapped: {
                                     root.pickingAside = true
-                                    if (App.appView && App.appView.shown) {
-                                        root.leftAppView = true
-                                        App.appView.openInGraph()
-                                    }
+                                    root.leftAppView = App.appView !== null && App.appView.shown && !App.windowView.graphOnScreen
+                                    App.windowView.bringGraph()
                                     dialog.close()
                                     root.builder.startPicking()
                                 }
