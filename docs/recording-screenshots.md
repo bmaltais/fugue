@@ -57,6 +57,25 @@ scripts/devkit/bin/tour tours/wire.sh --install  # copies it to docs/images/
 | `tour-run-template.avif` | `tours/run-template.sh` | File > Browse templates, a template whose models the machine has, Run: a real generation that finishes in the sandbox (the models are read in place from the settings' model folders) |
 | `tour-group.avif` | `tours/group.sh` | open a template, rubber-band a block of nodes, Node > Make a group (the sandbox's settings use the standard navigation so a left-drag selects) |
 
+### Driving the window
+
+The same hidden session can be kept open and driven a step at a time, to check a change as a person would use it. Software
+drawing only: for the GPU's look use `bin/look-shot`. A worktree needs `git submodule update --init scripts/devkit`.
+
+```sh
+export FUGUE_BIN=$PWD/build/fugue                # or another checkout's
+DEV_SIZE=1280x800 scripts/devkit/bin/dev up      # ends itself after DEV_TTL seconds (1800)
+scripts/devkit/bin/dev find 'menuTitle-*'        # visible items by objectName: name x y width height
+scripts/devkit/bin/dev press menuItem-node.tidy  # click it by name (rpress: right button)
+scripts/devkit/bin/dev chord ctrl+a              # dev key has no modifiers
+scripts/devkit/bin/dev drag 'node-A/outputDot-value' 'node-B/inputDot-value'
+scripts/devkit/bin/dev gone runPillBox 60        # wait until nothing matches
+scripts/devkit/bin/dev shot out.png; scripts/devkit/bin/dev errors; scripts/devkit/bin/dev down
+```
+
+`find`, `press`, `rpress`, `gone`, `chord` and `drag` are `devkit.conf`'s; the rest (`click`, `type`, `key`, `scroll`, `move`,
+`status`, `reload`) are the devkit's. Each exits 1 and names the target when it is not there. One session at a time.
+
 ### How a tour finds its targets
 
 No tour clicks a fixed pixel. `tours/lib.sh` (sourced by each tour) asks the window where an item is, by `objectName`, the
