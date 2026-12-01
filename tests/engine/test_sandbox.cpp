@@ -833,6 +833,7 @@ private slots:
             QSKIP("bubblewrap or user namespaces are not available here");
         const QString victim = m_root.path() + "/outside/victim";
         write(victim + "/secret.png", "SECRET");
+        QDir(cacheDir() + "/exchange").removeRecursively(); // a folder a killed run left would be counted as ours
         QByteArray script = probeScript(true);
         script.replace("    if mode == 'ok':",
                        "    if mode == 'escape':\n"
