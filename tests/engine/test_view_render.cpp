@@ -63,6 +63,17 @@ private slots:
             }
     }
 
+    void anotherShapeIsBlankBesideThePhoto() {
+        points::Cloud cloud = wall(320, 160, 3.0);
+        cloud.source = framed(cloud.source, {"custom", 320, 320});
+        const Frame frame = render(cloud, Camera{}, 320, 320);
+        for (int y = 0; y < 320; ++y)
+            for (int x = 0; x < 320; x += 7)
+                QCOMPARE(int(frame.blank[std::size_t(y) * 320 + x]), int(y < 80 || y >= 240));
+        // The photo's pixel (12, 34) is drawn at (12, 34 + 80).
+        QCOMPARE(qRound(frame.rgb[(std::size_t(114) * 320 + 12) * 3 + 1] * 255), 34 * 255 / 160);
+    }
+
     void aCloudOnACoarserGridStillCoversThePhotoAndAnySize() {
         // The helper's cloud has a point every few photo pixels: the file's count says how many, and each square is that
         // much bigger, so the frame is still whole at the photo's size and at another.

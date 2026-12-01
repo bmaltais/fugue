@@ -1019,6 +1019,18 @@ private slots:
         QVERIFY(provider->jobs().isEmpty());
     }
 
+    // A provider node's sizes are predicted as any node's (#601): the check asks its kernel.
+    void checkPredictsAProviderNodesSizes() {
+        struct Sizing : FakeGenerateKernel {
+            PictureSizes outputSizes(const NodeContext &) const override { return {{"text", QSize(30, 20)}}; }
+        };
+        World world;
+        world.kernels.add("fugue/generate", std::make_shared<Sizing>());
+        world.provider("This machine", {"flux"});
+        const GraphCheck check = checkGraph(world.graph(generateGraph("a cat")), world.environment());
+        QCOMPARE(check.sizes.value("g").value("text"), QSize(30, 20));
+    }
+
     // A kernel that says warning keeps it: a warning on the node, not a check error (the Dynamic Prompt's choice-dependent findings).
     // A model_missing is a warning wherever the node sits, wired or not.
     void checkKeepsAWarningTheKernelSetAndSplitsModelMissingTheSameForUnwiredNodes() {

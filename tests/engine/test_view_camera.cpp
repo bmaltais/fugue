@@ -138,6 +138,57 @@ private slots:
 
     // ---- navigation ------------------------------------------------------------------------
 
+    // ---- the frame's shape (owner, 2026-12-01) ----------------------------------------------
+
+    void aFrameHasAboutThePhotosPixels() {
+        const auto size = [](int w, int h, const char *aspect, int cw = 0, int ch = 0) {
+            const std::optional<FrameSize> s = frameSize(w, h, {aspect, cw, ch});
+            return s ? QSize(s->width, s->height) : QSize();
+        };
+        // The photo's own: its size, scaled to a megapixel when it is bigger, as ever.
+        QCOMPARE(size(832, 480, "photo"), QSize(832, 480));
+        QCOMPARE(size(4000, 3000, "photo"), QSize(1155, 866));
+        QCOMPARE(size(5, 5, "photo"), QSize(8, 8));
+        // A ratio: about as many pixels, both sides multiples of 16, the same both ways round.
+        QCOMPARE(size(4000, 3000, "16:9"), QSize(1328, 752));
+        QCOMPARE(size(4000, 3000, "9:16"), QSize(752, 1328));
+        QCOMPARE(size(4000, 3000, "1:1"), QSize(1008, 1008));
+        QCOMPARE(size(832, 480, "1:1"), QSize(624, 624));
+        for (const char *aspect : {"1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16"}) {
+            const QSize s = size(1200, 800, aspect);
+            QVERIFY2(s.width() % 16 == 0 && s.height() % 16 == 0 && std::abs(s.width() * s.height() / 960000.0 - 1) < 0.05, aspect);
+        }
+        // Custom: as asked, inside the limits. Anything else is no shape.
+        QCOMPARE(size(832, 480, "custom", 1000, 333), QSize(1000, 333));
+        QCOMPARE(size(832, 480, "custom", 1, 99999), QSize(64, 4096));
+        for (const char *wrong : {"", "wide", "16:", "16:0", "-1:2", "16:9x", "nan:1"})
+            QVERIFY2(size(832, 480, wrong).isEmpty(), wrong);
+    }
+
+    void anotherShapeShowsTheWholePhotoInItsMiddle() {
+        const Source photo = {200, 100, 180, 170, 104, 47, 4};
+        for (const char *aspect : {"16:9", "9:16", "1:1"}) {
+            const Source frame = framed(photo, {aspect});
+            const double s = std::max(200.0 / frame.width, 100.0 / frame.height);
+            // The photo's edges (pixel -0.5 to 199.5, -0.5 to 99.5) fall evenly inside the frame, touching it one way.
+            const auto at = [&](double u, double v) { return *project(pose({}, frame), intrinsics({}, frame), unproject(photo, u, v, 7)); };
+            const Projected first = at(-0.5, -0.5), last = at(199.5, 99.5);
+            QVERIFY(qAbs((first.u + 0.5) - (frame.width - 0.5 - last.u)) < 1e-9);
+            QVERIFY(qAbs((first.v + 0.5) - (frame.height - 0.5 - last.v)) < 1e-9);
+            QVERIFY(qAbs(last.u - first.u - 200 / s) < 1e-9 && qAbs(last.v - first.v - 100 / s) < 1e-9);
+            QVERIFY(qAbs(first.u + 0.5) < 1e-9 || qAbs(first.v + 0.5) < 1e-9);
+        }
+        // The shape never moves the camera: the same pose, and a moved one sees the same scene under the same middle.
+        Camera moved;
+        moved.azimuth = 20;
+        moved.targetX = 0.3;
+        const Source wide = framed(photo, {"16:9"});
+        QCOMPARE(pose(moved, wide).centre, pose(moved, photo).centre);
+        // The photo's own shape is the photo's camera as it is.
+        const Source same = framed(photo, {});
+        QVERIFY(same.width == 200 && same.height == 100 && same.fx == 180 && same.cx == 104 && same.spacing == photo.spacing);
+    }
+
     void anOrbitTurnsTheSceneWithThePointer() {
         // Right: the scene turns right, so the camera goes left; down: the camera rises (Blender's turntable).
         const Camera c = orbited(Camera{}, 50, 25, 0.4, wide);

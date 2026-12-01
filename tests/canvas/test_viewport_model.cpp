@@ -376,6 +376,52 @@ private slots:
         QVERIFY(!canvas.canUndo());
     }
 
+    // ---- the frame's shape (owner, 2026-12-01) ----
+
+    void theShapeIsTheNodesAndStaysThroughAReset() {
+        Model m;
+        m.model->setDocument(photoGraph());
+        const auto shape = [&] { return m.model->viewCamera("view").value("shape").toMap(); };
+        QCOMPARE(shape().value("aspect").toString(), QStringLiteral("photo"));
+        QCOMPARE(m.model->widgets()->setValue("view", "aspect", "16:9"), QString());
+        QCOMPARE(shape().value("aspect").toString(), QStringLiteral("16:9"));
+        QCOMPARE(m.model->viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 13.6); // the camera stays
+        m.model->setRunState("view", {{"viewPhoto", "aaa"}, {"viewRun", 1}});
+        QCoreApplication::processEvents();
+        m.model->setRunState("view", {{"viewPhoto", "bbb"}, {"viewRun", 2}});
+        QCoreApplication::processEvents();
+        QCOMPARE(m.model->viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 0.0);
+        QCOMPARE(shape().value("aspect").toString(), QStringLiteral("16:9"));
+        // A linked side of a custom shape is not known before a run: the photo's shape, then the size the last view had.
+        QCOMPARE(m.model->widgets()->setValue("view", "aspect", "custom"), QString());
+        QCOMPARE(shape().value("width").toInt(), 1024);
+        QVERIFY(m.model->connectPorts("num", "value", "view", "width"));
+        QVERIFY(shape().isEmpty());
+        m.model->setRunState("view", {{"thumbnailSize", QSizeF(640, 360)}});
+        QCOMPARE(shape(), (QVariantMap{{"aspect", "custom"}, {"width", 640}, {"height", 360}}));
+    }
+
+    void theViewDrawsTheFrameAskedFor() {
+        QTemporaryDir dir;
+        points::Cloud cloud;
+        cloud.source = {200, 100, 180, 170, 100, 50, 4};
+        cloud.xyz = {0.5f, -0.25f, 4.0f};
+        cloud.rgb = {255, 128, 1};
+        const QString path = dir.filePath("c.ply");
+        QVERIFY(points::write(path.toStdString(), cloud, nullptr));
+        PointCloudView view;
+        view.setSource(path);
+        QTRY_COMPARE(view.status(), QStringLiteral("ready"));
+        QCOMPARE(view.sourceCamera().value("width").toInt(), 200);
+        view.setShape({{"aspect", "custom"}, {"width", 300}, {"height", 600}});
+        const QVariantMap frame = view.sourceCamera(); // the whole photo across it, at 1.5 times
+        QCOMPARE(frame.value("width").toInt(), 300);
+        QCOMPARE(frame.value("height").toInt(), 600);
+        QCOMPARE(frame.value("fx").toDouble(), 270.0);
+        QCOMPARE(frame.value("photoWidth").toDouble(), 300.0);
+        QCOMPARE(frame.value("photoHeight").toDouble(), 150.0);
+    }
+
     // ---- the cloud ---------------------------------------------------------------------------
 
     void theCloudIsReadIntoVertices() {

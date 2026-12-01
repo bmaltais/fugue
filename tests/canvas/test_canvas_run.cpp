@@ -25,6 +25,7 @@
 #include "canvas_app.h"
 #include "../disk_pack.h"
 #include "../test_home_guard.h"
+#include "engine/points_file.h"
 #include "engine/fake_provider.h"
 #include "engine/freeze.h"
 #include "engine/media.h"
@@ -3522,6 +3523,11 @@ echo '{"outputs": {"text": "painted"}}'
         QTemporaryDir files;
         QImage image(32, 16, QImage::Format_RGB32);
         image.fill(Qt::darkCyan);
+        fugue::points::Cloud wall;
+        wall.source = {200, 100, 180, 180, 99.5, 49.5, 4};
+        wall.xyz = {0.5f, -0.25f, 4.0f};
+        wall.rgb = {255, 128, 1};
+        QVERIFY(fugue::points::write(files.filePath("points.ply").toStdString(), wall, nullptr));
         const QString photo = files.filePath("photo.png");
         QVERIFY(image.save(photo, "PNG"));
         RunApp r(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
@@ -3556,6 +3562,12 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.app.model.undoText(), QStringLiteral("Reset view"));
         QTRY_COMPARE(cloud->property("camera").toMap().value("azimuth").toDouble(), 0.0);
         QTRY_COMPARE(cloud->property("camera").toMap().value("target_x").toDouble(), 0.0);
+        // Another shape is the viewport's frame at once, before a run, and leaves the camera where it is.
+        QTRY_COMPARE(cloud->property("status").toString(), QStringLiteral("ready"));
+        QCOMPARE(cloud->width(), 2 * cloud->height());
+        QCOMPARE(r.app.model.widgets()->setValue("view", "aspect", "1:1"), QString());
+        QTRY_COMPARE(cloud->width(), cloud->height());
+        QCOMPARE(r.app.model.undoText(), QStringLiteral("Edit Aspect"));
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 };

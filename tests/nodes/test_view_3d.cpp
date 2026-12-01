@@ -249,6 +249,41 @@ private slots:
         QCOMPARE(node.inputs.value("azimuth").literal().toDouble(), 30.0);
     }
 
+    // Another shape (owner, 2026-12-01): the size is known before the run and is the one made; the photo's own is as ever.
+    void anotherShapeIsPredictedAndMade() {
+        const auto make = [&](const Values &shape, PictureSizes *predicted) {
+            Values inputs{{"image", Value(photo("png", 97))}, {"model", Value(model())}};
+            inputs.insert(shape);
+            NodeContext c = context(inputs);
+            c.inputSizes.insert("image", QSize(32, 16));
+            *predicted = kernel().outputSizes(c);
+            if (!kernel().request(c, selection()).ok())
+                return Result<Values>(makeError("node_failed", "request"));
+            return kernel().outputs(c, selection(), helperResult(c));
+        };
+        PictureSizes predicted;
+        for (const auto &[shape, size] : {std::pair{Values{}, QSize(32, 16)}, std::pair{Values{{"aspect", Value("9:16")}}, QSize(16, 32)},
+                                          std::pair{Values{{"aspect", Value("custom")}, {"width", Value(96)}, {"height", Value(200)}}, QSize(96, 200)}}) {
+            const Result<Values> out = make(shape, &predicted);
+            QVERIFY2(out.ok(), qPrintable(out.errors().value(0).message));
+            for (const char *name : {"view", "mask"}) {
+                const MediaHandle made = out->value(name).media();
+                QCOMPARE(QSize(made.width(), made.height()), size);
+                QCOMPARE(predicted.value(name), size);
+            }
+        }
+        // Above and below the photo is blank: black, and white in the mask.
+        const Result<Values> tall = make({{"aspect", Value("custom")}, {"width", Value(96)}, {"height", Value(200)}}, &predicted);
+        QCOMPARE(tall->value("view").media().image().value().extract_area(0, 0, 96, 60).max(), 0.0);
+        QVERIFY(tall->value("mask").media().image().value().extract_area(0, 0, 96, 60).min() > 0);
+        // A linked word that is no shape, and a size not known, are said and not guessed.
+        const Result<Values> wrong = make({{"aspect", Value("wide")}}, &predicted);
+        QVERIFY(!wrong.ok());
+        QCOMPARE(wrong.errors().value(0).input, QString("aspect"));
+        QVERIFY(predicted.isEmpty());
+        QVERIFY(kernel().outputSizes(context({})).isEmpty());
+    }
+
     void smoothFillsTheBlankAreasButTheMaskIsTheSame() {
         const MediaHandle image = photo("png", 95);
         Values in{{"image", Value(image)}, {"model", Value(model())}, {"azimuth", Value(30.0)}};
