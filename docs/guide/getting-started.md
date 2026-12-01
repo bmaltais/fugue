@@ -102,7 +102,7 @@ downloads; a stopped download shows as **Paused**, and **Resume** continues it.
 ## Change a workflow
 
 - **Add a node:** Tab, Shift+A or a double-click on empty canvas opens the node search. The node library (N) lists
-  every node to drag in, and the model library (M) every model file: drag one in for its loader, or onto a node's model row.
+  every node to drag in, and the model library (M) every model file: drag one in for its loader, or onto a node's model row. Once a paired helper, an SSH host or RunPod has models, the library lists theirs too: chips under the search (All, This computer, each host with its count) keep one place, and the details say where a model is, by name or by hash. A model that is only on a host has a server mark and cannot be dragged in: it is not a file on this computer.
 - **Wire:** drag from an output port to an input port.
 - **Groups:** select nodes and press Ctrl+Shift+E (**Node > Make a group**). The group becomes one reusable node
   with the inputs and outputs you choose. Inside a group, an input the group sets shows its value as
