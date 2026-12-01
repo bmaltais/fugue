@@ -144,6 +144,29 @@ const QByteArray kHeld = R"({
 class TestTabRunState : public QObject {
     Q_OBJECT
 
+    // Starts the held graph as a batch of `batch` runs and returns their ids (run.queued is said at the start), with tab 1 then shown:
+    // the test ends each run itself with a run.done of its own, before the real ones, which are held, can.
+    static QStringList startBatch(RunApp &r, int batch, const QByteArray &) {
+        auto ids = std::make_shared<QStringList>();
+        const auto link = QObject::connect(r.service.get(), &RunService::event, r.service.get(), [ids](const QString &run, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.queued"))
+                ids->append(run);
+        });
+        r.runs->setBatch(batch);
+        r.runs->start();
+        r.app.workflows.newWorkflow();
+        QElapsedTimer waited;
+        waited.start();
+        while (ids->size() < batch && waited.elapsed() < 5000)
+            QTest::qWait(10);
+        QObject::disconnect(link);
+        return *ids;
+    }
+    static void finish(RunApp &r, const QString &run, const QString &status, const QJsonArray &errors = {}) {
+        emit r.service->event(run, QJsonObject{{"event", "run.started"}});
+        emit r.service->event(run, QJsonObject{{"event", "run.done"}, {"status", status}, {"errors", errors}});
+    }
+
 private slots:
     void init() { g_release.store(false); }
 
@@ -208,12 +231,113 @@ private slots:
         QVERIFY(r.stateOf(0).isEmpty());
     }
 
+    // A batch queues its runs at once and each one ends here: a failure stays, whatever the later runs do.
+    void aBatchsFailedRunStaysFailedWhateverTheLaterOnesDo() {
+        RunApp r(kHeld);
+        const QStringList ids = startBatch(r, 3, kHeld);
+        QVERIFY(ids.size() == 3);
+        QCOMPARE(r.stateOf(0), QStringLiteral("running"));
+        finish(r, ids[0], "failed");
+        QCOMPARE(r.stateOf(0), QStringLiteral("running")); // two are still queued
+        finish(r, ids[1], "ok");
+        finish(r, ids[2], "cancelled");
+        QCOMPARE(r.stateOf(0), QStringLiteral("failed"));
+    }
+
+    void aBatchThatAllSucceedsIsDoneAndACancelledLastRunLeavesTheMark() {
+        RunApp r(kHeld);
+        QStringList ids = startBatch(r, 2, kHeld);
+        QVERIFY(ids.size() == 2);
+        finish(r, ids[0], "ok");
+        finish(r, ids[1], "cancelled");
+        QCOMPARE(r.stateOf(0), QStringLiteral("done"));
+    }
+
+    void theNextStartOfThePersonClearsTheFailure() {
+        RunApp r(kHeld);
+        QStringList ids = startBatch(r, 1, kHeld);
+        QVERIFY(ids.size() == 1);
+        finish(r, ids[0], "failed");
+        QCOMPARE(r.stateOf(0), QStringLiteral("failed"));
+        r.app.workflows.setCurrent(0);
+        r.app.workflows.setCurrent(1);
+        QVERIFY(r.stateOf(0).isEmpty());
+    }
+
+    // A Continue that fails before its node leaves the node waiting: the unseen failure shows first, then the wait.
+    void aFailureNotYetSeenShowsBeforeAPauseThatStillWaits() {
+        RunApp r(kWaiting);
+        QVERIFY(!r.runs->start().isEmpty());
+        r.app.workflows.newWorkflow();
+        QTRY_COMPARE(r.stateOf(0), QStringLiteral("waiting"));
+        r.app.workflows.setCurrent(0);
+        const QString id = r.runs->continueNode("wait");
+        QVERIFY(!id.isEmpty());
+        r.app.workflows.setCurrent(1);
+        finish(r, id, "failed");
+        QCOMPARE(r.stateOf(0), QStringLiteral("failed"));
+        r.app.workflows.setCurrent(0); // seen
+        QCOMPARE(r.stateOf(0), QStringLiteral("waiting"));
+    }
+
+    void deletingThePauseTakesTheWaitingMarkAway() {
+        RunApp r(kWaiting);
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        QVERIFY(!r.runs->start().isEmpty());
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(r.stateOf(0), QStringLiteral("waiting")); // the shown tab's too
+        r.app.model.select({"wait"});
+        r.app.model.deleteSelection();
+        QSignalSpy applied(r.runs.get(), &CanvasRuns::checkApplied);
+        r.runs->checkNow();
+        QTRY_VERIFY(applied.size() > 0);
+        QVERIFY(r.stateOf(0).isEmpty());
+    }
+
+    // An error's text is not ours: the tooltip's words are one line, and bounded.
+    void aFailureTooltipIsOneBoundedLineOfTheErrorsText() {
+        RunApp r(kHeld);
+        const QStringList ids = startBatch(r, 1, kHeld);
+        QVERIFY(ids.size() == 1);
+        const QString nasty = QStringLiteral("<img src=\"http://x/\">\n") + QString(400, QLatin1Char('a'));
+        finish(r, ids[0], "failed", QJsonArray{QJsonObject{{"node", "hold"}, {"code", "x"}, {"message", nasty}}});
+        const QString tip = r.runs->tabTip(r.idOf(0));
+        QVERIFY(tip.startsWith(QStringLiteral("Failed: ")));
+        QVERIFY(!tip.contains(QLatin1Char('\n')));
+        QVERIFY(tip.size() <= 8 + 160);
+    }
+
+    // A run not begun (queued behind another) has the running mark, and its words say it waits.
+    void aQueuedRunIsRunningWithTheWordsWaitingInTheQueue() {
+        RunApp r(kHeld);
+        QVERIFY(!r.runs->start().isEmpty());
+        r.app.workflows.newWorkflow();
+        QCOMPARE(r.stateOf(0), QStringLiteral("running"));
+        QCOMPARE(r.runs->tabTip(r.idOf(0)), QStringLiteral("Waiting in the queue"));
+        QTRY_VERIFY(r.runs->tabTip(r.idOf(0)).startsWith(QStringLiteral("Running")));
+    }
+
+    // A person's click on a failed tab opens it on the failing node.
+    void aClickOnAFailedTabShowsItAndSelectsTheFailedNode() {
+        RunApp r(kFailed);
+        QVERIFY(r.app.open());
+        QVERIFY(!r.runs->start().isEmpty());
+        r.app.workflows.newWorkflow();
+        QTRY_COMPARE(r.stateOf(0), QStringLiteral("failed"));
+        QQuickItem *tab = nullptr;
+        QTRY_VERIFY((tab = item(r.app.window->contentItem(), "tab-0")));
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
+        QTRY_COMPARE(r.app.workflows.current(), 0);
+        QCOMPARE(r.app.model.selectedIds(), QStringList{"loose"});
+        QVERIFY(r.stateOf(0).isEmpty());
+    }
+
     void aRunningTabSaysSoAndTheStateEndsWithTheRun() {
         RunApp r(kHeld);
         QVERIFY(!r.runs->start().isEmpty());
         r.app.workflows.newWorkflow();
         QTRY_COMPARE(r.stateOf(0), QStringLiteral("running"));
-        QVERIFY(r.runs->tabTip(r.idOf(0)).startsWith(QStringLiteral("Running")));
+        QTRY_VERIFY(r.runs->tabTip(r.idOf(0)).startsWith(QStringLiteral("Running")));
         g_release.store(true);
         QTRY_COMPARE(r.stateOf(0), QStringLiteral("done"));
     }

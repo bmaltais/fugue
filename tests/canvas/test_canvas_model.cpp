@@ -157,6 +157,48 @@ private slots:
         }
     }
 
+    // A node that feeds a list input (Text Encode's References): its item takes the link of what fed the node, in the same place.
+    void deleteBridgesIntoAListInputInPlace() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}},
+            "b": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}},
+            "blur": {"type": "fugue/blur", "version": "1.0.0", "inputs": {"image": {"from": "a.image"}}},
+            "grid": {"type": "fugue/image-grid", "version": "1.0.0", "inputs": {"images": [{"from": "b.image"}, {"from": "blur.image"}, {"from": "b.image"}]}}
+        }}})"));
+        const auto items = [&] {
+            QStringList from;
+            for (const InputValue &item : canvas.document().graph.nodes.value("grid").inputs.value("images").items())
+                from << item.from().node;
+            return from;
+        };
+        QCOMPARE(items(), (QStringList{"b", "blur", "b"}));
+        canvas.select({"blur"});
+        canvas.deleteSelection();
+        QCOMPARE(items(), (QStringList{"b", "a", "b"}));
+        canvas.undo();
+        QCOMPARE(items(), (QStringList{"b", "blur", "b"}));
+    }
+
+    // A list input the deleted node does not feed stays as it is (the search of its items ran past the end: a crash).
+    void deleteLeavesAListInputOfOtherNodesAlone() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}},
+            "b": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {}},
+            "blur": {"type": "fugue/blur", "version": "1.0.0", "inputs": {"image": {"from": "a.image"}}},
+            "inv": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "blur.image"}}},
+            "grid": {"type": "fugue/image-grid", "version": "1.0.0", "inputs": {"images": [{"from": "b.image"}, {"from": "b.image"}]}}
+        }}})"));
+        canvas.select({"blur"});
+        canvas.deleteSelection();
+        QCOMPARE(link(canvas, "inv.image").value("fromNode").toString(), QString("a"));
+        const QList<InputValue> items = canvas.document().graph.nodes.value("grid").inputs.value("images").items();
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items.at(0).from().node, QString("b"));
+        QCOMPARE(items.at(1).from().node, QString("b"));
+    }
+
     // Types that do not fit, or an output nothing feeds into, leave no link; the other links of the nodes still go.
     void deleteDropsWhatCannotBeBridged() {
         CanvasModel canvas(&m_registry);

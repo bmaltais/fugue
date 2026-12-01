@@ -2893,6 +2893,7 @@
   "Move the list item down: it is read one place later": "Move the list item down: it is read one place later",
   "Disconnect the list item": "Disconnect the list item",
   "Failed: %1": "Failed: %1",
+  "Waiting in the queue": "Waiting in the queue",
   "Waiting for your pick": "Waiting for your pick",
   "%1 (on %2)": "%1 (on %2)",
   "running": "running",

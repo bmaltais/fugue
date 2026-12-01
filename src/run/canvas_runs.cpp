@@ -332,6 +332,8 @@ QString CanvasRuns::startRun(const QString &target, bool first, const QString &f
         };
         held = m_canvas->widgets()->seedsToHold(from, seedUsed);
     }
+    // The last run's mark goes with the person's next start; the later runs of a batch, queued at once, are not "the next start".
+    m_endedMark.remove(tab);
     QString firstId;
     for (int i = 0; i < (once ? 1 : m_batch); ++i) { // a Continue is one run, whatever the batch
         const QString id = startOne(tab, target, first, from, held, extra);
@@ -550,7 +552,6 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     TabRuns &runs = m_tabs[tab];
     ++runs.busy;
     ++runs.epoch;
-    m_endedMark.remove(tab); // the last run's mark goes with the next one's start
     // A new run starts without the last one's errors.
     runs.errors.clear();
     runs.checkErrors.clear(); // and without the last check's: the next check lists what is still wrong
@@ -1063,13 +1064,19 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         const bool windowRun = m_order.removeAll(run) > 0; // a replay of a stored run is none of the window's
         if (windowRun)
             --runs.busy;
-        // How it ended, for the tab strip: kept until the tab is viewed (the shown one is, at once), and none for a closed tab.
+        // How it ended, for the tab strip: kept until the tab is viewed (the shown one is, at once) or the person starts again, and none for
+        // a closed tab. A batch queues all its runs at once and each ends here: a failed one stays whatever the later ones do, and a
+        // cancelled one leaves the mark as it was.
         const QVariantList open = m_workflows->tabs();
-        if (windowRun && tab != m_shownTab && status != QLatin1String("cancelled")
-            && std::any_of(open.cbegin(), open.cend(), [&](const QVariant &each) { return each.toMap().value("id").toString() == tab; }))
-            m_endedMark.insert(tab, status == QLatin1String("ok") ? QStringLiteral("done") : QStringLiteral("failed"));
-        else if (windowRun)
-            m_endedMark.remove(tab);
+        if (windowRun && status != QLatin1String("cancelled")) {
+            const bool isOpen = std::any_of(open.cbegin(), open.cend(), [&](const QVariant &each) { return each.toMap().value("id").toString() == tab; });
+            if (!isOpen || tab == m_shownTab)
+                m_endedMark.remove(tab);
+            else if (status != QLatin1String("ok"))
+                m_endedMark.insert(tab, QStringLiteral("failed"));
+            else if (!m_endedMark.contains(tab))
+                m_endedMark.insert(tab, QStringLiteral("done"));
+        }
         m_first.remove(run);
         if (m_endedTabOf.size() >= 32)
             m_endedTabOf.clear();
@@ -1599,6 +1606,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         emit errorsChanged();
     }
     noteWaiting();
+    noteTabStates(); // a node deleted or a pause removed takes the waiting mark away
     emit checkApplied();
 }
 
@@ -1638,16 +1646,22 @@ QVariantList CanvasRuns::runningWires() const {
 
 void CanvasRuns::showError(const QString &node) { m_canvas->reveal(node); }
 
+// Running first; then a failure not yet seen (a Continue that fails before its node leaves the node waiting, and the error must show);
+// then a pause that waits for a pick; then done.
 QString CanvasRuns::stateOfTab(const QString &tab) const {
     const auto found = m_tabs.constFind(tab);
     if (found != m_tabs.cend() && found->busy > 0)
         return QStringLiteral("running");
+    if (m_endedMark.value(tab) == QLatin1String("failed"))
+        return QStringLiteral("failed");
     if (found != m_tabs.cend()) {
-        // The shown tab counts the cards it has (a document replaced in it leaves old states behind); another counts what its run said.
-        const bool waits = tab == m_shownTab ? waitingCount() > 0
-                                             : std::any_of(found->nodes.cbegin(), found->nodes.cend(), [](const NodeView &view) {
-                                                   return view.state == QLatin1String("waiting");
-                                               });
+        // A waiting node counts while its node is in the tab's document, at any level (the shown tab's is the canvas's; a document
+        // replaced or a node deleted takes it away).
+        const bool shown = tab == m_shownTab;
+        const Document whole = shown ? m_canvas->document() : Document();
+        bool waits = false;
+        for (auto it = found->nodes.cbegin(); it != found->nodes.cend() && !waits; ++it)
+            waits = it->state == QLatin1String("waiting") && (!shown || whole.graph.nodes.contains(topOf(it.key())));
         if (waits)
             return QStringLiteral("waiting");
     }
@@ -1675,7 +1689,7 @@ QString CanvasRuns::tabTip(const QString &tab) const {
     const TabRuns runs = m_tabs.value(tab);
     QString words;
     if (state == QLatin1String("running")) {
-        words = tr("Running");
+        words = runs.clock.running() ? tr("Running") : tr("Waiting in the queue");
         if (runs.clock.running()) {
             const QVariantMap left = runTimeView(runs.timeAtStart, double(runs.clock.seconds()));
             if (!left.isEmpty())
@@ -1684,7 +1698,10 @@ QString CanvasRuns::tabTip(const QString &tab) const {
     } else if (state == QLatin1String("waiting")) {
         words = tr("Waiting for your pick");
     } else if (state == QLatin1String("failed")) {
-        const QString first = runs.errors.isEmpty() ? QString() : runs.errors.first().toMap().value("message").toString();
+        // The error's text is not ours: one line, and not longer than a tooltip should be (the tab shows it as plain text).
+        QString first = runs.errors.isEmpty() ? QString() : runs.errors.first().toMap().value("message").toString().simplified();
+        if (first.size() > 160)
+            first = first.left(159) + QStringLiteral("…");
         words = first.isEmpty() ? tr("Failed") : tr("Failed: %1").arg(first);
     } else {
         words = tr("Done");

@@ -737,9 +737,9 @@ void CanvasModel::bridgeDeleted(Document &document, const QStringList &ids) cons
                 for (auto input = target->inputs.begin(); input != target->inputs.end(); ++input) {
                     const auto feeds = [&](const InputValue &value) { return value.kind() == InputValue::Kind::Link && value.from() == through; };
                     const bool listed = input->kind() == InputValue::Kind::List;
-                    // One copy of the items: items() gives a list by value, so its begin() and end() must come from the same one.
-                    const QList<InputValue> listedItems = listed ? input->items() : QList<InputValue>();
-                    if (!feeds(*input) && !(listed && std::any_of(listedItems.begin(), listedItems.end(), feeds)))
+                    // items() returns a list by value: begin() and end() must come from the same one (a crash, deleting a node in front of a list input).
+                    const QList<InputValue> items = input->items();
+                    if (!feeds(*input) && !(listed && std::any_of(items.cbegin(), items.cend(), feeds)))
                         continue;
                     // Gone nodes are bridged on their own turn; the others must take the link as a person's would.
                     if (!gone.contains(target.key()) && !problem(source->node, source->port, target.key(), input.key(), false).isEmpty())
@@ -843,8 +843,7 @@ bool CanvasModel::alignSelection(const QString &mode) {
     for (const QString &id : selectedIds())
         if (const int r = rowOf(id); r >= 0)
             boxes.append({id, nodeRect(id), m_rows[size_t(r)].pinned});
-    // A gap the workflow sets is the one Distribute uses; unset, it spreads the nodes over the span they have.
-    const QHash<QString, QPointF> moves = align::arrange(boxes, mode, arrangeGapIsSet() ? arrangeGap() : 0);
+    const QHash<QString, QPointF> moves = align::arrange(boxes, mode);
     if (moves.isEmpty())
         return false;
     Document document = this->scopeDocument();
