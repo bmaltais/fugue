@@ -304,10 +304,12 @@ on by default: click it to look in the whole picture instead. It shows only when
 | --- | --- |
 | A rectangle or a painted selection, mode **New** | That selection |
 | The same, mode **Add**, **Subtract** or **Intersect** | None: the selection is what the result joins, so the whole picture is searched |
-| A result of Select by words is shown | Where that result was looked for (the area you drew, or none), in every mode: other words look again there, never only in the result |
+| A result is shown (Select by words, Select subject) | The area you drew for it, in every mode: other words look again there, not only in the result. None was drawn: the whole picture |
 
 The result stays inside the area. When nothing matches in it the bar says so ("Nothing matched “mug” in the area. Try fewer words, or look in
-the whole picture."). Changing the selection yourself (a stroke, a new rectangle, Deselect, Undo, another canvas) forgets where the result was made.
+the whole picture."). With **In the area** off the drawn area is kept, so you can turn it on again.
+Changing the selection yourself (a stroke, a new rectangle, Deselect, Undo, Redo, another canvas) forgets the area, and what is selected then
+is your selection, a result that Undo or Redo brought back too. To look inside a result, use **Intersect**.
 
 ## From the command line
 

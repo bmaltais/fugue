@@ -22,7 +22,7 @@ import "../kit"
 // Generate and shows one more row, how its result is put into the selection (New, Add, Subtract, Intersect: this bar's, kept in no file);
 // the view lands it (`selectAsked`, canvas/selection_landing.h). A select action whose block says `selection: "optional"` (Select by words)
 // looks in an area when it has one, and the row's toggle **In the area** (on, kept for this bar only) says so: the area is where the last
-// result was made when one is shown (so other words look again where the person pointed, never in the result), else the selection (painted
+// result was made when one is shown (so other words look again where the person pointed, not in the result), else the selection (painted
 // or rectangle) in New, and none in Add, Subtract and Intersect, where the selection is what the result joins; off, nothing is sent and it
 // looks in the whole picture. `startSelect()` is the Select menu's way in. While a run goes the selection's outline shimmers
 // (marching dashes in the accent). Everything it does is App.canvasActions (canvas/canvas_actions.h).
@@ -49,7 +49,7 @@ Item {
     // Edit workflow opened the action's graph as a tab: the host shows the Graph (an area makes it active, the dialog closes).
     signal workflowOpened()
     // A select action's run was asked for: how its result goes into the selection ("replace", "add", "subtract", "intersect").
-    // `area`: where it looks, {x, y, width, height[, selection]} in canvas pixels, empty for the whole picture (the landing keeps it).
+    // `area`: where the person pointed, {x, y, width, height[, selection]} in canvas pixels, empty for nowhere (the landing keeps it).
     signal selectAsked(string run, string mode, var area)
 
     readonly property real u: look.unit
@@ -110,9 +110,12 @@ Item {
     property bool inArea: true
     // A select action that may look in an area, and the area it would look in now: null for none (the whole picture).
     readonly property bool areaChoice: selects && current.selection === "optional"
-    readonly property var areaBounds: !areaChoice ? null
-                                    : resultShown ? (resultArea.width > 0 && resultArea.height > 0 ? resultArea : null)
-                                    : selectMode === "replace" ? selection : null
+    readonly property var areaBounds: areaFor(selectMode)
+    function areaFor(mode: string): var {
+        return !areaChoice ? null
+             : resultShown ? (resultArea.width > 0 && resultArea.height > 0 ? resultArea : null)
+             : mode === "replace" ? selection : null
+    }
     readonly property bool looksInArea: areaBounds !== null && inArea
     readonly property int mostWords: 200
     property string heldText: ""
@@ -193,6 +196,7 @@ Item {
             return
         }
         const request = {action: chosen, canvas: canvasId, revision: revision, prompt: promptField.text}
+        let area = null // of a select action: where the person pointed
         if (live === true)
             request.live = true
         if (regionLayer !== "")
@@ -204,21 +208,18 @@ Item {
         } else if (wholeAction) {
             // the whole picture: no selection to send
         } else if (areaChoice) {
-            // Select by words: only the area the bar says (looksInArea); the person's own selection of another mode is what the result joins.
-            if (!looksInArea) {
-                // the whole picture
-            } else if (resultShown) {
-                request.rect = {x: resultArea.x, y: resultArea.y, width: resultArea.width, height: resultArea.height}
-                if (resultArea.selection !== undefined)
-                    request.selection = resultArea.selection
-            } else if (usesMask) {
+            // Select by words: the area is asked for while the toggle is on, and remembered with the result either way, so it can be turned on again.
+            area = areaFor(mode ?? selectMode)
+            if (area !== null && !resultShown && usesMask) {
                 const stored = actions.storeSelection(quickMask)
                 if (!stored.ok)
                     return
-                request.selection = stored.hash
-                request.rect = {x: stored.x, y: stored.y, width: stored.width, height: stored.height}
-            } else {
-                request.rect = selection
+                area = {x: stored.x, y: stored.y, width: stored.width, height: stored.height, selection: stored.hash}
+            }
+            if (area !== null && inArea) {
+                request.rect = {x: area.x, y: area.y, width: area.width, height: area.height}
+                if (area.selection !== undefined)
+                    request.selection = area.selection
             }
         } else if (usesMask) {
             const stored = actions.storeSelection(quickMask)
@@ -233,13 +234,9 @@ Item {
             historyStep = -1
         const started = actions.generate(request)
         if (started.ok === true && selects) {
-            let area = ({})
-            if (request.rect !== undefined) {
-                area = {x: request.rect.x, y: request.rect.y, width: request.rect.width, height: request.rect.height}
-                if (request.selection !== undefined)
-                    area.selection = request.selection
-            }
-            selectAsked(started.run, mode ?? selectMode, area)
+            if (!areaChoice && request.rect !== undefined)
+                area = Object.assign({}, request.rect, request.selection !== undefined ? {selection: request.selection} : {})
+            selectAsked(started.run, mode ?? selectMode, area ?? {})
         }
     }
     // Select subject… and Select by words… of the Select menu: the select action `id`. One that looks for words becomes the chosen action
@@ -682,8 +679,8 @@ Item {
                         objectName: "canvasTaskSelectInArea"
                         look: bar.look
                         text: qsTr("In the area")
-                        tip: bar.inArea ? qsTr("Looks only in the area you selected. Click to look in the whole picture.")
-                                        : qsTr("Looks in the whole picture. Click to look only in the area you selected.")
+                        tip: bar.inArea ? qsTr("Looks only in the area you drew. Click to look in the whole picture.")
+                                        : qsTr("Looks in the whole picture. Click to look only in the area you drew.")
                         accented: false
                         checkable: true
                         current: bar.inArea

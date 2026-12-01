@@ -405,6 +405,9 @@ private slots:
         const Outcome inArea = fugue({"canvas", "act", id, path("work/nothing.fugue"), "--prompt", "a red mug", "--rect", "8,8,16,16", "--wait", "--json"});
         QCOMPARE(inArea.errorCode(), QString("selection_nothing"));
         QVERIFY2(inArea.error().value("message").toString().startsWith("Nothing matched “a red mug” in the area. Try fewer words, or look in the whole picture."), inArea.out);
+        // An action that needs a selection cannot look in the whole picture, so it is not told to.
+        const Outcome needsOne = fugue({"canvas", "act", id, write("needs.fugue", QByteArray(nothing).replace("\"optional\"", "\"required\"")), "--prompt", "a red mug", "--rect", "8,8,16,16", "--wait", "--json"});
+        QVERIFY2(needsOne.error().value("message").toString().startsWith("Nothing matched “a red mug”. Try fewer words."), needsOne.out);
         const QString select = write("select.fugue", kSelect);
         const Outcome twice = fugue({"canvas", "act", id, select, "--prompt", "mug", "--count", "2", "--json"});
         QCOMPARE(twice.errorCode(), QString("act_refused"));

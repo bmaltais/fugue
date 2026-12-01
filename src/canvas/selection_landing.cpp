@@ -39,7 +39,7 @@ void SelectionLanding::setSelection(MaskLayer *selection) {
     edited();
     if (selection) {
         connect(selection, &MaskLayer::historyChanged, this, &SelectionLanding::selectionEdited);
-        connect(selection, &MaskLayer::rectangleChanged, this, &SelectionLanding::edited);
+        connect(selection, &MaskLayer::rectangleChanged, this, &SelectionLanding::rectangleEdited);
         connect(selection, &MaskLayer::imageSizeChanged, this, &SelectionLanding::viewReset);
         connect(selection, &MaskLayer::strokingChanged, this, &SelectionLanding::settleLater);
     }
@@ -58,6 +58,14 @@ void SelectionLanding::selectionEdited() {
 void SelectionLanding::edited() {
     ++m_edits;
     forgetResult();
+}
+
+// While something is painted the rectangle is not the selection (the followed Region node's moves with the Graph), so the result stays shown.
+void SelectionLanding::rectangleEdited() {
+    if (m_selection && !m_selection->isEmpty())
+        ++m_edits;
+    else
+        edited();
 }
 
 void SelectionLanding::forgetResult() {
@@ -217,8 +225,11 @@ void SelectionLanding::settle() {
     const bool nothingLeft = changed && m_selection->isEmpty();
     emit landed(changed);
     // After its own edit and what the view does about it (the rectangle gives way to the painted selection), which are no one else's: what is
-    // shown is this run's result, made in the area it looked in.
-    if (m_shown != lookedIn) {
+    // shown is this run's result, made in the area it looked in. With nothing painted (a rectangle is the person's) there is no result, and one
+    // that changed nothing by joining leaves what was there (the person's own, or an earlier result) as it was.
+    if (!m_selection || m_selection->isEmpty()) {
+        forgetResult();
+    } else if ((changed || mode == QLatin1String("replace")) && m_shown != lookedIn) {
         m_shown = lookedIn;
         emit resultChanged();
     }

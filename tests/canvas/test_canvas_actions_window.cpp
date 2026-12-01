@@ -153,6 +153,8 @@ class TestCanvasActionsWindow : public QObject {
         return area.isEmpty() ? QRect() : QRect(area.value("x").toInt(), area.value("y").toInt(), area.value("width").toInt(), area.value("height").toInt());
     }
     static QRect regionRect(const QJsonObject &region) {
+        if (region.isEmpty())
+            return {-1, -1, 1, 1}; // the run was not found: not "the whole picture"
         return region.value("width").toInt() <= 0 ? QRect() : QRect(region.value("x").toInt(), region.value("y").toInt(), region.value("width").toInt(), region.value("height").toInt());
     }
     void sendWords(App &app, const QString &words) {
@@ -459,7 +461,7 @@ private slots:
         QQuickItem *toggle = find(r.app.window, "canvasTaskSelectInArea");
         QCOMPARE(toggle->property("text").toString(), QStringLiteral("In the area"));
         QVERIFY(toggle->property("current").toBool() && toggle->property("checkable").toBool());
-        QVERIFY(toggle->property("tip").toString().startsWith("Looks only in the area you selected"));
+        QVERIFY(toggle->property("tip").toString().startsWith("Looks only in the area you drew"));
         QCOMPARE(find(r.app.window, "canvasTaskPrompt")->property("placeholderText").toString(), QStringLiteral("What to select in the area"));
         sendWords(r.app, "mug");
         QTRY_COMPARE(asked.size(), 1);
@@ -487,13 +489,15 @@ private slots:
         QCOMPARE(find(r.app.window, "canvasTaskPrompt")->property("placeholderText").toString(), QStringLiteral("Name what to select"));
         sendWords(r.app, "mugs");
         QTRY_COMPARE(asked.size(), 3);
-        QVERIFY(askedAt(asked, 2).area.isEmpty());
+        QCOMPARE(areaRect(askedAt(asked, 2).area), QRect(160, 120, 100, 100)); // remembered all the same
         QTRY_COMPARE(r.jobs().size(), 3);
         QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 2).run)), QRect());
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(2), {{"image.png", leftHalf()}}); });
         QTRY_VERIFY(!r.actions->selecting());
-        // A result of the whole picture is no area: the toggle has nothing to say. A new rectangle brings it back, and it stays off (this bar's).
-        QTRY_VERIFY(!find(r.app.window, "canvasTaskSelectInArea"));
+        // The drawn area is remembered, so the toggle stays and can be turned on again. A new rectangle finds it off (this bar's).
+        QTRY_VERIFY(bar->property("resultShown").toBool());
+        QCOMPARE(areaRect(bar->property("resultArea").toMap()), QRect(160, 120, 100, 100));
+        QVERIFY(find(r.app.window, "canvasTaskSelectInArea"));
         drawRectangle(r.app, 80);
         QTRY_VERIFY(find(r.app.window, "canvasTaskSelectInArea"));
         QVERIFY(!bar->property("resultShown").toBool());
@@ -573,6 +577,44 @@ private slots:
         QTRY_COMPARE(asked.size(), 5);
         QCOMPARE(askedAt(asked, 4).mode, QStringLiteral("add"));
         QCOMPARE(areaRect(askedAt(asked, 4).area), areaRect(askedAt(asked, 3).area)); // the rectangle, not what it made
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A painted selection is the area by its stored hash, sent again with other words; an action without words that the Select menu runs (its
+    // result is New) looks in it whatever the row's mode is.
+    void aPaintedSelectionIsTheAreaByItsHash() {
+        Rig r;
+        r.addTemplate("select-words", selectByModel("Select by words", true, "optional"));
+        r.addTemplate("select-subject", selectByModel("Select subject", false, "optional"));
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        viaMenu(r.app, "Select", "canvas-view.select-words");
+        QTRY_VERIFY(taskBar(r.app));
+        QSignalSpy asked(taskBar(r.app), SIGNAL(selectAsked(QString, QString, QVariant)));
+        const auto paint = [&] { selectionOf(r.app)->fillRect(30, 40, 50, 60, false); };
+        paint();
+        QTRY_VERIFY(find(r.app.window, "canvasTaskSelectInArea"));
+        for (const char *words : {"mug", "cup"}) {
+            sendWords(r.app, words);
+            const int n = asked.size() - 1;
+            QVERIFY(n >= 0);
+            const QVariantMap area = askedAt(asked, n).area;
+            QCOMPARE(areaRect(area), QRect(30, 40, 50, 60));
+            QVERIFY(area.value("selection").toString().startsWith("sha256:"));
+            QCOMPARE(area, askedAt(asked, 0).area);
+            QCOMPARE(regionOf(r.app, askedAt(asked, n).run).value("selection").toString(), area.value("selection").toString());
+            QTRY_COMPARE(r.jobs().size(), n + 1);
+            r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(n), {{"image.png", leftHalf()}}); });
+            QTRY_VERIFY(!r.actions->busy());
+            QTRY_VERIFY(taskBar(r.app)->property("resultShown").toBool());
+        }
+        paint(); // one's own again
+        QTRY_VERIFY(!taskBar(r.app)->property("resultShown").toBool());
+        click(r.app, "canvasTaskSelectMode-add");
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_COMPARE(asked.size(), 3);
+        QCOMPARE(askedAt(asked, 2).mode, QStringLiteral("replace"));
+        QVERIFY(askedAt(asked, 2).area.value("selection").toString().startsWith("sha256:"));
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 

@@ -137,7 +137,7 @@ struct ActPlan {
     QString revision;                     // the head the runs read (an Expand's grown canvas)
     int width = 0, height = 0;            // that canvas's size
     std::optional<RouteRect> rect;        // the selection the Region got
-    bool inArea = false;                  // the Region got a rectangle or a stored selection: the run looks only there, not in the whole picture
+    bool inArea = false;                  // an `optional` action that got a rectangle or a stored selection: it looks only there, and could look in the whole picture
     bool grew = false;                    // Expand made a revision first
     QString growRevision;
     QList<Document> runs;                 // one bound copy per run, in order

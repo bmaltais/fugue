@@ -73,7 +73,7 @@ Write is a sink.
 | --- | --- |
 | `format` | 1. A newer format is listed as "Needs a newer Fugue" and cannot be run. |
 | `name`, `description`, `glyph` | What the action menu shows. A glyph comes from the Lucide subset; add any that is missing. |
-| `selection` | `required` (Fill, Remove, Refine), `optional` (Remove background: the whole layer when nothing is selected; Select by words: the area when there is one, the whole picture otherwise, #238 slice 2: the bar sends the area only in New, from the selection or from where a shown result was made, and "In the area" turns it off) or `bounds` (Expand: the canvas bounds set with the crop tool). |
+| `selection` | `required` (Fill, Remove, Refine), `optional` (Remove background: the whole layer when nothing is selected; Select by words: the area when there is one, the whole picture otherwise, #238 slice 2: the bar sends the selection in New only, or the area a shown result was made in, in every mode, and "In the area" turns it off) or `bounds` (Expand: the canvas bounds set with the crop tool). |
 | `region` | The id of the Canvas Region that receives the selection. It may be left out when the workflow has exactly one Region. |
 | `inputs[].role` | One of a fixed list of roles the bar knows: `prompt`, `negative_prompt`, `strength`, `seed`, `model`, `layer` (the current layer's name). An input with no role is a plain one and needs a `name`; it shows only in the Advanced section. |
 | `inputs[].targets` | One or more `<node id>.<input>`, all of one type, as in a group. The target may be a top-level node or a group instance's exposed input. |

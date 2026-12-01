@@ -374,7 +374,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     }
     plan.revision = binding.revision;
     plan.rect = binding.rect;
-    plan.inArea = binding.rect.has_value() || !binding.selection.isEmpty();
+    plan.inArea = action.selection == QLatin1String("optional") && (binding.rect.has_value() || !binding.selection.isEmpty());
     if (action.input(QStringLiteral("prompt")))
         binding.values.insert(QStringLiteral("prompt"), prompt);
     for (auto it = request.values.begin(); it != request.values.end(); ++it)

@@ -413,6 +413,7 @@ private slots:
         QTest::newRow("a stroke") << "stroke" << false;
         QTest::newRow("a stroke, an unchanged result") << "stroke" << true;
         QTest::newRow("a new rectangle") << "rectangle" << false;
+        QTest::newRow("a rectangle that is not the selection") << "under" << false; // a followed Region node moved with the Graph
         QTest::newRow("a deselect") << "deselect" << false;
         QTest::newRow("an undo") << "undo" << false;
         QTest::newRow("another canvas") << "canvas" << false;
@@ -434,10 +435,13 @@ private slots:
         QVERIFY(v.landing.resultShown());
         QCOMPARE(v.landing.resultArea(), (QVariantMap{{"x", 10}, {"y", 10}, {"width", 60}, {"height", 60}, {"selection", "sha256:a"}}));
         QCOMPARE(told.size(), 1);
-        bool kept = change.isEmpty();
+        const bool kept = change.isEmpty() || change == "under";
         if (change == "stroke") {
             paintColumns(v, 80, 90);
+        } else if (change == "under") {
+            v.selection.setRectangle(QRectF(70, 0, 10, kSide));
         } else if (change == "rectangle") {
+            v.selection.clear(); // as the view does: a rectangle drawn replaces a painted selection
             v.selection.setRectangle(QRectF(70, 0, 10, kSide));
         } else if (change == "deselect") {
             v.selection.clear();
@@ -465,7 +469,8 @@ private slots:
         QVERIFY(v.selection.rectangle().isEmpty()); // the view did it
         QVERIFY(v.landing.resultShown());
         QCOMPARE(v.landing.resultArea(), area());
-        v.selection.setRectangle(QRectF(10, 10, 60, 60)); // the person's next rectangle is an edit
+        v.selection.clear(); // the person's next rectangle is an edit
+        v.selection.setRectangle(QRectF(10, 10, 60, 60));
         QVERIFY(!v.landing.resultShown());
     }
 
@@ -482,8 +487,25 @@ private slots:
         made(columns(60, 70));
         QVERIFY(v.landing.resultShown() && v.landing.resultArea().isEmpty());
         v.landing.expect("run", "add", area(5, 6, 7, 8));
-        made(columns(60, 70)); // what is selected already: nothing is done, and it is the result shown all the same
-        QCOMPARE(v.landing.resultArea(), area(5, 6, 7, 8));
+        made(columns(60, 70)); // what is selected already: nothing is done, and what is shown stays what it was
+        QVERIFY(v.landing.resultShown() && v.landing.resultArea().isEmpty());
+    }
+
+    // One's own selection that a join did not change is still one's own, and nothing selected is no result.
+    void anUnchangedJoinOrNothingLeftIsNoResult() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.selection.setRectangle(QRectF(10, 0, 20, kSide));
+        v.landing.expect("run", "subtract");
+        made(columns(60, 70)); // elsewhere
+        QCOMPARE(v.landed, 1);
+        QVERIFY(!v.landing.resultShown());
+        v.landing.expect("run", "replace", area());
+        made(columns(20, 60));
+        QVERIFY(v.landing.resultShown());
+        v.landing.expect("run", "subtract", area());
+        made(columns(20, 60));
+        QVERIFY(v.selection.isEmpty());
+        QVERIFY(!v.landing.resultShown());
     }
 
     // A run that is refused, cancelled or failed has made no selection: the one shown, and where it was made, stay. The next landing says where

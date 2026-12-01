@@ -21,8 +21,8 @@
 //   otherwise                                                                lands
 //
 // What the shown selection came from (#238 slice 2): the person's own, or a result made in an area (a rectangle, with the hash of the painted
-// selection when there was one) or in the whole picture. A landing, changed or not, makes it the latter and remembers the area the request
-// carried; it holds until the selection is changed by anything else (a stroke, a new rectangle, a deselect, an undo, another canvas, another
+// selection when there was one) or in the whole picture. A landing makes it the latter and remembers the area the request
+// carried (an Add, Subtract or Intersect that changed nothing leaves it, and one that leaves nothing selected forgets it); it holds until the selection is changed by anything else (a stroke, a new rectangle, a deselect, an undo or redo, another canvas, another
 // size, the view emptied: whatever moves the count of changes). The landing's own edit is not one, nor what the view does about it at once (the free
 // rectangle gives way to the painted selection). A refused, cancelled or failed run leaves
 // what was remembered. The task bar reads it (`resultShown`, `resultArea`) so that trying other words looks again where the person pointed,
@@ -117,6 +117,7 @@ private:
     void setWaiting(bool on);
     void selectionEdited();
     void edited();
+    void rectangleEdited();
     void forgetResult();
     void viewReset();
     bool editedSince() const;

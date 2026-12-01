@@ -735,14 +735,12 @@ private slots:
             if (!started.value("ok").toBool())
                 qWarning("%s", qPrintable(started.value("reason").toString()));
             QFile workflow(r.app.dir.path() + "/runs/" + started.value("run").toString() + "/workflow.json");
-            QTest::qWaitFor([&] { return workflow.exists(); }, 5000);
-            if (!workflow.open(QIODevice::ReadOnly))
+            if (!QTest::qWaitFor([&] { return workflow.exists(); }, 5000) || !workflow.open(QIODevice::ReadOnly))
                 return QJsonObject();
             const QJsonObject inputs = QJsonDocument::fromJson(workflow.readAll()).object().value("graph").toObject()
                                            .value("nodes").toObject().value("region").toObject().value("inputs").toObject();
             r.actions->cancel();
-            QTest::qWaitFor([&] { return !r.actions->busy(); }, 5000);
-            return inputs;
+            return QTest::qWaitFor([&] { return !r.actions->busy(); }, 5000) ? inputs : QJsonObject();
         };
         // A rectangle: its place, the workflow's padding and scale (the router would have said 64 and more).
         const QJsonObject inRect = regionOf({{"rect", rect(96, 96, 64, 64)}});
