@@ -31,7 +31,7 @@ bool there(App &app, const QString &name) {
     return found && found->isVisible();
 }
 
-// The tabs show from the second workflow on; whether the menu allows them is its own property.
+// Whether the menu allows the tabs is its own property: a narrow row hides them too.
 bool tabsAllowed(App &app) { return named(app, "workflowTabs")->property("allowed").toBool(); }
 
 QQuickItem *host(App &app) { return named(app, "autoHide"); }
@@ -90,6 +90,28 @@ private slots:
         QTRY_VERIFY(!there(app, "zoomPill"));
         QVERIFY(app.commands.trigger("view.toggle-tabs"));
         QTRY_VERIFY(tabsAllowed(app));
+    }
+
+    // Owner, 2026-12-01: one workflow has its tab too, so its name is always on the window.
+    void oneWorkflowHasItsTab() {
+        App app(load(small));
+        QVERIFY(app.open());
+        QCOMPARE(app.workflows.tabs().size(), 1);
+        QTRY_VERIFY(there(app, "workflowTabs") && there(app, "tab-0"));
+        QQuickItem *title = named(app, "tabTitle");
+        QVERIFY(title && title->isVisible());
+        QCOMPARE(title->property("text").toString(), app.workflows.tabs().first().toMap().value("title").toString());
+        // A name too long for the tab shows whole when the pointer rests on it.
+        const QString longName = "A very long template name that no tab of this bar can show whole";
+        QVERIFY(app.workflows.renameTab(0, longName));
+        QTRY_VERIFY(named(app, "tabTitle")->property("truncated").toBool());
+        QTest::mouseMove(app.window, centerOf(named(app, "tab-0")) + QPoint(3, 0));
+        QTest::mouseMove(app.window, centerOf(named(app, "tab-0")));
+        QTRY_VERIFY(named(app, "tabRunTip") && named(app, "tabRunTip")->isVisible());
+        QCOMPARE(named(app, "tabRunTip")->property("text").toString(), longName);
+        QVERIFY(app.commands.trigger("view.toggle-tabs"));
+        QTRY_VERIFY(!there(app, "workflowTabs"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     void hidingTheMenuBarLeavesAHandleNotNothing() {

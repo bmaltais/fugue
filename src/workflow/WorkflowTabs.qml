@@ -19,11 +19,11 @@ import "../canvas"
 Item {
     id: root
     objectName: "workflowTabs"
-    // Shown from the second workflow on; one workflow needs no tabs, and the window title
-    // carries its name and unsaved mark.
-    // Off while the Bars and panels menu has them hidden (#129).
+    // Always shown, one workflow too (owner, 2026-12-01): the tab says which workflow or template is open, and a tiling window
+    // manager shows no window title. Off while the Bars and panels menu has them hidden (#129), and where the row has no room for
+    // one tab and the New button.
     property bool allowed: true
-    visible: allowed && App.workflows.tabs.length > 1
+    visible: allowed && width >= leastTab + newWidth
     // The strip's own sizes: a tab's width and least, the New button's.
     readonly property real preferredTab: 36 * look.unit
     readonly property real leastTab: 16 * look.unit
@@ -113,9 +113,10 @@ Item {
                 // Its own tooltip, so the words (an error's text is not ours) are plain text, never rich text that could fetch an address.
                 ToolTip {
                     id: runTipPopup
-                    visible: tabButton.hovered && tabButton.runState !== ""
+                    visible: tabButton.hovered && text !== ""
                     delay: root.look.tooltipDelay
-                    text: tabButton.runTip
+                    // A name the tab cuts is whole here, above the run's words.
+                    text: [tabTitle.truncated ? tabButton.modelData.title : "", tabButton.runTip].filter(words => words !== "").join("\n")
                     width: Math.min(implicitWidth, 40 * root.look.unit)
                     onVisibleChanged: if (visible) tabButton.readTip()
                     contentItem: Text {
@@ -281,6 +282,7 @@ Item {
                         }
                     }
                     Label {
+                        id: tabTitle
                         objectName: "tabTitle"
                         Layout.fillWidth: true
                         Layout.leftMargin: tabButton.modelData.unsaved || tabButton.runState !== "" ? 0 : 2 * root.look.unit

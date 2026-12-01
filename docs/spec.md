@@ -4486,7 +4486,8 @@ v0.1 has collapse, hide unused ports, reroute points and Frames. A minimap and s
 
 ### 12.10 Several workflows
 
-Tabs inside one window. Each tab tracks its own unsaved state and its own undo stack.
+Tabs inside one window. Each tab tracks its own unsaved state and its own undo stack. The strip is always shown, with one workflow too
+(owner, 2026-12-01): its tab says which workflow or template is open.
 
 **Run state on the tabs (#841).** A tab says how its workflow's run is going, also while another tab is shown, as a small glyph before the
 title (a quiet mark in the tab's color; the failed one in the error color) and in the tab's accessible name ("Portrait, running"):
@@ -4497,7 +4498,7 @@ title (a quiet mark in the tab's color; the failed one in the error color) and i
 - *Done* (`check`) and *failed* (`triangle-alert`): how the last run ended, kept until the tab is shown or its next run starts; a run that ends
   in the shown tab leaves none, and a cancelled run leaves none. A click on a failed tab shows it and selects its first failed node.
 The state is read from the run layer (`CanvasRuns.tabStates`, the tab's id to its state) and is made from the open tabs only, so a closed
-tab keeps nothing, however its run ends. With one workflow the strip is hidden and the run pill says the same.
+tab keeps nothing, however its run ends.
 
 **Reopening the tabs (#212).** A start with no file named opens again the saved workflows that were
 open when the last session ended, in their order, with the same tab shown. The setting
@@ -4721,7 +4722,7 @@ focus mode and the file all read that one place.
 | Id | Command | What it is |
 | --- | --- | --- |
 | `menu-bar` | `view.toggle-menu-bar` | the menu bar; not shown, it **auto-hides** (below), never disappears |
-| `workflow-tabs` | `view.toggle-tabs` | the workflow tabs (12.10); still only from the second workflow on |
+| `workflow-tabs` | `view.toggle-tabs` | the workflow tabs (12.10) |
 | `run-toolbar` | `view.toggle-run-toolbar` | the run toolbar (12.13) |
 | `selection-toolbar` | `view.toggle-selection-toolbar` | the toolbar above a selection |
 | `breadcrumb` | `view.toggle-breadcrumb` | the group breadcrumb |

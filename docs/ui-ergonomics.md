@@ -136,6 +136,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Rules met: Floor (menu rows, the Settings button: the kit's `SmallButton`), Learned place (Bypass, Mute, Freeze, Collapse, Pin keep their order; a new row after Mute), Keyboard (a menu row and a settings page, both reachable by Tab and arrows; the question's Cancel is the highlighted default), Destructive (nothing is deleted by either command; Undo restores).
 - Pictures (2026-12-01): the menu row, the notices, the Cache line and its question, dark, light and right to left, offscreen grabs looked at by the agent. Not checked by a person on a real display.
 
+### 2026-12-01 The workflow tabs are always shown (owner's request)
+
+- Control: `src/workflow/WorkflowTabs.qml` (`workflowTabs`).
+- Old: the strip showed from the second workflow on; with one, only the window's title said its name.
+- New: the strip always shows, so one workflow or template has its tab, with its name, colour, unsaved dot, close button and right-click menu, and the New button beside it. Window > Bars and panels still hides it. A row with no room for one tab and New shows none.
+- Why: a tiling window manager (Hyprland) draws no title bar, so nothing said which template was open. Blender's workspace tabs and Photoshop's document tabs also stay with one (recalled). The name is in the same place with one workflow as with ten (Stable layout).
+- Rules met: Floor (the strip's own), Stable layout, Keyboard (the tab commands, as before).
+- Costs: up to 43u more of the window bar's row is taken with one workflow; a long name is cut in its middle at 36u; hovering the tab shows it whole (new: before, the tooltip was only for a run).
+
 ### 2026-12-01 Select by words in an area: the toggle "In the area" (#238 slice 2; decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `CanvasTaskBar.qml` (`canvasTaskSelectInArea` in `canvasTaskSelectRow`, after the four modes; the field's placeholder), `CanvasView.qml` (hands the landing's `resultShown` and `resultArea` to the bar, and the area of a request to the landing), `SelectionLanding` (`expect(run, mode, area)`, `resultShown`, `resultArea`), the node Keep Boxes in Mask (`fugue/keep-boxes`), and the words of "Nothing matched".
