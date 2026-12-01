@@ -242,6 +242,9 @@ private slots:
         row("points: good", "fugue/region-points", {{"include", "10 20\n\n5.5 6"}, {"exclude", "1 2"}}, "");
         row("points: one number", "fugue/region-points", {{"include", "10"}}, "input_invalid:include");
         row("points: text", "fugue/region-points", {{"exclude", "10 left"}}, "input_invalid:exclude");
+        row("points: a box", "fugue/region-points", {{"box", "10 20 5 6"}}, "");
+        row("points: a box of three numbers", "fugue/region-points", {{"box", "10 20 5"}}, "input_invalid:box");
+        row("points: a box with no area", "fugue/region-points", {{"box", "10 20 10 60"}}, "input_invalid:box");
         row("keep boxes: three numbers", "fugue/keep-boxes", {{"boxes", "10 20 110"}}, "input_invalid:boxes");
         row("restore: overlap fits", "fugue/restore-image", {{"tile", 1024}, {"overlap", 512}}, "");
         row("restore: overlap too big", "fugue/restore-image", {{"tile", 1024}, {"overlap", 600}}, "value_out_of_range:overlap");

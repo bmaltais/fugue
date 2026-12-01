@@ -84,13 +84,53 @@ std::string number(double value) {
 
 } // namespace
 
-std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const CropBox &box, const CropSize &size,
-                                           std::string *problem) {
+namespace {
+
+struct Corners {
+    double x1, y1, x2, y2;
+};
+
+// One box a line: four finite numbers, the corners in any order, with an area.
+std::optional<std::vector<Corners>> parseBoxes(const std::string &text, std::string *problem) {
+    std::vector<Corners> boxes;
+    std::istringstream lines(text);
+    std::string line;
+    for (int number = 1; std::getline(lines, line); ++number) {
+        if (line.find_first_not_of(" \t\r\v\f") == std::string::npos)
+            continue;
+        std::istringstream words(line);
+        Corners box;
+        std::string rest;
+        const auto fail = [&](const char *why) {
+            if (problem)
+                *problem = "Box line " + std::to_string(number) + why;
+            return std::nullopt;
+        };
+        if (!(words >> box.x1 >> box.y1 >> box.x2 >> box.y2) || (words >> rest) || !std::isfinite(box.x1) || !std::isfinite(box.y1) || !std::isfinite(box.x2) || !std::isfinite(box.y2))
+            return fail(" is not four finite numbers (x1 y1 x2 y2)");
+        if (box.x1 == box.x2 || box.y1 == box.y2)
+            return fail(" has no area: its two corners share an x or a y");
+        if (box.x1 > box.x2)
+            std::swap(box.x1, box.x2);
+        if (box.y1 > box.y2)
+            std::swap(box.y1, box.y2);
+        boxes.push_back(box);
+    }
+    return boxes;
+}
+
+} // namespace
+
+std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const std::string &boxes, const CropBox &box,
+                                           const CropSize &size, std::string *problem) {
     const auto included = parsePoints(include, "Include", problem);
     if (!included)
         return std::nullopt;
     const auto excluded = parsePoints(exclude, "Exclude", problem);
     if (!excluded)
+        return std::nullopt;
+    const auto drawn = parseBoxes(boxes, problem);
+    if (!drawn)
         return std::nullopt;
     MappedPoints out;
     const auto map = [&](const std::vector<Point> &points, std::string &text, int &count) {
@@ -107,6 +147,20 @@ std::optional<MappedPoints> pointsInRegion(const std::string &include, const std
     };
     map(*included, out.include, out.includeCount);
     map(*excluded, out.exclude, out.excludeCount);
+    // A box is edges, not pixels: it is cut to Region's box, then scaled with no half-pixel shift. One that misses the box (or only touches it) is left out.
+    out.boxesGiven = int(drawn->size());
+    for (const Corners &each : *drawn) {
+        const double x1 = std::max(each.x1, double(box.x)), x2 = std::min(each.x2, double(box.x) + box.width);
+        const double y1 = std::max(each.y1, double(box.y)), y2 = std::min(each.y2, double(box.y) + box.height);
+        if (!(x1 < x2 && y1 < y2)) {
+            ++out.boxesDropped;
+            continue;
+        }
+        const double sx = double(size.width) / box.width, sy = double(size.height) / box.height;
+        out.box += (out.box.empty() ? "" : "\n") + number(std::min((x1 - box.x) * sx, double(size.width))) + ' ' + number(std::min((y1 - box.y) * sy, double(size.height))) + ' ' +
+                   number(std::min((x2 - box.x) * sx, double(size.width))) + ' ' + number(std::min((y2 - box.y) * sy, double(size.height)));
+        ++out.boxCount;
+    }
     return out;
 }
 

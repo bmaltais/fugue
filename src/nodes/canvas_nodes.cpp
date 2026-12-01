@@ -742,22 +742,22 @@ public:
     }
 };
 
-// Points in Region (1.0.0, #238): the points a click gave, in canvas pixels, in the pixels of the picture Region redrew. Region may crop,
-// scale and shrink its box (a canvas over 4096 a side always does), so a literal point would land in the wrong place; this reads the
-// box and the size from Region's stitch, as Canvas Select does, and so is right whatever Region was asked.
+// Points in Region (1.0.0, #238): the points and the box a click or a drag gave, in canvas pixels, in the pixels of the picture Region
+// redrew. Region may crop, scale and shrink its box (a canvas over 4096 a side always does), so a literal point would land in the wrong
+// place; this reads the box and the size from Region's stitch, as Canvas Select does, and so is right whatever Region was asked.
 class RegionPointsKernel : public NodeKernel {
 public:
-    // Under validate: the points written are one `x y` a line. Points that are wired are the run's.
+    // Under validate: what is written is one `x y` a line (a box: `x1 y1 x2 y2`). Text that is wired is the run's.
     Errors check(const NodeContext &context) const override {
         Errors errors;
-        for (const QString &input : {QStringLiteral("include"), QStringLiteral("exclude")}) {
+        for (const QString &input : {QStringLiteral("include"), QStringLiteral("exclude"), QStringLiteral("box")}) {
             if (!context.inputs.contains(input))
                 continue;
             const std::string text = context.input(input).text().toStdString();
-            const bool include = input == QLatin1String("include");
             std::string problem;
-            if (!pointsInRegion(include ? text : std::string(), include ? std::string() : text, CropBox{0, 0, 1, 1}, CropSize{1, 1}, &problem))
-                errors << invalid(input, problem);
+            if (!pointsInRegion(input == QLatin1String("include") ? text : std::string(), input == QLatin1String("exclude") ? text : std::string(),
+                                input == QLatin1String("box") ? text : std::string(), CropBox{0, 0, 1, 1}, CropSize{1, 1}, &problem))
+                errors << invalid(problem);
         }
         return errors;
     }
@@ -767,22 +767,29 @@ public:
         if (!described)
             return Result<Values>(withInput(described.errors(), QStringLiteral("stitch")));
         std::string problem;
-        const std::optional<MappedPoints> mapped = pointsInRegion(context.input(QStringLiteral("include")).text().toStdString(),
-                                                                  context.input(QStringLiteral("exclude")).text().toStdString(), described->box, described->size, &problem);
+        const std::optional<MappedPoints> mapped = pointsInRegion(context.input(QStringLiteral("include")).text().toStdString(), context.input(QStringLiteral("exclude")).text().toStdString(),
+                                                                  context.input(QStringLiteral("box")).text().toStdString(), described->box, described->size, &problem);
         if (!mapped)
-            return invalid(problem.compare(0, 7, "Include") == 0 ? QStringLiteral("include") : QStringLiteral("exclude"), problem);
-        if (mapped->includeCount == 0)
-            return makeInputError(QStringLiteral("points_outside"), QStringLiteral("include"),
-                                  QStringLiteral("No include point lies in the Region's box (%1,%2 to %3,%4 of the canvas).")
-                                      .arg(described->box.x).arg(described->box.y).arg(described->box.x + described->box.width).arg(described->box.y + described->box.height),
+            return invalid(problem);
+        const QString where = QStringLiteral("the Region's box (%1,%2 to %3,%4 of the canvas)")
+                                  .arg(described->box.x).arg(described->box.y).arg(described->box.x + described->box.width).arg(described->box.y + described->box.height);
+        // A box is the prompt: points are then optional. Without one, an include point is needed.
+        if (mapped->boxesGiven > 0 && mapped->boxCount == 0)
+            return makeInputError(QStringLiteral("points_outside"), QStringLiteral("box"), QStringLiteral("No box lies in %1.").arg(where),
+                                  QStringLiteral("Drag inside the area Canvas Region reads, or widen it."));
+        if (mapped->boxesGiven == 0 && mapped->includeCount == 0)
+            return makeInputError(QStringLiteral("points_outside"), QStringLiteral("include"), QStringLiteral("No include point lies in %1.").arg(where),
                                   QStringLiteral("Click inside the area Canvas Region reads, or widen it."));
-        return Values{{QStringLiteral("include"), Value(QString::fromStdString(mapped->include))}, {QStringLiteral("exclude"), Value(QString::fromStdString(mapped->exclude))}};
+        return Values{{QStringLiteral("include"), Value(QString::fromStdString(mapped->include))},
+                      {QStringLiteral("exclude"), Value(QString::fromStdString(mapped->exclude))},
+                      {QStringLiteral("box"), Value(QString::fromStdString(mapped->box))}};
     }
 
 private:
-    static Error invalid(const QString &input, const std::string &problem) {
+    static Error invalid(const std::string &problem) {
+        const QString input = problem.compare(0, 7, "Include") == 0 ? QStringLiteral("include") : problem.compare(0, 7, "Exclude") == 0 ? QStringLiteral("exclude") : QStringLiteral("box");
         return makeInputError(QStringLiteral("input_invalid"), input, QStringLiteral("Points: %1.").arg(QString::fromStdString(problem)),
-                              QStringLiteral("Write one point a line as x y, in canvas pixels."));
+                              input == QLatin1String("box") ? QStringLiteral("Write one box a line as x1 y1 x2 y2, in canvas pixels.") : QStringLiteral("Write one point a line as x y, in canvas pixels."));
     }
 };
 

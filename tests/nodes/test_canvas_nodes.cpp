@@ -1113,6 +1113,59 @@ private slots:
         QCOMPARE(bench.run("fugue/region-points", {{"include", Value(QString("1 1"))}, {"exclude", Value(QString("1 x"))}, {"stitch", region.value("stitch")}}, "bad2").errors().first().input, QString("exclude"));
     }
 
+    // A box (#238): the edges of a rectangle, cut to Region's box and scaled with no half pixel; the points are then optional.
+    void aBoxIsCutToTheRegionAndScaledWithItsEdges() {
+        Bench bench;
+        const QString id = makeCanvas();
+        // The box is 84,64 152x92 (to 236,156), redrawn at twice its size.
+        const Values region = bench.region(id, {{"x", Value(100)}, {"y", Value(80)}, {"width", Value(120)}, {"height", Value(60)}, {"padding", Value(16)},
+                                                {"scale", Value(2)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}).value();
+        const auto drawn = [&](const QString &box, const QString &include, const QString &work) {
+            return bench.run("fugue/region-points", {{"include", Value(include)}, {"box", Value(box)}, {"stitch", region.value("stitch")}}, work);
+        };
+        // No include point needed; an edge is the edge, not a pixel's centre: 100 -> (100 - 84) * 2.
+        const Result<Values> inside = drawn("100 80 150 100", "", "inside");
+        QVERIFY2(inside.ok(), qPrintable(codeOf(inside)));
+        QCOMPARE(inside->value("box").text(), QString("32 32 132 72"));
+        QCOMPARE(inside->value("include").text(), QString());
+        // Corners in any order give the same box.
+        QCOMPARE(drawn("150 100 100 80", "", "swapped")->value("box").text(), QString("32 32 132 72"));
+        // One that crosses Region's edge is cut to it: left of 84 and below 156 become the picture's own edges, 0 and 184.
+        QCOMPARE(drawn("40 120 150 400", "", "crossing")->value("box").text(), QString("0 112 132 184"));
+        // Points beside a box stay points; ones outside Region's box are left out and do not matter.
+        const Result<Values> both = drawn("100 80 150 100", "120 90\n5 5", "both");
+        QVERIFY2(both.ok(), qPrintable(codeOf(both)));
+        QCOMPARE(both->value("include").text(), QString("72.5 52.5"));
+        QCOMPARE(both->value("box").text(), QString("32 32 132 72"));
+        // Wholly outside, or only touching an edge: points_outside on the box, even with a good include point.
+        for (const char *miss : {"0 0 50 50", "236 80 300 100", "100 156 150 200"}) {
+            const Result<Values> out = drawn(miss, "120 90", miss);
+            QCOMPARE(codeOf(out), QString("points_outside"));
+            QCOMPARE(out.errors().first().input, QString("box"));
+        }
+        // No area, or not four numbers: named.
+        for (const char *bad : {"100 80 100 120", "100 80 150 80", "100 80 150", "1 2 3 x"}) {
+            const Result<Values> out = drawn(bad, "", bad);
+            QCOMPARE(codeOf(out), QString("input_invalid"));
+            QCOMPARE(out.errors().first().input, QString("box"));
+            QVERIFY(out.errors().first().message.contains("Box line 1"));
+        }
+        // Without a box the include points are still needed.
+        QCOMPARE(codeOf(drawn("", "", "none")), QString("points_outside"));
+    }
+
+    void aBoxIsMappedOnAShrunkRegionToo() {
+        Bench bench;
+        PaintDocument wide(6000, 100);
+        wide.addLayer(LayerKind::Paint, "Base");
+        const QString id = CanvasStore::forSession().create("Wide", wide, "test")->id;
+        const Values region = bench.region(id, {{"padding", Value(0)}, {"scale", Value(1)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}).value();
+        const Result<Values> mapped = bench.run("fugue/region-points", {{"box", Value(QString("3000 10 6000 100"))}, {"stitch", region.value("stitch")}}, "shrunk-box");
+        QVERIFY2(mapped.ok(), qPrintable(codeOf(mapped)));
+        // 3000 * 4096 / 6000 and 10 * 68 / 100; the far edges are the picture's.
+        QCOMPARE(mapped->value("box").text(), QString("2048 6.8 4096 68"));
+    }
+
     // A canvas wider than 4096 pixels is shrunk by Region (kMaxCropSide): a literal point would land in the wrong place there.
     void pointsFollowARegionThatShrinksItsBox() {
         Bench bench;
@@ -1130,12 +1183,14 @@ private slots:
 
     void thePointsNodeIsBuiltInWithItsPorts() {
         Bench bench;
-        const NodeType &type = registryNode(bench, "fugue/region-points");
-        QCOMPARE(type.inputs.size(), size_t(3));
+        const NodeType &type = *bench.registry.nodeType(QStringLiteral("fugue/region-points"));
+        QCOMPARE(type.inputs.size(), size_t(4));
         QCOMPARE(type.input("include")->type.toString(), QString("text"));
+        QCOMPARE(type.input("box")->type.toString(), QString("text"));
         QCOMPARE(type.input("stitch")->type.toString(), QString("fugue/stitch"));
         QVERIFY(!type.input("stitch")->optional);
-        QCOMPARE(type.outputs.size(), size_t(2));
+        QCOMPARE(type.outputs.size(), size_t(3));
+        QCOMPARE(type.output("box")->type.toString(), QString("text"));
         QVERIFY(bench.kernels.node("fugue/region-points"));
     }
 

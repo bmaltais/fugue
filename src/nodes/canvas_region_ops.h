@@ -32,14 +32,19 @@ CropSize regionSize(const CropBox &box, double scale, double capMegapixels, int 
 // Points in Region (#238): `include` and `exclude` are lines `x y` in canvas pixels; they come back in the pixels of the picture
 // Region redrew (`size`, from `box`): x' = (x + 0.5 - box.x) * size.width / box.width - 0.5, held to 0..size - 1, which is
 // where the pixel under a point lands whether Region cropped, scaled or shrank the box (a canvas over kMaxCropSide). A point
-// outside `box` (x in [box.x, box.x + box.width), the same for y) is dropped, from either list; `dropped` counts them. Nothing
-// and `problem` (the line's number and what is wrong) for a line that is not two finite numbers. Blank lines are skipped.
+// outside `box` (x in [box.x, box.x + box.width), the same for y) is dropped, from either list; `dropped` counts them.
+// `boxes` are lines `x1 y1 x2 y2`, the EDGES of a rectangle in canvas pixels (0 to the canvas's width), corners in any order: each is
+// cut to `box` and mapped without the half pixel, x' = (x - box.x) * size.width / box.width, so a box that crosses Region's edge
+// keeps its inside; one that misses `box` (or only touches it) is dropped and counted in `boxesDropped`.
+// Nothing and `problem` (the line's number and what is wrong, starting Include, Exclude or Box) for a line that is not the numbers
+// it needs, or a box with no area. Blank lines are skipped.
 struct MappedPoints {
-    std::string include, exclude; // one `x y` a line, at most three decimals, no line break at the end
+    std::string include, exclude, box; // one a line, at most three decimals, no line break at the end
     int includeCount = 0, excludeCount = 0, dropped = 0;
+    int boxesGiven = 0, boxCount = 0, boxesDropped = 0;
 };
-std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const CropBox &box, const CropSize &size,
-                                           std::string *problem);
+std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const std::string &boxes, const CropBox &box,
+                                           const CropSize &size, std::string *problem);
 
 // The padding Canvas Region really uses: `padding`, raised to `feather` + kMinBlendRoom so Canvas Write's
 // blend (which stops at the region's box) has room to fade out instead of ending in a hard edge (#242).

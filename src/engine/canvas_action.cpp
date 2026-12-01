@@ -86,41 +86,47 @@ QSet<QString> readersOf(const Document &document, const QStringList &from) {
     return seen;
 }
 
-// The point roles (#238): one `include_points` and one `exclude_points`, of a select action that does not take words, going to the `include`
-// and the `exclude` of one top-level Points in Region whose stitch is the selection's Region's. Sets `graph.points` when they do.
-void checkPoints(const Action &action, const Document &document, ActionGraph &graph, Errors &errors) {
+// The click's roles (#238): `include_points` with `exclude_points`, and/or `include_box`, of a select action that does not take words, going to
+// the `include`, the `exclude` and the `box` of one top-level Points in Region whose stitch is the selection's Region's. Sets `graph.points`
+// (and which roles there were) when they do.
+void checkClick(const Action &action, const Document &document, ActionGraph &graph, Errors &errors) {
     const ActionInput *include = action.input(QStringLiteral("include_points"));
     const ActionInput *exclude = action.input(QStringLiteral("exclude_points"));
-    if (!include && !exclude)
+    const ActionInput *box = action.input(QStringLiteral("include_box"));
+    if (!include && !exclude && !box)
         return;
     if (!graph.makesSelection())
-        errors << invalid(QStringLiteral("The points roles are for an action that makes a selection: this one has no Canvas Select."),
+        errors << invalid(QStringLiteral("The click's roles are for an action that makes a selection: this one has no Canvas Select."),
                           QStringLiteral("Remove them, or end the action in Canvas Select."));
-    if (!include || !exclude) {
+    if (bool(include) != bool(exclude)) {
         errors << invalid(QStringLiteral("An action that takes points has both include_points and exclude_points (the exclude points may stay empty)."));
         return;
     }
     if (action.input(QStringLiteral("prompt")))
-        errors << invalid(QStringLiteral("An action takes words or a click, not both."), QStringLiteral("Remove the prompt role, or the points roles."));
+        errors << invalid(QStringLiteral("An action takes words or a click, not both."), QStringLiteral("Remove the prompt role, or the click's roles."));
     QString node;
-    for (const ActionInput *input : {include, exclude}) {
-        const QString port = input == include ? QStringLiteral("include") : QStringLiteral("exclude");
+    const auto toward = [&](const ActionInput *input, const QString &port) {
+        if (!input)
+            return true;
         if (input->targets.size() != 1) {
             errors << invalid(QStringLiteral("The %1 role goes to exactly one input: the %2 of a Points in Region node.").arg(input->role, port));
-            return;
+            return false;
         }
         const PortRef &target = input->targets.first();
         const auto found = document.graph.nodes.constFind(target.node);
         if (found == document.graph.nodes.cend() || found->type != QLatin1String(pointsType) || target.port != port) {
             errors << invalid(QStringLiteral("The %1 role goes to %2, which is not the %3 of a Points in Region node (%4) of the workflow.").arg(input->role, target.toString(), port, QLatin1String(pointsType)));
-            return;
+            return false;
         }
         if (!node.isEmpty() && node != target.node) {
-            errors << invalid(QStringLiteral("The include_points and exclude_points roles go to different Points in Region nodes (%1 and %2).").arg(node, target.node));
-            return;
+            errors << invalid(QStringLiteral("The click's roles go to different Points in Region nodes (%1 and %2).").arg(node, target.node));
+            return false;
         }
         node = target.node;
-    }
+        return true;
+    };
+    if (!toward(include, QStringLiteral("include")) || !toward(exclude, QStringLiteral("exclude")) || !toward(box, QStringLiteral("box")))
+        return;
     const InputValue stitch = document.graph.nodes.value(node).inputs.value(QStringLiteral("stitch"));
     if (stitch.kind() != InputValue::Kind::Link || stitch.from().node != graph.region || stitch.from().port != QLatin1String("stitch")) {
         errors << invalid(QStringLiteral("The stitch of %1 does not come from the stitch of %2, the Canvas Region that reads the selection, so its points would be in another picture.").arg(node, graph.region),
@@ -128,6 +134,8 @@ void checkPoints(const Action &action, const Document &document, ActionGraph &gr
         return;
     }
     graph.points = node;
+    graph.withPoints = include != nullptr;
+    graph.withBox = box != nullptr;
 }
 
 void setLiteral(Node &node, const QString &input, const QJsonValue &value) { node.inputs.insert(input, InputValue::fromJson(value)); }
@@ -147,9 +155,9 @@ QString textOf(const QList<QPoint> &points) {
 
 } // namespace
 
-Result<PointPrompt> PointPrompt::make(const QList<QPoint> &include, const QList<QPoint> &exclude, QSize canvas) {
-    if (include.isEmpty())
-        return refusedPoints(QCoreApplication::translate("CanvasActions", "Click an object on the picture first."), QStringLiteral("Give --point x,y."));
+Result<PointPrompt> PointPrompt::make(const QList<QPoint> &include, const QList<QPoint> &exclude, const std::optional<BoxCorners> &box, QSize canvas) {
+    if (include.isEmpty() && !box)
+        return refusedPoints(QCoreApplication::translate("CanvasActions", "Click an object on the picture first."), QStringLiteral("Give --point x,y, or --box x1,y1,x2,y2."));
     if (include.size() > most || exclude.size() > most)
         return refusedPoints(QCoreApplication::translate("CanvasActions", "At most %1 points of each kind can be given.").arg(most));
     QSet<quint64> seen, included;
@@ -168,6 +176,18 @@ Result<PointPrompt> PointPrompt::make(const QList<QPoint> &include, const QList<
                 included.insert(key);
         }
     PointPrompt prompt;
+    if (box) {
+        const int left = std::min(box->first.x(), box->second.x()), right = std::max(box->first.x(), box->second.x());
+        const int top = std::min(box->first.y(), box->second.y()), bottom = std::max(box->first.y(), box->second.y());
+        if (left == right || top == bottom)
+            return refusedPoints(QCoreApplication::translate("CanvasActions", "The box has no area: its two corners share an x or a y."));
+        // A drag may run past the canvas: what overlaps it is kept; a box that misses it, or only touches its edge, is no box.
+        const int x1 = std::max(left, 0), y1 = std::max(top, 0), x2 = std::min(right, canvas.width()), y2 = std::min(bottom, canvas.height());
+        if (x1 >= x2 || y1 >= y2)
+            return refusedPoints(QCoreApplication::translate("CanvasActions", "The box %1,%2,%3,%4 is outside the canvas (%5 x %6).")
+                                     .arg(left).arg(top).arg(right).arg(bottom).arg(canvas.width()).arg(canvas.height()));
+        prompt.m_box = QRect(x1, y1, x2 - x1, y2 - y1);
+    }
     prompt.m_include = include;
     prompt.m_exclude = exclude;
     return prompt;
@@ -175,13 +195,18 @@ Result<PointPrompt> PointPrompt::make(const QList<QPoint> &include, const QList<
 
 QString PointPrompt::includeText() const { return textOf(m_include); }
 QString PointPrompt::excludeText() const { return textOf(m_exclude); }
+QString PointPrompt::boxText() const {
+    return m_box ? QStringLiteral("%1 %2 %3 %4").arg(m_box->x()).arg(m_box->y()).arg(m_box->x() + m_box->width()).arg(m_box->y() + m_box->height()) : QString();
+}
 
 const QStringList &actionRoles() {
-    static const QStringList roles = sharedRoles() + QStringList{QStringLiteral("include_points"), QStringLiteral("exclude_points")};
+    static const QStringList roles = sharedRoles() + QStringList{QStringLiteral("include_points"), QStringLiteral("exclude_points"), QStringLiteral("include_box")};
     return roles;
 }
 
-bool isPointRole(const QString &role) { return role == QLatin1String("include_points") || role == QLatin1String("exclude_points"); }
+bool isClickRole(const QString &role) {
+    return role == QLatin1String("include_points") || role == QLatin1String("exclude_points") || role == QLatin1String("include_box");
+}
 
 const ActionInput *Action::input(const QString &key) const {
     for (const ActionInput &in : inputs)
@@ -223,10 +248,10 @@ Result<Action> parseAction(const QJsonValue &block) {
             errors << invalid(QStringLiteral("The action's `selection` is \"%1\"; it is required, optional, bounds or none.").arg(action.selection));
     }
     action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors);
-    // A point role is of format 2: an older Fugue stops at the format, this one says which input needs it.
+    // A click's role is of format 2: an older Fugue stops at the format, this one says which input needs it.
     if (action.format < 2)
         for (const ActionInput &input : action.inputs)
-            if (isPointRole(input.role))
+            if (isClickRole(input.role))
                 errors << invalid(QStringLiteral("The %1 is of format 1, and the %2 needs format 2.").arg(QStringLiteral("action"), describe(input)),
                                   QStringLiteral("Write \"format\": 2 in the action's block."));
     if (hasErrors(errors))
@@ -253,7 +278,7 @@ bool belongsToRun(const ActionGraph &graph, const Document &document, const Port
     if (target.node == graph.region && rectangle.contains(target.port))
         return true;
     // The click's points are the run's too: no plain input, no --set and no node of the file puts others there.
-    if (target.node == graph.points && (target.port == QLatin1String("include") || target.port == QLatin1String("exclude")))
+    if (target.node == graph.points && ((graph.withPoints && (target.port == QLatin1String("include") || target.port == QLatin1String("exclude"))) || (graph.withBox && target.port == QLatin1String("box"))))
         return true;
     // The ports it stands for, through the groups: each (type, port) once, so a group that exposes itself ends.
     QList<PortRef> left{{top->type, target.port}};
@@ -335,14 +360,14 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
     for (const QString &each : graph.regions)
         if (each == graph.region || isBlank(document.graph.nodes.value(each).inputs.value(QStringLiteral("canvas"))))
             graph.sources << each;
-    checkPoints(action, document, graph, errors);
+    checkClick(action, document, graph, errors);
     for (const QString &node : graph.sources + graph.writes + graph.news + graph.selects + QStringList{graph.points})
         if (!node.isEmpty() && !document.graph.nodes.value(node).frozen.isEmpty())
             errors << invalid(QStringLiteral("%1 is frozen, so it would answer with an old result, perhaps of another canvas.").arg(node),
                               QStringLiteral("Edit workflow and unfreeze it."));
     for (const ActionInput &input : action.inputs)
         for (const PortRef &target : input.targets)
-            if (!isPointRole(input.role) && belongsToRun(graph, document, target))
+            if (!isClickRole(input.role) && belongsToRun(graph, document, target))
                 errors << invalid(QStringLiteral("The %1 goes to %2, which the canvas it runs on and its selection fill in.").arg(describe(input), target.toString()));
     // Every Write lands on the shown canvas: its canvas comes from the selection's Region, or from a Region that is left
     // blank (it gets the shown canvas too).
@@ -385,7 +410,7 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
     if (binding.scale && !wholePicture)
         setLiteral(region, QStringLiteral("scale"), *binding.scale);
     for (const ActionInput &input : action.inputs) {
-        if (isPointRole(input.role))
+        if (isClickRole(input.role))
             continue; // the click's, put in last
         QJsonValue value = binding.values.value(input.key(), QJsonValue::Undefined);
         if (input.role == QLatin1String("prompt") && (value.isUndefined() || value.toString().trimmed().isEmpty())) {
@@ -418,12 +443,22 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         setLiteral(region, QStringLiteral("selection"), binding.selection);
     else
         region.inputs.remove(QStringLiteral("selection"));
-    if (graph.takesPoints()) {
+    if (graph.takesClick()) {
         if (!binding.points)
-            return invalid(QCoreApplication::translate("CanvasActions", "Click an object on the picture first."), QStringLiteral("Give --point x,y."));
+            return invalid(QCoreApplication::translate("CanvasActions", "Click an object on the picture first."), QStringLiteral("Give --point x,y, or --box x1,y1,x2,y2."));
+        // What the action did not declare is not written anywhere: refused here, not dropped, so a caller's mistake is seen.
+        const PointPrompt &prompt = *binding.points;
+        if (!graph.takesPoints() && (!prompt.include().isEmpty() || !prompt.exclude().isEmpty()))
+            return invalid(QStringLiteral("This action takes a box, not points."), QStringLiteral("Give --box x1,y1,x2,y2."));
+        if (!graph.takesBox() && prompt.box())
+            return invalid(QStringLiteral("This action takes points, not a box."), QStringLiteral("Give --point x,y."));
         Node &node = bound.graph.nodes[graph.points];
-        setLiteral(node, QStringLiteral("include"), binding.points->includeText());
-        setLiteral(node, QStringLiteral("exclude"), binding.points->excludeText());
+        if (graph.takesPoints()) {
+            setLiteral(node, QStringLiteral("include"), prompt.includeText());
+            setLiteral(node, QStringLiteral("exclude"), prompt.excludeText());
+        }
+        if (graph.takesBox())
+            setLiteral(node, QStringLiteral("box"), prompt.boxText());
     }
     for (const QString &write : graph.writes) {
         Node &node = bound.graph.nodes[write];

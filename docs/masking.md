@@ -214,8 +214,12 @@ the picture's size is on its node):
 You need a Box or at least one Include point. A box and points together refine each other. The text inputs can also be
 wired from other nodes, so a script or another node can give the points. There is no picker on the node's face (a pack cannot
 ship interface code); read the pixel position from the picture's large view. On a canvas, **Points in Region** (`fugue/region-points`)
-moves points given in the canvas's pixels into the picture Canvas Region redrew (it may crop, scale and shrink it), and the
-`select-object` template does it for `fugue canvas act <canvas> select-object --point x,y` (the Canvas view's click is the next slice).
+moves points and a box given in the canvas's pixels into the picture Canvas Region redrew (it may crop, scale and shrink it), and the
+`select-object` template does it for `fugue canvas act <canvas> select-object --point x,y` (a click) or `--box x1,y1,x2,y2` (a drag).
+A click gives the part under it (a shirt, a skirt, a face): SAM keeps its best-scored mask for the point. A box around the object gives
+the whole object, and a rough one is enough; `--box` can go with a `--point` and an `--exclude` to refine it. The box is the edges of a
+rectangle in canvas pixels (0 to the canvas's width and height), corners in any order; one that runs past the canvas is cut to it. The
+Canvas view's click and drag are the next slice.
 
 The model is not part of the pack. Open the node's Model picker: under Download it lists **SAM 2.1 tiny** (117 MB) and **SAM 2.1
 base+** (272 MB, finer edges). Picking one asks first, naming the licence (Apache-2.0, credit to Meta and the exporter,
@@ -321,5 +325,5 @@ mask beside it; `fugue run my.fugue --wait` runs it. Change the prompt with
 
 ## Not yet
 
-Clicking the Canvas view's picture to place the points is the next slice (#238). Color matching for outpaints is a later issue. The
+Clicking and dragging on the Canvas view's picture to place the points and the box is the next slice (#238). Color matching for outpaints is a later issue. The
 layered paint canvas is the Canvas view ([canvases](canvas.md)).

@@ -129,8 +129,8 @@ QJsonArray inputsJson(const ActionEntry &e) {
     if (!e.action)
         return out;
     for (const canvas::ActionInput &input : e.action->inputs) {
-        if (canvas::isPointRole(input.role))
-            continue; // a click's, given as --point and --exclude; `needs_points` says so
+        if (canvas::isClickRole(input.role))
+            continue; // a click's, given as --point, --exclude and --box; `needs_points` says so
         QJsonObject row{{"key", input.key()}, {"label", input.label.isEmpty() ? input.key() : input.label}, {"advanced", canvas::inPopover(input)}};
         if (input.choices)
             row.insert("choices", QJsonArray::fromStringList(*input.choices));
@@ -169,7 +169,9 @@ Reply canvasActions(const Command &, Context &context) {
                         {"has_seed", e.action && e.action->input(QStringLiteral("seed")) != nullptr},
                         {"has_layer", e.action && e.action->input(QStringLiteral("layer")) != nullptr},
                         {"makes_selection", e.graph.makesSelection()},
-                        {"needs_points", e.graph.takesPoints()},
+                        {"needs_points", e.graph.takesClick()},
+                        {"takes_points", e.graph.takesPoints()},
+                        {"takes_box", e.graph.takesBox()},
                         {"needs", QJsonObject{{"models", total}, {"models_missing", int(absent.size())}, {"pack", pack}}},
                         {"broken", !e.broken.isEmpty()},
                         {"inputs", inputsJson(e)}};
@@ -181,7 +183,7 @@ Reply canvasActions(const Command &, Context &context) {
             keys << input.toObject().value("key").toString();
         lines << QStringLiteral("%1  %2  selection: %3%4  needs: %5  inputs: %6")
                      .arg(e.id, nameOf(e), selection, (e.action && e.action->needsPrompt() ? QStringLiteral(", prompt") : QString()) +
-                                                         (e.graph.takesPoints() ? QStringLiteral(", --point") : QString()) +
+                                                         (e.graph.takesPoints() ? QStringLiteral(", --point") : QString()) + (e.graph.takesBox() ? QStringLiteral(", --box") : QString()) +
                                                          (e.graph.makesSelection() ? QStringLiteral(", makes a selection") : QString()),
                           needs.isEmpty() ? QStringLiteral("nothing") : needs.join(QStringLiteral(", ")), keys.join(QStringLiteral(", ")))
                      .append(e.broken.isEmpty() ? QString() : QStringLiteral("  BROKEN: ") + e.broken);
@@ -349,6 +351,16 @@ Reply canvasAct(const Command &command, Context &context) {
                 return Reply::failure(usageProblem(QStringLiteral("--%1 is x,y in canvas pixels, such as 412,300.").arg(QLatin1String(option)), word));
             (option[0] == 'p' ? request.include : request.exclude).append(QPoint(match.captured(1).toInt(), match.captured(2).toInt()));
         }
+    }
+    // --box x1,y1,x2,y2 (once): the EDGES of a rectangle in canvas pixels, corners in any order; a drag past the canvas is cut to it.
+    if (command.has("box")) {
+        static const QRegularExpression boxPattern(QStringLiteral("^(-?[0-9]{1,6}),(-?[0-9]{1,6}),(-?[0-9]{1,6}),(-?[0-9]{1,6})$"));
+        if (command.options.value("box").size() > 1)
+            return Reply::failure(usageProblem(QStringLiteral("Give --box once: an action takes one box around one object.")));
+        const QRegularExpressionMatch match = boxPattern.match(command.value("box"));
+        if (!match.hasMatch())
+            return Reply::failure(usageProblem(QStringLiteral("--box is x1,y1,x2,y2 in canvas pixels, such as 120,80,520,640."), command.value("box")));
+        request.box = canvas::BoxCorners{QPoint(match.captured(1).toInt(), match.captured(2).toInt()), QPoint(match.captured(3).toInt(), match.captured(4).toInt())};
     }
     if ((command.has("rect") || command.has("selection")) && !takesSelection)
         notes << QStringLiteral("%1 works on the whole picture or the canvas bounds: --rect and --selection are left out.").arg(action.name);
