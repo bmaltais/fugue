@@ -4185,7 +4185,7 @@ and the `?` overlay marks each one.
 | `run.start-first` | Run, ahead of the queue | Ctrl+Shift+Enter | same |
 | `run.to-here` | Run to the selected node | Shift+Enter | added |
 | `run.from-here` | Run from the selected node | none | added |
-| `run.cancel` | Cancel the run of the surface that shows: the App's while it is the active view, else the graph's. Under the library and No app yet, where neither shows, the run that goes (this tab's App's, else the graph's). The Run toolbar's Cancel is always the graph's. On while a run of the graph waits or goes | Ctrl+Alt+Enter, Escape while running (Escape cancels first, then leaves a group) | Escape added |
+| `run.cancel` | Cancel the run of the surface that shows: the App's while it is the active view, else the graph's. Under the library and No app yet, where neither shows, the run that goes (the graph's if it goes, else this tab's App's). The Run toolbar's Cancel is always the graph's. On while a run of the graph waits or goes | Ctrl+Alt+Enter, Escape while running (Escape cancels first, then leaves a group) | Escape added |
 | `file.new` | New workflow | Ctrl+N | added |
 | `file.open` | Open | Ctrl+O | same |
 | `file.save` | Save | Ctrl+S | same |
