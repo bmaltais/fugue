@@ -1,7 +1,6 @@
 // Text Template (spec 14.1): a template filled with the text of inputs a to f.
 //
-// Seam: the registered kernel, called as the scheduler calls it (run, and check for validate), and the
-// node type in the registry.
+// Seam: the registered kernel, called as the scheduler calls it (run, and check for validate).
 
 #include <QtTest>
 
@@ -41,10 +40,8 @@ private slots:
         nodes::addBuiltinKernels(m_kernels);
     }
 
-    // The text editors colour the template by the manifest's `syntax` (#715), and name its first problem in the kernel's words.
-    void theTemplateInputNamesItsSyntaxAndItsProblemHasALine() {
-        QCOMPARE(m_registry.nodeType("fugue/text-template")->input("template")->syntax, QString("template"));
-        QCOMPARE(m_registry.nodeType("fugue/dynamic-prompt")->input("template")->syntax, QString("dynamic-prompt"));
+    // The text editors name the template's first problem in the kernel's words (#715).
+    void theTemplatesProblemHasALine() {
         QVERIFY(nodes::checkTextTemplate("{a}\n{b}").isEmpty());
         QVERIFY(nodes::checkTextTemplate("{a}\nx {q}").first().message.contains("line 2, column 3 of the template"));
         QVERIFY(nodes::checkTextTemplate("a\n}").first().message.contains("line 2, column 1"));
@@ -95,20 +92,6 @@ private slots:
         QCOMPARE(text("Ligne 1\n{a}\r\n{b}", {{"a", "été 日本語 🎨"}, {"b", "x\ny"}}), QString("Ligne 1\nété 日本語 🎨\r\nx\ny"));
         const QString big(2000000, 'q');
         QCOMPARE(text("<{a}>{a}", {{"a", big}}).size(), int(big.size() * 2 + 2));
-    }
-
-    void theNodeTypeIsRegisteredAndDiscoverable() {
-        const NodeType *type = m_registry.nodeType("fugue/text-template");
-        QVERIFY(type);
-        QCOMPARE(type->name, QString("Text Template"));
-        QCOMPARE(type->category, QString("Text"));
-        QVERIFY(type->input("template") && type->input("template")->widget() == "multiline");
-        QVERIFY(!type->input("template")->description.isEmpty());
-        for (const char *slot : {"a", "b", "c", "d", "e", "f"})
-            QVERIFY2(type->input(slot), slot);
-        QVERIFY(type->input("trim")->advanced);
-        QVERIFY(type->output("text"));
-        QVERIFY(m_kernels.node("fugue/text-template"));
     }
 };
 

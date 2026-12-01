@@ -79,6 +79,14 @@ class TestProviderSelection : public QObject {
     Q_OBJECT
 
 private slots:
+    void aModelStatusHasANameAndAnythingElseReadsAsUnavailable() {
+        for (const ModelStatus status : {ModelStatus::Ready, ModelStatus::Loading, ModelStatus::Unavailable})
+            QCOMPARE(parseModelStatus(modelStatusName(status)), status);
+        QCOMPARE(modelStatusName(ModelStatus::Loading), QStringLiteral("loading"));
+        QCOMPARE(parseModelStatus("stopped"), ModelStatus::Unavailable);
+        QCOMPARE(OfferedModel().status, ModelStatus::Unavailable);
+    }
+
     void instancesKeepTheUsersOrderAndTheirSettings() {
         // The example of spec 8.2, plus a module setting and a disabled instance.
         const QJsonArray providers{
@@ -263,7 +271,6 @@ private slots:
         const auto unknown = createProvider(instance);
         QVERIFY(!unknown.ok());
         QCOMPARE(unknown.errors().first().code, QStringLiteral("unknown_provider"));
-        QCOMPARE(strings(unknown.errors().first().valid), (QStringList{"cloudflare", "fal", "fugue-helper", "gemini", "http", "omarchy", "replicate"}));
 
         instance.type = QStringLiteral("fugue-helper");
         const auto helper = createProvider(instance);
@@ -460,8 +467,8 @@ private slots:
     }
     // --- model files that are not on this machine (#395) ---
 
-    // The window's probe (#395): the paired helper by name, or empty when none is configured or it does not answer.
-    void theProbeNamesThePairedHelperThatAnswersAndNoOtherCase() {
+    // Only a fugue-helper on another machine is a paired helper (#395).
+    void onlyAnotherMachinesHelperIsAPairedHelper() {
         ProviderInstance local;
         local.name = "This machine";
         local.type = "omarchy";
@@ -477,31 +484,10 @@ private slots:
         module.name = "mod";
         module.type = "comfyui";
         module.address = "http://mod.example:1";
-        QCOMPARE(pairedHelperName({local, loopback, module}), QString()); // only a fugue-helper is a paired helper
-        QCOMPARE(pairedHelperName({local, loopback}), QString());
-        QCOMPARE(pairedHelperName({local, loopback, host}), QString("gx10"));
-        host.enabled = false;
-        QCOMPARE(pairedHelperName({local, loopback, host}), QString());
-        host.enabled = true;
-
-        const auto probe = [&](const QList<ProviderInstance> &instances, bool answers, QString &got) {
-            got = QStringLiteral("unset");
-            const auto make = [answers](const ProviderInstance &) {
-                auto fake = std::make_shared<FakeProvider>(Description{});
-                if (!answers)
-                    fake->setDescribeErrors({makeError("provider_unreachable", "timed out.")});
-                return Result<std::shared_ptr<Provider>>(std::static_pointer_cast<Provider>(fake));
-            };
-            probePairedHelper(instances, [&got](const QString &name) { got = name; }, make);
-            QTRY_VERIFY_WITH_TIMEOUT(got != QStringLiteral("unset"), 2000);
-        };
-        QString got;
-        probe({local}, true, got);
-        QCOMPARE(got, QString());
-        probe({local, host}, true, got);
-        QCOMPARE(got, QString("gx10"));
-        probe({local, host}, false, got);
-        QCOMPARE(got, QString());
+        QVERIFY(!isPairedHelper(local));
+        QVERIFY(!isPairedHelper(loopback));
+        QVERIFY(!isPairedHelper(module));
+        QVERIFY(isPairedHelper(host));
     }
 
     void modelFilesElsewhereGoToThePairedHelper() {
@@ -612,13 +598,16 @@ private slots:
         QCOMPARE(selectProvider(candidates, requirement).errors().first().code, QStringLiteral("provider_unreachable"));
     }
 
-    // Every paired helper that answers is described, and what each said is remembered.
+    // Every paired helper that is enabled and answers is described, and what each said is remembered.
     void everyPairedHelperIsProbedAndRemembered() {
         QFile::remove(stateDir() + QStringLiteral("/paired_helpers.json"));
         ProviderInstance one = localAndHost(true)[1].instance;
         ProviderInstance two = one;
         two.name = QStringLiteral("gx11");
         two.address = QStringLiteral("http://gx11.example:8787");
+        ProviderInstance off = one;
+        off.name = QStringLiteral("gx12");
+        off.enabled = false;
         bool finished = false;
         QMap<QString, Description> got;
         const auto make = [&](const ProviderInstance &instance) {
@@ -629,12 +618,17 @@ private slots:
                 fake->setDescribeErrors({makeError("provider_unreachable", "timed out.")});
             return Result<std::shared_ptr<Provider>>(std::static_pointer_cast<Provider>(fake));
         };
-        probePairedHelpers({localAndHost(true)[0].instance, one, two}, [&](const QMap<QString, Description> &answered) { got = answered; finished = true; }, make);
+        probePairedHelpers({localAndHost(true)[0].instance, one, two, off}, [&](const QMap<QString, Description> &answered) { got = answered; finished = true; }, make);
         QTRY_VERIFY_WITH_TIMEOUT(finished, 2000);
         QCOMPARE(got.keys(), QStringList{"gx10"});
         QCOMPARE(got.value("gx10").engine, QStringLiteral("sdcpp@gx10"));
         QVERIFY(rememberedPairedHelper(one));
         QVERIFY(!rememberedPairedHelper(two));
+        // With none to ask, it still ends.
+        finished = false;
+        probePairedHelpers({localAndHost(true)[0].instance}, [&](const QMap<QString, Description> &answered) { got = answered; finished = true; }, make);
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 2000);
+        QVERIFY(got.isEmpty());
         QFile::remove(stateDir() + QStringLiteral("/paired_helpers.json"));
     }
 
@@ -675,15 +669,6 @@ private slots:
         rememberPairedHelper(local, said);
         QVERIFY(!rememberedPairedHelper(local));
         QFile::remove(stateDir() + QStringLiteral("/paired_helpers.json"));
-    }
-
-    void modelFilesElsewhereWithNoPairedHelperKeepTheOldAnswer() {
-        const QList<Candidate> candidates{candidate("This machine", {generate({model("any")})})};
-        Requirement requirement = wants("image.generate");
-        requirement.modelsElsewhere = true;
-        const auto chosen = selectProvider(candidates, requirement);
-        QVERIFY(chosen);
-        QCOMPARE(chosen->instance, QStringLiteral("This machine"));
     }
 };
 

@@ -131,7 +131,6 @@ private slots:
         QVERIFY(!batch.start({{"action", "test-fill"}, {"inFolder", in}, {"outFolder", out}, {"prompt", "x"}}).value("ok").toBool()); // one at a time
         QCOMPARE(batch.results().at(0).toMap().value("status").toString(), QString("running"));
         QCOMPARE(batch.results().at(1).toMap().value("status").toString(), QString("waiting"));
-        r.onFake([&](FakeProvider &f) { QTRY_VERIFY(!f.jobs().isEmpty()); });
         finishJob(r, 0);
         QTRY_COMPARE(batch.done(), 1);
         finishJob(r, 1);
@@ -213,7 +212,6 @@ private slots:
         QQuickItem *row = nullptr;
         QTRY_VERIFY((row = find(r.app.window, "menuItem-canvas-view.batch")));
         QVERIFY(row->isEnabled());
-        QVERIFY(!find(r.app.window, "menuPlanned-250-Run an action on a folder…"));
         click("menuItem-canvas-view.batch");
         QObject *dialog = nullptr;
         QTRY_VERIFY((dialog = r.app.window->findChild<QObject *>("canvasBatchDialog")) && dialog->property("opened").toBool());

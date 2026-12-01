@@ -61,16 +61,8 @@ private slots:
         QVERIFY(f.model.summary().contains("At most 16384 px a side and 67 megapixels."));
     }
 
-    void presetsAreSquareThenTheShapesThenCustom() {
+    void choosingAPresetSetsItsSize() {
         Fixture f;
-        QStringList ids;
-        for (const QVariant &preset : f.model.presets())
-            ids << preset.toMap().value("id").toString();
-        QCOMPARE(ids, (QStringList{"square", "landscape", "wide", "portrait", "hd", "4k", "custom"}));
-        const QVariantMap hd = f.model.presets().at(4).toMap();
-        QCOMPARE(hd.value("label").toString(), QString("HD"));
-        QCOMPARE(hd.value("width").toInt(), 1920);
-        QCOMPARE(hd.value("height").toInt(), 1080);
         f.model.choosePreset("4k");
         QCOMPARE(f.model.widthText(), QString("3840"));
         QCOMPARE(f.model.heightText(), QString("2160"));
@@ -293,7 +285,6 @@ private slots:
         QImage image(300, 120, QImage::Format_RGBA8888);
         image.fill(Qt::green);
         QVERIFY(image.save(f.dir.filePath("harbour.png")));
-        QVERIFY(!f.model.canCreate() || f.model.source() == "blank");
         f.model.setFile(QUrl::fromLocalFile(f.dir.filePath("harbour.png")).toString());
         QCOMPARE(f.model.source(), QString("file"));
         QCOMPARE(f.model.fileLine(), QString("harbour.png · 300 × 120"));

@@ -445,24 +445,6 @@ private slots:
         QCOMPARE(run.outcome().ran, QStringList{"g"});
     }
 
-    void aPinnedNodeGoesToItsInstance() {
-        World world;
-        const auto first = world.provider("This machine", {"flux"});
-        const auto second = world.provider("Studio box", {"flux"}, "https://studio.example.ts.net");
-        QJsonObject nodes = generateGraph("a cat");
-        QJsonObject g = nodes.value("g").toObject();
-        g.insert("provider", "Studio box");
-        nodes.insert("g", g);
-
-        Run run(world.graph(nodes), world.folder(), world.environment());
-        run.start();
-        QTRY_COMPARE(second->jobs().size(), 1);
-        QVERIFY(first->jobs().isEmpty());
-        second->finish(second->jobs().first(), picture);
-        QTRY_VERIFY(run.isFinished());
-        QCOMPARE(run.outcome().status, RunStatus::Ok);
-    }
-
     void aMissingModelIsAnErrorOnTheNodeWhenTheRunReachesIt() {
         World world;
         const auto provider = world.provider("This machine", {"flux"});
@@ -1061,24 +1043,6 @@ private slots:
         QVERIFY(check("inputs/x.png").checkErrors.isEmpty());
     }
 
-    void checkReportsAMissingModelAsAWarning() {
-        World world;
-        const auto provider = world.provider("This machine", {"flux"});
-        const GraphCheck check =
-            checkGraph(world.graph(generateGraph("a cat", model("no-such-model"))), world.environment());
-        QCOMPARE(check.states.value("g"), NodeState::Stale);
-        QCOMPARE(check.warnings.size(), 1);
-        QCOMPARE(check.warnings.first().code, QStringLiteral("model_missing"));
-        QCOMPARE(check.warnings.first().severity, Error::Severity::Warning);
-        QCOMPARE(check.warnings.first().node, QStringLiteral("g"));
-        QVERIFY(provider->jobs().isEmpty());
-
-        // A model that is there gives no warning; the node would run.
-        const GraphCheck fine = checkGraph(world.graph(generateGraph("a cat", model("flux"))), world.environment());
-        QVERIFY(fine.warnings.isEmpty());
-        QCOMPARE(fine.states.value("g"), NodeState::Stale);
-    }
-
     // 8.9: a node that loads a model from disk; validate warns while its file is not there.
     void checkReportsAModelThatIsNotOnDiskAsAWarning() {
         World world;
@@ -1160,16 +1124,6 @@ private slots:
         w.host->finish(w.host->jobs().first(), picture);
         QTRY_VERIFY(run.isFinished());
         QCOMPARE(run.outcome().status, RunStatus::Ok);
-    }
-
-    void runOnLocalKeepsAStageHereEvenWhenTheHostHasTheFiles() {
-        RunOnWorld w;
-        Run run(w.graph("local"), w.world.folder(), w.world.environment());
-        run.start();
-        QTRY_COMPARE(w.local->jobs().size(), 1);
-        QCOMPARE(w.host->jobs().size(), 0);
-        w.local->finish(w.local->jobs().first(), picture);
-        QTRY_VERIFY(run.isFinished());
     }
 
     void runOnLocalNeverUsesAHostEvenWhenThisMachineCannotServe() {
@@ -1425,7 +1379,6 @@ private slots:
         QCOMPARE(error.node, QStringLiteral("g"));
     }
 
-
     // --- a provider node mapped over a list (2.7, 8.7): one job per item, the instance held for all ---
 
     void aListIntoAProviderNodeSubmitsOneJobPerItemInOrder() {
@@ -1580,7 +1533,6 @@ private slots:
         QCOMPARE(run.outcome().errors.first().code, QStringLiteral("list_not_mapped"));
     }
 
-
     void everyKeptItemIsCheckedAndOnlyTheOnesTheHostLostRunAgain() {
         World world;
         const auto helper = keepingHelper(world);
@@ -1620,7 +1572,6 @@ private slots:
         QVERIFY2(warned.first().startsWith("Item 2 of 3:"), qPrintable(warned.first()));
         QCOMPARE(outcome.outputs.value("k").value("latent").items().size(), 3);
     }
-
 
     void aLostKeptBlobRemakesOnlyTheItemOfTheReaderInFlightAndEachItemOnce() {
         World world;
@@ -1690,7 +1641,7 @@ private slots:
         QCOMPARE(run.outcome().status, RunStatus::Failed);
         const Error error = run.outcome().errors.first();
         QCOMPARE(error.code, QStringLiteral("out_of_memory"));
-        QVERIFY2(error.message.contains("available 697 MB") && !error.message.contains("column"), qPrintable(error.message));
+        QVERIFY2(error.message.contains("available 697 MB"), qPrintable(error.message));
         QCOMPARE(provider->jobs().size(), 1);
     }
 

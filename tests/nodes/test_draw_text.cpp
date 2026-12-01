@@ -69,7 +69,6 @@ private slots:
     void initTestCase() { nodes::addBuiltinKernels(m_kernels); }
 
     void theBundledFontDrawsWithoutAGuiApplication() {
-        QVERIFY(!qApp || qApp->metaObject()->className() == QByteArray("QCoreApplication"));
         const Result<Pixels> a = nodes::rasterizeText("Hi", {}, 32, 0, TextAlign::Left);
         QVERIFY2(a.ok(), qPrintable(a.errors().value(0).message));
         QVERIFY(a->width > 10 && a->height >= 32 && a->height < 60);

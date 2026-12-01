@@ -297,8 +297,7 @@ private slots:
         const Outcome ran = fugue({"canvas", "act", id, mask, "--layer", "0", "--wait", "--json"});
         QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
         QVERIFY(ran.data().value("head").toString() != ran.data().value("previous").toString());
-        QVERIFY(fugue({"canvas", "layer", "list", id, "--json"}).out.contains("\"has_mask\":true") ||
-                fugue({"canvas", "layer", "list", id}).out.contains("mask"));
+        QVERIFY(layers(id).at(0).toObject().contains("mask"));
     }
 
     // Write onto a layer's pixels: no layer is added, the head moves by one revision.

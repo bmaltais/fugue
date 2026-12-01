@@ -120,10 +120,8 @@ private slots:
         QVERIFY(answers[0]->property("primary").toBool());   // the safe answer is the highlighted one
         QVERIFY(!answers[1]->property("primary").toBool());
         QVERIFY(answers[1]->property("danger").toBool());
-        for (QQuickItem *answer : answers) {
-            QVERIFY(answer->metaObject()->indexOfProperty("bordered") >= 0); // a ViewButton, not a Material Button
+        for (QQuickItem *answer : answers)
             QVERIFY(sceneRect(answer).height() >= 24);
-        }
         QVERIFY(sceneRect(answers[0]).right() < sceneRect(answers[1]).left());
         QVERIFY(answers[0]->hasActiveFocus()); // Enter keeps working, never quits (D8)
         app.key(Qt::Key_Return);

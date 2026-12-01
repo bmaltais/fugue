@@ -222,20 +222,6 @@ private slots:
         QCOMPARE(mediaOfWorkflow(root(), "/w/e.fugue", 1).size(), 2);
     }
 
-    void groupsKeepTheOrderAndSplitByRun() {
-        const QString p = makePng(dir.filePath("g1.png"));
-        const QString q = makePng(dir.filePath("g2.png"));
-        const QString r = makePng(dir.filePath("g3.png"));
-        makeRun("20261123-100000-000-ffff", "/w/f.fugue", {{"save", {{"a", image(p)}}}});
-        makeRun("20261123-110000-000-ffff", "/w/f.fugue", {{"save", {{"a", image(q)}, {"b", image(r)}}}});
-        const QList<MediaGroup> groups = groupByRun(mediaOfWorkflow(root(), "/w/f.fugue"));
-        QCOMPARE(groups.size(), 2);
-        QCOMPARE(groups[0].run, QString("20261123-110000-000-ffff"));
-        QCOMPARE(groups[0].items.size(), 2);
-        QCOMPARE(groups[1].items.size(), 1);
-        QVERIFY(groupByRun({}).isEmpty());
-    }
-
     void anEmbeddedWorkflowGivesThePromptTheSeedAndTheModel() {
         QJsonObject document = graph();
         document.insert("run", QJsonObject{{"nodes", QJsonObject{{"gen", QJsonObject{{"auto", QJsonObject{{"seed", 12345}}},

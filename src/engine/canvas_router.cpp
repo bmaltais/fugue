@@ -129,7 +129,8 @@ const char *routeActionName(RouteAction action) {
     return "none";
 }
 
-Route routeAction(const RouteInput &in, const RouteTuning &t) {
+Route routeAction(const RouteInput &in) {
+    const RouteTuning t;
     const RouteRect canvas{0, 0, in.canvasWidth, in.canvasHeight};
     if (in.canvasWidth <= 0 || in.canvasHeight <= 0)
         return none(canvas, "There is no canvas.");

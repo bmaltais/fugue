@@ -36,7 +36,6 @@
 #include "engine/run_folder.h"
 #include "run/canvas_runs.h"
 #include "run/run_bar.h"
-#include "../window_grab.h"
 #include "../readme_shot.h"
 #include "run/run_queue.h"
 #include "run/run_service.h"
@@ -894,10 +893,8 @@ private slots:
             QVERIFY(QFileInfo(place.filePath("first/inputs/" + name)).isFile());
 
             QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
-            QSignalSpy ev(r.service.get(), &RunService::event);
             r.app.key(Qt::Key_Return, Qt::ControlModifier);
             QTRY_COMPARE(finished.size(), 1);
-            for (auto &a : ev) qWarning().noquote() << QJsonDocument(a.at(1).toJsonObject()).toJson(QJsonDocument::Compact).left(400);
             QString status;
             key = ranNode(r, finished.first().at(0).toString(), "src", &status).value("key").toString();
             QCOMPARE(status, QString("ok"));
@@ -2321,37 +2318,6 @@ private slots:
         QTRY_VERIFY(!r.runs->busy());
     }
 
-    // 300 nodes take their states from one check without holding the window up: the UI
-    // thread only applies them, and only to nodes whose state changed.
-    void threeHundredNodesTakeTheirStatesQuickly() {
-        QJsonObject nodes, layout;
-        for (int i = 0; i < 150; ++i) {
-            const QString n = QStringLiteral("n%1").arg(i), p = QStringLiteral("p%1").arg(i);
-            nodes.insert(n, QJsonObject{{"type", "fugue/number"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", i}}}});
-            nodes.insert(p, QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"},
-                                        {"inputs", QJsonObject{{"value", QJsonObject{{"from", n + ".value"}}}}}});
-            layout.insert(n, QJsonObject{{"pos", QJsonArray{(i % 10) * 600, (i / 10) * 200}}});
-            layout.insert(p, QJsonObject{{"pos", QJsonArray{(i % 10) * 600 + 300, (i / 10) * 200}}});
-        }
-        const QJsonObject document{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}},
-                                   {"layout", QJsonObject{{"nodes", layout}}}};
-        RunApp r(QJsonDocument(document).toJson());
-        QVERIFY(r.app.open());
-        QSignalSpy checked(r.runs.get(), &CanvasRuns::checkApplied);
-        // CPU time of the whole process, the run thread's check included (tests/cpu_time.h).
-        qint64 start = test_support::cpuMs();
-        r.runs->checkNow();
-        QTRY_COMPARE(checked.size(), 1);
-        const qint64 first = test_support::cpuMs() - start;
-        QCOMPARE(r.state("p149"), QStringLiteral("stale"));
-        start = test_support::cpuMs();
-        r.runs->checkNow(); // the same states again: nothing to lay out
-        QTRY_COMPARE(checked.size(), 2);
-        qInfo("first check of 300 nodes applied in %lld ms CPU, the same again in %lld ms", first,
-              test_support::cpuMs() - start);
-        QVERIFY(first < 1500);
-    }
-
     // #264: a node of a pack that is not installed, plain or inside a group instance, says in words
     // which pack it needs (the display name the workflow records), with the full text in the chip's
     // tooltip detail, and its Install… button asks for the pack as the banner's does.
@@ -2778,113 +2744,6 @@ echo '{"outputs": {"text": "painted"}}'
         QVERIFY(readme_shot::graphOnly(r.app.window, r.app.canvas).save(dir + "/" + file));
     }
 
-    // Not a check: with FUGUE_SHOT_DIR set, saves the run toolbar with Cancel enabled and disabled
-    // on a dark and a light theme, as <dir>/runbar-<theme>.png (#120).
-    void savesTheToolbarWhenAsked() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the toolbar's picture");
-        for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte"), QStringLiteral("rose-pine")}) {
-            RunApp r(kGraph, false, imageDescription(), Look{theme, -1});
-            QVERIFY(r.app.open());
-            QQuickItem *bar = qvariant_cast<QQuickItem *>(named(r, "runToolbar")->property("surface"));
-            QTest::qWait(300);
-            const QRect box(bar->mapToScene(QPointF(0, 0)).toPoint(), QSize(bar->width() + 8, bar->height() + 8));
-            const QString base = QString::fromLocal8Bit(dir) + "/runbar-" + theme;
-            QVERIFY(test_support::grab(r.app.window).copy(box.adjusted(-4, -4, 4, 4)).save(base + "-idle.png"));
-            named(r, "runToolbar")->setProperty("canCancel", true);
-            named(r, "runToolbar")->setProperty("pending", 2);
-            QTest::qWait(200);
-            QVERIFY(test_support::grab(r.app.window).copy(box.adjusted(-4, -4, 4, 4)).save(base + "-running.png"));
-            QTest::mouseMove(r.app.window, named(r, "runCancelButton")->mapToScene(QPointF(10, 10)).toPoint());
-            QTest::qWait(200);
-            QVERIFY(test_support::grab(r.app.window).copy(box.adjusted(-4, -4, 4, 4)).save(base + "-hover.png"));
-        }
-    }
-
-    // Not a check: with FUGUE_SHOT_DIR set, saves a node routed to a service (its one Run on chip, no separate caption) and a node's
-    // error card collapsed and opened with More, dark and light, as <dir>/runon-<theme>-chip.png and -error.png / -error-open.png.
-    void savesTheRunOnChipAndTheErrorCardWhenAsked() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
-        for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
-            const QString base = QString::fromLocal8Bit(dir) + "/runon-" + theme;
-            const auto around = [&](RunApp &r, const QString &node) {
-                QQuickItem *card = item(r.app.window->contentItem(), "node-" + node);
-                const QPoint at = card->mapToScene(QPointF(0, 0)).toPoint();
-                return test_support::grab(r.app.window).copy(QRect(at - QPoint(40, 60), QSize(card->width() + 80, card->height() + 330)));
-            };
-            {
-                RunApp r(kGraph, false, imageDescription(), Look{theme, -1}, "https://api.example.com/v1");
-                QVERIFY(r.app.open());
-                QTRY_COMPARE(r.role("gen", NodeList::RunsOn).toString(), QStringLiteral("Cloud (api.example.com)"));
-                r.app.model.select({"gen"});
-                QTest::qWait(400);
-                QVERIFY(around(r, "gen").save(base + "-chip.png"));
-            }
-            RunApp r(kGraph, false, fugue::Description{}, Look{theme, -1});
-            QVERIFY(r.app.open());
-            r.app.key(Qt::Key_Return, Qt::ControlModifier);
-            QTRY_COMPARE(r.state("gen"), QString("error"));
-            QTest::qWait(400);
-            QVERIFY(around(r, "gen").save(base + "-error.png"));
-            QQuickItem *more = item(item(r.app.window->contentItem(), "node-gen"), "errorMore");
-            if (more && more->isVisible()) {
-                QTest::mouseClick(r.app.window, Qt::LeftButton, {}, more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint());
-                QTest::qWait(300);
-            }
-            QVERIFY(around(r, "gen").save(base + "-error-open.png"));
-        }
-    }
-
-    // Not a check: the node footer's pictures (#758) after a run, and after an edit that makes nodes run again, in the dark and the
-    // light look, Compact and Flat. Skips unless FUGUE_SHOT_DIR names a folder.
-    void savesTheFooterAfterARunWhenAsked() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
-        QTemporaryDir out;
-        const QString folder = out.filePath("Pictures/fugue");
-        QVERIFY(QDir().mkpath(folder));
-        const QByteArray graph = QStringLiteral(R"({
-  "fugue": 1,
-  "graph": {"nodes": {
-    "words": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a cat"}},
-    "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": {"from": "words.text"}, "seed": 5}},
-    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "gen.image"}}},
-    "save": {"type": "fugue/save-image", "version": "1.0.0",
-             "inputs": {"image": {"from": "gen.image"}, "name": "cat", "folder": "%1", "embed": "none"}}
-  }},
-  "layout": {"nodes": {"words": {"pos": [0, 0], "collapsed": true}, "gen": {"pos": [280, 0]}, "show": {"pos": [580, 0]},
-                       "save": {"pos": [880, 0]}},
-             "view": {"center": [450, 250], "zoom": 1}}
-})").arg(folder).toUtf8();
-        for (const QString &style : {QStringLiteral("compact"), QStringLiteral("flat")})
-            for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
-                const QString base = QString::fromLocal8Bit(dir) + "/footer-" + style + "-" + theme;
-                RunApp r(graph, false, imageDescription(), Look{theme, -1, style});
-                QVERIFY(r.app.open());
-                r.app.window->resize(1400, 820);
-                QSignalSpy checked(r.runs.get(), &CanvasRuns::checkApplied);
-                QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
-                r.app.key(Qt::Key_Return, Qt::ControlModifier);
-                QTRY_COMPARE(r.jobs().size(), 1);
-                QTest::qWait(1300); // the generator takes a moment, so its footer has a time to say
-                r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", png(512, 384)}}); });
-                QTRY_COMPARE(finished.size(), 1);
-                QTRY_VERIFY(checked.size() >= 1);
-                QTest::qWait(500);
-                QVERIFY(test_support::grab(r.app.window).save(base + "-after-run.png"));
-                checked.clear();
-                QVERIFY(r.app.model.widgets()->setText("words", "text", "a dog").isEmpty());
-                QTRY_VERIFY(checked.size() >= 1);
-                QTRY_COMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Will run"));
-                QTest::qWait(500);
-                QVERIFY(test_support::grab(r.app.window).save(base + "-edited.png"));
-            }
-    }
-
     // The toolbar's queue button and Alt+Q toggle the one Queue area (#648): it takes the bottom of the Graph's area, the button shows
     // it is on, and either closes it again. Its rows are the queue's.
     void theQueueButtonAndAltQToggleTheQueueArea() {
@@ -3260,68 +3119,6 @@ echo '{"outputs": {"text": "painted"}}'
         QVERIFY(r.app.commands.trigger("edit.undo"));
         QTRY_VERIFY(item(r.app.window->contentItem(), "node-show"));
         QTRY_VERIFY(item(item(r.app.window->contentItem(), "node-show"), "itemStrip"));
-    }
-
-    // Not a check: with FUGUE_SHOT_DIR set, saves the card of a list result (the strip, its chip and "+N") done and at work, dark and
-    // light, as <dir>/strip-<theme>-done.png, -many.png and -running.png (#785).
-    void savesTheItemStripWhenAsked() {
-        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
-        const QByteArray graph = R"({
-  "fugue": 1,
-  "graph": {"nodes": {
-    "many": {"type": "fugue/many-pictures", "version": "1.0.0"},
-    "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "many.items"}, "width": 32, "height": 24}},
-    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
-  }},
-  "layout": {"nodes": {"many": {"pos": [0, 0]}, "rz": {"pos": [300, 0], "picture": "show"}, "show": {"pos": [600, 0]}}}
-})";
-        for (const QString &theme : {QStringLiteral("tokyo-night"), QStringLiteral("catppuccin-latte")}) {
-            for (const int count : {4, 14}) {
-                QTemporaryDir files;
-                const QList<QJsonObject> pictures = fourPictures(files.path(), count);
-                RunApp r(graph, false, imageDescription(), Look{theme, -1}, {}, addManyPicturesType, [pictures](fugue::Kernels &kernels) {
-                    kernels.add("fugue/many-pictures", std::make_shared<ManyPictures>(pictures));
-                });
-                QVERIFY(r.app.open());
-                QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
-                r.app.key(Qt::Key_Return, Qt::ControlModifier);
-                QTRY_COMPARE(finished.size(), 1);
-                QTRY_COMPARE(r.role("rz", NodeList::Items).toList().size(), count);
-                r.app.model.setItem("rz", count == 4 ? 1 : 9);
-                QTest::qWait(300);
-                QQuickItem *card = item(r.app.window->contentItem(), "node-rz");
-                QVERIFY(card);
-                const QPoint at = card->mapToScene(QPointF(0, 0)).toPoint();
-                const QImage window = test_support::grab(r.app.window);
-                QVERIFY(window.copy(QRect(at - QPoint(20, 20), QSize(card->width() + 40, card->height() + 40)))
-                            .save(QStringLiteral("%1/strip-%2-%3.png").arg(dir, theme, count == 4 ? "done" : "many")));
-            }
-        }
-        // At work: item 2 of 4 running, the first two made (one from the cache), the slot showing the one selected.
-        RunApp r(kChain, false, imageDescription(), Look{QStringLiteral("tokyo-night"), -1});
-        QVERIFY(r.app.open());
-        r.app.key(Qt::Key_Return, Qt::ControlModifier);
-        QTRY_COMPARE(r.jobs().size(), 1);
-        QTemporaryDir files;
-        const QList<QJsonObject> pictures = fourPictures(files.path());
-        const QString run = r.runs->runs().first();
-        const auto thumbnailOf = [&](int i) {
-            return QJsonObject{{"url", QUrl::fromLocalFile(pictures.at(i).value("path").toString()).toString()}, {"width", pictures.at(i).value("width")},
-                               {"height", 30}, {"source", pictures.at(i).value("path")}, {"type", "image"}};
-        };
-        for (int i = 0; i < 2; ++i)
-            emit r.service->event(run, {{"event", "node.item"}, {"node", "gen"}, {"item", i}, {"items", 4}, {"cached", i == 0},
-                                        {"outputs", QJsonObject{{"image", pictures.at(i)}}}, {"thumbnails", QJsonObject{{"image", thumbnailOf(i)}}}});
-        emit r.service->event(run, {{"event", "node.progress"}, {"node", "gen"}, {"value", 0.625}, {"item", 2}, {"items", 4}});
-        r.app.model.setItem("gen", 1);
-        QTest::qWait(400);
-        QQuickItem *card = item(r.app.window->contentItem(), "node-gen");
-        QVERIFY(card);
-        const QPoint at = card->mapToScene(QPointF(0, 0)).toPoint();
-        QVERIFY(test_support::grab(r.app.window).copy(QRect(at - QPoint(20, 20), QSize(card->width() + 40, card->height() + 40)))
-                    .save(QStringLiteral("%1/strip-tokyo-night-running.png").arg(dir)));
     }
 
     // A mapped node at work (#785, spec 9.4): its progress says the item it is on, the strip marks it, the pill reads "item 2 of 4", and

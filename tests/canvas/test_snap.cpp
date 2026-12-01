@@ -1,4 +1,4 @@
-// The one snap function of the Canvas view (#253): points and rectangles pulled to guides, the grid and the Region node's
+// The one snap function of the Canvas view (#253): coordinates and rectangles pulled to guides, the grid and the Region node's
 // Multiple of, on plain structs.
 
 #include <QtTest>
@@ -44,15 +44,6 @@ private slots:
         QCOMPARE(snap::snapCoordinate(68, {70}, 64, 8), 70.0); // a guide at 2 beats the grid line at 4
         QCOMPARE(snap::snapCoordinate(66, {70}, 64, 8), 64.0); // the grid is nearer here
         QCOMPARE(snap::snapCoordinate(67, {70}, 64, 8), 70.0); // equally near: the guide wins
-    }
-
-    void aPointSnapsEachAxisAgainstItsOwnLines() {
-        const Targets t = lines({100}, {300}, 5);
-        const crop::Point p = snap::snapPoint({103, 297}, t);
-        QCOMPARE(p.x, 100.0);
-        QCOMPARE(p.y, 300.0);
-        const crop::Point far = snap::snapPoint({103, 280}, t);
-        QCOMPARE(far.y, 280.0);
     }
 
     void aResizedRectangleHasEachEdgePulledOnItsOwn() {

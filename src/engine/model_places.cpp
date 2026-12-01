@@ -50,15 +50,4 @@ TemplatePlaces summarizePlaces(const QList<ModelPlaces> &models) {
     return out;
 }
 
-QStringList placeGlyphs(bool local, bool host, bool cloud) {
-    QStringList glyphs;
-    if (local)
-        glyphs << QStringLiteral("monitor");
-    if (host)
-        glyphs << QStringLiteral("server");
-    if (cloud)
-        glyphs << QStringLiteral("cloud");
-    return glyphs;
-}
-
 } // namespace fugue

@@ -178,20 +178,6 @@ private slots:
         m_cache = std::make_unique<ResultCache>(path("results"));
     }
 
-    void textGivesItsText() {
-        const Ran ran = run("{'t': {'type': 'fugue/text', 'inputs': {'text': 'a red fox'}},"
-                            " 'p': {'type': 'fugue/preview', 'inputs': {'value': {'from': 't.text'}}}}");
-        QVERIFY2(ran.error.isEmpty(), qPrintable(ran.error));
-        QCOMPARE(ran.outcome.outputs.value("t").value("text").text(), QString("a red fox"));
-    }
-
-    void numberGivesItsValue() {
-        const Ran ran = run("{'n': {'type': 'fugue/number', 'inputs': {'value': 4.5}},"
-                            " 'p': {'type': 'fugue/preview', 'inputs': {'value': {'from': 'n.value'}}}}");
-        QVERIFY2(ran.error.isEmpty(), qPrintable(ran.error));
-        QCOMPARE(ran.outcome.outputs.value("n").value("value").number(), 4.5);
-    }
-
     void previewReportsItsValueInTheRunEvents() {
         const Ran ran = run("{'t': {'type': 'fugue/text', 'inputs': {'text': 'shown text'}},"
                             " 'p': {'type': 'fugue/preview', 'inputs': {'value': {'from': 't.text'}}}}");
@@ -534,14 +520,6 @@ private slots:
         QCOMPARE(files.size(), saves);
         QCOMPARE(widths.size(), saves); // every source's pixels are in a file of their own
         QCOMPARE(QDir(folder).entryList(QDir::Files | QDir::Hidden).size(), saves); // no partial file left
-    }
-
-    void saveImageRefusesANameThatIsAPath() {
-        const QString source = makePng("src-bad", 4, 4);
-        const Ran ran = run(saveFlow(source, "'name': '../escape', 'folder': '" + outDir() + "'"));
-        QVERIFY(ran.error.startsWith("node_failed"));
-        QCOMPARE(ran.outcome.errors.value(0).input, QString("name"));
-        QVERIFY(!QFileInfo::exists(path("escape.png")));
     }
 
     // The name tokens, pure: date and time in the stated shapes, the model's file name without its

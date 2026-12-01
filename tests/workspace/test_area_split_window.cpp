@@ -14,11 +14,9 @@
 #include <QUndoStack>
 #include <QtTest>
 
-#include <thread>
 
 #include "../test_paths.h"
 #include "../canvas/canvas_app.h"
-#include "../window_grab.h"
 #include "engine/canvas_store.h"
 #include "engine/queue.h"
 #include "engine/run_folder.h"
@@ -411,7 +409,6 @@ private slots:
         QVERIFY(app.open());
         QVERIFY(app.commands.trigger("area.split-column"));
         QTRY_VERIFY(find(app.window, "canvasHeaderMenuBar"));
-        QVERIFY(!find(app.window, "canvasMenuBar")); // none inside the view
         QObject *view = find(app.window, "canvasArea")->property("view").value<QObject *>();
         QVERIFY(!view->property("ownMenus").toBool());
         QQuickItem *edit = nullptr;
@@ -469,33 +466,6 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(view, "addRegionNode"));
         QTRY_COMPARE(app.model.undoStack()->count(), 1);
         QTRY_VERIFY(!view->property("followNode").toString().isEmpty());
-        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    // #239: a candidate added while a Canvas area is open on the head (by the command line) leaves the area where it is: no banner.
-    void aCanvasAreaStaysOnTheHeadWhenACandidateArrives() {
-        App app(load(blank));
-        QVERIFY(app.open());
-        QVERIFY(app.commands.trigger("area.split-row"));
-        QQuickItem *area = nullptr;
-        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
-        QObject *backend = area->property("view").value<QObject *>()->property("backend").value<QObject *>();
-        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
-        const QString head = backend->property("head").toString();
-        QTRY_VERIFY(!head.isEmpty());
-        const int before = backend->property("choices").toList().size();
-        std::thread run([=] {
-            QThread::msleep(300);
-            PaintDocument base(256, 256);
-            base.addLayer(LayerKind::Paint, "Base");
-            base.addLayer(LayerKind::Paint, "Flower pot");
-            canvas::CanvasStore::forSession().addRevision(m_canvas, base, head, "canvas-write:pot");
-        });
-        QTRY_VERIFY_WITH_TIMEOUT(backend->property("choices").toList().size() > before, 5000);
-        run.join();
-        QTest::qWait(300);
-        QCOMPARE(backend->property("revisionB").toString(), head);
-        QVERIFY(!find(app.window, "canvasViewNewResult"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -692,50 +662,6 @@ private slots:
         QTRY_VERIFY(app.zoom() != graphZoom);
         app.commands.setContextActive("run", false);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    // Pictures: FUGUE_SHOT_DIR=<dir> test_area_split_window savesThePictures (nothing without it), dark and light: two
-    // areas with their headers and border, a Canvas area following a region, and the view-type menu open.
-    void savesThePictures_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::addColumn<QString>("name");
-        QTest::newRow("dark") << "tokyo-night" << "dark";
-        QTest::newRow("light") << "catppuccin-latte" << "light";
-    }
-    void savesThePictures() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("FUGUE_SHOT_DIR is not set");
-        QFETCH(QString, theme);
-        QFETCH(QString, name);
-        App app(load(withRegion(m_canvas)), {}, Look{theme, 8});
-        QVERIFY(app.open());
-        QVERIFY(app.commands.trigger("area.split-row"));
-        QTRY_VERIFY(find(app.window, "canvasArea"));
-        app.model.select({"region"});
-        QTRY_VERIFY(find(app.window, "canvasViewFrame"));
-        const auto save = [&](const QString &what) {
-            QTest::qWait(400);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/areas-%2-%3.png").arg(QString::fromLocal8Bit(dir), name, what)));
-        };
-        save("canvas");
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "areaType-2")));
-        QTRY_VERIFY(app.window->findChild<QObject *>("areaViewMenu"));
-        save("type-menu");
-        app.key(Qt::Key_Escape);
-        // #262: the Canvas area's own menus in its header, one open; then the window bar with workflow tabs in its row.
-        QQuickItem *layer = nullptr;
-        QTRY_VERIFY((layer = find(app.window, "canvasHeaderMenuTitle-Layer")) != nullptr);
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(layer));
-        QTRY_VERIFY(find(app.window, "menuItem-canvas-view.new-layer"));
-        save("canvas-header-menu");
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(layer));
-        app.workflows.dismissPendingTrust();
-        app.workflows.dismissNotice();
-        for (int i = 0; i < 3; ++i)
-            app.workflows.newWorkflow();
-        QTRY_VERIFY(find(app.window, "tab-3"));
-        save("window-bar-tabs");
     }
 
     // #228: in a narrow Canvas area the layers panel gives the picture most of the width (a quarter of the view, never under 32u).

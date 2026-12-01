@@ -1,6 +1,5 @@
 // The dialogs in the Drift kit (#478, rest of #465), offscreen: one keyboard test per dialog restyled (About, the shortcuts help, the Large
-// view, the export dialog, a Question form), driven by keys alone: open, move with Tab, act, Escape closes. With FUGUE_DIALOG_SHOTS=<dir>
-// (and FUGUE_SHOT_THEME, FUGUE_SHOT_LOOK="preset=flat", FUGUE_SHOT_TAG) a last test saves each dialog and the layers panel as pictures.
+// view, the export dialog, a Question form), driven by keys alone: open, move with Tab, act, Escape closes.
 
 #include <QDir>
 #include <QQuickStyle>
@@ -8,7 +7,6 @@
 #include <QtTest>
 
 #include "canvas_app.h"
-#include "../window_grab.h"
 #include "engine/canvas_store.h"
 #include "../test_shard.h"
 
@@ -155,7 +153,6 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         openAbout(app);
-        QVERIFY(named(app, "aboutHero"));
         QTRY_VERIFY(find(app.window, "aboutClose")->hasActiveFocus());
         app.key(Qt::Key_Return);
         QTRY_VERIFY(!isOpen(app, "about"));
@@ -198,7 +195,6 @@ private slots:
         QVERIFY(app.open());
         QVERIFY(app.commands.trigger("app.shortcuts"));
         QTRY_VERIFY(isOpen(app, "help"));
-        QVERIFY(named(app, "helpHero"));
         app.key(Qt::Key_Escape); // straight away: the keys are the popup's from the start
         QTRY_VERIFY(!isOpen(app, "help"));
         QVERIFY(app.commands.trigger("app.shortcuts"));
@@ -220,7 +216,6 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         openCanvasView(app);
-        QVERIFY(named(app, "canvasViewDialog")->findChild<QObject *>("largeViewFade"));
         QTRY_VERIFY(focusIn(app, "canvasViewDialog"));
         app.key(Qt::Key_Tab);
         QTRY_VERIFY(app.window->activeFocusItem() != nullptr);
@@ -263,55 +258,6 @@ private slots:
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app, "newCanvasDialog"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    // FUGUE_DIALOG_SHOTS=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_LOOK="preset=flat"] [FUGUE_SHOT_TAG=<tag>]: each dialog and the layers panel.
-    void screenshots() {
-        const QString out = qEnvironmentVariable("FUGUE_DIALOG_SHOTS");
-        if (out.isEmpty())
-            QSKIP("Set FUGUE_DIALOG_SHOTS to a folder to write the pictures there.");
-        QDir().mkpath(out);
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("shot"));
-        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        app.window->resize(1888, 971);
-        QTest::qWait(300);
-        const auto save = [&](const QString &what) {
-            QTest::qWait(350);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/%2-%3.png").arg(out, tag, what)));
-        };
-        QTest::mouseMove(app.window, QPoint(40, 600));
-        openAbout(app);
-        save("about");
-        QVERIFY(QMetaObject::invokeMethod(named(app, "about"), "close"));
-        QTRY_VERIFY(!isOpen(app, "about"));
-        QVERIFY(app.commands.trigger("app.shortcuts"));
-        QTRY_VERIFY(isOpen(app, "help"));
-        save("help");
-        QVERIFY(QMetaObject::invokeMethod(named(app, "help"), "close"));
-        QTRY_VERIFY(!isOpen(app, "help"));
-        QVERIFY(app.commands.trigger("canvas.new"));
-        QTRY_VERIFY(isOpen(app, "newCanvasDialog"));
-        save("new-canvas");
-        QVERIFY(QMetaObject::invokeMethod(named(app, "newCanvasDialog"), "close"));
-        QTRY_VERIFY(!isOpen(app, "newCanvasDialog"));
-        openCanvasView(app);
-        save("large-view-layers");
-        openExport(app, "canvas-view.export-options");
-        save("export");
-        QVERIFY(QMetaObject::invokeMethod(named(app, "canvasExportDialog"), "close"));
-        QTRY_VERIFY(!isOpen(app, "canvasExportDialog"));
-        QVERIFY(QMetaObject::invokeMethod(named(app, "canvasViewDialog"), "close"));
-        QTRY_VERIFY(!isOpen(app, "canvasViewDialog"));
-        // The notice of a workflow with a node this install lacks.
-        app.workflows.openText(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {"a": {"type": "nowhere/missing", "version": "1.0.0"}}}})"));
-        QTRY_VERIFY(find(app.window, "workflowNotice"));
-        save("notice");
     }
 };
 

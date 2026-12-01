@@ -90,13 +90,6 @@ class TestCanvasSize : public QObject {
 private slots:
     void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
 
-    void aNodeIsAutoSizedAtSixtyUnitsWide() {
-        CanvasModel canvas(&m_registry);
-        canvas.setDocument(document(workflow(placed)));
-        QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 240.0);
-        QVERIFY(!canvas.document().layout.value("nodes").toObject().value("save").toObject().contains("size"));
-    }
-
     void aLongTextValueWidensTheNodeUpToTheMaximum() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(workflow(placed, "a red fox", "a quite long file name for the picture")));
@@ -140,15 +133,14 @@ private slots:
     // #74: a multiline field keeps its label as a caption line above its text, so a filled one
     // still says what it is: its row is one line taller than its text.
     void aMultilineRowHasACaptionLineAboveItsText() {
-        QCOMPARE(node_size::multilineHeight(3, 12), 4 * 16 + 2 * 6.0 + 2 * 2.0);
         // The text box is the row less the well's inset (0.5u each side), the caption line (1.5u + 16) and 1.5u under the text
-        // (InputWidget.qml): n lines of text show n lines, not n - 1 (#715).
+        // (InputWidget.qml): n lines of text show n lines, not n - 1 (#715) nor n + 1.
         for (int textSize : {12, 13, 14})
             for (int lines = 1; lines <= 8; ++lines) {
                 const qreal u = textSize / 3.0;
                 const qreal box = node_size::multilineHeight(lines, textSize) - 2 * std::round(0.5 * u)
                                   - (std::round(1.5 * u) + 16) - std::round(1.5 * u);
-                QVERIFY2(box >= lines * 16, qPrintable(QString("%1 lines at %2: box %3").arg(lines).arg(textSize).arg(box)));
+                QVERIFY2(box >= lines * 16 && box < (lines + 1) * 16, qPrintable(QString("%1 lines at %2: box %3").arg(lines).arg(textSize).arg(box)));
             }
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(workflow(placed, "one\ntwo\nthree\nfour")));
@@ -175,18 +167,19 @@ private slots:
         QCOMPARE(node_size::wrappedLines("one\ntwo", 200, 12, 10), 2);
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(workflow(placed, text)));
-        const qint64 start = test_support::cpuMs();
+        qint64 start = test_support::cpuMs();
+        node_size::wrappedLines(text, 200, 12); // the whole of it
+        const qint64 whole = test_support::cpuMs() - start;
+        start = test_support::cpuMs();
         canvas.setTextSize(13);
         canvas.setTextSize(12);
         const qint64 spent = test_support::cpuMs() - start;
-        qInfo("two layouts of a %lld-character prompt: %lld ms CPU", qint64(text.size()), spent);
-        QVERIFY2(spent < 40, qPrintable(QString::number(spent)));
+        QVERIFY2(spent < whole, qPrintable(QStringLiteral("%1 ms, the whole text %2 ms").arg(spent).arg(whole)));
     }
 
     void editingTheContentResizesTheNodeAndItsWiresFollow() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(workflow(placed)));
-        const qreal before = link(canvas, "gen.prompt").value("y1").toDouble();
         Document doc = canvas.document();
         doc.graph.nodes["save"].inputs.insert("name", InputValue::literal(QString(200, 'x')));
         doc.graph.nodes["gen"].inputs.insert("prompt", InputValue::literal(QString("a\n").repeated(50)));
@@ -195,8 +188,7 @@ private slots:
         QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 480.0);
         QCOMPARE(link(canvas, "save.image").value("x2").toDouble(), 640.0);
         QCOMPARE(link(canvas, "save.image").value("y2").toDouble(),
-                 640.0 > 0 ? 120.0 + port(node(canvas, "save"), "inputs", "image").value("y").toDouble() : 0.0);
-        Q_UNUSED(before)
+                 120.0 + port(node(canvas, "save"), "inputs", "image").value("y").toDouble());
         canvas.undo();
         QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 240.0);
     }
@@ -415,8 +407,7 @@ private slots:
         QVERIFY(!canvas.document().layout.value("nodes").toObject().value("save").toObject().contains("size"));
     }
 
-    // #19 gives a node its thumbnail from a run; the size follows the image's aspect, and the
-    // hook it calls for later changes of content tells the views.
+    // #19 gives a node its thumbnail from a run; the size follows the image's aspect.
     void aPreviewGrowsTheNodeByItsAspectAndAPinnedHeightGivesItTheRest() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(workflow(placed)));
@@ -434,7 +425,6 @@ private slots:
         canvas.resizeBy(-80, 0);
         canvas.endResize();
         QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 160.0);
-        QVERIFY(!canvas.refreshSize("save")); // nothing changed since
     }
 
     // A pinned height that is only spare room above the content shrinks back to the content

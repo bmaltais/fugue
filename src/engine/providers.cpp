@@ -576,29 +576,6 @@ std::optional<Description> rememberedPairedHelperBuild(const ProviderInstance &i
     return description;
 }
 
-void probePairedHelper(const QList<ProviderInstance> &instances, std::function<void(const QString &host)> done,
-                       std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)> make) {
-    const QString name = pairedHelperName(instances);
-    const auto instance = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == name; });
-    if (name.isEmpty() || instance == instances.cend()) {
-        QTimer::singleShot(0, [done = std::move(done)] { done({}); });
-        return;
-    }
-    const Result<std::shared_ptr<Provider>> provider = make ? make(*instance) : createProvider(*instance);
-    if (!provider) {
-        QTimer::singleShot(0, [done = std::move(done)] { done({}); });
-        return;
-    }
-    const std::shared_ptr<Provider> held = provider.value(); // alive until it has answered
-    held->describe([held, name, remember = *instance, done = std::move(done)](const Result<Description> &described) {
-        if (described.ok())
-            rememberPairedHelper(remember, described.value()); // what the host offers, for the check before a run (#491)
-        done(described.ok() ? name : QString());
-        // Not the last owner from inside the provider's own reply (it would delete the reply it is in), as model_offers does.
-        QTimer::singleShot(0, [held] {});
-    });
-}
-
 void probePairedHelpers(const QList<ProviderInstance> &instances, std::function<void(const QMap<QString, Description> &answered)> done,
                         std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)> make) {
     struct Pending {

@@ -7,6 +7,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
+#include <limits>
+
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_store.h"
 #include "engine/canvas_transform.h"
@@ -186,12 +189,19 @@ private slots:
     }
 
     void onlyWhatTheCanvasShowsIsComputedSoAHugePictureIsCheap() {
-        const MaskPaint big = solid(4000, 3000, {1, 2, 3, 255});
+        const MaskPaint big = solid(2000, 1500, {1, 2, 3, 255});
+        qint64 part = std::numeric_limits<qint64>::max(), whole = part; // the best of three each: a busy machine only adds time
         QElapsedTimer timer;
-        timer.start();
-        const MaskPaint out = renderPlaced(big, place(100, 80, 50, 40, 2000, 1500), 100, 80).value(); // 2:1 shrink, only 100 x 80 drawn
-        QCOMPARE(at(out, 50, 40), (Rgba{1, 2, 3, 255}));
-        QVERIFY2(timer.elapsed() < 3000, qPrintable(QString::number(timer.elapsed())));
+        for (int i = 0; i < 3; ++i) {
+            timer.start();
+            const MaskPaint out = renderPlaced(big, place(100, 80, 50, 40, 1000, 750), 100, 80).value(); // 2:1 shrink, only 100 x 80 drawn
+            part = std::min(part, timer.nsecsElapsed());
+            QCOMPARE(at(out, 50, 40), (Rgba{1, 2, 3, 255}));
+            timer.start();
+            QVERIFY(renderPlaced(big, place(1000, 750, 500, 375, 1000, 750), 1000, 750)); // the same shrink drawn whole: 94 times the pixels
+            whole = std::min(whole, timer.nsecsElapsed());
+        }
+        QVERIFY2(part * 5 < whole, qPrintable(QString("%1 / %2 ns").arg(part).arg(whole)));
     }
 
     // A render is drawn in tiles of the canvas: any tile size gives the same pixels as one whole piece, with every filter, scaled, turned or both.

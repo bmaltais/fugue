@@ -109,15 +109,6 @@ private slots:
         QCOMPARE(regionRevision(c), hashA);
     }
 
-    void theSameCompileTwiceIsTheSameGraph() {
-        Fake fake;
-        RunCompileSetup setup;
-        setup.resolveCanvas = fake.resolver();
-        Registry first = makeRegistry(), second = makeRegistry();
-        const Document doc = document("'canvas': 'canvas-aaaaaaaaaaaa'");
-        QCOMPARE(compileForRun(doc, first, {}, setup)->toJson(), compileForRun(doc, second, {}, setup)->toJson());
-    }
-
     // A template ships with no canvas chosen: that compiles, and the kernel asks for one at run time.
     void aBlankCanvasIsLeftAloneAndNeverAsked() {
         Fake fake;
@@ -182,20 +173,6 @@ private slots:
         const Compilation c = compileForRun(document("'canvas': 'canvas-aaaaaaaaaaaa'"), registry, {}, setup);
         QVERIFY(c.ok());
         QCOMPARE(c->nodes.value("r").inputs.value("canvas").literal().toString(), QString("canvas-aaaaaaaaaaaa"));
-    }
-
-    // The cache key is the node's inputs: another active canvas is another resolved id, so another key.
-    void anotherActiveCanvasIsAnotherResolvedGraph() {
-        Fake fake;
-        RunCompileSetup first;
-        first.resolveCanvas = fake.resolver();
-        first.activeCanvas = [] { return QString("canvas-aaaaaaaaaaaa"); };
-        Registry registry = makeRegistry();
-        const Compilation a = compileForRun(document("'canvas': ''"), registry, {}, first);
-        Registry again = makeRegistry();
-        const Compilation pinned = compileForRun(document("'canvas': 'canvas-aaaaaaaaaaaa'"), again, {}, first);
-        QVERIFY(a.ok() && pinned.ok());
-        QCOMPARE(a->nodes.value("r").inputs, pinned->nodes.value("r").inputs); // resolved, an active canvas is the pinned one
     }
 
     // The headless answer (no window): the shown canvas when the root has it, else the newest, else none.

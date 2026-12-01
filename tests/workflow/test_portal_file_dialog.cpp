@@ -141,14 +141,6 @@ private slots:
         QCOMPARE(accepted.size(), 0);
         QVERIFY(!dialog.visible());
     }
-
-    void selectedFileCanBeSetBeforeOpen() {
-        PortalFileDialog dialog;
-        QVERIFY(dialog.selectedFile().isEmpty());
-        dialog.setSelectedFile(QUrl::fromLocalFile("/a/b.png"));
-        QCOMPARE(dialog.selectedFile(), QUrl::fromLocalFile("/a/b.png"));
-        QCOMPARE(dialog.selectedFiles(), (QList<QUrl>{QUrl::fromLocalFile("/a/b.png")}));
-    }
 };
 
 QTEST_GUILESS_MAIN(TestPortalFileDialog)

@@ -381,7 +381,7 @@ private slots:
         const ReadinessPlan missing = buildReadinessPlan(picked, e);
         QCOMPARE(asked.value("name").toString(), QStringLiteral("flux-2-klein-4b.safetensors"));
         QCOMPARE(asked.value("size").toDouble(), 7751105712.0);
-        QVERIFY(!missing.problems.isEmpty() || !missing.models.isEmpty()); // never ready
+        QVERIFY(!missing.problems.isEmpty()); // never ready
         QVERIFY(missing.problems.first().message.contains("flux-2-klein-4b.safetensors"));
         e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Has; };
         const ReadinessPlan there = buildReadinessPlan(picked, e);

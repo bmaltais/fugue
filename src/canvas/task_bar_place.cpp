@@ -6,7 +6,6 @@
 #include <QFile>
 #include <QJsonObject>
 
-#include "engine/float_place.h"
 #include "engine/json.h"
 
 namespace fugue {
@@ -58,12 +57,6 @@ void TaskBarPlace::reset() {
     m_place = {0.5, 1};
     save();
     emit changed();
-}
-
-QPointF TaskBarPlace::positionIn(const QSizeF &area, const QSizeF &box, double margin) const {
-    const place::Bounds bounds{area.width(), area.height(), box.width(), box.height(), margin};
-    const place::Point p = place::fromFraction({m_place.x(), m_place.y()}, bounds);
-    return {p.x, p.y};
 }
 
 void TaskBarPlace::save() const {

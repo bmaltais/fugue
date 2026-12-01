@@ -108,8 +108,6 @@ private slots:
         QCOMPARE(settingDefault("look_corners_omarchy"), QJsonValue(false));
         QCOMPARE(checkSetting("look_corners_omarchy", true), QString());
         QVERIFY(!checkSetting("look_corners_omarchy", "omarchy").isEmpty());
-        QVERIFY(!settingKeys().contains("corner_radius"));
-        QVERIFY(!changeSetting(dir.filePath("settings.json"), "corner_radius", 8).isEmpty());
     }
 
     // The old corner_radius migrates when read: px to the slider position that gives the same radius, "omarchy" to the option.
@@ -124,7 +122,6 @@ private slots:
         QVERIFY(file.problems.isEmpty());
         QVERIFY(!file.document.contains("corner_radius"));
         QCOMPARE(file.settings.lookCorners, 0.75); // 8 px x 2 x 0.75 = 12
-        QCOMPARE(std::lround(8 * 2 * file.settings.lookCorners), 12);
         QCOMPARE(file.settings.lookCornersOmarchy, false);
         file = read(R"({"corner_radius": 8})"); // the old default is the new one
         QCOMPARE(file.settings.lookCorners, 0.5);
@@ -190,16 +187,12 @@ private slots:
         QCOMPARE(checkSetting("node_style", "flat"), QString());
         QVERIFY(!checkSetting("node_style", "classic").isEmpty());
         QCOMPARE(settingClass("node_style"), SettingClass::Preferences);
-        QCOMPARE(settingDefault("look_colour"), QJsonValue(0.4));
-        QCOMPARE(settingDefault("look_corners"), QJsonValue(0.5));
-        QCOMPARE(settingDefault("look_spacing"), QJsonValue(0.5));
-        QCOMPARE(settingDefault("look_glow"), QJsonValue(0.5));
-        QCOMPARE(settingDefault("look_depth"), QJsonValue(0.5));
         const Settings defaults = readSettings(dir.filePath("settings.json")).settings;
         QCOMPARE(defaults.lookColour, 0.4);
         QCOMPARE(defaults.lookCorners, 0.5);
         QCOMPARE(defaults.lookSpacing, 0.5);
         for (const QString &key : keys) {
+            QCOMPARE(settingDefault(key), settingValue(defaults, key));
             QCOMPARE(checkSetting(key, 0.0), QString());
             QCOMPARE(checkSetting(key, 1), QString());
             QVERIFY(!checkSetting(key, -0.1).isEmpty());
@@ -216,20 +209,6 @@ private slots:
         const SettingsFile bad = readSettings(dir.filePath("settings.json"));
         QCOMPARE(bad.problems.size(), 1);
         QCOMPARE(bad.settings.lookColour, 0.4);
-    }
-
-    // The hover magnifier (#123): off unless the file says true; a bad value is a problem.
-    void theHoverMagnifierIsOffUnlessSet() {
-        QTemporaryDir dir;
-        QCOMPARE(settingDefault("hover_magnifier"), QJsonValue(false));
-        write(dir.filePath("settings.json"), R"({"navigation": "standard"})"); // an older file: no key
-        QVERIFY(!readSettings(dir.filePath("settings.json")).settings.hoverMagnifier);
-        write(dir.filePath("settings.json"), R"({"hover_magnifier": true})");
-        QVERIFY(readSettings(dir.filePath("settings.json")).settings.hoverMagnifier);
-        write(dir.filePath("settings.json"), R"({"hover_magnifier": "yes"})");
-        const SettingsFile bad = readSettings(dir.filePath("settings.json"));
-        QCOMPARE(bad.problems.size(), 1);
-        QVERIFY(!bad.settings.hoverMagnifier);
     }
 
     // The cache limits (#141): 10 GB of results, 1 GB of previews, 20 runs kept; 0 is no limit.

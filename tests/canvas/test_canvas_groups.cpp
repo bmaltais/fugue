@@ -56,15 +56,6 @@ QStringList rowIds(const CanvasModel &canvas) {
     return ids;
 }
 
-QVariantList inputsOf(const CanvasModel &canvas, const QString &node) {
-    for (int i = 0; i < canvas.nodes()->rowCount(); ++i) {
-        const QModelIndex index = canvas.nodes()->index(i, 0);
-        if (canvas.nodes()->data(index, NodeList::NodeId).toString() == node)
-            return canvas.nodes()->data(index, NodeList::Inputs).toList();
-    }
-    return {};
-}
-
 QVariantMap port(const CanvasModel &canvas, const QString &node, const QString &name, bool output = false) {
     for (int i = 0; i < canvas.nodes()->rowCount(); ++i) {
         const QModelIndex index = canvas.nodes()->index(i, 0);
@@ -651,16 +642,14 @@ private slots:
         // Generate Image's steps and guidance are advanced (6.1).
         QVERIFY(port(canvas, "gen", "steps").value("hidden").toBool());
         QCOMPARE(port(canvas, "gen", "steps").value("folded").toInt(), 2);
-        const qreal folded = canvas.nodes()->data(canvas.nodes()->index(1, 0), NodeList::Height).toReal();
-        Q_UNUSED(folded);
         canvas.toggleAdvanced("gen");
         QVERIFY(!port(canvas, "gen", "steps").value("hidden").toBool());
         QVERIFY(canvas.scopeDocument().layout.value("nodes").toObject().value("gen").toObject().value("advanced").toBool());
         canvas.undo();
         QVERIFY(port(canvas, "gen", "steps").value("hidden").toBool());
         // A linked advanced input shows anyway.
-        QVERIFY(canvas.connectPorts("prompt", "text", "join", "b"));
-        QVERIFY(inputsOf(canvas, "gen").size() > 0);
+        QVERIFY(canvas.connectPorts(canvas.addNode("fugue/number", 0, 600), "value", "gen", "steps"));
+        QVERIFY(!port(canvas, "gen", "steps").value("hidden").toBool());
     }
 
     // #74: renaming a group card's title renames the group, as ComfyUI renames a subgraph from

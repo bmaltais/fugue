@@ -54,6 +54,7 @@ private slots:
     void aChangeBackToTheRunningStateKeepsTheRun() {
         LiveLink link = on();
         QCOMPARE(link.poll(600).what, Do::Start);
+        link.note("b", true, 640);
         link.note("a", true, 650);
         QCOMPARE(link.poll(700).what, Do::Nothing);
     }

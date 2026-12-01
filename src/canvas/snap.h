@@ -33,9 +33,6 @@ struct Targets {
 // given, says whether a line took it. The value comes back unchanged when none is near.
 double snapCoordinate(double value, const std::vector<int> &lines, int spacing, double threshold, bool *hit = nullptr);
 
-// A point: x against the columns, y against the rows. The multiple does not apply to a lone point.
-crop::Point snapPoint(const crop::Point &point, const Targets &targets);
-
 // A rectangle inside `canvas`. With `keepSize` (a move, a ratio lock) the size stays and the rectangle shifts by the
 // smaller pull of its two edges per axis; otherwise each edge is pulled on its own (never to less than one pixel wide).
 crop::Rect snapRect(const crop::Rect &rect, const Targets &targets, const crop::Size &canvas, bool keepSize = false);

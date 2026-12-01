@@ -84,20 +84,6 @@ private slots:
         QCOMPARE(used.value("model").toObject().value("name").toString(), QString("flux"));
         QVERIFY(!used.contains("instance")); // a local name, not part of what was used
     }
-
-    void aRunWithoutADocumentGivesAnEmptyOne() {
-        World world;
-        auto seen = std::make_shared<Seen>();
-        seen->document = json("{'x': 1}");
-        world.type("fugue/spy", "'sink': true, 'inputs': [{'name': 'text', 'type': 'text'}], 'outputs': []",
-                   [seen](const NodeContext &context) -> Result<Values> {
-                       seen->document = context.document;
-                       return Values{};
-                   });
-        world.run(world.graph(QJsonObject{{"t", node("fugue/text", {{"text", "x"}})},
-                                          {"s", node("fugue/spy", {{"text", from("t.text")}})}}));
-        QVERIFY(seen->document.isEmpty());
-    }
 };
 
 QTEST_GUILESS_MAIN(TestRunContext)

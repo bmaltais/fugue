@@ -169,16 +169,6 @@ private slots:
         QCOMPARE(applyLayerEdit(t, edit(LayerOp::RemoveMask, {0})).error().code, QStringLiteral("input_invalid"));
     }
 
-    void theOpNamesRoundTrip() {
-        for (LayerOp op : {LayerOp::Visible, LayerOp::Opacity, LayerOp::Blend, LayerOp::Rename, LayerOp::Remove, LayerOp::Move, LayerOp::Duplicate,
-                           LayerOp::MaskEnabled, LayerOp::RemoveMask}) {
-            LayerOp back = LayerOp::Visible;
-            QVERIFY(layerOpFromName(layerOpName(op), &back));
-            QCOMPARE(int(back), int(op));
-        }
-        QCOMPARE(layerOpName(LayerOp::Remove), QStringLiteral("delete"));
-    }
-
     // ---- the tree hash ----------------------------------------------------------------------------
 
     // A property at its default is not written, so a tree from before blend, masks and origins has the
@@ -213,7 +203,6 @@ private slots:
         QCOMPARE(treeToJson(treeFromJson(treeToJson(t)).value()), treeToJson(t));
         QVERIFY(treeFromJson(treeToJson(t))->layers[1].hasMask);
     }
-
 
     // The diff names what an edit did: a rename is the same layer, a blend or mask edit a property.
     void theDiffNamesARenameABlendAndAMaskEdit() {
@@ -399,16 +388,6 @@ private slots:
         QCOMPARE(s.info(made.id)->head, made.head);
     }
 
-    void aTreeWithoutGroupsKeepsItsHash() {
-        // A group adds a kind and a key; a layer that is none writes exactly what it wrote before.
-        const QJsonObject json = treeToJson(sampleTree());
-        QVERIFY(!QJsonDocument(json).toJson().contains("children"));
-        QVERIFY(!QJsonDocument(json).toJson().contains("group"));
-        QCOMPARE(treeFromJson(json).value().layers, sampleTree().layers);
-        const Tree grouped = applyLayerEdit(sampleTree(), edit(LayerOp::Group, {0, 1})).value();
-        QCOMPARE(treeFromJson(treeToJson(grouped)).value().layers, grouped.layers);
-    }
-
     void mergeDownDrawsTheUpperLayerIntoTheLowerOne() {
         CanvasStore s = store();
         const CanvasInfo made = s.create("merge", sample(), "test").value();
@@ -565,18 +544,7 @@ private slots:
         QVERIFY(applyLayerEdit(open, edit(LayerOp::Remove, {1})).ok());
     }
 
-    void aLockIsPartOfTheRevisionAndCostsNoHashForUnlockedTrees() {
-        const QJsonObject plain = treeToJson(sampleTree());
-        QVERIFY(!QJsonDocument(plain).toJson().contains("locked"));
-        Tree locked = sampleTree();
-        locked.layers[0].locked = true;
-        const QJsonObject json = treeToJson(locked);
-        QVERIFY(QJsonDocument(json).toJson().contains("locked"));
-        QCOMPARE(treeFromJson(json).value().layers, locked.layers);
-        QVERIFY(!(treeFromJson(json).value().layers == sampleTree().layers));
-    }
-
-    void aLockIsOneUndoableRevisionAndTheStoreRefusesATransformOfALockedLayer() {
+    void aLockIsOneUndoableRevisionAndTheStoreRefusesRemovingALockedLayer() {
         CanvasStore s = store();
         const CanvasInfo made = s.create("lock", sample(), "test").value();
         LayerEdit lock = edit(LayerOp::Lock, {1});
@@ -623,17 +591,28 @@ private slots:
         QCOMPARE(s.undo(made.id, g.revision.id)->head, r.revision.id);
     }
 
-    // #274: for a tree without groups the tree-level resize stores the tree the document path would have (same hash).
-    void aTreeWithoutGroupsResizesToTheSameHashAsTheDocumentPath() {
+    // #274: for a tree without groups the resize keeps every layer, adds the pre-fill layer only when it grows with a fill,
+    // and moves each pixel by the rectangle's corner.
+    void aTreeWithoutGroupsResizesByTheRectangle() {
         CanvasStore s = store();
         const CanvasInfo made = s.create("p", sample(), "test").value();
         for (const IRect to : {IRect{50, 20, 200, 100}, IRect{-10, -20, 330, 340}}) {
             for (const edgefill::Mode mode : {edgefill::Mode::Transparent, edgefill::Mode::Edge}) {
                 const QString head = s.info(made.id)->head;
-                const PaintDocument start = s.load(made.id, head).value();
+                const MaskPaint was = s.load(made.id, head).value().flatten();
                 const Commit r = s.resize(made.id, head, to, mode, 0, "x").value();
-                const PaintDocument viaDocument = resizedCanvas(start, to, mode, 0).value();
-                QCOMPARE(r.revision.tree, CanvasStore::treeHashOf(viaDocument).value());
+                const bool grows = to.x < 0 || to.y < 0 || to.x + to.width > 300 || to.y + to.height > 300;
+                const Tree tree = s.loadTree(made.id, r.revision.id).value();
+                QCOMPARE(tree.width, to.width);
+                QCOMPARE(tree.height, to.height);
+                QCOMPARE(tree.layers.size(), size_t(grows && mode != edgefill::Mode::Transparent ? 4 : 3));
+                const MaskPaint now = s.load(made.id, r.revision.id).value().flatten();
+                const int ox = std::max(to.x, 0) + 10, oy = std::max(to.y, 0) + 10; // an old pixel inside both canvases
+                for (int ch = 0; ch < 4; ++ch)
+                    QCOMPARE(now.pixels()[(size_t(oy - to.y) * size_t(to.width) + size_t(ox - to.x)) * 4 + size_t(ch)],
+                             was.pixels()[(size_t(oy) * 300 + size_t(ox)) * 4 + size_t(ch)]);
+                if (grows && mode == edgefill::Mode::Transparent)
+                    QCOMPARE(now.pixels()[3], uint8_t(0)); // the new corner stays transparent
                 s.undo(made.id, r.revision.id);
             }
         }
@@ -657,24 +636,6 @@ private slots:
         QCOMPARE(placed.layers[0].children.size(), size_t(2));
         QCOMPARE(placed.layers[2].name, QString("Fill 3"));
         QCOMPARE(s.revision(made.id, accepted.head.id)->parent, c.revision.id);
-    }
-
-    // #274: the rebase keeps what the newer head changed (here a rename) and puts the added layer on top.
-    void anAcceptsRebaseKeepsTheHeadsOwnChanges() {
-        CanvasStore s = store();
-        const CanvasInfo made = s.create("g", sample(), "test").value();
-        PaintDocument withFill = s.load(made.id, made.head).value();
-        withFill.loadLayer(LayerKind::Paint, "Fill 3", true, 1, solid(300, 300, {1, 2, 3, 255}));
-        const Revision candidate = s.addRevision(made.id, withFill, made.head, "canvas-write:w").value();
-        // The head moves on: a rename.
-        LayerEdit rename = edit(LayerOp::Rename, {0});
-        rename.text = "Renamed";
-        QVERIFY(s.editLayers(made.id, made.head, rename, "x").value().move.moved);
-        const Accepted accepted = s.accept(made.id, candidate.id).value();
-        QVERIFY(accepted.rebased && accepted.moved);
-        const Tree placed = s.loadTree(made.id, accepted.head.id).value();
-        QCOMPARE(placed.layers[0].name, QString("Renamed"));
-        QCOMPARE(placed.layers.back().name, QString("Fill 3"));
     }
 
     // #274: a revision marked lost (it lost a race to move the head) is neither a candidate nor a redo target.

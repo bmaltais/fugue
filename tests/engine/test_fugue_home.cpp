@@ -89,8 +89,7 @@ private slots:
     void aRootRedirectsTheXdgFoldersAndTheTempFolder() {
         QTemporaryDir dir;
         const QString root = dir.filePath("root");
-        qputenv("HOME", qgetenv("HOME")); // HOME stays as it is
-        const QByteArray home = qgetenv("HOME");
+        const QByteArray home = qgetenv("HOME"); // HOME stays as it is
         QString error;
         QVERIFY2(setFugueHome(root, &error), qPrintable(error));
         QCOMPARE(fugueHome(), root);

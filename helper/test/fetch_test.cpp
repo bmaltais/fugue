@@ -115,6 +115,7 @@ int main() {
     std::string lastRange;
     std::mutex rangeMutex;
     std::atomic<bool> slow{false};
+    std::atomic<bool> stallAnswered{false};
     auto serve = [&](const std::string &path, const std::string &bytes) {
         server.Get(path, [&, bytes](const httplib::Request &req, httplib::Response &res) {
             ++requests;
@@ -162,6 +163,7 @@ int main() {
     });
     server.Get("/stall", [&](const httplib::Request &, httplib::Response &res) {
         std::this_thread::sleep_for(std::chrono::seconds(3));
+        stallAnswered = true;
         res.set_content(good, "application/octet-stream");
     });
     server.Get("/to-good", [](const httplib::Request &, httplib::Response &res) { res.set_redirect("/good.gguf", 302); });
@@ -236,6 +238,8 @@ int main() {
             state = settle(fetcher, name);
             expect(state.value("state", "") == "failed" && !fs::exists(cache / name),
                    std::string("a redirect from ") + path + " is refused");
+            if (std::string(path) != "/to-file") // file:// does not parse as a source at all
+                expect(code(state) == "fetch_refused", std::string("the origin of the redirect from ") + path + " is what is refused");
         }
         answer = submit("loras/loop.safetensors", base + "/loop", goodSha, good.size());
         state = settle(fetcher, "loras/loop.safetensors");
@@ -334,11 +338,9 @@ int main() {
             stalled.graceSeconds = 0;
             stalled.minRate = good.size(); // one second
             Fetcher waiting(stalled);
-            const auto began = std::chrono::steady_clock::now();
             waiting.submit({{"name", "vae/stall.safetensors"}, {"source", base + "/stall"}, {"sha256", goodSha}, {"size", good.size()}});
             const json stuck = settle(waiting, "vae/stall.safetensors", 10);
-            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
-            expect(stuck.value("state", "") == "failed" && code(stuck) == "fetch_timeout" && took < 3500, "the deadline cuts the wait for the headers");
+            expect(stuck.value("state", "") == "failed" && code(stuck) == "fetch_timeout" && !stallAnswered, "the deadline cuts the wait for the headers");
         }
         // An interim reply (102) before the real one is skipped; a chunk-size line over 1 KB is refused.
         {

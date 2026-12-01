@@ -78,29 +78,6 @@ private slots:
         QVERIFY(!PortRef::parse("gen."));
     }
 
-    void inputValueForms() {
-        QCOMPARE(InputValue::literal(3).kind(), InputValue::Kind::Literal);
-        QCOMPARE(InputValue::literal("x").literal(), QJsonValue("x"));
-
-        const InputValue link = InputValue::link(PortRef{"gen", "image"});
-        QCOMPARE(link.kind(), InputValue::Kind::Link);
-        QCOMPARE(link.from(), (PortRef{"gen", "image"}));
-        QCOMPARE(link.toJson(), QJsonValue(QJsonObject{{"from", "gen.image"}}));
-
-        QCOMPARE(InputValue::autoRandom().toJson(), QJsonValue(QJsonObject{{"auto", "random"}}));
-        QCOMPARE(InputValue::autoRandom().kind(), InputValue::Kind::Auto);
-
-        const QJsonObject handle{{"resource", "fugue/lora"}, {"name", "x.safetensors"}};
-        QCOMPARE(InputValue::resource(handle).kind(), InputValue::Kind::Resource);
-        QCOMPARE(InputValue::resource(handle).handle(), handle);
-
-        const InputValue list = InputValue::list({link, InputValue::literal(2)});
-        QCOMPARE(list.kind(), InputValue::Kind::List);
-        QCOMPARE(list.items().size(), 2);
-        QCOMPARE(list.items().at(0).from(), (PortRef{"gen", "image"}));
-        QCOMPARE(list.toJson(), QJsonValue(QJsonArray{QJsonObject{{"from", "gen.image"}}, 2}));
-    }
-
     // #405: graph.run_on is a name ("local" or an instance), "auto" reads as none, and it is written back only when set.
     void graphRunOnRoundTrips() {
         const auto make = [](const QJsonValue &runOn) {

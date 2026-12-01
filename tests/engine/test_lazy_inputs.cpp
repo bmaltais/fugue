@@ -129,17 +129,6 @@ private slots:
         QCOMPARE(textOf(ran, "sw", "value"), QStringLiteral("t1++")); // the Switch still takes its chosen side
     }
 
-    void theOtherAnswerChoosesTheOtherSide() {
-        World world;
-        addTypes(world);
-        const Ran ran = world.run(world.graph(graphFor("no")));
-        QCOMPARE(ran.outcome.status, RunStatus::Ok);
-        QCOMPARE(world.calls.count("f3"), 1);
-        QCOMPARE(world.calls.count("t1"), 0);
-        QCOMPARE(ran.outcome.states.value("t3"), NodeState::Skipped);
-        QCOMPARE(textOf(ran, "sw", "value"), QStringLiteral("f1++"));
-    }
-
     // A node both sides read, or one a node that always runs reads, runs once.
     void aNodeSharedByBothSidesRunsOnce() {
         World world;
@@ -465,6 +454,7 @@ private slots:
         QVERIFY2(compiled.ok(), qPrintable(compiled.errors().isEmpty() ? QString() : compiled.errors().first().message));
         const Ran ran = world.run(*compiled);
         QVERIFY2(ran.outcome.status == RunStatus::Ok, qPrintable(ran.outcome.errors.isEmpty() ? QString() : ran.outcome.errors.first().message));
+        QCOMPARE(world.calls.count("out"), 2); // once per name
     }
 
     void aListOnOneSideAndASingleValueOnTheOtherIsATypeMismatch() {

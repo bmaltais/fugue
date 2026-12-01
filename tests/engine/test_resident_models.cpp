@@ -46,11 +46,9 @@ private slots:
         models.put("a", weights);
         weights.reset();
         QVERIFY(!watch.expired());
-        QCOMPARE(*std::static_pointer_cast<int>(models.get("a")), 7);
 
         QCOMPARE(models.evictLeastRecentlyUsed(), QStringLiteral("a"));
         QVERIFY(watch.expired());
-        QVERIFY(!models.get("a"));
     }
 };
 

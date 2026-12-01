@@ -354,14 +354,14 @@ private slots:
         withFiles("fugue/lora", "lora", {"lora", "loras", "Lora", "LyCORIS"});
         withFiles("fugue/vae", "vae", {"vae", "VAE"});
         withFiles("fugue/model", "checkpoint", {"checkpoints", "Stable-diffusion"});
-        writeFile(loras.filePath("top.safetensors"), safetensors(kLora));
         QDir().mkpath(loras.filePath("LyCORIS"));
+        writeFile(loras.filePath("LyCORIS/top.safetensors"), safetensors(kLora));
         QDir().mkpath(loras.filePath("Lora"));
         writeFile(checkpoints.filePath("top-model.safetensors"), safetensors({"model.diffusion_model.input_blocks.0.0.weight"}));
         QDir().mkpath(checkpoints.filePath("VAE"));
         const ModelLibrary library({own.path(), loras.path(), checkpoints.path()}, &registry);
-        QCOMPARE(library.kindOf(loras.path()), QStringLiteral("fugue/lora")); // not "layout": its top-level LoRAs stay listed
-        QCOMPARE(names(library.list(type("fugue/lora"))), QStringList{"top.safetensors"});
+        QCOMPARE(library.kindOf(loras.path()), QStringLiteral("fugue/lora")); // not "layout": two folders of one kind
+        QCOMPARE(names(library.list(type("fugue/lora"))), QStringList{"LyCORIS/top.safetensors"});
         QVERIFY(library.kindOf(checkpoints.path()) != ModelLibrary::kLayout);
     }
 

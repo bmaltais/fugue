@@ -14,7 +14,6 @@
 #include "canvas_app.h"
 #include "../test_paths.h"
 #include "../test_shard.h"
-#include "../window_grab.h"
 #include "engine/fake_provider.h"
 #include "engine/node_kernel.h"
 #include "engine/pack_loader.h"
@@ -53,7 +52,7 @@ struct RunApp {
     std::unique_ptr<RunService> service;
     std::unique_ptr<CanvasRuns> runs;
 
-    explicit RunApp(const QByteArray &graph, const Look &look = {}) : app(load(graph), {}, look) {
+    explicit RunApp(const QByteArray &graph) : app(load(graph)) {
         RunSetup setup;
         addHoldType(app.registry);
         setup.addNodeTypes = [](fugue::Registry &registry) {
@@ -253,17 +252,6 @@ private slots:
         QCOMPARE(r.stateOf(0), QStringLiteral("done"));
     }
 
-    void theNextStartOfThePersonClearsTheFailure() {
-        RunApp r(kHeld);
-        QStringList ids = startBatch(r, 1, kHeld);
-        QVERIFY(ids.size() == 1);
-        finish(r, ids[0], "failed");
-        QCOMPARE(r.stateOf(0), QStringLiteral("failed"));
-        r.app.workflows.setCurrent(0);
-        r.app.workflows.setCurrent(1);
-        QVERIFY(r.stateOf(0).isEmpty());
-    }
-
     // A Continue that fails before its node leaves the node waiting: the unseen failure shows first, then the wait.
     void aFailureNotYetSeenShowsBeforeAPauseThatStillWaits() {
         RunApp r(kWaiting);
@@ -332,16 +320,6 @@ private slots:
         QVERIFY(r.stateOf(0).isEmpty());
     }
 
-    void aRunningTabSaysSoAndTheStateEndsWithTheRun() {
-        RunApp r(kHeld);
-        QVERIFY(!r.runs->start().isEmpty());
-        r.app.workflows.newWorkflow();
-        QTRY_COMPARE(r.stateOf(0), QStringLiteral("running"));
-        QTRY_VERIFY(r.runs->tabTip(r.idOf(0)).startsWith(QStringLiteral("Running")));
-        g_release.store(true);
-        QTRY_COMPARE(r.stateOf(0), QStringLiteral("done"));
-    }
-
     void aTabClosedMidRunKeepsNoStateAfterTheRunEnds() {
         RunApp r(kHeld);
         QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
@@ -393,35 +371,6 @@ private slots:
         r.app.workflows.setCurrent(0);
         QTRY_COMPARE(nameOf(item(r.app.window->contentItem(), "tab-0")), QStringLiteral("Untitled"));
         QVERIFY(!item(item(r.app.window->contentItem(), "tab-0"), "tabRunMark")->isVisible());
-    }
-
-    void saveTheTabsInALightAndADarkTheme() {
-        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
-        QDir().mkpath(dir);
-        for (const QString &theme : {QStringLiteral("catppuccin-latte"), QStringLiteral("catppuccin")}) {
-            g_release.store(false);
-            RunApp r(kDone, Look{theme, 8});
-            QVERIFY(r.app.open());
-            // Each tab runs while another is shown: done, failed, waiting, running; the fifth is the one in front.
-            QVERIFY(!r.runs->start().isEmpty());
-            r.openTab(kFailed);
-            QVERIFY(!r.runs->start().isEmpty());
-            r.openTab(kWaiting);
-            QVERIFY(!r.runs->start().isEmpty());
-            r.openTab(kHeld);
-            QVERIFY(!r.runs->start().isEmpty());
-            r.app.workflows.newWorkflow();
-            QTRY_COMPARE(r.stateOf(0), QStringLiteral("done"));
-            QTRY_COMPARE(r.stateOf(1), QStringLiteral("failed"));
-            QTRY_COMPARE(r.stateOf(2), QStringLiteral("waiting"));
-            QTRY_COMPARE(r.stateOf(3), QStringLiteral("running"));
-            QTest::qWait(400);
-            const QImage shot = test_support::grab(r.app.window);
-            QVERIFY(!shot.isNull());
-            QVERIFY(shot.save(QStringLiteral("%1/tab-run-state-%2.png").arg(dir, theme)));
-        }
     }
 };
 

@@ -131,7 +131,8 @@ private slots:
         m_wires[1]->calls.finished({});
         QCOMPARE(m_retries, (QList<int>{1000, 1000}));
         m_log->stop();
-        QVERIFY(m_wires.last()->cancelled || m_wires.size() == 3);
+        QTest::qWait(20);
+        QCOMPARE(m_wires.size(), 2); // the pending reconnect does not happen
         QCOMPARE(m_log->state(), QString());
     }
 

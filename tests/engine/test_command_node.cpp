@@ -587,8 +587,6 @@ wait
         QVERIFY(!result.ok());
         QCOMPARE(result.error().code, QString("cancelled"));
         QVERIFY2(took >= kGraceMs, "killed before the grace period was over");
-        QElapsedTimer clock;
-        clock.start();
         QVERIFY2(took < 4000, "was not killed");
     }
 
@@ -970,20 +968,6 @@ wait
         QCOMPARE(queued.error().code, QString("cancelled"));
         firstCancel->store(true);
         holder.join();
-    }
-
-    // --- the seam in the scheduler's kernels ---
-
-    void theKernelsServeACommandTypeWithTheCommandRunner() {
-        const Node node = makeNode(m_root.path(), "viakernels", "cat > /dev/null\necho '{\"outputs\": {\"text\": \"x\"}}'\n");
-        Kernels kernels;
-        QVERIFY(!kernels.node(node.type));
-        kernels.setCommandKernel(std::make_shared<CommandKernel>(kGraceMs));
-        QVERIFY(kernels.node(node.type));
-
-        NodeType builtin = node.type;
-        builtin.runtime = QJsonObject{{"kind", "builtin"}};
-        QVERIFY(!kernels.node(builtin));
     }
 };
 

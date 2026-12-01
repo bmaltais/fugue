@@ -388,15 +388,29 @@ private slots:
     }
 
     void bwrapIsOnlyEverTheOneInUsrBin() {
-        QVERIFY(sandbox::bwrapPath().isEmpty() || sandbox::bwrapPath() == "/usr/bin/bwrap");
+        const QString first = m_root.path() + "/path-first";
+        write(first + "/bwrap", "#!/bin/sh\n", true);
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", first.toUtf8() + ':' + path);
+        const QString found = sandbox::bwrapPath();
+        qputenv("PATH", path);
+        QVERIFY2(found.isEmpty() || found == "/usr/bin/bwrap", qPrintable(found));
     }
 
     void uvPythonFollowsXdgDataHome() {
+        const bool hadDataHome = qEnvironmentVariableIsSet("XDG_DATA_HOME");
+        const QByteArray dataHome = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (hadDataHome)
+                qputenv("XDG_DATA_HOME", dataHome);
+            else
+                qunsetenv("XDG_DATA_HOME");
+            qunsetenv("UV_PYTHON_INSTALL_DIR");
+        });
         qputenv("XDG_DATA_HOME", "/somewhere/data");
         QCOMPARE(sandbox::uvPythonDir(), QString("/somewhere/data/uv/python"));
         qputenv("UV_PYTHON_INSTALL_DIR", "/own/python");
         QCOMPARE(sandbox::uvPythonDir(), QString("/own/python"));
-        qunsetenv("UV_PYTHON_INSTALL_DIR");
     }
 
     void aNodeWithADeniedPathOrAWriteGrantDoesNotLoad() {
@@ -592,9 +606,7 @@ private slots:
         QVERIFY2(result->value("text").text().contains("work=ALLOWED"), qPrintable(result->value("text").text()));
     }
 
-    // Setup leaves what the person trusts: .venv stays a folder, nothing else of the pack changes, the marker is never written
-    // through a link, and a pack edited to ask for more asks again.
-    void aEnvironmentFolderThatIsALinkIsNeverBoundAndASetupThatMakesOneFails() {
+    void anEnvironmentFolderThatIsALinkIsNeverBound() {
         const QString victim = m_root.path() + "/victim-venv";
         QDir().mkpath(victim);
         QDir().mkpath(m_root.path() + "/arg3/pack");
@@ -607,6 +619,7 @@ private slots:
         QVERIFY(!sandbox::build(profile).arguments.join(' ').contains(victim)); // nor in a setup
     }
 
+    // The setup and its marker are never written through a link.
     void aPackThatShipsALinkAsItsEnvironmentOrItsMarkerChangesNothingOutsideItself() {
         if (!sandbox::available())
             QSKIP("bubblewrap or user namespaces are not available here");

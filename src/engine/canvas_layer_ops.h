@@ -74,8 +74,6 @@ bool layerOpNeedsPixels(LayerOp op);
 // "duplicate", "mask-enabled", "mask-delete", "mask-set", "new", "group", "ungroup", "merge-down", "flatten",
 // "properties", "lock" (the window writes `canvas-view:<name>`).
 QString layerOpName(LayerOp op);
-// The op a name names (the command line's words, above); false for another.
-bool layerOpFromName(const QString &name, LayerOp *op);
 
 // The tree after the edit; input_invalid for a position that is not there, a name that is empty or
 // too long, an opacity outside 0 to 1, a blend that is not one, a rename of more than one layer, or

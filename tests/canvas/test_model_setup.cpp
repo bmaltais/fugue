@@ -318,7 +318,7 @@ private slots:
         // The person can pick another from the list.
         setup.setDownload(dataDir() + "/models");
         QCOMPARE(setup.download(), dataDir() + "/models");
-        QVERIFY(!setup.downloadLow() || setup.downloadWarning().isEmpty() == false);
+        QVERIFY(!setup.downloadLow());
         setup.setDownload(big);
         setup.apply();
         QCOMPARE(readSettings(settingsPath()).settings.downloadFolder, big);

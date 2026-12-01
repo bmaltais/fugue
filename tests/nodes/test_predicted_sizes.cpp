@@ -268,11 +268,6 @@ private slots:
         context.inputSizes.insert("image", QSize(400, 100));
         QVERIFY(m_kernels.node("fugue/upscale-image")->check(context).isEmpty());
         QCOMPARE(m_kernels.node("fugue/upscale-image")->outputSizes(context).value("image"), QSize(3200, 800));
-
-        // Resize: one side 0 follows the picture's shape, which can pass the limit on the other.
-        context.inputs = {{"width", 0}, {"height", 16000}, {"fit", QString("stretch")}, {"method", QString("nearest")}};
-        context.inputSizes.insert("image", QSize(1000, 100));
-        QCOMPARE(m_kernels.node("fugue/resize")->check(context).size(), 1);
     }
 
     // A picture that is only passed on keeps its size past 16384 (a 20000 px file works through Blur and Invert); the node that

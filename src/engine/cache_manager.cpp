@@ -255,22 +255,6 @@ QJsonObject ClearReport::toJson() const {
 
 CacheManager::CacheManager(CacheFolders folders, Clock clock) : m_folders(std::move(folders)), m_clock(std::move(clock)) {}
 
-QStringList CacheManager::activeRuns() const {
-    QSet<QString> queued;
-    if (!m_folders.queue.isEmpty())
-        for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-            queued.insert(entry.run);
-    QStringList active;
-    for (const RunInfo &run : listRuns(m_folders, queued, now()))
-        if (run.active || queued.contains(run.id))
-            active.append(run.id);
-    for (const QString &id : queued)
-        if (!active.contains(id))
-            active.append(id);
-    active.sort();
-    return active;
-}
-
 CacheStatus CacheManager::status(const CachePolicy &policy) const {
     CacheStatus status;
     QSet<QString> queued;

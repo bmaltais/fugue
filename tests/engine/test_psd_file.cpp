@@ -172,10 +172,6 @@ private slots:
         QVERIFY(psd->notes.first().contains("Selection"));
     }
 
-    void theSameDocumentGivesTheSameBytes() {
-        QCOMPARE(paintToPsd(sample())->bytes, paintToPsd(sample())->bytes);
-    }
-
     void aRoundTripKeepsPixelsAndLayerSettings() {
         const PaintDocument original = sample();
         const Result<PsdExported> psd = paintToPsd(original);
@@ -391,8 +387,15 @@ private slots:
     }
 
     void aCanvasPastThePsdLimitIsRefused() {
-        // canvases are capped lower than a PSD, so the check is exercised by name: the limit is the format's
-        QCOMPARE(psdMaxSide, 30000);
+        const auto strip = [](int width) {
+            PaintDocument d(width, 1);
+            d.addLayer(LayerKind::Paint);
+            return paintToPsd(d);
+        };
+        QVERIFY(strip(psdMaxSide));
+        const Result<PsdExported> past = strip(psdMaxSide + 1);
+        QVERIFY(!past);
+        QVERIFY2(past.error().message.contains("at most 30000 px"), qPrintable(past.error().message));
     }
 
     void aDamagedFileIsRefusedAtEveryCut() {

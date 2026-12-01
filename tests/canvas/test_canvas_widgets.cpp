@@ -177,7 +177,6 @@ private slots:
         QTRY_VERIFY(app.typing());
         app.type("101");
         QTRY_VERIFY(app.error() && app.error()->isVisible());
-        QVERIFY(app.error()->property("visible").toBool());
         app.key(Qt::Key_Return); // refused: the field stays
         QVERIFY(app.typing());
         // 1 and 10 were valid as they were typed; 101 is not, so 10 stays.
@@ -649,24 +648,6 @@ private slots:
         app.key(Qt::Key_Escape);
     }
 
-    // #715 review: a pasted line break in a one-line input becomes a space by an edit of the document, so its undo history stays.
-    void aPastedBreakInALineInputKeepsTheWindowsUndoAndLineHeight() {
-        WidgetApp app;
-        QVERIFY(app.open());
-        const auto dialogItem = [&](const char *name) { return canvas_test::item(app.window->contentItem(), name); };
-        app.model.select({"all"});
-        app.key(Qt::Key_T, Qt::AltModifier);
-        QTRY_VERIFY(dialogItem("textArea") && dialogItem("textArea")->hasActiveFocus());
-        app.key(Qt::Key_Tab, Qt::ShiftModifier); // Name, a line
-        QTRY_COMPARE(dialogItem("textTitle")->property("text").toString(), QString("All widgets · Name"));
-        app.type("ab");
-        QVERIFY(QMetaObject::invokeMethod(dialogItem("textArea"), "insert", Q_ARG(int, 0), Q_ARG(QString, "p\nq"))); // as a paste is
-        QCOMPARE(dialogItem("textArea")->property("text").toString(), QString("p qfugueab"));
-        QCOMPARE(app.stored("all", "name"), QJsonValue("p qfugueab"));
-        QVERIFY(dialogItem("textArea")->property("canUndo").toBool()); // the typing before it can still be undone
-        app.key(Qt::Key_Escape);
-    }
-
     // #715 review: a real paste of text with a break into a line input is one undo step with its fix, and Ctrl+Z does not loop.
     void aPasteWithABreakIntoALineInputIsOneUndoStep() {
         WidgetApp app;
@@ -680,6 +661,7 @@ private slots:
         QGuiApplication::clipboard()->setText("p\nq");
         app.key(Qt::Key_V, Qt::ControlModifier);
         QTRY_COMPARE(dialogItem("textArea")->property("text").toString(), QString("fuguep q"));
+        QCOMPARE(app.stored("all", "name"), QJsonValue("fuguep q")); // in the document without the break too
         app.key(Qt::Key_Z, Qt::ControlModifier);
         QTRY_COMPARE(dialogItem("textArea")->property("text").toString(), QString("fugue"));
         QTest::qWait(50);
@@ -867,26 +849,6 @@ private slots:
         QTest::mouseMove(app.window, app.in("all", "notes"));
         QTest::qWait(150);
         QVERIFY(test_support::grab(app.window).save(out + "/text-expand-button.png"));
-    }
-
-    // FUGUE_SHOT_DIR=<folder> (#715): a multiline field open on a long prompt, caret in the middle. Picture only.
-    void anOpenMultilineEditorLook() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        QDir().mkpath(out);
-        WidgetApp app;
-        QVERIFY(app.open());
-        app.window->resize(900, 640);
-        app.click(app.in("all", "notes"));
-        QTRY_VERIFY(app.typing());
-        app.type("a red fox in the snow at dawn,");
-        app.key(Qt::Key_Return);
-        app.type("soft light, detailed fur, shallow depth of field,");
-        app.key(Qt::Key_Return);
-        app.type("35mm photo");
-        QTest::qWait(150);
-        QVERIFY(test_support::grab(app.window).save(out + "/text-editor-open.png"));
     }
 
     // #715: "+N lines" on the caption line exactly while the well cuts its text, and it counts what is hidden.
@@ -1128,10 +1090,8 @@ private slots:
         app.key(Qt::Key_Down); // from Fixed to Randomize each run
         app.key(Qt::Key_Return);
         QCOMPARE(app.stored("all", "seed"), QJsonValue(QJsonObject{{"auto", "random"}}));
-        // The value, then the dice glyph (an icon font glyph of its own, docs/canvas-look.md 16).
         QTRY_COMPARE(canvas_test::item(app.widget("all", "seed"), "widgetValue")->property("text").toString(),
                      QString("random"));
-        QCOMPARE(app.widget("all", "seed")->property("glyph").toString(), QString("dices"));
 
         app.click(app.atEnd("all", "seed"));
         QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
@@ -1162,7 +1122,6 @@ private slots:
         QVERIFY(app.open());
         QCOMPARE(canvas_test::item(app.widget("all", "model"), "widgetValue")->property("text").toString(),
                  QString("Any ready model"));
-        QCOMPARE(app.widget("all", "model")->property("glyph").toString(), QString("chevron-down"));
         app.click(app.in("all", "model"));
         QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
         // Any ready model, each instance's name over its model, Type a name.
@@ -1178,7 +1137,7 @@ private slots:
         app.key(Qt::Key_Return); // Type a name…
         QTRY_VERIFY(app.typing());
         QCOMPARE(app.focused()->property("text").toString(), QString("z-image-turbo"));
-        app.type("my-model");
+        app.type(" my-model "); // kept without the spaces
         app.key(Qt::Key_Return);
         QCOMPARE(app.stored("all", "model"),
                  QJsonValue(QJsonObject{{"resource", "fugue/image-model"}, {"name", "my-model"}}));
@@ -1420,9 +1379,6 @@ private slots:
             return out;
         };
         QTRY_COMPARE(rows(), (QStringList{"# Download", "Model alpha", "Model beta", "Type a name…"}));
-        const QString shots = qEnvironmentVariable("FUGUE_REAL_SHOTS"); // as the real-folder test: a picture of each
-        if (!shots.isEmpty())
-            app.window->grabWindow().save(shots + "/upscale-picker.png");
         app.type("nc"); // matches the license "CC-BY-NC-SA-4.0" in the keywords, not in the row's text
         QTRY_COMPARE(rows(), (QStringList{"# Download", "Model beta", "Type a name…"}));
         app.key(Qt::Key_Return);
@@ -1434,10 +1390,6 @@ private slots:
                  QString("CC-BY-NC-SA-4.0, not for commercial use"));
         QCOMPARE(canvas_test::item(app.window->contentItem(), "downloadAskHost")->property("text").toString(), QString("127.0.0.1"));
         QCOMPARE(requests, 0);
-        if (!shots.isEmpty()) {
-            QTest::qWait(200);
-            app.window->grabWindow().save(shots + "/upscale-ask.png");
-        }
         QMetaObject::invokeMethod(canvas_test::item(app.window->contentItem(), "downloadAskCancel"), "clicked");
         QTRY_VERIFY(!app.popup("downloadAsk"));
         QTest::qWait(100);
@@ -1624,90 +1576,6 @@ private slots:
             app.workflows.dismissNotice();
             QTest::qWait(300);
             QVERIFY(test_support::grab(app.window).save(QString("%1/apply-loras-%2.png").arg(out, each.tag)));
-        }
-    }
-
-    // FUGUE_SHOT_DIR=<folder> (#715): a long prompt cut with its "+N lines", a short one whole, a Text Template with its empty wells at
-    // 11u, in both node styles, dark and light. Pictures only; nothing is asserted.
-    void textOnNodesLook() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        QDir().mkpath(out);
-        const char *graph = R"({"fugue": 1,
-          "graph": {"nodes": {
-            "long": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a lighthouse on a cliff at dusk, waves breaking on the rocks below, gulls circling, warm light in the lantern room, a storm gathering far out at sea, painted in the style of a nineteenth century seascape, soft brushwork, deep teal and amber, dramatic clouds\nsecond paragraph: negative: blurry, low quality, oversaturated, extra limbs\nthird paragraph: composition rule of thirds, lighthouse on the left, horizon low\nfourth: 35mm film grain\nfifth: no text, no watermark\nsixth: highly detailed\nseventh line\neighth line\nninth line\ntenth line"}},
-            "short": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a red fox\nin the snow"}},
-            "empty": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
-            "tpl": {"type": "fugue/text-template", "version": "1.0.0", "inputs": {"a": {"from": "short.text"}}}}},
-          "layout": {"nodes": {"long": {"pos": [20, 20]}, "short": {"pos": [330, 20]}, "empty": {"pos": [330, 190]},
-                               "tpl": {"pos": [640, 20]}},
-                     "view": {"center": [500, 320], "zoom": 1}}})";
-        struct Shot {
-            const char *theme;
-            const char *style;
-            const char *tag;
-        };
-        for (const Shot &each : {Shot{"catppuccin", "compact", "compact-dark"}, Shot{"catppuccin-latte", "compact", "compact-light"},
-                                 Shot{"catppuccin", "flat", "flat-dark"}, Shot{"catppuccin-latte", "flat", "flat-light"}}) {
-            App app(load(graph), {}, canvas_test::Look{each.theme, 8, each.style});
-            QVERIFY(app.open());
-            app.window->resize(1000, 640);
-            app.workflows.dismissNotice();
-            QTest::qWait(300);
-            QVERIFY(test_support::grab(app.window).save(QString("%1/text-on-nodes-%2.png").arg(out, each.tag)));
-        }
-    }
-
-    // By hand, against a real models folder (#85, #86): FUGUE_REAL_MODELS=<folders, ":" between>
-    // and FUGUE_REAL_DIFFUSION=<a diffusion model's file name>:<its sha256> open Load Models and an
-    // Apply LoRA wired from it, then each picker; every row is logged, and with FUGUE_REAL_SHOTS=<a
-    // folder> each open menu is saved as a PNG there.
-    void realModelPickersByHand() {
-        const QString roots = qEnvironmentVariable("FUGUE_REAL_MODELS");
-        const QStringList diffusion = qEnvironmentVariable("FUGUE_REAL_DIFFUSION").split(':');
-        if (roots.isEmpty() || diffusion.size() != 2)
-            QSKIP("set FUGUE_REAL_MODELS and FUGUE_REAL_DIFFUSION to look at real model folders");
-        const QByteArray document = R"({"fugue": 1,
-          "graph": {"nodes": {
-            "models": {"type": "fugue/load-models", "version": "1.0.0",
-              "inputs": {"diffusion_model": {"resource": "fugue/diffusion-model", "name": "NAME", "hash": "sha256:HASH"}}},
-            "lora": {"type": "fugue/apply-lora", "version": "1.0.0", "inputs": {"model": {"from": "models.model"}}}}},
-          "layout": {"nodes": {"models": {"pos": [20, 20]}, "lora": {"pos": [520, 20]}},
-                     "view": {"center": [480, 340], "zoom": 1}}})";
-        WidgetApp app(QByteArray(document).replace("NAME", diffusion.at(0).toUtf8()).replace("HASH", diffusion.at(1).toUtf8()).constData());
-        app.model.widgets()->setModelRoots(roots.split(':'));
-        app.model.widgets()->setModelSource([](const QString &, const QStringList &,
-                                               std::function<void(QList<WidgetEdit::Model>)> done) { done({}); });
-        QVERIFY(app.open());
-        const QString shots = qEnvironmentVariable("FUGUE_REAL_SHOTS");
-        for (const auto &[node, input] : {std::pair{"models", "diffusion_model"}, std::pair{"models", "text_encoder"},
-                                          std::pair{"models", "vae"}, std::pair{"lora", "lora"}}) {
-            app.click(app.in(node, input));
-            QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
-            QObject *menu = app.popup("widgetMenu");
-            // The headers are read on the pool: until a heading says what was judged, or 30 s.
-            const auto judged = [&] {
-                for (const QVariant &entry : menu->property("entries").toList())
-                    if (entry.toMap().value("heading").toBool()
-                        && (entry.toMap().value("text").toString().startsWith("Fits ") || entry.toMap().value("text") == "Other"))
-                        return true;
-                return false;
-            };
-            if (!QTest::qWaitFor(judged, 30000))
-                qInfo("(nothing judged in 30 s)");
-            qInfo("=== %s.%s", node, input);
-            for (const QVariant &entry : menu->property("entries").toList()) {
-                const QVariantMap e = entry.toMap();
-                qInfo("%s%s%s%s", e.value("heading").toBool() ? "# " : "   ", qPrintable(e.value("text").toString()),
-                      e.value("dim").toBool() ? "  (dim)" : "",
-                      e.value("note").toString().isEmpty() ? "" : qPrintable("  -- " + e.value("note").toString()));
-            }
-            if (!shots.isEmpty())
-                app.window->grabWindow().save(QStringLiteral("%1/%2-%3.png").arg(shots, QLatin1String(node), QLatin1String(input)));
-            app.key(Qt::Key_Escape);
-            app.key(Qt::Key_Escape);
-            QTRY_VERIFY(!app.menuOpen());
         }
     }
 

@@ -163,16 +163,6 @@ RunIdentity runIdentityOf(const QString &runsRoot, const QString &runId) {
     return identity;
 }
 
-QList<MediaGroup> groupByRun(const QList<MediaItem> &items) {
-    QList<MediaGroup> groups;
-    for (const MediaItem &item : items) {
-        if (groups.isEmpty() || groups.last().run != item.run)
-            groups.append({item.run, item.time, {}});
-        groups.last().items.append(item);
-    }
-    return groups;
-}
-
 QJsonObject embeddedSummary(const QString &path) {
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix != QLatin1String("png") && suffix != QLatin1String("webp"))

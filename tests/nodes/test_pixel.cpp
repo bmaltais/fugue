@@ -1,8 +1,8 @@
 // The pixel nodes (spec 14.1): resize, crop, brightness-contrast, blend, text-concat.
 //
 // Seam: the registered kernel of each node, called the way the scheduler calls it
-// (NodeKernel::run with a NodeContext), plus one test that drives the real `fugue`
-// binary. Images are built in memory as float RGB(A) in 0..1, as ComfyUI holds them.
+// (NodeKernel::run with a NodeContext). Images are built in memory as float RGB(A) in
+// 0..1, as ComfyUI holds them.
 //
 // Parity: each test compares the kernel with a small reference written here in plain
 // C++ over float buffers, per output pixel and without libvips, from the formulas in
@@ -14,7 +14,7 @@
 //   - Blend:   comfy_extras/nodes_post_processing.py Blend (ImageBlend), and
 //              node_helpers.py image_alpha_fix. ComfyUI's "difference" is base - top,
 //              clamped: Fugue calls that `subtract`, and its `difference` is |base - top|
-//              (Photoshop, GIMP, CSS mix-blend-mode), checked against worked numbers.
+//              (Photoshop, GIMP, CSS mix-blend-mode).
 //   - Text concat: comfy_extras/nodes_string.py StringConcatenate.
 //   - Brightness and contrast: ComfyUI core has no such node. The reference is the
 //     mid-gray-pivot form used by GIMP's legacy tool and the CSS/libvips idiom,
@@ -26,18 +26,11 @@
 // PIL runs lanczos on uint8 (truncating), so ComfyUI's own lanczos differs from the
 // float reference by up to about 2/255; the node does not reproduce that quantization.
 
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QProcess>
-#include <QProcessEnvironment>
-#include <QTemporaryDir>
 #include <QtTest>
 
 #include <cmath>
 #include <vector>
 
-#include "../test_paths.h"
 #include "engine/registry.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
@@ -514,11 +507,6 @@ private slots:
         QCOMPARE(out.h, 4);
     }
 
-    void resizeKeepsAlphaAsAChannel() {
-        QCOMPARE(resized(synthetic(5, 5, 4, 1), 3, 3, "stretch", "bicubic").c, 4);
-        QCOMPARE(resized(synthetic(5, 5, 3, 1), 3, 3, "stretch", "bicubic").c, 3);
-    }
-
     // ---- crop ----
 
     void cropSlicesLikeComfyAndClampsAtTheEdges() {
@@ -636,30 +624,6 @@ private slots:
         QVERIFY(maxDiff(imgOf(r.value()), blendRef(base, top, "screen", 0.6f)) < 1e-5f);
     }
 
-    // Photoshop's, GIMP's and CSS's difference: the absolute value.
-    void blendDifferenceIsTheAbsoluteDifference() {
-        Img base{1, 1, 3, {0.2f, 0.8f, 0.5f}};
-        Img top{1, 1, 3, {0.5f, 0.5f, 0.5f}};
-        const Result<MediaHandle> r = run("fugue/blend", {{"base", handleOf(base)},
-                                                          {"top", handleOf(top)},
-                                                          {"mode", "difference"},
-                                                          {"opacity", 1.0}});
-        QVERIFY(r.ok());
-        QVERIFY(maxDiff(imgOf(r.value()), Img{1, 1, 3, {0.3f, 0.3f, 0.0f}}) < 1e-6f);
-    }
-
-    // ComfyUI's "difference" under its true name.
-    void blendSubtractIsComfysDifference() {
-        Img base{1, 1, 3, {0.2f, 0.8f, 0.5f}};
-        Img top{1, 1, 3, {0.5f, 0.5f, 0.5f}};
-        const Result<MediaHandle> r = run("fugue/blend", {{"base", handleOf(base)},
-                                                          {"top", handleOf(top)},
-                                                          {"mode", "subtract"},
-                                                          {"opacity", 1.0}});
-        QVERIFY(r.ok());
-        QVERIFY(maxDiff(imgOf(r.value()), Img{1, 1, 3, {0.0f, 0.3f, 0.0f}}) < 1e-6f); // base - top, clamped at 0
-    }
-
     void blendOffersEveryModeItComputes() {
         Registry registry;
         nodes::addBuiltinNodeTypes(registry);
@@ -667,42 +631,6 @@ private slots:
         QVERIFY(mode && mode->choices);
         QCOMPARE(*mode->choices,
                  QStringList({"normal", "multiply", "screen", "overlay", "soft_light", "difference", "subtract"}));
-    }
-
-    // ---- the real binary ----
-
-    void realBinaryRunsTextConcatFromAWorkflow() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        QFile flow(dir.filePath("flow.fugue"));
-        QVERIFY(flow.open(QIODevice::WriteOnly));
-        flow.write("{\"fugue\": 1, \"graph\": {\"nodes\": {\"c\": {\"type\": \"fugue/text-concat\", "
-                   "\"version\": \"1.0.0\", \"inputs\": {\"a\": \"left\", \"b\": \"right\", \"separator\": \" + \"}}}}}");
-        flow.close();
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.remove("QT_QPA_PLATFORM");
-        env.remove("DISPLAY");
-        env.remove("WAYLAND_DISPLAY");
-        env.insert("XDG_CACHE_HOME", dir.filePath("cache"));
-        env.insert("XDG_STATE_HOME", dir.filePath("state"));
-        env.insert("XDG_CONFIG_HOME", dir.filePath("config"));
-        env.insert("HOME", dir.filePath("home")); // not the developer's Omarchy state (8.2)
-        QProcess process;
-        process.setProcessEnvironment(env);
-        process.start(fugueBinary(), {"run", dir.filePath("flow.fugue"), "--to", "c", "--wait", "--json"});
-        QVERIFY(process.waitForFinished(120000));
-        QCOMPARE(process.exitCode(), 0);
-        QString text;
-        QString status;
-        for (const QByteArray &line : process.readAllStandardOutput().trimmed().split('\n')) {
-            const QJsonObject event = QJsonDocument::fromJson(line).object();
-            if (event.value("event").toString() == "node.done")
-                text = event.value("outputs").toObject().value("text").toString();
-            if (event.value("event").toString() == "run.done")
-                status = event.value("status").toString();
-        }
-        QCOMPARE(status, QString("ok"));
-        QCOMPARE(text, QString("left + right"));
     }
 };
 

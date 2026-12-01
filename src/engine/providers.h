@@ -89,12 +89,6 @@ std::optional<Description> rememberedPairedHelper(const ProviderInstance &instan
 // an entry remembered before builds were kept gives nothing: the build is not known (engine/helper_update.h).
 std::optional<Description> rememberedPairedHelperBuild(const ProviderInstance &instance);
 
-// Asks the paired helper (pairedHelperName of the configured instances) to describe itself: `done` gets its name when it answers,
-// empty when none is configured or it does not answer (a describe on a paired host gives up after 10 s). Called once, from the event
-// loop. `make` makes the provider (createProvider; a test gives a fake).
-void probePairedHelper(const QList<ProviderInstance> &instances, std::function<void(const QString &host)> done,
-                       std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)> make = {});
-
 // Asks every enabled paired helper to describe itself (10 s at most each, in parallel; a test gives `make`): `done` gets the descriptions
 // of those that answered, by instance name, once all have answered or given up. Each answer is remembered (rememberPairedHelper). Called
 // once, from the event loop.

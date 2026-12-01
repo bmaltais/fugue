@@ -213,13 +213,10 @@ private slots:
         QVERIFY(r.app.open());
         QTRY_VERIFY(r.byName("cropViewer"));
         QTRY_VERIFY(r.frame().width() > 0);
-        QQuickItem *viewer = r.byName("cropViewer");
-        Q_UNUSED(viewer);
         // The picture fits the face: pixels to window units is one scale, and the frame is 40 x 30 of them.
         const QRectF frame = r.frame();
         QVERIFY2(qAbs(frame.width() / frame.height() - 40.0 / 30.0) < 0.05, qPrintable(QString::number(frame.width() / frame.height())));
         const qreal scale = frame.width() / 40;
-        QVERIFY(scale > 0);
         // Its left edge is 20 pixels in from the picture's.
         QVERIFY(r.byName("cropDimLeft")->width() > 0);
         QVERIFY(qAbs(r.byName("cropDimLeft")->width() - 20 * scale) < 1.5);
@@ -238,7 +235,6 @@ private slots:
         QVERIFY(!r.byName("cropFrame"));
         // The strips are in the picture's own proportions: 100 x 60 pixels, the frame 20 in, 10 down, 40 x 30.
         const qreal scale = r.byName("cropDimTop")->width() / 100;
-        QVERIFY(scale > 0);
         QVERIFY(qAbs(r.byName("cropDimLeft")->width() - 20 * scale) < 1.5);
         QVERIFY(qAbs(r.byName("cropDimTop")->height() - 10 * scale) < 1.5);
         QVERIFY(qAbs(r.byName("cropDimRight")->width() - 40 * scale) < 1.5);

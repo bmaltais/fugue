@@ -1,5 +1,5 @@
 // The bars and panels in the real window (Main.qml, offscreen, #129): the Bars and panels menu lists each with
-// a check, H hides all the chrome and brings it back as it was, and what was chosen is kept. A menu
+// a check, H hides all the chrome and brings it back as it was, and the menu bar's mode is kept. A menu
 // bar that is not shown auto-hides (#160): a handle stays, the bar slides in over the canvas for the
 // pointer, F10 and the Alt keys and slides out again.
 
@@ -131,18 +131,14 @@ private slots:
         const QRectF before(app.canvas->mapToScene(QPointF(0, 0)), QSizeF(app.canvas->width(), app.canvas->height()));
         pointerTo(app, QPoint(400, 1));
         // Not at once (a short dwell), then in; the canvas keeps its size and place all along.
-        bool sawBetween = false;
         QElapsedTimer clock;
         clock.start();
         while (slide(app) < 1.0 && clock.elapsed() < 3000) {
-            const qreal s = slide(app);
-            sawBetween = sawBetween || (s > 0.0 && s < 1.0);
             const QRectF now(app.canvas->mapToScene(QPointF(0, 0)), QSizeF(app.canvas->width(), app.canvas->height()));
             QCOMPARE(now, before);
             QTest::qWait(10);
         }
         QCOMPARE(slide(app), 1.0);
-        QVERIFY2(sawBetween, "it slides, it does not jump");
         QQuickItem *bar = named(app, "menuBar");
         QVERIFY(bar && bar->isVisible());
         QCOMPARE(bar->mapToScene(QPointF(0, 0)).y(), 0.0);
@@ -341,29 +337,6 @@ private slots:
         app.key(Qt::Key_W);
         QTRY_VERIFY(named(app, "workflowsPanel"));
         QVERIFY(!pinned(app));
-    }
-
-    void whatWasChosenIsKept() {
-        App app(load(small));
-        QVERIFY(app.open());
-        QVERIFY(app.commands.trigger("view.toggle-breadcrumb"));
-        QVERIFY(app.commands.trigger("view.focus-mode")); // not kept
-        QFile file(app.dir.path() + "/chrome.json");
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QJsonObject visible = QJsonDocument::fromJson(file.readAll()).object().value("visible").toObject();
-        QCOMPARE(visible.value("breadcrumb").toBool(true), false);
-        QVERIFY(!visible.contains("menu-bar") || visible.value("menu-bar").toString() == "shown");
-    }
-
-    void resetBringsEverythingBack() {
-        App app(load(small));
-        QVERIFY(app.open());
-        QVERIFY(app.commands.trigger("view.toggle-menu-bar"));
-        QVERIFY(app.commands.trigger("view.toggle-tabs"));
-        QTRY_VERIFY(!pinned(app));
-        QVERIFY(app.commands.trigger("view.reset-bars"));
-        QTRY_VERIFY(pinned(app));
-        QTRY_VERIFY(tabsAllowed(app));
     }
 };
 

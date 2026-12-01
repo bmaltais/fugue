@@ -141,7 +141,6 @@ public:
     size_t undoSteps() const { return m_undo.size(); }
     size_t redoSteps() const { return m_redo.size(); }
     size_t undoBytes() const { return m_undoBytes; }  // what the undo steps hold
-    size_t redoBytes() const { return m_redoBytes; }
     void forgetHistory();
 
     // Counts the steps ever committed (an undo or redo does not count): a layer list that orders steps of
@@ -210,7 +209,6 @@ private:
     std::vector<Step> m_undo;
     std::vector<Step> m_redo;
     size_t m_undoBytes = 0;
-    size_t m_redoBytes = 0;
     Step m_pending;
     IRect m_from;
     bool m_stepOpen = false;

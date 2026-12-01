@@ -371,33 +371,6 @@ void CanvasHistory::compare(const QString &a, const QString &b) {
     emit compareChanged();
 }
 
-bool CanvasHistory::accept(const QString &revision) {
-    const Result<canvas::Accepted> done = store().accept(m_canvas, revision);
-    if (!done) {
-        fail(done.errors());
-        return false;
-    }
-    if (!done->moved) {
-        fail({makeError(QStringLiteral("canvas_head_moved"), tr("The canvas changed meanwhile; nothing was changed."), tr("Look at it again and accept once more."))});
-        reload();
-        return false;
-    }
-    m_a.clear();
-    m_b.clear();
-    reload();
-    return true;
-}
-
-bool CanvasHistory::drop(const QString &revision) {
-    const Result<canvas::Revision> dropped = store().drop(m_canvas, revision);
-    if (!dropped) {
-        fail(dropped.errors());
-        return false;
-    }
-    reload();
-    return true;
-}
-
 void CanvasHistory::useCanvas(const QString &id) {
     emit storeChanged();
     setCanvasId(id);

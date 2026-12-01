@@ -73,17 +73,4 @@ QSizeF ViewRegistry::minimumSize(const QString &id) const {
     return type ? type->minimum : kPlaceholderMinimum;
 }
 
-QString ViewRegistry::multiplicity(const QString &id) const {
-    const ViewType *type = find(id);
-    switch (type ? type->multiplicity : Multiplicity::Many) {
-    case Multiplicity::OnePerTarget:
-        return QStringLiteral("one-per-target");
-    case Multiplicity::OnePerWindow:
-        return QStringLiteral("one-per-window");
-    case Multiplicity::Many:
-        break;
-    }
-    return QStringLiteral("many");
-}
-
 } // namespace fugue

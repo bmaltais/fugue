@@ -105,21 +105,6 @@ private slots:
         QCOMPARE(exportRevisionAsPsd(other, back->id, back->head, options)->bytes, out->bytes);
     }
 
-    void writeAGroupedFileForAnotherReader() {
-        // FUGUE_PSD_SCRATCH=<folder>: grouped.psd for the psd-tools check in docs/psd-research.md. Without it the test does nothing.
-        const QString folder = qEnvironmentVariable("FUGUE_PSD_SCRATCH");
-        if (folder.isEmpty())
-            QSKIP("FUGUE_PSD_SCRATCH is not set");
-        CanvasStore store(m_dir.filePath("w"));
-        QString head;
-        const Result<CanvasInfo> made = groupedCanvas(store, &head);
-        PictureExport options;
-        options.format = "psd";
-        QFile f(QDir(folder).filePath("grouped.psd"));
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write(exportRevisionAsPsd(store, made->id, head, options)->bytes);
-    }
-
     void aCanvasWithoutGroupsIsTheDocumentPath() {
         CanvasStore store(m_dir.filePath("c"));
         PaintDocument d(8, 8);
@@ -147,32 +132,17 @@ private slots:
         QCOMPARE(out->notes.size(), 1);
     }
 
-    void aGroupFugueCannotKeepIsFlattenedAndSaid() {
-        // a PSD whose group holds a clipped layer: flattened into the level below, with a warning, still ONE revision
-        CanvasStore store(m_dir.filePath("e"));
-        QString head;
-        const Result<CanvasInfo> made = groupedCanvas(store, &head);
+    void aGroupThatHoldsNothingIsDroppedWithAWarning() {
         PsdImage image;
         image.width = 20, image.height = 12;
-        PsdLayer inner;
-        inner.info.name = "Inside";
-        inner.pixels = solid(20, 12, {5, 6, 7, 255});
         PsdLayer group;
         group.group = true;
         group.info.name = "Folder";
-        group.children.push_back(inner);
         image.layers.push_back(group);
-        image.merged = inner.pixels;
+        image.merged = solid(20, 12, {5, 6, 7, 255});
         const Result<PsdExported> bytes = paintToPsd(image);
         QVERIFY(bytes);
-        const Result<PsdImported> kept = paintFromPsdSettled(bytes->bytes);
-        QVERIFY(kept);
-        QCOMPARE(kept->layers.size(), size_t(1));
-        QVERIFY(kept->layers[0].group); // a plain group is kept
-        // a group that holds nothing is dropped with a warning
-        PsdImage empty = image;
-        empty.layers[0].children.clear();
-        const Result<PsdImported> none = paintFromPsdSettled(paintToPsd(empty)->bytes);
+        const Result<PsdImported> none = paintFromPsdSettled(bytes->bytes);
         QVERIFY(none);
         QVERIFY(none->layers.empty());
         QCOMPARE(none.warnings().size(), 1);

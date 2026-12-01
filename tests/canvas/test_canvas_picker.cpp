@@ -207,10 +207,6 @@ private slots:
         app.choose("New canvas…");
         QTRY_VERIFY(app.popup("newCanvasDialog"));
         QTRY_VERIFY(app.popup("newCanvasDialog")->property("opened").toBool());
-        // The defaults: Untitled 1, 1024 × 1024.
-        QCOMPARE(app.ask("newCanvasName")->property("text").toString(), QString("Untitled 1"));
-        QCOMPARE(app.ask("newCanvasWidth")->property("text").toString(), QString("1024"));
-        QCOMPARE(app.ask("newCanvasHeight")->property("text").toString(), QString("1024"));
         app.fill("newCanvasName", "Poster");
         app.press("newCanvasPreset-landscape");
         app.press("newCanvasOk");

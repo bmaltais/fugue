@@ -1,9 +1,8 @@
 // Prompt syntax highlighting (#715 slice 4, spec 6.1 `syntax`, 6.2): the spans the scan finds in a Dynamic Prompt template and a Text
 // Template, the first problem it names, the colours' contrast on the well in every theme, and the highlighter on a document: the
-// formats drawn, the blocks drawn again when a far brace changes them, and how fast a 64 KB prompt types.
+// formats drawn, the blocks drawn again when a far brace changes them, and how little a key in a 64 KB prompt draws.
 
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -213,41 +212,43 @@ private slots:
         QTRY_VERIFY(!problemUnderline(0));
     }
 
-    // Typing in a 64 KB prompt: one key re-scans the text and draws the block it is in. The numbers are printed for the record; the bound is
-    // generous so a slow machine does not fail it, and still catches a scan that grew with the number of blocks drawn.
-    void aKeyInA64KbPromptIsFast() {
+    // Typing in a 64 KB prompt (about 800 lines): one key draws the block it is in and at most a few more. Counted, not timed.
+    void aKeyInA64KbPromptDrawsOnlyItsOwnBlocks() {
+        struct Counted : PromptHighlight {
+            int drawn = 0;
+            void highlightBlock(const QString &block) override {
+                ++drawn;
+                PromptHighlight::highlightBlock(block);
+            }
+        };
         QString text;
         while (text.size() < 64 * 1024)
             text += "a {red|green|blue|{2$$ big|small}} cat, __colours__ ${v=x} 0.5::weighted # note\n";
         QTextDocument document;
         document.setPlainText(text);
-        PromptHighlight highlight;
+        document.documentLayout(); // a document with no layout tells the highlighter of no edit
+        Counted highlight;
         highlight.setProperty("accent", QColor("#ff0000"));
         highlight.setProperty("label", QColor("#00ff00"));
         highlight.setProperty("role", QColor("#0000ff"));
         highlight.setProperty("error", QColor("#ff00ff"));
         highlight.setProperty("well", QColor("#000000"));
         highlight.setDocument(&document);
-        QElapsedTimer timer;
-        timer.start();
         highlight.setSyntax("dynamic-prompt");
         highlight.rehighlight();
-        const qint64 whole = timer.elapsed();
+        for (int i = 0; i < 3; ++i) // what setDocument and the first scan queued: the whole document, drawn once more
+            QCoreApplication::processEvents();
+        QVERIFY(highlight.drawn >= document.blockCount());
+        highlight.drawn = 0;
         QTextCursor cursor(&document);
         cursor.setPosition(document.characterCount() / 2);
-        timer.restart();
         for (int i = 0; i < 20; ++i) {
             cursor.insertText("x");
             QCoreApplication::processEvents(); // the highlighter draws the changed block, and the other blocks are checked
         }
-        const double perKey = timer.nsecsElapsed() / 20.0 / 1e6;
-        timer.restart();
+        QVERIFY2(highlight.drawn >= 20 && highlight.drawn <= 80, qPrintable(QString::number(highlight.drawn)));
         const QString problem = promptProblem(PromptSyntax::DynamicPrompt, document.toPlainText());
-        const qint64 parse = timer.elapsed();
-        qInfo().nospace() << "64 KB prompt (" << document.blockCount() << " lines): all drawn " << whole << " ms, one key " << perKey
-                          << " ms, the problem check " << parse << " ms";
-        QVERIFY(problem.isEmpty());
-        QVERIFY2(perKey < 30, qPrintable(QString::number(perKey)));
+        QVERIFY2(problem.isEmpty(), qPrintable(problem));
     }
 };
 

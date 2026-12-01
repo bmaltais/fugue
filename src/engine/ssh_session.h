@@ -10,7 +10,7 @@
 // The remote script (sshScript) is sent on ssh's stdin, never in argv: it writes a fresh per-session key to a 0600 file, starts
 // `<helper> --serve-http --listen 127.0.0.1 --port <port> --key-file <file> ...` and ends the helper when stdin closes (Fugue ends, ssh
 // dies, the session is stopped). The local end is a Unix socket (mode 0600, in a 0700 folder of the runtime directory), spoken to with
-// Qt's `unix+http` scheme (tests/engine/test_unix_http.cpp): no TCP port another user could take. Fugue sends nothing to it before
+// Qt's `unix+http` scheme (tests/engine/test_unix_http.cpp proves only that no proxy is used): no TCP port another user could take. Fugue sends nothing to it before
 // the helper has printed its serving line, which it prints only after its bind succeeded.
 //
 // One SshSession per host (by its settings) per process, shared by every provider of that host, whatever thread it is on. It lives

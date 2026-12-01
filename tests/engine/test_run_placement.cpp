@@ -288,35 +288,14 @@ private slots:
         QVERIFY(placementRefusals(check).isEmpty());
     }
 
-    // --- the targets a node's menu lists ---
-
-    void aTextNodeListsServersAndCloudTextOnlyNotTheHelper() {
-        const QList<Candidate> all{candidate("This machine", "omarchy", {}, {"text.generate", "image.generate"}),
-                                   candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"latent.sample", "image.restore"}),
-                                   candidate("Pod", "runpod", "http://pod.example:8787", {"image.restore"}),
-                                   candidate("fal", "fal", "https://fal.run", {"image.generate", "image.restore"})};
-        QStringList names;
-        for (const RunTarget &target : nodeTargets(all, "text.generate"))
-            names << target.name;
-        QCOMPARE(names, (QStringList{"", "This machine"}));
-    }
-
-    void aRestoreNodeListsTheHelperPodsAndCloudThatOfferIt() {
-        const QList<Candidate> all{candidate("This machine", "omarchy", {}, {"text.generate"}),
-                                   candidate("Fugue helper", "fugue-helper", {}, {"image.restore"}),
-                                   candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"image.restore"}),
-                                   candidate("Pod", "runpod", {}, {}, false), // no pod up: it says what a helper serves
-                                   candidate("fal", "fal", "https://fal.run", {"image.restore"})};
-        QStringList names;
-        for (const RunTarget &target : nodeTargets(all, "image.restore"))
-            names << target.name + ":" + target.kind + ":" + target.state;
-        QCOMPARE(names, (QStringList{":auto:unknown", "Fugue helper:local:ready", "gx10:host:ready", "Pod:runpod:not_running", "fal:cloud:ready"}));
-    }
+    // --- the targets a menu lists ---
 
     void aDisabledInstanceIsNotATarget() {
         Candidate off = candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"image.restore"});
         off.instance.enabled = false;
-        QCOMPARE(nodeTargets({off}, "image.restore").size(), 1); // Automatic only
+        QVERIFY(!canRunCapability(off, "image.restore"));
+        off.instance.enabled = true;
+        QVERIFY(canRunCapability(off, "image.restore"));
     }
 
     void theWorkflowListsLocalAndHelperHostsOnly() {
@@ -330,24 +309,6 @@ private slots:
     }
 
     // --- pins ---
-
-    void aSelectionPinsTheNodesTheTargetCanRunAndSaysTheRest() {
-        Document document;
-        for (const char *id : {"a", "b", "c"}) {
-            Node n;
-            n.type = QStringLiteral("t");
-            document.graph.nodes.insert(id, n);
-        }
-        const QList<Candidate> all{candidate("gx10", "fugue-helper", "http://gx10.example:8787", {"image.restore"})};
-        const CapabilitiesOf capabilities = [](const QString &id) {
-            return id == QLatin1String("c") ? QList<QStringList>{{"text.generate"}} : QList<QStringList>{{"image.restore"}};
-        };
-        const PinOutcome outcome = pinNodes(document, {"a", "b", "c"}, "gx10", all, capabilities);
-        QCOMPARE(outcome.pinned, (QStringList{"a", "b"}));
-        QCOMPARE(outcome.refused, (QStringList{"c"}));
-        QCOMPARE(document.graph.nodes.value("a").provider, QStringLiteral("gx10"));
-        QVERIFY(document.graph.nodes.value("c").provider.isEmpty());
-    }
 
     void followingTheWorkflowClearsThePinAndThePersonsPinHasNoMarker() {
         Document document;

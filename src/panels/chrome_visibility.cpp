@@ -35,12 +35,6 @@ void ChromeVisibility::setAutoHide(const QString &id) {
     m_autoHide.insert(id);
 }
 
-QString ChromeVisibility::mode(const QString &id) const {
-    if (!m_wanted.contains(id))
-        return {};
-    return m_wanted.value(id) ? QStringLiteral("shown") : QStringLiteral("auto-hide");
-}
-
 void ChromeVisibility::seed(const QString &id, bool shown) {
     if (m_wanted.contains(id) && !m_stored.contains(id))
         m_wanted[id] = shown;
@@ -124,8 +118,6 @@ void ChromeVisibility::setVisible(const QString &id, bool visible) {
             }
         },
         true);
-    if (!visible)
-        emit hiddenByRequest(id);
 }
 
 void ChromeVisibility::setFocusMode(bool on) {

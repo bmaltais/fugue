@@ -240,15 +240,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(helper->pid(), qint64(0), 400); // gone as the job ended, well before a 500 ms tick would matter
     }
 
-    void aHelperWithoutAProbeOrWithOneThatSaysNoIsUnchanged() {
-        auto helper = provider(60);
-        helper->setYieldProbe([] { return false; });
-        QCOMPARE(run(*helper, encode()).state, QStringLiteral("done"));
-        const qint64 pid = helper->pid();
-        QTest::qWait(1200);
-        QCOMPARE(helper->pid(), pid);
-    }
-
     void theIdleTimeoutMayBeTextAsTheSettingsPageStoresIt() {
         auto helper = provider(QStringLiteral("0.2"));
         QCOMPARE(run(*helper, encode()).state, QStringLiteral("done"));

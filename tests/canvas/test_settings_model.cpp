@@ -283,19 +283,6 @@ private slots:
         QVERIFY(!readJsonObject(settingsFile()).value().contains("restore_tabs"));
     }
 
-    // The hover magnifier (#123): off by default, on when set, and back to off takes the key out.
-    void theHoverMagnifierIsOffByDefaultAndPersists() {
-        SettingsModel model;
-        QVERIFY(!model.hoverMagnifier());
-        QCOMPARE(model.set("hover_magnifier", true), QString());
-        QVERIFY(model.hoverMagnifier());
-        QVERIFY(SettingsModel().hoverMagnifier());
-        QVERIFY(!model.set("hover_magnifier", "yes").isEmpty());
-        QVERIFY(model.hoverMagnifier());
-        QCOMPARE(model.set("hover_magnifier", false), QString());
-        QVERIFY(!readJsonObject(settingsFile()).value().contains("hover_magnifier"));
-    }
-
     // The Corners slider and "follow Omarchy" (#467, #63) reach the Theme at once: 8 px by default, the slider's factor, or
     // Omarchy's rounding as the base; Reset leaves the option.
     void theCornersApplyLive() {
@@ -316,6 +303,10 @@ private slots:
         QCOMPARE(theme.look()->property("corner").toInt(), 8);
         QVERIFY(!readSettings(settingsFile()).document.contains("look_corners_omarchy")); // the default leaves the file
         QVERIFY(!model.set("look_corners_omarchy", "yes").isEmpty());
+        QCOMPARE(model.set("hover_magnifier", true), QString());
+        QVERIFY(!model.set("hover_magnifier", "yes").isEmpty());
+        QCOMPARE(model.set("hover_magnifier", false), QString());
+        QVERIFY(!readSettings(settingsFile()).document.contains("hover_magnifier"));
     }
 
     // The six sliders reach the Theme's look live; the presets set all six, a slider move after one reads Custom, and the defaults are Calm.
@@ -388,8 +379,7 @@ private slots:
 
     void anHttpProviderCanBeAddedWithItsSettings() {
         SettingsModel model;
-        QVERIFY(model.providerTypes().contains("http"));
-        QCOMPARE(model.addProvider("http"), QString());
+        QCOMPARE(model.addPreset("local-openai"), QString());
         const int added = model.providers().size() - 1;
         QStringList names;
         for (const QVariant &field : model.providers().at(added).toMap().value("fields").toList())
@@ -437,7 +427,6 @@ private slots:
         });
 
         SettingsModel model;
-        QVERIFY(model.providerTypes().contains("ssh"));
         QVERIFY(providerPresetById("ssh-host").needsAddress);
         QCOMPARE(model.addPreset("ssh-host"), QString());
         QCOMPARE(model.addPreset("ssh-host"), QString()); // any number of them, each with its own name
@@ -597,8 +586,7 @@ private slots:
 
     void aHelperProviderCanBeAddedWithItsIdleTimeout() {
         SettingsModel model;
-        QVERIFY(model.providerTypes().contains("fugue-helper"));
-        QCOMPARE(model.addProvider("fugue-helper"), QString());
+        QCOMPARE(model.addPreset("fugue-helper-host"), QString());
         const int added = model.providers().size() - 1;
         const QVariantList fields = model.providers().at(added).toMap().value("fields").toList();
         QCOMPARE(fields.size(), 1);
@@ -612,7 +600,7 @@ private slots:
 
     void aProviderChangeWritesEveryInstanceOwnerOnly() {
         SettingsModel model;
-        QCOMPARE(model.addProvider("omarchy"), QString());
+        QCOMPARE(model.addPreset("omarchy-host"), QString());
         const int added = model.providers().size() - 1;
         QCOMPARE(model.setProviderField(added, "name", "Studio box"), QString());
         QCOMPARE(model.setProviderField(added, "address", "https://studio.example.ts.net"), QString());
@@ -666,19 +654,18 @@ private slots:
 
     void badProviderChangesAreRefused() {
         SettingsModel model;
-        QCOMPARE(model.addProvider("omarchy"), QString());
+        QCOMPARE(model.addPreset("omarchy-host"), QString());
         const int added = model.providers().size() - 1;
         QVERIFY(!model.setProviderField(added, "name", "This machine").isEmpty()); // taken
         QVERIFY(!model.setProviderField(added, "name", " ").isEmpty());
         QVERIFY(!model.setProviderField(added, "address", "not a url").isEmpty());
         QVERIFY(!model.setProviderField(added, "address", "ftp://host").isEmpty());
         QVERIFY(!model.setProviderField(99, "name", "X").isEmpty());
-        QVERIFY(!model.addProvider("no-such-module").isEmpty());
     }
 
     void providersAreReorderedAndRemoved() {
         SettingsModel model;
-        QCOMPARE(model.addProvider("omarchy"), QString());
+        QCOMPARE(model.addPreset("omarchy-host"), QString());
         const int added = model.providers().size() - 1;
         const QString name = model.providers().at(added).toMap().value("name").toString();
         QCOMPARE(model.moveProvider(added, 0), QString());
@@ -692,7 +679,7 @@ private slots:
         SettingsModel model;
         QVERIFY(!model.providersProblem().isEmpty());
         QVERIFY(!model.setProviderField(0, "name", "X").isEmpty());
-        QVERIFY(!model.addProvider("omarchy").isEmpty());
+        QVERIFY(!model.addPreset("omarchy-host").isEmpty());
         QFile file(providersFile());
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("{broken"));
@@ -767,17 +754,6 @@ private slots:
             }
             QVERIFY(p.needsAddress == p.address.isEmpty() || p.type == "fal" || p.type == "gemini" || p.type == "replicate" || p.type == "cloudflare" || p.type == "runpod");
         }
-        QVERIFY(ids.contains("fal"));
-        QVERIFY(ids.contains("gemini"));
-        QCOMPARE(providerPresetById("gemini").address, QString()); // the gemini type's own default
-        QCOMPARE(providerPresetById("gemini").keyUrl, QStringLiteral("https://aistudio.google.com/apikey"));
-        QVERIFY(ids.contains("replicate"));
-        QCOMPARE(providerPresetById("replicate").type, QStringLiteral("replicate"));
-        QCOMPARE(providerPresetById("replicate").address, QString()); // the replicate type's own default
-        QCOMPARE(providerPresetById("replicate").keyUrl, QStringLiteral("https://replicate.com/account/api-tokens"));
-        QCOMPARE(providerPresetById("fal").address, QString()); // the fal type's own default
-        QVERIFY(ids.contains("cloudflare"));
-        QCOMPARE(providerPresetById("cloudflare").address, QString()); // the cloudflare type's own default
         QVERIFY(providerPresetById("nope").id.isEmpty());
     }
 
@@ -878,8 +854,8 @@ private slots:
     // person's networks is a cloud service and needs a key.
     void placementAndKeyFollowTheEngine() {
         SettingsModel model;
-        QCOMPARE(model.addProvider("fugue-helper"), QString());
-        QCOMPARE(model.addProvider("http"), QString());
+        QCOMPARE(model.addPreset("fugue-helper-host"), QString());
+        QCOMPARE(model.addPreset("local-openai"), QString());
         const int helper = model.providers().size() - 2;
         QVariantMap built = model.providers().at(helper).toMap();
         QCOMPARE(built.value("placement").toString(), QStringLiteral("machine"));

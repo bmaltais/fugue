@@ -124,13 +124,6 @@ private slots:
         }
     }
 
-    void onDiskOrderIsTheCanonicalOrder() {
-        // Spec 4.6: the on-disk form sorts keys the same way.
-        const QJsonObject value{{QString::fromUtf16(u"\ufb33"), 1},
-                                {QString::fromUtf16(u"\U0001F600"), 2}};
-        QCOMPARE(writeJson(value), QByteArray("{\n  \"\xf0\x9f\x98\x80\": 2,\n  \"\xef\xac\xb3\": 1\n}\n"));
-    }
-
     // Qt orders the keys of an object it parsed differently from one built by insertion
     // when a key at U+E000 or above meets one outside the basic plane, so the on-disk form
     // must sort for itself. The same document, however it was made, is the same bytes.

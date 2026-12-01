@@ -137,15 +137,6 @@ CompiledGraph compiled(const Document &document, const Registry &registry) {
     return *made;
 }
 
-QString dump(const QMap<QString, QString> &pins, const QMap<QString, QStringList> &readers) {
-    QStringList lines;
-    for (auto pin = pins.cbegin(); pin != pins.cend(); ++pin)
-        lines << QStringLiteral("pin %1 -> %2").arg(pin.key(), pin.value());
-    for (auto reader = readers.cbegin(); reader != readers.cend(); ++reader)
-        lines << QStringLiteral("readers %1 -> [%2]").arg(reader.key().left(16), reader.value().join(QStringLiteral("|")));
-    return lines.join('\n');
-}
-
 // What the run service does before a run (run_service.cpp, askRemote): the check, the needs the pod lacks (it has nothing), and the plan.
 struct Planned {
     GraphCheck check;
@@ -164,7 +155,6 @@ Planned plan(Rig &rig, const Document &document, const QString &templateName) {
     made.check = checkGraph(graph, rig.environment(), options);
     made.readers = modelReaders(graph, rig.registry, made.check.pins, made.check.states);
     made.needs = hostModelNeeds(graph, rig.registry, made.check.pins);
-    qInfo().noquote() << dump(made.check.pins, made.readers);
     QList<HostModelNeed> lacking;
     made.refused = preRunRefusals(graph, made.check, rig.registry, {}, [](const QString &, const QJsonObject &) { return HostHas::Lacks; }, {},
                                   nullptr, nullptr, &lacking);

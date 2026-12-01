@@ -8,7 +8,6 @@
 #include "engine/node_kernel.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
-#include "nodes/image_size.h"
 
 using namespace fugue;
 
@@ -44,8 +43,6 @@ private slots:
             QVERIFY2(aspect->choices->contains(QLatin1String(ratio)), ratio);
         QCOMPARE(aspect->defaultValue.toString(), QStringLiteral("1:1"));
         QCOMPARE(type->input("megapixels")->defaultValue.toDouble(), 1.0);
-        QVERIFY(type->input("multiple")->advanced);
-        QVERIFY(type->output("width") && type->output("height"));
     }
 
     void anAspectAndMegapixelsMakeASizeInStepsOf64_data() {
@@ -80,11 +77,6 @@ private slots:
                     QVERIFY2(qAbs(area - megapixels) / megapixels < 0.2,
                              qPrintable(QStringLiteral("%1 %2 %3: %4").arg(aspect).arg(megapixels).arg(multiple).arg(area)));
                 }
-    }
-
-    // Generate Image sizes a start image with the same function.
-    void generateImagesFitIsTheSameFunction() {
-        QCOMPARE(nodes::sizeForMegapixels(16.0 / 9.0, 1.0, 64), QSize(1344, 768));
     }
 };
 

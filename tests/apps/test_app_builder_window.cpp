@@ -1,15 +1,12 @@
 // The app builder in the real window (#393, Main.qml, offscreen): Make app… opens the dialog, and the keyboard alone makes an app
 // (Tab through the fields, the lists add inputs and outputs, Alt+Up moves a row, Enter in a field applies, Escape cancels); the
 // click-to-expose mode takes a click on an input row of the canvas and ends with Escape; Apply and open shows the App view. The
-// store's rules are test_app_builder. With FUGUE_BUILDER_SHOTS=<dir> (and FUGUE_SHOT_THEME, FUGUE_SHOT_LOOK="preset=flat",
-// FUGUE_SHOT_TAG) a last test saves the builder, a canvas in click mode and the Edit app dialog as pictures.
+// store's rules are test_app_builder.
 
-#include <QDir>
 #include <QQuickStyle>
 #include <QtTest>
 
 #include "../canvas/canvas_app.h"
-#include "../window_grab.h"
 #include "apps/app_builder.h"
 #include "apps/app_shelf.h"
 #include "apps/app_window.h"
@@ -301,58 +298,6 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // FUGUE_BUILDER_SHOTS=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_LOOK="preset=flat"] [FUGUE_SHOT_TAG=<tag>]
-    void screenshots() {
-        const QString out = qEnvironmentVariable("FUGUE_BUILDER_SHOTS");
-        if (out.isEmpty())
-            QSKIP("Set FUGUE_BUILDER_SHOTS to a folder to write the pictures there.");
-        QDir().mkpath(out);
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("shot"));
-        App app(load(workflow), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
-        Rig rig(app);
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        app.window->resize(1888, 971);
-        QTest::qWait(300);
-        const auto save = [&](const QString &what) {
-            QTest::qWait(450);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/%2-%3.png").arg(out, tag, what)));
-        };
-        QTest::mouseMove(app.window, QPoint(40, 600));
-        QVERIFY(app.commands.trigger("app.make"));
-        QTRY_VERIFY(dialogOpen(app));
-        AppBuilder *builder = app.model.appBuilder();
-        builder->setTitle("Restyle a portrait");
-        builder->setDescription("Paints a picture in the style you describe.");
-        QVERIFY(builder->exposeInput("load", "file"));
-        QVERIFY(builder->exposeInput("encode", "prompt"));
-        QVERIFY(builder->editInput("prompt", {{"label", "What is in the picture"}}));
-        QVERIFY(builder->exposeInput("sample", "steps"));
-        QVERIFY(builder->editInput("steps", {{"label", "Passes"}, {"min", "1"}, {"max", "8"}}));
-        QVERIFY(builder->exposeInput("sample", "seed"));
-        QVERIFY(builder->editInput("seed", {{"advanced", true}}));
-        QVERIFY(builder->addOutput("save"));
-        QVERIFY(builder->setOutputLabel("save", "Picture"));
-        save("builder");
-        click(app, "builderPick");
-        QTRY_VERIFY(!dialogOpen(app));
-        QTest::mouseMove(app.window, app.screen(app.model.inputRowRect("sample", "steps").center().x(), app.model.inputRowRect("sample", "steps").center().y()));
-        save("picking");
-        QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(dialogOpen(app));
-        click(app, "builderApply");
-        QTRY_VERIFY(!dialogOpen(app));
-        QVERIFY(app.commands.trigger("app.edit"));
-        QTRY_VERIFY(dialogOpen(app));
-        save("edit");
-        QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(!dialogOpen(app));
-        qDeleteAll(app.engine.rootObjects());
-    }
 };
 
 QTEST_MAIN(TestAppBuilderWindow)

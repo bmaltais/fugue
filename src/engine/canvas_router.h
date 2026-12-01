@@ -53,7 +53,7 @@ struct RouteInput {
     std::optional<double> strength;
 };
 
-// The numbers the router works with. The defaults are the benchmark's (docs/inpaint-outpaint-research.md).
+// The numbers the router works with (constants: no caller sets them). The defaults are the benchmark's (docs/inpaint-outpaint-research.md).
 struct RouteTuning {
     int minSelectedPixels = 64;          // below this the selection is empty (mask_empty)
     double refineCoverage = 0.9;         // a selection this large of the canvas, with a prompt, refines
@@ -83,6 +83,6 @@ struct Route {
     std::vector<std::string> reasons;
 };
 
-Route routeAction(const RouteInput &input, const RouteTuning &tuning = {});
+Route routeAction(const RouteInput &input);
 
 } // namespace fugue::canvas

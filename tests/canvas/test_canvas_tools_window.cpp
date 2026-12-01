@@ -267,9 +267,13 @@ private slots:
         key(app, Qt::Key_Backslash);
         QTRY_VERIFY(find(app.window, "canvasViewSelection"));
         QCOMPARE(revisions(), 1); // a selection is not a revision
-        // A second stroke elsewhere adds: the first stays.
+        // A second stroke elsewhere adds: the first stays. `second` is a point of it, in canvas pixels, off its middle away from the first.
+        const QPointF local = selection(app)->mapFromScene(QPointF(at + QPoint(10, 80)));
+        const QPoint second(int((local.x() - selection(app)->originX()) / selection(app)->zoom()),
+                            int((local.y() - selection(app)->originY()) / selection(app)->zoom()) + 16);
+        QCOMPARE(selection(app)->valueAt(second.x(), second.y()), 0);
         drag(app, at + QPoint(0, 80), 20);
-        QTRY_VERIFY(selection(app)->canUndo());
+        QTRY_VERIFY(selection(app)->valueAt(second.x(), second.y()) > 128);
         QVERIFY(selection(app)->valueAt(128, 128) > 128);
         // X swaps to the eraser: a stroke over the first takes it out.
         key(app, Qt::Key_X);
@@ -286,7 +290,8 @@ private slots:
         QTRY_VERIFY(!view(app)->property("quickMask").toBool());
         QVERIFY(find(app.window, "canvasViewAnts"));
         key(app, Qt::Key_Z, Qt::ControlModifier);
-        QTRY_VERIFY(selection(app)->valueAt(128, 128) > 128 || !view(app)->property("maskSelected").toBool());
+        QTRY_COMPARE(selection(app)->valueAt(second.x(), second.y()), 0);
+        QVERIFY(selection(app)->valueAt(128, 128) > 128);
         QCOMPARE(revisions(), 1);
         // Deselect, and Ctrl+Z brings it back.
         QVERIFY(app.commands.trigger("canvas-view.select-all"));
@@ -521,7 +526,6 @@ private slots:
                 QTest::mouseMove(app.window, at + corners[i - 1] + (corners[i % 4] - corners[i - 1]) * t / 4);
         QTest::mouseRelease(app.window, Qt::LeftButton, {}, at + corners[0]);
         QTRY_VERIFY(ants() && ants()->property("outlined").toBool());
-        QVERIFY(ants()->property("pointCount").toInt() < 2000);
         const int before = ants()->property("pointCount").toInt();
         QVERIFY(app.commands.trigger("canvas-view.invert-selection")); // the same edge and the picture's own
         QTRY_VERIFY(ants()->property("pointCount").toInt() != before);

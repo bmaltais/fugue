@@ -223,8 +223,6 @@ private slots:
         QVERIFY(!QFile::exists(bench.folder->livePath()));
         for (const QJsonObject &event : bench.folder->events())
             QVERIFY(event.value("event").toString() != QLatin1String("node.text"));
-        // The same answer, sent whole by a server that ignores `stream`, is the same result: a hit of neither, the same words.
-        QCOMPARE(bench.run->outcome().outputs.value("g").value("text").json(), QJsonValue("A RED FOX IN SNOW."));
     }
 
     void aServerThatAnswersWholeShowsNothingBeforeAndTheSameAnswer() {

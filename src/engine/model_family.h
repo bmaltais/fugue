@@ -27,7 +27,4 @@ QStringList modelFamilies(const QJsonArray &models);
 // An inpaint, pix2pix or tiny variant is its base family's. A name with no entry is returned as the engine wrote it.
 QString engineFamilyName(const QString &engineName);
 
-// Every family name the table knows, in its order: what a filter may offer before any model is seen.
-QStringList knownModelFamilies();
-
 } // namespace fugue

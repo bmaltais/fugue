@@ -294,6 +294,8 @@ private slots:
         const Errors errors = runToEnd(download);
         QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString() : errors.first().message));
         QCOMPARE(readFile(m_root.filePath("loras/m.safetensors")), bytes);
+        for (const HttpRequest &request : m_server->requests())
+            QCOMPARE(request.headers.value("range"), "bytes=" + QByteArray::number(bytes.size()) + '-');
     }
 
     void aServerThatIgnoresTheRangeStartsThePartOver() {

@@ -93,7 +93,6 @@ private slots:
                                 model("fugue/diffusion-model", "flux-2-klein-9b-Q4.gguf"),
                                 model("fugue/seedvr2-model", "seedvr2.safetensors")};
         QCOMPARE(modelFamilies(models), (QStringList{"FLUX.2 Klein 9B", "SeedVR2"}));
-        QVERIFY(knownModelFamilies().contains("Z-Image"));
     }
 };
 

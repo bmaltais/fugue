@@ -428,16 +428,6 @@ bool PaintDocument::setLayerMask(int id, const MaskPaint &mask) {
     return true;
 }
 
-bool PaintDocument::removeLayerMask(int id) {
-    Layer *l = find(id);
-    if (!l || !l->info.hasMask)
-        return false;
-    l->mask.reset();
-    l->info.hasMask = false;
-    l->info.maskEnabled = true;
-    return true;
-}
-
 bool PaintDocument::setMaskEnabled(int id, bool enabled) {
     Layer *l = find(id);
     if (!l || !l->info.hasMask)

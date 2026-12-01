@@ -593,21 +593,6 @@ private slots:
         QCOMPARE(t.at("b").topLeft(), s.at("b").topLeft()); // the one with the most wires stays put
     }
 
-    void sizesComeFromTheNodesNotFromConstants() {
-        // The same graph at a larger font: the columns are as wide as the widest node, the rows as tall.
-        for (const qreal scale : {1.0, 1.3}) {
-            Scene s;
-            s.node("a", 0, 0, 200 * scale, 100 * scale);
-            s.node("b", 0, 0, 260 * scale, 140 * scale);
-            s.node("c", 0, 0, 220 * scale, 90 * scale);
-            s.node("d", 0, 0, 200 * scale, 100 * scale);
-            s.link("a", "c");
-            s.link("b", "c");
-            s.link("c", "d");
-            checkLayout(s.after(s.run()));
-        }
-    }
-
     void nothingToDoMovesNothing() {
         Scene s;
         QVERIFY(s.run().moves.isEmpty());
@@ -699,13 +684,6 @@ private slots:
             const qint64 bound = mostSteps(s);
             QVERIFY(r.steps > 0);
             QVERIFY2(r.steps <= bound, qPrintable(QString("%1 nodes: %2 steps, the bound is %3").arg(n).arg(r.steps).arg(bound)));
-            if (qEnvironmentVariableIsSet("FUGUE_TIDY_TIMES")) {
-                QElapsedTimer timer;
-                timer.start();
-                for (int k = 0; k < 10; ++k)
-                    s.run();
-                qInfo("%s, %d nodes: %lld steps, the bound is %lld, %.1f ms", qPrintable(shape), n, r.steps, bound, double(timer.nsecsElapsed()) / 1e7);
-            }
         }
     }
 };

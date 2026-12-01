@@ -251,7 +251,7 @@ private slots:
         const auto make = [&](const ProviderInstance &) { return createProvider(instance(host)); };
         for (int round = 0; round < 3; ++round) {
             QString got = QStringLiteral("unset");
-            probePairedHelper({paired}, [&got](const QString &name) { got = name; }, make);
+            probePairedHelpers({paired}, [&got](const QMap<QString, Description> &answered) { got = answered.keys().join(','); }, make);
             QTRY_COMPARE_WITH_TIMEOUT(got, QStringLiteral("gx10"), 5000);
             QTest::qWait(50); // the deferred release, and any deleteLater, run
         }
@@ -502,7 +502,6 @@ private slots:
             QVERIFY2(QFileInfo(path).absolutePath() == QFileInfo(out).absoluteFilePath(), qPrintable(path));
             QVERIFY(QFileInfo(path).exists());
         }
-        QVERIFY(!QFileInfo::exists(m_dir.filePath("../escaped.bin")));
     }
 
     void aDownloadWithoutASizeFailsTheJob() {

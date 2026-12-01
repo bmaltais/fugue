@@ -616,21 +616,6 @@ QList<OnDiskUse> Workflows::coveringUses(const Template &chosen, bool partial) c
     return partial || uses.size() == absent.size() ? uses : QList<OnDiskUse>();
 }
 
-bool Workflows::openTemplateWithWhatYouHave(const QString &id) {
-    const std::optional<Template> chosen = TemplateLibrary(m_templateRoots, m_registry).find(id);
-    if (!chosen)
-        return false;
-    FileHashes hashes(FileHashes::defaultPath());
-    const ModelLibrary library = ModelLibrary::current(m_registry);
-    const ModelSpeeds speeds;
-    const QList<OnDiskUse> uses = onDiskUses(library.missing(chosen->models, hashes), library, RecommendContext{localComputeDevice(), 0, &speeds},
-                                             ModelShapes::shared());
-    if (uses.isEmpty())
-        return false;
-    beginOpen(QStringLiteral("open:") + chosen->id);
-    return openWithUses(*chosen, uses, {});
-}
-
 bool Workflows::openWithUses(const Template &chosen, const QList<OnDiskUse> &uses, std::function<void(bool)> opened) {
     return m_choice->openWith(
         QStringLiteral("open:") + chosen.id, uses,

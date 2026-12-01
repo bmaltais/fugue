@@ -194,14 +194,6 @@ private slots:
         QCOMPARE(f.g.resizeCorner(), QString());
     }
 
-    void aPortWinsOverTheCornerBeneathIt() {
-        // The corner is skipped where a port also is: here the node's own output port.
-        Fixture f;
-        f.press(f.port("a", true, "text"));
-        QCOMPARE(f.g.current(), QString("link"));
-        QCOMPARE(f.canvas.linkDrag().value("node").toString(), QString("a"));
-    }
-
     void withoutAPortToleranceTheOverviewPressIsOnTheNode() {
         // In the overview (tier 2) ports cannot be hit: the window passes a tolerance of zero, and
         // corners are off too.

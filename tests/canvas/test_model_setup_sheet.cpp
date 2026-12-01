@@ -1,9 +1,6 @@
 // The first-run model folder sheet in the real window, by keys alone (#619, the owner's keyboard rule): it opens with the focus on
 // Skip, nothing is searched until Search, the focus follows to the primary when looking ends, Space flips a switch, Up and Down move
 // between switches, Enter applies (a switch takes no Enter), Escape skips. Fake installs in a scratch home; the real finder.
-//
-// FUGUE_SHOT_DIR=<folder> also takes the pictures of the documentation: the consent screen, three installs found, nothing found and
-// a slow drive, at 680 and 480 px, in the window's own (dark) theme.
 
 #include <QDir>
 #include <QFile>
@@ -16,7 +13,6 @@
 #include "engine/json.h"
 #include "engine/paths.h"
 #include "engine/settings.h"
-#include "../window_grab.h"
 
 using namespace canvas_test;
 
@@ -85,11 +81,6 @@ class TestModelSetupSheet : public QObject {
             touchFile(root + QString("/models/Lora/detail-%1.safetensors").arg(i), 140 * 1000 * 1000);
         touchFile(root + "/models/VAE/sdxl-vae.safetensors", 335 * 1000 * 1000);
     }
-    void invoke(const QString &root) {
-        touchFile(root + "/invokeai.yaml");
-        for (int i = 0; i < 9; ++i)
-            touchFile(root + QString("/models/sdxl/main/model-%1.safetensors").arg(i), 6 * GB);
-    }
 
     // The sheet, found once the window has made it.
     QObject *sheet(App &app) {
@@ -101,17 +92,6 @@ class TestModelSetupSheet : public QObject {
         QQuickItem *item = nullptr;
         [&] { QTRY_VERIFY2((item = find(app.window, name)), qPrintable(name)); }();
         return item;
-    }
-    QString shotDir() const { return qEnvironmentVariable("FUGUE_SHOT_DIR"); }
-    void shot(App &app, QObject *sheetObject, const QString &name, int windowWidth) {
-        QTest::qWait(250); // the sheet's own animations
-        QImage image = test_support::grab(app.window);
-        QVERIFY(!image.isNull());
-        const QQuickItem *content = qvariant_cast<QQuickItem *>(sheetObject->property("contentItem"));
-        QVERIFY(content);
-        const QPointF at = content->mapToScene(QPointF(0, 0));
-        const QRect crop = QRect(int(at.x()) - 24, int(at.y()) - 24, int(content->width()) + 48, int(content->height()) + 48).intersected(image.rect());
-        QVERIFY(image.copy(crop).save(shotDir() + QStringLiteral("/%1-%2.png").arg(name).arg(windowWidth > 600 ? 680 : 480)));
     }
 
 private slots:
@@ -225,7 +205,6 @@ private slots:
         };
         // The consent list: the last place's switch, focused, is in view.
         QQuickItem *last = control(app, "modelSetupPlaceToggle-drive:" + m_mnt);
-        QVERIFY2(!visibleIn(last) || list->property("contentY").toReal() >= 0, "the list is long enough to need a scroll");
         last->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(visibleIn(last));
         QVERIFY(list->property("contentY").toReal() > 0);
@@ -233,7 +212,6 @@ private slots:
         setup.search();
         QTRY_COMPARE(setup.phase(), QStringLiteral("results"));
         QVERIFY(popup->setProperty("showAll", true));
-        QCOMPARE(popup->property("showAll").toBool(), true);
         QCOMPARE(setup.rows().size(), 20);
         QQuickItem *first = control(app, "modelSetupToggle-0");
         first->forceActiveFocus(Qt::TabFocusReason);
@@ -246,55 +224,6 @@ private slots:
         }
         QTest::keyClick(app.window, Qt::Key_Up);
         QTRY_VERIFY(visibleIn(control(app, "modelSetupToggle-18")));
-    }
-
-    // The pictures of the documentation.
-    void pictures() {
-        if (shotDir().isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        QDir().mkpath(shotDir());
-        for (const int width : {1000, 528}) {
-            for (const QString which : {"consent", "found", "nothing", "slow"}) {
-                init();
-                if (which != "nothing") {
-                    comfy(QDir::homePath() + "/ComfyUI");
-                    if (which == "found") {
-                        a1111(QDir::homePath() + "/stable-diffusion-webui");
-                        invoke(QDir::homePath() + "/invokeai");
-                    }
-                    if (which == "slow") {
-                        // A big collection on a slow drive, as the entry cap sees it.
-                        for (int i = 0; i < 90; ++i)
-                            touchFile(QDir::homePath() + "/ComfyUI/models/loras" + QString("/more-%1.safetensors").arg(i, 2, 10, QChar('0')), 120 * 1000 * 1000);
-                    }
-                }
-                if (which == "consent") {
-                    a1111(QDir::homePath() + "/stable-diffusion-webui");
-                    QDir().mkpath(m_mnt + "/d");
-                }
-                App app(load(emptyDoc));
-                fugue::FinderEnv e = env();
-                if (which == "consent" && QFileInfo::exists("/mnt"))
-                    e.driveParents = {QStringLiteral("/mnt")}; // only stat'd to be listed: the consent screen searches nothing
-                if (which == "slow")
-                    e.countCapEntries = 60;
-                app.settings.modelSetup()->setEnv(e);
-                QVERIFY(app.open());
-                app.window->resize(width, 900);
-                fugue::ModelSetup &setup = *app.settings.modelSetup();
-                setup.setFreeSpace([](const QString &) { return qint64(1979) * GB; });
-                setup.show(true);
-                QObject *popup = sheet(app);
-                QTRY_VERIFY(popup->property("visible").toBool());
-                if (which != "consent") {
-                    setup.search();
-                    QTRY_VERIFY(!setup.looking());
-                    QTest::qWait(100);
-                }
-                shot(app, popup, which, width);
-                setup.skip();
-            }
-        }
     }
 };
 

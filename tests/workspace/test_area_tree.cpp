@@ -1,4 +1,4 @@
-// The area tree (#217): split, join, resize by shares with minimum sizes, the layout in pixels, the saved
+// The area tree (#217): split, join, close, resize by shares with minimum sizes, the layout in pixels, the saved
 // form and what a damaged one gives; the view registry; the QML helper over both. No window: the rules are
 // all here.
 //
@@ -363,44 +363,12 @@ private slots:
         QCOMPARE(read.toJson(), AreaTree().toJson());
     }
 
-    void theRegistryKnowsTheGraphTheCanvasTheAppAndTheQueue() {
-        ViewRegistry views;
-        QCOMPARE(views.ids(), QStringList({"graph", "canvas", "app", "queue"}));
-        QVERIFY(views.contains(ViewRegistry::kGraph));
-        QCOMPARE(views.name("graph"), QString("Graph"));
-        QCOMPARE(views.minimumSize("graph"), QSizeF(160, 120));
-        QCOMPARE(views.multiplicity("graph"), QString("one-per-window"));
-        QCOMPARE(views.component("graph"), QUrl("qrc:/canvas/FugueCanvas.qml"));
-        QCOMPARE(views.glyph("graph"), QString("waypoints")); // apart from the Workflows tab's workflow (#228)
-        QVERIFY(views.contains(ViewRegistry::kCanvas));
-        QCOMPARE(views.name("canvas"), QString("Canvas"));
-        QCOMPARE(views.minimumSize("canvas"), QSizeF(240, 180));
-        QCOMPARE(views.multiplicity("canvas"), QString("many"));
-        QCOMPARE(views.component("canvas"), QUrl("qrc:/workspace/CanvasArea.qml"));
-        QCOMPARE(views.glyph("canvas"), QString("image"));
-        QVERIFY(views.contains(ViewRegistry::kApp));
-        QCOMPARE(views.name("app"), QString("App"));
-        QCOMPARE(views.minimumSize("app"), QSizeF(800, 360));
-        QCOMPARE(views.multiplicity("app"), QString("one-per-window"));
-        QCOMPARE(views.component("app"), QUrl("qrc:/apps/AppArea.qml"));
-    }
-
     void anUnknownViewIsAPlaceholder() {
         ViewRegistry views;
         QVERIFY(!views.contains("storyboard"));
         QCOMPARE(views.name("storyboard"), QString("storyboard"));
         QCOMPARE(views.minimumSize("storyboard"), ViewRegistry::kPlaceholderMinimum);
         QVERIFY(views.component("storyboard").isEmpty());
-        QCOMPARE(views.multiplicity("storyboard"), QString("many"));
-    }
-
-    void aRowAddsAViewOrReplacesTheOneOfItsId() {
-        ViewRegistry views;
-        views.add({"results", "Results", "layers", QUrl("qrc:/x.qml"), QSizeF(200, 100), ViewRegistry::Multiplicity::Many});
-        views.add({"graph", "Graph", "workflow", QUrl("qrc:/y.qml"), QSizeF(300, 200), ViewRegistry::Multiplicity::OnePerTarget});
-        QCOMPARE(views.ids(), QStringList({"graph", "canvas", "app", "queue", "results"}));
-        QCOMPARE(views.minimumSize("graph"), QSizeF(300, 200));
-        QCOMPARE(views.multiplicity("graph"), QString("one-per-target"));
     }
 
     void qmlGetsTheDefaultTreeAndABranchsRects() {

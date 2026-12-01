@@ -535,7 +535,6 @@ private slots:
         const auto provider = createProvider(instance, QDir::tempPath() + "/no-such-modules");
         QVERIFY(provider.ok());
         QVERIFY(dynamic_cast<ReplicateProvider *>(provider.value().get()));
-        QCOMPARE(replicateShippedModels().size(), 6);
         QCOMPARE(replicateAddress(instance), QStringLiteral("https://api.replicate.com"));
     }
 };

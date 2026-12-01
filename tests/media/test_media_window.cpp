@@ -8,7 +8,6 @@
 #include <QtTest>
 
 #include "../canvas/canvas_app.h"
-#include "../window_grab.h"
 #include "engine/embed.h"
 #include "engine/run_folder.h"
 
@@ -86,7 +85,6 @@ private slots:
         QCOMPARE(browser->property("currentIndex").toInt(), 1);
         click(app, named(app, "mediaCell-2"));
         QCOMPARE(browser->property("currentIndex").toInt(), 2);
-        
         QTest::keyClick(app.window, Qt::Key_Home);
         QCOMPARE(browser->property("currentIndex").toInt(), 0);
         QTest::keyClick(app.window, Qt::Key_End);
@@ -101,10 +99,6 @@ private slots:
         QVERIFY(named(app, "mediaLarge")->isVisible());
         QTest::keyClick(app.window, Qt::Key_Left);
         QCOMPARE(browser->property("currentIndex").toInt(), 1);
-        if (qEnvironmentVariableIsSet("FUGUE_MEDIA_GRAB")) { // a look at it, by hand: the path to write
-            QTest::qWait(500);
-            test_support::grab(app.window).save(qEnvironmentVariable("FUGUE_MEDIA_GRAB"));
-        }
         // The details of the current item are given by the host.
         QTRY_VERIFY(!browser->property("details").toList().isEmpty());
 
@@ -156,20 +150,12 @@ private slots:
         click(app, named(app, "workflowsView-results"));
         QTRY_VERIFY(named(app, "mediaCell-2"));
         QQuickItem *browser = named(app, "workflowsResults");
-        const QString shotDir = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        auto shot = [&](const char *name) {
-            if (shotDir.isEmpty())
-                return;
-            QTest::qWait(400);
-            test_support::grab(app.window).save(shotDir + "/media-" + name + ".png");
-        };
 
         // F marks the current one; the star shows and the library remembers it.
         QTest::keyClick(app.window, Qt::Key_F);
         QTRY_VERIFY(app.mediaLibrary.isFavorite(app.dir.filePath("pic0.png")));
         QTRY_VERIFY(browser->property("items").toList()[0].toMap().value("favorite").toBool());
         QTRY_VERIFY(named(app, "favoriteMark"));
-        shot("grid-favorite");
         // The Favorites button narrows the list to it.
         click(app, named(app, "workflowsResultsFavorites"));
         QTRY_COMPARE(browser->property("items").toList().size(), 1);
@@ -183,7 +169,6 @@ private slots:
         QCOMPARE(viewer->property("zoom").toDouble(), 1.0);
         QTest::keyClick(app.window, Qt::Key_Plus);
         QTRY_VERIFY(viewer->property("zoom").toDouble() > 1.0);
-        shot("single-zoomed");
         QTest::keyClick(app.window, Qt::Key_0);
         QTRY_COMPARE(viewer->property("zoom").toDouble(), 1.0);
 
@@ -194,7 +179,6 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Right);
         QTRY_VERIFY(browser->property("comparing").toBool());
         QTRY_COMPARE(named(app, "mediaViewer")->property("mode").toString(), QString("slider"));
-        shot("compare");
         QTest::keyClick(app.window, Qt::Key_C);
         QVERIFY(!browser->property("comparing").toBool());
 
@@ -216,7 +200,6 @@ private slots:
         QVERIFY(!doomed.isEmpty());
         QTest::keyClick(app.window, Qt::Key_Delete);
         QTRY_VERIFY(named(app, "mediaConfirm")->isVisible());
-        shot("confirm-delete");
         click(app, named(app, "mediaConfirmNo"));
         QVERIFY(QFileInfo::exists(app.dir.filePath(doomed)));
         QTest::keyClick(app.window, Qt::Key_Delete);
@@ -272,10 +255,6 @@ private slots:
         QTRY_VERIFY(named(app, "mediaCell-1"));
         QTRY_VERIFY2(status("mediaCell-0") == ready && status("mediaCell-1") == error,
                      qPrintable(QString("%1 %2").arg(status("mediaCell-0")).arg(status("mediaCell-1"))));
-        if (qEnvironmentVariableIsSet("FUGUE_MEDIA_GRAB")) {
-            QTest::qWait(300);
-            test_support::grab(app.window).save(qEnvironmentVariable("FUGUE_MEDIA_GRAB"));
-        }
     }
 
     void aWorkflowThatWasNeverSavedHasNoResultsAndSaysSo() {

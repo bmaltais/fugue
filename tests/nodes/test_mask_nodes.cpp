@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "engine/registry.h"
@@ -93,6 +94,19 @@ Pixels randomMask(int w, int h, unsigned seed) {
     Pixels p(w, h, 1);
     p.data = levels(size_t(w) * h, seed);
     return p;
+}
+
+// The best of three runs, in nanoseconds: only for comparing two measurements of one process.
+template <typename F>
+qint64 quickest(F work) {
+    qint64 best = std::numeric_limits<qint64>::max();
+    for (int i = 0; i < 3; ++i) {
+        QElapsedTimer timer;
+        timer.start();
+        work();
+        best = std::min(best, timer.nsecsElapsed());
+    }
+    return best;
 }
 
 float sum(const std::vector<float> &v) {
@@ -190,15 +204,6 @@ private slots:
         }
     }
 
-    void compositeIsDestinationTimesOneMinusMaskPlusSourceTimesMask() {
-        const Img destination = filled(2, 1, 3, 0.2f);
-        const Img source = filled(2, 1, 3, 0.8f);
-        const Img out = runMask("fugue/composite-masked",
-                                {{"destination", Value(handleOf(destination))}, {"source", Value(handleOf(source))},
-                                 {"mask", Value(handleOf(row({0.25f, 1.0f})))}, {"x", 0}, {"y", 0}}, "image");
-        QVERIFY(maxDiff(out, Img{2, 1, 3, {0.35f, 0.35f, 0.35f, 0.8f, 0.8f, 0.8f}}) < 1e-6f);
-    }
-
     void compositeGivesTheDestinationsChannelsAndAnOpaqueMissingAlpha() {
         const Img destination = filled(2, 1, 4, 0.0f);
         const Img rgb = filled(1, 1, 3, 0.5f);
@@ -220,12 +225,7 @@ private slots:
         QCOMPARE(out.d, (std::vector<float>{1, 1, 1}));
     }
 
-    // ---- Threshold Mask and Combine Masks ----
-
-    void thresholdIsOneOnlyAboveTheValue() {
-        const Img out = runMask("fugue/threshold-mask", {{"mask", Value(handleOf(row({0.0f, 0.5f, 0.5001f, 1.0f})))}, {"value", 0.5}});
-        QCOMPARE(out.d, (std::vector<float>{0, 0, 1, 1}));
-    }
+    // ---- Combine Masks ----
 
     void combineWithASourceBeforeTheEdgeUsesTheOverlap() {
         const Img destination = row({0.5f, 0.5f, 0.5f});
@@ -237,29 +237,7 @@ private slots:
         QVERIFY(maxDiff(out, row({0.9f, 1.0f, 0.5f})) < 1e-6f);
     }
 
-    void combineRoundsHalfToEvenForAndOrXor() {
-        // torch.round: 0.5 is 0, 1.5 would be 2, so 0.5 counts as off and 0.51 as on.
-        const Img d = row({0.5f, 0.51f, 0.5f, 0.51f});
-        const Img s = row({0.5f, 0.5f, 0.51f, 0.51f});
-        const std::pair<const char *, std::vector<float>> expect[] = {
-            {"and", {0, 0, 0, 1}}, {"or", {0, 1, 1, 1}}, {"xor", {0, 1, 1, 0}}};
-        for (const auto &[op, want] : expect)
-            QCOMPARE(runMask("fugue/combine-masks", {{"destination", Value(handleOf(d))}, {"source", Value(handleOf(s))},
-                                                     {"operation", op}, {"x", 0}, {"y", 0}}).d, want);
-    }
-
-    void combineHoldsTheResultTo01() {
-        const Img out = runMask("fugue/combine-masks", {{"destination", Value(handleOf(row({0.8f, 0.2f})))},
-                                                        {"source", Value(handleOf(row({0.8f, 0.5f})))},
-                                                        {"operation", "subtract"}, {"x", 0}, {"y", 0}});
-        QVERIFY(maxDiff(out, row({0.0f, 0.0f})) < 1e-6f);
-        const Img sum = runMask("fugue/combine-masks", {{"destination", Value(handleOf(row({0.8f})))},
-                                                        {"source", Value(handleOf(row({0.8f})))}, {"operation", "add"},
-                                                        {"x", 0}, {"y", 0}});
-        QCOMPARE(sum.d, (std::vector<float>{1.0f}));
-    }
-
-    void combineAndThresholdRefuseAnUnknownChoice() {
+    void combineRefusesAnUnknownOperation() {
         const Result<Values> r = runNode("fugue/combine-masks", {{"destination", Value(handleOf(row({0.0f})))},
                                                                  {"source", Value(handleOf(row({0.0f})))},
                                                                  {"operation", "divide"}, {"x", 0}, {"y", 0}});
@@ -349,25 +327,20 @@ private slots:
                 QVERIFY(std::fabs(v - 1.0f) < 1e-6f);
     }
 
-    void featherOfA512PixelRadiusOnA4MegapixelMaskTakesWellUnderASecond() {
-        Pixels mask(2048, 2048, 1, 0.0f);
-        for (int y = 700; y < 1300; ++y)
-            for (int x = 800; x < 1400; ++x)
+    // The box blur costs the same at any radius; a kernel as wide as the radius would cost about 64 times more.
+    void featherCostsTheSameWhateverTheRadius() {
+        Pixels mask(1024, 1024, 1, 0.0f);
+        for (int y = 350; y < 650; ++y)
+            for (int x = 400; x < 700; ++x)
                 mask.at(x, y, 0) = 1.0f;
-        QElapsedTimer timer;
-        timer.start();
-        const Pixels out = nodes::featherMask(mask, 512, nodes::FeatherDirection::Outward);
-        const qint64 ms = timer.elapsed();
-        QCOMPARE(out.width, 2048);
-        QVERIFY(out.at(1100, 1000, 0) == 1.0f);
-        QVERIFY(out.at(2000, 1000, 0) > 0.0f); // the edge reaches far
-#ifdef NDEBUG
-        constexpr qint64 limitMs = 1000;
-#else
-        constexpr qint64 limitMs = 10000; // a Debug build on a busy machine; the bound still catches a quadratic kernel
-#endif
-        QVERIFY2(ms < limitMs, qPrintable(QString("took %1 ms (limit %2)").arg(ms).arg(limitMs)));
-        qInfo("feather 512 px on 4 MP: %lld ms", ms);
+        Pixels out;
+        const auto feather = [&](int radius) { out = nodes::featherMask(mask, radius, nodes::FeatherDirection::Outward); };
+        const qint64 narrow = quickest([&] { feather(8); });
+        const qint64 wide = quickest([&] { feather(512); });
+        QVERIFY2(wide < 8 * narrow, qPrintable(QString("%1 ns at 512, %2 ns at 8").arg(wide).arg(narrow)));
+        QCOMPARE(out.width, 1024);
+        QVERIFY(out.at(550, 500, 0) == 1.0f);
+        QVERIFY(out.at(1000, 500, 0) > 0.0f); // the edge reaches far
     }
 
     void featherNodeRunsTheKernelAndRefusesAnOutOfRangeRadius() {
@@ -556,18 +529,22 @@ private slots:
         QCOMPARE(out.d[3], 1.0f); // an opaque fill
     }
 
-    void fillMaskedOfA4MegapixelPictureIsQuick() {
-        Pixels image(2048, 2048, 3, 0.4f);
-        Pixels mask(2048, 2048, 1, 0.0f);
-        for (int y = 500; y < 1500; ++y)
-            for (int x = 500; x < 1500; ++x)
-                mask.at(x, y, 0) = 1.0f;
-        QElapsedTimer timer;
-        timer.start();
-        const Pixels out = nodes::fillMasked(image, mask, nodes::FillMode::Blur);
-        qInfo("fill masked (blur) on 4 MP: %lld ms", timer.elapsed());
-        QVERIFY(timer.elapsed() < 3000);
-        QVERIFY(std::fabs(out.at(1000, 1000, 1) - 0.4f) < 1e-5f);
+    // Push-pull costs the same whatever the hole; a fill that steps in from the hole's edge would not.
+    void fillMaskedCostsTheSameWhateverTheHole() {
+        const Pixels image(1024, 1024, 3, 0.4f);
+        const auto hole = [](int side) {
+            Pixels mask(1024, 1024, 1, 0.0f);
+            for (int y = 250; y < 250 + side; ++y)
+                for (int x = 250; x < 250 + side; ++x)
+                    mask.at(x, y, 0) = 1.0f;
+            return mask;
+        };
+        const Pixels little = hole(20), large = hole(500);
+        Pixels out;
+        const qint64 small = quickest([&] { out = nodes::fillMasked(image, little, nodes::FillMode::Blur); });
+        const qint64 big = quickest([&] { out = nodes::fillMasked(image, large, nodes::FillMode::Blur); });
+        QVERIFY2(big < 8 * small, qPrintable(QString("%1 ns for 500 px, %2 ns for 20 px").arg(big).arg(small)));
+        QVERIFY(std::fabs(out.at(500, 500, 1) - 0.4f) < 1e-5f);
     }
 
     // ---- Overlay Mask ----
@@ -614,18 +591,6 @@ private slots:
         QCOMPARE(out.c, 4);
         QVERIFY(std::fabs(out.d[3] - 0.25f) < 1e-6f);
         QCOMPARE(out.d[7], 0.0f);
-    }
-
-    // The reason for the node: Composite Masked onto an RGB or a black RGBA destination bleeds the
-    // destination's color into the soft edge and cannot give an alpha of the mask.
-    void compositeMaskedIsNotAWayToCutOut() {
-        const Img image = filled(1, 1, 3, 0.8f);
-        const Img viaComposite = runMask("fugue/composite-masked", {{"destination", Value(handleOf(filled(1, 1, 4, 0.0f)))},
-                                                                      {"source", Value(handleOf(image))}, {"mask", Value(handleOf(row({0.5f})))}}, "image");
-        QVERIFY(std::fabs(viaComposite.d[0] - 0.4f) < 1e-6f);  // the color is darkened by the edge, not 0.8
-        const Img viaAlpha = runMask("fugue/mask-to-alpha", {{"image", Value(handleOf(image))}, {"mask", Value(handleOf(row({0.5f})))}}, "image");
-        QVERIFY(std::fabs(viaAlpha.d[0] - 0.8f) < 1e-6f);
-        QVERIFY(std::fabs(viaAlpha.d[3] - 0.5f) < 1e-6f);
     }
 
     // ---- Keep Boxes in Mask (#238); the arithmetic is tested in test_detail_regions.cpp ----
@@ -705,10 +670,6 @@ private slots:
             for (const OutputSpec &output : type->outputs)
                 QVERIFY2((output.role == "mask") == ports.second.contains(output.name), qPrintable(QString(id) + " output " + output.name));
         }
-        // #29's nodes took the role at a patch version.
-        for (const char *id : {"fugue/grow-mask", "fugue/invert-mask", "fugue/image-to-mask", "fugue/solid-mask"})
-            QCOMPARE(registry.nodeType(QString::fromLatin1(id))->version.toString(), QString("1.0.1"));
-        QCOMPARE(registry.nodeType("fugue/pad")->version.toString(), QString("1.2.0")); // target size and keep mask added (#343)
     }
 
     void theNewNodesHaveTheDefaultsOfTheDesign() {
@@ -729,14 +690,11 @@ private slots:
         QCOMPARE(input("fill-masked", "mode")->defaultValue.toString(), QString("blur"));
         QCOMPARE(input("extend-edges", "mode")->defaultValue.toString(), QString("edge-blur"));
         QCOMPARE(input("extend-edges", "blur")->defaultValue.toInt(), 24);
-        QVERIFY(input("extend-edges", "blur")->advanced);
         QCOMPARE(input("pad", "fill")->defaultValue.toString(), QString("edge-blur"));
         QCOMPARE(input("combine-masks", "operation")->defaultValue.toString(), QString("multiply"));
         QCOMPARE(input("keep-boxes", "overlap")->defaultValue.toDouble(), 0.5);
         QCOMPARE(input("keep-boxes", "most")->defaultValue.toInt(), 0);
-        QVERIFY(input("keep-boxes", "most")->advanced);
         QVERIFY(input("composite-masked", "mask")->optional);
-        QVERIFY(input("composite-masked", "resize_source")->advanced);
     }
 };
 

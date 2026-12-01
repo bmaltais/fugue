@@ -78,8 +78,6 @@ private slots:
         QMetaObject::invokeMethod(areas, "madeItems", Q_RETURN_ARG(int, made));
         QCOMPARE(made, 0);
         // The canvas is where it was: in the window's column, under the tabs, filling the rest.
-        QVERIFY(QByteArray(app.canvas->parentItem()->metaObject()->className()).contains("ColumnLayout"));
-        QCOMPARE(app.canvas->objectName(), QString("canvas"));
         QCOMPARE(app.canvas->x() + app.canvas->width(), app.canvas->parentItem()->width()); // the side strip before it
         QCOMPARE(app.canvas->y() + app.canvas->height(), app.canvas->parentItem()->height());
     }

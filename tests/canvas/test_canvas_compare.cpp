@@ -251,7 +251,6 @@ private slots:
         QTRY_VERIFY(QGuiApplication::clipboard()->mimeData() && QGuiApplication::clipboard()->mimeData()->hasImage());
         const QImage view = qvariant_cast<QImage>(QGuiApplication::clipboard()->mimeData()->imageData());
         QVERIFY(!view.isNull());
-        QVERIFY(view.width() > 0);
     }
 
     // 100% follows the larger picture (#420): B is 3x A, so the first press is of B, the second of A, the third of B.
@@ -310,20 +309,6 @@ private slots:
         QVERIFY(r.app.commands.contextActive("compare"));
         QVERIFY(r.app.commands.trigger("compare.flip"));
         QCOMPARE(r.app.model.compareView("cmp").value("mode").toString(), QStringLiteral("flip"));
-    }
-
-    // Equal sizes: 100% stays A's and never toggles.
-    void hundredPercentOfEqualPicturesStaysA() {
-        QTemporaryDir files;
-        RunApp r(graphOf(write(files.filePath("a.png"), 16, 10, Qt::red), write(files.filePath("b.png"), 16, 10, Qt::blue)));
-        QVERIFY(r.app.open());
-        r.run();
-        r.app.model.select({"cmp"});
-        for (int press = 0; press < 2; ++press) {
-            QVERIFY(r.app.commands.trigger("compare.actual"));
-            QVERIFY(r.app.model.compareView("cmp").value("actual").toBool());
-            QVERIFY(!r.app.model.compareView("cmp").value("actualB").toBool());
-        }
     }
 
     // The keys belong to the node: with no Compare Images selected they are not taken.

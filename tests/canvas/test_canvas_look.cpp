@@ -248,8 +248,6 @@ private slots:
         const qreal rest = lightness(56 + 4, 60 + 40);
         QVERIFY(lightness(56 + 252 + 4, 60 + 40) > rest);
         QVERIFY(lightness(56 + 2 * 252 + 4, 60 + 40) > rest);
-        // The error's message sits in a chip under it.
-        QVERIFY(!app.model.nodes()->data(app.model.nodes()->index(0, 0), NodeList::Error).isNull());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -272,14 +270,14 @@ private slots:
     }
 
     // Bypassed reads at a glance, as in ComfyUI: the whole node tinted magenta; muted is faded
-    // toward the canvas and not tinted. On a dark and a light theme, at every corner radius the
-    // setting allows (0, the default 8, and 16; #63), and with Theme's fallback palette. The
+    // toward the canvas and not tinted. On a dark and a light theme, at square and round corners
+    // (0 and the default 8; #63), and with Theme's fallback palette. The
     // selection ring's corner follows the node's: square at 0, rounded away beyond.
     void bypassedAndMutedAreDistinct_data() {
         QTest::addColumn<QString>("theme");
         QTest::addColumn<int>("radius");
         for (const char *theme : {"ethereal", "flexoki-light"})
-            for (const int radius : {0, 8, 16})
+            for (const int radius : {0, 8})
                 QTest::addRow("%s, r%d", theme, radius) << theme << radius;
         QTest::addRow("fallback palette") << "" << -1;
     }

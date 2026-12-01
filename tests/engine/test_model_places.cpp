@@ -1,6 +1,6 @@
 // Where a model is available from (#164): this machine, a paired host, both, or nowhere.
 //
-// Seam: placesOf, summarizePlaces and placeGlyphs over the models the providers listed.
+// Seam: placesOf and summarizePlaces over the models the providers listed.
 
 #include <QDir>
 #include <QFile>
@@ -87,12 +87,11 @@ private slots:
         QVERIFY(!placesOf(handle("a.gguf"), false, offered).available());
     }
 
-    void noModelsIsReadyWithNoIcons() {
+    void noModelsIsReadyWithNoPlaces() {
         const TemplatePlaces t = summarizePlaces({});
         QVERIFY(t.ready);
         QVERIFY(!t.local);
         QVERIFY(t.hosts.isEmpty());
-        QVERIFY(placeGlyphs(t.local, !t.hosts.isEmpty()).isEmpty());
     }
     void aMixShowsBothPlaces() {
         ModelPlaces disk;
@@ -103,7 +102,6 @@ private slots:
         QVERIFY(t.ready);
         QVERIFY(t.local);
         QCOMPARE(t.hosts, QStringList{"gx10"});
-        QCOMPARE(placeGlyphs(t.local, !t.hosts.isEmpty()), (QStringList{"monitor", "server"}));
     }
     void oneMissingModelIsNotReady() {
         ModelPlaces disk;
@@ -123,12 +121,6 @@ private slots:
         const TemplatePlaces t = summarizePlaces({both});
         QVERIFY(t.ready);
         QVERIFY(t.offlineHosts.isEmpty());
-    }
-    void glyphsAreOnePerPlace() {
-        QCOMPARE(placeGlyphs(true, false), QStringList{"monitor"});
-        QCOMPARE(placeGlyphs(false, true), QStringList{"server"});
-        QCOMPARE(placeGlyphs(false, false, true), QStringList{"cloud"});
-        QCOMPARE(placeGlyphs(true, true, true), (QStringList{"monitor", "server", "cloud"}));
     }
 
     // The placement is the engine's: a model the instances offer, listed with the instance that runs off this machine.
@@ -173,11 +165,6 @@ private slots:
         const ModelPlaces places = placesOf(model, false, offered);
         QCOMPARE(places.clouds, QStringList{"fal.ai"});
         QVERIFY(!places.available());
-    }
-    void aLocalModelStaysLocalWithOrWithoutACloudInstance() {
-        const ModelPlaces places = placesOf(handle("a.gguf"), true, {});
-        QVERIFY(places.local);
-        QVERIFY(places.clouds.isEmpty());
     }
     void withNoInstanceThatOffersItThereIsNoBadge() {
         const QJsonObject model{{"resource", "fugue/image-model"}, {"name", "fal-ai/flux/schnell"}};

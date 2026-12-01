@@ -560,22 +560,6 @@ private slots:
         QCOMPARE(m_view->valueOf("seed"), shown);
     }
 
-    void aFixedSeedTheWorkflowHoldsNoNumberForGetsOneAtOnce() {
-        // The block's default may be the engine's own: Fixed must still show a number, never an object.
-        QJsonObject json = workflow();
-        QJsonObject app = json.value("app").toObject();
-        QJsonArray inputs = app.value("inputs").toArray();
-        QJsonObject seed = inputs.at(1).toObject();
-        seed.insert("default", QJsonObject{{"auto", "random"}});
-        inputs.replace(1, seed);
-        app.insert("inputs", inputs);
-        json.insert("app", app);
-        m_view->show("a", load(json), {});
-        m_view->setSeedMode("seed", "fixed");
-        QVERIFY(m_view->valueOf("seed").isValid());
-        QVERIFY(m_view->valueOf("seed").canConvert<double>() && m_view->valueOf("seed").typeId() != QMetaType::QVariantMap);
-    }
-
     void clearingEmptiesTheScreenAndTheStripOnlyWhenNoRunGoes() {
         m_view->show("a", load(workflow()), {});
         QVERIFY(!m_view->canClear());

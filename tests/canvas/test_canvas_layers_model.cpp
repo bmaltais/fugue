@@ -94,7 +94,6 @@ private slots:
         QCOMPARE(model.selection(), at({2}));
         QVERIFY(model.layersEditable());
         QVERIFY(!model.canUndo());
-        QCOMPARE(model.blendModes().size(), 8);
     }
 
     void theSelectionIsAnOutliners() {
@@ -373,7 +372,6 @@ private slots:
         QVERIFY(model.undo());
         QCOMPARE(names(model.layers()), (QStringList{"Fill 2", "Fill 1", "Base"})); // one undo took the whole dialog back
         QVERIFY(!model.setProperties(1, QVariantMap{}));
-        QVERIFY(model.stepName(model.revisionB()).size() > 0);
     }
 };
 

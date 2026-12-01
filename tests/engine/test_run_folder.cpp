@@ -284,10 +284,6 @@ private slots:
             QVERIFY2(!dir.ok(), bad);
         }
     }
-
-    void defaultRootIsUnderTheCacheFolder() {
-        QVERIFY(RunFolder::defaultRoot().endsWith(QStringLiteral("/fugue/runs")));
-    }
 };
 
 QTEST_GUILESS_MAIN(TestRunFolder)

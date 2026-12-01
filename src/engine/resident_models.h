@@ -28,9 +28,6 @@ public:
     // Makes `key` resident and the most recently used. A payload already
     // held under the key is replaced.
     void put(const QString &key, std::shared_ptr<void> payload = nullptr);
-    // The payload, which also counts as a use; null when the key is not
-    // resident or has no payload.
-    std::shared_ptr<void> get(const QString &key);
     bool contains(const QString &key) const;
     // Counts as a use, when the key is resident.
     void touch(const QString &key);

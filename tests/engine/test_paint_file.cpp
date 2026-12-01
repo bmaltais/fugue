@@ -176,7 +176,7 @@ private slots:
         QCOMPARE(back->layer(back->layerCount() - 1).id, back->activeLayer());
     }
 
-    void anEmptyDocumentAndAOneLayerOneRoundTrip() {
+    void anEmptyDocumentRoundTrips() {
         PaintDocument none(7, 5);
         const Result<PaintDocument> back = paintFromOra(paintToOra(none).value());
         QVERIFY(back.ok());
@@ -228,26 +228,19 @@ private slots:
         QVERIFY(back.pixels(back.layer(0).id)->isEmpty()); // a placeholder: nothing in it
     }
 
-    void aLayerChangeIsADifferentFile() {
-        PaintDocument d = sample();
-        const QByteArray before = paintToOra(d).value();
-        stroke(d, 1, 1);
-        QVERIFY(paintToOra(d).value() != before);
-    }
-
     void theCanvasSizeAndLayerCountAreCappedOnSave() {
         const Result<QByteArray> big = paintToOra(PaintDocument(20000, 10));
         QVERIFY(!big.ok());
         QCOMPARE(big.error().code, QStringLiteral("value_out_of_range"));
+        PaintDocument many(4, 4);
+        for (int i = 0; i < paintFileMaxLayers; ++i)
+            many.addLayer(LayerKind::Paint);
+        QVERIFY(paintToOra(many).ok());
+        many.addLayer(LayerKind::Paint);
+        QCOMPARE(paintToOra(many).error().code, QStringLiteral("value_out_of_range"));
     }
 
     // ---- hostile files -------------------------------------------------------------------------
-
-    void aValidHandMadeZipReads() {
-        const Result<PaintDocument> r = paintFromOra(validZip());
-        QVERIFY2(r.ok(), qPrintable(r.error().message));
-        QCOMPARE(r->layerCount(), 1);
-    }
 
     void folderEntriesOfAKnownNameAreSkippedAndOthersRefused() {
         // Zip tools add `data/`; it unpacks nothing, so a file with it reads.

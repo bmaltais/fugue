@@ -4,7 +4,7 @@
 // has a grip, Reset position and Pin position). Until it is moved the bar floats under the selection, so `hasPlace` is false
 // and the view uses its own default. Once moved it is kept as fractions (0 to 1) of the room the bar has in the picture's area
 // (src/engine/float_place.h: the same as the run toolbar's), so a resized window keeps it in the same relative place and it
-// can never lie outside the area: `positionIn` holds it inside, whatever the size. `pinned` locks it where it is (the grip
+// can never lie outside the area (the view holds it inside, whatever the size). `pinned` locks it where it is (the grip
 // no longer moves it) until it is unpinned or reset; Reset position forgets the place and the pin, and the bar follows the
 // selection again.
 //
@@ -12,7 +12,6 @@
 
 #include <QObject>
 #include <QPointF>
-#include <QSizeF>
 #include <QString>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -38,8 +37,6 @@ public:
     void setPinned(bool pinned);
     // Back to the default: no place, not pinned.
     Q_INVOKABLE void reset();
-    // Where the bar's top left lies in an area, `margin` from its edges: its place held inside, whatever the sizes.
-    Q_INVOKABLE QPointF positionIn(const QSizeF &area, const QSizeF &box, double margin) const;
 
 signals:
     void changed();

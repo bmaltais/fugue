@@ -149,9 +149,6 @@ public:
     // The same for a caller that holds the engine lock already (a run's own turn).
     ClearReport cleanupLocked(const CachePolicy &policy) const;
 
-    // The runs queued or going: the queue's, and any folder not ended that is not abandoned.
-    QStringList activeRuns() const;
-
 private:
     QDateTime now() const { return utcNow(m_clock); }
     KindOutcome clearResults(const ClearRequest &request) const;

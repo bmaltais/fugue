@@ -1,10 +1,6 @@
 // The node card's two faces (docs/canvas-look.md 20.14, #466): Compact (the Drift card) and Flat (today's). What the style changes is
 // the face's metrics, so a port's row and a wire's end follow it (tested at the model, without a window); what it must not change is
 // the document, the selection and the wires, and the face must draw every widget in both (tested in the real window, offscreen).
-//
-// Opt-in pictures of a small graph in both styles, near and far, on two themes:
-//
-//   FUGUE_NODE_SHOTS=/tmp/shots build/test_canvas_node_style screenshots
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -376,48 +372,6 @@ private slots:
         QCOMPARE(app.model.document().graph.nodes.value("all").inputs.value("name").toJson(), QJsonValue("ab")); // typed over the selected value
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!app.commands.textFieldFocus());
-    }
-
-    // Opt-in pictures: a small graph in both styles, near and far, on two themes.
-    void screenshots_data() {
-        QTest::addColumn<QString>("style");
-        QTest::addColumn<QString>("theme");
-        QTest::addColumn<double>("zoom");
-        for (const char *theme : {"tokyo-night", "catppuccin-latte"})
-            for (const char *style : {"compact", "flat"})
-                for (const double zoom : {1.0, 0.3})
-                    QTest::newRow(qPrintable(QStringLiteral("%1-%2-z%3").arg(style, theme).arg(zoom)))
-                        << QString(style) << QString(theme) << zoom;
-    }
-    void screenshots() {
-        QFETCH(QString, style);
-        QFETCH(QString, theme);
-        QFETCH(double, zoom);
-        const QString out = qEnvironmentVariable("FUGUE_NODE_SHOTS");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_NODE_SHOTS to a folder to take the pictures");
-        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
-            QSKIP("Omarchy's themes are not installed here");
-        // FUGUE_NODE_GRAPH: a .fugue file to draw instead of the fixture (its own view, no run states).
-        const QString file = qEnvironmentVariable("FUGUE_NODE_GRAPH");
-        QByteArray graph = fixture;
-        if (!file.isEmpty()) {
-            QFile in(file);
-            QVERIFY(in.open(QIODevice::ReadOnly));
-            graph = in.readAll();
-        }
-        StyleApp app(style, graph.constData(), theme);
-        QVERIFY(app.open());
-        if (file.isEmpty()) {
-            app.model.moveView(480, 300, zoom);
-            app.model.setRunState("all", {{"state", "running"}, {"progress", 0.62}});
-            app.model.select({"prompt"});
-        } else {
-            app.model.moveView(480, 300, zoom);
-        }
-        QTest::qWait(500);
-        const QImage shot = test_support::grab(app.window);
-        QVERIFY(shot.save(QStringLiteral("%1/nodes-%2-%3-z%4.png").arg(out, style, theme).arg(int(zoom * 100))));
     }
 };
 

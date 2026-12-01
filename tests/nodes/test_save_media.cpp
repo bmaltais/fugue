@@ -223,11 +223,11 @@ private slots:
     }
 
     void anMp4SavedAsMp4IsCopiedAsItIs() {
-        const QString source = makeClip("own.mp4", "libx264");
+        const QString source = makeClip("own.mp4", "mpeg4"); // an encode gives h264
         const Ran ran = save("video", source, "'name': 'own', 'format': 'mp4', 'folder': '" + outDir() + "'");
         QVERIFY2(ran.error.isEmpty(), qPrintable(ran.error));
         const Probed probed = probe(outDir() + "/own.mp4", "video");
-        QCOMPARE(probed.codec, QString("h264"));
+        QCOMPARE(probed.codec, QString("mpeg4"));
         verifyWorkflow(probed.workflow);
     }
 
@@ -304,12 +304,11 @@ private slots:
         QCOMPARE(saved(saveContext("late", outDir())), QString("late-6.png"));
     }
 
-    void aBatchSharesOneTimeAcrossASecondBoundary() {
+    void aBatchIsNamedByTheTimeItsFirstItemStarted() {
         NodeContext context = saveContext("shot-{date}-{time}", outDir());
         context.item.count = 2;
         context.item.started = QDateTime(QDate(2026, 11, 29), QTime(10, 0, 59, 900));
         QCOMPARE(saved(context), QString("shot-2026-11-29-10-00-59.png"));
-        QTest::qWait(1100); // the wall clock crosses a second; the batch's name does not
         context.item.index = 1;
         QCOMPARE(saved(context), QString("shot-2026-11-29-10-00-59-2.png"));
     }
@@ -396,15 +395,6 @@ private slots:
         const Ran ran = save("audio", source, "'name': 'own', 'format': 'flac', 'embed': 'none', 'folder': '" + outDir() + "'");
         QVERIFY2(ran.error.isEmpty(), qPrintable(ran.error));
         QCOMPARE(probe(outDir() + "/own.flac", "audio").codec, QString("flac"));
-        QCOMPARE(QFileInfo(outDir() + "/own.flac").size() > 0, true);
-    }
-
-    void aSongFromGenerateSongIsSavedFromItsFile() {
-        // The file a provider wrote, loaded and saved again under a name of the user's.
-        const QString source = makeSound("made.wav");
-        const Ran ran = save("audio", source, "'name': 'my song', 'format': 'mp3', 'embed': 'none', 'folder': '" + outDir() + "'");
-        QVERIFY2(ran.error.isEmpty(), qPrintable(ran.error));
-        QVERIFY(QFileInfo::exists(outDir() + "/my song.mp3"));
     }
 
     void anUnknownFormatIsBlamedOnTheFormatInput() {
@@ -412,7 +402,7 @@ private slots:
         const Ran ran = run(QByteArray("{'l': {'type': 'fugue/load-audio', 'inputs': {'file': '") + source.toUtf8() + "'}},"
                             " 's': {'type': 'fugue/save-audio', 'inputs': {'audio': {'from': 'l.audio'}, 'format': 'ogg'}}}");
         // The manifest's choices refuse it before the kernel is asked.
-        QVERIFY(!ran.error.isEmpty());
+        QVERIFY2(ran.error.contains("not a valid format"), qPrintable(ran.error));
     }
 };
 

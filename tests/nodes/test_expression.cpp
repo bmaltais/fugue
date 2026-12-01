@@ -88,12 +88,12 @@ private slots:
         row("clamp(c, 0, 5)", 0);
         row("sqrt(16)", 4);
         row("pow(2, 10)", 1024);
-        row("log(1)", 0);
+        row("log(8)", 2.0794415416798357);
         row("log2(8)", 3);
         row("log10(1000)", 3);
-        row("sin(0)", 0);
-        row("cos(0)", 1);
-        row("tan(0)", 0);
+        row("sin(1)", 0.8414709848078965);
+        row("cos(1)", 0.5403023058681398);
+        row("tan(1)", 1.5574077246549023);
     }
     void valuesAndPrecedence() {
         QFETCH(QString, formula);

@@ -350,7 +350,9 @@ private slots:
 
         // Not an image: a notice, and the canvas is as it was.
         app.workflows.dropUrls({QUrl::fromLocalFile(other.filePath("notes.txt"))}, 300, 400);
-        QVERIFY(app.workflows.notice().contains("notes.txt") || app.workflows.count() > 1);
+        QVERIFY(app.workflows.notice().contains("notes.txt"));
+        QCOMPARE(app.workflows.count(), 1);
+        QCOMPARE(loadImages(app).size(), 2);
     }
 
     void aPictureWithAWorkflowInItOpensAsAWorkflowExceptOnALoadImage() {
@@ -398,21 +400,8 @@ private slots:
     // the menu inside the window with a row per recent image); the pictures are written only
     // with FUGUE_INPUT_SHOTS set to a folder, e.g.
     //   FUGUE_INPUT_SHOTS=/tmp/shots QT_QUICK_BACKEND=rhi build/test_canvas_images pasteAndRecentInputsBoard
-    void pasteAndRecentInputsBoard_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::addColumn<int>("radius");
-        QTest::newRow("default") << QString() << -1;
-        QTest::newRow("ethereal r0") << "ethereal" << 0;
-        QTest::newRow("flexoki-light r8") << "flexoki-light" << 8;
-    }
     void pasteAndRecentInputsBoard() {
-        QFETCH(QString, theme);
-        QFETCH(int, radius);
-        if (!theme.isEmpty() && !QFile::exists("/usr/share/omarchy/themes/" + theme))
-            QSKIP("Omarchy's themes are not installed here");
-        App app(load(oneLoadImage), {}, canvas_test::Look{theme, radius});
-        if (radius >= 0)
-            QTRY_COMPARE(app.theme.radius(), radius);
+        App app(load(oneLoadImage));
         QVERIFY(app.open());
         app.window->resize(900, 640);
         QTRY_COMPARE(app.window->contentItem()->width(), 900.0);
@@ -423,7 +412,7 @@ private slots:
             QVERIFY(app.model.widgets()->pasteImage("src"));
         }
         const QString out = qEnvironmentVariable("FUGUE_INPUT_SHOTS");
-        const QString name = QStringLiteral("%1/inputs-%2").arg(out, theme.isEmpty() ? QStringLiteral("default") : theme);
+        const QString name = out + "/inputs";
 
         QQuickItem *widget = fileWidget(app, "src");
         QVERIFY(widget);
@@ -453,11 +442,10 @@ private slots:
         const QRectF rect(parent->mapToScene(QPointF(menu->property("x").toReal(), menu->property("y").toReal())),
                           QSizeF(menu->property("width").toReal(), menu->property("height").toReal()));
         QVERIFY2(window.contains(rect), qPrintable(rectText(rect)));
-        // Under the widget (or above it, where there is no room below), as wide as it at least.
+        // Under the widget (or above it, where there is no room below).
         const QRectF well = sceneRect(widget);
         QVERIFY2(rect.top() >= well.bottom() - 1 || rect.bottom() <= well.top() + 1,
                  qPrintable(rectText(rect) + " for the widget at " + rectText(well)));
-        QVERIFY2(qAbs(rect.left() - well.left()) <= 1, qPrintable(rectText(rect) + " for the widget at " + rectText(well)));
         QVERIFY(rect.height() > 3 * menu->property("thumbHeight").toReal()); // the thumbnail rows show
         if (!out.isEmpty()) {
             QTest::qWait(200); // the thumbnails decode

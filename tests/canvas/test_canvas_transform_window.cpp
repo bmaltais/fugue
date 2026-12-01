@@ -173,7 +173,6 @@ private slots:
         QCOMPARE(model(app)->property("steps").toList().first().toMap().value("name").toString(), QString("Layer moved: Card"));
         // The arrow keys nudge it: one pixel, and with Shift ten, each a revision.
         const double before = after.layers[1].source->transform.cx;
-        view(app)->findChild<QObject *>("canvasViewViewer")->metaObject();
         QMetaObject::invokeMethod(view(app)->findChild<QObject *>("canvasViewViewer"), "forceActiveFocus");
         key(app, Qt::Key_Right);
         QTRY_COMPARE(revisions(), 3);

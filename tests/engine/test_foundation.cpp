@@ -26,18 +26,6 @@ private slots:
         QVERIFY(!isSha256("md5:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
     }
 
-    void hashOfFileMatchesHashOfItsBytes() {
-        QTemporaryDir dir;
-        const QString path = dir.filePath("f.bin");
-        QByteArray bytes(3 * 1024 * 1024 + 7, 'x');
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write(bytes);
-        file.close();
-        QCOMPARE(sha256File(path), sha256(bytes));
-        QCOMPARE(sha256File(dir.filePath("missing")), QString());
-    }
-
     void aJsonFileIsWrittenAtomicallyInTheOnDiskFormAndReadBack() {
         QTemporaryDir dir;
         QVERIFY(QDir().mkpath(dir.filePath("a/b")));

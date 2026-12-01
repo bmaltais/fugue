@@ -979,11 +979,6 @@ void CanvasModel::refreshLinksOf(const QString &node) {
     }
 }
 
-bool CanvasModel::refreshSize(const QString &node) {
-    const int r = rowOf(node);
-    return r >= 0 && relayOut(r);
-}
-
 // Columns by depth: a node sits one column right of the deepest node it reads from.
 void CanvasModel::autoPlace(const QSet<QString> &unplaced) {
     QHash<QString, int> depth;

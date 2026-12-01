@@ -13,7 +13,6 @@
 #include <QJsonObject>
 #include <QQuickItem>
 #include <QQuickStyle>
-#include <QSignalSpy>
 #include <QtTest>
 
 #include "canvas_app.h"
@@ -55,6 +54,12 @@ class TestHostDownloadShots : public QObject {
     QTemporaryDir files;
 
     QObject *ask(App &app) const { return app.window->findChild<QObject *>("hostDownloadAsk"); }
+    // Presses one of the question's buttons: its own onClicked answers.
+    void press(App &app, const char *name) {
+        QObject *button = app.window->findChild<QObject *>(name);
+        QVERIFY(button && button->property("visible").toBool() && button->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(button, "tapped"));
+    }
     void shot(App &app, const QString &name) {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
         if (out.isEmpty())
@@ -109,8 +114,7 @@ private slots:
         shot(app, "host-download-blocked");
 
         // Cancel answers no for that run.
-        QSignalSpy answered(&service, &RunService::event);
-        runs.answerDownload(false);
+        press(app, "hostDownloadCancel");
         QTRY_VERIFY(!box->property("visible").toBool());
 
         // All sources known: Download and run is the default; the picker shows the versions.
@@ -125,13 +129,13 @@ private slots:
         shot(app, "host-download-ask");
 
         // Yes: the dialog shows the progress and only Cancel.
-        runs.answerDownload(true);
+        press(app, "hostDownloadYes");
         emit service.event("run-2", QJsonObject{{"event", "run.downloading"}, {"index", 0}, {"count", 2}, {"stage", "fetching"}, {"model", "flux-2-klein-4b.safetensors"},
                                                 {"host", "gx10"}, {"received", 3100000000.0}, {"total", 7751105712.0}});
         QTRY_VERIFY(box->property("downloading").toBool());
         QVERIFY(!app.window->findChild<QObject *>("hostDownloadYes")->property("visible").toBool());
         shot(app, "host-download-progress");
-        runs.answerDownload(false);
+        press(app, "hostDownloadCancel");
         QTRY_VERIFY(!box->property("visible").toBool());
         qDeleteAll(app.engine.rootObjects()); // the window goes before the runs and the bar it shows, as in main()
     }

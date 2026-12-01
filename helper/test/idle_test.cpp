@@ -53,9 +53,14 @@ struct FakeApi {
             ++calls;
             res.status = status;
             if (status == 302)
-                res.set_header("Location", "https://evil.example/steal");
+                res.set_header("Location", "/v2/pods/other/action");
             else if (status >= 400)
                 res.set_content("{\"detail\":\"no\\u0007\\r\\nINJECT\"}", "application/problem+json");
+        });
+        server.Get("/v2/pods/other/action", [this](const httplib::Request &req, httplib::Response &) { // a followed 302 comes as a GET
+            std::lock_guard<std::mutex> lock(mutex);
+            lastPath = req.path;
+            ++calls;
         });
         port = server.bind_to_any_port("127.0.0.1");
         thread = std::thread([this] { server.listen_after_bind(); });
@@ -229,7 +234,7 @@ int main() {
         Fixture f;
         f.api.statuses = {302};
         f.now += minutes(16);
-        expect(f.stop->step() == IdleStop::Outcome::Failed, "a redirect is not followed and is a failure");
+        expect(f.stop->step() == IdleStop::Outcome::Failed && f.api.calls == 4 && f.api.lastPath == "/v2/pods/podabc123/action", "a redirect is not followed and is a failure");
     }
     {
         // The request line takes no control character, and only GET or POST.

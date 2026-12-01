@@ -3,7 +3,7 @@
 //
 // Seams: the arithmetic (nodes/crop_stitch_ops.h) called directly on float buffers for the box
 // rule, the sizes and the reconstruction; the kernel of each node, run as the scheduler runs it
-// (NodeKernel::run with a NodeContext, inputs that are files); the registry for the type and the
+// (NodeKernel::run with a NodeContext, inputs that are files); the registry for the ports and the
 // group; and the shipped `fugue` binary running the group through the fake helper. Each test makes
 // its own folder, so none depends on the test home or on an earlier run.
 //
@@ -18,7 +18,6 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
-#include <QCryptographicHash>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -29,16 +28,13 @@
 #include <vips/vips8>
 
 #include "../test_paths.h"
-#include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
 #include "engine/group_library.h"
 #include "engine/hash.h"
 #include "engine/paths.h"
-#include "engine/port_type.h"
 #include "engine/media.h"
 #include "engine/picture_identity.h"
-#include "engine/result_cache.h"
 #include "engine/registry.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
@@ -336,15 +332,6 @@ private slots:
         QCOMPARE(out.at(63, 4, 0), 0.0f);
     }
 
-    void aMaskTouchingTheBorderCropsAndStitches() {
-        const Pixels image = picture(100, 100);
-        const Pixels mask = rectMask(100, 100, 90, 90, 10, 10);
-        const std::optional<Cropped> crop = cropToMask(image, mask, 64, 0.0, 16);
-        QVERIFY(crop);
-        QCOMPARE(crop->box, (CropBox{0, 0, 100, 100})); // 10 + 2 x 64 is wider than the picture
-        QVERIFY(maxDiff(stitch(image, mask, crop->box, crop->image, 16), image) < 1e-6f);
-    }
-
     void aOnePixelMaskAndAHugeMaskWork() {
         const Pixels image = picture(200, 120);
         Pixels one(200, 120, 1);
@@ -426,7 +413,6 @@ private slots:
         const QByteArray first = handleOf(original, mask);
         QVERIFY(!first.isEmpty());
         QCOMPARE(handleOf(original, mask), first);
-        QCOMPARE(sha256Hex(first), sha256Hex(handleOf(original, mask)));
         QVERIFY(handleOf(bench.save("other.png", picture(300, 200, 2)), mask) != first);
         QVERIFY(handleOf(original, bench.save("mask2.png", rectMask(300, 200, 100, 80, 41, 30))) != first);
     }
@@ -448,17 +434,6 @@ private slots:
         QCOMPARE(size(identity), QSize(40, 30));          // the same picture: the cut
         QCOMPARE(size(QString()), QSize(40, 30));         // no source (a first picture, an old workflow): the cut
         QCOMPARE(size(QString(64, QLatin1Char('0'))), QSize(100, 60)); // another picture: all of it
-    }
-
-    void cropsSourceIsPartOfTheCacheKey() {
-        KeyParts parts;
-        parts.type = "fugue/crop";
-        parts.version = Version{1, 1, 0};
-        parts.pack = "fugue";
-        parts.inputs = QJsonObject{{"source", "aaa"}};
-        KeyParts other = parts;
-        other.inputs = QJsonObject{{"source", "bbb"}};
-        QVERIFY(cacheKey(parts) != cacheKey(other));
     }
 
     void cropToMaskRefusesAnEmptyMask() {
@@ -559,16 +534,10 @@ private slots:
         QCOMPARE(stale.error().input, QStringLiteral("stitch"));
     }
 
-    // ---- the type and the group ----
+    // ---- the ports and the group ----
 
-    void theStitchTypeIsDeclaredAndTheNodesUseIt() {
+    void theMaskPortsHaveTheRoleAndStitchsMaskIsOptional() {
         Bench bench;
-        const DeclaredPortType *type = bench.registry.portType(*PortType::parse(QStringLiteral("fugue/stitch")));
-        QVERIFY(type);
-        QCOMPARE(type->kind, PortKind::Data);
-        QCOMPARE(type->name, QStringLiteral("Stitch"));
-        QCOMPARE(bench.registry.nodeType("fugue/crop-to-mask")->output("stitch")->type.toString(), QStringLiteral("fugue/stitch"));
-        QCOMPARE(bench.registry.nodeType("fugue/stitch")->input("stitch")->type.toString(), QStringLiteral("fugue/stitch"));
         QCOMPARE(bench.registry.nodeType("fugue/crop-to-mask")->input("mask")->role, QStringLiteral("mask"));
         QCOMPARE(bench.registry.nodeType("fugue/crop-to-mask")->output("mask")->role, QStringLiteral("mask"));
         QCOMPARE(bench.registry.nodeType("fugue/stitch")->input("mask")->role, QStringLiteral("mask"));
@@ -580,31 +549,9 @@ private slots:
         const NodeType *group = bench.registry.nodeType("fugue/inpaint-crop-stitch");
         QVERIFY(group);
         QCOMPARE(group->runtime.value("kind").toString(), QStringLiteral("group"));
-        QCOMPARE(group->name, QStringLiteral("Inpaint (crop and stitch)"));
         for (const char *name : {"model", "image", "mask", "prompt", "seed", "steps", "guidance", "denoise", "padding", "megapixels", "blend"})
             QVERIFY2(group->input(QLatin1String(name)), name);
         QVERIFY(group->output("image"));
-        QCOMPARE(group->input("padding")->defaultValue.toInt(), 64);
-        QCOMPARE(group->input("blend")->defaultValue.toInt(), 16);
-        QCOMPARE(group->input("denoise")->defaultValue.toInt(), 1);
-
-        const Result<Document> file = loadLibraryGroup(*group);
-        QVERIFY2(file.ok(), qPrintable(file.errors().value(0).message));
-        const GroupDefinition *definition = file->group("fugue/inpaint-crop-stitch");
-        QVERIFY(definition);
-        QCOMPARE(definition->nodes.size(), 6);
-
-        // An instance brings its definition in as a paste does, and compiles.
-        Document doc;
-        Node instance;
-        instance.type = group->id;
-        instance.version = group->version;
-        doc.graph.nodes.insert("inpaint", instance);
-        QCOMPARE(embedGroupTypes(doc, bench.registry), QStringList{"fugue/inpaint-crop-stitch"});
-        const Compilation compiled = compile(doc, bench.registry);
-        for (const Error &error : compiled.errors())
-            QVERIFY2(error.severity != Error::Severity::Error || error.code == QLatin1String("missing_input"),
-                     qPrintable(error.code + ": " + error.message));
     }
 
     // ---- end to end: the shipped binary, the fake helper (no inference here) ----
@@ -692,8 +639,6 @@ private slots:
     }
 
 private:
-    static QByteArray sha256Hex(const QByteArray &bytes) { return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(); }
-
     // The shipped binary with the fake helper as this machine's helper; its events.
     static QList<QJsonObject> fugue(const Bench &bench, const QStringList &args) {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();

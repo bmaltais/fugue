@@ -31,7 +31,6 @@ private slots:
         QVERIFY(chrome.isVisible("bar"));
         QVERIFY(!chrome.isVisible("panel"));
         QVERIFY(!chrome.isVisible("unknown"));
-        QCOMPARE(chrome.ids(), QStringList({"bar", "panel"}));
     }
 
     void showHideAndToggleTellOnlyAboutChanges() {
@@ -47,14 +46,6 @@ private slots:
         QCOMPARE(changed.at(0).at(1).toBool(), false);
         chrome.setVisible("nothing", false); // not registered: nothing happens
         QCOMPARE(changed.count(), 1);
-    }
-
-    void shownIsAMapOfWhatIsVisible() {
-        ChromeVisibility chrome({});
-        chrome.add("a");
-        chrome.add("b", false);
-        QCOMPARE(chrome.shown().value("a").toBool(), true);
-        QCOMPARE(chrome.shown().value("b").toBool(), false);
     }
 
     void whatWasChosenIsKeptAndReadBack() {
@@ -85,9 +76,7 @@ private slots:
             chrome.setAutoHide("menu-bar");
             chrome.add("other");
             QVERIFY(!chrome.isVisible("menu-bar"));
-            QCOMPARE(chrome.mode("menu-bar"), QString("auto-hide"));
             chrome.setVisible("menu-bar", true);
-            QCOMPARE(chrome.mode("menu-bar"), QString("shown"));
             chrome.setVisible("menu-bar", false);
         }
         // Written as words for the auto-hide bar, bools for the rest.
@@ -191,21 +180,11 @@ private slots:
         QVERIFY(!chrome.isVisible("a"));
         QVERIFY(!chrome.isVisible("b"));
         QCOMPARE(changed.count(), 2); // "hidden" was not shown, so it did not change
-        QVERIFY(chrome.wanted("a"));  // the choice is untouched
         chrome.setFocusMode(false);
         QVERIFY(chrome.isVisible("a"));
         QVERIFY(chrome.isVisible("b"));
         QVERIFY(!chrome.isVisible("hidden"));
         QCOMPARE(changed.count(), 4);
-    }
-
-    void focusModeToggles() {
-        ChromeVisibility chrome({});
-        chrome.add("a");
-        chrome.toggleFocusMode();
-        QVERIFY(!chrome.isVisible("a"));
-        chrome.toggleFocusMode();
-        QVERIFY(chrome.isVisible("a"));
     }
 
     void anElementAskedForInFocusModeShowsAloneAndTheRestStaysAway() {
@@ -258,18 +237,6 @@ private slots:
         QVERIFY(!chrome.focusMode());
         QVERIFY(chrome.isVisible("a"));
         QVERIFY(!chrome.isVisible("b"));
-    }
-
-    void hidingTellsWhatWentAway() {
-        ChromeVisibility chrome({});
-        chrome.add("menu");
-        QSignalSpy hidden(&chrome, &ChromeVisibility::hiddenByRequest);
-        chrome.setVisible("menu", false);
-        QCOMPARE(hidden.count(), 1);
-        QCOMPARE(hidden.at(0).at(0).toString(), QString("menu"));
-        chrome.setVisible("menu", true);
-        chrome.setFocusMode(true); // focus mode has its own notice
-        QCOMPARE(hidden.count(), 1);
     }
 };
 

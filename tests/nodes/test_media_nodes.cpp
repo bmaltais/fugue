@@ -217,7 +217,7 @@ public:
 
     // The shipped binary with this machine as its home, waited for with the event loop running
     // so the fake server in this process can answer. Its output (JSON) is in `output`.
-    int fugue(const QStringList &args, QByteArray *output = nullptr) const {
+    int fugue(const QStringList &args) const {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         for (const char *name : {"QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "FUGUE_NODE_MANIFESTS"})
             env.remove(QString::fromLatin1(name));
@@ -241,8 +241,6 @@ public:
             return -1;
         }
         const QByteArray out = process.readAllStandardOutput();
-        if (output)
-            *output = out;
         const int code = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -2;
         if (code != 0)
             qWarning("fugue %s: %s %s", qPrintable(args.join(' ')), out.constData(), process.readAllStandardError().constData());
@@ -641,8 +639,7 @@ private slots:
         writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
         writeFile(machine.home("/served.webm"), readFile(bench.file("served.webm")));
 
-        QByteArray output;
-        QCOMPARE(machine.fugue({"run", machine.file("flow.fugue"), "--wait", "--json"}, &output), 0);
+        QCOMPARE(machine.fugue({"run", machine.file("flow.fugue"), "--wait", "--json"}), 0);
         const QJsonObject vid = machine.sent("/sdcpp/v1/vid_gen");
         QCOMPARE(vid.value("prompt").toString(), QStringLiteral("a fox"));
         QCOMPARE(vid.value("video_frames").toInt(), 24);
@@ -652,8 +649,6 @@ private slots:
         QCOMPARE(lm.value("caption").toString(), QStringLiteral("calm piano"));
         QCOMPARE(lm.value("duration").toInt(), 20);
         QCOMPARE(machine.sent("/synth").value("lyrics").toString(), QStringLiteral("[Verse]\nla"));
-        QVERIFY2(output.contains("video"), output.constData());
-        QVERIFY2(output.contains("audio"), output.constData());
     }
 };
 

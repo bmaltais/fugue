@@ -1440,12 +1440,6 @@ QString WidgetEdit::setRemoteModel(const QString &node, const QString &input, co
     return m_pinNotice;
 }
 
-QString WidgetEdit::setModelName(const QString &node, const QString &input, const QString &name) {
-    if (target(node, input).widget != QLatin1String("model"))
-        return tr("%1 cannot be edited here.").arg(input);
-    return setText(node, input, name);
-}
-
 // --- files on disk -------------------------------------------------------------
 
 ModelLibrary WidgetEdit::library() const {

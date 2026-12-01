@@ -183,7 +183,6 @@ private slots:
             shelf.toggleBookmark("c"); // a waiting app, pinned, goes before the ready ones
             QCOMPARE(ids(shelf.apps()), (QStringList{"c", "a", "b"}));
             QVERIFY(shelf.apps().first().toMap().value("bookmarked").toBool());
-            QVERIFY(shelf.isBookmarked("c"));
             shelf.toggleBookmark("b");
             QCOMPARE(ids(shelf.apps()), (QStringList{"b", "c", "a"})); // the catalog's order (ready first) among the pinned
             QCOMPARE(changed.size(), 2);
@@ -193,15 +192,15 @@ private slots:
         again.refresh();
         QCOMPARE(ids(again.apps()), (QStringList{"b", "c", "a"}));
         again.toggleBookmark("b");
-        QVERIFY(!again.isBookmarked("b"));
         QCOMPARE(ids(again.apps()), (QStringList{"c", "a", "b"}));
         AppShelf third(source, [](const QString &) { return true; });
         third.setBookmarksFile(file);
-        QVERIFY(third.isBookmarked("c") && !third.isBookmarked("b"));
+        third.refresh();
+        QCOMPARE(ids(third.apps()), (QStringList{"c", "a", "b"})); // the unpinned one is kept unpinned
         AppShelf alone(source, [](const QString &) { return true; }); // no file: the pins last the session
         alone.refresh();
         alone.toggleBookmark("a");
-        QVERIFY(alone.isBookmarked("a"));
+        QVERIFY(alone.apps().first().toMap().value("bookmarked").toBool());
     }
 
     // Duplicate and Rename (#470): the shelf asks, the store of templates does it. A copy opens in the App view; Rename is for the

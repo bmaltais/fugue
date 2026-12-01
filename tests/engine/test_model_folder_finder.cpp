@@ -286,8 +286,7 @@ private slots:
         qint64 clock = 0;
         e.nowMs = [&clock] { return clock; };
         e.findCapMs = 1000000;
-        int touches = 0;
-        e.touched = [&](const QString &path) { if (path.contains("/models/loras")) clock += 3000; ++touches; };
+        e.touched = [&](const QString &path) { if (path.contains("/models/loras")) clock += 3000; };
         const FindResult result = find(e, all(e));
         QCOMPARE(result.folders.size(), 1);
         QVERIFY(result.folders.first().countCapped);

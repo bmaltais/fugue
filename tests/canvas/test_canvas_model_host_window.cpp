@@ -1,18 +1,16 @@
 // The model picker of Load Models with a paired helper's models (#735, spec 8.7, docs/ui-ergonomics.md 2026-11-28), in the real
 // window (Main.qml, offscreen): the "On gx10" group stands under the local files, with the family and size of each file.
 //
-// A picture test, skipped unless FUGUE_SHOT_DIR names a folder: it saves the open menu before (no paired helper) and after (a list
-// kept for gx10 from a fake host), in the default look and a light one. The model logic is proved without a window by
-// test_widget_edit and test_host_models.
-//   FUGUE_SHOT_DIR=/tmp/shots QT_QUICK_BACKEND=rhi build/test_canvas_model_host_window
+// The open menu without a paired helper and with one (a list kept for gx10 from a fake host). The model logic is proved without a
+// window by test_widget_edit and test_host_models.
 
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QQuickStyle>
 #include <QTemporaryDir>
 
 #include "../engine/fake_http.h"
-#include "../window_grab.h"
 #include "canvas/widget_edit.h"
 #include "canvas_app.h"
 #include "engine/file_hashes.h"
@@ -55,27 +53,15 @@ class TestCanvasModelHostWindow : public QObject {
     Q_OBJECT
 
 private slots:
-    void theMenuWithAndWithoutAPairedHelpersModels_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::newRow("default") << QString();
-        QTest::newRow("flexoki-light") << "flexoki-light";
-    }
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
 
     void theMenuWithAndWithoutAPairedHelpersModels() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the model menu's pictures");
-        QFETCH(QString, theme);
-        if (!theme.isEmpty() && !QFile::exists("/usr/share/omarchy/themes/" + theme))
-            QSKIP("Omarchy's themes are not installed here");
-        QDir().mkpath(out);
-
-        // The local files, and a gx10 whose list a fake host answers once.
+        // The local files (small ones), and a gx10 whose list a fake host answers once.
         QTemporaryDir scratch;
         const QString models = scratch.filePath("models");
-        for (const auto &[name, mb] : {std::pair{"diffusion_models/flux-2-klein-9b-Q8_0.gguf", 9400}, std::pair{"diffusion_models/z-image-turbo-Q8_0.gguf", 7200},
+        for (const auto &[name, kb] : {std::pair{"diffusion_models/flux-2-klein-9b-Q8_0.gguf", 9400}, std::pair{"diffusion_models/z-image-turbo-Q8_0.gguf", 7200},
                                        std::pair{"diffusion_models/flux1-dev-Q8_0.gguf", 12700}})
-            touch(models + "/" + name, qint64(mb) * 1000 * 1000);
+            touch(models + "/" + name, qint64(kb) * 1000);
         // Klein is here and there with the same content (the local file's hash is remembered): the host's row is left out. Z-Image is
         // there unhashed with the local file's name and size: it stays, saying "Also here".
         {
@@ -89,10 +75,10 @@ private slots:
         };
         fugue::test::FakeHttpServer host;
         QVERIFY(host.listen());
-        const QJsonObject reply{{"models", QJsonArray{entry("diffusion_models/flux-2-klein-9b-Q8_0.gguf", 9.4e9, "Flux.2 klein"),
-                                                       entry("diffusion_models/qwen-image-edit-2511-Q4_K_M.gguf", 13.1e9, "Qwen Image"),
-                                                       entry("diffusion_models/wan2.2_t2v_high_noise_14B_Q4_K_S.gguf", 8.2e9, ""),
-                                                       entry("diffusion_models/z-image-turbo-Q8_0.gguf", 7.2e9, "Z-Image")}},
+        const QJsonObject reply{{"models", QJsonArray{entry("diffusion_models/flux-2-klein-9b-Q8_0.gguf", 9.4e6, "Flux.2 klein"),
+                                                       entry("diffusion_models/qwen-image-edit-2511-Q4_K_M.gguf", 13.1e6, "Qwen Image"),
+                                                       entry("diffusion_models/wan2.2_t2v_high_noise_14B_Q4_K_S.gguf", 8.2e6, ""),
+                                                       entry("diffusion_models/z-image-turbo-Q8_0.gguf", 7.2e6, "Z-Image")}},
                                 {"hashing", 0}};
         host.on("POST", "/fugue/v1/models", [&reply](const fugue::test::HttpRequest &) {
             return fugue::test::HttpResponse{200, QJsonDocument(reply).toJson(QJsonDocument::Compact)};
@@ -111,9 +97,8 @@ private slots:
         cache.refresh(gx10, false, {}, [&fetched](const HostModelList &) { fetched = true; }, reach);
         QTRY_VERIFY_WITH_TIMEOUT(fetched, 5000);
 
-        const QString name = theme.isEmpty() ? QStringLiteral("dark") : QStringLiteral("light");
         for (const bool paired : {false, true}) {
-            App app(load(loadModels), {}, canvas_test::Look{theme, -1});
+            App app(load(loadModels));
             QVERIFY(app.open());
             app.window->resize(760, 640);
             QTRY_COMPARE(app.window->contentItem()->width(), 760.0);
@@ -141,8 +126,6 @@ private slots:
             } else {
                 QVERIFY2(!headings.contains(QStringLiteral("On gx10")), qPrintable(headings.join('|')));
             }
-            QTest::qWait(300);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/model-picker-%2-%3.png").arg(out, name, paired ? "after" : "before")));
         }
     }
 };

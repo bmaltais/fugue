@@ -102,23 +102,6 @@ private slots:
         m_hashes = std::make_unique<FileHashes>(dir().filePath("hashes.json"));
     }
 
-    // ---- the manifest ----
-
-    void thePaintWidgetIsAnInputFileLikeTheMaskWidget() {
-        Registry registry;
-        nodes::addBuiltinNodeTypes(registry);
-        const NodeType *paint = registry.nodeType("fugue/paint");
-        QVERIFY(paint);
-        QCOMPARE(paint->input("paint")->widget(), QStringLiteral("paint"));
-        QCOMPARE(paint->input("paint")->over, QStringLiteral("image"));
-        QVERIFY(paint->input("paint")->holdsInputFile());
-        QVERIFY(paint->input("paint")->optional);
-        QVERIFY(paint->input("image")->optional);
-        QCOMPARE(paint->output("mask")->role, QString(kMaskRole));
-        QVERIFY(paint->output("image"));
-        QVERIFY(!paint->input("width")->holdsInputFile());
-    }
-
     // ---- the kernel ----
 
     void aBlankCanvasIsTransparentWithAnEmptyMask() {

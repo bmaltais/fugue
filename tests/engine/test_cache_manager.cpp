@@ -213,13 +213,6 @@ private slots:
         QVERIFY(QFile::exists(w.folders.mediaThumbnails + "/half.png.part"));
     }
 
-    void onlyTheMediaThumbnailFolderStillMakesAThumbnailsKind() {
-        CacheFolders folders;
-        folders.mediaThumbnails = m_dir.path() + "/only-thumbs";
-        CacheManager manager(folders, [this] { return m_now; });
-        QVERIFY(manager.status().usage(CacheKind::Thumbnails));
-    }
-
     void clearingResultsFollowsWorkflowNodeAndAgeAndSparesFrozenOnes() {
         World w = world();
         storeData(w, 1, "a", 1000, "/w/one.fugue");
@@ -287,7 +280,6 @@ private slots:
         QVERIFY(QDir(w.folders.runs + "/waiting").exists());
         QVERIFY(!QDir(w.folders.runs + "/done").exists());
         QVERIFY(!QDir(w.folders.runs + "/stuck").exists());
-        QCOMPARE(w.manager->activeRuns(), (QStringList{"going", "waiting"}));
 
         engine.release();
         QVERIFY(outcome(w.manager->clear(request).value(), CacheKind::Results).skipped.isEmpty());

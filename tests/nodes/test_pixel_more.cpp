@@ -16,7 +16,6 @@
 #include <cmath>
 #include <vector>
 
-#include "engine/registry.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
 #include "nodes/kernels.h"
@@ -360,19 +359,6 @@ private slots:
         }
         QVERIFY(!runNode("fugue/number-math", {{"a", 1e15}, {"operation", "power"}, {"b", 1e15}}).ok());
         QVERIFY(!runNode("fugue/number-math", {{"a", -8.0}, {"operation", "power"}, {"b", 0.5}}).ok()); // NaN
-    }
-
-    // ---- registration ----
-
-    void everyNodeIsInTheBuiltinPackWithItsKernel() {
-        Registry registry;
-        nodes::addBuiltinNodeTypes(registry);
-        for (const char *id : {"pad", "rotate", "flip", "blur", "sharpen", "invert", "grow-mask", "invert-mask",
-                               "image-to-mask", "solid-mask", "number-math"}) {
-            const QString type = QString("fugue/") + id;
-            QVERIFY2(registry.nodeType(type), qPrintable(type));
-            QVERIFY2(m_kernels.node(type), qPrintable(type));
-        }
     }
 };
 

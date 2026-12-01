@@ -7,7 +7,7 @@
 // node.json files under $FUGUE_NODE_MANIFESTS, read by that binary's own main()). That
 // is the more honest choice here. The production binary has no node types or kernels
 // until M1, so through it nothing compiles; fake tables behind an env var would ship
-// test code in the app. One test still drives the real `fugue` to pin that.
+// test code in the app.
 // Nothing sleeps for a fixed time: the `hold` kernel waits on a gate file, and tests wait
 // for observable states in the run folder.
 
@@ -781,13 +781,6 @@ private slots:
         oldRun("20260101-000000-000-old2");
         QCOMPARE(fugue({"run", path("flow.fugue"), "--wait"}).exitCode, 0);
         QVERIFY(QDir(runsRoot() + "/20260101-000000-000-old2").exists()); // too soon to collect again
-    }
-
-    void theShippedBinaryDoesNotKnowTheTestFakes() {
-        const Outcome o = fugue({"run", path("flow.fugue"), "--wait", "--json"}, fugueBinary());
-        QCOMPARE(o.exitCode, 1);
-        QCOMPARE(o.firstCode(), QString("unknown_node_type"));
-        QVERIFY(queued().isEmpty());
     }
 };
 

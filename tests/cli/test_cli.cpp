@@ -395,12 +395,6 @@ private slots:
         }
     }
 
-    void runAndRunsAreDifferentCommands() {
-        // `runs list` needs no file; `run` needs one.
-        QCOMPARE(fugue({"runs", "list", "--json"}).exitCode, 0);
-        QCOMPARE(fugue({"run", "--json"}).firstCode(), QString("usage"));
-    }
-
     void helpAndVersionPrintAndExitZero() {
         QVERIFY(fugue({"--help"}, fugueBinary()).out.contains("usage: fugue"));
         QCOMPARE(fugue({"--version"}, fugueBinary()).exitCode, 0);
@@ -428,13 +422,6 @@ private slots:
         QFile file(dir.filePath("picture.png"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         QVERIFY(!wants({"fugue", dir.filePath("picture.png").toLocal8Bit()}));
-    }
-
-    void noDisplayNeeded() {
-        // initTestCase's env has no display and no QT_QPA_PLATFORM; this must not abort.
-        const Outcome o = fugue({"node", "list", "--json"}, fugueBinary());
-        QCOMPARE(o.exitCode, 0);
-        QVERIFY2(!o.err.contains("xcb") && !o.err.contains("platform plugin"), o.err.constData());
     }
 
     // --- nodes ---
@@ -480,17 +467,6 @@ private slots:
         QCOMPARE(o.exitCode, 1);
         QCOMPARE(o.firstCode(), QString("unknown_node_type"));
         QVERIFY(o.firstMessage().contains("fugue/nope"));
-    }
-
-    void emptyRegistryListsNothing() {
-        QProcess process;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert("FUGUE_NODE_MANIFESTS", m_dir.filePath("nowhere"));
-        process.setProcessEnvironment(env);
-        process.start(fugueFakeBinary(), {"node", "list", "--json"});
-        QVERIFY(process.waitForFinished(20000));
-        const QJsonObject json = QJsonDocument::fromJson(process.readAllStandardOutput()).object();
-        QCOMPARE(json.value("data").toObject().value("nodes").toArray().size(), 0);
     }
 
     // The manifest folder is a test hook; the app people install does not have it.

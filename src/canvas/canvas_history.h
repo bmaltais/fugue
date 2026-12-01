@@ -2,7 +2,7 @@
 
 // The revision history of a canvas for the window (#210, epic #206, spec 14.5): the revisions and the
 // candidates of one canvas as a list, any two of them compared (as two flattened pictures for
-// CompareView and a written summary of what differs), and a candidate accepted or dropped. All the
+// CompareView and a written summary of what differs). All the
 // work is engine/canvas_store.h and engine/canvas_diff.h; this turns it into properties QML binds to.
 // It makes no window and reads no pixel of a revision until one is selected.
 //
@@ -42,7 +42,7 @@ class CanvasHistory : public QObject {
     Q_PROPERTY(QSize sizeB READ sizeB NOTIFY compareChanged)
     // What differs between A and B, one line each (layers, tiles, the rectangle, a size change).
     Q_PROPERTY(QStringList summary READ summary NOTIFY compareChanged)
-    // The kind of B ("candidate" when it can be accepted or dropped), and "" when nothing is selected.
+    // The kind of B ("candidate" for one outside the head's history), and "" when nothing is selected.
     Q_PROPERTY(QString kindB READ kindB NOTIFY compareChanged)
     // The last thing that failed, as a sentence with its hint; cleared by the next action.
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -97,10 +97,6 @@ public:
     Q_INVOKABLE bool duplicateCanvas(const QString &name = QString());
     // Deletes the shown canvas for good and shows the newest of the others (none: the empty state).
     Q_INVOKABLE bool deleteCanvas();
-    // Accept a candidate into the head (see CanvasStore::accept); true when the head moved. The new head is selected.
-    Q_INVOKABLE bool accept(const QString &revision);
-    // Hide a candidate; true when done.
-    Q_INVOKABLE bool drop(const QString &revision);
     // Shows a canvas just made elsewhere (the New canvas dialog, #232): the list is read again and it is the one shown.
     Q_INVOKABLE void useCanvas(const QString &id);
     // Saves the shown canvas as a package to share (#249; Share…): its layers as they are now, or with the history of

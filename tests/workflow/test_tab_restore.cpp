@@ -15,7 +15,6 @@
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
 #include "engine/registry.h"
-#include "engine/settings.h"
 #include "nodes/builtin.h"
 #include "qml_app.h"
 #include "theme.h"
@@ -207,14 +206,6 @@ private slots:
         QVERIFY(!QFile::exists(sessionFile(dir)));
         start.workflows.setSessionEnabled(true); // kept from now on
         QTRY_COMPARE(loadTabSession(sessionFile(dir)).paths, QStringList{a});
-    }
-
-    void settingRestoreTabsIsOnByDefaultAndChecked() {
-        QVERIFY(Settings().restoreTabs);
-        QCOMPARE(settingDefault("restore_tabs"), QJsonValue(true));
-        QCOMPARE(checkSetting("restore_tabs", false), QString());
-        QVERIFY(!checkSetting("restore_tabs", "yes").isEmpty());
-        QCOMPARE(settingClass("restore_tabs"), SettingClass::Preferences);
     }
 
     void theWindowShowsTheRestoredTabs() {

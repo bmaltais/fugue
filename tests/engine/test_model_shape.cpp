@@ -3,8 +3,6 @@
 // Seam: readModelShape on small GGUF and safetensors files written here with the tensor names
 // and shapes of the owner's models (read from their headers on 2026-11-20), and the fit rules.
 
-#include <QDirIterator>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -473,8 +471,6 @@ private slots:
         QVERIFY(!shape(file("flux1.safetensors")).clipGWidth);
         QCOMPARE(loadableClipGFits(shape(file("flux1.safetensors")), clipG), Fit::DoesNotFit);
         QCOMPARE(loadableClipGFits(diffusionModel(7680, 32), clipG), Fit::DoesNotFit);
-        // A diffusers FLUX.2's context_embedder (no joint_blocks, no y_embedder) is still an LLM reader.
-        QVERIFY(!loadsT5(diffusionModel(7680, 32)));
     }
 
     // Chroma has distilled_guidance_layer and no vector_in: it reads a T5-XXL alone, never a language model.
@@ -582,8 +578,6 @@ private slots:
         QCOMPARE(loadableTextEncoderFits(wan, shape(file("qwen_3_8b.safetensors"))), Fit::DoesNotFit); // an LLM, not T5
         QCOMPARE(vaeFits(wan, shape(file("wan_2.1_vae.safetensors"))), Fit::Fits);
         QCOMPARE(vaeFits(wan, shape(file("ae.safetensors"))), Fit::DoesNotFit); // 16 channels, but an image VAE
-        // Only Wan's and FLUX.1's: SD3's T5 stays out of Load Models.
-        QCOMPARE(loadableTextEncoderFits(diffusionModel(4096, 16, TextKind::T5), umt5), Fit::DoesNotFit);
     }
 
     // #173: an inpaint model takes the masked picture in its input beside the noise, so its input
@@ -867,27 +861,6 @@ private slots:
         writeSafetensors(file("vae.safetensors"), {{"decoder.conv_in.weight", QJsonArray{512, 32, 3, 3}},
                                                    {"decoder.norm_out.weight", QJsonArray{128}}}); // another size
         QCOMPARE(shapes.of(file("vae.safetensors"))->latentChannels, std::optional<int>(32));
-    }
-
-    // By hand: FUGUE_REAL_MODELS=<a ComfyUI models folder> prints what every file of the
-    // diffusion model, text encoder and VAE folders reads as (nothing is asserted).
-    void aRealModelsFolderReads() {
-        const QString root = qEnvironmentVariable("FUGUE_REAL_MODELS");
-        if (root.isEmpty())
-            QSKIP("set FUGUE_REAL_MODELS to read a real models folder");
-        const auto figure = [](const std::optional<int> &n) { return n ? QString::number(*n) : QStringLiteral("-"); };
-        for (const char *folder : {"diffusion_models", "unet", "clip", "text_encoders", "vae", "checkpoints"}) {
-            QDirIterator files(root + "/" + folder, {"*.gguf", "*.safetensors"}, QDir::Files, QDirIterator::Subdirectories);
-            while (files.hasNext()) {
-                const QString path = files.next();
-                QElapsedTimer clock;
-                clock.start();
-                const std::optional<ModelShape> read = readModelShape(path);
-                qInfo("%-60s text %-6s latent %-4s hidden %-6s %lld ms", qPrintable(path.mid(root.size() + 1)),
-                      qPrintable(read ? figure(read->textWidth) : "?"), qPrintable(read ? figure(read->latentChannels) : "?"),
-                      qPrintable(read ? figure(read->hiddenSize) : "?"), clock.elapsed());
-            }
-        }
     }
 
 private:

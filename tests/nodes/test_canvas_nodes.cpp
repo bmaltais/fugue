@@ -184,11 +184,10 @@ private slots:
         const CropBox large{0, 0, 3000, 2000};
         QCOMPARE(regionSize(large, 1, 0, 16, 1.0), cropSizeFor(large, 1.0, 16));
         QVERIFY(regionSize(large, 1, 0, 16, 1.0).width < 3000);
-        // The scale is not used with a target; the cap still only brings it down; 0 is off.
+        // The scale is not used with a target; the cap still only brings it down.
         QCOMPARE(regionSize(small, 4, 0, 16, 1.0), up);
         const CropSize capped = regionSize(small, 1, 0.5, 16, 1.0);
         QVERIFY(double(capped.width) * capped.height <= 0.5e6);
-        QCOMPARE(regionSize(small, 2, 0, 16, 0), regionSize(small, 2, 0, 16));
     }
 
     void thePaddingHoldsRoomForTheFeatherAndTheBlend() {
@@ -356,8 +355,6 @@ private slots:
         QCOMPARE(codeOf(bench.region(id, {{"selection", Value(CanvasStore::forSession().storeSelection(mask::MaskPaint(kW, kH)).value())}})), QString("mask_empty"));
         QCOMPARE(codeOf(bench.region(id, {{"selection", Value("sha256:" + QString(64, '0'))}})), QString("canvas_not_found"));
         QCOMPARE(codeOf(bench.region(id, {{"selection", Value("not a hash")}})), QString("input_invalid"));
-        const NodeType &type = *bench.registry.nodeType("fugue/canvas-region");
-        QCOMPARE(type.version.toString(), QString("1.4.0"));
     }
 
     void anEmptyMaskOrARectangleOffTheCanvasIsRefused() {
@@ -974,7 +971,7 @@ private slots:
         QVERIFY2(far.ok(), qPrintable(codeOf(far)));
         QCOMPARE(codeOf(select(1, {{"stitch", far->value("stitch")}})), QString("input_invalid"));
         QCOMPARE(codeOf(bench.run("fugue/canvas-select", {{"canvas", Value(QJsonObject{})}, {"mask", grayMask(bench, 4, 4, 1, "c")}}, "bad")),
-                 codeOf(bench.run("fugue/canvas-write", {{"canvas", Value(QJsonObject{})}}, "bad")));
+                 QString("input_invalid"));
     }
 
     // The result stays inside what Region's selection was (a rectangle, or a stored selection with its soft edge), and the context that

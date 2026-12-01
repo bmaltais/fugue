@@ -6,7 +6,7 @@
 // reads it when the canvas changes, writes it at each change (a guide is a few bytes) and says so by `guidesChanged`;
 // it knows nothing of rulers, zoom or the window. A file that does not validate reads as no guides, and `problem` says why.
 //
-// `snapRect` and `snapPoint` (canvas/snap.h) put a rectangle or a point on the guides, the grid and the Region node's
+// `snapRect` (canvas/snap.h) puts a rectangle on the guides, the grid and the Region node's
 // Multiple of: `options` is {multiple (the Region's Multiple of, 0 for none), guides: bool, grid: bool, zoom (view
 // units per canvas pixel; a line pulls from `snapDistance` screen pixels)}. The Region frame calls it through the view's
 // `constrain`; a selection and Paste or Move (#236) call the same function.
@@ -72,8 +72,6 @@ public:
 
     // The snap function (canvas/snap.h), with the guides and grid of this canvas. `rect` is {x, y, width, height}.
     Q_INVOKABLE QVariantMap snapRect(const QVariantMap &rect, bool keepSize, const QVariantMap &options) const;
-    // `point` is {x, y}; answers {x, y}.
-    Q_INVOKABLE QVariantMap snapPoint(const QVariantMap &point, const QVariantMap &options) const;
     // The same lines for a rectangle that may stick out of the canvas (a layer being moved, #236): not clamped or rounded; `rect` and the answer are
     // {x, y, width, height}. `keepSize` pulls the rectangle by the nearest of its edges and middle; otherwise each edge on its own.
     Q_INVOKABLE QVariantMap snapFloating(const QVariantMap &rect, bool keepSize, const QVariantMap &options) const;

@@ -187,10 +187,9 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Backtab, Qt::ShiftModifier);
         QQuickItem *cancel = find(app.window, "getReadyCancel");
         QVERIFY(cancel);
-        QTRY_VERIFY(cancel->hasActiveFocus() || !install->hasActiveFocus());
+        QTRY_VERIFY(cancel->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Tab);
-        QTRY_VERIFY(install->hasActiveFocus() || !cancel->hasActiveFocus());
-        install->forceActiveFocus();
+        QTRY_VERIFY(install->hasActiveFocus());
         // Enter is the yes.
         QTest::keyClick(app.window, Qt::Key_Return);
         QCOMPARE(fake.started, 2);

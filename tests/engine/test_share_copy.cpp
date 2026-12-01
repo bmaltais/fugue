@@ -74,9 +74,6 @@ private slots:
         QCOMPARE(input(copy, "a", "file").toString(), QString("pics/fox.png"));
     }
 
-    // Only a path that names something is a path: a lone separator (Text Concat's "/" feeding a
-    // folder) or a bare "~" names no one's files and stays. A folder path ending in a separator
-    // keeps its last name.
     // Save Image trims its folder, so a path with spaces around it is the same path, and goes.
     void aPathWithSpacesAroundItIsStillAPath() {
         const QJsonObject copy = shareCopy(
@@ -89,6 +86,9 @@ private slots:
         QVERIFY(isLocalAbsolutePath(" /home"));
     }
 
+    // Only a path that names something is a path: a lone separator (Text Concat's "/" feeding a
+    // folder) or a bare "~" names no one's files and stays. A folder path ending in a separator
+    // keeps its last name.
     void aSeparatorAloneIsNotAPath() {
         const QJsonObject copy = shareCopy(
             json("{'fugue': 1, 'graph': {'nodes': {"
@@ -107,13 +107,6 @@ private slots:
         QVERIFY(!isLocalAbsolutePath("/"));
         QVERIFY(!isLocalAbsolutePath("~/"));
         QVERIFY(!isLocalAbsolutePath("C:\\"));
-    }
-
-    void aLinkedInputIsLeftAlone() {
-        const QJsonObject copy = shareCopy(
-            json("{'fugue': 1, 'graph': {'nodes': {'a': {'type': 'fugue/loader', 'version': '1.0.0', 'inputs': {'file': {'from': 'b.text'}}}}}}"),
-            m_registry);
-        QCOMPARE(input(copy, "a", "file").toObject().value("from").toString(), QString("b.text"));
     }
 
     // A path typed into a text node that feeds a file or folder input is a path too, however

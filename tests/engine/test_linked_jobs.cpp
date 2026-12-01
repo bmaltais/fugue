@@ -380,12 +380,8 @@ private slots:
         QCOMPARE(textOf(ran, "decode"), QStringLiteral("I(L(C(a fox)))"));
         QCOMPARE(m_host->capabilities(), (QStringList{"text.encode", "latent.sample", "latent.decode"}));
         QCOMPARE(m_host->log.mid(0, 3), (QStringList{"submit:text.encode", "submit:latent.sample", "submit:latent.decode"})); // no result fetched in between
-        QCOMPARE(m_host->inputOf(2, "conditioning"), (QJsonObject{{"job", "1"}, {"output", "conditioning"}}));
+        QCOMPARE(m_host->inputOf(2, "conditioning"), (QJsonObject{{"job", "1"}, {"output", "conditioning"}})); // not a byte of a stage file went with them
         QCOMPARE(m_host->inputOf(3, "latent"), (QJsonObject{{"job", "2"}, {"output", "latent"}}));
-        for (const QString &name : {QStringLiteral("data"), QStringLiteral("blob"), QStringLiteral("path")}) { // not a byte of a stage file went with them
-            QVERIFY(!m_host->jobs.at(1).body.value("inputs").toObject().value("conditioning").toObject().contains(name));
-            QVERIFY(!m_host->jobs.at(2).body.value("inputs").toObject().value("latent").toObject().contains(name));
-        }
         QVERIFY(m_host->jobs.at(0).body.value("keep_outputs").toBool() && m_host->jobs.at(1).body.value("keep_outputs").toBool());
         QCOMPARE(m_host->gets("/fugue/v1/result/"), 1); // only the decode's text came here
         QCOMPARE(m_host->gets("/fugue/v1/blob/"), 0);

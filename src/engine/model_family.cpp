@@ -120,12 +120,4 @@ QStringList modelFamilies(const QJsonArray &models) {
     return out;
 }
 
-QStringList knownModelFamilies() {
-    QStringList out;
-    for (const Rule &rule : rules())
-        if (!out.contains(rule.name))
-            out << rule.name;
-    return out;
-}
-
 } // namespace fugue
