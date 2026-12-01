@@ -102,6 +102,10 @@ class CanvasRuns : public QObject {
     // first run and after the tab's run ends no more than until the next one starts.
     Q_PROPERTY(QString clockTime READ clockTime NOTIFY clockChanged)
     Q_PROPERTY(QString clockLine READ clockLine NOTIFY clockChanged)
+    // The run state of every open workflow, for the tab strip (#841): {tab id: "running"|"waiting"|"done"|"failed"}, a tab with none
+    // is not in it. Running: a run of the tab waits or goes. Waiting: it ended at a Pause or Choose Images that still waits for you.
+    // Done and failed: how its last run ended, until the tab is shown (viewed) or its next run starts; a cancelled run leaves none.
+    Q_PROPERTY(QVariantMap tabStates READ tabStates NOTIFY tabStatesChanged)
 
 public:
     // `registry` tells which inputs are image files (a Load Image's) for their thumbnails.
@@ -230,6 +234,12 @@ public:
     Q_INVOKABLE QString lastPicture() const;
     // Selects the canvas node an error is shown on and puts it in view (the error list).
     Q_INVOKABLE void showError(const QString &node);
+    QVariantMap tabStates() const { return m_tabStates; }
+    // The tab's tooltip words for its state: "Running, 40 s left", "Done", "Failed: <first error>", "Waiting for your pick"; with where it
+    // runs when that is not this computer. Empty when it has no state.
+    Q_INVOKABLE QString tabTip(const QString &tab) const;
+    // The tab strip's click on a failed tab: shows the first node that failed in the shown tab.
+    Q_INVOKABLE void revealFailure();
 
 signals:
     void changed();
@@ -247,6 +257,7 @@ signals:
     void inputPreviewed(const QString &node);
     void waitingChanged();
     void clockChanged();
+    void tabStatesChanged();
 
 private:
     // One item of a node whose result is a list (2.7, 12.7): what its thumbnail strip and its slot show.
@@ -412,6 +423,11 @@ private:
     QSet<QString> m_rowsMade;            // its nodes whose cards made their rows
     CommandRegistry *m_commands = nullptr;
     QHash<QString, TabRuns> m_tabs;
+    // How the last run of a tab ended, "done" or "failed", until it is viewed (tabStates).
+    QHash<QString, QString> m_endedMark;
+    QVariantMap m_tabStates;
+    QString stateOfTab(const QString &tab) const;
+    void noteTabStates();
     QString m_runsOn;                                // the last runsOn() told
     void noteRunsOn();
     struct RemoteAsk {

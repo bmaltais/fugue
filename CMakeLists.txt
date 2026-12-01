@@ -600,6 +600,12 @@ file(CHMOD ${fugue_test_bin}/omarchy-local-ai PERMISSIONS OWNER_READ OWNER_WRITE
 target_compile_definitions(fugue_test_support PRIVATE FUGUE_TEST_BIN="${fugue_test_bin}")
 foreach(test_name ${fugue_all_tests})
   set_property(TEST ${test_name} APPEND PROPERTY ENVIRONMENT_MODIFICATION PATH=path_list_prepend:${fugue_test_bin})
+  # What the shell that runs ctest has set must not reach a test: FUGUE_HOME, even empty, made the test app share one settings file
+  # between the cases of a shard (two of test_canvas_run failed, 2026-11-30). A test that wants one of these sets it in its process.
+  foreach(name HOME PROJECT TEMPLATES TEMPLATE_FEED HELPER HELPER_FROM_APPRUN SSH SSH_REMOTE_TMP RUNPOD_API RUNPOD_PROXY
+               RELEASE_DOWNLOADS ONNXRUNTIME BASE_XDG_CACHE_HOME BASE_XDG_RUNTIME_DIR)
+    set_property(TEST ${test_name} APPEND PROPERTY ENVIRONMENT_MODIFICATION FUGUE_${name}=unset:)
+  endforeach()
   set_tests_properties(${test_name} PROPERTIES TIMEOUT ${fugue_test_timeout_seconds})
   set(test_home ${CMAKE_BINARY_DIR}/test-home/${test_name})
   file(MAKE_DIRECTORY ${test_home})

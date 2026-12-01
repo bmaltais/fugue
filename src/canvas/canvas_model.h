@@ -1135,6 +1135,8 @@ private:
     QHash<QString, QList<int>> m_linksOf; // node id -> link rows touching it
     QSet<QString> m_selected;
     QVariantMap m_view;
+    QSet<QString> m_keepExtension;
+    bool updateKeptExtensions();
     int m_textSize = 12;
     qreal m_headerHeight = 28;  // 7u, rounded
     qreal m_rowHeight = 24;     // 6u

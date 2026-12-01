@@ -39,6 +39,10 @@ QString notRecognisedNote();
 // also path, folder, size, family and, for the Recommended one of a model, recommended and recommendedWhy (`marks` by path); `family` is the engine's name for a file the family table has none for, and a file
 // the engine does not recognise has `engineNote`.
 QVariantMap modelRow(const ListedModel &model, const QString &type, const QHash<QString, ModelMark> &marks);
+// A file's row shows its name without the format extension (#840): `title` is that label, `fullName` the file name (the tooltip's
+// text and what a search also matches) and `format` ("GGUF", "safetensors") the tag for the detail column. Rows are labels only.
+// After building a list, call this so two files that differ only by extension keep it in `title`.
+void keepCollidingExtensions(QVariantList &rows);
 // A catalog model not on disk: {catalog: true, id, title, detail, size, keywords, note}.
 QVariantMap catalogRow(const CatalogModel &model);
 // What the question before a download shows of `model`: license, source, size and the folder it will be saved in.

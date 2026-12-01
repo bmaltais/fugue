@@ -4410,6 +4410,17 @@ v0.1 has collapse, hide unused ports, reroute points and Frames. A minimap and s
 
 Tabs inside one window. Each tab tracks its own unsaved state and its own undo stack.
 
+**Run state on the tabs (#841).** A tab says how its workflow's run is going, also while another tab is shown, as a small glyph before the
+title (a quiet mark in the tab's color; the failed one in the error color) and in the tab's accessible name ("Portrait, running"):
+- *Running* (`loader-circle`, breathing slowly): a run of the tab waits or goes. The hover help adds the time left, from the run's estimate, and
+  where it runs when that is not this computer ("Running, 40 s left (on RunPod)").
+- *Waiting* (`pause`): the run ended at a Pause or Choose Images that still waits for you. It stays until you continue; viewing the tab does
+  not clear it, because the pick is still wanted.
+- *Done* (`check`) and *failed* (`triangle-alert`): how the last run ended, kept until the tab is shown or its next run starts; a run that ends
+  in the shown tab leaves none, and a cancelled run leaves none. A click on a failed tab shows it and selects its first failed node.
+The state is read from the run layer (`CanvasRuns.tabStates`, the tab's id to its state) and is made from the open tabs only, so a closed
+tab keeps nothing, however its run ends. With one workflow the strip is hidden and the run pill says the same.
+
 **Reopening the tabs (#212).** A start with no file named opens again the saved workflows that were
 open when the last session ended, in their order, with the same tab shown. The setting
 `restore_tabs` (Settings > General, "Reopen tabs at start"; on by default; a `preferences` key, so a

@@ -5,7 +5,7 @@ import Fugue
 import ".."
 import "../../menu/placement.js" as Placement
 
-// The list a choice, seed or model widget opens: entries of {text, value, detail, note,
+// The list a choice, seed or model widget opens: entries of {text, value, detail, note, tip,
 // checked, enabled, heading, separator, keep, dim, keywords, place, placeHost}. A `heading` names the group of entries below it, a
 // `separator` (with `enabled: false`) is a hairline between two chunks that need no name (the Gaps rule); a
 // `note` is a second, smaller line; a `dim` entry can be chosen but reads as one the list
@@ -282,11 +282,12 @@ Popup {
                 color: menu.look.label
                 font.pixelSize: menu.look.labelSize
             }
-            // A row cut short (the list at its widest, the window narrow) shows its whole text on hover.
-            ToolTip.visible: rowMouse.containsMouse && label.truncated
+            // A row cut short (the list at its widest, the window narrow) shows its whole text on hover; a `tip` (a model's whole file
+            // name, whose extension the row hides) always does.
+            ToolTip.visible: rowMouse.containsMouse && (label.truncated || (entry.modelData.tip ?? "") !== "")
             ToolTip.delay: menu.look.tooltipDelay
             // A name can come from another machine (a paired helper's list): no `<`, so the tooltip never reads it as rich text.
-            ToolTip.text: label.text.replace(/</g, "\u2039")
+            ToolTip.text: (entry.modelData.tip ?? label.text).replace(/</g, "\u2039")
             MouseArea {
                 id: rowMouse
                 anchors.fill: parent

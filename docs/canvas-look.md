@@ -168,7 +168,7 @@ in `text`, Medium, elided.
 | `file`, `folder` | the path elided in the middle, a folder glyph |
 | `color` | `#rrggbb` and a 12 px swatch |
 | `seed` | value and a dice glyph (click: randomize, increment, fixed menu) |
-| Model picker (resource inputs) | a model glyph, the model's name elided in the middle (its quantization and extension kept), a chevron |
+| Model picker (resource inputs) | a model glyph, the model's file name without `.safetensors`, `.gguf` or `.sft` (#840; kept when another file has the same name but for the extension), elided in the middle (its quantization kept), a chevron; the whole file name is in the row's tooltip |
 
 **The text window (`TextDialog`, #715).** A popup of the surface and bar of the large views (`PopupSurface`, slate tone; a 7u bar with the title "Node title · Input label" and the close button), but not modal and not dimmed: the canvas behind it takes the pointer and keeps updating. About 72 characters wide (`72 × "n"` at 14 px, plus the 2u well padding and the scroll bar), 62% of the window high, kept between visits, never larger than the window, at least 40u × 36u. Move it by its bar, resize it by the bottom right corner (a `ResizeMark`, a 5u target). The text is in a `well` with a 2u padding, `text` colour, 14 px (`textSize` × 14/12), line height 1.5 (`TextLines.setLineHeight`, QML's TextEdit has none), wrapped, with a `FugueScrollBar`; the well's edge is 1px `accent` while it has the focus. A linked input adds a line under the bar: the source's words in `label` at the caption size, and Go to source (a `ViewButton`, quiet). The footer is the counts at the left in `label` ("235 characters · 42 words · 3 lines", plurals), the error at the right in `error` (what the field refused, else the node's own), and the resize mark.
 
@@ -256,7 +256,7 @@ and its hairline stay at every tier, so a node does not change height with the z
 
 | Part | Value |
 | --- | --- |
-| Band | at the bottom of the box, in place of the body's bottom padding: that padding and 3u (20 px Flat, 18 px Compact): a node with a footer is 3u taller, which the shipped templates' gaps hold (`test_template_overlap` gives every node one) |
+| Band | at the bottom of the box, in place of the body's bottom padding: that padding and 3u (20 px Flat, 18 px Compact): a node with a footer is 3u taller, which the shipped templates' gaps hold (`test_template_overlap` gives every node one; it runs each template with a bundled Noto Sans subset (`tests/canvas/data`), as it is and stretched to 110%, so a machine's font does not decide) |
 | Line | the band's last 3.5u, text at `padX` from both sides, centred vertically |
 | Hairline | 1 px above the line: Flat, `hairline` across the box inside its edge; Compact, `kitSeparator` inset by the card's padding, only when the card draws separators |
 | Below it | the notice and error chips (4.7) hang under the box as before, so they sit below the footer |

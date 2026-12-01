@@ -5,6 +5,7 @@
 #include <QUrl>
 
 #include "engine/model_family.h"
+#include "engine/model_name.h"
 #include "engine/model_speed.h"
 #include "workflow/model_downloads.h"
 
@@ -22,6 +23,12 @@ QVariantMap modelRow(const ListedModel &model, const QString &type, const QHash<
                     {"hostOffline", model.hostOffline()},
                     {"cloud", model.cloud},
                     {"note", model.note}};
+    if ((model.remote || model.onDisk()) && model.title.isEmpty()) {
+        row.insert("title", modelDisplayName(model.name));
+        row.insert("fullName", model.name);
+        if (const QString format = modelFormatTag(model.name); !format.isEmpty())
+            row.insert("format", format);
+    }
     if (model.remote) {
         // A file on a paired helper (#735): no path, so the picker's file logic leaves it alone, but it has a family, a size and a host.
         row.insert("remote", true);
@@ -46,6 +53,23 @@ QVariantMap modelRow(const ListedModel &model, const QString &type, const QHash<
             row.insert("engineNote", notRecognisedNote());
     }
     return row;
+}
+
+void keepCollidingExtensions(QVariantList &rows) {
+    QStringList names;
+    for (const QVariant &row : std::as_const(rows))
+        if (const QString full = row.toMap().value("fullName").toString(); !full.isEmpty())
+            names.append(full);
+    const QSet<QString> keep = modelNamesKeepingExtension(names);
+    if (keep.isEmpty())
+        return;
+    for (QVariant &row : rows) {
+        QVariantMap map = row.toMap();
+        if (keep.contains(map.value("fullName").toString())) {
+            map.insert("title", map.value("fullName"));
+            row = map;
+        }
+    }
 }
 
 QVariantMap catalogRow(const CatalogModel &model) {

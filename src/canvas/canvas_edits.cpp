@@ -274,6 +274,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
 
     // The viewport is not part of an edit: keep the one on screen.
     m_document = doc;
+    const bool keptChanged = updateKeptExtensions();
 
     // Nodes that changed are made again; nodes that only moved, moved.
     for (int r = 0; r < int(m_rows.size()); ++r) {
@@ -335,6 +336,15 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     flush();
 
     relink(affected);
+    // A model name another now shares but for its extension (or no longer does): the rows that show one follow (#840).
+    if (keptChanged)
+        for (int r = 0; r < int(m_rows.size()); ++r) {
+            const NodeRow &row = m_rows[size_t(r)];
+            const bool shows = std::any_of(row.inputs.cbegin(), row.inputs.cend(),
+                                           [](const Port &port) { return port.widgetType == QLatin1String("model"); });
+            if (shows && !affected.contains(row.id))
+                relayOut(r, {NodeList::Inputs});
+        }
     // The row the keys act on names an item by its place: an edit of its node (an undo, a delete) may have put another item
     // there, so it goes. moveListItem sets it again after its own edit.
     if (const QString focused = m_itemFocus.value("node").toString(); !focused.isEmpty() && (affected.contains(focused) || rowOf(focused) < 0))
@@ -727,7 +737,9 @@ void CanvasModel::bridgeDeleted(Document &document, const QStringList &ids) cons
                 for (auto input = target->inputs.begin(); input != target->inputs.end(); ++input) {
                     const auto feeds = [&](const InputValue &value) { return value.kind() == InputValue::Kind::Link && value.from() == through; };
                     const bool listed = input->kind() == InputValue::Kind::List;
-                    if (!feeds(*input) && !(listed && std::any_of(input->items().begin(), input->items().end(), feeds)))
+                    // items() returns a list by value: begin() and end() must come from the same one (a crash, deleting a node in front of a list input).
+                    const QList<InputValue> items = input->items();
+                    if (!feeds(*input) && !(listed && std::any_of(items.cbegin(), items.cend(), feeds)))
                         continue;
                     // Gone nodes are bridged on their own turn; the others must take the link as a person's would.
                     if (!gone.contains(target.key()) && !problem(source->node, source->port, target.key(), input.key(), false).isEmpty())
