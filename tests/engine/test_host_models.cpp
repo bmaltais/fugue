@@ -541,6 +541,8 @@ private:
         int chunks = 0;
         int loseChunk = 0;      // the n-th chunk (1-based) answers 502 once
         bool cancelled = false;
+        int cancels = 0;        // upload_cancel requests that came
+        int dropCancels = 0;    // the first n of them lose their connection unanswered
         QString endCode;        // an error code for upload_end
         int hashingBegins = 0;  // the first n begins answer "hashing": the host reads a kept part again (#826)
         int begins = 0;
@@ -576,6 +578,12 @@ private:
             return HttpResponse{200, json({{"state", "done"}, {"name", script->endBody.value("name")}, {"size", script->received.size()}})};
         });
         m_host.on("POST", "/fugue/v1/upload_cancel", [script](const HttpRequest &) {
+            ++script->cancels;
+            if (script->dropCancels-- > 0) {
+                HttpResponse lost;
+                lost.drop = true;
+                return lost;
+            }
             script->cancelled = true;
             return HttpResponse{200, json({{"state", "cancelled"}})};
         });
@@ -681,6 +689,22 @@ private slots:
         QCOMPARE(errors.first().code, QStringLiteral("cancelled"));
         QTRY_VERIFY(script->cancelled);
         QVERIFY(script->received.size() < bytes.size());
+    }
+
+    // The aborted chunk's connection closes the cancel queued behind it: the cancel is sent again, and only until the cap.
+    void aLostCancelIsSentAgainUntilTheCap() {
+        for (const int dropped : {1, 1000}) {
+            const auto script = scriptUpload(true, 100);
+            script->dropCancels = dropped;
+            QByteArray bytes;
+            const HostUploadJob job = uploadJob(&bytes);
+            HostModelCache kept = cache();
+            const Errors errors = uploadOnHost(instance(), job, {}, [&] { return script->received.size() > 0; }, reach(), 20, &kept);
+            QCOMPARE(errors.size(), 1);
+            QCOMPARE(errors.first().code, QStringLiteral("cancelled")); // also when the host never answered
+            QCOMPARE(script->cancelled, dropped == 1);
+            QCOMPARE(script->cancels, dropped == 1 ? 2 : 4);
+        }
     }
 
     void aHostWithoutUploadOrWithAMismatchSaysWhy() {

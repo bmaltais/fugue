@@ -36,6 +36,8 @@ struct HttpResponse {
     // Never answered: the connection stays open with nothing sent, as a server that is still
     // working on the request.
     bool hold = false;
+    // The connection is closed with nothing sent, as when it breaks on the way.
+    bool drop = false;
     // Sends the headers (Content-Length of the whole body) and only this many bytes of the body,
     // then drops the connection: a break in the middle of a download. -1: the whole body.
     qsizetype cutAfter = -1;
@@ -148,6 +150,13 @@ private:
                                               : (*handler)(request);
             if (response.hold)
                 return;
+            if (response.drop) {
+                if constexpr (std::is_same_v<Socket, QLocalSocket>)
+                    socket->disconnectFromServer();
+                else
+                    socket->disconnectFromHost();
+                return;
+            }
             QByteArray reply = "HTTP/1.1 " + QByteArray::number(response.status) + " X\r\n" +
                                "Content-Type: " + response.contentType + "\r\n";
             if (!response.stream)
