@@ -93,9 +93,6 @@ public:
     Q_INVOKABLE bool choose(const QString &id);
     // "Start blank": the person wants an empty graph, not the shelf; for the rest of the session.
     Q_INVOKABLE void dismiss();
-    // The window bar's App segment on the empty graph Start blank gave: the shelf comes back. Undoes dismiss() as a whole (the flag is
-    // the session's, not a tab's), so every pristine tab shows the shelf again until the next Start blank.
-    Q_INVOKABLE void showAgain();
     // The window has nothing open (one empty, untitled workflow) or has something.
     void setLanding(bool landing);
 

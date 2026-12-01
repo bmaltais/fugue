@@ -182,7 +182,8 @@ Document statesBoard() {
 }
 
 // Opens the window at the mockups' size with the view at the layout's.
-bool openAt(App &app, int width = 1600, int height = 1000) {
+// 1622 wide: the left bar is 66 px (it was 44), so the canvas keeps the 1556 px the board's sample points were chosen for.
+bool openAt(App &app, int width = 1622, int height = 1000) {
     if (!app.open())
         return false;
     app.window->resize(width, height);

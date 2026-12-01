@@ -210,7 +210,7 @@ void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &wor
     };
     const auto graphHidden = [bar] { return bar && bar->graphHidden(); };
     // Going to a view. Each switches and nothing else: no builder, no dialog opens by itself (Make an app is a button on No app yet).
-    const auto go = [&shelf, &view, &commands, facts, graphHidden](View target) {
+    const auto go = [&shelf, &view, &commands, graphHidden](View target) {
         switch (target) {
         case View::Library:
             if (view.split())
@@ -227,8 +227,8 @@ void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &wor
                     view.toggle(); // the areas trade their views
             } else if (view.split()) {
                 commands.trigger(QStringLiteral("app.make")); // the areas show views, not No app yet
-            } else if (!facts().landing) {
-                view.showNoApp();
+            } else {
+                view.showNoApp(); // an empty tab never gets here: view.show-app is off there
             }
             break;
         case View::Graph:

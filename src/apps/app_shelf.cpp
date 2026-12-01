@@ -234,14 +234,6 @@ void AppShelf::dismiss() {
         emit homeChanged();
 }
 
-void AppShelf::showAgain() {
-    if (!m_dismissed)
-        return;
-    m_dismissed = false;
-    if (m_landing)
-        emit homeChanged();
-}
-
 void AppShelf::setLanding(bool landing) {
     if (landing == m_landing)
         return;

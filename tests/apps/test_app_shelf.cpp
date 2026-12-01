@@ -123,12 +123,6 @@ private slots:
         shelf.setLanding(true);
         QVERIFY(!shelf.atHome());
         QCOMPARE(home.size(), 6);
-        // Show again (the bar's App segment on the empty graph Start blank gave) undoes the dismissal; without one it does nothing.
-        shelf.showAgain();
-        QVERIFY(shelf.atHome());
-        QCOMPARE(home.size(), 7);
-        shelf.showAgain();
-        QCOMPARE(home.size(), 7);
     }
 
     // Apps in the left bar shows the shelf over a tab that has something in it, and keeps the tab: closing it is going back.
