@@ -3847,9 +3847,15 @@ kept within a limit (#141):
   while a run is going: the cleaner takes the engine lock and the store lock and skips when it cannot. The run's end
   is the caller's, not the scheduler's: it lets go of its shared hold of the store, then tries the store alone once, and evicts only when
   that is had, so the last of several runs to end evicts and the others skip it (the store may stand over its limit meanwhile). A skipped
-  eviction that finds the store above twice its limit leaves a file `evict.due` beside `store.lock`, which the next successful eviction
-  removes (nothing reads it yet). Two runs that store the same file succeed alike: a blob that exists already, or that appears
-  while a file is moved into place, is the one wanted. The kept uses of a host's unverified files (`<host_models>/<id>.unverified.json`,
+  eviction that finds the store above twice its limit leaves a file `evict.due` beside `store.lock`; an eviction, a clear and garbage
+  collection that bring the store within its limit remove it (nothing reads it yet; a lane run that is to start will take the store alone
+  once, evict, remove it and go on, and only a refusal holds that run back, [9.8](#98-runs-across-processes)). Two runs that store the
+  same file succeed alike: a blob that exists already, or that appears while a file is moved into place, is the one wanted. Two runs that
+  make the same key each keep their `used_by`: a record's use is written on the record as it is on disk, under a short lock of its own
+  (`records.lock` in the results folder), so `cache clear --workflow` of one does not remove what the other still uses. A store lock that
+  cannot be opened, or a file system that cannot `flock`, holds no run back: a shared hold then counts as held and guards nothing, and what
+  removes from the store is refused. A holder whose lock file was removed with the cache folder (a person's `rm -rf`) takes the file now at
+  the path at its next hold; a folder removed during a hold is not covered. The kept uses of a host's unverified files (`<host_models>/<id>.unverified.json`,
   [8.7](#87-shipped-providers)) are read, changed and written back under a lock file of their own (`.lock` beside it), so two
   processes do not lose each other's use.
 - **By hand:** `fugue cache status|clear|frozen|release` ([13.1](#131-commands)) and Settings > Cache: the size of
