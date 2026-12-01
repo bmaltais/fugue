@@ -240,7 +240,7 @@ looks for what you name and gives a **box** around each match; Segment turns the
 | Most matches (advanced) | Keep only this many, the best first. 0 keeps all. Use 1 for "the clown", 0 for "every glove". |
 
 The `Preview` output is the picture with each box, its phrase and its score drawn on it: look at it to choose the threshold. When nothing
-matches, Boxes is empty and Segment says it has nothing to segment.
+matches, Boxes is empty and Segment says it has nothing to segment (a select action says "Nothing matched" instead, below).
 
 The model is not part of the pack. Open Find by Text's Model picker: under Download it lists **GroundingDINO tiny** (360 MB,
 half precision, the same boxes as the full-precision file) and the full-precision file (719 MB). Picking one asks first,
@@ -252,6 +252,20 @@ It looks once for each phrase: about a second each on an NVIDIA GPU, about 4 s o
 "a red mug", "glove"), and finds each of several ("tree") but takes a whole thicket for one tree when they overlap: raise the threshold
 until the Preview shows one box on each, or give Segment a box or points of your own. It follows names it knows, not
 positions ("the left one") or reading text. The first stage gives only boxes, so Boxes can also feed a crop or a script.
+
+## A mask as a canvas selection
+
+**Canvas Select** (Image > Canvas) keeps any of these masks as a selection of a canvas: Canvas Region (the canvas, padding 0), then
+Remove Background Mask, or Find by Text and Segment, then Canvas Select with Region's canvas and stitch. It adds no layer. With a
+top-level `action` block such a workflow is a select action, and a script runs it:
+
+```
+fugue canvas act canvas-0123456789ab select-words.fugue --prompt "the mug" --wait     # prints the selection's hash
+fugue canvas act canvas-0123456789ab generative-fill --selection sha256:... --prompt "a red mug" --wait
+```
+
+When Find by Text finds nothing it ends with "Nothing matched “the mug”. Try fewer words.", and a mask with nothing in it with
+"No clear subject found." when there were no words. See [canvas.md](canvas.md#in-a-workflow). In the Canvas view's bar it comes later (#238).
 
 ## From the command line
 

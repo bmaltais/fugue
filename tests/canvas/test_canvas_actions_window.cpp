@@ -258,6 +258,8 @@ private slots:
         QTRY_COMPARE(textOf(r.app.window, "canvasTaskStatus"), QStringLiteral("The selection is empty. Draw one, then Generate."));
         QCOMPARE(find(r.app.window, "canvasTaskStatus")->property("color").value<QColor>(),
                  r.app.theme.look()->property("error").value<QColor>());
+        // A pack's or a server's words are never markup (rich text could name a picture to fetch).
+        QCOMPARE(find(r.app.window, "canvasTaskStatus")->property("textFormat").toInt(), int(Qt::PlainText));
         // Typing clears it.
         typeInto(r.app.window, "s");
         QTRY_VERIFY(!find(r.app.window, "canvasTaskStatusRow"));

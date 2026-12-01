@@ -262,6 +262,19 @@ private slots:
         bounds.write(QByteArray(kAction).replace("\"required\"", "\"bounds\""));
         bounds.close();
         QCOMPARE(loadBatchAction(path("bounds.fugue"), {}, m_registry).error().code, QString("action_invalid"));
+        // A select action (#238) makes no picture to export.
+        QFile selects(path("selects.fugue"));
+        QVERIFY(selects.open(QIODevice::WriteOnly));
+        selects.write(QByteArray(kAction).replace("fugue/canvas-write\", \"version\": \"1.3.0\"", "fugue/canvas-select\", \"version\": \"1.0.0\"")
+                          .replace("\"image\": {\"from\": \"region.image\"}", "\"mask\": {\"from\": \"region.mask\"}"));
+        selects.close();
+        const Result<BatchAction> refused = loadBatchAction(path("selects.fugue"), {}, m_registry);
+        QVERIFY(!refused);
+        QCOMPARE(refused.error().message, QString("Fill makes a selection, so it cannot run over a folder."));
+        BatchSpec direct = spec("in8", "out8"); // however the action got there
+        direct.action.graph.selects << "write";
+        QCOMPARE(runBatch(direct, writes()).error().code, QString("action_invalid"));
+        QCOMPARE(m_runs, 0);
         QCOMPARE(loadBatchAction("nonesuch", {}, m_registry).error().code, QString("file_not_found"));
     }
 };

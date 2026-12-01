@@ -1,5 +1,6 @@
 #include "engine/canvas_action.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QSet>
 
@@ -17,6 +18,70 @@ const BindingReader &reader() {
 }
 
 Error invalid(const QString &message, const QString &hint = {}) { return reader().invalid(message, hint); }
+
+// The types of `wanted` that are somewhere inside a group the graph uses, by the group first met holding one. Each group is read
+// once, so one that contains itself (the compile refuses it) ends the walk too.
+QMap<QString, QString> insideGroups(const Document &document, const QStringList &wanted) {
+    QMap<QString, QString> found;
+    QSet<QString> seen;
+    QStringList queue;
+    const auto enter = [&](const Nodes &nodes) {
+        for (const Node &node : nodes)
+            if (document.groups.contains(node.type) && !seen.contains(node.type)) {
+                seen.insert(node.type);
+                queue << node.type;
+            }
+    };
+    enter(document.graph.nodes);
+    while (!queue.isEmpty()) {
+        const QString id = queue.takeFirst();
+        const GroupDefinition group = document.groups.value(id);
+        for (const Node &node : group.nodes)
+            if (wanted.contains(node.type) && !found.contains(node.type))
+                found.insert(node.type, group.name.isEmpty() ? id : group.name);
+        enter(group.nodes);
+    }
+    return found;
+}
+
+// The nodes `value` links from, a list's items (and theirs) included.
+QStringList linkSources(const InputValue &value) {
+    QStringList sources;
+    QList<InputValue> left{value};
+    while (!left.isEmpty()) {
+        const InputValue each = left.takeLast();
+        if (each.kind() == InputValue::Kind::Link)
+            sources << each.from().node;
+        else if (each.kind() == InputValue::Kind::List)
+            left << each.items();
+    }
+    return sources;
+}
+
+// Every top-level node that reads one of `from`, however far down, without `from` themselves.
+QSet<QString> readersOf(const Document &document, const QStringList &from) {
+    QHash<QString, QStringList> readers;
+    for (auto it = document.graph.nodes.cbegin(); it != document.graph.nodes.cend(); ++it)
+        for (const InputValue &value : it->inputs)
+            for (const QString &source : linkSources(value))
+                readers[source] << it.key();
+    QSet<QString> seen(from.cbegin(), from.cend());
+    QStringList queue = from;
+    while (!queue.isEmpty())
+        for (const QString &next : readers.value(queue.takeFirst()))
+            if (!seen.contains(next)) {
+                seen.insert(next);
+                queue << next;
+            }
+    for (const QString &node : from)
+        seen.remove(node);
+    return seen;
+}
+
+// A Region's canvas that is left blank: the shown canvas goes in.
+bool isBlank(const InputValue &canvas) {
+    return canvas.isEmpty() || (canvas.kind() == InputValue::Kind::Literal && canvas.literal().toString().trimmed().isEmpty());
+}
 
 void setLiteral(Node &node, const QString &input, const QJsonValue &value) { node.inputs.insert(input, InputValue::fromJson(value)); }
 
@@ -88,6 +153,8 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
             graph.writes << it.key();
         else if (it->type == QLatin1String(newType))
             graph.news << it.key();
+        else if (it->type == QLatin1String(selectType))
+            graph.selects << it.key();
     }
     Errors errors;
     if (graph.regions.isEmpty())
@@ -106,20 +173,44 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
     for (const char *input : {"canvas", "revision", "x", "y", "width", "height"})
         if (region.inputs.value(QLatin1String(input)).kind() == InputValue::Kind::Link)
             errors << invalid(QStringLiteral("The %1 of %2 is linked to another node, so the selection cannot be put in.").arg(QLatin1String(input), graph.region));
-    if (graph.writes.isEmpty() && graph.news.isEmpty())
-        errors << invalid(QStringLiteral("This action has no Canvas Write or Canvas New, so nothing would land anywhere."));
-    // Every Write lands on the shown canvas: its canvas comes from the selection's Region, or from a Region that is left
-    // blank (it gets the shown canvas too).
-    for (const QString &write : graph.writes) {
-        const InputValue canvas = document.graph.nodes.value(write).inputs.value(QStringLiteral("canvas"));
-        const QString from = canvas.kind() == InputValue::Kind::Link ? canvas.from().node : QString();
-        const bool own = graph.regions.contains(from) &&
-                         (from == graph.region ||
-                          document.graph.nodes.value(from).inputs.value(QStringLiteral("canvas")).literal().toString().trimmed().isEmpty());
-        if (!own)
-            errors << invalid(QStringLiteral("This action writes to another canvas: %1 does not take its canvas from a Canvas Region of the shown canvas.").arg(write));
+    const QMap<QString, QString> grouped =
+        insideGroups(document, {QLatin1String(selectType), QLatin1String(writeType), QLatin1String(newType)});
+    if (grouped.contains(QLatin1String(selectType)))
+        errors << invalid(QStringLiteral("This action's Canvas Select is inside the group %1, where the canvas cannot read its result.").arg(grouped.value(QLatin1String(selectType))),
+                          QStringLiteral("Ungroup it: a select action has its one Canvas Select at the top level."));
+    else if (graph.writes.isEmpty() && graph.news.isEmpty() && graph.selects.isEmpty())
+        errors << invalid(QStringLiteral("This action has no Canvas Write, Canvas New or Canvas Select, so nothing would land anywhere."));
+    if (graph.makesSelection()) {
+        if (graph.selects.size() > 1)
+            errors << invalid(QStringLiteral("This action has %1 Canvas Selects; an action makes one selection.").arg(graph.selects.size()),
+                              QStringLiteral("Join the masks with Combine Masks and keep one Canvas Select."));
+        if (!graph.writes.isEmpty() || !graph.news.isEmpty() || grouped.contains(QLatin1String(writeType)) || grouped.contains(QLatin1String(newType)))
+            errors << invalid(QStringLiteral("This action both makes a selection and changes a canvas; it can do one of them."),
+                              QStringLiteral("Make two actions: one that ends in Canvas Select, one that ends in Canvas Write or Canvas New."));
+        if (action.selection == QLatin1String("bounds"))
+            errors << invalid(QStringLiteral("This action makes a selection, so it cannot grow the canvas (its `selection` is bounds)."),
+                              QStringLiteral("Use none, optional or required."));
     }
+    // Every Write and Select is of the shown canvas: its canvas comes from the selection's Region, or from a Region whose canvas is
+    // left blank (it gets the shown canvas too; a linked one is whatever the link brings).
+    const auto ofShownCanvas = [&](const QString &sink) {
+        const InputValue canvas = document.graph.nodes.value(sink).inputs.value(QStringLiteral("canvas"));
+        const QString from = canvas.kind() == InputValue::Kind::Link ? canvas.from().node : QString();
+        return graph.regions.contains(from) && (from == graph.region || isBlank(document.graph.nodes.value(from).inputs.value(QStringLiteral("canvas"))));
+    };
+    for (const QString &write : graph.writes)
+        if (!ofShownCanvas(write))
+            errors << invalid(QStringLiteral("This action writes to another canvas: %1 does not take its canvas from a Canvas Region of the shown canvas.").arg(write));
+    for (const QString &select : graph.selects)
+        if (!ofShownCanvas(select))
+            errors << invalid(QStringLiteral("This action selects on another canvas: %1 does not take its canvas from a Canvas Region of the shown canvas.").arg(select));
     errors << checkInputTargets(reader(), action.inputs, document, registry);
+    if (const ActionInput *prompt = action.input(QStringLiteral("prompt")); prompt && graph.makesSelection()) {
+        for (const PortRef &target : prompt->targets)
+            if (!graph.words.contains(target.node))
+                graph.words << target.node;
+        graph.afterWords = readersOf(document, graph.words);
+    }
     if (hasErrors(errors))
         return errors;
     return graph;
@@ -158,8 +249,7 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         if (other == graph.region)
             continue;
         Node &node = bound.graph.nodes[other];
-        const InputValue canvas = node.inputs.value(QStringLiteral("canvas"));
-        if (canvas.isEmpty() || (canvas.kind() == InputValue::Kind::Literal && canvas.literal().toString().trimmed().isEmpty())) {
+        if (isBlank(node.inputs.value(QStringLiteral("canvas")))) {
             setLiteral(node, QStringLiteral("canvas"), binding.canvas);
             setLiteral(node, QStringLiteral("revision"), binding.revision);
         }
@@ -170,7 +260,8 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
             if (!input.fallback.trimmed().isEmpty())
                 value = input.fallback;
             else if (!input.optional && !value.isUndefined())
-                return invalid(QStringLiteral("Type what to put in the selection first."), QStringLiteral("This action needs a prompt."));
+                return invalid(graph.makesSelection() ? QStringLiteral("Type what to select first.") : QStringLiteral("Type what to put in the selection first."),
+                               QStringLiteral("This action needs a prompt."));
         }
         const Result<QJsonValue> resolved = resolveInputValue(reader(), input, value);
         if (!resolved)

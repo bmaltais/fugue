@@ -262,6 +262,9 @@ bool MaskLayer::combine(const mask::MaskPaint &shape, const QString &how) {
     else if (how == QLatin1String("subtract"))
         for (size_t i = 0; i < next.size(); ++i)
             next[i] = std::min(now[i], uint8_t(255 - next[i]));
+    else if (how == QLatin1String("intersect"))
+        for (size_t i = 0; i < next.size(); ++i)
+            next[i] = std::min(now[i], next[i]);
     else if (how != QLatin1String("replace"))
         return false;
     if (next == now)

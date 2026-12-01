@@ -79,6 +79,7 @@ Popup {
                 color: pop.look.text
                 font.pixelSize: pop.look.labelSize
                 font.bold: true
+                textFormat: Text.PlainText // an action's name is not Fugue's
                 text: qsTr("%1 settings").arg(pop.current.name ?? "")
             }
             ViewButton {
@@ -122,6 +123,7 @@ Popup {
                         elide: Text.ElideRight
                         color: pop.look.label
                         font.pixelSize: pop.look.labelSize
+                        textFormat: Text.PlainText
                         text: entry.modelData.label
                     }
                     Repeater {

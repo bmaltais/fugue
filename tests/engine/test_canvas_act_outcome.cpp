@@ -54,6 +54,27 @@ ActOutcome outcomeFor(const QString &canvas, const QString &growRevision = {}) {
     return ActOutcome(graph, plan, "Fill");
 }
 
+MaskPaint filled(int width, int height) {
+    MaskPaint mask(width, height);
+    mask.fill();
+    return mask;
+}
+
+QJsonObject selected(const char *kind, const QString &hash, const QString &node = "select") {
+    return {{"event", kind}, {"node", node}, {"outputs", QJsonObject{{"selection", hash}}}};
+}
+
+// A select action whose words go to `find` (which may be a group) and are read by `segment`.
+ActOutcome selects(const QString &words) {
+    ActionGraph graph;
+    graph.selects << "select";
+    graph.words << "find";
+    graph.afterWords = {"segment", "select"};
+    ActPlan plan;
+    plan.words = words;
+    return ActOutcome(graph, plan, "Select");
+}
+
 } // namespace
 
 class TestCanvasActOutcome : public QObject {
@@ -107,6 +128,79 @@ private slots:
         QVERIFY(end.error);
         QCOMPARE(end.error->code, QString("canvas_conflict"));
         QCOMPARE(head(canvas), grown);
+    }
+
+    // A select action (#238): an ok run ends with the hash its Canvas Select stored.
+    void anOkSelectEndsWithItsSelection() {
+        const QString hash = CanvasStore::forSession().storeSelection(filled(16, 16)).value();
+        ActOutcome outcome = selects("mug");
+        outcome.note("r", selected("node.done", hash));
+        outcome.note("r", selected("node.done", "sha256:" + QString(64, 'e'), "other")); // not this action's node
+        const ActOutcome::RunEnd end = outcome.endRun("r", "ok");
+        QVERIFY(!end.error);
+        QCOMPARE(end.selection, hash);
+        // A frozen Select stores nothing: one still there is the answer, one that is gone is an error, as no answer at all is.
+        outcome.note("frozen", selected("node.cached", hash));
+        QCOMPARE(outcome.endRun("frozen", "ok").selection, hash);
+        outcome.note("gone", selected("node.cached", "sha256:" + QString(64, 'd')));
+        const ActOutcome::RunEnd gone = outcome.endRun("gone", "ok");
+        QVERIFY(gone.selection.isEmpty());
+        QCOMPARE(gone.error->code, QString("canvas_not_found"));
+        QVERIFY(outcome.endRun("silent", "ok").error);
+        // A run that did not end ok has none.
+        outcome.note("stopped", selected("node.done", hash));
+        QVERIFY(outcome.endRun("stopped", "cancelled").selection.isEmpty());
+        // Another action's run says nothing of a selection.
+        ActOutcome fill = outcomeFor(makeCanvas());
+        fill.note("r", selected("node.done", hash));
+        QVERIFY(fill.endRun("r", "ok").selection.isEmpty());
+    }
+
+    void aSelectThatFoundNothingSaysSoInPlainWords_data() {
+        QTest::addColumn<QString>("words");
+        QTest::addColumn<QString>("node");
+        QTest::addColumn<QString>("code");
+        QTest::addColumn<QString>("message");
+        QTest::addColumn<QString>("said");
+        const QString nothing = "Nothing to segment. Give at least one Include point, or a Box. (prompt_missing)";
+        QTest::newRow("no box") << "mug" << "segment" << "node_failed" << nothing << "Nothing matched “mug”. Try fewer words.";
+        QTest::newRow("inside the group the words went to") << "mug" << "find/segment" << "node_failed" << nothing << "Nothing matched “mug”. Try fewer words.";
+        QTest::newRow("an empty mask") << "mug" << "select" << "selection_nothing" << "The mask selects nothing." << "Nothing matched “mug”. Try fewer words.";
+        QTest::newRow("an empty subject") << "" << "select" << "selection_nothing" << "The mask selects nothing." << "No clear subject found.";
+        QTest::newRow("markup stays as typed, on one line") << "<b>a</b>\n\x1b[31m%1" << "segment" << "node_failed" << nothing
+                                                           << "Nothing matched “<b>a</b> [31m%1”. Try fewer words.";
+        QTest::newRow("long words are cut") << QString(5000, 'a') << "segment" << "node_failed" << nothing
+                                            << QString("Nothing matched “%1…”. Try fewer words.").arg(QString(59, 'a'));
+        // Not that: a node before the words, the one they go to, no words at all, another error.
+        QTest::newRow("a node of its own") << "mug" << "elsewhere" << "node_failed" << nothing << nothing;
+        QTest::newRow("the words' own node") << "mug" << "find" << "node_failed" << nothing << nothing;
+        QTest::newRow("no words") << "" << "segment" << "node_failed" << nothing << nothing;
+        QTest::newRow("another failure") << "mug" << "segment" << "node_failed" << "It broke. (model_invalid)" << "It broke. (model_invalid)";
+    }
+    void aSelectThatFoundNothingSaysSoInPlainWords() {
+        QFETCH(QString, words);
+        QFETCH(QString, node);
+        QFETCH(QString, code);
+        QFETCH(QString, message);
+        QFETCH(QString, said);
+        ActOutcome outcome = selects(words);
+        Error error = makeError(code, message);
+        error.node = node;
+        outcome.note("r", {{"event", "node.error"}, {"node", node}, {"error", error.toJson()}});
+        const ActOutcome::RunEnd end = outcome.endRun("r", "failed");
+        QVERIFY(end.error);
+        QCOMPARE(end.error->message, said);
+        QCOMPARE(end.error->code, said == message ? code : QString("selection_nothing"));
+        QCOMPARE(end.error->hint, said == message ? QString() : message);
+    }
+
+    // The same error in an action that makes a picture keeps its own sentence.
+    void aFillKeepsTheNodesOwnError() {
+        ActOutcome outcome = outcomeFor(makeCanvas());
+        Error error = makeError("node_failed", "Nothing to segment. (prompt_missing)");
+        error.node = "segment";
+        outcome.note("r", {{"event", "node.error"}, {"error", error.toJson()}});
+        QCOMPARE(outcome.endRun("r", "failed").error->message, error.message);
     }
 
     void aFailedExpandTakesItsGrowthBack() {

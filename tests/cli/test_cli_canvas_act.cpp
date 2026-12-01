@@ -71,6 +71,17 @@ const char *kPixels = R"({"fugue": 1,
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
    "write": {"type": "fugue/canvas-write", "version": "1.7.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "onto_pixels": "", "blend": 0}}}}})";
 
+// A select action (#238), as Select by words with no pack: the picture's red channel is what the words find. `find` takes the words.
+const char *kSelect = R"({"fugue": 1,
+ "action": {"format": 1, "name": "Stand-in select", "selection": "optional", "region": "region",
+            "inputs": [{"role": "prompt", "targets": ["find.text"]}, {"role": "seed", "targets": ["roll.value"]}]},
+ "graph": {"nodes": {
+   "find": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
+   "roll": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
+   "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 0, "height": 0, "padding": 0, "scale": 1, "multiple": 1}},
+   "mask": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "region.image"}, "channel": "red"}},
+   "select": {"type": "fugue/canvas-select", "version": "1.0.0", "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "mask.mask"}, "stitch": {"from": "region.stitch"}}}}}})";
+
 } // namespace
 
 class TestCliCanvasAct : public QObject {
@@ -343,6 +354,72 @@ private slots:
         const QString zeros(64, QLatin1Char('0'));
         const QString handle = QString(R"({"resource":"fugue/upscale-model","name":"gone.safetensors","hash":"sha256:%1"})").arg(zeros);
         QCOMPARE(fugue({"canvas", "act", id, "upscale", "--set", "model=" + handle, "--json"}).errorCode(), QString("model_missing"));
+    }
+
+    // A select action (#238): --wait prints the hash of the selection it stored, the canvas is as it was, and --selection takes the hash.
+    void aSelectActionSaysItsSelection() {
+        const QString id = canvas();
+        const QString before = fugue({"canvas", "show", id, "--json"}).data().value("revision").toString();
+        const QString select = write("select.fugue", kSelect);
+        const Outcome ran = fugue({"canvas", "act", id, select, "--prompt", "mug", "--wait", "--json"});
+        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
+        const QString hash = ran.data().value("selection").toString();
+        QVERIFY2(hash.startsWith("sha256:") && hash.size() == 71, ran.out);
+        QCOMPARE(ran.data().value("layers").toArray().size(), 0);
+        QCOMPARE(ran.data().value("head").toString(), before);
+        QCOMPARE(fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray().size(), 1);
+        const Outcome plain = fugue({"canvas", "act", id, select, "--prompt", "mug", "--wait"});
+        QVERIFY2(plain.out.contains(hash.toUtf8()) && !plain.out.contains("head is now"), plain.out); // the same picture, the same selection
+        // The fill takes the stored selection by its hash; one the store does not hold is said so.
+        const Outcome filled = fugue({"canvas", "act", id, write("fill.fugue", kFill), "--selection", hash, "--prompt", "a hat", "--wait", "--json"});
+        QVERIFY2(filled.exitCode == 0, filled.out + filled.err);
+        QCOMPARE(filled.data().value("layers").toArray().size(), 1);
+        QVERIFY(!filled.data().contains("selection"));
+        QCOMPARE(fugue({"canvas", "act", id, path("work/fill.fugue"), "--selection", "sha256:" + QString(64, '0'), "--json"}).errorCode(), QString("canvas_not_found"));
+        // The whole picture without a prompt is nothing a fill can do, and it is not called empty.
+        const Outcome whole = fugue({"canvas", "act", id, path("work/fill.fugue"), "--selection", hash, "--json"});
+        QCOMPARE(whole.errorCode(), QString("act_refused"));
+        QVERIFY(whole.error().value("message").toString().contains("almost the whole picture"));
+        // A part of the canvas only: the rectangle is the box, at the workflow's own padding.
+        const Outcome part = fugue({"canvas", "act", canvas(), select, "--prompt", "mug", "--rect", "8,8,16,16", "--wait", "--json"});
+        QVERIFY2(part.exitCode == 0, part.out + part.err);
+        QVERIFY(part.data().value("selection").toString() != hash);
+        fugue::mask::MaskPaint square(64, 64);
+        square.fillRect(8, 8, 16, 16);
+        write("square.png", square.toPng().value());
+        const Outcome same = fugue({"canvas", "act", canvas(), select, "--prompt", "mug", "--selection", path("work/square.png"), "--wait", "--json"});
+        QCOMPARE(same.data().value("selection").toString(), part.data().value("selection").toString());
+    }
+
+    void aSelectActionThatFindsNothingOrCannotRunSaysWhy() {
+        const QString id = canvas();
+        QByteArray nothing = kSelect; // the alpha of an opaque picture, inverted: nothing is found
+        nothing.replace("\"channel\": \"red\"}},", "\"channel\": \"red\"}},\n   \"flip\": {\"type\": \"fugue/invert-mask\", \"version\": \"1.0.0\", \"inputs\": {\"mask\": {\"from\": \"mask.mask\"}}},")
+            .replace("{\"from\": \"mask.mask\"}, \"stitch\"", "{\"from\": \"flip.mask\"}, \"stitch\"");
+        QVERIFY(nothing.contains("flip.mask"));
+        const Outcome none = fugue({"canvas", "act", id, write("nothing.fugue", nothing), "--prompt", "a red mug", "--wait", "--json"});
+        QCOMPARE(none.exitCode, 1);
+        QCOMPARE(none.errorCode(), QString("selection_nothing"));
+        QVERIFY2(none.error().value("message").toString().startsWith("Nothing matched “a red mug”. Try fewer words."), none.out);
+        const QString select = write("select.fugue", kSelect);
+        const Outcome twice = fugue({"canvas", "act", id, select, "--prompt", "mug", "--count", "2", "--json"});
+        QCOMPARE(twice.errorCode(), QString("act_refused"));
+        QVERIFY2(twice.error().value("message").toString().contains("makes a selection, one at a time"), twice.out);
+        const Outcome wordless = fugue({"canvas", "act", id, select, "--json"});
+        QCOMPARE(wordless.errorCode(), QString("act_refused"));
+        QVERIFY(wordless.error().value("message").toString().startsWith("Type what to select"));
+        // A batch makes pictures.
+        write("in.txt", "x");
+        const Outcome batch = fugue({"canvas", "batch", select, path("work"), path("out"), "--prompt", "mug", "--json"});
+        QCOMPARE(batch.errorCode(), QString("action_invalid"));
+        // A group that contains itself ends as an error, not a hang.
+        QByteArray self = kSelect;
+        self.replace("\"graph\": {\"nodes\": {", "\"groups\": {\"local/self\": {\"version\": \"1.0.0\", \"name\": \"Self\", \"inputs\": [], \"outputs\": [],"
+                     " \"nodes\": {\"again\": {\"type\": \"local/self\", \"version\": \"1.0.0\", \"inputs\": {}}}}},\n \"graph\": {\"nodes\": {"
+                     "\"loop\": {\"type\": \"local/self\", \"version\": \"1.0.0\", \"inputs\": {}},");
+        const Outcome looped = fugue({"canvas", "act", id, write("self.fugue", self), "--prompt", "mug", "--wait", "--json"});
+        QCOMPARE(looped.errorCode(), QString("group_recursion"));
+        QCOMPARE(fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray().size(), 1);
     }
 
     // What cannot run says why, in words, with a coded error and a failing exit status.

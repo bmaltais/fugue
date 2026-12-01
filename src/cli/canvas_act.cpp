@@ -20,6 +20,7 @@
 #include "engine/canvas_act_outcome.h"
 #include "engine/canvas_store.h"
 #include "engine/file_hashes.h"
+#include "engine/hash.h"
 #include "engine/mask_paint.h"
 #include "engine/model_library.h"
 #include "engine/model_offers.h"
@@ -165,6 +166,7 @@ Reply canvasActions(const Command &, Context &context) {
                         {"needs_prompt", e.action && e.action->needsPrompt()},
                         {"has_seed", e.action && e.action->input(QStringLiteral("seed")) != nullptr},
                         {"has_layer", e.action && e.action->input(QStringLiteral("layer")) != nullptr},
+                        {"makes_selection", e.graph.makesSelection()},
                         {"needs", QJsonObject{{"models", total}, {"models_missing", int(absent.size())}, {"pack", pack}}},
                         {"broken", !e.broken.isEmpty()},
                         {"inputs", inputsJson(e)}};
@@ -175,7 +177,8 @@ Reply canvasActions(const Command &, Context &context) {
         for (const QJsonValue &input : inputsJson(e))
             keys << input.toObject().value("key").toString();
         lines << QStringLiteral("%1  %2  selection: %3%4  needs: %5  inputs: %6")
-                     .arg(e.id, nameOf(e), selection, e.action && e.action->needsPrompt() ? QStringLiteral(", prompt") : QString(),
+                     .arg(e.id, nameOf(e), selection, (e.action && e.action->needsPrompt() ? QStringLiteral(", prompt") : QString()) +
+                                                         (e.graph.makesSelection() ? QStringLiteral(", makes a selection") : QString()),
                           needs.isEmpty() ? QStringLiteral("nothing") : needs.join(QStringLiteral(", ")), keys.join(QStringLiteral(", ")))
                      .append(e.broken.isEmpty() ? QString() : QStringLiteral("  BROKEN: ") + e.broken);
     }
@@ -281,7 +284,7 @@ Reply canvasAct(const Command &command, Context &context) {
         const Result<qint64> count = wholeNumber(command, QStringLiteral("count"), 1, canvas::maxActVariations);
         if (!count)
             return Reply::failure(count.errors());
-        if (count.value() > 1 && !action.input(QStringLiteral("seed")))
+        if (count.value() > 1 && !chosen->graph.makesSelection() && !action.input(QStringLiteral("seed")))
             return Reply::failure(usageProblem(QStringLiteral("%1 has no seed, so --count %2 would make the same picture %2 times.").arg(action.name).arg(count.value()),
                                                QStringLiteral("Leave --count out.")));
         request.count = int(count.value());
@@ -304,10 +307,12 @@ Reply canvasAct(const Command &command, Context &context) {
         request.rect = canvas::RouteRect{match.captured(1).toInt(), match.captured(2).toInt(), match.captured(3).toInt(), match.captured(4).toInt()};
     }
     if (command.has("selection")) {
-        QFile file(command.value("selection"));
-        if (!file.open(QIODevice::ReadOnly))
-            return Reply::failure(makeError(QStringLiteral("file_not_found"), QStringLiteral("The selection file %1 cannot be read.").arg(command.value("selection"))));
-        const Result<mask::MaskPaint> painted = mask::MaskPaint::fromPng(file.readAll());
+        // A selection already in the store by its hash (what a select action printed), or a picture of one.
+        const QString word = command.value("selection");
+        QFile file(word);
+        if (!isSha256(word) && !file.open(QIODevice::ReadOnly))
+            return Reply::failure(makeError(QStringLiteral("file_not_found"), QStringLiteral("The selection file %1 cannot be read.").arg(word)));
+        const Result<mask::MaskPaint> painted = isSha256(word) ? store.selection(word) : mask::MaskPaint::fromPng(file.readAll());
         if (!painted)
             return Reply::failure(painted.errors());
         if (painted->width() != shown->width || painted->height() != shown->height)
@@ -450,7 +455,7 @@ Reply canvasAct(const Command &command, Context &context) {
     installStopHandlers();
     canvas::ActOutcome outcome(chosen->graph, plan.value(), action.name);
     QStringList made;
-    QString status = QStringLiteral("ok"), notice;
+    QString status = QStringLiteral("ok"), notice, selection;
     Error failure;
     std::optional<Error> notPlaced;
     int finished = 0;
@@ -481,6 +486,8 @@ Reply canvasAct(const Command &command, Context &context) {
         const canvas::ActOutcome::RunEnd end =
             outcome.endRun(runs.at(n).id(), result.status, result.code.isEmpty() ? Errors{} : Errors{makeError(result.code, result.message)});
         made << end.made;
+        if (!end.selection.isEmpty())
+            selection = end.selection;
         if (!end.notice.isEmpty())
             notice = end.notice;
         if (result.status == QLatin1String("ok")) {
@@ -525,6 +532,8 @@ Reply canvasAct(const Command &command, Context &context) {
     data.insert("layers", layers);
     if (!made.isEmpty())
         data.insert("canvases", QJsonArray::fromStringList(made));
+    if (!selection.isEmpty())
+        data.insert("selection", selection);
     if (!notice.isEmpty())
         data.insert("notice", notice);
     if (status != QLatin1String("ok")) {
@@ -538,6 +547,8 @@ Reply canvasAct(const Command &command, Context &context) {
         names << QStringLiteral("\"%1\"").arg(layer.toObject().value("name").toString());
     QString text = made.isEmpty() ? QStringLiteral("%1 on %2: head is now %3.").arg(action.name, canvasId, head)
                                   : QStringLiteral("%1 made canvas %2 (%3 is as it was).").arg(action.name, made.join(QStringLiteral(", ")), canvasId);
+    if (!selection.isEmpty())
+        text = QStringLiteral("%1 on %2: selection %3 (the canvas is as it was).").arg(action.name, canvasId, selection);
     if (!names.isEmpty())
         text += QStringLiteral(" New layer(s): %1.").arg(names.join(QStringLiteral(", ")));
     if (!notice.isEmpty())

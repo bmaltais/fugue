@@ -174,7 +174,7 @@ Rectangle {
     readonly property bool tipOver: enabled ? hover.hovered : offOver
     ToolTip.visible: tipOver && button.tip !== "" && button.visible
     ToolTip.delay: button.look.tooltipDelay
-    ToolTip.text: button.tip
+    ToolTip.text: button.tip.replace(/</g, "\u2039") // a tip can carry a name that is not Fugue's: never rich text
     Keys.onReturnPressed: button.tapped()
     Keys.onEnterPressed: button.tapped()
     Keys.onSpacePressed: button.tapped()

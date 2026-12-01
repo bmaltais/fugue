@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "nodes/mask_ops.h"
+
 namespace fugue::nodes {
 
 std::optional<CropBox> rectBox(int x, int y, int width, int height, int canvasWidth, int canvasHeight) {
@@ -20,6 +22,14 @@ Pixels boxMask(const CropBox &box, int canvasWidth, int canvasHeight) {
     for (int y = box.y; y < box.y + box.height; ++y)
         std::fill_n(&mask.data[size_t(y) * canvasWidth + box.x], box.width, 1.0f);
     return mask;
+}
+
+Pixels placedMask(const Pixels &mask, const CropBox &box, int canvasWidth, int canvasHeight) {
+    Pixels placed(canvasWidth, canvasHeight, 1, 0.0f);
+    const Pixels fitted = maskResized(mask, box.width, box.height);
+    for (int y = 0; y < box.height; ++y)
+        std::copy_n(&fitted.data[size_t(y) * box.width], box.width, &placed.data[size_t(box.y + y) * canvasWidth + box.x]);
+    return placed;
 }
 
 namespace {

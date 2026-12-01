@@ -62,6 +62,11 @@ the window, see below):
   by **Canvas name** (a taken name gets a number; the layer keeps the plain name, `Upscaled`, and is `Layer 1` only when the name is empty). Every run makes another canvas (the node is not cached: it is a sink that
   changes the store), and it never reads or changes the canvas the picture came from. Outputs: `canvas` (the new canvas's
   handle) and `id`. A picture over the canvas limit (16384 px a side, 67 megapixels) is `canvas_too_big`, writing nothing.
+- **Canvas Select** (`fugue/canvas-select`) keeps a mask as a selection of the canvas: white is selected, gray partly. Wire
+  Region's canvas and stitch into it with the mask you made from Region's picture; the mask goes into the stitch's box and
+  nothing outside it is selected. It changes no layer and makes no version. Its `selection` output is the selection's hash,
+  which Canvas Region's **Selection** and `fugue canvas act --selection` take. Every run stores it again. A mask with nothing
+  at half white or more is `selection_nothing`.
 - **Canvas Write** puts a picture on the canvas as a new layer, blended in through a layer mask
   (Blend pixels soften the seam): the layer holds the whole redrawn picture and the mask decides how
   much of it shows, so you can turn the mask off later to see all of it. **Bake the blend into the
@@ -231,12 +236,14 @@ per picture (one JSON event per line with `--json`). Its exit code is 1 when any
 
 `fugue canvas act <canvas> <action>` runs ONE action on a canvas exactly as the task bar's Generate does, without a window: the same
 code binds the canvas, the head, the selection (`--rect x,y,w,h`, or `--selection mask.png`, white is selected, kept by content in
-the store as the lasso's is), the prompt and seed, the layer an action works on (`--layer`), Count (`--count 3`: three layers, the
+the store as the lasso's is, or the hash of one it holds), the prompt and seed, the layer an action works on (`--layer`), Count (`--count 3`: three layers, the
 first visible, the others hidden), Expand (`--expand right --percent 25`: the canvas grows by one revision, then the strip is written)
 and any Advanced input (`--set steps=8`, `--set strength=Light`, `--set model=RealESRGAN_x4plus.safetensors`: a model by its file name, found in the
 model folders and hashed once like the picker's pick, or a whole resource handle; a name no folder has is a plain `usage` error listing the names). Without `--wait` the runs are queued and the command returns; with
 `--wait` it blocks, prints progress on stderr (Ctrl+C cancels the runs), and says the new head and the new layers (or, for Upscale,
-the new canvas). A missing model or pack is refused before anything changes, saying what to fetch. `fugue canvas actions` lists the
+the new canvas). An action that ends in Canvas Select makes a selection instead of a picture: `--wait` prints its hash (`selection` in
+`--json`), the canvas stays as it is, and the next `act` takes it with `--selection sha256:...`; Count above 1 and `canvas batch` are
+refused, and one that finds nothing says so ("Nothing matched “mug”. Try fewer words."). A missing model or pack is refused before anything changes, saying what to fetch. `fugue canvas actions` lists the
 actions and what each needs. This is the way for a script or an agent to run the whole bar path, headless, on the GPU or on a
 stand-in action with no model (tests/cli/test_cli_canvas_act.cpp).
 

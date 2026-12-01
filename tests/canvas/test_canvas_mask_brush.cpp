@@ -255,6 +255,14 @@ private slots:
         QCOMPARE(sel.valueAt(25, 15), 255);
         sel.undo();
         QCOMPARE(sel.valueAt(15, 15), 255);
+        QVERIFY(sel.selectPolygon(square(12, 50), "intersect")); // only what both hold stays (#238)
+        QCOMPARE(sel.valueAt(15, 15), 255);
+        QCOMPARE(sel.valueAt(45, 45), 255);
+        QCOMPARE(sel.valueAt(10, 10), 0); // the selection outside the new area
+        QCOMPARE(sel.valueAt(55, 55), 0);
+        QCOMPARE(sel.valueAt(30, 45), 0); // the new area outside the selection
+        sel.undo();                       // one step
+        QCOMPARE(sel.valueAt(55, 55), 255);
         QVERIFY(sel.selectPolygon(square(40, 60), "replace")); // a new selection drops the old one
         QCOMPARE(sel.valueAt(15, 15), 0);
         QVERIFY(!sel.selectPolygon({QPointF(1, 1), QPointF(5, 5)}, "replace")); // two points are no area

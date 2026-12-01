@@ -34,6 +34,7 @@ constexpr int kMaxSide = 16384; // the store's own limit (14.5)
 constexpr int kMaxPadding = 4096;
 constexpr int kMaxBlend = 512;
 constexpr int kMaxFeather = 512;
+constexpr uint8_t kSelected = 128; // a selection counts from half white (where its outline is drawn)
 
 Error warning(Error error) {
     error.severity = Error::Severity::Warning;
@@ -588,12 +589,7 @@ public:
         const Result<Pixels> read = maskOf(given, QStringLiteral("layer_mask"));
         if (!read)
             return Result<Values>(read.errors());
-        // The mask where it belongs: the region's size stretched to its box, nothing outside it.
-        Pixels placed(width, height, 1, 0.0f);
-        const Pixels fitted = maskResized(read.value(), box.width, box.height);
-        for (int y = 0; y < box.height; ++y)
-            for (int x = 0; x < box.width; ++x)
-                placed.at(box.x + x, box.y + y, 0) = fitted.at(x, y, 0);
+        const Pixels placed = placedMask(read.value(), box, width, height);
         CanvasStore store = CanvasStore::forSession();
         const canvas::LayerRecord &layer = tree.layers[size_t(position)];
         Pixels old(width, height, 1, 1.0f); // no mask: everything shows
@@ -673,12 +669,71 @@ public:
     }
 };
 
+// Canvas Select (1.0.0, #238): a mask becomes a stored selection of the canvas. The canvas is not changed (no revision), and how
+// the selection joins one that is there (replace, add, subtract, intersect) is the view's, so it is in no node, key or replay. Not
+// deterministic: a cached result could name a selection whose file is gone, so every run stores it again.
+class CanvasSelectKernel : public NodeKernel {
+public:
+    Result<Values> run(const NodeContext &context) override {
+        const Result<CanvasHandle> base = canvas::canvasHandleFrom(context.input(QStringLiteral("canvas")).json());
+        if (!base)
+            return Result<Values>(withInput(base.errors(), QStringLiteral("canvas")));
+        const Result<Pixels> read = maskOf(context.input(QStringLiteral("mask")), QStringLiteral("mask"));
+        if (!read)
+            return Result<Values>(read.errors());
+        CanvasStore store = CanvasStore::forSession();
+        const Result<canvas::Tree> tree = store.loadTree(base->canvas, base->revision);
+        if (!tree)
+            return Result<Values>(tree.errors());
+        const int width = tree->width, height = tree->height;
+        CropBox box{0, 0, width, height};
+        Errors warnings;
+        if (const Value stitch = context.input(QStringLiteral("stitch")); !stitch.isEmpty()) {
+            const Result<StitchDescriptor> described = readStitchHandle(stitch, context.hashes);
+            if (!described)
+                return Result<Values>(described.errors());
+            box = described->box;
+            if (qint64(box.x) + box.width > width || qint64(box.y) + box.height > height)
+                return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("stitch"),
+                                      QStringLiteral("The stitch's box lies outside the canvas (%1 x %2).").arg(width).arg(height));
+        } else if (read->width != width || read->height != height) {
+            warnings << warning(makeInputError(QStringLiteral("mask_resized"), QStringLiteral("mask"),
+                                               QStringLiteral("The mask is %1 x %2 and the canvas %3 x %4; the mask was scaled to the canvas.")
+                                                   .arg(read->width).arg(read->height).arg(width).arg(height)));
+        }
+        const Pixels placed = placedMask(read.value(), box, width, height);
+        std::vector<uint8_t> gray(placed.data.size());
+        bool any = false;
+        for (size_t i = 0; i < gray.size(); ++i) {
+            const float value = placed.data[i];
+            gray[i] = value > 0 ? uint8_t(std::lround(std::min(value, 1.0f) * 255.0f)) : uint8_t(0); // not a number is 0
+            any = any || gray[i] >= kSelected;
+        }
+        if (!any)
+            return makeInputError(QStringLiteral("selection_nothing"), QStringLiteral("mask"), QStringLiteral("The mask selects nothing: no pixel of it is half white or more."),
+                                  QStringLiteral("Check the nodes that made the mask: they found nothing in this picture."));
+        const Result<QString> hash = store.storeSelection(mask::MaskPaint(width, height, gray, 1));
+        if (!hash)
+            return Result<Values>(hash.errors());
+        const Result<QJsonObject> handle = canvas::writeCanvasHandle(context.workDir, base.value());
+        if (!handle)
+            return Result<Values>(handle.errors());
+        Values out;
+        out.insert(QStringLiteral("canvas"), Value(handle.value()));
+        out.insert(QStringLiteral("selection"), Value(hash.value()));
+        out.insert(QStringLiteral("width"), Value(width));
+        out.insert(QStringLiteral("height"), Value(height));
+        return Result<Values>(out, warnings);
+    }
+};
+
 } // namespace
 
 void addCanvasKernels(Kernels &kernels) {
     kernels.add("fugue/canvas-region", std::make_shared<CanvasRegionKernel>());
     kernels.add("fugue/canvas-write", std::make_shared<CanvasWriteKernel>());
     kernels.add("fugue/canvas-new", std::make_shared<CanvasNewKernel>());
+    kernels.add("fugue/canvas-select", std::make_shared<CanvasSelectKernel>());
 }
 
 } // namespace fugue::nodes

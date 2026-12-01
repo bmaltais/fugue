@@ -70,6 +70,20 @@ inline const QByteArray kCutAction = R"({
   }}
 })";
 
+// A select action (#238; no pack): the red channel of the picture becomes the selection.
+inline const QByteArray kSelectAction = R"({
+  "fugue": 1,
+  "action": {"format": 1, "name": "Select red", "selection": "none", "region": "region", "inputs": [{"role": "seed", "targets": ["roll.value"]}]},
+  "graph": {"nodes": {
+    "roll": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
+    "region": {"type": "fugue/canvas-region", "version": "1.4.0",
+               "inputs": {"canvas": "", "revision": "head", "padding": 0, "scale": 1, "max_megapixels": 0, "multiple": 1}},
+    "find": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "region.image"}, "channel": "red"}},
+    "select": {"type": "fugue/canvas-select", "version": "1.0.0",
+               "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "find.mask"}, "stitch": {"from": "region.stitch"}}}
+  }}
+})";
+
 // Its block names a node the graph lacks.
 inline const QByteArray kBroken = R"({
   "fugue": 1,

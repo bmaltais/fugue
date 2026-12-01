@@ -18,6 +18,10 @@
 // top-level node's input (or a group instance's exposed input) of the role's type, not linked, all targets of one input
 // of one type. Fugue never guesses a binding when it runs an action.
 //
+// A select action (#238) ends in one Canvas Select instead: its result is a stored selection and the canvas is not changed.
+// It has exactly one, at the top level, under the rule of the Writes, and no Canvas Write or Canvas New anywhere, groups
+// included; it does not grow the canvas (`selection` is not bounds).
+//
 // The binding (design 1.3, 5): the selection's Region gets the canvas, the full hash of the head that was shown, the
 // rectangle (or a stored selection's hash and its bounds), and the router's padding and scale; a Region with a blank
 // canvas gets the same canvas and revision; each bound input's value goes into its targets. The file is never changed.
@@ -29,6 +33,7 @@
 #include <QJsonValue>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -49,6 +54,7 @@ inline constexpr int actionFormat = 1;
 inline constexpr char regionType[] = "fugue/canvas-region";
 inline constexpr char writeType[] = "fugue/canvas-write";
 inline constexpr char newType[] = "fugue/canvas-new"; // a sink that makes a canvas of its own (Upscale, slice 8)
+inline constexpr char selectType[] = "fugue/canvas-select"; // a sink that stores a selection (#238)
 
 // The inputs are the list an app shares (engine/input_binding.h).
 using ActionInput = InputBinding;
@@ -81,6 +87,13 @@ struct ActionGraph {
     QStringList regions; // every top-level Canvas Region
     QStringList writes;  // every top-level Canvas Write
     QStringList news;    // every top-level Canvas New: the action's result is a new canvas, not a layer
+    QStringList selects; // the one top-level Canvas Select of a select action, else empty
+    // Of a select action: the nodes the prompt goes to, and every top-level node that reads them, however far down. What says that
+    // nothing was found for the words (a Segment that got no box) comes from one of these (canvas_act_outcome.h).
+    QStringList words;
+    QSet<QString> afterWords;
+
+    bool makesSelection() const { return !selects.isEmpty(); }
 };
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry);

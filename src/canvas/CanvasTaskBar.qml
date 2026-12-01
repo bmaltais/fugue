@@ -556,6 +556,7 @@ Item {
                     color: statusRow.isError ? bar.look.error : bar.look.label
                     font.pixelSize: bar.look.labelSize
                     font.features: { "tnum": 1 }
+                    textFormat: Text.PlainText // a pack's or a server's words, or an action's name
                     text: statusRow.word
                 }
                 Loader { // made only for an error line

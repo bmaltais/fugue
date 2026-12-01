@@ -18,6 +18,9 @@ std::optional<CropBox> rectBox(int x, int y, int width, int height, int canvasWi
 // A one-channel mask of the picture's size, 1 inside `box`.
 Pixels boxMask(const CropBox &box, int canvasWidth, int canvasHeight);
 
+// `mask` (one channel, any size) where it belongs: stretched to `box`, which lies inside the canvas, and 0 outside it.
+Pixels placedMask(const Pixels &mask, const CropBox &box, int canvasWidth, int canvasHeight);
+
 // The size a region is redrawn at (Krita's resolution multiplier and pixel cap): the box times
 // `scale`, brought down to `capMegapixels` (0: no cap) keeping its shape, each side a multiple of
 // `multiple` (nearest, one step at least; rounded down when the cap bites, so it is never passed)

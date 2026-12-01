@@ -108,6 +108,20 @@ std::optional<Error> notRunnable(const ActionEntry &entry) {
     return std::nullopt;
 }
 
+std::optional<Error> makesSelectionSo(const ActionGraph &graph, const QString &actionName, PictureOnly what) {
+    if (!graph.makesSelection())
+        return std::nullopt;
+    switch (what) {
+    case PictureOnly::Count:
+        return refused(QCoreApplication::translate("CanvasActions", "%1 makes a selection, one at a time. Set Count to 1.").arg(actionName), QStringLiteral("Give --count 1."));
+    case PictureOnly::Live:
+        return refused(QCoreApplication::translate("CanvasActions", "%1 makes a selection, so there is no picture to preview.").arg(actionName));
+    case PictureOnly::Batch:
+        break;
+    }
+    return makeError(QStringLiteral("action_invalid"), QCoreApplication::translate("CanvasActions", "%1 makes a selection, so it cannot run over a folder.").arg(actionName));
+}
+
 bool inPopover(const ActionInput &input) {
     return input.role != QLatin1String("prompt") && input.role != QLatin1String("seed") && input.role != QLatin1String("layer");
 }
@@ -230,6 +244,9 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     const Result<Shown> shown = shownOf(request.canvas, request.revision);
     if (!shown)
         return shown.errors();
+    if (request.count > 1)
+        if (const std::optional<Error> why = makesSelectionSo(entry.graph, action.name, PictureOnly::Count))
+            return *why;
     const QString prompt = request.prompt.trimmed();
     std::optional<RouteRect> rect = request.rect;
 
@@ -261,10 +278,18 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     }
     if (action.selection == QLatin1String("required") && !rect && request.selection.isEmpty() && !bounds)
         return refused(QCoreApplication::translate("CanvasActions", "Select an area first."), QStringLiteral("Give --rect x,y,w,h or --selection <mask.png>."));
-    if (rect && routed.action == RouteAction::None)
+    // The router decides for pictures (what a fill needs around it, what is too small to redraw): a select action only needs an area,
+    // and its Region keeps the workflow's own padding and scale.
+    const bool selects = entry.graph.makesSelection();
+    const double selected = rect ? double(rect->width) * rect->height : 0;
+    if (rect && !selects && routed.action == RouteAction::None && selected >= RouteTuning{}.minSelectedPixels) // not empty: the router says why not
+        return refused(QString::fromStdString(routed.reasons.front()), QStringLiteral("Give --prompt <text>."));
+    if (rect && (selects ? selected < 1 : routed.action == RouteAction::None))
         return makeError(QStringLiteral("mask_empty"), QCoreApplication::translate("CanvasActions", "The selection is empty. Draw one, then Generate."));
     if (action.needsPrompt() && prompt.isEmpty())
-        return refused(QCoreApplication::translate("CanvasActions", "Type what to put in the selection, then Generate."), QStringLiteral("Give --prompt <text>."));
+        return refused(entry.graph.makesSelection() ? QCoreApplication::translate("CanvasActions", "Type what to select, then Generate.")
+                                                    : QCoreApplication::translate("CanvasActions", "Type what to put in the selection, then Generate."),
+                       QStringLiteral("Give --prompt <text>."));
     if (request.beforeChange)
         if (const std::optional<Error> why = request.beforeChange())
             return *why;
@@ -304,7 +329,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         if (const QString why = noPixelsReason(faces[size_t(at)]); !why.isEmpty())
             return makeError(QStringLiteral("input_invalid"), why);
     }
-    if (routed.action != RouteAction::None && !onLayer) {
+    if (routed.action != RouteAction::None && !onLayer && !selects) {
         binding.padding = routed.padding;
         binding.scale = routed.scale;
     }
@@ -368,6 +393,10 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
             node->inputs.insert(set.input, InputValue::fromJson(set.value));
         }
         plan.runs << bound.value();
+    }
+    if (const ActionInput *words = action.input(QStringLiteral("prompt")); words && entry.graph.makesSelection() && !words->targets.isEmpty()) {
+        const PortRef &target = words->targets.first();
+        plan.words = plan.runs.first().graph.nodes.value(target.node).inputs.value(target.port).literal().toString().trimmed();
     }
     return plan;
 }

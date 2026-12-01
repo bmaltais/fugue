@@ -7,6 +7,8 @@
 //     `action` block are actions; the first source of an id wins; a block or graph that does not fit lists the action as
 //     broken, a pack its nodes need that is not installed is listed with the offer, not as broken;
 //   - notRunnable(): why an entry cannot run now (broken, pack not installed);
+//   - a select action (#238, ActionGraph::makesSelection) makes one selection: Count above 1 is refused (`act_refused`), as is a
+//     preview (Live), and a folder of pictures (engine/canvas_batch.h); makesSelectionSo() has the words;
 //   - planAct(): everything Generate does before it queues: the rectangle held in the canvas, Expand's growth of the canvas
 //     (one revision, with the new area pre-filled), the router's padding and scale, the layer role's layer, the prompt, the
 //     seeds of Count N (variations 2 to N hidden, "(n of N)" after the layer's name), and the bound copy of the workflow of
@@ -67,6 +69,11 @@ QVariantList packNeeds(const Document &document, const QList<CarriedPack> &carri
 
 // Why `entry` cannot run now: `action_invalid` (broken), `pack_missing` (the message names the pack). Nothing when it can.
 std::optional<Error> notRunnable(const ActionEntry &entry);
+
+// Why a select action cannot do what only a picture can: "Select mug makes a selection, so it makes one at a time." `Count`, `Live`,
+// `Batch`. Nothing for an action that makes a picture.
+enum class PictureOnly { Count, Live, Batch };
+std::optional<Error> makesSelectionSo(const ActionGraph &graph, const QString &actionName, PictureOnly what);
 
 // What the bar has a field for stays on the bar (the prompt, the seed, the layer); every other input is Advanced.
 bool inPopover(const ActionInput &input);
@@ -131,6 +138,7 @@ struct ActPlan {
     bool grew = false;                    // Expand made a revision first
     QString growRevision;
     QList<Document> runs;                 // one bound copy per run, in order
+    QString words;                        // what a select action looks for, as its run has it (the prompt or its fallback)
 };
 
 inline constexpr int maxActVariations = 4;

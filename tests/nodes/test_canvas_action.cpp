@@ -69,6 +69,40 @@ QJsonObject withNode(QJsonObject workflow, const QString &id, const QJsonObject 
     return workflow;
 }
 
+// Find by Text and Segment as stand-ins: the words and the Region's picture make a mask, which is the selection.
+QJsonObject selectWorkflow() {
+    return QJsonDocument::fromJson(R"({
+      "fugue": 1,
+      "action": {"format": 1, "name": "Select by words", "selection": "none", "region": "region",
+                 "inputs": [{"role": "prompt", "targets": ["find.text"]}]},
+      "graph": {"nodes": {
+        "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "padding": 0}},
+        "find": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
+        "boxes": {"type": "fugue/text-concat", "version": "1.0.0", "inputs": {"a": {"from": "find.text"}}},
+        "segment": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "region.image"}, "channel": {"from": "boxes.text"}}},
+        "select": {"type": "fugue/canvas-select", "version": "1.0.0",
+                   "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "segment.mask"}, "stitch": {"from": "region.stitch"}}}
+      }}
+    })").object();
+}
+
+// `workflow` with a group `id` of these nodes, and an instance of it.
+QJsonObject withGroup(QJsonObject workflow, const QString &id, const QJsonObject &nodes) {
+    QJsonObject groups = workflow.value("groups").toObject();
+    groups.insert(id, QJsonObject{{"version", "1.0.0"}, {"name", id}, {"inputs", QJsonArray{}}, {"outputs", QJsonArray{}}, {"nodes", nodes}});
+    workflow.insert("groups", groups);
+    return withNode(workflow, "instance", QJsonObject{{"type", id}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}});
+}
+
+const QJsonObject kWriteOfRegion{{"type", "fugue/canvas-write"}, {"version", "1.6.0"},
+                                 {"inputs", QJsonObject{{"canvas", QJsonObject{{"from", "region.canvas"}}}, {"image", QJsonObject{{"from", "region.image"}}}}}};
+const QJsonObject kNew{{"type", "fugue/canvas-new"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}};
+
+QJsonObject selectFrom(const QString &region) {
+    return {{"type", "fugue/canvas-select"}, {"version", "1.0.0"},
+            {"inputs", QJsonObject{{"canvas", QJsonObject{{"from", region + ".canvas"}}}, {"mask", QJsonObject{{"from", "segment.mask"}}}}}};
+}
+
 QString firstMessage(const Errors &errors) { return errors.isEmpty() ? QString() : errors.first().message; }
 
 } // namespace
@@ -266,6 +300,104 @@ private slots:
         QCOMPARE(graph.error().code, QStringLiteral("action_invalid"));
         QVERIFY2(graph.error().message.contains(words), qPrintable(graph.error().message));
         QVERIFY(!graph.error().hint.isEmpty());
+    }
+
+    // A Region whose canvas comes over a link reads whatever the link brings, so a sink of it is not of the shown canvas.
+    void aSinkOfARegionWithALinkedCanvasIsOfAnotherCanvas() {
+        const QJsonObject linked{{"type", "fugue/canvas-region"}, {"version", "1.4.0"},
+                                 {"inputs", QJsonObject{{"canvas", QJsonObject{{"from", "named.text"}}}}}};
+        const QJsonObject named{{"type", "fugue/text"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"text", "canvas-0123456789ab"}}}};
+        QJsonObject write = kWriteOfRegion;
+        write.insert("inputs", QJsonObject{{"canvas", QJsonObject{{"from", "other.canvas"}}}, {"image", QJsonObject{{"from", "region.image"}}}});
+        const Result<ActionGraph> fill = check(withNode(withNode(withNode(fillWorkflow(), "named", named), "other", linked), "write2", write));
+        QVERIFY(!fill);
+        QVERIFY2(fill.error().message.contains("writes to another canvas"), qPrintable(fill.error().message));
+        const Result<ActionGraph> select = check(withNode(withNode(withNode(selectWorkflow(), "named", named), "other", linked), "select", selectFrom("other")));
+        QVERIFY(!select);
+        QVERIFY2(select.error().message.contains("selects on another canvas"), qPrintable(select.error().message));
+    }
+
+    // A select action (#238): one Canvas Select of the shown canvas; what reads the words, however far down, is known.
+    void aSelectActionHasItsSelectAndKnowsWhatFollowsTheWords() {
+        const Result<ActionGraph> graph = check(selectWorkflow());
+        QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
+        QVERIFY(graph->makesSelection());
+        QCOMPARE(graph->selects, QStringList{"select"});
+        QCOMPARE(graph->words, QStringList{"find"});
+        QCOMPARE(graph->afterWords, (QSet<QString>{"boxes", "segment", "select"}));
+        QVERIFY(!check(fillWorkflow())->makesSelection());
+        // A blank Region beside the selection's is the shown canvas too.
+        const Result<ActionGraph> second = check(withNode(withNode(selectWorkflow(), "other", QJsonObject{{"type", "fugue/canvas-region"}, {"version", "1.4.0"}, {"inputs", QJsonObject{{"canvas", ""}}}}),
+                                                          "select", selectFrom("other")));
+        QVERIFY2(second, qPrintable(firstMessage(second.errors())));
+    }
+
+    void aSelectActionThatDoesMoreOrLessIsBrokenWithTheReason_data() {
+        QTest::addColumn<QJsonObject>("workflow");
+        QTest::addColumn<QString>("words");
+        const QJsonObject base = selectWorkflow();
+        QTest::newRow("two selects") << withNode(base, "again", selectFrom("region")) << "2 Canvas Selects";
+        QTest::newRow("with a Write") << withNode(base, "write", kWriteOfRegion) << "both makes a selection and changes a canvas";
+        QTest::newRow("with a New") << withNode(base, "new", kNew) << "both makes a selection and changes a canvas";
+        QTest::newRow("a Write inside a group") << withGroup(base, "local/inner", {{"w", kWriteOfRegion}}) << "both makes a selection and changes a canvas";
+        QTest::newRow("a New two groups down") << withGroup(withGroup(base, "local/deep", {{"n", kNew}}), "local/outer",
+                                                            {{"d", QJsonObject{{"type", "local/deep"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}}})
+                                               << "both makes a selection and changes a canvas";
+        QTest::newRow("a Select inside a group") << withGroup(withNode(base, "select", {}), "local/inner", {{"s", selectFrom("region")}}) << "inside the group local/inner";
+        QTest::newRow("a hidden Select in a fill") << withGroup(fillWorkflow(), "local/inner", {{"s", selectFrom("region")}}) << "inside the group local/inner";
+        QTest::newRow("bounds") << withAction(base, [](QJsonObject &a) { a.insert("selection", "bounds"); }) << "cannot grow the canvas";
+        QTest::newRow("other canvas") << withNode(withNode(base, "other", QJsonObject{{"type", "fugue/canvas-region"}, {"version", "1.4.0"}, {"inputs", QJsonObject{{"canvas", "else"}}}}),
+                                                  "select", selectFrom("other"))
+                                      << "selects on another canvas";
+        QTest::newRow("no select") << withNode(base, "select", {}) << "Canvas Select";
+    }
+    void aSelectActionThatDoesMoreOrLessIsBrokenWithTheReason() {
+        QFETCH(QJsonObject, workflow);
+        QFETCH(QString, words);
+        const Result<ActionGraph> graph = check(workflow);
+        QVERIFY(!graph);
+        QCOMPARE(graph.error().code, QStringLiteral("action_invalid"));
+        QVERIFY2(firstMessage(graph.errors()).contains(words), qPrintable(firstMessage(graph.errors())));
+        QVERIFY(!graph.error().hint.isEmpty());
+    }
+
+    // A group that contains itself, or two that contain each other, end the walk (the compile then refuses them), and a loop of links
+    // ends the walk from the words.
+    void aGroupThatContainsItselfAndALoopOfLinksEndTheWalks() {
+        const auto instance = [](const QString &type) { return QJsonObject{{"type", type}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}; };
+        const QJsonObject self = withGroup(selectWorkflow(), "local/self", {{"again", instance("local/self")}});
+        QVERIFY2(check(self), qPrintable(firstMessage(check(self).errors())));
+        QCOMPARE(compile(load(self), m_registry).errors().value(0).code, QStringLiteral("group_recursion"));
+        const QJsonObject pair = withGroup(withGroup(selectWorkflow(), "local/a", {{"b", instance("local/b")}, {"w", kWriteOfRegion}}), "local/b", {{"a", instance("local/a")}});
+        const Result<ActionGraph> mixed = check(pair);
+        QVERIFY(!mixed);
+        QVERIFY(mixed.error().message.contains("both makes a selection"));
+        // A group whose exposed input is its own instance's.
+        QJsonObject exposed = withGroup(selectWorkflow(), "local/self", {{"again", instance("local/self")}});
+        QJsonObject groups = exposed.value("groups").toObject();
+        QJsonObject group = groups.value("local/self").toObject();
+        group.insert("inputs", QJsonArray{QJsonObject{{"name", "words"}, {"targets", QJsonArray{"again.words"}}}});
+        groups.insert("local/self", group);
+        exposed.insert("groups", groups);
+        const Result<ActionGraph> targets = check(withAction(exposed, [](QJsonObject &a) {
+            a.insert("inputs", QJsonArray{QJsonObject{{"role", "prompt"}, {"targets", QJsonArray{"instance.words"}}}});
+        }));
+        QVERIFY(!targets);
+        QVERIFY(targets.error().message.contains("exposes no input words"));
+        const QJsonObject loop = withNode(withNode(selectWorkflow(), "boxes", QJsonObject{{"type", "fugue/text-concat"}, {"version", "1.0.0"},
+                                                                                          {"inputs", QJsonObject{{"a", QJsonObject{{"from", "find.text"}}}, {"b", QJsonObject{{"from", "back.text"}}}}}}),
+                                          "back", QJsonObject{{"type", "fugue/text-concat"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"a", QJsonObject{{"from", "boxes.text"}}}}}});
+        const Result<ActionGraph> looped = check(loop);
+        QVERIFY2(looped, qPrintable(firstMessage(looped.errors())));
+        QVERIFY(looped->afterWords.contains("back"));
+    }
+
+    void aSelectActionWithoutWordsAsksWhatToSelect() {
+        const Document document = load(selectWorkflow());
+        const Action action = **actionOf(document);
+        const ActionGraph graph = checkAction(action, document, m_registry).value();
+        const ActionBinding empty{"c1", "sha256:" + QString(64, 'a'), {}, {}, {}, {}, {{"prompt", " "}}, {}};
+        QCOMPARE(bindAction(document, action, graph, empty).error().message, QStringLiteral("Type what to select first."));
     }
 
     // A group instance's exposed input is a target too (design 1.2), of its inner input's type.

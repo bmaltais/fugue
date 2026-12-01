@@ -888,6 +888,139 @@ private slots:
         QCOMPARE(CanvasStore::forSession().list().size(), before);
     }
 
+    // A one-channel mask of `value`, saved as the scheduler saves one.
+    Value grayMask(Bench &bench, int w, int h, float value, const QString &name) {
+        Pixels m(w, h, 1);
+        std::fill(m.data.begin(), m.data.end(), value);
+        Result<Values> made = namedOutput(m, "mask");
+        return Value(made->value("mask").media().saved(bench.dir.path(), name, bench.hashes).value());
+    }
+
+    // Canvas Select (#238): the mask goes into the stitch's box at the canvas's size, nothing outside it is selected, and the canvas is
+    // as it was: no revision, no layer.
+    void aSelectStoresTheMaskInTheStitchsBoxAndLeavesTheCanvasAlone() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const QString before = headOf(id);
+        // The region is redrawn at twice its size; only the left half of it is found.
+        const Result<Values> region = bench.region(id, {{"x", Value(100)}, {"y", Value(80)}, {"width", Value(120)}, {"height", Value(60)}, {"padding", Value(16)},
+                                                        {"scale", Value(2)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}});
+        QVERIFY2(region.ok(), qPrintable(codeOf(region)));
+        const int w = int(region->value("width").number()), h = int(region->value("height").number());
+        QCOMPARE(w, 2 * (120 + 32));
+        Pixels half(w, h, 1);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w / 2; ++x)
+                half.at(x, y, 0) = 1;
+        Result<Values> made = namedOutput(half, "mask");
+        const Value file(made->value("mask").media().saved(bench.dir.path(), "half", bench.hashes).value());
+        const Result<Values> selected = bench.run("fugue/canvas-select", {{"canvas", region->value("canvas")}, {"mask", file}, {"stitch", region->value("stitch")}}, "select");
+        QVERIFY2(selected.ok(), qPrintable(codeOf(selected)));
+        QCOMPARE(selected->value("width").number(), double(kW));
+        QCOMPARE(selected->value("height").number(), double(kH));
+        QCOMPARE(selected->value("canvas").json().toObject().value("meta"), region->value("canvas").json().toObject().value("meta"));
+        const auto stored = CanvasStore::forSession().selection(selected->value("selection").text());
+        QVERIFY(stored);
+        QCOMPARE(stored->width(), kW);
+        QCOMPARE(stored->height(), kH);
+        QCOMPARE(int(stored->at(84, 64)), 255);   // the box's first pixel
+        QCOMPARE(int(stored->at(150, 100)), 255);
+        QCOMPARE(int(stored->at(170, 100)), 0);   // the half nothing was found in
+        QCOMPARE(int(stored->at(83, 100)), 0);    // outside the box
+        QCOMPARE(int(stored->at(100, 63)), 0);
+        QCOMPARE(headOf(id), before);
+        QCOMPARE(CanvasStore::forSession().log(id)->size(), size_t(1));
+        // The hash is what Canvas Region reads (the bounds of what is selected).
+        const Result<Values> again = bench.region(id, {{"selection", selected->value("selection")}, {"padding", Value(16)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}, "again");
+        QVERIFY2(again.ok(), qPrintable(codeOf(again)));
+        QCOMPARE(again->value("height").number(), 60.0 + 64);
+    }
+
+    void aSelectWithoutAStitchCoversTheCanvasAndKeepsGrays() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const Values canvas = bench.region(id).value();
+        const Result<Values> selected = bench.run("fugue/canvas-select", {{"canvas", canvas.value("canvas")}, {"mask", grayMask(bench, kW, kH, 0.75f, "soft")}}, "soft");
+        QVERIFY2(selected.ok(), qPrintable(codeOf(selected)));
+        QVERIFY(selected.warnings().isEmpty());
+        const auto stored = CanvasStore::forSession().selection(selected->value("selection").text());
+        QCOMPARE(int(stored->at(0, 0)), 191);
+        QCOMPARE(int(stored->at(kW - 1, kH - 1)), 191);
+        // Of another size: stretched, and it says so.
+        const Result<Values> small = bench.run("fugue/canvas-select", {{"canvas", canvas.value("canvas")}, {"mask", grayMask(bench, 40, 30, 1, "small")}}, "small");
+        QVERIFY(small.ok());
+        QCOMPARE(small.warnings().value(0).code, QString("mask_resized"));
+        QCOMPARE(int(CanvasStore::forSession().selection(small->value("selection").text())->at(kW - 1, 0)), 255);
+    }
+
+    void aSelectOfNothingOrOffTheCanvasIsRefused() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const Values canvas = bench.region(id).value();
+        const auto select = [&](float value, Values extra = {}) {
+            Values inputs{{"canvas", canvas.value("canvas")}, {"mask", grayMask(bench, kW, kH, value, QString("m%1").arg(int(value * 255)))}};
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                inputs.insert(it.key(), it.value());
+            return bench.run("fugue/canvas-select", inputs, "nothing");
+        };
+        QCOMPARE(codeOf(select(0)), QString("selection_nothing"));
+        QCOMPARE(codeOf(select(127 / 255.0f)), QString("selection_nothing"));
+        QCOMPARE(codeOf(select(128 / 255.0f)), QString()); // half white counts
+        // The stitch of a bigger canvas.
+        PaintDocument big(kW * 2, kH * 2);
+        big.addLayer(LayerKind::Paint, "Base");
+        const QString other = CanvasStore::forSession().create("Big", big, "test")->id;
+        const Result<Values> far = bench.region(other, {{"x", Value(kW)}, {"y", Value(kH)}, {"width", Value(50)}, {"height", Value(50)}}, "far");
+        QVERIFY2(far.ok(), qPrintable(codeOf(far)));
+        QCOMPARE(codeOf(select(1, {{"stitch", far->value("stitch")}})), QString("input_invalid"));
+        QCOMPARE(codeOf(bench.run("fugue/canvas-select", {{"canvas", Value(QJsonObject{})}, {"mask", grayMask(bench, 4, 4, 1, "c")}}, "bad")),
+                 codeOf(bench.run("fugue/canvas-write", {{"canvas", Value(QJsonObject{})}}, "bad")));
+    }
+
+    // A re-run stores the selection again: Region is a cache hit, Select is not, so it never names a selection that is gone.
+    void aSelectStoresItsSelectionAgainOnEveryRun() {
+        QTemporaryDir dir;
+        Registry registry;
+        Kernels kernels;
+        nodes::addBuiltinNodeTypes(registry);
+        nodes::addBuiltinKernels(kernels);
+        FileHashes hashes(dir.filePath("hashes.json"));
+        ResultCache cache(dir.filePath("results"));
+        const QString id = makeCanvas();
+        const QByteArray text = QByteArray("{\"fugue\": 1, \"graph\": {\"nodes\": {"
+                                           "\"r\": {\"type\": \"fugue/canvas-region\", \"version\": \"1.4.0\", \"inputs\": {\"canvas\": \"") + id.toUtf8() +
+                                "\", \"x\": 60, \"y\": 50, \"width\": 100, \"height\": 80}},"
+                                "\"s\": {\"type\": \"fugue/canvas-select\", \"version\": \"1.0.0\", \"inputs\": {"
+                                "\"canvas\": {\"from\": \"r.canvas\"}, \"mask\": {\"from\": \"r.mask\"}, \"stitch\": {\"from\": \"r.stitch\"}}}}}}";
+        RunCompileSetup setup;
+        setup.resolveCanvas = sessionCanvasResolver();
+        Registry compileRegistry;
+        nodes::addBuiltinNodeTypes(compileRegistry);
+        const Compilation compiled = compileForRun(Document::load(text).value(), compileRegistry, {}, setup);
+        QVERIFY2(compiled.ok(), qPrintable(compiled.errors().value(0).message));
+        const auto runOnce = [&]() {
+            const auto folder = RunFolder::create(dir.filePath("runs"));
+            RunEnvironment environment;
+            environment.registry = &registry;
+            environment.kernels = &kernels;
+            environment.cache = &cache;
+            environment.hashes = &hashes;
+            return runGraph(*compiled, *folder, environment, {});
+        };
+        const RunOutcome first = runOnce();
+        QVERIFY2(first.status == RunStatus::Ok, qPrintable(first.errors.value(0).message));
+        const QString hash = first.outputs.value("s").value("selection").text();
+        QVERIFY(CanvasStore::forSession().selection(hash));
+        QVERIFY(QFile::remove(CanvasStore::forSession().root() + "/selections/" + hash.mid(7) + ".json"));
+        QVERIFY(!CanvasStore::forSession().selection(hash));
+        const RunOutcome second = runOnce();
+        QVERIFY(second.status == RunStatus::Ok);
+        QCOMPARE(second.ran, QStringList{"s"});
+        QCOMPARE(second.outputs.value("s").value("selection").text(), hash); // the same mask is the same selection
+        QVERIFY(CanvasStore::forSession().selection(hash));
+        QCOMPARE(CanvasStore::forSession().log(id)->size(), size_t(1));
+    }
+
     void aWriteOntoALockedOrMissingLayerSaysSoAndWritesNothing() {
         Bench bench;
         const QString id = makeCanvas();

@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "engine/atomic_file.h"
+#include "engine/canvas_act.h"
 #include "engine/canvas_router.h"
 #include "engine/paint_file.h"
 #include "engine/registry.h"
@@ -50,6 +51,8 @@ Result<BatchAction> loadBatchAction(const QString &ref, const QStringList &roots
     const Result<ActionGraph> graph = checkAction(*action.value(), document.value(), registry);
     if (!graph)
         return graph.errors();
+    if (const std::optional<Error> why = makesSelectionSo(graph.value(), action.value()->name, PictureOnly::Batch))
+        return *why;
     if (action.value()->selection == QLatin1String("bounds"))
         return makeError(QStringLiteral("action_invalid"), QStringLiteral("%1 works on a crop frame beyond the canvas, so it cannot run over a folder.").arg(action.value()->name));
     return BatchAction{QFileInfo(file).completeBaseName(), file, document.value(), *action.value(), graph.value()};
@@ -77,6 +80,8 @@ QString batchOutputPath(const QString &outFolder, const QString &base, const QSt
 }
 
 Errors checkBatch(const BatchSpec &spec) {
+    if (const std::optional<Error> why = makesSelectionSo(spec.action.graph, spec.action.action.name, PictureOnly::Batch))
+        return {*why};
     if (spec.action.action.needsPrompt() && spec.prompt.trimmed().isEmpty())
         return {makeError(QStringLiteral("input_invalid"), QStringLiteral("%1 needs a prompt.").arg(spec.action.action.name), QStringLiteral("Give --prompt <text>."))};
     if (spec.action.action.selection == QLatin1String("bounds"))

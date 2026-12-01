@@ -691,6 +691,28 @@ private slots:
         QCOMPARE(layers(head()), 2);
     }
 
+    // A select action (#238) makes a selection, not a picture: no preview, no folder, one at a time, never Auto's pick, and the bar does
+    // not list it until the view lands selections.
+    void aSelectActionRefusesWhatOnlyAPictureCanDo() {
+        Rig r;
+        r.addTemplate("select-red", kSelectAction);
+        QVERIFY(r.row("select-red").isEmpty());
+        QVERIFY(r.actions->batchAction("select-red").error().message.contains("makes a selection, so it cannot run over a folder"));
+        QVERIFY(press(r, {{"action", "select-red"}, {"live", true}}).value("reason").toString().contains("no picture to preview"));
+        QVERIFY(press(r, {{"action", "select-red"}, {"count", 2}}).value("reason").toString().contains("Set Count to 1"));
+        r.actions->setVariations("select-red", 3); // a Count remembered for it is not used
+        QCOMPARE(r.actions->variations("select-red"), 1);
+        QVERIFY(!r.actions->busy());
+        QCOMPARE(head(), m_head);
+        // Auto: a library's select action under a bundled id is not picked, and nothing runs.
+        r.addTemplate("generative-fill", kSelectAction);
+        QCOMPARE(r.actions->route(m_canvas, head(), rect(96, 96, 64, 64), true).value("action").toString(), QString());
+        const QVariantMap automatic = press(r, {{"action", "auto"}});
+        QVERIFY(!automatic.value("ok").toBool());
+        QVERIFY2(automatic.value("reason").toString().startsWith("Auto found no action"), qPrintable(automatic.value("reason").toString()));
+        QVERIFY(!r.actions->busy());
+    }
+
     void thePromptHistoryIsPerActionNewestFirstAndClearable() {
         Rig r;
         pressAndFinish(r, {{"prompt", "one"}});

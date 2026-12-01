@@ -18,6 +18,7 @@
     "camera-move",
     "canvas-new",
     "canvas-region",
+    "canvas-select",
     "canvas-write",
     "change-mask",
     "choose-images",

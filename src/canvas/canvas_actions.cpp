@@ -136,6 +136,9 @@ void CanvasActions::rebuildList() {
     m_list.clear();
     const QJsonObject remembered = readSettings();
     for (const Entry &e : std::as_const(m_entries)) {
+        // A select action (#238) runs from the command line until the view lands selections (its menu comes with that).
+        if (e.graph.makesSelection())
+            continue;
         QVariantMap row{{"id", e.id},
                         {"name", e.action ? e.action->name : e.id},
                         {"description", e.action ? e.action->description : QString()},
@@ -210,7 +213,8 @@ QVariantMap CanvasActions::route(const QString &canvasId, const QString &revisio
     in.hasPrompt = hasPrompt;
     const canvas::Route routed = canvas::routeAction(in);
     const QString id = bundledFor(routed.action);
-    return {{"action", entry(id) ? id : QString()},
+    const Entry *picked = entry(id);
+    return {{"action", picked && !picked->graph.makesSelection() ? id : QString()},
             {"routed", QString::fromLatin1(canvas::routeActionName(routed.action))},
             {"reason", routed.reasons.empty() ? QString() : QString::fromStdString(routed.reasons.front())}};
 }
@@ -267,12 +271,20 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
         case canvas::RouteAction::Fill:
             break;
         }
-        id = entry(bundledFor(routed.action)) ? bundledFor(routed.action) : QStringLiteral("generative-fill");
+        // Auto makes a picture: never an action that makes a selection, not even one a library gave a bundled id.
+        id = bundledFor(routed.action);
+        if (const Entry *e = entry(id); !e || e->graph.makesSelection())
+            id = QStringLiteral("generative-fill");
+        if (const Entry *e = entry(id); e && e->graph.makesSelection())
+            return refuse(tr("Auto found no action for this. Choose one from the menu."));
     }
     const Entry *chosen = entry(id);
     if (!chosen)
         return refuse(tr("There is no action %1.").arg(id));
-    if (live && (chosen->action->selection == QLatin1String("bounds") || chosen->graph.writes.isEmpty()))
+    if (live && chosen->action)
+        if (const std::optional<Error> why = canvas::makesSelectionSo(chosen->graph, chosen->action->name, canvas::PictureOnly::Live))
+            return refuse(why->message);
+    if (live && chosen->action && (chosen->action->selection == QLatin1String("bounds") || chosen->graph.writes.isEmpty()))
         return refuse(tr("%1 cannot preview: it works on the whole canvas.").arg(chosen->action->name));
     m_actionName = chosen->action ? chosen->action->name : id;
     if (!chosen->broken.isEmpty()) {
@@ -370,6 +382,8 @@ Result<canvas::BatchAction> CanvasActions::batchAction(const QString &id) const 
     if (!chosen->needPacks.isEmpty())
         return makeError(QStringLiteral("pack_missing"), tr("%1 needs the %2 pack, which is not installed here.")
                                                              .arg(chosen->action->name, chosen->needPacks.first().toMap().value("name").toString()));
+    if (const std::optional<Error> why = canvas::makesSelectionSo(chosen->graph, chosen->action->name, canvas::PictureOnly::Batch))
+        return *why;
     if (chosen->action->input(QStringLiteral("layer")))
         return makeError(QStringLiteral("action_invalid"), tr("%1 works on a layer of a canvas, so it cannot run over a folder.").arg(chosen->action->name));
     if (chosen->action->selection == QLatin1String("bounds"))
@@ -618,7 +632,7 @@ void CanvasActions::resetAdvanced(const QString &id) {
 
 int CanvasActions::variations(const QString &id) const {
     const Entry *e = entry(resolved(id));
-    if (!e || !e->action || !e->action->input(QStringLiteral("seed")))
+    if (!e || !e->action || !e->action->input(QStringLiteral("seed")) || e->graph.makesSelection())
         return 1;
     return std::clamp(settingsOf(id).value("count").toInt(1), 1, maxVariations);
 }
