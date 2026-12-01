@@ -219,7 +219,7 @@ private slots:
         storeData(w, 2, "b", 1000, "/w/one.fugue");
         storeData(w, 3, "a", 1000, "/w/two.fugue");
         storeData(w, 4, "c", 1000, "/w/two.fugue");
-        QVERIFY(w.cache->freeze(key(4)));
+        QVERIFY(w.cache->hold(key(4), {"me", {}}));
 
         ClearRequest request;
         request.workflow = "/w/one.fugue";

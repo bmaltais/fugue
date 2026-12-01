@@ -349,7 +349,7 @@ private slots:
         const Ran first = world.run(world.graph(graphFor("yes")));
         const QString key = first.outcome.keys.value("sw");
         QVERIFY(!key.isEmpty());
-        QVERIFY(world.cache->freeze(key));
+        QVERIFY(world.cache->hold(key, {"me", {}}));
         QJsonObject nodes = json(graphFor("no").replace("'f3': {'type': 'fugue/join',", "'f3': {'type': 'fugue/join', 'mode': 'mute',"));
         QJsonObject sw = nodes.value("sw").toObject();
         sw.insert("frozen", key);
@@ -398,7 +398,7 @@ private slots:
         addTypes(world);
         const Ran first = world.run(world.graph(graphFor("yes")));
         const QString key = first.outcome.keys.value("sw");
-        QVERIFY(world.cache->freeze(key));
+        QVERIFY(world.cache->hold(key, {"me", {}}));
         QJsonObject nodes = json(graphFor("no").replace("'f3': {'type': 'fugue/join',", "'f3': {'type': 'fugue/join', 'mode': 'mute',"));
         QJsonObject sw = nodes.value("sw").toObject();
         sw.insert("frozen", key);

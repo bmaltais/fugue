@@ -796,7 +796,7 @@ private slots:
         QCOMPARE(seen.value("name").toString(), QStringLiteral("klein.gguf"));
 
         // Frozen: the node is served from the cache, and its model is still known.
-        QVERIFY(world.cache->freeze(first.outcome.keys.value("l")));
+        QVERIFY(world.cache->hold(first.outcome.keys.value("l"), {"me", {}}));
         seen = {};
         QJsonObject frozen = json(QByteArray(nodes).replace("'b': '!'", "'b': '?'")); // so Save runs again
         QJsonObject l = frozen.value("l").toObject();
@@ -812,7 +812,7 @@ private slots:
         World world;
         const Ran first = world.run(world.graph(branches("fox", "!")));
         const QString key = first.outcome.keys.value("b");
-        QVERIFY(world.cache->freeze(key));
+        QVERIFY(world.cache->hold(key, {"me", {}}));
 
         QJsonObject nodes = json(branches("owl", "?"));
         QJsonObject b = nodes.value("b").toObject();
@@ -835,7 +835,7 @@ private slots:
         World world;
         const Ran first = world.run(world.graph(branches("fox", "!")));
         const QString key = first.outcome.keys.value("b");
-        QVERIFY(world.cache->freeze(key));
+        QVERIFY(world.cache->hold(key, {"me", {}}));
 
         QJsonObject nodes = json(branches("owl", "!"));
         QJsonObject b = nodes.value("b").toObject();
