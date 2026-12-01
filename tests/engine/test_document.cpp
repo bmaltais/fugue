@@ -279,18 +279,15 @@ private slots:
         QVERIFY2(find(errors, "", "", "requires.nodes"), qPrintable(all));
     }
 
-    // #839: layout.gap, the room Tidy and Distribute leave, is a number from 8 to 400.
-    void layoutGapIsANumberInRange() {
+    // #839: layout.gap, the room Tidy and Distribute leave, never makes a file unreadable; the canvas clamps or ignores it.
+    void layoutGapNeverRefusesAFile() {
         const auto load = [](const char *gap) {
             return Document::load(QByteArray("{\"fugue\": 1, \"graph\": {\"nodes\": {}}, \"layout\": {\"gap\": ") + gap + "}}");
         };
         QVERIFY(load("60").ok());
         QCOMPARE(load("60").value().layout.value("gap").toDouble(), 60.0);
-        for (const char *bad : {"3", "401", "\"wide\""}) {
-            const auto result = load(bad);
-            QVERIFY(!result.ok());
-            QVERIFY(result.error().message.contains("layout.gap"));
-        }
+        for (const char *odd : {"3", "401", "-1", "1e300", "null", "\"wide\"", "{}"})
+            QVERIFY(load(odd).ok());
     }
 
     void formatVersionIsChecked() {

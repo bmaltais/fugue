@@ -32,8 +32,9 @@ QHash<QString, QPointF> alignTo(const QList<Box> &boxes, Edge edge);
 // The new top left of each node that has to move, so the gaps between neighbours along `axis`
 // are equal. The span from the first start to the furthest end stays; the nodes keep their order. When
 // the nodes do not fit the span with a gap of 24 units (or already overlap), the gap is 24 and the
-// run grows past the span. A pinned node stays
-// where it is, so the gaps around it are not equal. Fewer than three boxes: nothing moves.
+// run grows past the span. A pinned node stays where it is, and no other passes it or comes to lie over it: the
+// gaps are even on each side of it, and between two pinned nodes as much as their room allows (what does not
+// fit there stays). Fewer than three boxes: nothing moves.
 // With a `gap` above 0 (the workflow's setting, #839) the gap is that one: the run starts where the
 // first node starts and ends wherever the gaps put it.
 QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis, qreal gap = 0);

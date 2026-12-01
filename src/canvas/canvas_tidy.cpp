@@ -16,58 +16,50 @@
 
 using namespace fugue;
 
-qreal CanvasModel::arrangeGap() const {
-    const QJsonValue gap = m_document.layout.value("gap");
-    return gap.isDouble() ? std::clamp<qreal>(gap.toDouble(), align::kMinGap, align::kMaxGap) : align::kDefaultGap;
+// The whole workflow's, also while a group's inside is shown: one setting, not one per level.
+const QJsonObject &CanvasModel::workflowLayout() const { return m_scope.isEmpty() ? m_document.layout : m_root.layout; }
+
+bool CanvasModel::arrangeGapIsSet() const {
+    const QJsonValue gap = workflowLayout().value("gap");
+    return gap.isDouble() && gap.toDouble() > 0;
 }
 
-bool CanvasModel::arrangeGapIsSet() const { return m_document.layout.value("gap").isDouble(); }
+qreal CanvasModel::arrangeGap() const {
+    return arrangeGapIsSet() ? std::round(std::clamp<qreal>(workflowLayout().value("gap").toDouble(), align::kMinGap, align::kMaxGap))
+                             : align::kDefaultGap;
+}
 
 void CanvasModel::setArrangeGap(qreal gap) {
-    Document document = this->scopeDocument();
-    const qreal now = arrangeGapIsSet() ? arrangeGap() : -1;
-    if (gap <= 0) {
-        if (now < 0)
-            return;
-        document.layout.remove("gap");
-    } else {
-        gap = std::round(std::clamp<qreal>(gap, align::kMinGap, align::kMaxGap));
-        if (gap == now)
-            return;
-        document.layout.insert("gap", gap);
-    }
-    document.present.layout = true;
-    commit(document, tr("Set gap"));
+    Document whole = document();
+    if (gap > 0)
+        whole.layout.insert("gap", std::round(std::clamp<qreal>(gap, align::kMinGap, align::kMaxGap)));
+    else
+        whole.layout.remove("gap");
+    if (whole.layout.value("gap") == workflowLayout().value("gap"))
+        return;
+    whole.present.layout = true;
+    commitWhole(whole, tr("Set gap"));
 }
 
 bool CanvasModel::tidySelection() {
+    // Every node of the level: the ones that are not selected stay, and are in the way.
     const QStringList ids = selectedIds();
     const QSet<QString> chosen(ids.begin(), ids.end());
     QList<tidy::Node> nodes;
-    for (const QString &id : ids)
-        if (const int r = rowOf(id); r >= 0)
-            nodes.append({id, nodeRect(id), m_rows[size_t(r)].pinned});
-    // The wires between selected nodes, from the row each one really leaves and enters.
+    for (const NodeRow &row : m_rows)
+        nodes.append({row.id, nodeRect(row.id), row.pinned, chosen.contains(row.id)});
+    // The wires, from the row each one really leaves and enters.
     QList<tidy::Link> links;
-    QStringList keys; // the layout.links key of each, to drop reroute points that no longer fit
-    for (const LinkRow &link : m_links) {
-        if (!chosen.contains(link.from.node) || !chosen.contains(link.toNode))
-            continue;
+    for (const LinkRow &link : m_links)
         links.append({link.from.node, link.toNode, link.a.y() - nodeRect(link.from.node).top(),
                       link.b.y() - nodeRect(link.toNode).top()});
-        keys.append(link.toNode + '.' + link.toInput + (link.item >= 0 ? '#' + QString::number(link.item) : QString()));
-    }
+    // A Frame is known by its place in the list. The nodes it names are not read: it holds what lies in it now.
     QList<tidy::Frame> frames;
-    for (const QJsonValue &value : m_document.layout.value("frames").toArray()) {
-        const QJsonObject frame = value.toObject();
-        const QJsonArray rect = frame.value("rect").toArray();
-        if (rect.size() != 4)
-            continue;
-        QStringList members;
-        for (const QJsonValue &id : frame.value("nodes").toArray())
-            members.append(id.toString());
-        frames.append({frame.value("id").toString(), QRectF(rect[0].toDouble(), rect[1].toDouble(), rect[2].toDouble(), rect[3].toDouble()),
-                       members});
+    const QJsonArray kept = m_document.layout.value("frames").toArray();
+    for (qsizetype i = 0; i < kept.size(); ++i) {
+        const QJsonArray rect = kept.at(i).toObject().value("rect").toArray();
+        if (rect.size() == 4)
+            frames.append({QString::number(i), QRectF(rect[0].toDouble(), rect[1].toDouble(), rect[2].toDouble(), rect[3].toDouble())});
     }
     tidy::Options options;
     options.gap = arrangeGap();
@@ -89,7 +81,7 @@ bool CanvasModel::tidySelection() {
         QJsonArray list = document.layout.value("frames").toArray();
         for (qsizetype i = 0; i < list.size(); ++i) {
             QJsonObject frame = list.at(i).toObject();
-            const auto at = result.frames.constFind(frame.value("id").toString());
+            const auto at = result.frames.constFind(QString::number(i));
             if (at == result.frames.constEnd())
                 continue;
             frame.insert("rect", QJsonArray{qRound64(at->x()), qRound64(at->y()), qRound64(at->width()), qRound64(at->height())});
@@ -97,18 +89,20 @@ bool CanvasModel::tidySelection() {
         }
         document.layout.insert("frames", list);
     }
-    // A reroute point is a bend in the old route: a wire between nodes that moved runs straight now.
+    // A reroute point is a bend in the old route: a wire between selected nodes that moved runs straight now.
     QJsonObject wires = document.layout.value("links").toObject();
-    const QSet<QString> moved(result.moves.keyBegin(), result.moves.keyEnd());
-    for (qsizetype i = 0; i < links.size(); ++i)
-        if ((moved.contains(links[i].from) || moved.contains(links[i].to)) && wires.contains(keys[i])) {
-            QJsonObject wire = wires.value(keys[i]).toObject();
-            wire.remove("points");
-            if (wire.isEmpty())
-                wires.remove(keys[i]);
-            else
-                wires.insert(keys[i], wire);
-        }
+    for (const LinkRow &link : m_links) {
+        const QString key = link.toNode + '.' + link.toInput + (link.item >= 0 ? '#' + QString::number(link.item) : QString());
+        if (!chosen.contains(link.from.node) || !chosen.contains(link.toNode) || !wires.contains(key)
+            || (!result.moves.contains(link.from.node) && !result.moves.contains(link.toNode)))
+            continue;
+        QJsonObject wire = wires.value(key).toObject();
+        wire.remove("points");
+        if (wire.isEmpty())
+            wires.remove(key);
+        else
+            wires.insert(key, wire);
+    }
     if (wires.isEmpty())
         document.layout.remove("links");
     else

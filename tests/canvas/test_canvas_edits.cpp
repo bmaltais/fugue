@@ -147,11 +147,12 @@ private slots:
         canvas.endMove();
         canvas.select({"save", "gen", "prompt"});
         const int steps = canvas.undoStack()->count();
+        const QByteArray untidy = bytes(canvas);
         QVERIFY(canvas.tidySelection());
         QCOMPARE(canvas.undoStack()->count(), steps + 1);
         const QRectF prompt = canvas.nodeRect("prompt"), gen = canvas.nodeRect("gen"), save = canvas.nodeRect("save");
-        QVERIFY(prompt.right() + 24 <= gen.left()); // the Frame's room is between prompt and gen as well
-        QCOMPARE(gen.right() + 24, save.left());
+        QVERIFY(prompt.right() + 96 <= gen.left()); // the Frame's room is between prompt and gen as well
+        QCOMPARE(gen.right() + 96, save.left());
         const QRectF frame = [&] {
             for (const QJsonValue &f : canvas.document().layout.value("frames").toArray()) {
                 const QJsonArray r = f.toObject().value("rect").toArray();
@@ -165,8 +166,19 @@ private slots:
         QVERIFY(!canvas.tidySelection()); // tidy again moves nothing: no step
         QCOMPARE(canvas.undoStack()->count(), steps + 1);
         canvas.undo();
-        QVERIFY(canvas.document().layout.value("links").toObject().contains("save.image"));
-        QCOMPARE(canvas.nodeRect("save").topLeft(), QPointF(640 - 900, 120 + 600));
+        QCOMPARE(bytes(canvas), untidy); // nothing is lost
+
+        // A node that is not selected is in the way: nothing lands on it, and it stays.
+        const QRectF there = canvas.nodeRect("join");
+        canvas.select({"save"});
+        canvas.beginMove("save");
+        canvas.moveBy(there.x() - canvas.position("save").x(), there.y() - canvas.position("save").y()); // on top of join
+        canvas.endMove();
+        canvas.select({"gen", "save"});
+        QVERIFY(canvas.tidySelection());
+        QCOMPARE(canvas.nodeRect("join"), there);
+        QVERIFY(!canvas.nodeRect("save").intersects(there));
+        QVERIFY(!canvas.nodeRect("gen").intersects(there));
 
         // The gap is the workflow's: kept in the file, one step, and Tidy and Distribute use it.
         canvas.setArrangeGap(60);
@@ -174,10 +186,11 @@ private slots:
         QCOMPARE(canvas.document().layout.value("gap").toDouble(), 60.0);
         canvas.setArrangeGap(5000); // clamped
         QCOMPARE(canvas.arrangeGap(), 400.0);
-        canvas.setArrangeGap(60);
+        canvas.setArrangeGap(160);
         canvas.select({"gen", "save"});
         QVERIFY(canvas.tidySelection());
-        QCOMPARE(canvas.nodeRect("save").left() - canvas.nodeRect("gen").right(), 60.0);
+        QCOMPARE(canvas.nodeRect("save").left() - canvas.nodeRect("gen").right(), 160.0);
+        canvas.setArrangeGap(60);
         canvas.select({"prompt", "gen", "save"});
         QVERIFY(canvas.alignSelection("horizontal"));
         QList<QRectF> row{canvas.nodeRect("prompt"), canvas.nodeRect("gen"), canvas.nodeRect("save")};
@@ -264,6 +277,72 @@ private slots:
         QCOMPARE(moves.value("b").y(), 224.0); // a ends at 200, plus the gap
         QCOMPARE(moves.value("c").y(), 448.0);
         QVERIFY(!moves.contains("a"));
+    }
+
+    // #839: a pinned node is a wall for Distribute, with a gap set or not: no other passes it or comes to lie over it.
+    void distributeKeepsClearOfPinnedNodes() {
+        using fugue::align::Axis;
+        using fugue::align::Box;
+        const QList<Box> boxes{{"a", QRectF(0, 0, 100, 50), false},   {"b", QRectF(40, 0, 100, 50), false},
+                               {"p", QRectF(150, 0, 100, 50), true},  {"c", QRectF(180, 0, 100, 50), false},
+                               {"q", QRectF(420, 0, 100, 50), true},  {"d", QRectF(430, 0, 100, 50), false},
+                               {"r", QRectF(560, 0, 100, 50), true},  {"e", QRectF(570, 0, 100, 50), false},
+                               {"f", QRectF(900, 0, 100, 50), false}};
+        for (const qreal gap : {60.0, 0.0}) {
+            const QHash<QString, QPointF> moves = fugue::align::distribute(boxes, Axis::Horizontal, gap);
+            const auto at = [&](int i) {
+                QRectF r = boxes[i].rect;
+                if (moves.contains(boxes[i].id))
+                    r.moveTopLeft(moves.value(boxes[i].id));
+                return r;
+            };
+            for (const char *id : {"p", "q", "r"})
+                QVERIFY(!moves.contains(id));
+            // In front of p the nodes end a gap before it; c shares the room between p and q; d has none between q and r and
+            // stays; e and f start behind r.
+            const qreal room = gap > 0 ? gap : 24;
+            QCOMPARE(at(1).right(), 150 - room);
+            QCOMPARE(at(0).right(), at(1).left() - room);
+            QCOMPARE(at(3).left(), 250 + (gap > 0 ? 35.0 : 35.0));
+            QVERIFY(!moves.contains("d"));
+            QVERIFY(at(7).left() >= 660 + room);
+            QVERIFY(at(8).left() >= at(7).right() + room);
+            if (gap > 0)
+                QCOMPARE(at(8).left(), at(7).right() + gap);
+            else
+                QCOMPARE(at(8).right(), 1000.0); // the span stays
+        }
+    }
+
+    // #839: the gap is the whole workflow's, also when it is set with a group's inside shown; it can be cleared, and a value that
+    // is no gap is none.
+    void theGapIsTheWorkflowsInsideAGroupToo() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        canvas.select({"gen"});
+        const QString group = canvas.groups()->makeGroup();
+        QVERIFY(!group.isEmpty());
+        QVERIFY(canvas.groups()->enterGroup(canvas.selectedIds().value(0)));
+        canvas.setArrangeGap(70);
+        QCOMPARE(canvas.arrangeGap(), 70.0);
+        QCOMPARE(canvas.document().layout.value("gap").toDouble(), 70.0);
+        for (const QJsonValue &inner : canvas.document().layout.value("groups").toObject())
+            QVERIFY(!inner.toObject().contains("gap"));
+        canvas.undo();
+        QVERIFY(!canvas.arrangeGapIsSet());
+        canvas.redo();
+        QVERIFY(canvas.groups()->leaveGroup());
+        QCOMPARE(canvas.arrangeGap(), 70.0);
+        canvas.setArrangeGap(0);
+        QVERIFY(!canvas.arrangeGapIsSet());
+        for (const char *nonsense : {"-5", "0", "\"wide\"", "true"}) {
+            QByteArray text = chain;
+            text.replace("\"layout\": {", QByteArray("\"layout\": {\"gap\": ") + nonsense + ", ");
+            canvas.setDocument(document(text.constData()));
+            QVERIFY(canvas.document().layout.contains("gap"));
+            QVERIFY(!canvas.arrangeGapIsSet());
+            QCOMPARE(canvas.arrangeGap(), 24.0);
+        }
     }
 
     // #55: a rename sets the title the canvas shows (layout.nodes.<id>.title), one undo step;
