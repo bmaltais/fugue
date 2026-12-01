@@ -167,6 +167,19 @@ private slots:
         key(app, Qt::Key_E);
         key(app, Qt::Key_X);
         QTRY_COMPARE(view(app)->property("tool").toString(), QString("brush"));
+        // A typed size: Enter takes it and leaves the field, so the next letter is a tool again.
+        click(app, "canvasViewBrushSize");
+        QQuickItem *typing = find(app.window, "canvasViewBrushSize")->findChild<QQuickItem *>("dragNumberEditor");
+        QTRY_VERIFY(typing && typing->isVisible());
+        key(app, Qt::Key_3);
+        key(app, Qt::Key_3);
+        key(app, Qt::Key_Return);
+        QTRY_COMPARE(view(app)->property("brushSize").toDouble(), 33.0);
+        QVERIFY(!typing->isVisible());
+        hoverPicture(app);
+        key(app, Qt::Key_E);
+        QTRY_COMPARE(view(app)->property("tool").toString(), QString("eraser"));
+        key(app, Qt::Key_B);
         const double before = view(app)->property("brushSize").toDouble();
         key(app, Qt::Key_BracketRight);
         QTRY_VERIFY(view(app)->property("brushSize").toDouble() > before);
@@ -208,8 +221,20 @@ private slots:
         QTRY_VERIFY(layerMask(app)->valueAt(128, 128) < 128); // the brush hides
         key(app, Qt::Key_Backslash);
         QTRY_VERIFY(!find(app.window, "canvasViewLayerMask"));
+        // The mask alone, even with the overlay off, and only while a brush has it.
+        key(app, Qt::Key_Backslash, Qt::AltModifier);
+        QTRY_VERIFY(find(app.window, "canvasViewLayerMask") && layerMask(app)->maskOnly());
+        key(app, Qt::Key_H);
+        QTRY_VERIFY(!find(app.window, "canvasViewLayerMask") && !layerMask(app)->maskOnly());
+        key(app, Qt::Key_B);
+        key(app, Qt::Key_Backslash, Qt::AltModifier);
+        QTRY_VERIFY(!layerMask(app)->maskOnly());
         key(app, Qt::Key_Backslash);
         QTRY_VERIFY(find(app.window, "canvasViewLayerMask"));
+        key(app, Qt::Key_Delete, Qt::ShiftModifier); // reveal all
+        QTRY_COMPARE(layerMask(app)->valueAt(128, 128), 255);
+        key(app, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(revisions(), 3);
         key(app, Qt::Key_Z, Qt::ControlModifier);
         QTRY_COMPARE(revisions(), 2);
         QTRY_COMPARE(layerMask(app)->valueAt(128, 128), 255);
@@ -601,6 +626,9 @@ private slots:
         drag(app, at, 60);
         QTRY_COMPARE(revisions(), 3);
         save(app, "mask");
+        key(app, Qt::Key_Backslash, Qt::AltModifier);
+        save(app, "mask-alone");
+        key(app, Qt::Key_Backslash, Qt::AltModifier);
         key(app, Qt::Key_Q);
         QTRY_VERIFY(view(app)->property("quickMask").toBool());
         drag(app, at - QPoint(40, 40), 30);

@@ -10,8 +10,8 @@ import Fugue
 // what it paints: `target` is a MaskLayer or a PaintLayer (beginStroke, strokeTo, endStroke, fillPolygon, fillRect), and
 // `viewer` the CompareView under it (pointAt, zoomAt, setView, imageScale).
 //
-// Input: look, viewer, target, imageSize (the picture's pixels, which the points are in), tool ("brush", "eraser",
-// "lasso", "rect"), brushSize (picture pixels), brushHardness (0 to 1), spaceHeld, `flipErase` (the eraser paints and the
+// Input: look, viewer, target, imageSize (the picture's pixels, which the points are in), tool ("brush", "eraser", "selbrush",
+// "lasso", "region" for a rectangle), brushSize (picture pixels), brushHardness (0 to 1), spaceHeld, `flipErase` (the eraser paints and the
 // brush erases: a layer mask, whose painted part is the hidden part), `prefix` (the objectNames: <prefix>Pointer,
 // <prefix>BrushRing, <prefix>RectPreview). Output: `resize(size, hardness)` during an Alt+drag, `painted()` after each
 // stroke or shape (a caller that batches strokes into one revision starts its idle there), `pressedAt()` on a press.
@@ -42,8 +42,8 @@ Item {
     readonly property bool brushing: tool === "brush" || tool === "eraser" || tool === "selbrush"
     readonly property alias area: mouse
     readonly property alias action: mouse.action
-    // A lasso drag is on (Escape drops it: the view asks `cancel()`).
-    readonly property bool lassoing: mouse.action === "lasso"
+    // A lasso or rectangle drag is on (Escape drops it: the surface asks `cancel()`).
+    readonly property bool shaping: mouse.action === "lasso" || mouse.action === "rect"
     function cancel() { mouse.cancelDrag() }
 
     // The lasso's outline and the rectangle, in view coordinates, while a drag is on.
@@ -205,7 +205,8 @@ Item {
         // The wheel zooms at the pointer, as the viewer's does (this area is over it).
         onWheel: wheel => pen.viewer.zoomAt(wheel.x, wheel.y, Math.pow(1.15, wheel.angleDelta.y / 120))
         onReleased: mouse => finish(mouse.modifiers)
-        onCanceled: finish(Qt.NoModifier)
+        // The press was taken away (the pen was hidden by a tool without it): a stroke ends where it is, a shape is dropped.
+        onCanceled: if (pen.shaping) cancelDrag(); else finish(Qt.NoModifier)
         onContainsMouseChanged: if (!containsMouse && !pressed) action = ""
 
         function finish(modifiers) {

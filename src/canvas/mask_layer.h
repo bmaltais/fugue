@@ -4,7 +4,7 @@
 // core, engine/mask_paint.h) and draws it over a picture. It is a scene graph item, not a Canvas
 // or a QQuickPaintedItem: the mask is cut into 256 px cells, each its own texture node, so a stroke
 // uploads only the cells it touched, never the picture. The mask is tinted (the overlay) or drawn as
-// white on black (`maskOnly`, the H view).
+// white on black (`maskOnly`, the mask alone).
 //
 // It knows nothing of nodes or of the dialog: the editor's QML sends it picture-pixel points and asks
 // for undo, invert and the saved file. Where the picture is in the item is `originX`, `originY` and

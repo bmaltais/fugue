@@ -43,6 +43,8 @@ struct HttpResponse {
     QList<QByteArray> headers{};
     // An answer that goes on: the headers (with no length) and `body`, and the connection stays open for push() until endStreams().
     bool stream = false;
+    // The connection is closed with nothing sent, as when it breaks on the way. (Last: responses are written by position.)
+    bool drop = false;
 };
 
 class FakeHttpServer {
@@ -148,6 +150,13 @@ private:
                                               : (*handler)(request);
             if (response.hold)
                 return;
+            if (response.drop) {
+                if constexpr (std::is_same_v<Socket, QLocalSocket>)
+                    socket->disconnectFromServer();
+                else
+                    socket->disconnectFromHost();
+                return;
+            }
             QByteArray reply = "HTTP/1.1 " + QByteArray::number(response.status) + " X\r\n" +
                                "Content-Type: " + response.contentType + "\r\n";
             if (!response.stream)

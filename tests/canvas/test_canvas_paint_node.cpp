@@ -296,6 +296,31 @@ private slots:
         w.press("maskCancel");
     }
 
+    // The mask layers' overlay and the mask layers alone, with the Canvas view's keys; an operation on a mask layer shows with
+    // the overlay off, one on a paint layer has its color to show it.
+    void theOverlayAndMaskAloneAreTheMaskLayers() {
+        QTemporaryDir files;
+        PaintApp r(graphOf({}));
+        QVERIFY(r.app.open());
+        Window w(r, files.filePath("inputs"));
+        const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(r.app.window, k, m); };
+        const auto overlay = [&] { return w.editor->property("overlay").toBool(); };
+        key(Qt::Key_Backslash, Qt::AltModifier);
+        QVERIFY(w.layer->maskOnly());
+        key(Qt::Key_Backslash, Qt::AltModifier);
+        QVERIFY(!w.layer->maskOnly());
+        key(Qt::Key_Backslash);
+        QCOMPARE(w.layer->tint().alpha(), 0);
+        QVERIFY(w.layer->isVisible()); // the paint layers stay
+        w.press("maskFill"); // a paint layer: its color shows
+        QVERIFY(!overlay());
+        w.press("paintLayerAddMask");
+        w.press("maskFill");
+        QVERIFY(overlay());
+        QVERIFY(w.layer->tint().alpha() > 0);
+        w.press("maskCancel");
+    }
+
     void theColorSwatchOpensTheSharedPickerAndItsPickIsTheBrushColor() {
         QTemporaryDir files;
         PaintApp r(graphOf({}));

@@ -27,6 +27,7 @@
 #include "canvas/transform_gesture.h" // a QML type (TransformGesture, the Move and Free Transform gestures): the module registers it from here
 #include "canvas/paint_target.h" // a QML type (PaintTarget, which tool paints the selection or the mask, #380)
 #include "canvas/mask_layer.h" // a QML item (MaskLayer): the module registers it from here
+#include "canvas/mask_tools.h" // a QML type (MaskTools, the tools and the brush of every surface that paints a mask, #511)
 #include "canvas/paint_layer.h" // a QML item (PaintLayer): likewise
 #include "canvas/float_place_qml.h" // a QML singleton (FloatPlace): the module registers it from here
 #include "canvas/compare_detail_qml.h" // a QML singleton (CompareDetail): the module registers it from here

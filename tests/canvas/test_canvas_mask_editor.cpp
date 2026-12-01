@@ -1,4 +1,5 @@
-// The mask editor component (#172, spec 14.4): MaskEditor.qml, its MaskLayer and the file it saves.
+// The mask editor component (#172, spec 14.4): MaskEditor.qml, its MaskLayer and the file it saves. Its tools are the Canvas
+// view's (#511, MaskTools: tests/canvas/test_mask_tools.cpp).
 //
 // Seam: the real window (Main.qml, offscreen), with a MaskEditor made on it as any later caller
 // (the Load Image and Paint Mask nodes, #174) will. A picture this test writes goes in; strokes,
@@ -135,8 +136,8 @@ private slots:
         QVERIFY(e.layer->canRedo());
         e.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
         QCOMPARE(e.value(180, 100), 255);
-        // Invert with the key.
-        e.key(Qt::Key_I);
+        // Invert with the Canvas view's key.
+        e.key(Qt::Key_I, Qt::ControlModifier);
         QCOMPARE(e.value(180, 100), 0);
         QCOMPARE(e.value(10, 10), 255);
 
@@ -230,7 +231,8 @@ private slots:
 
     // ---- tools and keys --------------------------------------------------------------------------
 
-    void theToolKeysAndTheBarButtonsSwitchTools() {
+    // The Canvas view's keymap and its tool order (#511), less what a window does not have.
+    void theToolKeysAndTheStripsButtonsSwitchTools() {
         Editor e;
         QVERIFY(e.start());
         QCOMPARE(e.tool(), QString("brush"));
@@ -242,20 +244,27 @@ private slots:
         QCOMPARE(e.tool(), QString("eraser"));
         e.key(Qt::Key_L);
         QCOMPARE(e.tool(), QString("lasso"));
-        e.key(Qt::Key_R);
-        QCOMPARE(e.tool(), QString("rect"));
-        e.key(Qt::Key_B);
-        QCOMPARE(e.tool(), QString("brush"));
+        e.key(Qt::Key_X); // swaps only the brush and the eraser
+        QCOMPARE(e.tool(), QString("lasso"));
+        for (const auto &[pressed, tool] : {std::pair(Qt::Key_R, "region"), {Qt::Key_H, "hand"}, {Qt::Key_M, "region"}, {Qt::Key_Z, "zoom"},
+                                            {Qt::Key_V, "zoom"}, {Qt::Key_A, "zoom"}, {Qt::Key_Q, "zoom"}, {Qt::Key_B, "brush"}}) {
+            e.key(pressed);
+            QCOMPARE(e.tool(), QString(tool));
+        }
         e.press("maskTool-lasso");
         QCOMPARE(e.tool(), QString("lasso"));
         QVERIFY(e.byName("maskTool-lasso")->property("current").toBool());
         QVERIFY(!e.byName("maskTool-brush")->property("current").toBool());
-        // H shows the mask alone and again the overlay.
+        // Alt+Backslash shows the mask alone and again the overlay, which Backslash hides.
         QVERIFY(!e.layer->maskOnly());
-        e.key(Qt::Key_H);
+        e.key(Qt::Key_Backslash, Qt::AltModifier);
         QVERIFY(e.layer->maskOnly());
-        e.key(Qt::Key_H);
+        e.key(Qt::Key_Backslash, Qt::AltModifier);
         QVERIFY(!e.layer->maskOnly());
+        e.key(Qt::Key_Backslash);
+        QVERIFY(!e.layer->isVisible());
+        e.key(Qt::Key_Backslash);
+        QVERIFY(e.layer->isVisible());
         // Shift+Delete clears, and undo brings it back.
         e.layer->fill();
         e.key(Qt::Key_Delete, Qt::ShiftModifier);
@@ -277,13 +286,10 @@ private slots:
         e.key(Qt::Key_BracketLeft);
         e.key(Qt::Key_BracketLeft);
         QVERIFY(qAbs(size() - 51) <= 1);
-        // Shift+[ is `{` on a US keyboard, and still the hardness.
-        e.key(Qt::Key_BraceLeft, Qt::ShiftModifier);
+        e.key(Qt::Key_BracketLeft, Qt::ShiftModifier);
         QCOMPARE(hardness(), 0.7);
-        e.key(Qt::Key_BraceRight, Qt::ShiftModifier);
-        e.key(Qt::Key_BraceRight, Qt::ShiftModifier);
-        e.key(Qt::Key_BraceRight, Qt::ShiftModifier);
-        e.key(Qt::Key_BraceRight, Qt::ShiftModifier);
+        for (int i = 0; i < 4; ++i)
+            e.key(Qt::Key_BracketRight, Qt::ShiftModifier);
         QCOMPARE(hardness(), 1.0); // at most 1
         for (int i = 0; i < 40; ++i)
             e.key(Qt::Key_BracketLeft);
@@ -312,19 +318,234 @@ private slots:
         QVERIFY(e.editor->property("brushHardness").toDouble() < 0.9);
     }
 
-    void theSlidersInTheBarSetTheBrush() {
+    // The options bar's fields are the Canvas view's: the arrows and the wheel step them, a drag scrubs them, finer at the
+    // small end of the size.
+    void theFieldsInTheOptionsBarSetTheBrush() {
         Editor e;
         QVERIFY(e.start());
-        QQuickItem *size = e.byName("maskSize");
-        QVERIFY(size);
-        QTest::mouseClick(e.app.window, Qt::LeftButton, {}, size->mapToScene(QPointF(size->width() * 0.99, size->height() / 2)).toPoint());
-        QVERIFY(e.editor->property("brushSize").toDouble() > 200);
-        QQuickItem *hard = e.byName("maskHardness");
-        QTest::mouseClick(e.app.window, Qt::LeftButton, {}, hard->mapToScene(QPointF(hard->width() * 0.5, hard->height() / 2)).toPoint());
-        QVERIFY(qAbs(e.editor->property("brushHardness").toDouble() - 0.5) < 0.05);
-        // The keys on a focused slider.
-        QTest::keyClick(e.app.window, Qt::Key_Right);
-        QVERIFY(qAbs(e.editor->property("brushHardness").toDouble() - 0.51) < 0.011);
+        const auto wheel = [&](const QString &name) {
+            const QPointF at(e.center(name));
+            QWheelEvent notch(at, at, QPoint(), QPoint(0, 120), Qt::NoButton, {}, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(e.app.window, &notch);
+        };
+        wheel("maskBrushSize");
+        QTRY_COMPARE(e.editor->property("brushSize").toDouble(), 69.0);
+        e.editor->setProperty("brushSize", 1);
+        e.app.drag(Qt::LeftButton, e.center("maskBrushSize"), e.center("maskBrushSize") + QPoint(100, 0)); // half the range
+        QVERIFY2(qAbs(e.editor->property("brushSize").toDouble() - 100) < 5, qPrintable(e.editor->property("brushSize").toString()));
+        e.byName("maskBrushOpacity")->forceActiveFocus();
+        e.key(Qt::Key_Left);
+        QTRY_COMPARE(e.editor->property("brushOpacity").toDouble(), 0.99);
+        e.key(Qt::Key_Left, Qt::ShiftModifier);
+        QTRY_COMPARE(e.editor->property("brushOpacity").toDouble(), 0.89);
+    }
+
+    // A value typed in a field: Enter takes it and the field is left, so the next keys are the window's again and the next
+    // Enter is OK; also after a scrub, and on a field reached by Tab (F2 types).
+    void enterTakesATypedValueAndThenIsOk() {
+        Editor e;
+        QVERIFY(e.start());
+        QQuickItem *field = e.byName("maskBrushSize");
+        QVERIFY(field);
+        auto *typing = field->findChild<QQuickItem *>("dragNumberEditor");
+        QVERIFY(typing);
+        e.press("maskBrushSize");
+        QTRY_VERIFY(typing->isVisible());
+        e.key(Qt::Key_3);
+        e.key(Qt::Key_3);
+        e.key(Qt::Key_Return);
+        QCOMPARE(e.editor->property("brushSize").toDouble(), 33.0);
+        QVERIFY(!typing->isVisible());
+        e.key(Qt::Key_E);
+        QCOMPARE(e.tool(), QString("eraser"));
+        e.key(Qt::Key_B);
+        field->forceActiveFocus();
+        e.key(Qt::Key_F2);
+        QVERIFY(typing->isVisible());
+        e.key(Qt::Key_Escape);
+        QVERIFY(!typing->isVisible() && e.editor->property("opened").toBool());
+        e.app.drag(Qt::LeftButton, e.center("maskBrushSize"), e.center("maskBrushSize") + QPoint(40, 0));
+        QVERIFY(e.editor->property("brushSize").toDouble() > 33);
+        e.key(Qt::Key_Return);
+        QTRY_COMPARE(e.savedSpy->count(), 1);
+    }
+
+    // Only whole notches of the vertical wheel step a field: a sideways scroll does not, and a touchpad's small events add up.
+    void aTouchpadStepsAFieldByWholeNotches() {
+        Editor e;
+        QVERIFY(e.start());
+        const QPointF at(e.center("maskBrushSize"));
+        const auto scroll = [&](QPoint delta) {
+            QWheelEvent event(at, at, QPoint(), delta, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(e.app.window, &event);
+            QCoreApplication::processEvents();
+        };
+        for (int i = 0; i < 4; ++i)
+            scroll({120, 0});
+        for (int i = 0; i < 7; ++i)
+            scroll({0, 15});
+        QTest::qWait(30);
+        QCOMPARE(e.editor->property("brushSize").toDouble(), 64.0);
+        scroll({0, 15});
+        QTRY_COMPARE(e.editor->property("brushSize").toDouble(), 69.0);
+    }
+
+    // Invert, Fill and Clear are one click each. With the overlay off, what is not a stroke turns it on again, so it shows.
+    void invertFillAndClearAreOneClickAndShowWithTheOverlayOff() {
+        Editor e;
+        QVERIFY(e.start());
+        const auto overlay = [&] { return e.editor->property("overlay").toBool(); };
+        e.press("maskFill");
+        QCOMPARE(e.value(10, 10), 255);
+        e.press("maskInvert");
+        QCOMPARE(e.value(10, 10), 0);
+        e.press("maskFill");
+        e.press("maskClear");
+        QVERIFY(e.layer->isEmpty());
+        for (const char *button : {"maskFill", "maskInvert", "maskUndo", "maskClear"}) {
+            e.editor->setProperty("overlay", false);
+            e.press(button);
+            QVERIFY2(overlay(), button);
+        }
+        e.key(Qt::Key_R);
+        e.editor->setProperty("overlay", false);
+        e.dragOver({100, 80}, {220, 160});
+        QVERIFY(overlay());
+        // A stroke shows while it is drawn and leaves the overlay as it was.
+        e.key(Qt::Key_B);
+        e.editor->setProperty("overlay", false);
+        e.dragOver({50, 50}, {120, 50});
+        QVERIFY(!overlay());
+        // Seen alone, it shows anyway.
+        e.editor->setProperty("maskAlone", true);
+        e.press("maskInvert");
+        QVERIFY(!overlay());
+    }
+
+    // The person's own bindings (keybindings.json) are the window's too.
+    void aRebindingWorksInTheWindow() {
+        Editor e;
+        e.app.commands.applyKeymap(R"({"unset": [{"command": "canvas-view.tool-eraser", "key": "E"}],
+                                       "add": [{"command": "canvas-view.tool-eraser", "key": "Shift+;"}]})");
+        QVERIFY2(e.app.commands.problems().isEmpty(), qPrintable(e.app.commands.problems().join('\n')));
+        QVERIFY(e.start());
+        e.key(Qt::Key_E);
+        QCOMPARE(e.tool(), QString("brush"));
+        e.key(Qt::Key_Semicolon, Qt::ShiftModifier);
+        QCOMPARE(e.tool(), QString("eraser"));
+    }
+
+    // A key on two commands goes to the person's own binding (E is the eraser's default), else to the first of them in the
+    // registry (the Canvas view's rule, CommandRegistry::ownerOf); it is never an ambiguous shortcut that does nothing.
+    void aKeyOnTwoCommandsIsThePersonsThenTheFirsts() {
+        Editor e;
+        e.app.commands.applyKeymap(R"({"add": [{"command": "canvas-view.tool-brush", "key": "E"},
+                                               {"command": "canvas-view.tool-eraser", "key": "P"},
+                                               {"command": "canvas-view.tool-lasso", "key": "P"}]})");
+        QVERIFY(e.start());
+        for (int press = 0; press < 2; ++press) {
+            e.editor->setProperty("tool", "zoom");
+            e.key(Qt::Key_E);
+            QCOMPARE(e.tool(), QString("brush"));
+            e.key(Qt::Key_P);
+            QCOMPARE(e.tool(), QString("lasso")); // before the eraser in the registry
+        }
+    }
+
+    // A tool without the pen (Hand, Zoom) picked while a shape is drawn drops the shape; it is not filled unfinished.
+    void aViewToolMidShapeDropsTheShape() {
+        Editor e;
+        QVERIFY(e.start());
+        for (const auto &[shape, other] : {std::pair(Qt::Key_L, Qt::Key_H), {Qt::Key_R, Qt::Key_Z}}) {
+            e.key(shape);
+            QTest::mousePress(e.app.window, Qt::LeftButton, {}, e.at(50, 50));
+            for (const QPointF p : {QPointF(200, 60), QPointF(180, 180), QPointF(60, 170)})
+                QTest::mouseMove(e.app.window, e.at(p.x(), p.y()));
+            e.key(other);
+            QTest::qWait(30);
+            QTest::mouseRelease(e.app.window, Qt::LeftButton, {}, e.at(60, 170));
+            QVERIFY(e.layer->isEmpty());
+            QVERIFY(!e.layer->canUndo());
+        }
+    }
+
+    // The Hand and Zoom tools paint nothing; a Zoom click zooms in, Alt+click out.
+    void theHandAndZoomToolsMoveThePictureOnly() {
+        Editor e;
+        QVERIFY(e.start());
+        const double fit = e.layer->zoom();
+        e.key(Qt::Key_Z);
+        QTest::mouseClick(e.app.window, Qt::LeftButton, {}, e.at(200, 120));
+        QTRY_VERIFY(e.layer->zoom() > fit * 1.2);
+        QTest::mouseClick(e.app.window, Qt::LeftButton, {}, e.at(200, 120));
+        QTest::qWait(50);
+        e.key(Qt::Key_H);
+        const double x0 = e.layer->originX();
+        e.app.drag(Qt::LeftButton, e.at(200, 120), e.at(200, 120) + QPoint(60, 0));
+        QTRY_VERIFY(e.layer->originX() > x0 + 30);
+        e.key(Qt::Key_Z);
+        const double near = e.layer->zoom();
+        QTest::mouseClick(e.app.window, Qt::LeftButton, Qt::AltModifier, e.at(200, 120));
+        QTRY_VERIFY(e.layer->zoom() < near);
+        QVERIFY(e.layer->isEmpty());
+        QVERIFY(!e.layer->canUndo());
+    }
+
+    // Escape while a shape is drawn drops the shape (the Canvas view's rule); the next one is Cancel.
+    void escapeDropsAShapeFirst() {
+        Editor e;
+        QVERIFY(e.start());
+        for (const Qt::Key tool : {Qt::Key_L, Qt::Key_R}) {
+            e.key(tool);
+            QTest::mousePress(e.app.window, Qt::LeftButton, {}, e.at(50, 50));
+            for (const QPointF p : {QPointF(200, 60), QPointF(180, 180)})
+                QTest::mouseMove(e.app.window, e.at(p.x(), p.y()));
+            e.key(Qt::Key_Escape);
+            QTest::mouseRelease(e.app.window, Qt::LeftButton, {}, e.at(180, 180));
+            QVERIFY(e.editor->property("opened").toBool());
+            QVERIFY(e.layer->isEmpty());
+        }
+        // Also with the focus outside the picture: the dialog's bar, its buttons, a field, the window's popup itself.
+        for (const char *name : {"maskZoom-fit", "maskUndo", "maskOk", "maskBrushSize", "maskTool-brush", ""}) {
+            e.key(Qt::Key_R);
+            QTest::mousePress(e.app.window, Qt::LeftButton, {}, e.at(50, 50));
+            QTest::mouseMove(e.app.window, e.at(180, 180));
+            if (*name) {
+                e.byName(name)->forceActiveFocus(Qt::TabFocusReason);
+                if (e.byName(name)->isEnabled())
+                    QVERIFY2(e.byName(name)->hasActiveFocus(), name);
+            } else {
+                QMetaObject::invokeMethod(e.editor, "forceActiveFocus");
+            }
+            e.key(Qt::Key_Escape);
+            QTest::mouseRelease(e.app.window, Qt::LeftButton, {}, e.at(180, 180));
+            QVERIFY2(e.editor->property("opened").toBool(), name);
+            QVERIFY(e.layer->isEmpty());
+        }
+        QMetaObject::invokeMethod(e.editor, "forceActiveFocus");
+        e.key(Qt::Key_Escape);
+        QTRY_VERIFY(!e.editor->property("visible").toBool());
+    }
+
+    // The same strokes save the same bytes: the editor's layer is the core's paint at full opacity, nothing more.
+    void theSameStrokesSaveTheSameBytes() {
+        Editor e;
+        QVERIFY(e.start());
+        e.layer->beginStroke(false, 64, 0.8, 100, 100);
+        e.layer->strokeTo(250, 140, 0.5);
+        e.layer->endStroke();
+        e.layer->fillRect(20, 20, 60, 40, false);
+        MaskPaint core(400, 240);
+        core.beginStroke(fugue::mask::Mode::Paint, {64, 0.8, 1, {}});
+        core.strokeTo({100, 100}, 1);
+        core.strokeTo({250, 140}, 0.5);
+        core.endStroke();
+        core.fillRect(20, 20, 60, 40);
+        e.ok();
+        QTRY_COMPARE(e.savedSpy->count(), 1);
+        QFile file(e.savedSpy->first().first().toString());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), *core.toPng());
     }
 
     // ---- shapes and the eraser -----------------------------------------------------------------------
@@ -460,9 +681,9 @@ private slots:
     void everyBarButtonIsAtLeast24PixelsAndOkIsThePrimary() {
         Editor e;
         QVERIFY(e.start());
-        for (const char *name : {"maskTool-brush", "maskTool-eraser", "maskTool-lasso", "maskTool-rect", "maskUndo", "maskRedo",
-                                 "maskInvert", "maskFill", "maskOnly", "maskClear", "maskCancel", "maskOk", "maskClose",
-                                 "maskSize", "maskHardness", "maskZoom-fit", "maskZoom-actual"}) {
+        for (const char *name : {"maskTool-hand", "maskTool-zoom", "maskTool-region", "maskTool-lasso", "maskTool-brush", "maskTool-eraser",
+                                 "maskUndo", "maskRedo", "maskInvert", "maskFill", "maskClear", "maskMaskOverlay", "maskMaskAlone", "maskCancel", "maskOk", "maskClose",
+                                 "maskBrushSize", "maskBrushHardness", "maskBrushOpacity", "maskZoom-fit", "maskZoom-actual"}) {
             QQuickItem *it = e.byName(name);
             QVERIFY2(it, name);
             QVERIFY2(it->height() >= 24 && it->width() >= 24, name);
@@ -470,18 +691,21 @@ private slots:
         }
         QVERIFY(e.byName("maskOk")->property("primary").toBool());
         QVERIFY(!e.byName("maskCancel")->property("primary").toBool());
+        for (const char *name : {"maskTool-move", "maskTool-selbrush"}) // no layers to move, no selection
+            QVERIFY2(!e.byName(name), name);
+        // The destructive Clear is in its own chunk, at least twice the gap of the others.
         QVERIFY(e.byName("maskClear")->property("danger").toBool());
-        // The destructive Clear is the last of the tools, with a gap before it at least twice the others'.
-        QQuickItem *clear = e.byName("maskClear"), *only = e.byName("maskOnly");
-        const double gapBefore = clear->mapToScene(QPointF(0, 0)).x() - (only->mapToScene(QPointF(0, 0)).x() + only->width());
-        QQuickItem *fill = e.byName("maskFill");
-        const double gapInside = only->mapToScene(QPointF(0, 0)).x() - (fill->mapToScene(QPointF(0, 0)).x() + fill->width());
-        QVERIFY2(gapBefore >= 2 * gapInside, qPrintable(QString("%1 vs %2").arg(gapBefore).arg(gapInside)));
-        // The bar fits in the dialog.
-        QQuickItem *bar = e.byName("maskBar");
-        QVERIFY(bar);
-        QVERIFY2(bar->width() <= qobject_cast<QQuickItem *>(e.editor->property("contentItem").value<QObject *>())->width() + 1,
-                 qPrintable(QString::number(bar->width())));
+        const auto gap = [&](const char *before, const char *after) {
+            QQuickItem *a = e.byName(before), *b = e.byName(after);
+            return b->mapToScene(QPointF(0, 0)).x() - (a->mapToScene(QPointF(0, 0)).x() + a->width());
+        };
+        for (const double around : {gap("maskFill", "maskClear"), gap("maskClear", "maskZoom-fit")})
+            QVERIFY2(around >= 2 * gap("maskInvert", "maskFill"), qPrintable(QString::number(around)));
+        // The options bar is over the picture, the strip beside it.
+        QQuickItem *bar = e.byName("maskOptions"), *strip = e.byName("maskToolStrip"), *viewer = e.byName("maskViewer");
+        QVERIFY(bar && strip && viewer);
+        QVERIFY(bar->mapToScene(QPointF(0, bar->height())).y() <= viewer->mapToScene(QPointF(0, 0)).y());
+        QVERIFY(strip->mapToScene(QPointF(strip->width(), 0)).x() <= viewer->mapToScene(QPointF(0, 0)).x());
     }
 
     void theBrushRingFollowsThePointerAndTheStrokeLeavesNoRingWhenAway() {
@@ -531,9 +755,18 @@ private slots:
             QVERIFY(shot.save(QStringLiteral("%1/mask-editor-%2-%3.png").arg(QString::fromUtf8(dir), name, suffix)));
         };
         save("overlay");
-        e.key(Qt::Key_H);
+        e.key(Qt::Key_Backslash, Qt::AltModifier);
         QTest::qWait(120);
         save("mask-only");
+        e.key(Qt::Key_Backslash, Qt::AltModifier);
+        e.app.window->resize(560, 520);
+        QTest::qWait(300);
+        save("narrow");
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        e.app.window->resize(960, 700);
+        QTest::qWait(300);
+        save("rtl");
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
     }
 };
 

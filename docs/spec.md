@@ -1287,7 +1287,7 @@ Widgets come from a fixed set. No pack ships UI code in v0.1, so every node look
 | `file`, `folder` | text | Opens the portal picker (`FilePicker`; Qt's own dialog when there is no portal). The value is a path. |
 | `color` | text | Value is `#rrggbb` or `#rrggbbaa`. |
 | `mask` | text | A painted mask: the value is the path of an 8-bit gray PNG in the inputs folder, empty for none. The face shows it over the picture of the input named in `over` and opens the mask editor ([14.4](#144-masking-and-inpainting-167)). |
-| `paint` | text | A painted canvas (#181): the value is the path of an OpenRaster `.ora` file in the inputs folder, empty for none; `over` names the picture input it is painted over. The mask widget's twin: it holds an input file, so a save copies it, a package carries it and its bytes key the cache ([14.4](#144-masking-and-inpainting-167)). Its row opens the paint window (the mask editor's frame with a layers panel, a color swatch and an opacity slider: [14.4](#144-masking-and-inpainting-167)); the row reads "Painted" or "None" and the node's picture slot shows the result. |
+| `paint` | text | A painted canvas (#181): the value is the path of an OpenRaster `.ora` file in the inputs folder, empty for none; `over` names the picture input it is painted over. The mask widget's twin: it holds an input file, so a save copies it, a package carries it and its bytes key the cache ([14.4](#144-masking-and-inpainting-167)). Its row opens the paint window (the mask editor's frame with a layers panel and a color swatch: [14.4](#144-masking-and-inpainting-167)); the row reads "Painted" or "None" and the node's picture slot shows the result. |
 | `canvas` | text | A canvas of this root (#211): the value is its id, as for a `line`, so a workflow stays portable. The input is a drop-down of **Active canvas** (first; the empty value, #246) and the root's canvases (name, size, time of the last change; [14.5](#145-the-canvas-revision-store-206-208)) followed by **New canvas…** (the New canvas dialog, [14.5](#145-the-canvas-revision-store-206-208)) **Import picture…** and, on a node that also has a rectangle (Canvas Region), **Pick region…**, which opens the region picker ([14.5](#145-the-canvas-revision-store-206-208)); an id this root has none of is shown as missing, with the list still there. A canvas belongs to the store it was made in (the Default's, or a project's own). It holds no input file, so a package carries the id only. |
 | `seed` | number | Fixed, randomize or increment. Randomize is stored as `{"auto": "random"}`. Increment is a canvas action that rewrites the stored number after each run it starts; in the file it is a fixed number. |
 
@@ -4208,9 +4208,10 @@ and the `?` overlay marks each one.
 | `canvas-view.tool-selection-brush` | The Selection Brush (#380): paints the selection directly, next to the lasso; the covered area shows live as translucent red (about 40%) on every move and the marching ants take over on release; Alt at the press subtracts, `[` and `]` size it; a stroke is one selection undo step | A | added (Photoshop Elements' key and tool) |
 | `canvas-view.tool-brush`, `canvas-view.tool-eraser`, `canvas-view.brush-swap` | The mask brush and eraser (they paint the selected layer's mask only, with their own live trace in the mask's tint, even with the Overlay off; with Quick Mask on they paint the selection), and swap them | B, E, X | added (Photoshop's keys) |
 | `canvas-view.brush-smaller`, `canvas-view.brush-larger` | The brush's size, by a quarter | `[`, `]` (Alt+drag on the picture) | added |
+| `canvas-view.brush-softer`, `canvas-view.brush-harder` | The brush's hardness, by a tenth (#511) | Shift+`[`, Shift+`]` (Alt+drag up and down) | added (Photoshop's keys; it steps by a quarter) |
 | `canvas-view.quick-mask` | Quick Mask: any brush paints the selection, and the whole selection shows as the red overlay, on whenever Q is turned on (`\` hides it) | Q | added (Photoshop's key) |
 | `canvas-view.add-mask` | Add a layer mask to the selected layer (one revision; the brush takes it) | Ctrl+Shift+M | added |
-| `canvas-view.mask-overlay`, `canvas-view.mask-invert` | Show or hide the red overlay of the mask; invert the mask or the selection | `\`, Ctrl+I | added (Photoshop's keys) |
+| `canvas-view.mask-overlay`, `canvas-view.mask-alone`, `canvas-view.mask-invert` | Show or hide the overlay of the mask; show the mask (or the painted selection) alone, white on black, while a brush has it (#511); invert the mask or the selection | `\`, Alt+`\`, Ctrl+I | added (Photoshop's keys) |
 | `canvas-view.undo`, `canvas-view.redo` | Undo, redo in the Canvas view: a Quick Mask stroke in Quick Mask, a lasso or a selection from a layer while the lasso is the tool or right after it changed, the canvas while a layer mask is painted, else the document's (the region) | Ctrl+Z; Ctrl+Shift+Z, Ctrl+Y | added |
 | `canvas-view.select-all`, `canvas-view.deselect`, `canvas-view.invert-selection` | Select all, Deselect (the free rectangle, the Region node's area set to 0, 0, 0, 0 as one undo step, the painted selection; Escape does it too when nothing is dragging or running), Inverse of the painted selection (#232) | Ctrl+A, Ctrl+D (Escape), Ctrl+Shift+I | Ctrl+A added: the view's own, over the Graph's select all |
 | `canvas-view.selection-expand`, `.selection-contract`, `.selection-feather`, `.selection-border`, `.selection-smooth`, `.selection-transform` | Select > Modify (each asks one pixel amount) and Transform selection (scale %, rotate, move): on the painted selection, or on the rectangle painted into it first; one step of the selection's undo (#251) | none | added |
@@ -4219,7 +4220,8 @@ and the `?` overlay marks each one.
 | `canvas-view.copy`, `.copy-merged`, `.copy-mask` | Edit > Copy (the selected pixels of the current layer as a picture on the clipboard, the selection as its alpha, cut to its bounds; Ctrl+C while the Canvas view is the one in use, the Graph's Ctrl+C still copies nodes), Copy merged (every shown layer flattened) and Copy selection as mask (a gray picture of the canvas's size, white selected); nothing is stored; no selection is the whole layer (#327) | Ctrl+C; Ctrl+Shift+C; none | added (Photoshop's Copy and Copy Merged; Save selection as channel) |
 | `canvas-view.paste-layer`, `.paste-canvas`, `.place-picture` | Edit > Paste as new layer (the clipboard's picture as a layer above the current one, centered in the view, one revision; Ctrl+V while the Canvas view is the one in use, the Graph's Ctrl+V still pastes nodes), Paste as new canvas, and Canvas > Place picture… (a file as a layer); a picture file dropped on the picture does the same (#236) | Ctrl+V; none; none | added (Photoshop's Paste and Place) |
 | `canvas-view.flip-horizontal`, `.flip-vertical`, `.turn-clockwise`, `.turn-counterclockwise` | Layer > Transform: the current paint layer flipped about its center or turned a quarter turn, each one revision (#236) | none | added |
-| `canvas-view.use-selection`, `.mask-reveal`, `.mask-hide`, `.fit`, `.actual-size`, `.zoom-in`, `.zoom-out`, `.history`, `.layers`, `.compare`, `.details`, `.snap` | The rest of the view's own menu bar: what its top bar and options bar had as buttons (#232). Fit, 100%, Zoom keep their keys by hand (Home or 0, 1, + and -), shown in the menu as text | none | added |
+| `canvas-view.mask-reveal` | Reveal the whole layer mask; in a mask window, clear the mask (nothing painted) | Shift+Delete | added |
+| `canvas-view.use-selection`, `.mask-hide`, `.fit`, `.actual-size`, `.zoom-in`, `.zoom-out`, `.history`, `.layers`, `.compare`, `.details`, `.snap` | The rest of the view's own menu bar: what its top bar and options bar had as buttons (#232). Fit, 100%, Zoom keep their keys by hand (Home or 0, 1, + and -), shown in the menu as text | none | added |
 
 Commands with no default key (the colors `node.color.<role>`, `edit.clear`, the exports, the help
 links, the `view.toggle-...` bars, `view.reset-bars`, `view.reset-layout`) are in the menus, and the keymap file can bind any of them.
@@ -5731,18 +5733,28 @@ so a pack's node gets it too:
   smoothstep down to 0 at r; one dab every max(1, 0.1 × size) pixels along the stroke; a tablet's
   pressure scales the size. Paint sets m = max(m, c × opacity) and erase m = min(m, 1 − c ×
   opacity), so a stroke never builds up over itself. Defaults: size 64, hardness 0.8, opacity 1.
-- Tools: Brush (B), Eraser (E; X swaps the two), Lasso (L, a freehand outline filled when
-  released; Alt erases), Rectangle (R), Invert (I), Clear (Shift+Delete), Fill. Size `[` and
-  `]`, hardness Shift+`[` and Shift+`]`; Alt+drag sizes left and right and sets hardness up and
-  down, as ComfyUI's editor does. Undo Ctrl+Z, redo Ctrl+Shift+Z or Ctrl+Y: one step per stroke
-  or tool use, at least 100 steps, each kept as the 64 px tiles it changed, so memory is the area
-  touched and not the picture times the steps. The viewer's own keys and pointer: the wheel
-  zooms at the pointer, a middle drag or Space+drag pans, 0 fits, 1 is 100%.
-- Look: the mask in the accent color at 50% over the picture; H shows the mask alone, white on
-  black. The brush is drawn as its circle (the hardness as an inner ring).
-- Bar: the tools, size and hardness, the overlay toggle; then Fit and 100%; then close. Footer:
-  Cancel and OK (the primary). Enter is OK and Escape is Cancel, which drops the session's strokes,
-  as the crop window does (12.7).
+- Tools: the Canvas view's (14.5, #511), from the same components: `MaskTools` (`src/canvas/mask_tools.{h,cpp}`: the one
+  tool order, the current tool, the brush's settings and steps; tests `tests/canvas/test_mask_tools.cpp`),
+  `MaskToolStrip.qml`, `MaskOptionsBar.qml`, `BrushPen.qml` and `ViewToolPointer.qml`, and the keys of the registry's
+  `canvas-view` commands (12.4), a person's own bindings too, as shortcuts of the window while it is open. Hand (H), Zoom (Z),
+  Rectangle (M or R), Lasso (L, a freehand outline filled when released), Brush (B), Eraser (E; X swaps the two). A
+  window has no layers to move and no selection, so it has no Move, Selection Brush or Quick Mask, and the shapes
+  fill the mask (Alt at the release erases) where the Canvas view's select. A tool without the pen (Hand, Zoom) picked
+  while a shape is drawn drops the shape.
+- Options bar: Size, Hardness and Opacity (drag-number fields; Size scrubs on a square law; whole notches of the
+  wheel step them; a click or F2 types, Enter takes the value and gives the picture the focus back), Overlay (`\`) and
+  Mask alone (Alt+`\`: white on black). With the overlay off a stroke shows while it is drawn, and any other change
+  (a shape, Invert, Fill, Clear, Undo, Redo) turns it on again; with the mask alone nothing needs to.
+- Frame's bar: Undo, Redo, Invert (Ctrl+I), Fill, then Clear (Shift+Delete) apart, then Fit, 100% and close.
+- Size `[` and `]`, hardness Shift+`[` and Shift+`]`; Alt+drag sizes left and right and sets hardness up and down, as
+  ComfyUI's editor does. Undo Ctrl+Z, redo Ctrl+Shift+Z or Ctrl+Y: one step per stroke or tool use, at least 100
+  steps, each kept as the 64 px tiles it changed, so memory is the area touched and not the picture times the
+  steps. The wheel zooms at the pointer, a middle drag or Space+drag pans, Home or 0 fits, 1 is 100%.
+- Look: the mask in the accent color at 50% over the picture. The brush is drawn as its circle (the hardness as an
+  inner ring).
+- Frame: the dialog's bar, the options bar, the strip beside the picture. Footer: the
+  status line (zoom and size, or what is wrong), Cancel and OK (the primary). Enter is OK; Escape drops a lasso or
+  rectangle being drawn, else it is Cancel, which drops the session's strokes, as the crop window does (12.7).
 - Saving: OK writes the buffer as an 8-bit gray PNG with `storeImage` (the inputs folder, named
   `<picture stem>-mask-<10 hex>.png`; the same bytes are one file) and the input's literal
   becomes its path. A mask of all 0 empties the literal: no mask.
@@ -6004,13 +6016,13 @@ Built (#178, text to mask): a second node in the Segment pack, **Find by Text** 
 two small nodes, not one, so each is useful alone (boxes for a crop or a script, Segment for clicks).
 
 **Paint window (#181 slice 2, shipped).** The `paint` row of the Paint node opens `MaskEditor.qml` with `layers: true`:
-the same frame, pointer, brush (Size, Hardness), Lasso and Rectangle, undo, zoom and keys as the mask editor, driving a
+the same frame, tool strip, options bar, pointer, undo, zoom and keys as the mask editor, driving a
 `PaintLayer` item (`canvas/paint_layer.*`, over `PaintDocument`; the 256 px texture cells are `canvas/cell_grid.*`, shared with
-`MaskLayer`) instead of a `MaskLayer`. The bar gains the brush color (a swatch that opens the shared color picker) and the
-brush Opacity; a layers panel at the right lists the layers top first, each with an eye, a kind glyph and its name (a double
+`MaskLayer`) instead of a `MaskLayer`. The strip's foot has the brush color (a swatch that opens the shared color
+picker); a layers panel at the right lists the layers top first, each with an eye, a kind glyph and its name (a double
 click renames), the picture's placeholder as the bottom row ("The input picture" or "No picture: a blank canvas"), the active
 layer's Opacity, add a paint layer, add a mask layer, move up, move down and remove (the picture layer cannot be removed).
-The paint and picture layers are drawn as the result will be; the visible mask layers are the mask editor's tinted overlay (H shows them
+The paint and picture layers are drawn as the result will be; the visible mask layers are the mask editor's tinted overlay (Alt+`\` shows them
 alone, white on black); a canvas with no picture has a checkerboard under it. A mask layer is painted white whatever the color; painting
 while the picture layer is active does nothing, and the footer says to pick another layer. The canvas is the input picture's size
 (the file of the node arriving at `image`, so a picture that has not run gives the notice "Run the node above first"), else the node's Width
