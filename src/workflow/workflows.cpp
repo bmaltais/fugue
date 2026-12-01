@@ -704,9 +704,11 @@ int Workflows::addTab(const Document &document, const QString &path, const QStri
         emit tabClosed(gone);
     } else {
         snapshotCurrent();
-        // The tab being left keeps its undo stack; the new one starts with an empty one.
-        if (m_current >= 0)
+        // The tab being left keeps its undo stack and its jumps; the new one starts with empty ones.
+        if (m_current >= 0) {
             m_tabs[size_t(m_current)].undo = m_canvas->takeUndoStack();
+            m_tabs[size_t(m_current)].jumps = m_canvas->jumps()->takeMemory();
+        }
     }
     Tab tab;
     tab.id = id.isEmpty() ? newTabId() : id;
@@ -773,9 +775,11 @@ void Workflows::setCurrent(int index) {
     const int from = m_current;
     snapshotCurrent();
     m_tabs[size_t(m_current)].undo = m_canvas->takeUndoStack();
+    m_tabs[size_t(m_current)].jumps = m_canvas->jumps()->takeMemory();
     m_current = index;
     m_canvas->setDocument(m_tabs[size_t(index)].document);
     m_canvas->setUndoStack(std::move(m_tabs[size_t(index)].undo));
+    m_canvas->jumps()->setMemory(std::move(m_tabs[size_t(index)].jumps));
     refreshRegistry();
     emit tabsChanged();
     emit currentChanged(from, index);
@@ -806,6 +810,7 @@ void Workflows::removeTab(int index) {
         m_current = qMin(index, count() - 1);
         m_canvas->setDocument(m_tabs[size_t(m_current)].document);
         m_canvas->setUndoStack(std::move(m_tabs[size_t(m_current)].undo));
+        m_canvas->jumps()->setMemory(std::move(m_tabs[size_t(m_current)].jumps));
     } else if (index < m_current) {
         --m_current;
     }

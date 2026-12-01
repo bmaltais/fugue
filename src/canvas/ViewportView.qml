@@ -144,6 +144,11 @@ Item {
     }
 
     Keys.onShortcutOverride: event => {
+        // The Graph's jump keys (J, Shift+J; port.*) are not this view's and not the Graph's while it has the focus: they do nothing here.
+        if (App.commands.ownerOfPress(event.key, event.modifiers).startsWith("port.")) {
+            event.accepted = true
+            return
+        }
         event.accepted = root.active && (orbitModel.handles(event.key, event.modifiers) || event.key === Qt.Key_Escape
                                          || (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier && root.overlay !== ""))
     }

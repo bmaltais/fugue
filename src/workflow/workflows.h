@@ -17,6 +17,7 @@
 //   window to show the file picker (the desktop portal) or the save/discard/cancel question.
 
 #include "canvas/canvas_model.h"
+#include "canvas/link_jump.h"
 #include "commands/command_registry.h"
 #include "engine/document.h"
 #include "engine/model_offers.h"
@@ -458,6 +459,7 @@ private:
         bool unsaved = false;
         int color = 0; // index into the look's tabColors
         std::unique_ptr<QUndoStack> undo; // while the tab is not shown
+        LinkJump::Memory jumps;           // where its jumps along links came from (#838), while the tab is not shown
         QList<CarriedPack> carried; // the packs the template it was opened from carries (#118), else none
         QString templateFolder;     // the folder of the template it was opened from (not a package's, which is gone), else empty (#398)
         // The package it was opened from (#394): its file, and while the tab lives the folder it was unpacked in when it carries
