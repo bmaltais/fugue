@@ -84,7 +84,8 @@ test's own temporary folder), because shards run at the same time.
    Also (#848): a check that the places merge "hashes nothing" or "reads no folder" made on `placeModels` itself, which takes no path and
    so cannot; it is proved where something could: the hash store file is still absent and no scan began after a host's answer
    (`aHostsAnswerReadsNoFolderHashesNothingAndIsAskedOnce`, seen to fail when the merge hashed or rescanned), and the work is counted
-   (`placed.compared`), not timed.
+   (`theWorkGrowsWithTheFilesNotWithTheirSquare`), not timed. A check that something did not wait for a host holds the fake's answer
+   back (`gated`), else it races.
 5. A flaky test is fixed or deleted, never re-run until it is green.
 6. Never assert a CPU-time or wall-clock limit on a window: it measures the machine. Count the work (items made), or
    compare with a measurement of the same process. Click only on a laid-out window (`grabWindow()` runs the polish
