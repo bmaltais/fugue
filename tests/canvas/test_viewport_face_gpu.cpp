@@ -14,6 +14,7 @@
 
 #include "canvas_app.h"
 #include "../readme_shot.h"
+#include "canvas/widget_edit.h"
 #include "engine/points_file.h"
 
 using namespace fugue;
@@ -86,6 +87,17 @@ private slots:
         QTest::mouseMove(app.window, middle.toPoint());
         QTest::qWait(400);
         QVERIFY(readme_shot::graphOnly(app.window, app.canvas).save(shots + "/face-hover.png"));
+        // Another shape than the photo's, with the photo laid over the view where it is in the frame: at once, with no run.
+        app.model.setViewCamera("view", {{"azimuth", 0}, {"elevation", 0}});
+        for (const char *aspect : {"16:9", "9:16", "1:1"}) {
+            QCOMPARE(app.model.widgets()->setValue("view", "aspect", aspect), QString());
+            QTest::qWait(400);
+            QVERIFY(readme_shot::graphOnly(app.window, app.canvas).save(shots + "/face-" + QString(aspect).replace(':', 'x') + ".png"));
+        }
+        app.model.setViewCamera("view", {{"azimuth", 12}});
+        viewport->setProperty("overlayShown", true);
+        QTest::qWait(400);
+        QVERIFY(readme_shot::graphOnly(app.window, app.canvas).save(shots + "/face-overlay.png"));
         qInfo("%s", qPrintable(shots));
     }
 };

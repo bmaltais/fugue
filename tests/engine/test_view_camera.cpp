@@ -169,6 +169,8 @@ private slots:
         const Source photo = {200, 100, 180, 170, 104, 47, 4};
         for (const char *aspect : {"16:9", "9:16", "1:1"}) {
             const Source frame = framed(photo, {aspect});
+            const std::optional<FrameSize> size = frameSize(200, 100, {aspect});
+            QVERIFY(size && frame.width == size->width && frame.height == size->height);
             const double s = std::max(200.0 / frame.width, 100.0 / frame.height);
             // The photo's edges (pixel -0.5 to 199.5, -0.5 to 99.5) fall evenly inside the frame, touching it one way.
             const auto at = [&](double u, double v) { return *project(pose({}, frame), intrinsics({}, frame), unproject(photo, u, v, 7)); };

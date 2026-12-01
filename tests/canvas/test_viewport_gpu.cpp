@@ -121,6 +121,17 @@ private slots:
         QVERIFY(redCentre(moved) > 0);
         QVERIFY(redCentre(moved) < redCentre(atPhoto) - 5);
 
+        // Another shape, twice as wide: the photo in the middle, black beside it.
+        item->setCamera(cameraMap(neutral));
+        item->setShape({{"aspect", "custom"}, {"width", 2 * kWidth}, {"height", kHeight}});
+        const QImage wide = grab(neutral, "twice-as-wide");
+        QVERIFY(std::abs(redCentre(wide) - 160) < 2);
+        for (int y = 0; y < kHeight; y += 10)
+            for (const int x : {20, 60, 260, 300})
+                QCOMPARE(wide.pixelColor(x, y).rgb(), QColor(Qt::black).rgb());
+        QVERIFY(wide.pixelColor(90, 100).blue() > 60 && wide.pixelColor(230, 100).blue() > 60);
+        item->setShape({});
+
         // Up, rolled, closer, through a longer lens: pictures to look at.
         view3d::Camera mixed;
         mixed.elevation = 20;

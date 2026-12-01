@@ -3668,7 +3668,7 @@ write a duplicate.
 ### 10.3 Per-node state
 
 The canvas and `fugue validate --json` show one of these per node: `cached`, `stale` (would
-run), `running`, `frozen`, `error`, `skipped`. `fugue validate --json` gives them in `data` as
+run), `running`, `frozen`, `error`, `skipped`. `fugue validate --json` gives them (and the `sizes` of the pictures a node would make, known before a run, #601: `{"view": [1328, 752]}`; "makes: view 1328 x 752" without `--json`) in `data` as
 `nodes`, keyed by path id: `{"state": "stale"}`, and for a node the compiler left out
 `{"state": "skipped", "reason": "muted"}`. A node a Switch did not choose is `skipped` with the reason `not_chosen` in a run (never under validate, which does not know the condition and shows both sides as `stale` or `cached`); it never ran, so it has no key. Without `--json` it prints one line per node. A size view shows what the cache holds per
 workflow and per node.
@@ -6292,8 +6292,8 @@ the camera, and a reset (above) keeps it.
 
 - The size (`view3d::frameSize`): about the photo's pixels, at most a megapixel (an edit model works near it). `photo`: the photo's
   size, scaled down to a megapixel when bigger. A ratio: the longer side √(pixels · ratio) rounded to the nearest multiple of 16 (what
-  the image models' latents step in: 8 of the VAE times 2 of the patch), the shorter one from it, rounded the same; so 16:9 of a 4:3
-  photo of 12 MP is 1328 × 752 (1.766 to 1), a third of a percent to a few percent off the ratio or the count. `custom`: the size as
+  the image models' latents step in: 8 of the VAE times 2 of the patch, so a resize to a model's size keeps the ratio within a percent), the shorter one from it, rounded the same; so 16:9 of a 4:3
+  photo of 12 MP is 1328 × 752 (1.766 to 1, 0.7% off). `custom`: the size as
   asked, 64 to 4096 a side.
 - The camera of the frame (`view3d::framed`): the photo's with s = max(photo width / width, photo height / height) photo pixels a frame
   pixel, f / s, the principal point shifted by the photo's place, spacing / s. The viewport, its pan, its overlay and the node's render all use

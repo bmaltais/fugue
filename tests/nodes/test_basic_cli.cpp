@@ -277,6 +277,26 @@ private slots:
         QCOMPARE(error.value("input").toString(), QString("x"));
     }
 
+    // The sizes known before a run (#601), a provider node's too: the 3D View's of another shape than its photo (spec 14.6).
+    void validateSaysTheSizesKnownBeforeARun() {
+        FileHashes hashes(path("hashes-sizes.json"));
+        const vips::VImage pixels = (vips::VImage::black(640, 480, vips::VImage::option()->set("bands", 3)) + 30).cast(VIPS_FORMAT_UCHAR);
+        const MediaHandle fixture = MediaHandle::fromImage(pixels).value().saved(path("in-sizes"), "src", hashes).value();
+        write(path("sizes.fugue"),
+              QByteArray("{\"fugue\": 1, \"graph\": {\"nodes\": {"
+                         "\"load\": {\"type\": \"fugue/load-image\", \"version\": \"1.0.0\", \"inputs\": {\"file\": \"") +
+                  fixture.path().toUtf8() + "\"}},"
+                  "\"view\": {\"type\": \"fugue/view-3d\", \"version\": \"1.2.0\", \"inputs\": {\"image\": {\"from\": \"load.image\"}, \"aspect\": \"16:9\","
+                  " \"model\": {\"resource\": \"fugue/vggt-model\", \"name\": \"vggt_fp16.onnx\"}}},"
+                  "\"look\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"view.view\"}}}}}}");
+        const Outcome checked = fugue({"validate", path("sizes.fugue"), "--json"});
+        const QJsonObject nodes = checked.lines().last().value("data").toObject().value("nodes").toObject();
+        QVERIFY2(nodes.contains("view"), checked.out.constData());
+        QCOMPARE(nodes.value("view").toObject().value("sizes").toObject().value("view").toArray(), (QJsonArray{736, 416}));
+        QCOMPARE(nodes.value("load").toObject().value("sizes").toObject().value("image").toArray(), (QJsonArray{640, 480}));
+        QVERIFY(fugue({"validate", path("sizes.fugue")}).out.contains("makes: mask 736 x 416, view 736 x 416"));
+    }
+
     // A linked Text that is not one of the input's choices fails the node: Save Image never
     // writes PNG bytes under a .jpg name.
     void aLinkedTextOutsideTheChoicesFailsTheNode() {

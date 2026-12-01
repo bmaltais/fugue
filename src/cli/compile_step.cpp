@@ -57,6 +57,16 @@ Validation validateDocument(const Document &document, Context &context, const QS
         validation.nodes.insert(it.key(), QJsonObject{{"state", nodeStateName(it.value())}});
     for (auto it = compilation->skipped.begin(); it != compilation->skipped.end(); ++it)
         validation.nodes.insert(it.key(), QJsonObject{{"state", nodeStateName(NodeState::Skipped)}, {"reason", it.value()}});
+    // The sizes of the pictures a node would make, known before a run (#601), as the canvas shows them: {"<output>": [width, height]}.
+    for (auto it = check.sizes.cbegin(); it != check.sizes.cend(); ++it) {
+        QJsonObject node = validation.nodes.value(it.key()).toObject(), sizes;
+        for (auto size = it->cbegin(); size != it->cend(); ++size)
+            sizes.insert(size.key(), QJsonArray{size->width(), size->height()});
+        if (node.isEmpty() || sizes.isEmpty())
+            continue;
+        node.insert("sizes", sizes);
+        validation.nodes.insert(it.key(), node);
+    }
     // What the run would hold on each GPU (#602).
     GpuEstimateSetup gpu;
     gpu.registry = &context.registry;

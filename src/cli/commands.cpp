@@ -168,6 +168,12 @@ Reply validateWorkflow(const Command &command, Context &context) {
                       ? QStringLiteral("  %1  %2%3").arg(it.key(), node.value("state").toString(),
                                                          reason.isEmpty() ? QString() : " (" + reason + ")")
                       : QStringLiteral("  %1").arg(it.key())); // a group instance: its inner nodes have the states
+        QStringList sizes;
+        const QJsonObject made = node.value("sizes").toObject();
+        for (auto size = made.begin(); size != made.end(); ++size)
+            sizes << QStringLiteral("%1 %2 x %3").arg(size.key()).arg(size->toArray().at(0).toInt()).arg(size->toArray().at(1).toInt());
+        if (!sizes.isEmpty())
+            lines << QStringLiteral("    makes: %1").arg(sizes.join(QStringLiteral(", ")));
         for (const QJsonValue &input : node.value("not_used").toArray())
             lines << QStringLiteral("    not used: %1: %2").arg(input.toObject().value("input").toString(),
                                                                   input.toObject().value("why").toString());
