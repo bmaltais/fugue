@@ -282,6 +282,7 @@ public:
     // `selections/<hex>.json` ({format, width, height, tiles}), named by the canonical hash of that record, so an equal
     // selection is stored once and a Canvas Region's `selection` input (that hash) is a literal a cache key and a replay
     // hold. 255 is selected (the part to change), 0 not.
+    // A file of it that is there but damaged is written again.
     Result<QString> storeSelection(const mask::MaskPaint &selection);
     // The stored selection (canvas_not_found for a hash the store has none of, canvas_corrupt for one that is not what it is named for).
     Result<mask::MaskPaint> selection(const QString &hash) const;

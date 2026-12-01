@@ -255,7 +255,8 @@ positions ("the left one") or reading text. The first stage gives only boxes, so
 
 ## A mask as a canvas selection
 
-**Canvas Select** (Image > Canvas) keeps any of these masks as a selection of a canvas: Canvas Region (the canvas, padding 0), then
+**Canvas Select** (Image > Canvas) keeps any of these masks as a selection of a canvas: Canvas Region (the canvas, its
+Padding left as it is: only its selection is selected), then
 Remove Background Mask, or Find by Text and Segment, then Canvas Select with Region's canvas and stitch. It adds no layer. With a
 top-level `action` block such a workflow is a select action, and a script runs it:
 

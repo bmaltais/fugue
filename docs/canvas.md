@@ -64,7 +64,7 @@ the window, see below):
   handle) and `id`. A picture over the canvas limit (16384 px a side, 67 megapixels) is `canvas_too_big`, writing nothing.
 - **Canvas Select** (`fugue/canvas-select`) keeps a mask as a selection of the canvas: white is selected, gray partly. Wire
   Region's canvas and stitch into it with the mask you made from Region's picture; the mask goes into the stitch's box and
-  nothing outside it is selected. It changes no layer and makes no version. Its `selection` output is the selection's hash,
+  only what Region's rectangle or selection covers is selected (its padding is context; under 5% white is not selected). It changes no layer and makes no version. Its `selection` output is the selection's hash,
   which Canvas Region's **Selection** and `fugue canvas act --selection` take. Every run stores it again. A mask with nothing
   at half white or more is `selection_nothing`.
 - **Canvas Write** puts a picture on the canvas as a new layer, blended in through a layer mask

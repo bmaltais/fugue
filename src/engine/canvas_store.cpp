@@ -1212,7 +1212,14 @@ QString CanvasStore::selectionPath(const QString &hash) const { return m_root + 
 Result<QString> CanvasStore::storeSelection(const MaskPaint &selection) {
     if (selection.channels() != 1)
         return Result<QString>(makeError(QStringLiteral("input_invalid"), QStringLiteral("A selection is one channel.")));
-    const Result<TileMap> tiles = cutLayer(selection, [this](const TileKey &, const QString &hash, const MaskPaint &tile) { return storeBlob(hash, tile); });
+    // A file that is there is read, and written again when it is not the content it is named for (cut short, damaged): what is stored
+    // again is whole again. Selections are small (one channel, empty tiles left out), so this costs little.
+    const Result<TileMap> tiles = cutLayer(selection, [this](const TileKey &, const QString &hash, const MaskPaint &tile) -> Errors {
+        if (readBlob(hash, tile.width(), tile.height(), tile.channels()))
+            return {};
+        const Result<QByteArray> png = tileToPng(tile);
+        return png ? replaceFile(blobPath(hash), png.value(), QStringLiteral("a canvas tile")) : png.errors();
+    });
     if (!tiles)
         return Result<QString>(tiles.errors());
     QJsonObject map;
@@ -1222,7 +1229,10 @@ Result<QString> CanvasStore::storeSelection(const MaskPaint &selection) {
     const QString hash = canonicalHash(json);
     if (hash.isEmpty())
         return corrupt(QStringLiteral("a selection has no canonical form"));
-    const Errors written = writeOnce(selectionPath(hash), jsonBytes(json), QStringLiteral("a canvas selection"));
+    QByteArray held;
+    if (readFile(selectionPath(hash), &held) && held == jsonBytes(json))
+        return hash;
+    const Errors written = replaceFile(selectionPath(hash), jsonBytes(json), QStringLiteral("a canvas selection"));
     if (hasErrors(written))
         return Result<QString>(written);
     return hash;

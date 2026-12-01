@@ -263,6 +263,17 @@ private slots:
         QCOMPARE(sel.valueAt(30, 45), 0); // the new area outside the selection
         sel.undo();                       // one step
         QCOMPARE(sel.valueAt(55, 55), 255);
+        // With a feathered one the softer of the two stays; with an empty one nothing does, and a second time changes nothing.
+        mask::MaskPaint soft(64, 64, std::vector<uint8_t>(64 * 64, 100), 1);
+        QVERIFY(sel.combine(soft, "intersect"));
+        QCOMPARE(sel.valueAt(15, 15), 100);
+        QCOMPARE(sel.valueAt(0, 0), 0);
+        QVERIFY(!sel.combine(soft, "intersect"));
+        sel.undo();
+        QVERIFY(sel.combine(mask::MaskPaint(64, 64), "intersect"));
+        QVERIFY(sel.isEmpty());
+        QVERIFY(!sel.combine(soft, "intersect")); // an empty selection stays empty
+        sel.undo();
         QVERIFY(sel.selectPolygon(square(40, 60), "replace")); // a new selection drops the old one
         QCOMPARE(sel.valueAt(15, 15), 0);
         QVERIFY(!sel.selectPolygon({QPointF(1, 1), QPointF(5, 5)}, "replace")); // two points are no area

@@ -896,8 +896,8 @@ private slots:
         return Value(made->value("mask").media().saved(bench.dir.path(), name, bench.hashes).value());
     }
 
-    // Canvas Select (#238): the mask goes into the stitch's box at the canvas's size, nothing outside it is selected, and the canvas is
-    // as it was: no revision, no layer.
+    // Canvas Select (#238): the mask goes into the stitch's box at the canvas's size, nothing outside the Region's selection is selected, and
+    // the canvas is as it was: no revision, no layer.
     void aSelectStoresTheMaskInTheStitchsBoxAndLeavesTheCanvasAlone() {
         Bench bench;
         const QString id = makeCanvas();
@@ -923,17 +923,17 @@ private slots:
         QVERIFY(stored);
         QCOMPARE(stored->width(), kW);
         QCOMPARE(stored->height(), kH);
-        QCOMPARE(int(stored->at(84, 64)), 255);   // the box's first pixel
+        QCOMPARE(int(stored->at(100, 80)), 255);  // the rectangle's first pixel
         QCOMPARE(int(stored->at(150, 100)), 255);
         QCOMPARE(int(stored->at(170, 100)), 0);   // the half nothing was found in
-        QCOMPARE(int(stored->at(83, 100)), 0);    // outside the box
-        QCOMPARE(int(stored->at(100, 63)), 0);
+        QCOMPARE(int(stored->at(99, 100)), 0);    // the context beside it
+        QCOMPARE(int(stored->at(100, 79)), 0);
         QCOMPARE(headOf(id), before);
         QCOMPARE(CanvasStore::forSession().log(id)->size(), size_t(1));
         // The hash is what Canvas Region reads (the bounds of what is selected).
         const Result<Values> again = bench.region(id, {{"selection", selected->value("selection")}, {"padding", Value(16)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}, "again");
         QVERIFY2(again.ok(), qPrintable(codeOf(again)));
-        QCOMPARE(again->value("height").number(), 60.0 + 64);
+        QCOMPARE(again->value("height").number(), 60.0 + 32);
     }
 
     void aSelectWithoutAStitchCoversTheCanvasAndKeepsGrays() {
@@ -975,6 +975,108 @@ private slots:
         QCOMPARE(codeOf(select(1, {{"stitch", far->value("stitch")}})), QString("input_invalid"));
         QCOMPARE(codeOf(bench.run("fugue/canvas-select", {{"canvas", Value(QJsonObject{})}, {"mask", grayMask(bench, 4, 4, 1, "c")}}, "bad")),
                  codeOf(bench.run("fugue/canvas-write", {{"canvas", Value(QJsonObject{})}}, "bad")));
+    }
+
+    // The result stays inside what Region's selection was (a rectangle, or a stored selection with its soft edge), and the context that
+    // padding adds is not selected, whatever the mask found there.
+    void aSelectStaysInsideTheRegionsSelection() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const auto selectIn = [&](const Values &inputs, const QString &work) {
+            const Values region = bench.region(id, inputs, work + "-region").value();
+            const int w = int(region.value("width").number()), h = int(region.value("height").number());
+            const Result<Values> r = bench.run("fugue/canvas-select", {{"canvas", region.value("canvas")}, {"mask", grayMask(bench, w, h, 1, work)}, {"stitch", region.value("stitch")}}, work);
+            return CanvasStore::forSession().selection(r->value("selection").text()).value();
+        };
+        const mask::MaskPaint rect = selectIn({{"x", Value(24)}, {"y", Value(24)}, {"width", Value(8)}, {"height", Value(8)}, {"padding", Value(64)}, {"multiple", Value(1)}}, "rect");
+        mask::MaskPaint expected(kW, kH);
+        expected.fillRect(24, 24, 8, 8);
+        QCOMPARE(rect.pixels() == expected.pixels(), true);
+        // At the canvas's corner the box is clipped, and the selection with it.
+        const mask::MaskPaint corner = selectIn({{"x", Value(kW - 10)}, {"y", Value(kH - 6)}, {"width", Value(500)}, {"height", Value(500)}, {"padding", Value(64)}, {"multiple", Value(1)}}, "corner");
+        mask::MaskPaint edge(kW, kH);
+        edge.fillRect(kW - 10, kH - 6, 10, 6);
+        QCOMPARE(corner.pixels() == edge.pixels(), true);
+        // A feathered selection keeps its feather.
+        std::vector<uint8_t> soft(size_t(kW) * kH, 0);
+        for (int y = 100; y < 140; ++y)
+            for (int x = 100; x < 164; ++x)
+                soft[size_t(y) * kW + x] = uint8_t(std::min(255, (x - 99) * 4)); // 4, 8, ... 255: a real ramp
+        const QString stored = CanvasStore::forSession().storeSelection(mask::MaskPaint(kW, kH, soft, 1)).value();
+        const mask::MaskPaint feathered = selectIn({{"selection", Value(stored)}, {"multiple", Value(1)}, {"max_megapixels", Value(0)}}, "feathered");
+        QCOMPARE(int(feathered.at(131, 120)), 128);
+        QCOMPARE(int(feathered.at(110, 120)), 44);
+        QCOMPARE(int(feathered.at(99, 120)), 0);
+    }
+
+    // Haze: what is under 5% is not selected, so it does not stretch the selection's bounds over the canvas; a feather stays.
+    void aSelectDropsHazeAndKeepsFeather() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const Values canvas = bench.region(id).value();
+        Pixels hazy(kW, kH, 1);
+        std::fill(hazy.data.begin(), hazy.data.end(), 12 / 255.0f);
+        for (int y = 60; y < 90; ++y)
+            for (int x = 100; x < 140; ++x)
+                hazy.at(x, y, 0) = 1;
+        hazy.at(141, 70, 0) = 13 / 255.0f;
+        hazy.at(140, 70, 0) = 100 / 255.0f;
+        Result<Values> made = namedOutput(hazy, "mask");
+        const Value file(made->value("mask").media().saved(bench.dir.path(), "hazy", bench.hashes).value());
+        const Result<Values> selected = bench.run("fugue/canvas-select", {{"canvas", canvas.value("canvas")}, {"mask", file}}, "hazy");
+        QVERIFY2(selected.ok(), qPrintable(codeOf(selected)));
+        const auto stored = CanvasStore::forSession().selection(selected->value("selection").text());
+        QCOMPARE(int(stored->at(0, 0)), 0);
+        QCOMPARE(int(stored->at(140, 70)), 100);
+        QCOMPARE(int(stored->at(141, 70)), 13);
+        // Region's bounds are the object's, not the canvas's.
+        const Result<Values> region = bench.region(id, {{"selection", selected->value("selection")}, {"padding", Value(16)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}, "hazy-region");
+        QCOMPARE(region->value("width").number(), 42.0 + 32);
+        QCOMPARE(region->value("height").number(), 30.0 + 32);
+    }
+
+    // Masks of other kinds: one pixel (stretched), RGBA (its first channel; the alpha is not the mask), 16 bits.
+    void aSelectTakesAnyKindOfMaskPicture() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const Values canvas = bench.region(id).value();
+        const auto run = [&](const Value &mask, const QString &work) { return bench.run("fugue/canvas-select", {{"canvas", canvas.value("canvas")}, {"mask", mask}}, work); };
+        const auto at = [&](const Result<Values> &r, int x, int y) { return int(CanvasStore::forSession().selection(r->value("selection").text())->at(x, y)); };
+        const Result<Values> one = run(grayMask(bench, 1, 1, 1, "one"), "one");
+        QVERIFY2(one.ok(), qPrintable(codeOf(one)));
+        QCOMPARE(at(one, kW - 1, kH - 1), 255);
+        Pixels rgba(kW, kH, 4); // red on the left half, the alpha everywhere but the top left pixel
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) {
+                rgba.at(x, y, 0) = x < kW / 2;
+                rgba.at(x, y, 3) = x + y > 0;
+            }
+        Result<Values> picture = imageOutput(rgba);
+        const Result<Values> color = run(Value(picture->value("image").media().saved(bench.dir.path(), "rgba", bench.hashes).value()), "rgba");
+        QVERIFY2(color.ok(), qPrintable(codeOf(color)));
+        QCOMPARE(at(color, 0, 0), 255);
+        QCOMPARE(at(color, kW - 1, 5), 0);
+        const vips::VImage deep = (vips::VImage::black(kW, kH) + 0xC000).cast(VIPS_FORMAT_USHORT).copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_GREY16));
+        const QString path = bench.dir.filePath("deep.png");
+        deep.write_to_file(path.toLocal8Bit().constData());
+        const Result<MediaHandle> handle = MediaHandle::probe(MediaType::Image, path, bench.hashes);
+        QVERIFY(handle.ok());
+        const Result<Values> sixteen = run(Value(handle.value()), "deep");
+        QVERIFY2(sixteen.ok(), qPrintable(codeOf(sixteen)));
+        QCOMPARE(at(sixteen, 10, 10), 191); // 0xC000 of 0xFFFF
+    }
+
+    // A stitch of another picture (Crop to Mask on Region's) has a box in that picture's pixels, so it is refused and not put anywhere.
+    void aSelectRefusesTheStitchOfAnotherPicture() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const Values region = bench.region(id, {{"x", Value(100)}, {"y", Value(80)}, {"width", Value(120)}, {"height", Value(60)}, {"padding", Value(16)}, {"multiple", Value(1)},
+                                                {"scale", Value(1)}}).value();
+        const Result<Values> crop = bench.run("fugue/crop-to-mask", {{"image", region.value("image")}, {"mask", region.value("mask")}}, "crop");
+        QVERIFY2(crop.ok(), qPrintable(codeOf(crop)));
+        const Result<Values> selected = bench.run("fugue/canvas-select", {{"canvas", region.value("canvas")}, {"mask", crop->value("mask")}, {"stitch", crop->value("stitch")}}, "other-stitch");
+        QCOMPARE(codeOf(selected), QString("input_invalid"));
+        QCOMPARE(selected.errors().first().input, QString("stitch"));
     }
 
     // A re-run stores the selection again: Region is a cache hit, Select is not, so it never names a selection that is gone.

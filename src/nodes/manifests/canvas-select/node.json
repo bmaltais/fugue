@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "deterministic": false,
   "name": "Canvas Select",
-  "description": "Keep a mask as a selection of a canvas: the part that is white is selected. The mask is resized to the stitch's box (the whole canvas without one) and stored by its content beside the canvas, where Canvas Region's Selection and the Canvas view read it. The canvas itself is not changed: no layer, no new revision. It is stored again on every run, so the selection is there even when its file was removed. A mask with nothing selected (no pixel at half white or more) is an error.",
+  "description": "Keep a mask as a selection of a canvas: the part that is white is selected. The mask is resized to the stitch's box (the whole canvas without one), kept inside what Canvas Region's selection was, and stored by its content beside the canvas, where Canvas Region's Selection and the Canvas view read it. The canvas itself is not changed: no layer, no new revision. It is stored again on every run, so the selection is there even when its file was removed. A mask with nothing selected (no pixel at half white or more) is an error.",
   "category": "Image/Canvas",
   "keywords": ["canvas", "select", "selection", "mask", "subject", "by words", "segment", "marching ants"],
   "sink": true,
@@ -13,9 +13,9 @@
     {"name": "canvas", "type": "fugue/canvas", "label": "Canvas",
      "description": "The canvas the selection is for: Canvas Region's canvas output."},
     {"name": "mask", "type": "image", "role": "mask", "label": "Mask",
-     "description": "What to select: white is selected, gray partly."},
+     "description": "What to select: white is selected, gray partly, under 5% white not at all."},
     {"name": "stitch", "type": "fugue/stitch", "label": "Stitch", "optional": true,
-     "description": "Where the mask belongs: Canvas Region's stitch output. Nothing outside its box is selected. Without one the mask covers the whole canvas."}
+     "description": "Where the mask belongs: Canvas Region's stitch output. Nothing outside its box, and nothing outside its own mask (the rectangle or selection Region read), is selected. Without one the mask covers the whole canvas."}
   ],
   "outputs": [
     {"name": "canvas", "type": "fugue/canvas", "label": "Canvas", "description": "The canvas and revision that came in, unchanged."},

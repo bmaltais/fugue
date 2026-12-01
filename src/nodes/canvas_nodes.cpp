@@ -35,6 +35,9 @@ constexpr int kMaxPadding = 4096;
 constexpr int kMaxBlend = 512;
 constexpr int kMaxFeather = 512;
 constexpr uint8_t kSelected = 128; // a selection counts from half white (where its outline is drawn)
+// Less than this (5%) is not selected: a model's mask is rarely quite black, and Region, the command line and the bar bound a selection by
+// everything above 0, so a 1/255 haze would make an action work on the whole canvas. A feather loses only what cannot be seen.
+constexpr uint8_t kHaze = 13;
 
 Error warning(Error error) {
     error.severity = Error::Severity::Warning;
@@ -687,12 +690,22 @@ public:
             return Result<Values>(tree.errors());
         const int width = tree->width, height = tree->height;
         CropBox box{0, 0, width, height};
+        Pixels inside(width, height, 1, 1.0f); // what may be selected: with a stitch, what Region's selection was
         Errors warnings;
         if (const Value stitch = context.input(QStringLiteral("stitch")); !stitch.isEmpty()) {
             const Result<StitchDescriptor> described = readStitchHandle(stitch, context.hashes);
             if (!described)
                 return Result<Values>(described.errors());
             box = described->box;
+            Result<Pixels> limit = maskOf(Value(described->mask), QStringLiteral("stitch"));
+            if (!limit)
+                return Result<Values>(limit.errors());
+            // Its box is in the pixels of the picture it was cut from, and its mask has that picture's size.
+            if (limit->width != width || limit->height != height)
+                return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("stitch"),
+                                      QStringLiteral("The stitch is of a picture of %1 x %2, not of the canvas (%3 x %4).").arg(limit->width).arg(limit->height).arg(width).arg(height),
+                                      QStringLiteral("Wire Canvas Region's stitch, and put a Crop to Mask's result back with Stitch first."));
+            inside = std::move(limit.value());
             if (qint64(box.x) + box.width > width || qint64(box.y) + box.height > height)
                 return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("stitch"),
                                       QStringLiteral("The stitch's box lies outside the canvas (%1 x %2).").arg(width).arg(height));
@@ -705,8 +718,10 @@ public:
         std::vector<uint8_t> gray(placed.data.size());
         bool any = false;
         for (size_t i = 0; i < gray.size(); ++i) {
-            const float value = placed.data[i];
+            const float value = placed.data[i] * inside.data[i];
             gray[i] = value > 0 ? uint8_t(std::lround(std::min(value, 1.0f) * 255.0f)) : uint8_t(0); // not a number is 0
+            if (gray[i] < kHaze)
+                gray[i] = 0;
             any = any || gray[i] >= kSelected;
         }
         if (!any)

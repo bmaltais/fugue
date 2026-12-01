@@ -591,6 +591,25 @@ private slots:
         MaskPaint other = selection;
         other.invert();
         QVERIFY(s.storeSelection(other).value() != hash.value());
+        // Stored again over damaged files (its own, a tile's, an emptied one): whole again, and a whole one is left as it is.
+        QStringList files{s.root() + "/selections/" + hash.value().mid(7) + ".json"};
+        QDirIterator blobs(s.root() + "/blobs", QDir::Files, QDirIterator::Subdirectories);
+        while (blobs.hasNext())
+            files << blobs.next();
+        QVERIFY(files.size() > 1);
+        for (const QByteArray &junk : {QByteArray(), QByteArray("not it"), QByteArray(4000, 'x')}) {
+            for (const QString &path : std::as_const(files)) {
+                QFile file(path);
+                QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(junk) == junk.size());
+            }
+            QVERIFY(!s.selection(hash.value()));
+            QCOMPARE(s.storeSelection(selection).value(), hash.value());
+            QVERIFY(s.selection(hash.value()));
+            QCOMPARE(s.selection(hash.value())->pixels() == selection.pixels(), true);
+        }
+        const QDateTime written = QFileInfo(files.first()).fileTime(QFile::FileModificationTime);
+        QCOMPARE(s.storeSelection(selection).value(), hash.value());
+        QCOMPARE(QFileInfo(files.first()).fileTime(QFile::FileModificationTime), written);
         const Result<MaskPaint> missing = s.selection("sha256:" + QString(64, 'a'));
         QVERIFY(!missing.ok());
         QCOMPARE(missing.error().code, QString("canvas_not_found"));
