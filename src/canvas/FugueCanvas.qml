@@ -125,7 +125,8 @@ FocusScope {
             hoverCorner = c
         const p = (tier <= 1 || inLens(px, py)) && (gesture === "" || gesture === "link")
             ? model.portAt(w.x, w.y, Math.max(8, 10 / scaleAt(px, py))) : ({})
-        if (p.node !== hoverPort.node || p.port !== hoverPort.port || p.output !== hoverPort.output)
+        // The item too: the sockets of a list input's rows (a wire ends on each) are ports of their own.
+        if (p.node !== hoverPort.node || p.port !== hoverPort.port || p.output !== hoverPort.output || p.item !== hoverPort.item)
             hoverPort = p
         const it = tier === 0 && gesture === "" && n !== "" ? model.listItemAt(w.x, w.y) : ({})
         const onItem = it.item !== undefined && it.item >= 0 && it.item < it.count
@@ -298,7 +299,17 @@ FocusScope {
     }
     HoverHandler {
         id: hover
-        onPointChanged: if (canvas.gesture === "") canvas.updateHover(point.position.x, point.position.y)
+        // The scene sends the pointer's place again when the view moves under it: only a place that differs is the person's move
+        // (a jump along a link moves the view, and the port that lands under the pointer is not one the person pointed at).
+        property point lastPlace: Qt.point(-1, -1)
+        onPointChanged: {
+            if (point.position !== lastPlace) {
+                lastPlace = point.position
+                canvas.model.jumps.pointerMoved()
+            }
+            if (canvas.gesture === "")
+                canvas.updateHover(point.position.x, point.position.y)
+        }
         onHoveredChanged: if (!hovered) canvas.clearHover()
     }
     // A paste lands at the pointer, wherever the view has moved since it stopped.

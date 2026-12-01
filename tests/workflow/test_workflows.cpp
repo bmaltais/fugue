@@ -814,6 +814,36 @@ private slots:
         QCOMPARE(f.workflows->tabs().at(1).toMap().value("title").toString(), QString("Untitled"));
     }
 
+    // #838: the jumps along links belong to the tab: another tab starts with none, comes back with its own, and a closed tab's are gone.
+    void tabsKeepTheirOwnJumpHistory() {
+        Fixture f;
+        const char *linked = R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}},
+            "b": {"type": "fugue/text-concat", "version": "1.0.0", "inputs": {"a": {"from": "a.text"}}}}},
+          "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [300, 0]}}}})";
+        QVERIFY(write(f.file("a.fugue"), linked));
+        QVERIFY(write(f.file("b.fugue"), linked));
+        QVERIFY(f.workflows->openPath(f.file("a.fugue")));
+        QVERIFY(f.canvas.jumps()->jump({{"node", "b"}, {"port", "a"}, {"output", false}}));
+        QVERIFY(f.canvas.jumps()->canGoBack());
+        QVERIFY(f.workflows->openPath(f.file("b.fugue"))); // a second tab: none of the first's
+        QVERIFY(!f.canvas.jumps()->canGoBack());
+        QVERIFY(f.canvas.jumps()->jump({{"node", "b"}, {"port", "a"}, {"output", false}}));
+        QCOMPARE(f.canvas.jumps()->depth(), 1);
+        f.workflows->setCurrent(0);
+        QCOMPARE(f.canvas.jumps()->depth(), 1); // its own, back in place
+        QVERIFY(f.canvas.jumps()->back());
+        QCOMPARE(f.canvas.selectedIds(), QStringList{"b"});
+        QVERIFY(!f.canvas.jumps()->canGoBack());
+        QVERIFY(f.canvas.jumps()->jump({{"node", "b"}, {"port", "a"}, {"output", false}})); // the first tab again has one
+        f.workflows->setCurrent(1);
+        QCOMPARE(f.canvas.jumps()->depth(), 1);
+        // Closing the tab that is shown shows the other with its own.
+        f.workflows->closeTab(1);
+        QCOMPARE(f.workflows->count(), 1);
+        QCOMPARE(f.canvas.jumps()->depth(), 1);
+    }
+
     void closingAnUnsavedTabAsksAndEachAnswerWorks() {
         Fixture f;
         QVERIFY(write(f.file("a.fugue"), textNode));

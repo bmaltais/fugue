@@ -141,6 +141,42 @@ private slots:
         QTRY_COMPARE(selected(app), QStringList{"b"});
     }
 
+    // The sockets of a list input's rows are ports of their own: pointing at the second after the first is another port.
+    void jOnTheSocketOfAnItemFollowsTheItemUnderThePointer() {
+        App app(load(kGraph));
+        QVERIFY(app.open());
+        const QPointF top = app.model.position("enc");
+        QMap<int, QPointF> socket;
+        for (qreal y = top.y(); y < top.y() + 400; y += 2) {
+            const QVariantMap hit = app.model.portAt(top.x(), y, 4);
+            if (hit.value("node").toString() == "enc" && hit.value("port").toString() == "references" && hit.contains("item") && !socket.contains(hit.value("item").toInt()))
+                socket.insert(hit.value("item").toInt(), QPointF(hit.value("x").toReal(), hit.value("y").toReal()));
+        }
+        QVERIFY2(socket.contains(0) && socket.contains(1), "the item sockets were not found");
+        QTest::mouseMove(app.window, app.screen(socket[0].x() - 30, socket[0].y()));
+        QTest::mouseMove(app.window, app.screen(socket[0].x(), socket[0].y()));
+        QTRY_COMPARE(app.canvas->property("hoverPort").toMap().value("item").toInt(), 0);
+        QTest::mouseMove(app.window, app.screen(socket[1].x(), socket[1].y()));
+        QTRY_COMPARE(app.canvas->property("hoverPort").toMap().value("item").toInt(), 1);
+        app.key(Qt::Key_J);
+        QTRY_COMPARE(selected(app), QStringList{"b"});
+    }
+
+    // The jump moves the view under a pointer that does not: a port that lands under it is not the person's, and the key goes on.
+    void jWithAStillPointerKeepsStepping() {
+        App app(load(kGraph));
+        QVERIFY(app.open());
+        point(app, "prompt", "text", true);
+        QStringList reached;
+        for (int i = 0; i < 3; ++i) {
+            app.key(Qt::Key_J);
+            QTRY_COMPARE(selected(app).size(), 1);
+            reached << selected(app).first();
+            QTest::qWait(60); // the view settles under the pointer
+        }
+        QCOMPARE(reached, (QStringList{"gen", "join", "gen"}));
+    }
+
     void jOnNothingDoesNothingAndWithANodeSelectedOffersItsLinks() {
         App app(load(kGraph));
         QVERIFY(app.open());

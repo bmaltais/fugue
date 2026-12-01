@@ -4,9 +4,12 @@
 #include "canvas/group_edit.h"
 #include "engine/registry.h"
 
+#include <QJsonArray>
+#include <QScopeGuard>
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 
 using namespace fugue;
 
@@ -69,6 +72,12 @@ int commonPrefix(const QStringList &a, const QStringList &b) {
 LinkJump::LinkJump(CanvasModel *canvas, QObject *parent) : QObject(parent), m_canvas(canvas) {
     connect(canvas, &CanvasModel::documentReplaced, this, &LinkJump::clear);
     connect(canvas, &CanvasModel::edited, this, &LinkJump::prune);
+    // The key goes on with the last jump only while its node stays the one selected: a click elsewhere, or on it again, ends the
+    // walk (a jump's own selection is not the person's).
+    connect(canvas, &CanvasModel::selectionChanged, this, [this] {
+        if (!m_navigating)
+            m_memory.step = {};
+    });
 }
 
 void LinkJump::setHovered(const QVariantMap &port) {
@@ -119,6 +128,24 @@ bool LinkJump::exists(const Spot &spot) const {
 
 // --- where a port leads ---
 
+QJsonObject LinkJump::layoutOf(const QStringList &scope) const {
+    // The `nodes` of a level's layout: the top's own, or a group definition's in `layout.groups`.
+    const Document &top = m_canvas->m_scope.isEmpty() ? m_canvas->m_document : m_canvas->m_root;
+    if (scope == m_canvas->m_scope)
+        return m_canvas->m_document.layout.value("nodes").toObject();
+    if (scope.isEmpty())
+        return top.layout.value("nodes").toObject();
+    const Node *instance = nodeAt(scope.mid(0, scope.size() - 1), scope.last());
+    return instance ? top.layout.value("groups").toObject().value(instance->type).toObject().value("nodes").toObject() : QJsonObject();
+}
+
+QPointF LinkJump::placeOf(const QStringList &scope, const QString &id) const {
+    if (scope == m_canvas->m_scope)
+        return m_canvas->position(id);
+    const QJsonArray pos = layoutOf(scope).value(id).toObject().value("pos").toArray();
+    return pos.size() == 2 ? QPointF(pos.at(0).toDouble(), pos.at(1).toDouble()) : QPointF();
+}
+
 QString LinkJump::titleOf(const QStringList &scope, const QString &node) const {
     if (scope == m_canvas->m_scope)
         if (const QString title = m_canvas->nodeTitle(node); !title.isEmpty())
@@ -126,12 +153,8 @@ QString LinkJump::titleOf(const QStringList &scope, const QString &node) const {
     const Node *found = nodeAt(scope, node);
     if (!found)
         return node;
-    if (scope.isEmpty()) {
-        const Document &top = m_canvas->m_scope.isEmpty() ? m_canvas->m_document : m_canvas->m_root;
-        const QString title = top.layout.value("nodes").toObject().value(node).toObject().value("title").toString();
-        if (!title.isEmpty())
-            return title;
-    }
+    if (const QString title = layoutOf(scope).value(node).toObject().value("title").toString(); !title.isEmpty())
+        return title;
     if (const GroupDefinition *group = m_canvas->m_document.group(found->type))
         return group->name.isEmpty() ? node : group->name;
     const NodeType *type = m_canvas->m_registry ? m_canvas->m_registry->nodeTypeFor(found->type, found->version.major) : nullptr;
@@ -143,14 +166,18 @@ QString LinkJump::portLabel(const QStringList &scope, const QString &node, const
     if (!found)
         return port;
     if (const GroupDefinition *group = m_canvas->m_document.group(found->type)) {
+        // The label the face gives the port, else the inner port's own, else the name.
+        const QStringList inside = scope + QStringList{node};
         if (output) {
             for (const GroupOutput &exposed : group->outputs)
                 if (exposed.name == port)
-                    return exposed.label.isEmpty() ? port : exposed.label;
+                    return !exposed.label.isEmpty() ? exposed.label : portLabel(inside, exposed.from.node, exposed.from.port, true);
         } else {
             for (const GroupInput &exposed : group->inputs)
                 if (exposed.name == port)
-                    return exposed.label.isEmpty() ? port : exposed.label;
+                    return !exposed.label.isEmpty() || exposed.targets.isEmpty()
+                               ? (exposed.label.isEmpty() ? port : exposed.label)
+                               : portLabel(inside, exposed.targets.first().node, exposed.targets.first().port, false);
         }
         return port;
     }
@@ -170,34 +197,74 @@ QString LinkJump::portLabel(const QStringList &scope, const QString &node, const
 }
 
 QString LinkJump::pinOf(const QStringList &scope, const QString &node) const {
-    if (const Node *found = nodeAt(scope, node); found && !found->provider.isEmpty())
+    // As the compiler resolves it: a top-level node's pin that a model pick made on its own gives way to the workflow's Run on.
+    const Document &top = m_canvas->m_scope.isEmpty() ? m_canvas->m_document : m_canvas->m_root;
+    const bool runOn = !top.graph.runOn.isEmpty();
+    if (const Node *found = nodeAt(scope, node); found && !found->provider.isEmpty() && !(scope.isEmpty() && runOn && top.hasAutomaticPin(node)))
         return found->provider;
     // A group's pin reaches the nodes inside it: the nearest instance entered that has one.
     for (int depth = int(scope.size()); depth > 0; --depth)
-        if (const Node *instance = nodeAt(scope.mid(0, depth - 1), scope[depth - 1]); instance && !instance->provider.isEmpty())
+        if (const Node *instance = nodeAt(scope.mid(0, depth - 1), scope[depth - 1]);
+            instance && !instance->provider.isEmpty() && !(depth == 1 && runOn && top.hasAutomaticPin(scope[0])))
             return instance->provider;
-    const Graph &graph = m_canvas->m_scope.isEmpty() ? m_canvas->m_document.graph : m_canvas->m_root.graph;
-    if (!graph.provider.isEmpty())
-        return graph.provider;
-    return graph.runOn == QLatin1String("auto") ? QString() : graph.runOn;
+    if (!top.graph.provider.isEmpty())
+        return top.graph.provider;
+    return top.graph.runOn == QLatin1String("auto") ? QString() : top.graph.runOn;
+}
+
+QString LinkJump::itemWords(const QStringList &scope, const QString &node, const QString &input, int item) const {
+    if (scope == m_canvas->m_scope)
+        return m_canvas->itemLabel(node, input, item);
+    const Node *found = nodeAt(scope, node);
+    const NodeType *type = found && m_canvas->m_registry ? m_canvas->m_registry->nodeTypeFor(found->type, found->version.major) : nullptr;
+    if (type)
+        for (const InputSpec &spec : type->inputs)
+            if (spec.name == input)
+                return spec.itemLabel.isEmpty() ? tr("%1 %2").arg(spec.label.isEmpty() ? input : spec.label).arg(item + 1)
+                                                : spec.itemLabel.arg(item + 1);
+    return tr("%1 %2").arg(input).arg(item + 1);
 }
 
 QVariantMap LinkJump::destination(const QStringList &scope, const QString &node, const QString &port, bool output, int item,
                                   const QString &crossing) const {
-    QString text = tr("%1 › %2").arg(titleOf(scope, node), portLabel(scope, node, port, output));
-    if (!output && item >= 0 && scope == m_canvas->m_scope)
-        text = tr("%1 (%2)").arg(text, m_canvas->itemLabel(node, port, item));
     QString detail;
     if (crossing == QLatin1String("into"))
         detail = tr("Inside the group");
     else if (crossing == QLatin1String("out of"))
         detail = tr("Outside the group");
     return {{"node", node},     {"port", port},         {"output", output},         {"item", item},
-            {"scope", scope},   {"title", titleOf(scope, node)}, {"text", text},   {"detail", detail},
+            {"scope", scope},   {"title", titleOf(scope, node)}, {"portText", portLabel(scope, node, port, output)},
+            {"itemText", !output && item >= 0 ? itemWords(scope, node, port, item) : QString()},
+            {"text", QString()}, {"detail", detail},
             {"crossing", crossing}, {"pin", pinOf(scope, node)}, {"place", QString()}};
 }
 
+// The words of each destination: "<node title> > <port>" (and the item's label). Two nodes of one title are told apart by their ids,
+// as the canvas does (CanvasModel::nodeName).
+QVariantList LinkJump::finish(QVariantList list) const {
+    QHash<QString, QSet<QString>> ids;
+    for (const QVariant &d : std::as_const(list))
+        ids[d.toMap().value("title").toString()].insert(d.toMap().value("scope").toStringList().join('/') + '/' + d.toMap().value("node").toString());
+    for (QVariant &d : list) {
+        QVariantMap map = d.toMap();
+        QString title = map.value("title").toString();
+        if (ids.value(title).size() > 1)
+            title = tr("%1 (%2)").arg(title, map.value("node").toString());
+        QString text = tr("%1 \u203a %2").arg(title, map.value("portText").toString());
+        if (!map.value("itemText").toString().isEmpty())
+            text = tr("%1 (%2)").arg(text, map.value("itemText").toString());
+        map.insert("title", title);
+        map.insert("text", text);
+        d = map;
+    }
+    return list;
+}
+
 QVariantList LinkJump::destinationsAt(const QStringList &scope, const QString &node, const QString &port, bool output, int item) const {
+    return finish(rawAt(scope, node, port, output, item));
+}
+
+QVariantList LinkJump::rawAt(const QStringList &scope, const QString &node, const QString &port, bool output, int item) const {
     QVariantList found;
     const Node *self = nodeAt(scope, node);
     if (!self)
@@ -206,6 +273,46 @@ QVariantList LinkJump::destinationsAt(const QStringList &scope, const QString &n
     const auto add = [&](const QStringList &where, const QString &id, const QString &name, bool isOutput, int at, const QString &crossing) {
         if (nodeAt(where, id))
             found.append(destination(where, id, name, isOutput, at, crossing));
+    };
+    const auto reading = [this](const QStringList &where, QList<Feed> feeds) {
+        std::stable_sort(feeds.begin(), feeds.end(), [this, &where](const Feed &a, const Feed &b) {
+            const QPointF pa = placeOf(where, a.node), pb = placeOf(where, b.node);
+            return pa.y() != pb.y() ? pa.y() < pb.y() : pa.x() != pb.x() ? pa.x() < pb.x() : false;
+        });
+        return feeds;
+    };
+    // The sources of the input `name` of the card `cardId` on `level`, as the other end of a jump out of its group; and, while that
+    // input is itself fed through the face of the group `level` is the inside of, the sources outside that.
+    std::function<void(const QStringList &, const QString &, const QString &)> reachIn;
+    reachIn = [&](const QStringList &where, const QString &cardId, const QString &name) {
+        if (const Node *outerCard = nodeAt(where, cardId))
+            for (const auto &[from, at] : sourcesOf(*outerCard, name, -1))
+                add(where, from.node, from.port, true, at, QStringLiteral("out of"));
+        if (where.isEmpty())
+            return;
+        const QStringList above = where.mid(0, where.size() - 1);
+        const Node *holder = nodeAt(above, where.last());
+        const GroupDefinition *face = holder ? m_canvas->m_document.group(holder->type) : nullptr;
+        if (face)
+            for (const GroupInput &exposed : face->inputs)
+                if (exposed.targets.contains(PortRef{cardId, name}))
+                    reachIn(above, where.last(), exposed.name);
+    };
+    std::function<void(const QStringList &, const QString &, const QString &)> reachOut;
+    reachOut = [&](const QStringList &where, const QString &cardId, const QString &name) {
+        const Level there = levelAt(where);
+        if (there.nodes)
+            for (const Feed &feed : reading(where, feedsOf(*there.nodes, PortRef{cardId, name})))
+                add(where, feed.node, feed.input, false, feed.item, QStringLiteral("out of"));
+        if (where.isEmpty())
+            return;
+        const QStringList above = where.mid(0, where.size() - 1);
+        const Node *holder = nodeAt(above, where.last());
+        const GroupDefinition *face = holder ? m_canvas->m_document.group(holder->type) : nullptr;
+        if (face)
+            for (const GroupOutput &exposed : face->outputs)
+                if (exposed.from == PortRef{cardId, name})
+                    reachOut(above, where.last(), exposed.name);
     };
     // The group this level is the inside of, and the level outside it.
     const bool inside = !scope.isEmpty();
@@ -224,23 +331,17 @@ QVariantList LinkJump::destinationsAt(const QStringList &scope, const QString &n
                 if (exposed.name == port)
                     for (const PortRef &target : exposed.targets)
                         add(scope + QStringList{node}, target.node, target.port, false, -1, QStringLiteral("into"));
-        // An inner input the group exposes: the other end of the card's link, outside.
+        // An inner input the group exposes: the other end of the card's link, outside; when the card's input is itself fed through
+        // the face of the group around it, on outwards.
         if (around && card)
             for (const GroupInput &exposed : around->inputs)
                 if (exposed.targets.contains(PortRef{node, port}))
-                    for (const auto &[from, at] : sourcesOf(*card, exposed.name, -1))
-                        add(outer, from.node, from.port, true, at, QStringLiteral("out of"));
+                    reachIn(outer, scope.last(), exposed.name);
         return found;
     }
 
     // The inputs this output feeds, in reading order: the nodes' places on the level shown, else their ids.
-    QList<Feed> feeds = feedsOf(*level.nodes, PortRef{node, port});
-    if (scope == m_canvas->m_scope) {
-        std::stable_sort(feeds.begin(), feeds.end(), [this](const Feed &a, const Feed &b) {
-            const QPointF pa = m_canvas->position(a.node), pb = m_canvas->position(b.node);
-            return pa.y() != pb.y() ? pa.y() < pb.y() : pa.x() != pb.x() ? pa.x() < pb.x() : false;
-        });
-    }
+    const QList<Feed> feeds = reading(scope, feedsOf(*level.nodes, PortRef{node, port}));
     for (const Feed &feed : feeds)
         add(scope, feed.node, feed.input, false, feed.item, QString());
     // A group card's exposed output: the inner node that gives it.
@@ -248,15 +349,16 @@ QVariantList LinkJump::destinationsAt(const QStringList &scope, const QString &n
         for (const GroupOutput &exposed : face->outputs)
             if (exposed.name == port)
                 add(scope + QStringList{node}, exposed.from.node, exposed.from.port, true, -1, QStringLiteral("into"));
-    // An inner output the group exposes: the inputs the card's output feeds, outside.
-    if (around && card) {
-        const Level outside = levelAt(outer);
+    // An inner output the group exposes: the inputs the card's output feeds, outside, and on outwards when the group around exposes it.
+    if (around && card)
         for (const GroupOutput &exposed : around->outputs)
-            if (exposed.from == PortRef{node, port} && outside.nodes)
-                for (const Feed &feed : feedsOf(*outside.nodes, PortRef{scope.last(), exposed.name}))
-                    add(outer, feed.node, feed.input, false, feed.item, QStringLiteral("out of"));
-    }
+            if (exposed.from == PortRef{node, port})
+                reachOut(outer, scope.last(), exposed.name);
     return found;
+}
+
+bool LinkJump::busy() const {
+    return !m_canvas->m_drag.isEmpty() || m_canvas->m_dragOpen || m_canvas->m_resizeOpen || m_canvas->m_moveOpen || m_canvas->m_cloneOpen;
 }
 
 QVariantMap LinkJump::portFor(const QVariantMap &target) const {
@@ -264,9 +366,10 @@ QVariantMap LinkJump::portFor(const QVariantMap &target) const {
         return QVariantMap{{"node", from.value("node")}, {"port", from.value("port")},
                            {"output", from.value("output", false).toBool()}, {"item", from.value("item", -1).toInt()}};
     };
-    if (target.contains("node") && target.contains("port"))
-        return port(target);
-    if (m_hovered.contains("node") && m_hovered.contains("port"))
+    if (target.contains("node"))
+        return target.contains("port") ? port(target) : QVariantMap();
+    // The pointer, unless a jump moved the view under it since it last moved.
+    if (!m_still && m_hovered.contains("node") && m_hovered.contains("port"))
         return port(m_hovered);
     // The focused row of a list input (the keys' row, 12.6), when its node is selected.
     const QVariantMap row = m_canvas->itemTarget({});
@@ -284,16 +387,20 @@ QVariantList LinkJump::destinations(const QVariantMap &port) const {
 
 bool LinkJump::canGo(const QVariantMap &target, bool output) const {
     const QVariantMap port = portFor(target);
-    return !port.isEmpty() && port.value("output").toBool() == output && !destinations(port).isEmpty();
+    return !busy() && !port.isEmpty() && port.value("output").toBool() == output && !destinations(port).isEmpty();
 }
 
 bool LinkJump::canJump(const QVariantMap &target) const {
+    if (busy())
+        return false;
+    if (target.contains("node") && !target.contains("port"))
+        return !nodeDestinations(target.value("node").toString()).isEmpty();
     const QVariantMap port = portFor(target);
     if (!port.isEmpty())
         return !destinations(port).isEmpty();
     if (continuing())
         return true;
-    return !nodeDestinations().isEmpty();
+    return !nodeDestinations(QString()).isEmpty();
 }
 
 bool LinkJump::continuing() const {
@@ -301,27 +408,34 @@ bool LinkJump::continuing() const {
            && m_canvas->selectedIds() == QStringList{m_memory.step.reached.node};
 }
 
-QVariantList LinkJump::nodeDestinations() const {
-    const QStringList selected = m_canvas->selectedIds();
-    if (selected.size() != 1)
-        return {};
-    const QString node = selected.first();
+QVariantList LinkJump::nodeDestinations(const QString &named) const {
+    QString node = named;
+    if (node.isEmpty()) {
+        const QStringList selected = m_canvas->selectedIds();
+        if (selected.size() != 1)
+            return {};
+        node = selected.first();
+    }
     const int r = m_canvas->rowOf(node);
     if (r < 0)
         return {};
     const QStringList scope = m_canvas->m_scope;
-    QVariantList found;
+    QVariantList raw;
     for (const bool output : {false, true}) {
         const auto &ports = output ? m_canvas->m_rows[size_t(r)].outputs : m_canvas->m_rows[size_t(r)].inputs;
-        for (const CanvasModel::Port &port : ports) {
-            const QString label = portLabel(scope, node, port.name, output);
-            for (const QVariant &d : destinationsAt(scope, node, port.name, output, -1)) {
+        for (const CanvasModel::Port &port : ports)
+            for (const QVariant &d : rawAt(scope, node, port.name, output, -1)) {
                 QVariantMap map = d.toMap();
-                map.insert("text", output ? tr("%1 \u2192 %2").arg(label, map.value("text").toString())
-                                          : tr("%1 \u2190 %2").arg(label, map.value("text").toString()));
-                found.append(map);
+                map.insert("via", portLabel(scope, node, port.name, output));
+                map.insert("viaOutput", output);
+                raw.append(map);
             }
-        }
+    }
+    QVariantList found = finish(raw);
+    for (QVariant &d : found) {
+        QVariantMap map = d.toMap();
+        map.insert("text", (map.value("viaOutput").toBool() ? tr("%1 \u2192 %2") : tr("%1 \u2190 %2")).arg(map.value("via").toString(), map.value("text").toString()));
+        d = map;
     }
     return found;
 }
@@ -331,6 +445,9 @@ QVariantList LinkJump::nodeDestinations() const {
 bool LinkJump::navigate(const Spot &spot) {
     if (!exists(spot))
         return false;
+    // The selection below is the jump's own: it does not end the key's walk.
+    m_navigating = true;
+    const auto done = qScopeGuard([this] { m_navigating = false; });
     const QStringList here = m_canvas->scope();
     const int common = commonPrefix(here, spot.scope);
     if (common < here.size())
@@ -339,6 +456,8 @@ bool LinkJump::navigate(const Spot &spot) {
         if (!m_canvas->groups()->enterGroup(spot.scope[i]))
             return false;
     m_canvas->reveal(spot.node);
+    // The view moved: the port under a still pointer is not one the person chose.
+    m_still = true;
     return true;
 }
 
@@ -352,6 +471,8 @@ void LinkJump::remember(const Spot &spot) {
 }
 
 bool LinkJump::goFrom(const QVariantMap &target) {
+    if (busy())
+        return false;
     const QVariantMap port = portFor(target);
     const QVariantList found = destinations(port);
     if (found.isEmpty())
@@ -365,12 +486,12 @@ bool LinkJump::goFrom(const QVariantMap &target) {
     return goTo(found.first().toMap());
 }
 
-bool LinkJump::jumpFromSelection() {
-    // The keyboard's way in: one node selected and no port pointed at offers every link of the node in one list.
-    const QVariantList found = nodeDestinations();
+bool LinkJump::jumpFromNode(const QString &named) {
+    // The keyboard's way in: one node (named, else the selected one) and no port to act on offers every link of the node in one list.
+    const QVariantList found = nodeDestinations(named);
     if (found.isEmpty())
         return false;
-    const QString node = m_canvas->selectedIds().first();
+    const QString node = named.isEmpty() ? m_canvas->selectedIds().first() : named;
     m_asked = Step{spotOf(m_canvas->m_scope, node), QString(), false, -1, -1, {}};
     if (found.size() > 1) {
         emit choiceAsked(found, node, pinOf(m_canvas->m_scope, node));
@@ -380,6 +501,8 @@ bool LinkJump::jumpFromSelection() {
 }
 
 bool LinkJump::goTo(const QVariantMap &destination) {
+    if (busy())
+        return false;
     const Spot to = spotOf(destination.value("scope").toStringList(), destination.value("node").toString());
     if (m_asked.origin.node.isEmpty() || !exists(m_asked.origin) || !exists(to))
         return false;
@@ -393,6 +516,10 @@ bool LinkJump::goTo(const QVariantMap &destination) {
 }
 
 bool LinkJump::jump(const QVariantMap &target) {
+    if (busy())
+        return false;
+    if (target.contains("node") && !target.contains("port"))
+        return jumpFromNode(target.value("node").toString());
     const QVariantMap port = portFor(target);
     Step from;
     bool again = false;
@@ -405,10 +532,9 @@ bool LinkJump::jump(const QVariantMap &target) {
         again = last.valid() && last.origin == from.origin && last.port == from.port && last.output == from.output && last.item == from.item;
     } else if (continuing()) {
         // No port to act on, and the last jump's node is the one shown: the key goes on with that jump's port.
-        from = m_memory.step;
         again = true;
     } else {
-        return jumpFromSelection();
+        return jumpFromNode(QString());
     }
     if (again)
         from = m_memory.step;
@@ -418,6 +544,11 @@ bool LinkJump::jump(const QVariantMap &target) {
     if (found.isEmpty()) {
         m_memory.step = {};
         return false;
+    }
+    // One place to go and the key pressed with no port: nothing to step through, so it is the node's links that are offered.
+    if (again && port.isEmpty() && found.size() == 1) {
+        m_memory.step = {};
+        return jumpFromNode(QString());
     }
     const int index = again ? (m_memory.step.index + 1) % int(found.size()) : 0;
     const QVariantMap at = found.at(index).toMap();
@@ -433,6 +564,8 @@ bool LinkJump::jump(const QVariantMap &target) {
 }
 
 bool LinkJump::back() {
+    if (busy())
+        return false;
     while (!m_memory.back.isEmpty()) {
         const Spot spot = m_memory.back.takeLast();
         if (navigate(spot)) {
@@ -451,7 +584,7 @@ void LinkJump::prune() {
     const qsizetype before = m_memory.back.size();
     m_memory.back.erase(std::remove_if(m_memory.back.begin(), m_memory.back.end(), [this](const Spot &spot) { return !exists(spot); }),
                         m_memory.back.end());
-    if (m_memory.step.valid() && !exists(m_memory.step.origin))
+    if (m_memory.step.valid() && (!exists(m_memory.step.origin) || !exists(m_memory.step.reached)))
         m_memory.step = {};
     if (m_memory.back.size() != before)
         emit historyChanged();
@@ -459,6 +592,7 @@ void LinkJump::prune() {
 
 void LinkJump::clear() {
     m_memory = {};
+    m_still = false;
     m_asked = {};
     emit historyChanged();
 }

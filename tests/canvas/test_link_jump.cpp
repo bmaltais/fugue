@@ -5,12 +5,16 @@
 // Seam: CanvasModel and its LinkJump with the real built-in node types and no window. The list and the keys are the window's;
 // the commands and menus are checked by test_menus.
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QUndoStack>
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
 #include "canvas/link_jump.h"
+#include "commands/command_registry.h"
+#include "menu/menu_commands.h"
 #include "engine/document.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
@@ -302,6 +306,224 @@ private slots:
         m_canvas->select({"join"});
         QVERIFY(!jumps().canJump({}));
         QVERIFY(!jumps().jump({}));
+    }
+
+    // A menu opened on a node by key (Shift+F10, the toolbar's "...") names the node and no port: the pointer's port is not its.
+    void aMenuTargetWithANodeAndNoPortIgnoresThePointerAndTheFocusedRow() {
+        jumps().setHovered(at("gen", "prompt"));
+        m_canvas->select({"enc"});
+        m_canvas->setItemFocus("enc", "references", 1);
+        QVERIFY(jumps().portFor({{"node", "save"}}).isEmpty());
+        QVERIFY(!jumps().canGo({{"node", "save"}}, false));
+        QVERIFY(!jumps().goFrom({{"node", "save"}}));
+        QVERIFY(selected() == QStringList{"enc"});
+        // The key on that target offers the node's own links, not the hovered port's source.
+        QSignalSpy asked(&jumps(), &LinkJump::choiceAsked);
+        QVERIFY(jumps().jump({{"node", "save"}})); // one link: at once
+        QCOMPARE(selected(), QStringList{"gen"});
+        QVERIFY(jumps().jump({{"node", "gen"}}));
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(nodesOf(asked.first().at(0).toList()), (QStringList{"prompt", "save"}));
+    }
+
+    // The walk of the key ends when the person selects: a click on the node again, or on another, starts afresh.
+    void aStepDoesNotOutliveTheSelection() {
+        QSignalSpy asked(&jumps(), &LinkJump::choiceAsked);
+        jumps().setHovered(at("prompt", "text", true));
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"gen"});
+        m_canvas->select({"prompt"}); // the person selects the node the walk started from
+        jumps().setHovered({});
+        QVERIFY(jumps().jump({})); // no port: the node's links are offered, not the walk's next target
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(selected(), QStringList{"prompt"});
+        // One link: the walk had one place; reselecting the node and pressing the key lists its links again.
+        QVERIFY(jumps().jump(at("gen", "prompt")));
+        QCOMPARE(selected(), QStringList{"prompt"});
+        QVERIFY(jumps().jump({})); // nothing to step through: the node's links
+        QCOMPARE(asked.count(), 2);
+        m_canvas->select({"gen"});
+        m_canvas->select({"prompt"});
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(asked.count(), 3);
+        // A step whose node is gone ends too.
+        QVERIFY(jumps().jump(at("prompt", "text", true)));
+        const QString reached = selected().first();
+        m_canvas->select({reached});
+        m_canvas->deleteSelection();
+        QVERIFY(!jumps().canJump({}));
+    }
+
+    // The view moved under the still pointer: the port now under it is not the person's, so the key goes on with the walk.
+    void aStillPointerKeepsTheWalksPort() {
+        jumps().setHovered(at("prompt", "text", true));
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"gen"});
+        jumps().setHovered(at("gen", "prompt")); // a socket slid under the pointer
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"join2"}); // the next target of prompt.text, not prompt (gen.prompt's source)
+        jumps().pointerMoved(); // a real move
+        jumps().setHovered(at("join2", "a"));
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"prompt"});
+    }
+
+    void titlesFollowTheLayoutOfTheLevelAndSameTitlesAreToldApart() {
+        const QString card = makeGroupOfGen();
+        Document whole = m_canvas->document();
+        const QString group = whole.graph.nodes.value(card).type;
+        QJsonObject groups = whole.layout.value("groups").toObject();
+        QJsonObject level = groups.value(group).toObject();
+        QJsonObject nodes = level.value("nodes").toObject();
+        QJsonObject gen = nodes.value("gen").toObject();
+        gen.insert("title", "My sampler");
+        nodes.insert("gen", gen);
+        level.insert("nodes", nodes);
+        groups.insert(group, level);
+        whole.layout.insert("groups", groups);
+        QJsonObject top = whole.layout.value("nodes").toObject();
+        for (const char *id : {"join", "join2"})
+            top.insert(id, [&] { QJsonObject o = top.value(id).toObject(); o.insert("title", "Cat"); return o; }());
+        whole.layout.insert("nodes", top);
+        m_canvas->commitWhole(whole, "titles");
+        const QString input = m_canvas->document().groups.value(group).inputs.first().name;
+        const QVariantList in = jumps().destinations(at(card, input));
+        QCOMPARE(in.at(1).toMap().value("title").toString(), QStringLiteral("My sampler"));
+        QVERIFY(in.at(1).toMap().value("text").toString().startsWith("My sampler"));
+        // Two nodes of one title in one list carry their ids.
+        const QVariantList out = jumps().destinations(at("prompt", "text", true));
+        QStringList words;
+        for (const QVariant &d : out)
+            words << d.toMap().value("text").toString();
+        QVERIFY2(words.contains("Cat (join) \u203a A") && words.contains("Cat (join2) \u203a A"), qPrintable(words.join("|")));
+    }
+
+    void aPinThatAModelPickMadeGivesWayToRunOn() {
+        Document whole = m_canvas->document();
+        whole.graph.runOn = "local";
+        whole.graph.nodes["join"].provider = "gx10";
+        whole.graph.nodes["join2"].provider = "gx10";
+        QJsonObject nodes = whole.layout.value("nodes").toObject();
+        QJsonObject join = nodes.value("join").toObject();
+        join.insert("host_pin", QJsonObject{{"host", "gx10"}}); // join's pin was made by a pick: automatic
+        nodes.insert("join", join);
+        whole.layout.insert("nodes", nodes);
+        m_canvas->commitWhole(whole, "pins");
+        QMap<QString, QString> pins;
+        for (const QVariant &d : jumps().destinations(at("prompt", "text", true)))
+            pins.insert(d.toMap().value("node").toString(), d.toMap().value("pin").toString());
+        QCOMPARE(pins.value("join2"), QStringLiteral("gx10")); // its own, chosen
+        QCOMPARE(pins.value("join"), QStringLiteral("local")); // gives way to Run on
+    }
+
+    void aJumpIsIgnoredWhileAGestureIsOn() {
+        const QByteArray before = saved();
+        const int steps = m_canvas->undoStack()->count();
+        m_canvas->beginLinkDrag("prompt", "text", true);
+        QVERIFY(!m_canvas->linkDrag().isEmpty());
+        QVERIFY(!jumps().canJump(at("gen", "prompt")));
+        QVERIFY(!jumps().jump(at("gen", "prompt")));
+        QVERIFY(!jumps().goFrom(at("gen", "prompt")));
+        QVERIFY(!jumps().back());
+        QVERIFY(!m_canvas->linkDrag().isEmpty()); // the drag was not ended by the key
+        m_canvas->endLinkDrag();
+        QCOMPARE(m_canvas->undoStack()->count(), steps);
+        QCOMPARE(saved(), before);
+        QVERIFY(jumps().jump(at("gen", "prompt")));
+    }
+
+    // Jumps and undo: an edit and its undo leave the history; an undo that brings a deleted node back does not make it a place again.
+    void undoLeavesTheHistoryAlone() {
+        QVERIFY(jumps().jump(at("gen", "prompt")));
+        QCOMPARE(jumps().depth(), 1);
+        Document whole = m_canvas->document();
+        whole.graph.nodes["save"].inputs.insert("name", InputValue::literal("other"));
+        m_canvas->commitWhole(whole, "name");
+        QCOMPARE(jumps().depth(), 1);
+        m_canvas->undo();
+        QCOMPARE(jumps().depth(), 1);
+        QVERIFY(jumps().back());
+        QCOMPARE(selected(), QStringList{"gen"});
+        // The place was deleted, then restored by undo: not a place any more (a node that was away is not the one it was).
+        QVERIFY(jumps().jump(at("gen", "prompt")));
+        m_canvas->select({"gen"});
+        m_canvas->deleteSelection();
+        QCOMPARE(jumps().depth(), 0);
+        m_canvas->undo();
+        QVERIFY(m_canvas->document().graph.nodes.contains("gen"));
+        QCOMPARE(jumps().depth(), 0);
+        QVERIFY(!jumps().back());
+    }
+
+    // Out of a group, the other end is in reading order on the outer level, an item of a list says which, and a face output
+    // without a label of its own is named as the inner port is.
+    void crossingOutOfAGroupKeepsReadingOrderItemWordsAndLabels() {
+        const QString card = makeGroupOfGen();
+        Document whole = m_canvas->document();
+        const QString output = whole.groups.value(whole.graph.nodes.value(card).type).outputs.first().name;
+        QVERIFY(whole.groups.value(whole.graph.nodes.value(card).type).outputs.first().label.isEmpty());
+        Node save2 = whole.graph.nodes.value("save");
+        save2.mode = NodeMode::Normal;
+        save2.inputs.insert("image", InputValue::link({card, output}));
+        whole.graph.nodes.insert("save2", save2);
+        whole.graph.nodes["enc"].inputs.insert("references", InputValue::list({InputValue::link({card, output}), InputValue::link({card, output})}));
+        QJsonObject nodes = whole.layout.value("nodes").toObject();
+        nodes.insert("save2", QJsonObject{{"pos", QJsonArray{640, -100}}});
+        whole.layout.insert("nodes", nodes);
+        m_canvas->commitWhole(whole, "more feeds");
+        QVERIFY(m_canvas->groups()->enterGroup(card));
+        const QVariantList out = jumps().destinations(at("gen", "image", true));
+        QCOMPARE(nodesOf(out), (QStringList{"save2", "save", "enc", "enc"})); // by place on the outer level, not by id
+        const QString first = out.at(2).toMap().value("text").toString(), second = out.at(3).toMap().value("text").toString();
+        QVERIFY2(first != second, qPrintable(first + " | " + second));
+        QVERIFY(first.contains("1") && second.contains("2"));
+        // The card's output as a source, named as the inner port is named.
+        QVERIFY(m_canvas->groups()->leaveGroup());
+        const QString text = jumps().destinations(at("save", "image")).first().toMap().value("text").toString();
+        QVERIFY2(text.endsWith("\u203a Image"), qPrintable(text));
+    }
+
+    // A group in a group: a port two levels down leads out through both faces, and a jump leaves both groups.
+    void aNestedGroupIsCrossedThroughEachFace() {
+        const QString outer = makeGroupOfGen();
+        QVERIFY(m_canvas->groups()->enterGroup(outer));
+        m_canvas->select({"gen"});
+        const QString inner = m_canvas->groups()->makeGroup(false);
+        QVERIFY2(!inner.isEmpty(), qPrintable(m_canvas->groups()->problem()));
+        QVERIFY(m_canvas->groups()->enterGroup(inner));
+        QCOMPARE(m_canvas->scope(), (QStringList{outer, inner}));
+        const QVariantList in = jumps().destinations(at("gen", "prompt"));
+        QCOMPARE(nodesOf(in), QStringList{"prompt"});
+        QCOMPARE(in.first().toMap().value("scope").toStringList(), QStringList());
+        QCOMPARE(nodesOf(jumps().destinations(at("gen", "image", true))), QStringList{"save"});
+        QVERIFY(jumps().jump(at("gen", "prompt")));
+        QVERIFY(m_canvas->scope().isEmpty());
+        QCOMPARE(selected(), QStringList{"prompt"});
+        // Back goes in again, two levels, to the node.
+        QVERIFY(jumps().back());
+        QCOMPARE(m_canvas->scope(), (QStringList{outer, inner}));
+        QCOMPARE(selected(), QStringList{"gen"});
+        // Inwards from the top: the outer card's input leads into the first group, one face at a time.
+        QVERIFY(m_canvas->groups()->leaveGroup());
+        QVERIFY(m_canvas->groups()->leaveGroup());
+        const QString input = m_canvas->document().groups.value(m_canvas->document().graph.nodes.value(outer).type).inputs.first().name;
+        const QVariantList into = jumps().destinations(at(outer, input));
+        QCOMPARE(into.last().toMap().value("scope").toStringList(), QStringList{outer});
+        QCOMPARE(into.last().toMap().value("node").toString(), inner);
+    }
+
+    // The user's own J on another command in the Graph's context wins, and Fugue says so with its other keymap problems.
+    void aUserKeyOnJIsAKeymapProblemNotASilentLoss() {
+        fugue::CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        fugue::registerMenuCommands(registry);
+        registry.setContextActive("canvas", true);
+        QVERIFY2(registry.problems().isEmpty(), qPrintable(registry.problems().join('\n')));
+        registry.applyKeymap(R"({"add": [{"command": "node.pin", "key": "J"}]})");
+        QVERIFY(registry.keys("node.pin").contains("J"));
+        QStringList problems = registry.problems();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY(problems.first().contains("port.jump") && problems.first().contains("node.pin"));
     }
 
     // --- across a group's face ---

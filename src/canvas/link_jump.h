@@ -20,7 +20,9 @@
 
 #include "engine/document.h"
 
+#include <QJsonObject>
 #include <QList>
+#include <QPointF>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -72,6 +74,8 @@ public:
 
     // The port a command acts on: the context menu's target when it names a port ({node, port, output, item?}), else the
     // hovered port, else the focused row of a list input; empty when there is none.
+    // A target that names a node without a port (a menu opened on the node by key, the selection toolbar's "…") never falls
+    // through to the pointer or the row: it names the node, and there is no port.
     Q_INVOKABLE QVariantMap portFor(const QVariantMap &target) const;
     // Where the port of the level shown leads, in the order the key steps through them: [{node, port, output, item, scope,
     // title, text, detail, pin, place, crossing}]. `crossing` is "into" or "out of" a group, else empty; `detail` says it;
@@ -95,6 +99,9 @@ public:
     // Back to the node the last jump came from; the one before it next. A node deleted since is skipped. False when there
     // is none.
     Q_INVOKABLE bool back();
+    // The window says the pointer moved (a real move, not the view moving under it): until it does, the port under it is not
+    // asked after a jump, since the jump moved the view and another port may lie under the still pointer.
+    Q_INVOKABLE void pointerMoved() { m_still = false; }
     // Forgets the history (a new document does, with documentReplaced).
     void clear();
     // Hands the history over (a tab keeps it while another is shown) and starts an empty one; setMemory() takes it back.
@@ -119,6 +126,7 @@ private:
     bool exists(const Spot &spot) const;
     Spot spotOf(const QStringList &scope, const QString &id) const;
     QVariantList destinationsAt(const QStringList &scope, const QString &node, const QString &port, bool output, int item) const;
+    QVariantList rawAt(const QStringList &scope, const QString &node, const QString &port, bool output, int item) const;
     QVariantMap destination(const QStringList &scope, const QString &node, const QString &port, bool output, int item,
                             const QString &crossing) const;
     QString titleOf(const QStringList &scope, const QString &node) const;
@@ -129,14 +137,23 @@ private:
     // The last key jump's node is the one selected and shown, so the key goes on with its port.
     bool continuing() const;
     // Every link of the one selected node, as destinations (inputs first, then outputs): the key with no port to act on.
-    QVariantList nodeDestinations() const;
-    bool jumpFromSelection();
+    QVariantList nodeDestinations(const QString &node) const;
+    // The key with no port: the links of `node`, else of the one selected node.
+    bool jumpFromNode(const QString &named);
+    // A mouse gesture is on (a link drag, a move, a resize): a jump would end it as an edit, so the keys do nothing.
+    bool busy() const;
+    QVariantList finish(QVariantList list) const;
+    QPointF placeOf(const QStringList &scope, const QString &id) const;
+    QJsonObject layoutOf(const QStringList &scope) const;
+    QString itemWords(const QStringList &scope, const QString &node, const QString &input, int item) const;
     void remember(const Spot &spot);
     void prune();
 
     CanvasModel *m_canvas;
     QVariantMap m_hovered;
     Memory m_memory;
+    bool m_navigating = false; // a jump is changing the selection: not the person's
+    bool m_still = false;      // the view moved since the pointer did
     // The port a choice was asked for, and the destinations offered.
     Step m_asked;
 };

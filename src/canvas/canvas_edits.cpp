@@ -843,7 +843,8 @@ bool CanvasModel::alignSelection(const QString &mode) {
     for (const QString &id : selectedIds())
         if (const int r = rowOf(id); r >= 0)
             boxes.append({id, nodeRect(id), m_rows[size_t(r)].pinned});
-    const QHash<QString, QPointF> moves = align::arrange(boxes, mode);
+    // A gap the workflow sets is the one Distribute uses; unset, it spreads the nodes over the span they have.
+    const QHash<QString, QPointF> moves = align::arrange(boxes, mode, arrangeGapIsSet() ? arrangeGap() : 0);
     if (moves.isEmpty())
         return false;
     Document document = this->scopeDocument();
