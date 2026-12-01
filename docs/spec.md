@@ -6279,6 +6279,11 @@ Tests: `tests/canvas/test_viewport_model.cpp` (`aNewPhotoResetsTheCamera`), `tes
 (`theCloudOfANewPhotoResetsTheViewport`), `tests/nodes/test_view_3d.cpp`, `tests/engine/test_scheduler_providers.cpp`. Prior art:
 Crop's `source` (12.7); the GaussianViewer kept one camera per node whatever arrived.
 
+**Known limits of the photo binding.** Undoing twice after a reset gives an older camera with the older photo in `source`: the face shows it,
+the next run of another photo draws that photo's own view and resets again. Two first runs queued one behind the other: the second photo is
+drawn with the starting camera and then the face resets. `effectiveInputs` is not applied to a job linked with the one before it; the 3D
+View does not link today, a kernel that does must apply it.
+
 **The maths** (`engine/view_camera.h`, plain C++17, the one implementation: the viewport draws with it and the node's
 render must too). The photo's camera is a pinhole at the origin in OpenCV's axes (x right, y down, z forward), with
 focal lengths `fx`, `fy` and principal point `cx`, `cy` in pixels of the photo (a pixel's centre is a whole number). The
