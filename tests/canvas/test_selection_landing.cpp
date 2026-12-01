@@ -454,6 +454,21 @@ private slots:
         QVERIFY(v.refused.isEmpty());
     }
 
+    // The view answers a landing at once (a rectangle gives way to the painted selection, Ctrl+Z takes it back): no one's edit either.
+    void whatTheViewDoesAboutALandingDoesNotForgetIt() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.selection.setRectangle(QRectF(10, 10, 60, 60));
+        connect(&v.landing, &SelectionLanding::landed, &v.selection, [&] { v.selection.setRectangle({}); });
+        v.landing.expect("run", "replace", area());
+        made(columns(20, 60));
+        QCOMPARE(v.landed, 1);
+        QVERIFY(v.selection.rectangle().isEmpty()); // the view did it
+        QVERIFY(v.landing.resultShown());
+        QCOMPARE(v.landing.resultArea(), area());
+        v.selection.setRectangle(QRectF(10, 10, 60, 60)); // the person's next rectangle is an edit
+        QVERIFY(!v.landing.resultShown());
+    }
+
     void theWholePictureAndAnAreaAreBothRememberedAndTheLastLandingWins() {
         View v(m_rig->actions.get(), m_canvas);
         v.landing.expect("run", "replace"); // no area: the whole picture

@@ -214,13 +214,14 @@ void SelectionLanding::settle() {
     const bool changed = *next != area.pixels();
     if (changed)
         m_selection->combine(found.value(), mode);
-    // After its own edit, which is no one else's: what is shown is this run's result, made in the area it looked in.
+    const bool nothingLeft = changed && m_selection->isEmpty();
+    emit landed(changed);
+    // After its own edit and what the view does about it (the rectangle gives way to the painted selection), which are no one else's: what is
+    // shown is this run's result, made in the area it looked in.
     if (m_shown != lookedIn) {
         m_shown = lookedIn;
         emit resultChanged();
     }
-    const bool nothingLeft = changed && m_selection->isEmpty();
-    emit landed(changed);
     if (nothingLeft)
         emit said(tr("Nothing is left selected. Undo brings the selection back."), false);
     else if (moved)
