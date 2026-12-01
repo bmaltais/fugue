@@ -15,6 +15,9 @@
 #include <QSet>
 #include <QTimeZone>
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #include "engine/canonical.h"
@@ -53,6 +56,29 @@ bool hardLink(const QString &from, const QString &to) {
 Error storeError(const QString &message) {
     return makeError(QStringLiteral("internal"), message);
 }
+
+// The short lock of a key record's change, held for one read-and-write (the store's records.lock, beside the keys): two runs that make
+// the same key (each missed it before the other stored) or use it at once each add their own use, and neither may write over the other's.
+// It blocks: every holder is quick. Nothing else is taken while it is held but the record's own files.
+class RecordGuard {
+public:
+    explicit RecordGuard(const QString &root) {
+        QDir().mkpath(root);
+        m_fd = ::open(QFile::encodeName(root + QStringLiteral("/records.lock")).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (m_fd >= 0)
+            while (::flock(m_fd, LOCK_EX) != 0 && errno == EINTR) {
+            }
+    }
+    ~RecordGuard() {
+        if (m_fd >= 0)
+            ::close(m_fd);
+    }
+    RecordGuard(const RecordGuard &) = delete;
+    RecordGuard &operator=(const RecordGuard &) = delete;
+
+private:
+    int m_fd = -1;
+};
 
 } // namespace
 
@@ -345,8 +371,19 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
         record.outputs.insert(it.key(), tagged);
         placed.insert(it.key(), converted.value());
     }
-    if (!write(record))
-        return storeError(QStringLiteral("Cannot write the cache record %1.").arg(keyPath(key)));
+    {
+        // Another run that made the same key meanwhile has its use in the record already: it stays.
+        const RecordGuard guard(m_root);
+        if (const std::optional<Record> there = read(key)) {
+            QList<UsedBy> uses = there->usedBy;
+            for (const UsedBy &use : std::as_const(record.usedBy))
+                if (!uses.contains(use))
+                    uses.append(use);
+            record.usedBy = uses;
+        }
+        if (!write(record))
+            return storeError(QStringLiteral("Cannot write the cache record %1.").arg(keyPath(key)));
+    }
     // Made with a host's file that has turned out not to be the workflow's (#814): not kept. Checked after the write, so a drop under way
     // either sees this record or wrote its tombstone before this check.
     if (std::any_of(madeWith.cbegin(), madeWith.cend(), [this](const QString &mark) { return isDropped(mark); }))
@@ -427,10 +464,23 @@ std::optional<Values> ResultCache::lookup(const QString &key, const UsedBy &by, 
         removeUnlessFrozen(key); // a frozen one's file may be away for a while (a drive not mounted)
         return std::nullopt;
     }
-    record->lastUsed = now();
-    if (!record->usedBy.contains(by))
-        record->usedBy.append(by);
-    write(*record);
+    if (m_options.beforeLookupWrite)
+        m_options.beforeLookupWrite(key);
+    {
+        // The record as it is now, not as it was read: another run may have added its use since.
+        const RecordGuard guard(m_root);
+        const std::optional<Record> there = read(key);
+        Record changed = there ? *there : *record;
+        changed.lastUsed = now();
+        if (!changed.usedBy.contains(by))
+            changed.usedBy.append(by);
+        write(changed);
+        record = changed;
+    }
+    // A drop of the host files that made it, under way between the read and the write, wrote its tombstone before it looked for
+    // records: this one is not kept, as store() does (the result in hand was served, as it was resolved).
+    if (std::any_of(record->madeWith.cbegin(), record->madeWith.cend(), [this](const QString &mark) { return isDropped(mark); }))
+        removeUnlessFrozen(key);
     return outputs;
 }
 

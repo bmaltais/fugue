@@ -382,6 +382,50 @@ private slots:
         QVERIFY(!QFile::exists(w.cache->evictDuePath()));
     }
 
+    // Two runs that missed the same key both store it: the second write must keep the first one's use, or `cache clear --workflow` of
+    // the second would remove what the first still uses.
+    void twoRunsThatStoreTheSameKeyBothKeepTheirUse() {
+        World w = world();
+        storeData(w, key(1), "a", "same-bytes", "/w/a.fugue");
+        storeData(w, key(1), "b", "same-bytes", "/w/b.fugue"); // missed it before the first had stored
+        const std::optional<CacheEntry> entry = w.cache->entryOf(key(1));
+        QVERIFY(entry);
+        QCOMPARE(entry->usedBy.size(), 2);
+        QVERIFY(w.cache->clear("/w/b.fugue").contains(key(1)) == false); // A's use keeps it
+        QVERIFY(w.cache->contains(key(1)));
+        QCOMPARE(w.cache->clear("/w/a.fugue"), QStringList{key(1)});
+    }
+
+    // A lookup writes its use back on the record as it is when it writes, not as it read it: another run's use, added between,
+    // stays.
+    void aLookupKeepsTheUseAnotherRunAddedMeanwhile() {
+        World w = world();
+        storeData(w, key(1), "a", "same-bytes", "/w/a.fugue");
+        ResultCache::Options options;
+        options.limitBytes = ResultCache::defaultLimit;
+        options.clock = [this] { return m_now; };
+        ResultCache other(w.root, options);
+        options.beforeLookupWrite = [&](const QString &) { QVERIFY(other.lookup(key(1), UsedBy{"/w/c.fugue", "c"}, *w.hashes).has_value()); };
+        ResultCache first(w.root, options);
+        QVERIFY(first.lookup(key(1), UsedBy{"/w/b.fugue", "b"}, *w.hashes).has_value());
+        QCOMPARE(w.cache->entryOf(key(1))->usedBy.size(), 3); // a, c (written between) and b
+    }
+
+    // The drop of host files writes its tombstone before it looks for records: a lookup whose write comes after the look
+    // would put the record back. It does not keep one made with a dropped mark, as store() does.
+    void aLookupDoesNotKeepARecordDroppedBetweenItsReadAndWrite() {
+        World w = world();
+        const auto stored = w.cache->store(key(1), "fugue/fake", dataOutput(w, "a", "same-bytes"), w.nodes + "/a", UsedBy{"/w/a.fugue", "a"},
+                                           *w.hashes, {"host-file-mark"});
+        QVERIFY(stored.ok());
+        ResultCache::Options options;
+        options.clock = [this] { return m_now; };
+        options.beforeLookupWrite = [&](const QString &) { QCOMPARE(w.cache->dropMadeWith("host-file-mark").keys, QStringList{key(1)}); };
+        ResultCache looker(w.root, options);
+        QVERIFY(looker.lookup(key(1), UsedBy{"/w/b.fugue", "b"}, *w.hashes).has_value()); // served: its files were there when it looked
+        QVERIFY(!w.cache->contains(key(1)));
+    }
+
     // The marker of an eviction left for later goes wherever the store is brought under its limit: an eviction (the cleaning of
     // 10.6 calls it), a clear, garbage collection; and stays while the store is over.
     void theEvictionMarkerGoesWhereverTheStoreComesUnderItsLimit() {

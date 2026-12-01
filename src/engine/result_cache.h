@@ -98,6 +98,9 @@ public:
         // For a test: called just before a file is moved into blobs/ as a new blob, so it can make another
         // store's blob appear at that moment.
         std::function<void(const QString &blob)> beforeBlobMove;
+        // For a test: called in lookup() after the record was read and its files found, before its use is written back, so another run
+        // (or a drop of host files) can act in that gap.
+        std::function<void(const QString &key)> beforeLookupWrite;
     };
 
     // $XDG_CACHE_HOME/fugue/results (~/.cache/fugue/results).
