@@ -4185,7 +4185,7 @@ and the `?` overlay marks each one.
 | `run.start-first` | Run, ahead of the queue | Ctrl+Shift+Enter | same |
 | `run.to-here` | Run to the selected node | Shift+Enter | added |
 | `run.from-here` | Run from the selected node | none | added |
-| `run.cancel` | Cancel the run | Ctrl+Alt+Enter, Escape while running (Escape cancels first, then leaves a group) | Escape added |
+| `run.cancel` | Cancel the run that goes, whichever surface started it (the App view's or the graph's); with none going, the waiting one of the view the tab shows. On while a run of the graph waits or goes | Ctrl+Alt+Enter, Escape while running (Escape cancels first, then leaves a group) | Escape added |
 | `file.new` | New workflow | Ctrl+N | added |
 | `file.open` | Open | Ctrl+O | same |
 | `file.save` | Save | Ctrl+S | same |
@@ -4646,10 +4646,13 @@ and the window keeps its item budget.
   `~/.local/state/fugue/side-panels.json`; a window starts with what it closed with.
   **What the body is** is one fact (`apps/window_view.h`, `WindowView`, `App.windowView`): the graph, the App page, No app yet, the library, or the
   areas of a split. What acts on the graph or the app asks it whether that is on screen: the `canvas` context (so a covered graph takes no
-  key), Run and Run first (off under the library and No app yet), Run to and from here, Paste, undo (off under the library), a node, a model or a
-  picture sent from a panel and a dropped picture (the library or No app yet goes and the graph is shown first; a dropped workflow opens
-  as itself), the app builder (it opens over the tab's own view, and its pick and Show node bring the graph), Escape (`view.back`), the
-  panels and the bar. A tab asked for, the covered one too (its tab, its row in Workflows, its file opened again), and a split close the
+  key), Run and Run first (off under the library and No app yet), Run to and from here, Paste, undo and redo (any step where the Graph or a
+  Canvas area shows; on the App page, No app yet and a split with neither, only a step that changes the `app` block; none under the library; the
+  Canvas view's own undo works over every body), a node, a model or a picture sent from a panel and a dropped picture (the library, the shelf of an
+  empty tab or No app yet goes and the graph is shown first, laid out, and the node lands in the middle of its view), the app builder (it opens
+  over the tab's own view, its pick and Show node bring the graph, and it comes back from the pick over the view it came from), Escape
+  (`view.back`), the panels and the bar. **A drop** is aimed only where the graph is seen under the pointer: else no node is under it, so a
+  picture becomes a node of its own and a dropped workflow, a Fugue output too, opens as itself. The App page's pictures and a Canvas area's come before the window's own drop. A tab asked for, the covered one too (its tab, its row in Workflows, its file opened again), and a split close the
   library; another tab closing does not.
   The sides are the window's, left and right: the graph never mirrors, and neither does the side. The left bar is at the start edge and mirrors.
 - **Node library** (`NodeLibraryPanel.qml`, `search/node_library.h`): a search field over every node
@@ -5113,7 +5116,8 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   the template has one. An app opens on its sample, so Run works at once; a picture from elsewhere is copied into the inputs folder as Load Image takes one (the same
   bytes are one file). Ctrl+V (and Edit > Paste) with a picture on the clipboard puts it into the focused picture input,
   else the form's first, in the full window's App view and in an app's own window (a focused text field keeps Ctrl+V for
-  text); a picture dropped anywhere on the page goes to the same input. *mask*: Paint mask opens the mask editor (14.4) over the form's first picture input, "Painted" or
+  text); pictures dropped anywhere on the page go to the same input, a field's own well first, and anything else dropped (a workflow) opens as itself.
+  In a panel too narrow for both (large text at the window's least width) the folder button stands under the dropdown, whose cut name is its tooltip. *mask*: Paint mask opens the mask editor (14.4) over the form's first picture input, "Painted" or
   "None", Clear; with no picture chosen it says so. *model*: the model menu of a node's picker (the providers' models, the
   files in the model folders with the Recommended one marked, #370, the catalog's models under Download, which asks first
   with the license, size, source and folder and fetches through the window's one download line); a file whose hash is not
@@ -5122,7 +5126,7 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   included, and Ctrl+Shift+Enter, Run ahead of the queue, with it.
 - **Run** binds the form's values into a copy of the workflow (`bindApp`, 4.9) and queues it through RunService like any run:
   one queue, one GPU, the Queue area lists it, `fugue runs` sees it. The tab's document and file are never changed. Ctrl+Enter
-  (also ahead of the queue) and Ctrl+Alt+Enter act on the app while it is shown and on the graph otherwise. The app owns no
+  (also ahead of the queue) acts on the app while it is shown and on the graph otherwise; the page's Cancel ends its run (Ctrl+Alt+Enter: `run.cancel`, 12.5). The app owns no
   outputs: a run's results are the existing run history's, which the takes strip reads back (above).
 - **Open in Graph** (**This graph** in the left bar, 12.14; `view.show-graph`) switches this tab to the graph, the same workflow as an ordinary tab: the whole window, as for any
   workflow (window bar, tabs, the graph's header and its menus, the side panels), with the nodes fitted in the canvas as it is
@@ -5133,7 +5137,7 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   button, Make an app from this graph, which runs `app.make`, Ctrl+Alt+M); an empty tab, nothing (This app is off; This graph is Start blank). The
   key `view.toggle-app` (Ctrl+Alt+A, Window > App view, checked while the App view is shown, Graph > View > App view) does exactly what the
   other of This app and This graph would: from the library it goes back to the tab, an empty tab flips between the library and its blank
-  graph. In a split window the areas trade their views (`Workspace::toggleApp`), also on a plain graph, whose App area shows No app yet: no builder opens. Undo and redo of the app block are followed at once. The choice is per tab and kept for the session; a tab opens in the view its
+  graph. In a split window the areas trade their views (`Workspace::toggleApp`), also on a plain graph, whose App area shows No app yet: no builder opens. Undo and redo of the app block are followed at once. The view runs its own copy of the workflow, taken again before each run and while the form is on screen, however the workflow was edited (an undo from anywhere, the Graph beside it, a Save As): typed values stay, and the form is made again only when something it shows changed. A split leaves No app yet, in every tab. The choice is per tab and kept for the session; a tab opens in the view its
   `defaultView` names. A run started from the App view does not paint its results on the graph's nodes. The window bar has no App | Graph switch (removed 2026-12-01).
 - **The apps shelf** (#388, `apps/app_shelf.h`, `AppsHome.qml`, `AppsDialog.qml`). Fugue has no start screen; a window with nothing
   open (the shown tab is empty, untitled and unsaved: also a new tab made over an app) shows the shelf in the canvas's place, and File > All apps… (`app.show-all`, Ctrl+Shift+A, also Fugue's mark at the window bar's start and Apps in the left bar) shows it
@@ -5254,7 +5258,8 @@ canvas model's `appBuilder`); `apps/AppBuilderDialog.qml` only draws it.
   is outlined, a click on an input row adds it (a second click takes it out), a click on a Save or Preview node adds its result as an
   output (a second takes it out), a click on any other node says in the banner that it has no result; what the draft already has is
   outlined in the accent. The wheel and the middle button still pan and zoom the canvas. **Done** in the banner or Escape ends picking
-  and the dialog comes back (from the App view the window goes to the graph for the picking and back after). **Add an input…** lists
+  and the dialog comes back over the view the picking started from (the App view or the graph), also when the person went to the library or
+  No app yet meanwhile. **Add an input…** lists
   every unlinked value input of the workflow (node title, then the input) and **Add an output…** every Save and Preview node. An input
   that is linked, only takes a connection (an image wire), or is in the app already is refused in one sentence.
 - **Checking.** `problems` (the red line above the buttons) says in words what Apply refuses: no title, nothing to show, no output
