@@ -2427,6 +2427,8 @@
   "Edit the node's text in a larger window": "Edit the node's text in a larger window",
   "From %1 · %2, as it made it in its last run. Take the link out to type here.": "From %1 · %2, as it made it in its last run. Take the link out to type here.",
   "Go to source": "Go to source",
+  "%1 → %2": "%1 → %2",
+  "%1 ← %2": "%1 ← %2",
   "%1 › %2": "%1 › %2",
   "Inside the group": "Inside the group",
   "Outside the group": "Outside the group",

@@ -4312,7 +4312,8 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
     and Go to target (an output); the node at the other end is selected and brought into view. Several targets are a short list
     of "node > input" in reading order, with "Inside the group" or "Outside the group" for a jump across a group's face and where
     each runs when they do not all run in one place. `J` does it for the port under the pointer (or the focused list row) and,
-    pressed again, steps to the next target; `Shift+J` goes back to the node the jump came from. A group card's exposed port
+    pressed again, steps to the next target; with no port pointed at and one node selected, `J` lists that node's links; `Shift+J`
+    goes back to the node the jump came from. A group card's exposed port
     leads to its link's other end and into the inner node it feeds; an exposed port inside leads out to the card's link. A reroute
     point is not a stop, a muted or bypassed node is a target, a port with no link offers nothing. The history is per tab, empty
     for a new document, loses a deleted node, and a jump is never an edit (no undo step, nothing saved).

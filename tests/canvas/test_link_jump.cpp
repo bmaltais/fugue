@@ -269,6 +269,41 @@ private slots:
         QCOMPARE(m_canvas->document().toJson().value("graph"), Document::load(before).value().toJson().value("graph"));
     }
 
+    // The keyboard's way in: one node selected and no port to act on offers every link of the node in one list.
+    void aSelectedNodeOffersItsLinksWhenNoPortIsPointedAt() {
+        QSignalSpy asked(&jumps(), &LinkJump::choiceAsked);
+        QVERIFY(!jumps().canJump({}));
+        QVERIFY(!jumps().jump({}));
+        m_canvas->select({"gen", "save"}); // two nodes: no one to offer links for
+        QVERIFY(!jumps().canJump({}));
+        m_canvas->select({"gen"});
+        QVERIFY(jumps().canJump({}));
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(asked.count(), 1);
+        const QVariantList offered = asked.first().at(0).toList();
+        // The inputs first (the source), then the outputs (the target), each saying which port it is.
+        QCOMPARE(nodesOf(offered), (QStringList{"prompt", "save"}));
+        QVERIFY(offered.at(0).toMap().value("text").toString().contains("\u2190"));
+        QVERIFY(offered.at(1).toMap().value("text").toString().contains("\u2192"));
+        QCOMPARE(selected(), QStringList{"gen"}); // nothing until one is picked
+        QVERIFY(jumps().goTo(offered.at(1).toMap()));
+        QCOMPARE(selected(), QStringList{"save"});
+        QVERIFY(jumps().back());
+        QCOMPARE(selected(), QStringList{"gen"});
+        // One link: no list.
+        m_canvas->select({"save"});
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(selected(), QStringList{"gen"});
+        // A node with no link has nothing.
+        Document whole = m_canvas->document();
+        whole.graph.nodes["join"].inputs.clear();
+        m_canvas->commitWhole(whole, "unlink");
+        m_canvas->select({"join"});
+        QVERIFY(!jumps().canJump({}));
+        QVERIFY(!jumps().jump({}));
+    }
+
     // --- across a group's face ---
 
     void aGroupCardsPortGoesOutAndIntoTheGroup() {

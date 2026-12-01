@@ -81,12 +81,14 @@ public:
     Q_INVOKABLE QVariantList destinations(const QVariantMap &port) const;
     // Whether the command can act: the port resolved from `target` is an output (`output`) or an input and leads somewhere.
     Q_INVOKABLE bool canGo(const QVariantMap &target, bool output) const;
-    // Whether the key can act: a port that leads somewhere, or no port and the last jump's node shown (the key goes on).
+    // Whether the key can act: a port that leads somewhere; else the last jump's node shown (the key goes on); else one selected
+    // node with a link (the keyboard's way in: jump() offers its links in one list).
     Q_INVOKABLE bool canJump(const QVariantMap &target) const;
     // The "Go to source" and "Go to target" commands: one destination is gone to at once, several are asked for with
     // choiceAsked. False when there is none.
     Q_INVOKABLE bool goFrom(const QVariantMap &target);
-    // The key: the first destination, or on the same port again the next one. False when there is none.
+    // The key: the first destination, or on the same port again the next one; with no port to act on, the selected node's links
+    // as a list (see canJump). False when there is none.
     Q_INVOKABLE bool jump(const QVariantMap &target);
     // Goes to a destination the window offered (a choice made), as a jump from the port the choice was asked for.
     Q_INVOKABLE bool goTo(const QVariantMap &destination);
@@ -124,6 +126,11 @@ private:
     QString pinOf(const QStringList &scope, const QString &node) const;
     // Shows the node: the levels left and entered, then CanvasModel::reveal. False when it is not there.
     bool navigate(const Spot &spot);
+    // The last key jump's node is the one selected and shown, so the key goes on with its port.
+    bool continuing() const;
+    // Every link of the one selected node, as destinations (inputs first, then outputs): the key with no port to act on.
+    QVariantList nodeDestinations() const;
+    bool jumpFromSelection();
     void remember(const Spot &spot);
     void prune();
 

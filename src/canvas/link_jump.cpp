@@ -291,8 +291,39 @@ bool LinkJump::canJump(const QVariantMap &target) const {
     const QVariantMap port = portFor(target);
     if (!port.isEmpty())
         return !destinations(port).isEmpty();
+    if (continuing())
+        return true;
+    return !nodeDestinations().isEmpty();
+}
+
+bool LinkJump::continuing() const {
     return m_memory.step.valid() && m_canvas->scope() == m_memory.step.reached.scope
            && m_canvas->selectedIds() == QStringList{m_memory.step.reached.node};
+}
+
+QVariantList LinkJump::nodeDestinations() const {
+    const QStringList selected = m_canvas->selectedIds();
+    if (selected.size() != 1)
+        return {};
+    const QString node = selected.first();
+    const int r = m_canvas->rowOf(node);
+    if (r < 0)
+        return {};
+    const QStringList scope = m_canvas->m_scope;
+    QVariantList found;
+    for (const bool output : {false, true}) {
+        const auto &ports = output ? m_canvas->m_rows[size_t(r)].outputs : m_canvas->m_rows[size_t(r)].inputs;
+        for (const CanvasModel::Port &port : ports) {
+            const QString label = portLabel(scope, node, port.name, output);
+            for (const QVariant &d : destinationsAt(scope, node, port.name, output, -1)) {
+                QVariantMap map = d.toMap();
+                map.insert("text", output ? tr("%1 \u2192 %2").arg(label, map.value("text").toString())
+                                          : tr("%1 \u2190 %2").arg(label, map.value("text").toString()));
+                found.append(map);
+            }
+        }
+    }
+    return found;
 }
 
 // --- going ---
@@ -334,6 +365,20 @@ bool LinkJump::goFrom(const QVariantMap &target) {
     return goTo(found.first().toMap());
 }
 
+bool LinkJump::jumpFromSelection() {
+    // The keyboard's way in: one node selected and no port pointed at offers every link of the node in one list.
+    const QVariantList found = nodeDestinations();
+    if (found.isEmpty())
+        return false;
+    const QString node = m_canvas->selectedIds().first();
+    m_asked = Step{spotOf(m_canvas->m_scope, node), QString(), false, -1, -1, {}};
+    if (found.size() > 1) {
+        emit choiceAsked(found, node, pinOf(m_canvas->m_scope, node));
+        return true;
+    }
+    return goTo(found.first().toMap());
+}
+
 bool LinkJump::goTo(const QVariantMap &destination) {
     const Spot to = spotOf(destination.value("scope").toStringList(), destination.value("node").toString());
     if (m_asked.origin.node.isEmpty() || !exists(m_asked.origin) || !exists(to))
@@ -358,13 +403,12 @@ bool LinkJump::jump(const QVariantMap &target) {
         from.item = port.value("item", -1).toInt();
         const Step &last = m_memory.step;
         again = last.valid() && last.origin == from.origin && last.port == from.port && last.output == from.output && last.item == from.item;
-    } else if (m_memory.step.valid() && m_canvas->scope() == m_memory.step.reached.scope
-               && m_canvas->selectedIds() == QStringList{m_memory.step.reached.node}) {
+    } else if (continuing()) {
         // No port to act on, and the last jump's node is the one shown: the key goes on with that jump's port.
         from = m_memory.step;
         again = true;
     } else {
-        return false;
+        return jumpFromSelection();
     }
     if (again)
         from = m_memory.step;
