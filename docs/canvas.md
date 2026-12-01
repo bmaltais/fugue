@@ -67,6 +67,9 @@ the window, see below):
   only what Region's rectangle or selection covers is selected (its padding is context; under 5% white is not selected). It changes no layer and makes no version. Its `selection` output is the selection's hash,
   which Canvas Region's **Selection** and `fugue canvas act --selection` take. Every run stores it again. A mask with nothing
   at half white or more is `selection_nothing`.
+- **Keep Boxes in Mask** (`fugue/keep-boxes`, Image > Mask) keeps the boxes of Find by Text that lie in a mask's white. Wire Find by Text's
+  Boxes and Region's Mask into it, and its Boxes into Segment: a select action then looks only in the area it was given. A box is
+  kept when the white inside it covers Overlap (0.5) of the smaller of the box and the mask's white; none kept is an empty list, not an error.
 - **Canvas Write** puts a picture on the canvas as a new layer, blended in through a layer mask
   (Blend pixels soften the seam): the layer holds the whole redrawn picture and the mask decides how
   much of it shows, so you can turn the mask off later to see all of it. **Bake the blend into the
@@ -243,7 +246,7 @@ model folders and hashed once like the picker's pick, or a whole resource handle
 `--wait` it blocks, prints progress on stderr (Ctrl+C cancels the runs), and says the new head and the new layers (or, for Upscale,
 the new canvas). An action that ends in Canvas Select makes a selection instead of a picture: `--wait` prints its hash (`selection` in
 `--json`), the canvas stays as it is, and the next `act` takes it with `--selection sha256:...`; Count above 1 and `canvas batch` are
-refused, and one that finds nothing says so ("Nothing matched “mug”. Try fewer words."). A missing model or pack is refused before anything changes, saying what to fetch. `fugue canvas actions` lists the
+refused, and one that finds nothing says so ("Nothing matched “mug”. Try fewer words.", and with `--rect` or `--selection` "Nothing matched “mug” in the area. Try fewer words, or look in the whole picture."). A missing model or pack is refused before anything changes, saying what to fetch. `fugue canvas actions` lists the
 actions and what each needs. This is the way for a script or an agent to run the whole bar path, headless, on the GPU or on a
 stand-in action with no model (tests/cli/test_cli_canvas_act.cpp).
 

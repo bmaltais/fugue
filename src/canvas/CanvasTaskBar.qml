@@ -20,7 +20,11 @@ import "../kit"
 // them, only when there is something to say: the progress ("Generating… 45%"), what is missing and its Download, the
 // latest version to go back to, or the last error in plain words. A select action (#238; the menu's Select group) says Select in place of
 // Generate and shows one more row, how its result is put into the selection (New, Add, Subtract, Intersect: this bar's, kept in no file);
-// the view lands it (`selectAsked`, canvas/selection_landing.h). `startSelect()` is the Select menu's way in. While a run goes the selection's outline shimmers
+// the view lands it (`selectAsked`, canvas/selection_landing.h). A select action whose block says `selection: "optional"` (Select by words)
+// looks in an area when it has one, and the row's toggle **In the area** (on, kept for this bar only) says so: the area is where the last
+// result was made when one is shown (so other words look again where the person pointed, never in the result), else the selection (painted
+// or rectangle) in New, and none in Add, Subtract and Intersect, where the selection is what the result joins; off, nothing is sent and it
+// looks in the whole picture. `startSelect()` is the Select menu's way in. While a run goes the selection's outline shimmers
 // (marching dashes in the accent). Everything it does is App.canvasActions (canvas/canvas_actions.h).
 Item {
     id: bar
@@ -45,7 +49,8 @@ Item {
     // Edit workflow opened the action's graph as a tab: the host shows the Graph (an area makes it active, the dialog closes).
     signal workflowOpened()
     // A select action's run was asked for: how its result goes into the selection ("replace", "add", "subtract", "intersect").
-    signal selectAsked(string run, string mode)
+    // `area`: where it looks, {x, y, width, height[, selection]} in canvas pixels, empty for the whole picture (the landing keeps it).
+    signal selectAsked(string run, string mode, var area)
 
     readonly property real u: look.unit
     readonly property CanvasActions actions: App.canvasActions
@@ -98,6 +103,17 @@ Item {
     readonly property bool selects: current.makesSelection === true
     readonly property bool namesIt: selects && current.hasPrompt === true
     property string selectMode: "replace"
+    // The selection shown is a select action's result, and where it was made (the landing's, canvas/selection_landing.h).
+    property bool resultShown: false
+    property var resultArea: ({})
+    // Look only in the area (the toggle of the select row); this bar's, kept in no file.
+    property bool inArea: true
+    // A select action that may look in an area, and the area it would look in now: null for none (the whole picture).
+    readonly property bool areaChoice: selects && current.selection === "optional"
+    readonly property var areaBounds: !areaChoice ? null
+                                    : resultShown ? (resultArea.width > 0 && resultArea.height > 0 ? resultArea : null)
+                                    : selectMode === "replace" ? selection : null
+    readonly property bool looksInArea: areaBounds !== null && inArea
     readonly property int mostWords: 200
     property string heldText: ""
     onNamesItChanged: {
@@ -187,6 +203,23 @@ Item {
             request.expand = {side: expandSide, percent: expandPercent}
         } else if (wholeAction) {
             // the whole picture: no selection to send
+        } else if (areaChoice) {
+            // Select by words: only the area the bar says (looksInArea); the person's own selection of another mode is what the result joins.
+            if (!looksInArea) {
+                // the whole picture
+            } else if (resultShown) {
+                request.rect = {x: resultArea.x, y: resultArea.y, width: resultArea.width, height: resultArea.height}
+                if (resultArea.selection !== undefined)
+                    request.selection = resultArea.selection
+            } else if (usesMask) {
+                const stored = actions.storeSelection(quickMask)
+                if (!stored.ok)
+                    return
+                request.selection = stored.hash
+                request.rect = {x: stored.x, y: stored.y, width: stored.width, height: stored.height}
+            } else {
+                request.rect = selection
+            }
         } else if (usesMask) {
             const stored = actions.storeSelection(quickMask)
             if (!stored.ok)
@@ -199,8 +232,15 @@ Item {
         if (live !== true)
             historyStep = -1
         const started = actions.generate(request)
-        if (started.ok === true && selects)
-            selectAsked(started.run, mode ?? selectMode)
+        if (started.ok === true && selects) {
+            let area = ({})
+            if (request.rect !== undefined) {
+                area = {x: request.rect.x, y: request.rect.y, width: request.rect.width, height: request.rect.height}
+                if (request.selection !== undefined)
+                    area.selection = request.selection
+            }
+            selectAsked(started.run, mode ?? selectMode, area)
+        }
     }
     // Select subject… and Select by words… of the Select menu: the select action `id`. One that looks for words becomes the chosen action
     // and the field takes them. Another runs at once, its result a new selection, and the chosen action stays as it was; one that cannot run
@@ -484,7 +524,8 @@ Item {
                     font.pixelSize: bar.look.labelSize
                     color: bar.look.text
                     placeholderText: bar.boundsAction ? qsTr("Describe the scene, or leave empty")
-                        : bar.selects ? (bar.namesIt ? qsTr("Name what to select") : qsTr("No words needed: press Select"))
+                        : bar.selects ? (bar.namesIt ? (bar.looksInArea ? qsTr("What to select in the area") : qsTr("Name what to select"))
+                                                     : qsTr("No words needed: press Select"))
                         : bar.current.hasPrompt === false ? qsTr("No prompt needed: press Generate")
                         : bar.selection === null ? qsTr("Select an area first") : qsTr("Describe what to put in the selection")
                     maximumLength: 2000
@@ -627,6 +668,26 @@ Item {
                         checkable: true
                         current: bar.selectMode === modelData.mode
                         onTapped: bar.selectMode = modelData.mode
+                    }
+                }
+                // Another choice than the four modes (they are one choice, this is a second one), so a gap of its own before it.
+                Row {
+                    objectName: "canvasTaskSelectInAreaChunk"
+                    visible: bar.areaBounds !== null
+                    Item {
+                        width: bar.u
+                        height: 7 * bar.u
+                    }
+                    ViewButton {
+                        objectName: "canvasTaskSelectInArea"
+                        look: bar.look
+                        text: qsTr("In the area")
+                        tip: bar.inArea ? qsTr("Looks only in the area you selected. Click to look in the whole picture.")
+                                        : qsTr("Looks in the whole picture. Click to look only in the area you selected.")
+                        accented: false
+                        checkable: true
+                        current: bar.inArea
+                        onTapped: bar.inArea = !bar.inArea
                     }
                 }
             }

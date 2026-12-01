@@ -16,7 +16,7 @@ You get a mask from:
 - **Paint Mask**: paint over any picture, a generated one too.
 - **Pad**: the new border of an outpaint.
 - **Solid Mask**, **Image to Mask**, and the mask nodes that change one: Grow Mask, Feather Mask,
-  Threshold Mask, Invert Mask, Combine Masks.
+  Threshold Mask, Invert Mask, Combine Masks. **Keep Boxes in Mask** keeps the boxes (Find by Text's) that lie in a mask's white (Select by words, below).
 - **Apply Mask as Alpha** is the other way round: it puts a mask into a picture's alpha channel, so
   the picture is transparent where the mask is 0 (a cutout). Save it as PNG or WebP to keep it.
 
@@ -242,6 +242,12 @@ looks for what you name and gives a **box** around each match; Segment turns the
 The `Preview` output is the picture with each box, its phrase and its score drawn on it: look at it to choose the threshold. When nothing
 matches, Boxes is empty and Segment says it has nothing to segment (a select action says "Nothing matched" instead, below).
 
+To look only in a part of the picture, put **Keep Boxes in Mask** (Image > Mask, built in) between them: Find by Text's `Boxes` and Canvas
+Region's `Mask` (the rectangle or selection it was given) go in, `Boxes` goes on to Segment. A box stays when the white inside it covers
+**Overlap** (0.5) of the smaller of the box and the white, so a rough area drawn inside a big object keeps that object, and a neighbour that only
+touches the area goes. **Most boxes** (advanced) keeps the first few. None kept is an empty list, which a select action reports as "Nothing
+matched". The `select-words` template has it.
+
 The model is not part of the pack. Open Find by Text's Model picker: under Download it lists **GroundingDINO tiny** (360 MB,
 half precision, the same boxes as the full-precision file) and the full-precision file (719 MB). Picking one asks first,
 naming the licence (Apache-2.0, credit to IDEA-Research and the exporter, commercial use allowed), the size, the host
@@ -288,7 +294,20 @@ finished first. If things changed while the run went:
 | The canvas changed size, or you look at an older version or Compare | It is not put in, and a notice says why |
 | You closed the view or look at another canvas | Nothing |
 
-Cancel, or a run that finds nothing, leaves the selection as it was. Click to select, a rough area to look in, and the GPU are later slices (#238).
+Cancel, or a run that finds nothing, leaves the selection as it was. Click to select and the GPU are later slices (#238).
+
+**A rough area to look in.** Select by words looks only in the area you selected when there is one: draw a rectangle (or any selection), choose
+Select by words, type "the mug" and press Enter, and the right one of several mugs is picked. The row under the field has **In the area**,
+on by default: click it to look in the whole picture instead. It shows only when there is an area to look in:
+
+| What is selected | The area it looks in |
+| --- | --- |
+| A rectangle or a painted selection, mode **New** | That selection |
+| The same, mode **Add**, **Subtract** or **Intersect** | None: the selection is what the result joins, so the whole picture is searched |
+| A result of Select by words is shown | Where that result was looked for (the area you drew, or none), in every mode: other words look again there, never only in the result |
+
+The result stays inside the area. When nothing matches in it the bar says so ("Nothing matched “mug” in the area. Try fewer words, or look in
+the whole picture."). Changing the selection yourself (a stroke, a new rectangle, Deselect, Undo, another canvas) forgets where the result was made.
 
 ## From the command line
 

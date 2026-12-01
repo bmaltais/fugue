@@ -73,7 +73,7 @@ Write is a sink.
 | --- | --- |
 | `format` | 1. A newer format is listed as "Needs a newer Fugue" and cannot be run. |
 | `name`, `description`, `glyph` | What the action menu shows. A glyph comes from the Lucide subset; add any that is missing. |
-| `selection` | `required` (Fill, Remove, Refine), `optional` (Remove background: the whole layer when nothing is selected) or `bounds` (Expand: the canvas bounds set with the crop tool). |
+| `selection` | `required` (Fill, Remove, Refine), `optional` (Remove background: the whole layer when nothing is selected; Select by words: the area when there is one, the whole picture otherwise, #238 slice 2: the bar sends the area only in New, from the selection or from where a shown result was made, and "In the area" turns it off) or `bounds` (Expand: the canvas bounds set with the crop tool). |
 | `region` | The id of the Canvas Region that receives the selection. It may be left out when the workflow has exactly one Region. |
 | `inputs[].role` | One of a fixed list of roles the bar knows: `prompt`, `negative_prompt`, `strength`, `seed`, `model`, `layer` (the current layer's name). An input with no role is a plain one and needs a `name`; it shows only in the Advanced section. |
 | `inputs[].targets` | One or more `<node id>.<input>`, all of one type, as in a group. The target may be a top-level node or a group instance's exposed input. |
@@ -158,7 +158,7 @@ Graph and a Canvas sit side by side. The task bar uses the view's own selection.
 | Lasso | lasso tool (#216) | mask (below) |
 | Quick Mask | Q and the mask brush (#230) | mask |
 | A layer's mask as the selection | Ctrl+click the mask thumbnail (Photoshop's load-selection gesture [U]) | mask |
-| Subject | a **Select subject** entry (BiRefNet, the same pack) | mask, produced by a run; built 2026-11-30 (#238), with **Select by words** |
+| Subject | a **Select subject** entry (BiRefNet, the same pack) | mask, produced by a run; built 2026-11-30 (#238), with **Select by words**, which looks only in the area that is selected (2026-12-01, slice 2: `fugue/keep-boxes`, the bar's "In the area") |
 
 **How a mask reaches the Region: by hash, not by file.** When you press Generate, the view stores the selection in the
 canvas store as one-channel tiles. This is the encoding layer masks already use, so an equal selection is stored once.

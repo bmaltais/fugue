@@ -134,6 +134,37 @@ class TestCanvasActionsWindow : public QObject {
         click(app, "canvasMenuTitle-" + menu);
         click(app, "menuItem-" + command);
     }
+    // The Region's inputs of a run the bar started: where it was told to look.
+    QJsonObject regionOf(App &app, const QString &run) {
+        QFile workflow(app.dir.path() + "/runs/" + run + "/workflow.json");
+        if (!QTest::qWaitFor([&] { return workflow.exists(); }, 5000) || !workflow.open(QIODevice::ReadOnly))
+            return {};
+        return QJsonDocument::fromJson(workflow.readAll()).object().value("graph").toObject().value("nodes").toObject().value("region").toObject().value("inputs").toObject();
+    }
+    // The bar asked for a run: its id, the mode and the area it said (empty: the whole picture).
+    struct Asked {
+        QString run, mode;
+        QVariantMap area;
+    };
+    static Asked askedAt(const QSignalSpy &spy, int index) {
+        return {spy.at(index).at(0).toString(), spy.at(index).at(1).toString(), spy.at(index).at(2).toMap()};
+    }
+    static QRect areaRect(const QVariantMap &area) {
+        return area.isEmpty() ? QRect() : QRect(area.value("x").toInt(), area.value("y").toInt(), area.value("width").toInt(), area.value("height").toInt());
+    }
+    static QRect regionRect(const QJsonObject &region) {
+        return region.value("width").toInt() <= 0 ? QRect() : QRect(region.value("x").toInt(), region.value("y").toInt(), region.value("width").toInt(), region.value("height").toInt());
+    }
+    void sendWords(App &app, const QString &words) {
+        QTRY_VERIFY(find(app.window, "canvasTaskPrompt"));
+        click(app, "canvasTaskPrompt");
+        QTRY_VERIFY(find(app.window, "canvasTaskPrompt")->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_A, Qt::ControlModifier);
+        typeInto(app.window, words);
+        QTRY_COMPARE(textOf(app.window, "canvasTaskPrompt"), words);
+        QTest::keyClick(app.window, Qt::Key_Return);
+    }
+
     MaskLayer *selectionOf(App &app) const { return view(app)->property("selectionMask").value<MaskLayer *>(); }
     // What the model answers a select action: the left half of the canvas is red.
     static QByteArray leftHalf() {
@@ -406,6 +437,145 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // Select by words in an area (#238 slice 2): the toggle "In the area" is there only when there is an area, on by default; the request
+    // carries the rectangle (not the result) and the toggle off, Add, Subtract and Intersect send nothing, and trying other words after a
+    // result looks again where the person pointed.
+    void selectByWordsLooksInTheAreaTheToggleSaysAndTheBarSendsNothingElse() {
+        Rig r;
+        r.addTemplate("select-words", selectByModel("Select by words", true, "optional"));
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        QObject *bar = nullptr;
+        viaMenu(r.app, "Select", "canvas-view.select-words");
+        QTRY_VERIFY(find(r.app.window, "canvasTaskSelectRow"));
+        QTRY_VERIFY((bar = taskBar(r.app)));
+        QSignalSpy asked(bar, SIGNAL(selectAsked(QString, QString, QVariant)));
+        // Nothing selected: the whole picture is all there is to look in, and the toggle has nothing to say.
+        QVERIFY(!find(r.app.window, "canvasTaskSelectInArea"));
+        QCOMPARE(find(r.app.window, "canvasTaskPrompt")->property("placeholderText").toString(), QStringLiteral("Name what to select"));
+        // A rectangle: the toggle is on, and the words are for the area.
+        drawRectangle(r.app); // 100 px from 160, 120
+        QTRY_VERIFY(find(r.app.window, "canvasTaskSelectInArea"));
+        QQuickItem *toggle = find(r.app.window, "canvasTaskSelectInArea");
+        QCOMPARE(toggle->property("text").toString(), QStringLiteral("In the area"));
+        QVERIFY(toggle->property("current").toBool() && toggle->property("checkable").toBool());
+        QVERIFY(toggle->property("tip").toString().startsWith("Looks only in the area you selected"));
+        QCOMPARE(find(r.app.window, "canvasTaskPrompt")->property("placeholderText").toString(), QStringLiteral("What to select in the area"));
+        sendWords(r.app, "mug");
+        QTRY_COMPARE(asked.size(), 1);
+        QCOMPARE(areaRect(askedAt(asked, 0).area), QRect(160, 120, 100, 100));
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 0).run)), QRect(160, 120, 100, 100));
+        QVERIFY(!regionOf(r.app, askedAt(asked, 0).run).contains("selection"));
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!selectionOf(r.app)->isEmpty());
+        QTRY_VERIFY(bar->property("resultShown").toBool());
+        QCOMPARE(areaRect(bar->property("resultArea").toMap()), QRect(160, 120, 100, 100));
+        // Other words after the result: the area the person pointed at again, never the result (the left half of the picture).
+        QVERIFY(find(r.app.window, "canvasTaskSelectInArea"));
+        sendWords(r.app, "cup");
+        QTRY_COMPARE(asked.size(), 2);
+        QCOMPARE(areaRect(askedAt(asked, 1).area), QRect(160, 120, 100, 100));
+        QTRY_COMPARE(r.jobs().size(), 2);
+        QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 1).run)), QRect(160, 120, 100, 100));
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(1), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->selecting());
+        // Off: nothing is sent, the whole picture is looked at, and the toggle and the placeholder say so.
+        click(r.app, "canvasTaskSelectInArea");
+        QTRY_VERIFY(!find(r.app.window, "canvasTaskSelectInArea")->property("current").toBool());
+        QVERIFY(find(r.app.window, "canvasTaskSelectInArea")->property("tip").toString().startsWith("Looks in the whole picture"));
+        QCOMPARE(find(r.app.window, "canvasTaskPrompt")->property("placeholderText").toString(), QStringLiteral("Name what to select"));
+        sendWords(r.app, "mugs");
+        QTRY_COMPARE(asked.size(), 3);
+        QVERIFY(askedAt(asked, 2).area.isEmpty());
+        QTRY_COMPARE(r.jobs().size(), 3);
+        QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 2).run)), QRect());
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(2), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->selecting());
+        // A result of the whole picture is no area: the toggle has nothing to say. A new rectangle brings it back, and it stays off (this bar's).
+        QTRY_VERIFY(!find(r.app.window, "canvasTaskSelectInArea"));
+        drawRectangle(r.app, 80);
+        QTRY_VERIFY(find(r.app.window, "canvasTaskSelectInArea"));
+        QVERIFY(!bar->property("resultShown").toBool());
+        QVERIFY(!find(r.app.window, "canvasTaskSelectInArea")->property("current").toBool());
+        click(r.app, "canvasTaskSelectInArea");
+        sendWords(r.app, "mug");
+        QTRY_COMPARE(asked.size(), 4);
+        QCOMPARE(areaRect(askedAt(asked, 3).area), QRect(160, 120, 80, 80));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The modes: Add, Subtract and Intersect join the result to the person's own selection, which is not the area to look in; after a result,
+    // the area it was made in is the one to look in again in every mode. Select subject looks everywhere and a `required` select action
+    // keeps taking the selection.
+    void onlyNewTakesTheOwnSelectionAsTheAreaAndOtherActionsKeepTheirWay() {
+        Rig r;
+        r.addTemplate("select-words", selectByModel("Select by words", true, "optional"));
+        r.addTemplate("select-subject", selectByModel("Select subject", false));
+        r.addTemplate("select-in-box", selectByModel("Select in box", true, "required"));
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app);
+        QTRY_VERIFY(taskBar(r.app));
+        QSignalSpy asked(taskBar(r.app), SIGNAL(selectAsked(QString, QString, QVariant)));
+        viaMenu(r.app, "Select", "canvas-view.select-words");
+        QTRY_VERIFY(find(r.app.window, "canvasTaskSelectInArea"));
+        for (const char *mode : {"add", "subtract", "intersect"}) {
+            click(r.app, QStringLiteral("canvasTaskSelectMode-") + mode);
+            QTRY_VERIFY2(!find(r.app.window, "canvasTaskSelectInArea"), mode);
+            QCOMPARE(find(r.app.window, "canvasTaskPrompt")->property("placeholderText").toString(), QStringLiteral("Name what to select"));
+        }
+        click(r.app, "canvasTaskSelectMode-add");
+        sendWords(r.app, "mug");
+        QTRY_COMPARE(asked.size(), 1);
+        QCOMPARE(askedAt(asked, 0).mode, QStringLiteral("add"));
+        QVERIFY(askedAt(asked, 0).area.isEmpty());
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 0).run)), QRect()); // the whole picture
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->selecting());
+        // Select subject, with a rectangle drawn: nothing sent.
+        drawRectangle(r.app);
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_COMPARE(asked.size(), 2);
+        QVERIFY(askedAt(asked, 1).area.isEmpty());
+        QTRY_COMPARE(r.jobs().size(), 2);
+        QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 1).run)), QRect());
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(1), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->selecting());
+        // An action that needs a selection takes it as it always did, in any mode, with no toggle.
+        drawRectangle(r.app);
+        taskBar(r.app)->setProperty("chosen", "select-in-box");
+        QTRY_VERIFY(!find(r.app.window, "canvasTaskSelectInArea"));
+        sendWords(r.app, "mug");
+        QTRY_COMPARE(asked.size(), 3);
+        QCOMPARE(areaRect(askedAt(asked, 2).area), QRect(160, 120, 100, 100));
+        QTRY_COMPARE(r.jobs().size(), 3);
+        QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 2).run)), QRect(160, 120, 100, 100));
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(2), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->selecting());
+        // A result made in an area, tried again in Add: the same area.
+        QMetaObject::invokeMethod(view(r.app), "deselect"); // a drag from the old frame's corner would size it
+        QTRY_VERIFY(!taskBar(r.app) || !taskBar(r.app)->property("selection").isValid() || taskBar(r.app)->property("selection").isNull());
+        drawRectangle(r.app, 90);
+        taskBar(r.app)->setProperty("chosen", "select-words");
+        click(r.app, "canvasTaskSelectMode-replace");
+        sendWords(r.app, "mug");
+        QTRY_COMPARE(asked.size(), 4);
+        QCOMPARE(areaRect(askedAt(asked, 3).area).size(), QSize(90, 90));
+        QTRY_COMPARE(r.jobs().size(), 4);
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(3), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->selecting());
+        QTRY_VERIFY(taskBar(r.app)->property("resultShown").toBool());
+        click(r.app, "canvasTaskSelectMode-add");
+        QVERIFY(find(r.app.window, "canvasTaskSelectInArea")); // the result's area, in every mode
+        sendWords(r.app, "cup");
+        QTRY_COMPARE(asked.size(), 5);
+        QCOMPARE(askedAt(asked, 4).mode, QStringLiteral("add"));
+        QCOMPARE(areaRect(askedAt(asked, 4).area), areaRect(askedAt(asked, 3).area)); // the rectangle, not what it made
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // What the Select menu cannot run it says: an action of a library that has the name and makes a picture never starts (with whatever
     // prompt is in the field), a broken one says why, none says where templates come from. A notice over another has its own time.
     void theSelectMenuSaysWhatItCannotRun() {
@@ -473,11 +643,13 @@ private slots:
     // keeps every control inside itself however narrow the area is.
     void selectByWordsWorksFromAnAreasHeaderAndTheBarFitsANarrowOne() {
         Rig r;
-        r.addTemplate("select-words", selectByModel("Select by words", true));
+        r.addTemplate("select-words", selectByModel("Select by words", true, "optional"));
         QVERIFY(r.app.open());
         QVERIFY(r.app.commands.trigger("area.split-row"));
         QTRY_VERIFY(find(r.app.window, "canvasArea"));
         QTRY_VERIFY(find(r.app.window, "canvasLayer-0"));
+        drawRectangle(r.app, 80); // an area to look in: the row has its toggle too
+        QTRY_VERIFY(taskBar(r.app));
         r.app.window->resize(1400, 800); // the header's titles, not its one Menu button
         click(r.app, "canvasHeaderMenuTitle-Select");
         click(r.app, "menuItem-canvas-view.select-words");
@@ -488,7 +660,7 @@ private slots:
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
         QQuickItem *selection = find(r.app.window, "canvasArea")->findChild<QQuickItem *>("canvasViewSelection");
         QVERIFY(selection);
-        QTRY_COMPARE(qobject_cast<MaskLayer *>(selection)->valueAt(20, 20), 255);
+        QTRY_COMPARE(qobject_cast<MaskLayer *>(selection)->valueAt(170, 160), 255); // the left half of the area drawn (160 to 240), which the result stays in
         QCOMPARE(r.actions->error(), QString());
         r.app.window->resize(960, 708); // the picture is too narrow for the bar: it docks across the area
         QTRY_VERIFY(taskBar(r.app)->property("docked").toBool());
@@ -496,7 +668,7 @@ private slots:
         for (const int width : {500, 400, 380, 330, 250}) {
             taskBar(r.app)->setProperty("roomWidth", width);
             QTRY_COMPARE(box->width(), width - 8 * taskBar(r.app)->property("u").toReal());
-            for (const char *name : {"canvasTaskAction", "canvasTaskPrompt", "canvasTaskGenerate", "canvasTaskMore", "canvasTaskSelectMode-replace", "canvasTaskSelectMode-intersect"}) {
+            for (const char *name : {"canvasTaskAction", "canvasTaskPrompt", "canvasTaskGenerate", "canvasTaskMore", "canvasTaskSelectMode-replace", "canvasTaskSelectMode-intersect", "canvasTaskSelectInArea"}) {
                 QQuickItem *item = nullptr;
                 QTRY_VERIFY2((item = find(r.app.window, name)), name);
                 QTRY_VERIFY2(item->mapToItem(box, QPointF(0, 0)).x() >= 0 && item->mapToItem(box, QPointF(item->width(), 0)).x() <= box->width(),
@@ -690,7 +862,7 @@ private slots:
         for (const bool area : {false, true}) {
             Rig r(R"({"fugue": 1, "graph": {"nodes": {}}})", Look{theme, 8});
             r.addTemplate("select-subject", selectByModel("Select subject", false));
-            r.addTemplate("select-words", selectByModel("Select by words", true));
+            r.addTemplate("select-words", selectByModel("Select by words", true, "optional"));
             QVERIFY(r.app.open());
             if (mirrored)
                 QGuiApplication::setLayoutDirection(Qt::RightToLeft);
@@ -705,6 +877,11 @@ private slots:
                 for (const int width : {330, 250}) {
                     taskBar(r.app)->setProperty("roomWidth", width);
                     save(r.app, QStringLiteral("area-%1").arg(width));
+                    if (find(r.app.window, "canvasTaskSelectInArea")) {
+                        click(r.app, "canvasTaskSelectInArea");
+                        save(r.app, QStringLiteral("area-%1-off").arg(width));
+                        click(r.app, "canvasTaskSelectInArea");
+                    }
                 }
                 continue;
             }
@@ -714,6 +891,15 @@ private slots:
             click(r.app, "menuItem-canvas-view.select-words");
             QTRY_VERIFY(find(r.app.window, "canvasTaskSelectRow"));
             save(r.app, "words");
+            // An area to look in (the pictures also run against a build without the toggle, to compare: a toggle that is not there is skipped).
+            drawRectangle(r.app);
+            QTest::qWait(200);
+            save(r.app, "words-area");
+            if (find(r.app.window, "canvasTaskSelectInArea")) {
+                click(r.app, "canvasTaskSelectInArea");
+                save(r.app, "words-area-off");
+                click(r.app, "canvasTaskSelectInArea");
+            }
             click(r.app, "canvasTaskAction");
             save(r.app, "actions");
             QTest::keyClick(r.app.window, Qt::Key_Escape);

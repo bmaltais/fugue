@@ -2029,7 +2029,9 @@ Item {
         roomX: -pictureView.x
         roomWidth: root.width
         onBackToLatest: canvasData.show(canvasData.head)
-        onSelectAsked: (run, mode) => { root.selectionWords = ""; landing.expect(run, mode) }
+        resultShown: landing.resultShown
+        resultArea: landing.resultArea
+        onSelectAsked: (run, mode, area) => { root.selectionWords = ""; landing.expect(run, mode, area) }
         // Edit workflow opened a tab: the Graph's area takes the focus; the dialog, which hides it, closes.
         onWorkflowOpened: {
             if (root.hostCloses)
