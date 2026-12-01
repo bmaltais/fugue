@@ -574,6 +574,20 @@ private slots:
         }
     }
 
+    // The Canvas view's keys act on the picture, and its ShortcutOverride swallows a key whose owner acts on the Graph: the jump keys are.
+    void theJumpKeysActOnTheGraphAndAreBoundToJ() {
+        fugue::CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        fugue::registerMenuCommands(registry);
+        registry.setContextActive("canvas", true);
+        QVERIFY(registry.actsOnGraph("port.jump"));
+        QVERIFY(registry.actsOnGraph("port.back"));
+        for (const char *id : {"port.jump", "port.back"})
+            registry.setHandler(QString::fromLatin1(id), [] {});
+        QCOMPARE(registry.ownerOfPress(Qt::Key_J, Qt::NoModifier), QStringLiteral("port.jump"));
+        QCOMPARE(registry.ownerOfPress(Qt::Key_J, Qt::ShiftModifier), QStringLiteral("port.back"));
+    }
+
     // The user's own J on another command in the Graph's context wins, and Fugue says so with its other keymap problems.
     void aUserKeyOnJIsAKeymapProblemNotASilentLoss() {
         fugue::CommandRegistry registry;
