@@ -4231,8 +4231,11 @@ and the `?` overlay marks each one.
 | `view.focus-mode` | Hide all bars and panels; the same key brings them back as they were | H | added |
 | `view.reset-bars` | Every bar back, the panels closed | none (View > Bars and panels) | added |
 | `view.toggle-app-inputs` | Show or hide the App view's inputs panel; kept between runs, focus mode hides it (12.17) | none (Window > App inputs) | added |
-| `view.toggle-app` | Switch this workflow between its App view and the graph; on a plain graph it opens the app builder, on the shelf it is Start blank, on the empty graph Start blank gave it brings the shelf back (12.17, #397) | Ctrl+Alt+A (Window and Graph View menus, the window bar's App \| Graph switch) | added |
-| `app.show-all` | The shelf of apps over the window, on the current app's card, to open another (12.17, #397) | Ctrl+Shift+A (File > All apps…, the rail's Apps item, Fugue's mark in the window bar) | added |
+| `view.toggle-app` | Do what the other of This app and This graph would: This graph from the App view or No app yet, This app from the graph (a plain graph: No app yet, never the builder), back to the tab from the library; an empty tab flips with its blank graph (12.17, #397) | Ctrl+Alt+A (Window and Graph View menus, the left bar's tips) | added |
+| `view.show-app`, `view.show-graph` | This app, This graph: the left bar's two views of the tab (12.14, 12.17) | none (the left bar) | added |
+| `app.results` | The App page's results and pictures popover (12.17) | none (the left bar's Results) | added |
+| `app.open-own-window` | Open the shown app in its own window, `fugue --app <ref>` (12.18) | none (This app's corner list) | added |
+| `app.show-all` | Apps: the library of apps in the window's body over the shown tab, which it keeps (12.17, #397); a split window opens the dialog | Ctrl+Shift+A (File > All apps…, the left bar's Apps, Fugue's mark in the window bar) | added |
 | `app.make` | Make an app from this workflow, or edit the one it has: the builder (12.19, #393) | Ctrl+Alt+M (File > Make app…) | added |
 | `app.edit` | The same builder on the workflow's app block; off for a workflow with none (12.19, #393) | none (File > Edit app…, shown only with a block) | added |
 | `app.menu-bar` | Open the menu bar | F10 | added |
@@ -4609,27 +4612,37 @@ opens it, the same key closes it, another key replaces it. Each is a checked ite
 while it is the open one. The graph gives up the panel's width; the panel is made only while open,
 and the window keeps its item budget.
 
-- **Tab strip** (#159, `SideTabStrip.qml`): a slim vertical strip on the window's **left edge**, under the menu bar
-  (the workflow tabs are in its row) and beside the graph, with one icon per registered panel (a table in `panels/side_panels.cpp`:
-  tab id, registry id, command, Lucide glyph, name; a new panel is one row and gets a tab). A click opens the panel,
-  a second click on the same tab closes it, a click on the other tab replaces it, exactly as the keys do (one path:
-  `SidePanels::toggle`, so the strip, N and W and the View menu's checks always agree). The open tab is marked (accent
-  glyph, a wash, a bar on the edge); the tooltip says the name and its key, "Node library (N)"; every tab takes Tab
-  focus and Enter or Space; the strip is 44 px wide with 44 px tabs and 24 px glyphs. It is always there, also with
-  no panel open (it is the way in), except in focus mode (12.15), which hides it like every other bar (registry id
-  `side-tabs`, no toggle of its own; a panel asked for in focus mode still shows). When the window is narrow the
-  panel gives way, never the strip: the graph keeps at least 160 px. The strip stays on the left when a panel is
-  docked on the right. **Action tabs** (#192): a row of kind `action` launches a command instead of toggling a panel and is never marked open or
-  checked: Templates (`file.templates`, third in the top group directly under Workflows) and Settings (`app.settings`, Ctrl+,,
-  alone at the lower end past a hairline). Which end a row sits at is its `edge` field in the table, not QML. The run queue (`panel.queue`) is an area view (12.16), not a docked side
-  panel, and the media results are a view inside the workflows panel; neither has a tab (follow-ups: a queue and a
-  results tab once they are docked panels).
+- **The left bar** (#159; its second form, 2026-12-01, [docs/ui-ergonomics.md](ui-ergonomics.md) "The left bar", `SideTabStrip.qml`): a vertical
+  bar at the window's **start edge** (the left, the right in right-to-left), under the menu bar (the workflow tabs are in its row) and beside
+  the body, 66 px wide, with one row per row of a table in `panels/side_panels.cpp` (kind, group, where, tab id, registry id, command, Lucide
+  glyph, name, word; a new panel is one row and gets a row of the bar): an icon over a short word, in four groups with a line between them
+  (the theme's `text` colour): **Apps**, **Templates** | **This app**, **This graph** | **Nodes**, **Models**, **Workflows** (while the App page is
+  the window's body: **Results**) | **Settings** alone at the foot. It is the same bar in the graph, the library and the App view; an app's own
+  window (12.18) has none. A row is a `panel` (a click opens it, a second click closes it, a click on another replaces it, exactly as the keys do:
+  one path, `SidePanels::toggle`, so the bar, N, M and W and the View menu's checks agree), an `action` (launches a command, never open:
+  Templates `file.templates`, Results `app.results`, Settings `app.settings`) or a `view`: **Apps** (`app.show-all`), **This app**
+  (`view.show-app`) and **This graph** (`view.show-graph`), of which exactly one is lit, decided by the window's facts alone
+  (`apps/window_view.h`): the library when the apps shelf is the body (it covers any tab and keeps it), else This app when the tab's App
+  view or "No app yet" is shown, else This graph (none while no area shows the Graph). A lit row or an open panel is marked (accent ink, a
+  wash, a bar on the outer edge, a bold word); the tooltip says the name and its key ("Node library (N)"; This app and This graph show
+  Ctrl+Alt+A); every row takes Tab focus, Up and Down (Home, End) move along the bar, Enter or Space press, and each is a button named
+  by its word, checkable and checked while lit or open. It is always there, also with no panel open, except in focus mode (12.15) and
+  while View > Bars and panels hides it (registry id `side-tabs`; Ctrl+Alt+A and the commands still work). When the window is narrow the
+  panel gives way, never the bar: the body keeps at least 160 px; rows are 56 px tall, 44 px when the window is too short. The App page and
+  "No app yet" show no panels beside them: the tools are Results there, and the open panel comes back with the graph. A split window keeps
+  its panels and its Apps is the Apps dialog. **This app** on a plain graph is dimmed and works: it shows **No app yet** (what an app is and one
+  button, Make an app from this graph, which is `app.make`; nothing opens by itself). On an empty tab it is off. **This app** has a corner
+  arrow and a right click that open its list (Make app… or Edit app…, Export for sharing…, Open in its own window: `app.open-own-window`,
+  `fugue --app <ref>`), by the keys Menu, Shift+F10 and Alt+Down. **Ctrl+Alt+A** (`view.toggle-app`) does what the other of This app and This
+  graph would: from the library it goes back to the tab; an empty tab flips between the library and its blank graph. The bar stays on
+  the start edge when a panel is docked on the other. Which group a row sits in is its `group` field in the table, not QML. The run queue
+  (`panel.queue`) is an area view (12.16), not a docked side panel, and the media results are a view inside the workflows panel; neither has a row.
 - **Container** (`SidePanel.qml`): a title bar with a button that moves the panel to the other side
   and one that closes it, the content below, and a grip on the graph-facing edge (drag, or Left and
   Right on it with the focus) that sets the width, 200 to 640 px. It knows nothing of the graph or
   of what it holds. Which panel is open, its side and its width are remembered in
   `~/.local/state/fugue/side-panels.json`; a window starts with what it closed with.
-  The sides are the window's, left and right: the graph never mirrors, and neither does the side.
+  The sides are the window's, left and right: the graph never mirrors, and neither does the side. The left bar is at the start edge and mirrors.
 - **Node library** (`NodeLibraryPanel.qml`, `search/node_library.h`): a search field over every node
   type in a tree by category (the `/` parts of `category`; closed at first, a click, Enter, Left and
   Right open and close one, with the count of nodes under it). The filter is node search's own
@@ -4775,7 +4788,7 @@ focus mode and the file all read that one place.
 | `run-status` | `view.toggle-run-status` | the run pill at the top right |
 | `zoom-readout` | `view.toggle-zoom-readout` | the zoom pill at the bottom left |
 | `app-inputs` | `view.toggle-app-inputs` | the App view's inputs panel (shut, the strip) |
-| `side-tabs` | none | the side tab strip (12.14): shown by default, hidden by focus mode, no toggle of its own |
+| `side-tabs` | none | the left bar (12.14): shown by default, hidden by focus mode, no toggle of its own |
 | `node-library`, `model-library`, `workflows-panel` | `panel.nodes`, `panel.models`, `panel.workflows` | the side panels (12.14), one at a time (an exclusive group of the registry) |
 
 - **Bars and panels** (a submenu at the end of the View menu, after fit, zoom and links, with **Focus mode** under it): one row per bar with a check while it is shown, then the
@@ -4890,7 +4903,7 @@ header, border or file; areas are there for whoever asks for them (View > Areas,
   and window commands stay (context `app`), so do Focus mode (H), the node library, model library and workflows panels (N, M, W: the strip still
   opens them; a library row brings the Graph into the active area first, a drop over where the Graph is not adds nothing) and Ctrl+V
   into an App area (`CommandRegistry::setAlsoWhen`). Opening a workflow from the workflows panel or Edit workflow from a Canvas area
-  brings the Graph into the active area, so it is seen; in the App | Graph switch neither segment is chosen while the Graph is hidden
+  brings the Graph into the active area, so it is seen; in the left bar neither This app nor This graph is lit while the Graph is hidden
   and Graph brings it back. A search or context menu open on the Graph closes when it hides. The one area that showed the App and
   is given the Graph shows the Graph (the tab's mode is set to it). Closing the Graph's area just closes it (Blender); Ctrl+Alt+G
   or the area menu's Graph brings it back into the active area, where it re-places itself. A layout file with no Graph
@@ -4953,7 +4966,7 @@ header, border or file; areas are there for whoever asks for them (View > Areas,
 - **Area header** (`workspace/AreaHeader.qml`, `areaHeader-<id>`, one per area, only while there are two or more areas or the one area is not the Graph (the default window's Graph has the window's own header, #262); 7u =
   28 px tall, `popup` color, a hairline foot): the **view-type menu** at the start (`areaType-<id>`: the view's glyph,
   its name, a chevron; a click opens the list of view types, the current one checked, Graph (or the App) marked "moves here" in
-  another area; in the default one-area window App there runs `view.toggle-app`, the window's App | Graph switch, instead of making an App area), and at the end **split side by
+  another area; in the default one-area window App there runs `view.toggle-app`, the left bar's key, instead of making an App area), and at the end **split side by
   side** (`areaSplitRow-<id>`, the `columns-2` glyph), **split top and bottom** (`areaSplitColumn-<id>`, `rows-2`), a 2u gap, then **close**
   (`areaClose-<id>`, the `x` glyph, a danger tint and a red glyph on hover or keyboard focus), each 6u = 24 px square, with its key in the tooltip. A
   press in the header makes its area active; the active area's header is tinted a little more (no accent foot: it read as a drag line, owner 2026-11-25) and has its name and glyph in
@@ -4991,7 +5004,7 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   the area says "This workflow is not an app."), and no page exists while no area shows the App. In a split `AppView.shown`
   is whether the **active area** shows the App (`AppView::setAreas`), so Ctrl+Enter, Ctrl+Alt+Enter, Ctrl+V and the bare keys
   act on the App in its area and on the graph in the Graph's; the tab's own mode is kept for the one-area window. `view.toggle-app`,
-  the App | Graph switch and the rail's Graph item ask the areas (`Workspace::toggleApp`): the active area shows the other view;
+  This app, This graph and the key ask the areas (`Workspace::toggleApp`): the active area shows the other view;
   an area showing the App takes the Graph (the two areas trade, 12.16); the Graph's area takes the App from the area that shows it,
   or with none gives it to the next area; any other area (the active one when no area shows the Graph) shows the App. Asking for the App view (Apply and open, a chosen app)
   brings it to the active area unless one shows it (`requestApp`). Splitting from the one-area App view shows the graph and a
@@ -5003,12 +5016,8 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
 - **The screen** (`apps/AppPage.qml`, `appPage`), in the layout of ComfyUI App Mode (its docs and screenshots only: layout and
   behaviour, no code, CSS, icons or branding; GPL-3.0 and AGPL-3.0). Three parts side by side, mirrored in right-to-left (a
   picture never is):
-  - the three parts are rounded cards (the kit group's corner, a hairline edge) 2u apart on the window's background, in the look of the Drift kit (docs/canvas-look.md section 20, epic #456); the window's own side strip and panels are not shown in the App view;
-  - the **rail** (`AppRail.qml`, `appRail`, 14u wide, at the start edge): each item an icon over a short word, with tooltips and Tab: **Apps**
-    (`appRailApps`, first, "All apps (Ctrl+Shift+A)": `app.show-all`, the apps shelf's grid in `AppsDialog` over the page, opened on the current app's card; choosing a card opens that app as a new tab, and in an
-    app's own window switches that window to it in place, 12.18), **Results and pictures** (`appRailResults`, `AppLibrary.qml`:
-    a popover with search and a grid of this app's takes, which show in the stage, and of the recent pictures, which become the
-    picture input) and **Graph** (`appOpenInGraph`, Open in Graph; not in an app's own window);
+  - the two parts (three in an app's own window) are rounded cards (the kit group's corner, a hairline edge) 2u apart on the window's background, in the look of the Drift kit (docs/canvas-look.md section 20, epic #456). In the full window the **left bar** (12.14) is beside them: **Apps** (`app.show-all`, the library over the page, which it keeps; 12.14), **This app** (lit), **This graph** (Open in Graph, `view.show-graph`) and **Results and pictures** (`app.results`, `AppLibrary.qml`: a popover with search and a grid of this app's takes, which show in the stage, and of the recent pictures, which become the picture input); the window's panels are not shown beside the page;
+  - in an app's own window only, the **rail** (`AppRail.qml`, `appRail`, 14u wide, at the start edge): an icon over a short word, with tooltips and Tab: **Apps** (`appRailApps`, "All apps (Ctrl+Shift+A)": the apps shelf's grid in `AppsDialog` over the page; choosing a card switches that window to it in place, 12.18) and **Results and pictures** (`appRailResults`, as above). It has no Graph item: the way out to the nodes is Open in Fugue in the panel's header;
   - the **stage** (`AppStage.qml`, `appStage`, the wide middle): a thin progress line at its top; a toolbar; the result; under it
     "1392 × 752 · 100%" (the size and the zoom, quiet) with **Fit** and **100%**; the takes strip and the shown take's inputs
     in one quiet line (below);
@@ -5107,20 +5116,20 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   one queue, one GPU, the Queue area lists it, `fugue runs` sees it. The tab's document and file are never changed. Ctrl+Enter
   (also ahead of the queue) and Ctrl+Alt+Enter act on the app while it is shown and on the graph otherwise. The app owns no
   outputs: a run's results are the existing run history's, which the takes strip reads back (above).
-- **Open in Graph** (the rail's Graph item, which runs `view.toggle-app`) switches this tab to the graph, the same workflow as an ordinary tab: the whole window, as for any
+- **Open in Graph** (**This graph** in the left bar, 12.14; `view.show-graph`) switches this tab to the graph, the same workflow as an ordinary tab: the whole window, as for any
   workflow (window bar, tabs, the graph's header and its menus, the side panels), with the nodes fitted in the canvas as it is
-  now, also when the window was resized or tiled while the shelf or the App view hid the canvas. **App | Graph** is the way back
-  and forth: two segments at the window bar's far end (`appViewSwitch`, before the project chip), always shown (a
-  bar under 56u wide waits), the view in force marked, labels "App | Graph" in every state; pressing the chosen segment does
-  nothing and the other does what the tab needs: an app workflow, its other view; the apps shelf (App chosen), Start blank; a
-  plain graph with nodes (Graph chosen), the app builder (Make app, Ctrl+Alt+M; cancelling leaves Graph chosen); the empty graph
-  Start blank gave (Graph chosen), the shelf again (`AppShelf.showAgain`). The same switch is `view.toggle-app` (Ctrl+Alt+A,
-  Window > App view, checked on the shelf too, Graph > View > App view). It brings the form back rebuilt from the workflow as the graph
-  left it (values kept for inputs that still exist). A workflow with no app block has no switch and the command is off. The choice is per tab and kept for the session; a tab opens in the view its
-  `defaultView` names. A run started from the App view does not paint its results on the graph's nodes.
+  now, also when the window was resized or tiled while the shelf or the App view hid the canvas. **This app** is the way back
+  and forth, one of three rows of the bar of which exactly one is lit (Apps, This app, This graph; `apps/window_view.h`). It does what the
+  tab needs and only switches: an app workflow, its App view (rebuilt from the workflow as the graph left it, values kept for inputs
+  that still exist); a plain graph with nodes, the view **No app yet** (`AppView.noApp`, per tab: `NoAppView.qml`, what an app is and one
+  button, Make an app from this graph, which runs `app.make`, Ctrl+Alt+M); an empty tab, nothing (This app is off; This graph is Start blank). The
+  key `view.toggle-app` (Ctrl+Alt+A, Window > App view, checked while the App view is shown, Graph > View > App view) does exactly what the
+  other of This app and This graph would: from the library it goes back to the tab, an empty tab flips between the library and its blank
+  graph. In a split window the areas trade their views (`Workspace::toggleApp`). The choice is per tab and kept for the session; a tab opens in the view its
+  `defaultView` names. A run started from the App view does not paint its results on the graph's nodes. The window bar has no App | Graph switch (removed 2026-12-01).
 - **The apps shelf** (#388, `apps/app_shelf.h`, `AppsHome.qml`, `AppsDialog.qml`). Fugue has no start screen; a window with nothing
-  open (the shown tab is empty, untitled and unsaved: also a new tab made over an app) shows the shelf in the canvas's place, and File > All apps… (`app.show-all`, Ctrl+Shift+A, also Fugue's mark at the window bar's start) shows it
-  as a dialog over open tabs. It lists the templates that are apps, the same list the Templates window reads
+  open (the shown tab is empty, untitled and unsaved: also a new tab made over an app) shows the shelf in the canvas's place, and File > All apps… (`app.show-all`, Ctrl+Shift+A, also Fugue's mark at the window bar's start and Apps in the left bar) shows it
+  in the same place over open tabs, keeping the tab (This app, This graph and Escape go back to it; a split window opens it as a dialog, and an app's own window as `AppsDialog`). It lists the templates that are apps, the same list the Templates window reads
   (`Workflows::templates()`, 11.10), never a second catalog: a card has the app's name, its one line (`summary`), its
   preview, the models-where badges (#164) and one line of readiness, a check and "Ready" when its models are on this machine
   or on a paired host and no pack is missing, else what is missing in few words ("Needs 2.1 GB and 1 pack": the models'

@@ -193,6 +193,9 @@ Rectangle {
             if (tab.hasCorner && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
                                   || (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier))))
                 event.accepted = true
+            // Home and End are the bar's here, not the window's Fit and the like.
+            if (event.key === Qt.Key_Home || event.key === Qt.Key_End)
+                event.accepted = true
         }
         Keys.onPressed: event => {
             const alt = (event.modifiers & Qt.AltModifier) !== 0

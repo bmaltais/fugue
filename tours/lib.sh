@@ -164,12 +164,12 @@ tour_find_helper() {
 }
 
 # show_graph: the window opens on the Apps shelf (a fresh one) or, after a template that is an app, on its simple screen; the
-# canvas is what the clips show. One click on the right half of the App/Graph switch, found by name.
+# canvas is what the clips show. One click on This graph in the left bar, found by name.
 show_graph() {
   if ! probe_all canvas | grep -q .; then
     local x y w h
-    read -r x y w h < <(probe_wait appViewSwitch 20) || tour_fail "no App/Graph switch"
-    click $((x + w * 3 / 4)) $((y + h / 2)) 1.5
+    read -r x y w h < <(probe_wait sideTab-graph 20) || tour_fail "no This graph in the left bar"
+    click $((x + w / 2)) $((y + h / 2)) 1.5
   fi
   probe_wait canvas 20 >/dev/null || tour_fail "the canvas never showed"
 }

@@ -118,7 +118,10 @@ downloads; a stopped download shows as **Paused**, and **Resume** continues it.
 - **Undo** is Ctrl+Z. **Save** is Ctrl+S; a workflow is a `.fugue` file.
 - **Share:** **File > Export for sharing…** writes a `.fuguepack` with the workflow and its pictures. Models go as
   references that the receiver downloads.
-- **Apps:** **File > Make app…** (Ctrl+Alt+M) turns a workflow into one simple screen ([apps](../apps.md)).
+- **The left bar:** **Apps** (all your apps), **Templates**, **This app** and **This graph** (the two views of the workflow you have open; Ctrl+Alt+A
+  flips between them), then the panels (**Nodes**, **Models**, **Workflows**) and **Settings**. The lit one is where you are.
+- **Apps:** **File > Make app…** (Ctrl+Alt+M) turns a workflow into one simple screen ([apps](../apps.md)); **This app** on a workflow that is not an app yet
+  shows how to make one.
 
 Masks, inpainting and outpainting have their own guide: [masking](../masking.md). The layered Canvas view is in
 [canvases](../canvas.md).

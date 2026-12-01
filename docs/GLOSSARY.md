@@ -134,7 +134,7 @@ One input of an app as the form and `fugue app info` show it: its kind, default,
 _Avoid_: field (the form's rendering of one), parameter
 
 **App view**:
-The screen of an app: the form, Run, the stage and the takes. A mode of a workflow's tab, a view type of an area, or the whole of an app's own window; Open in Graph shows the same workflow as a graph.
+The screen of an app: the form, Run, the stage and the takes. A mode of a workflow's tab, a view type of an area, or the whole of an app's own window; This graph (Open in Graph) in the left bar shows the same workflow as a graph, and This app comes back.
 _Avoid_: app mode, simple mode
 
 **App bundle (.fugueapp)**:

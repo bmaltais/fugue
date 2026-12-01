@@ -21,10 +21,14 @@ If the app needs a model or a pack you do not have, a **Needs** block at the top
 4. Choose the output: the Save or Preview node whose result is the app's result.
 5. **Apply**. The workflow now shows as the app. Ctrl+Z takes the block out again; File > Edit app… changes it later.
 
+The left bar has the same doors: on **This app** press the small arrow in its corner, or right click it, for **Make app…** (**Edit app…** on an
+app), **Export for sharing…** and **Open in its own window**. **Apps**, at the top of the bar, shows all your apps and brings you back to
+your workflow with **This app** or **This graph**.
+
 ## Open it in the graph
 
-**Open in Graph** (the Graph item in the rail, or Ctrl+Alt+A) shows the same workflow as the ordinary graph; **App | Graph** at the
-end of the window bar switches back. Fix a node in the graph and the app uses the fix: the form only lists inputs, it does not copy
+**This graph** in the left bar (or Ctrl+Alt+A) shows the same workflow as the ordinary graph; **This app**, just above it, switches back
+(on a workflow that is not an app it shows "No app yet" with a button to make one, and opens nothing by itself). Fix a node in the graph and the app uses the fix: the form only lists inputs, it does not copy
 them. The values in the form belong to the run, so the saved workflow is never changed by running the app.
 
 ## Share it

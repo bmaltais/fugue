@@ -624,16 +624,21 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   DemiBold, under it caption `label` text (node and percent, or "Waiting", and where it came from; or how it
   ended, how long, how long ago), the time in `tnum` at the right, then 7u buttons (`arrow-up`, `x`;
   `image`, `folder`). `menu-row` under the pointer; a 2px accent bar along the lower edge of the row going.
-- **Side tab strip** (#159, `SideTabStrip.qml`): the left window edge under the bars, 11u (44 px) wide, `popup` fill, one `hairline`
-  on the canvas-facing edge, no shadow and no corner. One tab per side panel, 11u square (a 44 px target), a 24 px glyph
-  centered (`boxes`, `hard-drive`, `workflow`) in `label`; hovered: `menu-row` wash and `text` glyph; the open tab: `selected-row` wash, the
-  glyph in `accent` and a 3 px `accent` bar on its left edge; a focused tab a 2 px `accent` ring inside it. The first tab is 1u
-  from the top. Tooltip after 600 ms: "Node library (N)". Hidden in focus mode. An **action tab** (#192) is drawn like a panel tab but never marked
-  open (no wash, bar or accent glyph: it launches, it does not toggle a panel). Templates (`layout-template`) is the last tab
-  of the top group, directly under Workflows; Settings (`settings`, the gear) sits alone at the lower end, past a `hairline` rule inset
-  1u and a half-unit gap, 1u from the bottom. Tooltips "Templates (<key>)" and "Settings (Ctrl+,)". Which end a tab sits at is a field
-  of its registry row (`edge`), not a place in the QML. The strip works in both themes through those
-  tokens alone.
+- **Left bar** (#159, 2026-12-01 "The left bar"; `SideTabStrip.qml`): the start window edge under the bars, 16.5u (66 px) wide, `popup` fill, one
+  `hairline` on the body-facing edge, no shadow and no corner; right to left it is at the right edge and its marks mirror. One row per
+  row of the side panels table (`side_panels.cpp`), 14u (56 px) tall, 11u (44 px) when the window is too short for all of them, the first 1u
+  from the top: a 24 px glyph in `label` over the word at `labelSize` (DemiBold while lit, elided to the bar's width less 2u), the pair
+  centered. Hovered: `menu-row` wash and `text` ink; lit or open: `selected-row` wash, `accent` ink, a 3 px `accent` bar on the outer edge
+  (`sideTabBar`) and a DemiBold word; a keyboard-focused row a 2 px `accent` ring inside it (for keys only); a dimmed row (This app on a
+  plain graph, Results with no app) at 65% ink. A **line** (`sideTabDivider`) is 1 px, 60% of the bar's width, in `text` (the icons' colour,
+  never `hairline`: it must read on every theme), 2u under the last row of a group, in a band 4u and a pixel tall. The groups: Apps and
+  Templates (`layout-grid`, `layout-template`); This app and This graph (`app-window`, `waypoints`, the Graph view's glyph); Nodes, Models and
+  Workflows (`boxes`, `hard-drive`, `workflow`) or, while the App page is the body, Results (`history`); Settings (`settings`) alone at the
+  foot, 1u from the bottom. **This app** has a corner arrow (`sideTabCorner`): a right triangle 5.5u square in the row's outer bottom
+  corner, `label`, `text` hovered, with its own target. Tooltip after 600 ms: the row's tip and its key, "Node library (N)". Hidden in
+  focus mode and by View > Bars and panels. A row is a `panel` (open: the same wash, bar and accent as a lit view), an `action` (never
+  marked) or a `view` (exactly one lit); which end and group a row is in is a field of its table row, not a place in the QML. The bar
+  works in both themes through those tokens alone.
 - **Side panel** (#56, ComfyUI's sidebar): docked at the left or right edge of the canvas, which gives up its
   width (288 px at first, 200 to 640), full height of the canvas, `popup` fill, one `hairline` on the canvas-facing
   edge, no shadow and no corner (it is part of the window, not a floating surface). A 9u title bar: the title at
@@ -744,7 +749,7 @@ A subset of Lucide (ISC) as an icon font in the resources, loaded with `FontLoad
 `Text { font.family: icons.name; text: "\ue..." }`: check, refresh-cw, loader-circle, snowflake,
 triangle-alert, corner-down-right, ban, skip-forward, circle-help, pin, layers, dices,
 chevron-down, chevron-left, chevron-right, folder, box, search, circle-x, x, play, and for the player (#116) pause, volume-2, volume-x, maximize-2, and for the Move tool (#715: `maximize-2` means a larger view of this thing only: the media's large view and a text's window) move, and for the
-selection toolbar (#74) arrow-right-to-line, arrow-right-from-line (#701), trash-2, ellipsis, frame, image, log-in, and for the side tab strip (#159) boxes and workflow, and for its Templates action (#192) layout-template and its Settings action settings, and for where a model lives (#164) monitor and server, and for the mask editor (#172) brush, eraser, lasso-select, square-dashed, contrast, paint-bucket, undo-2, redo-2 and eye, and for the area header (#217, #228) columns-2 and rows-2 (split) and waypoints (the Graph view, apart from the Workflows tab's workflow), and for the Canvas view's tool strip (#230) hand, zoom-in and circle-dashed (Quick Mask), and for Object select (#238) square-dashed-mouse-pointer; the full list with code points in
+selection toolbar (#74) arrow-right-to-line, arrow-right-from-line (#701), trash-2, ellipsis, frame, image, log-in, and for the left bar (#159) boxes, workflow, layout-grid (Apps), app-window (This app), waypoints (This graph), history (Results), and for its Templates action (#192) layout-template and its Settings action settings, and for where a model lives (#164) monitor and server, and for the mask editor (#172) brush, eraser, lasso-select, square-dashed, contrast, paint-bucket, undo-2, redo-2 and eye, and for the area header (#217, #228) columns-2 and rows-2 (split) and waypoints (the Graph view, apart from the Workflows tab's workflow), and for the Canvas view's tool strip (#230) hand, zoom-in and circle-dashed (Quick Mask), and for Object select (#238) square-dashed-mouse-pointer; the full list with code points in
 `share/fonts/lucide-fugue.txt`. About 60 glyphs, about 22 KB. Text glyphs recolor through `color`, render through the same distance-field text as
 labels and batch with them; an SVG `Image` would need a separate texture per color.
 
@@ -1014,7 +1019,7 @@ Track alphas 0.52 and 0.34 (the gradient), 0.22 for the halo stop. Over a pictur
 
 ### 20.9 KitSegmented: tone glass chooser (Built)
 
-For a few exclusive options (the seed's Fixed, Random, Increment; the window's App | Graph switch; Frost's levels if wanted).
+For a few exclusive options (the seed's Fixed, Random, Increment; Frost's levels if wanted).
 `options` (texts, optional glyphs), `currentIndex`, `moved(index)`; controlled like the others.
 
 | Part | Recipe |
