@@ -351,6 +351,29 @@ private slots:
         QCOMPARE(f.stored("all", "count"), QJsonValue(7));
     }
 
+    // #840: building a model menu lists files and may rename nothing on the canvas: no node row is reset, laid out or changed.
+    void listingModelsLeavesTheNodeListAlone() {
+        QTemporaryDir models;
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/a.gguf"), "x"));
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/a.safetensors"), "y"));
+        Fixture f;
+        f.canvas.setDocument(document(R"({
+          "fugue": 1,
+          "graph": {"nodes": {"load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {}}}},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}}}
+        })"));
+        f.edits.setModelRoots({models.path()});
+        f.edits.setModelSource([](const QString &, const QStringList &, std::function<void(QList<WidgetEdit::Model>)> done) { done({}); });
+        QSignalSpy reset(f.canvas.nodes(), &QAbstractItemModel::modelReset);
+        QSignalSpy layout(f.canvas.nodes(), &QAbstractItemModel::layoutChanged);
+        QSignalSpy changed(f.canvas.nodes(), &QAbstractItemModel::dataChanged);
+        f.edits.requestModels("load", "diffusion_model");
+        QCOMPARE(f.edits.models("load", "diffusion_model").size() >= 2, true);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(layout.count(), 0);
+        QCOMPARE(changed.count(), 0);
+    }
+
     // #735: a paired helper's models are a group below the local ones; picking one names the file by its hash and pins the provider
     // nodes that take the model to that host, as one undo step. Nothing here reaches a network: the list is the kept one.
     void aPairedHostsModelIsListedBelowAndPicksPinTheNodesThatTakeIt() {
