@@ -54,7 +54,7 @@ is a **placeholder**: a greyed row, not a command (no handler, no key, nothing i
 | Deselect (Ctrl+D) | built | clears the rectangle, the Region node's rectangle and the painted selection |
 | Inverse (Ctrl+Shift+I) | built for the painted selection only | `invert()`; the rectangle has no inverse yet (disabled with the reason) |
 | Quick Mask (Q), Use selection | built | existing |
-| Subject, Sky, by words | placeholder, #238 | AI selection |
+| Subject, by words | built (#238) | select actions (templates with their packs); Sky is words ("the sky") |
 | Modify (border, smooth, expand, contract, feather), Transform selection | built (#251) | on the painted selection (a rectangle is painted into it first); each asks a pixel amount; Transform has numbers, no handles |
 
 ## Layer

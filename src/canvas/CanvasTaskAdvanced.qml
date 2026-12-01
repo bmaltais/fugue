@@ -30,7 +30,7 @@ Popup {
     readonly property real u: look.unit
     readonly property var form: actions ? actions.form : null
     readonly property bool changed: tick >= 0 && actions !== null && (current.id ?? "") !== "" && actions.hasAdvancedChanges(current.id)
-    readonly property bool hasSeed: current.hasSeed === true
+    readonly property bool hasSeed: current.hasSeed === true && current.makesSelection !== true // a selection is made one at a time
 
     parent: Overlay.overlay
     padding: 2 * u

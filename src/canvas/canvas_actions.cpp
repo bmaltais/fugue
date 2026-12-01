@@ -120,6 +120,7 @@ void CanvasActions::refresh() {
 }
 
 QVariantMap CanvasActions::editWorkflow(const QString &id) {
+    const QList<Entry> held = m_entries; // opening a template may lead to a refresh
     const Entry *e = entry(id.isEmpty() || id == QLatin1String("auto") ? QStringLiteral("generative-fill") : id);
     if (!e || !m_workflows)
         return refuse(tr("There is no such action."));
@@ -135,10 +136,8 @@ QVariantMap CanvasActions::editWorkflow(const QString &id) {
 void CanvasActions::rebuildList() {
     m_list.clear();
     const QJsonObject remembered = readSettings();
-    for (const Entry &e : std::as_const(m_entries)) {
-        // A select action (#238) runs from the command line until the view lands selections (its menu comes with that).
-        if (e.graph.makesSelection())
-            continue;
+    const QList<Entry> entries = m_entries; // held: what is asked below may lead to a refresh
+    for (const Entry &e : entries) {
         QVariantMap row{{"id", e.id},
                         {"name", e.action ? e.action->name : e.id},
                         {"description", e.action ? e.action->description : QString()},
@@ -148,6 +147,7 @@ void CanvasActions::rebuildList() {
                         {"hasLayer", e.action ? e.action->input(QStringLiteral("layer")) != nullptr : false},
                         {"hasSeed", e.action ? e.action->input(QStringLiteral("seed")) != nullptr : false},
                         {"hasPrompt", e.action ? e.action->input(QStringLiteral("prompt")) != nullptr : false},
+                        {"makesSelection", e.graph.makesSelection()},
                         {"broken", !e.broken.isEmpty()},
                         {"reason", e.broken},
                         {"packMissing", !e.needPacks.isEmpty()},
@@ -278,6 +278,7 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
         if (const Entry *e = entry(id); e && e->graph.makesSelection())
             return refuse(tr("Auto found no action for this. Choose one from the menu."));
     }
+    const QList<Entry> held = m_entries; // `chosen` points into it: a refresh that what follows leads to leaves it as it is
     const Entry *chosen = entry(id);
     if (!chosen)
         return refuse(tr("There is no action %1.").arg(id));
@@ -364,6 +365,7 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
     m_order = started;
     m_canvas = canvasId;
     m_action = id;
+    m_selecting = chosen->graph.makesSelection();
     m_progress = -1;
     m_lastRun = started.last();
     if (!prompt.isEmpty() && action.input(QStringLiteral("prompt")))
@@ -467,6 +469,8 @@ void CanvasActions::endRun(const QString &run, const QString &status) {
     const QString source = m_canvas;
     for (const QString &id : end.made)
         emit canvasMade(source, id);
+    if (!end.selection.isEmpty())
+        emit selectionMade(run, source, end.selection);
     if (!end.notice.isEmpty())
         m_notice = end.notice;
     if (end.error) // a missing model offers the download; nothing else does
@@ -521,6 +525,7 @@ bool CanvasActions::inPopover(const canvas::ActionInput &input) { return canvas:
 Document CanvasActions::withRemembered(const Entry &entry, const QJsonObject &values) const { return canvas::withValues(entry, values); }
 
 QVariantList CanvasActions::advanced(const QString &id) {
+    const QList<Entry> held = m_entries; // the form's own signals may lead to a refresh
     const Entry *e = entry(resolved(id));
     QVariantList rows;
     if (!e || !e->action || !e->broken.isEmpty()) {
@@ -726,6 +731,13 @@ bool CanvasActions::installPack(const QString &action) {
         return true;
     }
     return false;
+}
+
+QString CanvasActions::downloadLicense(const QString &action) const {
+    const Entry *chosen = entry(action);
+    if (!chosen || !m_workflows)
+        return {};
+    return m_workflows->licensesToDownload(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models());
 }
 
 void CanvasActions::download(const QString &action) {

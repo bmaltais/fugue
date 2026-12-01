@@ -24,6 +24,7 @@
 #include "canvas/prompt_highlight.h" // a QML type (PromptHighlight, a text editor's syntax colours): the module registers it from here
 #include "canvas/region_picker.h" // a QML type (RegionPicker): the module registers it from here
 #include "canvas/guides_model.h" // a QML type (GuidesModel): the module registers it from here
+#include "canvas/selection_landing.h" // a QML type (SelectionLanding, where a select action's result goes, #238): likewise
 #include "canvas/transform_gesture.h" // a QML type (TransformGesture, the Move and Free Transform gestures): the module registers it from here
 #include "canvas/paint_target.h" // a QML type (PaintTarget, which tool paints the selection or the mask, #380)
 #include "canvas/mask_layer.h" // a QML item (MaskLayer): the module registers it from here

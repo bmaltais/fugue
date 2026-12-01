@@ -251,10 +251,10 @@ void MaskLayer::fill() {
     changed(true);
 }
 
-bool MaskLayer::combine(const mask::MaskPaint &shape, const QString &how) {
-    const std::vector<uint8_t> &now = m_paint->pixels();
-    if (shape.width() != m_paint->width() || shape.height() != m_paint->height() || shape.channels() != 1)
-        return false;
+std::optional<std::vector<uint8_t>> MaskLayer::combined(const mask::MaskPaint &current, const mask::MaskPaint &shape, const QString &how) {
+    const std::vector<uint8_t> &now = current.pixels();
+    if (shape.width() != current.width() || shape.height() != current.height() || shape.channels() != 1 || current.channels() != 1)
+        return std::nullopt;
     std::vector<uint8_t> next = shape.pixels();
     if (how == QLatin1String("add"))
         for (size_t i = 0; i < next.size(); ++i)
@@ -266,10 +266,13 @@ bool MaskLayer::combine(const mask::MaskPaint &shape, const QString &how) {
         for (size_t i = 0; i < next.size(); ++i)
             next[i] = std::min(now[i], next[i]);
     else if (how != QLatin1String("replace"))
-        return false;
-    if (next == now)
-        return false;
-    if (!m_paint->assign(next))
+        return std::nullopt;
+    return next;
+}
+
+bool MaskLayer::combine(const mask::MaskPaint &shape, const QString &how) {
+    const std::optional<std::vector<uint8_t>> next = combined(*m_paint, shape, how);
+    if (!next || *next == m_paint->pixels() || !m_paint->assign(*next))
         return false;
     changed(true);
     return true;

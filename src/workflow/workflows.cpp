@@ -175,6 +175,16 @@ QList<MissingModel> uncoveredModels(const QList<MissingModel> &absent, const Mod
     return out;
 }
 
+// The catalog's entry for a model handle (by its file name or its hash); null when the catalogs do not list it.
+const CatalogModel *catalogued(const QJsonObject &handle, const ModelCatalog &catalog) {
+    const QString name = handle.value(QStringLiteral("name")).toString();
+    const QString hash = handle.value(QStringLiteral("hash")).toString().section(QLatin1Char(':'), -1);
+    for (const CatalogModel &entry : catalog.all())
+        if (entry.file == name || (!hash.isEmpty() && entry.sha256 == hash))
+            return &entry;
+    return nullptr;
+}
+
 // The rows of a template's details view: each model it uses, with its type ("diffusion model"), size and license
 // (read from the catalog by file name or hash when it lists the file), and where it is: "disk", "served" (by a
 // paired host) or "missing".
@@ -183,13 +193,7 @@ QVariantList modelRows(const QJsonArray &models, const QList<ModelPlaces> &place
     for (qsizetype i = 0; i < models.size(); ++i) {
         const QJsonObject handle = models.at(i).toObject();
         const QString name = handle.value(QStringLiteral("name")).toString();
-        const QString hash = handle.value(QStringLiteral("hash")).toString().section(QLatin1Char(':'), -1);
-        const CatalogModel *found = nullptr;
-        for (const CatalogModel &entry : catalog.all())
-            if (entry.file == name || (!hash.isEmpty() && entry.sha256 == hash)) {
-                found = &entry;
-                break;
-            }
+        const CatalogModel *found = catalogued(handle, catalog);
         const ModelPlaces place = placed.value(i);
         QString kind = handle.value(QStringLiteral("resource")).toString().section(QLatin1Char('/'), -1).replace(QLatin1Char('-'), QLatin1Char(' '));
         if (!kind.isEmpty())
@@ -1335,6 +1339,19 @@ QVariantMap Workflows::missingModels(const QJsonArray &models) const {
     downloadable(models, library); // the folders they would go in
     const QList<MissingModel> absent = library.missing(models, hashes);
     return {{"count", int(absent.size())}, {"total", int(models.size())}, {"download", offerText(absent)}, {"size", downloadSize(absent)}};
+}
+
+QString Workflows::licensesToDownload(const QJsonArray &models) const {
+    FileHashes hashes(FileHashes::defaultPath());
+    ModelLibrary library = ModelLibrary::current(m_registry);
+    library.setHostHaving(HostModelCache::shared().availabilityFunction());
+    const ModelCatalog catalog = ModelCatalog::load();
+    QStringList lines;
+    for (const MissingModel &model : library.missing(models, hashes))
+        if (const CatalogModel *found = catalogued(model.handle, catalog))
+            if (const QString line = licenseLine(*found); !lines.contains(line))
+                lines << line;
+    return lines.join(QStringLiteral("; "));
 }
 
 void Workflows::loadHostModels() {

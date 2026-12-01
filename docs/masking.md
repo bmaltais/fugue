@@ -266,7 +266,29 @@ fugue canvas act canvas-0123456789ab generative-fill --selection sha256:... --pr
 ```
 
 When Find by Text finds nothing it ends with "Nothing matched “the mug”. Try fewer words.", and a mask with nothing in it with
-"No clear subject found." when there were no words. See [canvas.md](canvas.md#in-a-workflow). In the Canvas view's bar it comes later (#238).
+"No clear subject found." when there were no words. See [canvas.md](canvas.md#in-a-workflow).
+
+### In the Canvas view: Select subject and Select by words
+
+**Select > Select subject…** finds the subject of the canvas and selects it. **Select > Select by words…** puts the task bar in
+Select by words: type what to select ("the red mug"; several things with commas between them) and press Enter. Both are templates
+(`select-subject`, `select-words`) that carry their pack. The first time, the bar says what is missing and offers it, as it does for any
+action: **Install…** (Settings > Packs shows the pack, asks before it installs and asks again before it may run), then **Download**
+with the size and the licences. Any select action of yours is in the bar's action menu too, under **Select**.
+
+The result is the selection, shown as marching ants: no layer, no new version. Ctrl+Z brings back the area that was selected
+before, a rectangle included. A row of the bar says how the result goes in: **New**, **Add**, **Subtract** or **Intersect** (Select
+subject… of the menu always makes a new one). It is put in when you are not drawing: a stroke, a drag or a text field being edited is
+finished first. If things changed while the run went:
+
+| Since you asked | What happens |
+| --- | --- |
+| A new layer came, the size is the same | It is put in, and a notice says the canvas changed |
+| You changed the selection | Add, Subtract and Intersect use it as it is now; New leaves it alone and says so |
+| The canvas changed size, or you look at an older version or Compare | It is not put in, and a notice says why |
+| You closed the view or look at another canvas | Nothing |
+
+Cancel, or a run that finds nothing, leaves the selection as it was. Click to select, a rough area to look in, and the GPU are later slices (#238).
 
 ## From the command line
 

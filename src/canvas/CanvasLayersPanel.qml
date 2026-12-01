@@ -237,8 +237,9 @@ Rectangle {
                 }
             }
             Text {
+                anchors.left: parent.left
+                anchors.leftMargin: root.u
                 anchors.verticalCenter: parent.verticalCenter
-                leftPadding: root.u
                 text: qsTr("Layers")
                 color: root.look.label
                 font.pixelSize: root.look.captionSize
@@ -393,7 +394,8 @@ Rectangle {
                     id: arrow
                     objectName: "canvasLayerArrow-" + row.position
                     visible: row.modelData.kind === "group" && row.modelData.children > 0
-                    x: row.lead - 6 * root.u
+                    anchors.left: parent.left
+                    anchors.leftMargin: row.lead - 6 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     look: root.look
                     glyph: row.modelData.open ? "chevron-down" : "chevron-right"
@@ -520,8 +522,11 @@ Rectangle {
                     id: nameText
                     objectName: "canvasLayerName-" + row.position
                     anchors.verticalCenter: parent.verticalCenter
-                    x: row.lead + (row.modelData.hasMask ? 15 : 8) * root.u
-                    width: lockToggle.x - x - root.u
+                    anchors.left: parent.left
+                    anchors.leftMargin: row.lead + (row.modelData.hasMask ? 15 : 8) * root.u
+                    anchors.right: lockToggle.left
+                    anchors.rightMargin: root.u
+                    horizontalAlignment: Text.AlignLeft // mirrored with the window
                     visible: root.renaming !== row.position
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
@@ -533,8 +538,8 @@ Rectangle {
                 ThemedTextField {
                     objectName: "canvasLayerRename"
                     visible: root.renaming === row.position
-                    x: nameText.x
-                    width: nameText.width
+                    anchors.left: nameText.left
+                    anchors.right: nameText.right
                     height: 6 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     padding: 2

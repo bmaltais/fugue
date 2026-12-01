@@ -19,6 +19,8 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <memory>
+#include <optional>
+#include <vector>
 
 #include "canvas/cell_grid.h"
 #include "engine/mask_paint.h"
@@ -110,6 +112,8 @@ public:
     // The same for a mask of the picture's size (a layer's mask or alpha, #231; a selection action's, #238): replace, add (max),
     // subtract or intersect (min).
     bool combine(const mask::MaskPaint &shape, const QString &how);
+    // What combine makes of a mask's pixels, without a layer: nothing for an unknown `how`, another size or no mask.
+    static std::optional<std::vector<uint8_t>> combined(const mask::MaskPaint &now, const mask::MaskPaint &shape, const QString &how);
     Q_INVOKABLE void fillRect(double x, double y, double width, double height, bool erase);
     Q_INVOKABLE void invert();
     Q_INVOKABLE void clear();

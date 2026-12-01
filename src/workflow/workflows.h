@@ -350,6 +350,9 @@ public:
     // A workflow's models (its `requires.models`) that are not on this machine, as a template card counts them (a canvas
     // action's, #231): {count (missing), total, download (the button's text, empty when none has a source), size}.
     QVariantMap missingModels(const QJsonArray &models) const;
+    // The licences of those that are missing and that a model catalog lists, each once ("Apache-2.0, credit the author; MIT"); reads the
+    // catalogs, so it is asked when the offer shows, not for every row.
+    QString licensesToDownload(const QJsonArray &models) const;
     // Downloads those of them that have a source, as a template's Download does; `what` names who asked ("action:<id>").
     void downloadModels(const QJsonArray &models, const QString &what) { startDownloads(models, what); }
     // --- use what you have (#605, spec 2.5, 8.9) ---

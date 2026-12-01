@@ -117,6 +117,25 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-11-30 Select subject and Select by words: a Select group, a mode row, a notice over the picture (#238 slice 1b; decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `CanvasTaskBar.qml` (the `Select` heading of `canvasTaskActionMenu`; `canvasTaskSelectRow` with `canvasTaskSelectMode-replace|add|subtract|intersect`; **Select** in Generate's place; the Download line's licence), the Select menu's **Select subject…** and **Select by words…** (were one planned row), `canvasViewSelectionNotice` (`KitNotice`) and `SelectionLanding` in `CanvasView.qml`; `CanvasLayersPanel.qml` right to left.
+- Old: the bar hid select actions; Select subject… was a greyed row.
+- New: Photoshop's Select > Subject (it runs at once and replaces) and its options bar's four modes.
+  - **No dialog for the words** (high): the bar's prompt field takes them, with its history, its Enter and the offers of what is missing; the prompt typed for Generate is kept and comes back with another action. Empty, or over 200 letters, the button waits and its tooltip says why.
+  - **Select subject… runs without changing the chosen action** (medium-high): the next thing is usually Generative fill in it. When something is missing it becomes the chosen one, so the bar shows the offer. It always makes a new selection, as its mode would not show.
+  - **Select by words stays chosen after its result** (medium): words are tried again ("mug", "the red mug"); going back by itself would put a prompt under an Enter meant for the words.
+  - **The mode is this bar's and is not remembered** (medium); **no keys** (high, the brief).
+  - **Words of a landing are a card over the picture's top** (medium-high): not a line under it, which would resize the picture under the pointer, and not the foot, where the bar is. It closes itself after 15 s.
+  - **Live is off for a select action** (high): there is no picture to preview.
+  - The mode that holds wears the view's sea tone (`kitTone`), as the tools do: the quiet marking hardly showed in dark themes (high).
+- Fixed on the way: in a Canvas area the bar's row was wider than the bar (Live cut, ⋯ outside it): it folds at 120u; right to left the history glyph lay on the prompt, and the layers panel lost its layers' names and drew Undo over its caption; Ctrl+Z after a lasso went to the document once the store was read again.
+- Why: one way to run an action, one place to say what is missing (Hick); the result is a selection like any other, so Undo, Modify and the mask brush work on it.
+- Rules met: Floor (28px), Primary (Select alone), Gaps (1u in a row), Stable layout (the notice floats; nothing resizes under the pointer), Keys (no new ones; every key stays in the words field, Delete at its end too), Words that are not Fugue's (plain), Right-to-left.
+- Costs: the bar is one 7u row taller while a select action is chosen.
+- Screenshots: `FUGUE_SHOT_DIR=... test_canvas_actions_window savesThePicturesOfSelecting` (dark, light, right to left).
+- Not checked by a person: the look on a real display.
+
 ### 2026-11-30 One set of mask tools: the Canvas view and the mask and paint windows (#511; owner request, details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: new `src/canvas/MaskToolStrip.qml`, `MaskOptionsBar.qml`, `ViewToolPointer.qml`, `BarChunk.qml` and the model `mask_tools.{h,cpp}` (`MaskTools`), used by `CanvasView.qml` (`canvasView…`) and `MaskEditor.qml` (`mask…`: the App view's and the graph's mask window, and the paint window). `DragNumberField` gained `curved`, `wheelSteps` and its tooltip (`tip` was only said to assistive tools). Commands `canvas-view.brush-softer`, `.brush-harder`, `.mask-alone`. `CanvasLayersPanel`'s two button rows wrap (Delete mask and Delete hung out of a narrow panel).

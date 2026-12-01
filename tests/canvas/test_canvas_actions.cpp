@@ -12,6 +12,7 @@
 #include <QtTest>
 #include "../quick_try.h"
 
+#include "canvas/canvas_batch.h"
 #include "canvas_actions_rig.h"
 #include "canvas/mask_layer.h"
 #include "canvas/canvas_model.h"
@@ -691,12 +692,15 @@ private slots:
         QCOMPARE(layers(head()), 2);
     }
 
-    // A select action (#238) makes a selection, not a picture: no preview, no folder, one at a time, never Auto's pick, and the bar does
-    // not list it until the view lands selections.
+    // A select action (#238) makes a selection, not a picture: no preview, no folder (nor in its list), one at a time, never Auto's pick.
     void aSelectActionRefusesWhatOnlyAPictureCanDo() {
         Rig r;
         r.addTemplate("select-red", kSelectAction);
-        QVERIFY(r.row("select-red").isEmpty());
+        QCOMPARE(r.row("select-red").value("makesSelection").toBool(), true);
+        QCOMPARE(r.row("test-fill").value("makesSelection").toBool(), false);
+        CanvasBatch batch(r.service.get(), r.actions.get());
+        for (const QVariant &row : batch.actions())
+            QVERIFY(row.toMap().value("id") != "select-red");
         QVERIFY(r.actions->batchAction("select-red").error().message.contains("makes a selection, so it cannot run over a folder"));
         QVERIFY(press(r, {{"action", "select-red"}, {"live", true}}).value("reason").toString().contains("no picture to preview"));
         QVERIFY(press(r, {{"action", "select-red"}, {"count", 2}}).value("reason").toString().contains("Set Count to 1"));

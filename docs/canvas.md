@@ -511,6 +511,9 @@ the foot of the picture in a small area):
 - the **action** menu: **Auto** (picks the action from the selection and the prompt) and the actions: every template
   whose workflow carries an `action` block (the bundled Generative fill, and any of your own or your project's), listed
   again each time the menu opens;
+- a **Select** group in that menu: the actions that make a selection instead of a picture ([Select subject and Select by
+  words](masking.md#in-the-canvas-view-select-subject-and-select-by-words), also in the Select menu). With one chosen the button is
+  **Select**, the field holds what to look for, and one more row says how the result goes into the selection;
 - the **prompt**: type what should be in the selection and press Enter (Ctrl+Enter is still Run of the Graph). Up and
   Down in an empty field bring back earlier prompts; the clock button lists the last 20;
 - **Generate**, which becomes **Cancel** while it runs (Escape too); a cancelled run adds nothing;
@@ -524,7 +527,7 @@ the sampler's step frames also show inside the selection (clipped to it, over th
 version, named from the prompt, with the selection's soft edge as its layer mask; Undo takes it back. Generate works on
 the latest version only: on an older step the bar says so and offers **Back to latest**. When something goes wrong the
 bar says it in one line ("Not enough GPU memory. Try a smaller selection."). On first use it says which models are
-missing and how large they are ("Generative fill needs 3 models, 8.9 GB.") with **Download**, which goes through the
+missing, how large they are and their licences ("Generative fill needs 3 models, 8.9 GB. License: Apache-2.0.") with **Download**, which goes through the
 window's download line; Generate stays off until they are here.
 
 An action is an ordinary workflow with an `action` block (see the design): the bar copies it, puts in the canvas, the

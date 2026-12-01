@@ -84,6 +84,24 @@ inline const QByteArray kSelectAction = R"({
   }}
 })";
 
+// The same by a model the fake serves, so a test holds the run and answers it: the red of what it answers is the selection. `words`: what
+// to look for goes in (the action's prompt).
+inline QByteArray selectByModel(const QByteArray &name, bool words) {
+    return QByteArray(R"({
+  "fugue": 1,
+  "action": {"format": 1, "name": "@name", "glyph": "circle-dashed", "selection": "none", "region": "region", "inputs": [@inputs]},
+  "graph": {"nodes": {
+    "region": {"type": "fugue/canvas-region", "version": "1.4.0",
+               "inputs": {"canvas": "", "revision": "head", "padding": 0, "scale": 1, "max_megapixels": 0, "multiple": 1}},
+    "gen": {"type": "fugue/generate-image", "version": "1.1.0", "inputs": {"prompt": "", "image": {"from": "region.image"}, "seed": 0}},
+    "find": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "gen.image"}, "channel": "red"}},
+    "select": {"type": "fugue/canvas-select", "version": "1.0.0",
+               "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "find.mask"}, "stitch": {"from": "region.stitch"}}}
+  }}
+})").replace("@name", name).replace("@inputs", words ? R"({"role": "prompt", "targets": ["gen.prompt"]})" : "")
+        .replace(R"("prompt": "",)", words ? R"("prompt": "",)" : R"("prompt": "the subject",)");
+}
+
 // Its block names a node the graph lacks.
 inline const QByteArray kBroken = R"({
   "fugue": 1,

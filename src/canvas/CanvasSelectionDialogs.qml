@@ -20,6 +20,8 @@ Item {
     signal modifyAsked(string kind, int amount)
     signal transformAsked(real dx, real dy, real scaleX, real scaleY, real degrees)
 
+    // One of the questions is open.
+    readonly property bool asking: modifyAsk.opened || transformAsk.opened
     property string kind: "expand"
     readonly property var kinds: ({
         expand: {title: qsTr("Expand selection"), field: qsTr("Expand by"), hint: qsTr("Grows the selection by this many pixels on every side.")},

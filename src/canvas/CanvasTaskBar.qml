@@ -18,7 +18,9 @@ import "../kit"
 // Generate (the one primary; Cancel while this bar's runs wait or go, Escape too), Advanced (the popover of
 // CanvasTaskAdvanced.qml: the action's other inputs, Count, Edit workflow) and ⋯ (Clear prompt history…). Under
 // them, only when there is something to say: the progress ("Generating… 45%"), what is missing and its Download, the
-// latest version to go back to, or the last error in plain words. While a run goes the selection's outline shimmers
+// latest version to go back to, or the last error in plain words. A select action (#238; the menu's Select group) says Select in place of
+// Generate and shows one more row, how its result is put into the selection (New, Add, Subtract, Intersect: this bar's, kept in no file);
+// the view lands it (`selectAsked`, canvas/selection_landing.h). `startSelect()` is the Select menu's way in. While a run goes the selection's outline shimmers
 // (marching dashes in the accent). Everything it does is App.canvasActions (canvas/canvas_actions.h).
 Item {
     id: bar
@@ -42,6 +44,8 @@ Item {
     signal backToLatest()
     // Edit workflow opened the action's graph as a tab: the host shows the Graph (an area makes it active, the dialog closes).
     signal workflowOpened()
+    // A select action's run was asked for: how its result goes into the selection ("replace", "add", "subtract", "intersect").
+    signal selectAsked(string run, string mode)
 
     readonly property real u: look.unit
     readonly property CanvasActions actions: App.canvasActions
@@ -89,14 +93,32 @@ Item {
                                        : expandSide === "bottom" ? qsTr("Bottom, %1%").arg(expandPercent)
                                        : qsTr("Right, %1%").arg(expandPercent)
     readonly property bool hasPrompt: promptField.text.trim() !== ""
-    readonly property string blocker: !onHead ? qsTr("Generate works on the latest version")
+    // A select action (#238), one that looks for words, and how its result goes in. The field holds the words while one is chosen and the
+    // prompt otherwise: neither is lost, and neither is sent as the other.
+    readonly property bool selects: current.makesSelection === true
+    readonly property bool namesIt: selects && current.hasPrompt === true
+    property string selectMode: "replace"
+    readonly property int mostWords: 200
+    property string heldText: ""
+    onNamesItChanged: {
+        const text = promptField.text
+        promptField.text = heldText
+        heldText = text
+        historyStep = -1
+    }
+    readonly property bool typing: promptField.activeFocus
+    readonly property bool dragged: grip.dragging
+    // What the models to download may be used for, as the catalogs say it: read when the offer shows.
+    readonly property string license: missingModels && !missingPack && actions ? actions.downloadLicense(current.id) : ""
+    readonly property string blocker: !onHead ? (selects ? qsTr("Select works on the latest version") : qsTr("Generate works on the latest version"))
                                     : otherBusy ? qsTr("Another canvas is generating")
                                     : current.broken === true ? current.reason
                                     : missingPack ? qsTr("Install the pack first")
                                     : missingModels ? qsTr("Download the models first")
                                     : selection === null && !boundsAction && !optionalAction && !wholeAction ? qsTr("Select an area first")
                                     : current.hasLayer === true && currentLayer === "" ? qsTr("Select one layer first")
-                                    : current.needsPrompt === true && !hasPrompt ? qsTr("Type what to put in the selection")
+                                    : current.needsPrompt === true && !hasPrompt ? (selects ? qsTr("Type what to select") : qsTr("Type what to put in the selection"))
+                                    : namesIt && promptField.text.trim().length > mostWords ? qsTr("Use fewer words to say what to select")
                                     : ""
     readonly property bool hasWord: mine && actions !== null && (actions.error !== "" || actions.notice !== "")
     readonly property bool shown: actions !== null && canvasId !== "" && (selection !== null || busy || hasWord || boundsAction || optionalAction || wholeAction)
@@ -107,8 +129,8 @@ Item {
     property real roomWidth: width
     readonly property real minWidth: 72 * u
     readonly property bool docked: width - 8 * u < minWidth
-    // Narrow: the action menu folds to its glyph (design 4: below 360 px).
-    readonly property bool narrow: box.width < 90 * u
+    // Narrow: the action menu and Advanced fold to their glyphs, before the row has no room for the rest (Live and ⋯ stay inside the bar).
+    readonly property bool narrow: box.width < 120 * u
 
     // Live (#315, design 16): while on, a change of the canvas, the selection or the prompt re-runs the action as a preview in the
     // selection, once it has been still (App.canvasActions decides when: engine/live_link.h); Generate then keeps the preview.
@@ -116,7 +138,7 @@ Item {
     readonly property bool liveOn: liveMine && actions !== null && actions.live
     readonly property bool liveOther: actions !== null && actions.live && !liveMine
     property int maskTick: 0
-    readonly property bool liveReady: liveOn && blocker === "" && !busy && selection !== null && !boundsAction
+    readonly property bool liveReady: liveOn && blocker === "" && !busy && selection !== null && !boundsAction && !selects
     readonly property string liveKey: [canvasId, chosen, promptField.text, JSON.stringify(selection), maskTick, regionLayer, currentLayer].join("|")
     onLiveKeyChanged: reportLive()
     onLiveReadyChanged: reportLive()
@@ -142,7 +164,8 @@ Item {
         function onLiveDue() { if (bar.liveOn) bar.generate(true) }
         function onLiveStateChanged() { if (bar.liveMine && !bar.actions.live) bar.liveMine = false }
     }
-    function generate(live) {
+    // `mode`: how a select action's result goes in (the row's when not given).
+    function generate(live, mode) {
         if (!actions || busy)
             return
         if (blocker !== "") {
@@ -159,6 +182,8 @@ Item {
             request.currentLayer = currentLayer
         if (boundsAction) {
             request.expand = {side: expandSide, percent: expandPercent}
+        } else if (wholeAction) {
+            // the whole picture: no selection to send
         } else if (usesMask) {
             const stored = actions.storeSelection(quickMask)
             if (!stored.ok)
@@ -170,7 +195,29 @@ Item {
         }
         if (live !== true)
             historyStep = -1
-        actions.generate(request)
+        const started = actions.generate(request)
+        if (started.ok === true && selects)
+            selectAsked(started.run, mode ?? selectMode)
+    }
+    // Select subject… and Select by words… of the Select menu: the select action `id`. One that looks for words becomes the chosen action
+    // and the field takes them. Another runs at once, its result a new selection, and the chosen action stays as it was; one that cannot run
+    // now becomes the chosen one, and the bar says why and offers what is missing. False when there is no such action.
+    function startSelect(id) {
+        if (!actions || actions.busy)
+            return true // the row is off meanwhile
+        actions.refresh()
+        if (!actionRows.some(row => row.id === id))
+            return false
+        const before = chosen
+        chosen = id
+        if (namesIt) {
+            Qt.callLater(() => { promptField.forceActiveFocus(); promptField.selectAll() }) // after the menu gave the focus back
+        } else if (blocker === "") {
+            generate(false, "replace")
+            if (busy)
+                chosen = before
+        }
+        return true
     }
     // Escape while this bar's runs go ends them (the view asks; the prompt field too). True when it did.
     function cancelIfBusy() {
@@ -218,9 +265,14 @@ Item {
     function chooseAction() {
         actions.refresh() // an action added to the library, or saved, since the bar was drawn
         const rows = [{text: qsTr("Auto"), value: "auto", checked: chosen === "auto", note: qsTr("Picks the action from the selection and the prompt")}]
-        for (const row of actionRows)
-            rows.push({text: row.name, value: row.id, checked: chosen === row.id, enabled: !row.broken,
-                       note: row.broken ? row.reason : row.description})
+        const add = row => rows.push({text: row.name, value: row.id, checked: chosen === row.id, enabled: !row.broken,
+                                      note: row.broken ? row.reason : row.description})
+        actionRows.filter(row => !row.makesSelection).forEach(add)
+        // The actions that make a selection, a group of their own (#238).
+        const selecting = actionRows.filter(row => row.makesSelection)
+        if (selecting.length > 0)
+            rows.push({text: qsTr("Select"), heading: true, enabled: false})
+        selecting.forEach(add)
         openMenu(actionButton, rows, value => { bar.chosen = value; bar.historyStep = -1 }, 64, "canvasTaskActionMenu")
     }
     function chooseExpand() {
@@ -400,15 +452,16 @@ Item {
                     Layout.preferredHeight: 7 * bar.u
                     Layout.minimumWidth: 24 * bar.u
                     padding: bar.u
-                    leftPadding: 2 * bar.u
-                    rightPadding: historyButton.width + bar.u
+                    leftPadding: box.LayoutMirroring.enabled ? historyButton.width + bar.u : 2 * bar.u // the history button is at the field's end
+                    rightPadding: box.LayoutMirroring.enabled ? 2 * bar.u : historyButton.width + bar.u
                     font.pixelSize: bar.look.labelSize
                     color: bar.look.text
                     placeholderText: bar.boundsAction ? qsTr("Describe the scene, or leave empty")
+                        : bar.selects ? (bar.namesIt ? qsTr("Name what to select") : qsTr("No words needed: press Select"))
                         : bar.current.hasPrompt === false ? qsTr("No prompt needed: press Generate")
                         : bar.selection === null ? qsTr("Select an area first") : qsTr("Describe what to put in the selection")
                     maximumLength: 2000
-                    Accessible.name: qsTr("Prompt")
+                    Accessible.name: bar.namesIt ? qsTr("What to select") : qsTr("Prompt")
                     background: Rectangle {
                         radius: bar.look.smallCorner
                         color: bar.look.well
@@ -456,8 +509,8 @@ Item {
                     visible: !bar.busy
                     primary: true
                     enabled: bar.blocker === ""
-                    text: qsTr("Generate")
-                    tip: bar.blocker !== "" ? bar.blocker : bar.liveOn ? qsTr("Keep the preview as a layer (Enter)") : qsTr("Generate into the selection (Enter)")
+                    text: bar.selects ? qsTr("Select") : qsTr("Generate")
+                    tip: bar.blocker !== "" ? bar.blocker : bar.selects ? qsTr("Make the selection (Enter)") : bar.liveOn ? qsTr("Keep the preview as a layer (Enter)") : qsTr("Generate into the selection (Enter)")
                     onTapped: bar.generate()
                 }
                 ViewButton {
@@ -466,7 +519,7 @@ Item {
                     look: bar.look
                     visible: bar.busy
                     text: qsTr("Cancel")
-                    tip: qsTr("Stop generating; nothing is added (Esc)")
+                    tip: bar.actions !== null && bar.actions.selecting ? qsTr("Stop; the selection stays as it is (Esc)") : qsTr("Stop generating; nothing is added (Esc)")
                     onTapped: bar.actions.cancel()
                 }
                 ViewButton {
@@ -488,8 +541,9 @@ Item {
                     flat: true
                     checkable: true
                     current: bar.liveOn
-                    enabled: !bar.liveOther
-                    tip: bar.liveOther ? qsTr("Live is on in another canvas")
+                    enabled: !bar.liveOther && (!bar.selects || bar.liveOn)
+                    tip: bar.selects && !bar.liveOn ? qsTr("A selection has no picture to preview")
+                         : bar.liveOther ? qsTr("Live is on in another canvas")
                          : bar.liveOn ? qsTr("Live is on: the preview follows your changes. Generate keeps it, Live again stops it")
                          : qsTr("Live: preview the action in the selection as you change the canvas or the prompt (uses the GPU while you edit)")
                     onTapped: bar.setLive(!bar.liveOn)
@@ -503,6 +557,38 @@ Item {
                     tip: qsTr("More")
                     onTapped: bar.more()
                 }
+            }
+            // A select action: how its result is put into the selection, the one chosen in the quiet marking.
+            RowLayout {
+                objectName: "canvasTaskSelectRow"
+                readonly property string kitTone: "sea" // the Canvas view's: the mode that holds is in it, as the tools are (KitTone.js)
+                Layout.fillWidth: true
+                visible: bar.selects
+                spacing: bar.u
+                Text {
+                    visible: !bar.narrow
+                    color: bar.look.label
+                    font.pixelSize: bar.look.labelSize
+                    text: qsTr("Selection")
+                }
+                Repeater {
+                    model: [{mode: "replace", text: qsTr("New"), tip: qsTr("The result is the selection")},
+                            {mode: "add", text: qsTr("Add"), tip: qsTr("The result is added to the selection")},
+                            {mode: "subtract", text: qsTr("Subtract"), tip: qsTr("The result is taken from the selection")},
+                            {mode: "intersect", text: qsTr("Intersect"), tip: qsTr("Only what is in the selection and in the result stays selected")}]
+                    delegate: ViewButton {
+                        required property var modelData
+                        objectName: "canvasTaskSelectMode-" + modelData.mode
+                        look: bar.look
+                        text: modelData.text
+                        tip: modelData.tip
+                        accented: false
+                        checkable: true
+                        current: bar.selectMode === modelData.mode
+                        onTapped: bar.selectMode = modelData.mode
+                    }
+                }
+                Item { Layout.fillWidth: true }
             }
             // Expand: which side the canvas grows on and by how much of the picture's side (one side per run).
             RowLayout {
@@ -534,16 +620,20 @@ Item {
                 Layout.fillWidth: true
                 spacing: 2 * bar.u
                 readonly property string of: bar.busy && bar.actions.runTotal > 1 ? qsTr("%1 of %2").arg(bar.actions.runNumber).arg(bar.actions.runTotal) : ""
-                readonly property string word: bar.busy ? (bar.actions.running ? (bar.actions.progress >= 0 ? (of !== "" ? qsTr("Generating %1… %2%").arg(of).arg(Math.round(bar.actions.progress * 100))
+                readonly property string word: bar.busy && bar.actions.selecting && bar.actions.running
+                                                  ? (bar.actions.progress >= 0 ? qsTr("Selecting… %1%").arg(Math.round(bar.actions.progress * 100)) : qsTr("Selecting…"))
+                                              : bar.busy ? (bar.actions.running ? (bar.actions.progress >= 0 ? (of !== "" ? qsTr("Generating %1… %2%").arg(of).arg(Math.round(bar.actions.progress * 100))
                                                                                                                        : qsTr("Generating… %1%").arg(Math.round(bar.actions.progress * 100)))
                                                                                                              : of !== "" ? qsTr("Generating %1…").arg(of) : qsTr("Generating…"))
                                                                                 : qsTr("Waiting for the GPU…"))
                                               : bar.actions && bar.actions.downloading ? qsTr("Downloading %1").arg(bar.actions.downloadText)
                                               : bar.hasWord && bar.actions.error !== "" ? bar.actions.error
                                               : bar.hasWord ? bar.actions.notice
-                                              : !bar.onHead ? qsTr("Generate works on the latest version.")
+                                              : !bar.onHead ? (bar.selects ? qsTr("Select works on the latest version.") : qsTr("Generate works on the latest version."))
+                                              : bar.current.broken === true ? bar.current.reason
                                               : bar.missingPack ? bar.current.packText
                                               : bar.missingModels ? qsTr("%1 needs %n models, %2.", "", bar.current.missing).arg(bar.current.name).arg(bar.current.size)
+                                                                    + (bar.license !== "" ? " " + qsTr("License: %1.").arg(bar.license) : "")
                                               : ""
                 readonly property bool isError: !bar.busy && bar.hasWord && bar.actions.error !== ""
                 visible: word !== ""

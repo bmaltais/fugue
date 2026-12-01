@@ -1,0 +1,356 @@
+// Where a select action's result goes in the Canvas view (#238, canvas/selection_landing.h): every row of the landing table, at the model level
+// (no window): the view's model, a MaskLayer and CanvasActions, whose signals the test sends, and one run through the real RunService.
+
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <memory>
+
+#include "canvas/canvas_view_model.h"
+#include "canvas/mask_layer.h"
+#include "canvas/selection_landing.h"
+#include "canvas_actions_rig.h"
+#include "engine/canvas_store.h"
+
+using namespace actions_test;
+
+namespace {
+constexpr int kSide = 128;
+}
+
+class TestSelectionLanding : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    QString m_canvas, m_head;
+    std::unique_ptr<Rig> m_rig;
+
+    // A Canvas view's parts, and what its landing said and did.
+    struct View {
+        CanvasViewModel data;
+        MaskLayer selection;
+        SelectionLanding landing;
+        QStringList said, refused;
+        int landed = 0, changed = 0;
+
+        View(CanvasActions *actions, const QString &canvas) {
+            data.setCanvasId(canvas);
+            selection.setImageSize(data.pictureSize());
+            landing.setActions(actions);
+            landing.setView(&data);
+            landing.setSelection(&selection);
+            QObject::connect(&landing, &SelectionLanding::said, &landing, [this](const QString &words, bool no) { (no ? refused : said) << words; });
+            QObject::connect(&landing, &SelectionLanding::landed, &landing, [this](bool did) { ++landed; changed += did; });
+        }
+        bool quiet() const { return said.isEmpty() && refused.isEmpty() && landed == 0; }
+        int at(int x) const { return selection.paint().at(x, kSide / 2); }
+    };
+
+    canvas::CanvasStore store() const { return canvas::CanvasStore::forSession(); }
+    // A stored selection of the columns from `from` to `to`.
+    QString columns(int from, int to, int width = kSide, int height = kSide) {
+        MaskPaint paint(width, height);
+        paint.fillRect(from, 0, to - from, height);
+        return store().storeSelection(paint).value();
+    }
+    void paintColumns(View &v, int from, int to) { v.selection.fillRect(from, 0, to - from, kSide, false); }
+    // The run ended ok and made this selection; what is queued is done.
+    void made(const QString &hash, const QString &run = QStringLiteral("run"), const QString &canvas = {}) {
+        emit m_rig->actions->selectionMade(run, canvas.isEmpty() ? m_canvas : canvas, hash);
+        emit m_rig->actions->finished(run, QStringLiteral("ok"));
+        QCoreApplication::processEvents();
+    }
+    // The canvas's head moves to one more layer (the same size).
+    QString addLayer() {
+        PaintDocument d = store().load(m_canvas, head()).value();
+        d.loadLayer(LayerKind::Paint, "More", true, 1, solid(kSide, kSide, {10, 200, 10, 255}));
+        const QString id = store().addRevision(m_canvas, d, head(), "test").value().id;
+        (void)store().accept(m_canvas, id);
+        return id;
+    }
+    QString head() const { return store().info(m_canvas)->head; }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(m_dir.isValid());
+        for (const char *variable : {"FUGUE_PROJECT", "FUGUE_BASE_XDG_CONFIG_HOME", "FUGUE_BASE_XDG_DATA_HOME", "FUGUE_BASE_XDG_STATE_HOME",
+                                     "FUGUE_BASE_XDG_CACHE_HOME", "FUGUE_BASE_XDG_RUNTIME_DIR"})
+            qunsetenv(variable);
+        qputenv("FUGUE_HOME", m_dir.filePath("home").toLocal8Bit());
+        qputenv("XDG_CONFIG_HOME", m_dir.filePath("config").toLocal8Bit());
+        qputenv("XDG_DATA_HOME", m_dir.filePath("data").toLocal8Bit());
+        qputenv("XDG_STATE_HOME", m_dir.filePath("state").toLocal8Bit());
+        qputenv("XDG_CACHE_HOME", m_dir.filePath("cache").toLocal8Bit());
+        QDir().mkpath(m_dir.filePath("run"));
+        qputenv("XDG_RUNTIME_DIR", m_dir.filePath("run").toLocal8Bit());
+        m_rig = std::make_unique<Rig>();
+    }
+    void cleanupTestCase() { m_rig.reset(); }
+
+    void init() {
+        QDir(m_dir.filePath("home")).removeRecursively();
+        PaintDocument d(kSide, kSide);
+        d.loadLayer(LayerKind::Paint, "Base", true, 1, solid(kSide, kSide, {255, 60, 20, 255}));
+        const auto canvas = store().create("Landing", d, "new");
+        QVERIFY(canvas);
+        m_canvas = canvas->id;
+        m_head = canvas->head;
+    }
+
+    // The whole way through the real run: the action's selection lands, not in the run's event, and Ctrl+Z gives back the one before.
+    void aRunsSelectionLandsAsOneStepThatUndoes() {
+        m_rig->addTemplate("select-red", kSelectAction);
+        QVERIFY(m_rig->row("select-red").value("makesSelection").toBool());
+        View v(m_rig->actions.get(), m_canvas);
+        paintColumns(v, 0, 20);
+        int during = -1; // what was landed when the event was over
+        const auto seen = connect(m_rig->actions.get(), &CanvasActions::finished, this, [&] { during = v.landed; });
+        const QVariantMap started = m_rig->actions->generate({{"action", "select-red"}, {"canvas", m_canvas}, {"revision", head()}});
+        QVERIFY2(started.value("ok").toBool(), qPrintable(started.value("reason").toString()));
+        QVERIFY(m_rig->actions->selecting());
+        v.landing.expect(started.value("run").toString(), "replace");
+        QTRY_COMPARE(v.landed, 1);
+        disconnect(seen);
+        QCOMPARE(during, 0);
+        QVERIFY(!m_rig->actions->selecting());
+        QCOMPARE(v.at(100), 255); // all of it is red
+        QCOMPARE(head(), m_head); // no revision
+        v.selection.undo();
+        QCOMPARE(v.at(100), 0);
+        QCOMPARE(v.at(10), 255);
+        QVERIFY2(v.said.isEmpty() && v.refused.isEmpty(), qPrintable((v.said + v.refused).join('\n')));
+    }
+
+    // The four modes, with the selection as it is when the result comes, also when it was changed since (Replace then refuses).
+    void theModeSaysHowItGoesIn_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("edited");
+        QTest::addColumn<QList<int>>("values"); // at x = 10 (only the old), 30 (both), 50 (only the new)
+        QTest::newRow("replace") << "replace" << false << QList<int>{0, 255, 255};
+        QTest::newRow("add") << "add" << false << QList<int>{255, 255, 255};
+        QTest::newRow("subtract") << "subtract" << false << QList<int>{255, 0, 0};
+        QTest::newRow("intersect") << "intersect" << false << QList<int>{0, 255, 0};
+        QTest::newRow("replace, edited") << "replace" << true << QList<int>{255, 255, 0};
+        QTest::newRow("add, edited") << "add" << true << QList<int>{255, 255, 255};
+        QTest::newRow("subtract, edited") << "subtract" << true << QList<int>{255, 0, 0};
+        QTest::newRow("intersect, edited") << "intersect" << true << QList<int>{0, 255, 0};
+    }
+    void theModeSaysHowItGoesIn() {
+        QFETCH(QString, mode);
+        QFETCH(bool, edited);
+        QFETCH(QList<int>, values);
+        View v(m_rig->actions.get(), m_canvas);
+        if (!edited)
+            paintColumns(v, 0, 40);
+        v.landing.expect("run", mode);
+        if (edited)
+            paintColumns(v, 0, 40);
+        made(columns(20, 60));
+        QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), values);
+        const bool refuses = edited && mode == "replace";
+        QCOMPARE(v.landed, refuses ? 0 : 1);
+        QCOMPARE(v.refused.size(), refuses ? 1 : 0);
+        if (refuses)
+            return;
+        v.selection.undo(); // one step
+        QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), (QList<int>{255, 255, 0}));
+    }
+
+    // A selection that is a rectangle is what the step goes back to, and what the other modes work on.
+    void aRectangleIsTheSelectionBefore() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.setRectangle(QRectF(0, 0, 40, kSide));
+        v.landing.expect("run", "subtract");
+        made(columns(20, 60));
+        QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), (QList<int>{255, 0, 0}));
+        v.selection.undo();
+        QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), (QList<int>{255, 255, 0}));
+        // A rectangle drawn since is an edit: Replace refuses.
+        v.selection.reset();
+        v.landing.expect("run", "replace");
+        v.landing.setRectangle(QRectF(50, 0, 10, kSide));
+        made(columns(20, 60));
+        QCOMPARE(v.refused.size(), 1);
+        QVERIFY(v.selection.isEmpty());
+    }
+
+    void subtractAndIntersectNeedASelectionAndMayLeaveNone() {
+        View v(m_rig->actions.get(), m_canvas);
+        for (const QString mode : {"subtract", "intersect"}) {
+            v.landing.expect("run", mode);
+            made(columns(20, 60));
+        }
+        QCOMPARE(v.refused.size(), 2);
+        QCOMPARE(v.landed, 0);
+        paintColumns(v, 30, 40);
+        v.landing.expect("run", "subtract");
+        made(columns(20, 60));
+        QVERIFY(v.selection.isEmpty());
+        QCOMPARE(v.said.size(), 1); // and it says that Undo brings it back
+        v.selection.undo();
+        QCOMPARE(v.at(35), 255);
+        // What is selected already is no step.
+        v.landing.expect("run", "replace");
+        made(columns(30, 40));
+        QCOMPARE(v.changed, 1);
+        QVERIFY(v.selection.canRedo());
+    }
+
+    void aNewerVersionOfTheSameSizeLandsWithANotice() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("run", "replace");
+        const QString newer = addLayer(); // the view has not read it yet
+        made(columns(20, 60));
+        QCOMPARE(v.data.revisionB(), newer); // it goes along first
+        QCOMPARE(v.landed, 1);
+        QCOMPARE(v.said.size(), 1);
+        QCOMPARE(v.at(30), 255);
+    }
+
+    void anotherSizeAnOlderVersionAndCompareAreRefusedInWords() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("run", "replace");
+        v.landing.setComparing(true);
+        made(columns(20, 60));
+        QCOMPARE(v.refused.size(), 1);
+        QVERIFY(v.refused.last().contains("Compare"));
+        v.landing.setComparing(false);
+
+        v.landing.expect("run", "replace");
+        addLayer();
+        v.data.refresh();
+        v.data.show(m_head);
+        made(columns(20, 60));
+        QCOMPARE(v.refused.size(), 2);
+        QVERIFY(v.refused.last().contains("older version"));
+        v.data.show(v.data.head());
+
+        v.landing.expect("run", "replace");
+        QVERIFY(store().resize(m_canvas, head(), mask::IRect{0, 0, kSide + 16, kSide}, edgefill::Mode::Edge, 0, "test"));
+        made(columns(20, 60));
+        QCOMPARE(v.refused.size(), 3);
+        QVERIFY(v.refused.last().contains("changed size"));
+        // A selection that is gone, or of another size.
+        v.selection.setImageSize(v.data.pictureSize());
+        v.landing.expect("run", "replace");
+        made("sha256:" + QString(64, 'a'));
+        v.landing.expect("run", "replace");
+        made(columns(2, 6, 32, 32));
+        QCOMPARE(v.refused.size(), 5);
+        QCOMPARE(v.landed, 0);
+        QVERIFY(v.selection.isEmpty());
+    }
+
+    void anotherCanvasAViewThatIsGoneAndAClosedOneLandNothingAndSayNothing() {
+        PaintDocument d(kSide, kSide);
+        d.addLayer(LayerKind::Paint, "Base");
+        const QString other = store().create("Other", d, "new")->id;
+        const QString hash = columns(20, 60);
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("run", "replace");
+        v.data.setCanvasId(other);
+        made(hash);
+        QVERIFY(v.quiet());
+        v.data.setCanvasId(m_canvas); // and not later either
+        QCoreApplication::processEvents();
+        QVERIFY(v.quiet());
+        // Closed (the dialog), or another view's run.
+        v.landing.expect("run", "replace");
+        v.landing.forget();
+        made(hash);
+        made(hash, "not asked for");
+        v.landing.expect("run", "replace");
+        made(hash, "run", other);
+        QVERIFY(v.quiet());
+        // Deleted.
+        v.landing.expect("run", "replace");
+        QVERIFY(store().remove(m_canvas));
+        made(hash);
+        QVERIFY(v.quiet());
+        // The view goes between the run's end and the queued call.
+        auto gone = std::make_unique<View>(m_rig->actions.get(), other);
+        gone->landing.expect("run", "replace");
+        emit m_rig->actions->selectionMade("run", other, hash);
+        gone.reset();
+        QCoreApplication::processEvents();
+    }
+
+    // A stroke, a drag or a text edit is never come into; the result waits for its end, however long, and everything is looked at again then.
+    void aStrokeOrADragIsWaitedForAndTheResultIsKept() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("run", "add");
+        v.selection.beginStroke(false, 20, 1, 100, 64);
+        made(columns(20, 60));
+        QVERIFY(v.landing.waiting());
+        QCOMPARE(v.landed, 0);
+        v.selection.strokeTo(110, 64);
+        v.selection.endStroke();
+        QTRY_COMPARE(v.landed, 1);
+        QCOMPARE(v.at(30), 255);
+        QCOMPARE(v.at(105), 255); // the stroke is there too
+        QVERIFY(!v.landing.waiting());
+        v.selection.undo(); // the landing alone
+        QCOMPARE(v.at(30), 0);
+        QCOMPARE(v.at(105), 255);
+        // The view's own (a drag, a text edit): what changed during it counts.
+        v.landing.expect("run", "replace");
+        v.landing.setBusy(true);
+        made(columns(20, 60));
+        QCOMPARE(v.landed, 1);
+        paintColumns(v, 0, 5);
+        v.landing.setBusy(false);
+        QTRY_COMPARE(v.refused.size(), 1);
+        QVERIFY(v.refused.last().contains("you changed the selection"));
+        // It moved to another canvas during it: nothing.
+        v.landing.expect("run", "add");
+        v.landing.setBusy(true);
+        made(columns(20, 60));
+        v.data.setCanvasId({});
+        v.landing.setBusy(false);
+        QCoreApplication::processEvents();
+        QCOMPARE(v.landed, 1);
+        QCOMPARE(v.refused.size(), 1);
+        QVERIFY(!v.landing.waiting());
+    }
+
+    void theLaterRequestWinsAndAFailedOrCancelledRunLandsNothing() {
+        View v(m_rig->actions.get(), m_canvas);
+        // The first one's result waits for a drag when the second is asked for.
+        v.landing.expect("first", "replace");
+        v.landing.setBusy(true);
+        made(columns(0, 10), "first");
+        v.landing.expect("second", "replace");
+        v.landing.setBusy(false);
+        QCoreApplication::processEvents();
+        QVERIFY(v.quiet());
+        made(columns(0, 10), "first");
+        QVERIFY(v.quiet());
+        made(columns(20, 60), "second");
+        QCOMPARE(v.landed, 1);
+        QCOMPARE((QList<int>{v.at(5), v.at(30)}), (QList<int>{0, 255}));
+        for (const QString status : {"cancelled", "failed", "ok"}) { // ok with no selection: it was not the shown canvas's
+            v.landing.expect("third", "replace");
+            emit m_rig->actions->finished("third", status);
+            made(columns(0, 10), "third");
+        }
+        QCOMPARE(v.landed, 1);
+        QCOMPARE(v.at(30), 255);
+        QVERIFY(v.refused.isEmpty());
+    }
+
+    // An edit that comes while the run goes, then is looked at from another canvas and back: an empty selection reset is no edit.
+    void lookingAtAnotherCanvasAndBackIsNoEdit() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("run", "replace");
+        v.data.setCanvasId({});
+        v.selection.reset();
+        v.data.setCanvasId(m_canvas);
+        v.selection.reset();
+        made(columns(20, 60));
+        QCOMPARE(v.landed, 1);
+        QVERIFY(v.refused.isEmpty());
+    }
+};
+
+QTEST_MAIN(TestSelectionLanding)
+#include "test_selection_landing.moc"

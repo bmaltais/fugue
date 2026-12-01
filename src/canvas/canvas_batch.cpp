@@ -29,7 +29,7 @@ QVariantList CanvasBatch::actions() const {
     QVariantList out;
     for (const QVariant &value : m_actions->actions()) {
         const QVariantMap row = value.toMap();
-        if (row.value("broken").toBool() || row.value("selection").toString() == QLatin1String("bounds"))
+        if (row.value("broken").toBool() || row.value("makesSelection").toBool() || row.value("selection").toString() == QLatin1String("bounds"))
             continue;
         out << QVariantMap{{"id", row.value("id")}, {"name", row.value("name")}, {"description", row.value("description")},
                            {"needsPrompt", row.value("needsPrompt")}, {"missing", row.value("missing")}};

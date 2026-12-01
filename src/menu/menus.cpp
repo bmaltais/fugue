@@ -176,7 +176,7 @@ QVariantList canvasView() {
         submenu(QT_TRANSLATE_NOOP("Menu", "&Select"),
                 {command("canvas-view.select-all"), command("canvas-view.deselect"), command("canvas-view.invert-selection"),
                  separator(), command("canvas-view.quick-mask"), command("canvas-view.use-selection"), separator(),
-                 planned(QT_TRANSLATE_NOOP("Menu", "Select subject…"), 238), separator(),
+                 command("canvas-view.select-subject"), command("canvas-view.select-words"), separator(),
                  submenu(QT_TRANSLATE_NOOP("Menu", "&Modify"),
                          {command("canvas-view.selection-border"), command("canvas-view.selection-smooth"),
                           command("canvas-view.selection-expand"), command("canvas-view.selection-contract"),

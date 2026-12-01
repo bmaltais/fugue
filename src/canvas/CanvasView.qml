@@ -206,6 +206,9 @@ Item {
     readonly property bool lassoing: tool === "lasso"
     // Ctrl+Z undoes the selection, not the canvas, right after it changed (a lasso, a selection from a layer); a new revision ends it.
     property bool selectionLast: false
+    // The picture it changed over: the same one read again (the store was looked at) does not end it.
+    property string selectionLastOf: ""
+    onSelectionLastChanged: if (selectionLast) selectionLastOf = canvasData.head + canvasData.revisionB
     // #252: the rows the layers panel has selected, and whether Merge down has two shown layers that can merge (paint layers or groups).
     readonly property var chosenRows: layersPanel.chosen.map(p => canvasData.layers.find(r => r.position === p)).filter(r => r !== undefined)
     // #236: the current layer can be moved, flipped or turned: a single paint layer (not a group, mask or picture) on the latest version.
@@ -361,6 +364,31 @@ Item {
         const answer = canvasData.useSelection(selectionLayer)
         selectionProblem = answer.ok ? "" : answer.reason
     }
+    // Select subject… and Select by words… (#238): the select action of that name, in the task bar, which says and offers what is missing.
+    function selectWith(action) {
+        selectionWords = ""
+        if (!taskBar.startSelect(action))
+            selectionSays(qsTr("Selecting needs a template this Fugue does not have yet. New templates arrive on their own while Get new templates is on (Settings > General)."), true)
+    }
+    // A select action's result in words: why it was not put in (`refused`), or what to know about it.
+    property string selectionWords: ""
+    property bool selectionRefused: false
+    function selectionSays(words, refused) {
+        selectionRefused = refused
+        selectionWords = words
+    }
+    // What a result must wait for: a stroke, a lasso or another drag, Free Transform, a question about the selection, a text field of this
+    // view being edited (not the task bar's: it is where the words come from).
+    readonly property bool gesturing: dragging || (brushPen.action !== "" && brushPen.action !== "pan") || selectionLayer.stroking || layerMask.stroking || xfOpen
+                                      || overlays.draft !== null || taskBar.dragged || selectionDialogs.asking || editingText
+    readonly property bool editingText: {
+        let item = Window.activeFocusItem
+        if (!App.commands.isTextInput(item) || taskBar.typing)
+            return false
+        while (item && item !== root)
+            item = item.parent
+        return item === root
+    }
     // What is done to the whole mask or selection, from the options bar's menu.
     readonly property var maskOperations: selectionPainted
         ? [{text: qsTr("Invert"), value: "invert", detail: keysOf("canvas-view.mask-invert")},
@@ -487,6 +515,8 @@ Item {
         case "canvas-view.selection-expand": case "canvas-view.selection-contract": case "canvas-view.selection-feather":
         case "canvas-view.selection-border": case "canvas-view.selection-smooth": case "canvas-view.selection-transform":
             return {enabled: canModifySelection}
+        case "canvas-view.select-subject": case "canvas-view.select-words":
+            return {enabled: App.canvasActions !== null && shows && !compareOn && !App.canvasActions.busy}
         case "canvas-view.use-selection": return {enabled: maskSelected && regionValid && canvasData.region.selectionWritable === true}
         case "canvas-view.quick-mask": return {enabled: has, checkable: true, checked: quickMask}
         case "canvas-view.add-mask": return {enabled: canvasData.layersEditable && layersPanel.current !== null && layersPanel.current.kind !== "mask"}
@@ -588,6 +618,8 @@ Item {
         case "canvas-view.deselect": deselect(); break
         case "canvas-view.invert-selection": if (quickMask || maskSelected) { selectionLayer.invert(); selectionLast = true } break
         case "canvas-view.use-selection": if (maskSelected) useSelection(); break
+        case "canvas-view.select-subject": selectWith("select-subject"); break
+        case "canvas-view.select-words": selectWith("select-words"); break
         case "canvas-view.selection-expand": selectionDialogs.askModify("expand"); break
         case "canvas-view.selection-contract": selectionDialogs.askModify("contract"); break
         case "canvas-view.selection-feather": selectionDialogs.askModify("feather"); break
@@ -670,10 +702,29 @@ Item {
     }
     CanvasViewModel {
         id: canvasData
-        onCanvasChanged: { root.freeRect = root.noRect; root.selectionLast = false; root.maskAlone = false; selectionLayer.reset() }
-        onPictureChanged: root.selectionLast = false
+        onCanvasChanged: { root.freeRect = root.noRect; root.selectionLast = false; root.maskAlone = false; root.selectionWords = ""; selectionLayer.reset() }
+        onPictureChanged: if (head + revisionB !== root.selectionLastOf) root.selectionLast = false
         maskLayer: layerMask
         onFollowChanged: root.freeRect = root.noRect
+    }
+    // Where a select action's result goes (#238): this view's selection, if this view asked for it. Every rule is in its header.
+    SelectionLanding {
+        id: landing
+        objectName: "canvasViewSelectionLanding"
+        actions: App.canvasActions
+        view: canvasData
+        selection: selectionLayer
+        rectangle: root.rectSelected ? Qt.rect(root.shownRegion.x, root.shownRegion.y, root.shownRegion.width, root.shownRegion.height) : Qt.rect(0, 0, 0, 0)
+        comparing: root.compareOn
+        busy: root.gesturing
+        onLanded: changed => {
+            if (!changed)
+                return
+            root.freeRect = root.noRect
+            root.selectionProblem = ""
+            root.selectionLast = true // Ctrl+Z gives back the area that was there
+        }
+        onSaid: (words, refused) => root.selectionSays(words, refused)
     }
     // Delayed: following a node moves the view to its canvas, which changes the nodes that read the canvas shown.
     Binding {
@@ -690,7 +741,11 @@ Item {
         if (visible && canvasData.canvasId !== "" && App.activeCanvas !== null)
             App.activeCanvas.use(canvasData.canvasId)
     }
-    onVisibleChanged: reportActive()
+    onVisibleChanged: {
+        reportActive()
+        if (!visible && hostCloses)
+            landing.forget() // the dialog was closed: a result has nowhere to go
+    }
     Connections {
         target: canvasData
         function onCanvasChanged() { root.reportActive() }
@@ -1984,6 +2039,7 @@ Item {
         roomX: -pictureView.x
         roomWidth: root.width
         onBackToLatest: canvasData.show(canvasData.head)
+        onSelectAsked: (run, mode) => { root.selectionWords = ""; landing.expect(run, mode) }
         // Edit workflow opened a tab: the Graph's area takes the focus; the dialog, which hides it, closes.
         onWorkflowOpened: {
             if (root.hostCloses)
@@ -1992,6 +2048,30 @@ Item {
                 App.workspace.active = App.workspace.graphArea
             else if (App.workspace)
                 App.commands.trigger("area.view-graph") // no area shows the Graph: this one does, so the opened workflow is seen
+        }
+    }
+
+    // What a select action's result came to, in words (#238): over the picture's top, so nothing moves under the pointer and the task bar
+    // at its foot never hides it.
+    KitNotice {
+        id: selectionNotice
+        objectName: "canvasViewSelectionNotice"
+        anchors.left: pictureView.left
+        anchors.right: pictureView.right
+        anchors.top: pictureView.top
+        anchors.margins: 2 * root.u + (root.showRulers && root.overlaysShown ? root.rulerSize : 0)
+        anchors.topMargin: 8 * root.u + (root.showRulers && root.overlaysShown ? root.rulerSize : 0) // under the picture's own label
+        visible: root.selectionWords !== "" && pictureView.visible
+        look: root.look
+        tone: root.selectionRefused ? "attention" : "neutral"
+        title: root.selectionWords
+        titleName: "canvasViewSelectionNoticeText"
+        dismissTip: qsTr("Close")
+        onDismissed: root.selectionWords = ""
+        Timer {
+            running: selectionNotice.visible
+            interval: 15000
+            onTriggered: root.selectionWords = ""
         }
     }
 

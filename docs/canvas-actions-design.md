@@ -158,7 +158,7 @@ Graph and a Canvas sit side by side. The task bar uses the view's own selection.
 | Lasso | lasso tool (#216) | mask (below) |
 | Quick Mask | Q and the mask brush (#230) | mask |
 | A layer's mask as the selection | Ctrl+click the mask thumbnail (Photoshop's load-selection gesture [U]) | mask |
-| Subject | a **Select subject** entry (BiRefNet, the same pack) | mask, produced by a run, later |
+| Subject | a **Select subject** entry (BiRefNet, the same pack) | mask, produced by a run; built 2026-11-30 (#238), with **Select by words** |
 
 **How a mask reaches the Region: by hash, not by file.** When you press Generate, the view stores the selection in the
 canvas store as one-channel tiles. This is the encoding layer masks already use, so an equal selection is stored once.
@@ -199,7 +199,7 @@ dialog and a Canvas area).
 
 With no selection, an action that needs one shows "Select an area first" in place of the prompt. The menu lists the
 actions that can run, with Remove background and Upscale first, as Photoshop offers Select subject and Remove
-background when nothing is selected [U]. In an area below 360 px wide the action menu folds to its glyph.
+background when nothing is selected [U]. Below 480 px of bar the action menu and Advanced fold to their glyphs (360 px until 2026-11-30: Live and ⋯ were then cut off).
 
 **Advanced state.** A popover from ⋯ or a chevron, hung from the bar. It holds:
 - the action's Advanced inputs (1.4);
@@ -516,7 +516,7 @@ Sizes: S is a day or less, M a few days, L a week or more.
 | 9 | Authoring: **Make action…** (proposed block), action inputs editor, Expose to task bar, the package's **Add to actions** | M | 2 |
 | 10 | `fugue canvas act` for scripts and agents | S | 1 |
 | | *Built 2026-11-23 (slice 10; branch canvas-act-cli):* `fugue canvas act <canvas>[@rev] <action> [--prompt] [--seed] [--count] [--layer] [--rect x,y,w,h \| --selection mask.png] [--expand side --percent 25\|50 \| --pixels N] [--set input=value]... [--wait]` and `fugue canvas actions` (alias `act --list`). Shared code, not a second copy: `engine/canvas_act.h` now holds the listing (`collectActions`, `ActionEntry`), the checks and binding of Generate (`planAct`: the rectangle held in the canvas, Expand's growth, the router's padding and scale, the layer role, the seeds and hidden variations of Count, the bound copy of each run), the plain words of an error (`plainWords`) and the cached-Write replacement (`placeWriteAgain`); `CanvasActions::refresh()` and `generate()` call them and keep only what is the bar's (auto routing, the settings, the live frame rectangles, the busy state, history); the CLI queues the copies with `startBoundRun`/`waitForRun` (factored out of `canvas batch`). Decisions (each to confirm): (1) **no `--wait` queues and returns** (like `fugue run`), `--wait` blocks: a script that wants the result passes it. (2) **`--set` takes both forms**: `input=value` for a block input (not prompt, seed, layer: they have flags; a choice by its word) and `node.input=value` for a node of the copy. (3) A model or pack missing is refused **before Expand grows the canvas** (the bar's order too), the message names the files and the hint says `fugue model get <action>`; no download is started by `act`. (4) `--selection` is a PNG the canvas size, first channel above 0 selected; its bounds feed the Region; another size is `usage`. (5) `--count` on an action with no seed is `usage` (the bar silently makes one). (6) The action may also be a workflow file with an `action` block, which is how tests use stand-ins with no model. (7) A failed run ends the rest of the Count (as the bar does); the exit is 1 with the bar's plain words. Not done: no prompt history or remembered Advanced values are read or written (the bar's per-root settings stay the bar's), no `--json` event stream (one answer at the end; progress is text on stderr), `--rect` ignores an `auto` route (an action id is required). |
-| later | ~~Live preview in the selection (`node.preview`)~~ built (item 2 of the live preview), Select subject as a selection, sharing actions over the mesh (#203) | | |
+| later | ~~Live preview in the selection (`node.preview`)~~ built (item 2 of the live preview), ~~Select subject as a selection~~ built (#238), sharing actions over the mesh (#203) | | |
 
 ## 16. Live link (#315)
 

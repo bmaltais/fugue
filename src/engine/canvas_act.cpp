@@ -153,6 +153,8 @@ QString plainWords(const Error &error, const QString &actionName) {
         return QCoreApplication::translate("CanvasActions", "The selection is empty. Draw one, then Generate.");
     if (cannotRunNow(error.code))
         return QCoreApplication::translate("CanvasActions", "No model on this machine can run %1.").arg(actionName);
+    if (error.code == QLatin1String("pack_untrusted"))
+        return QCoreApplication::translate("CanvasActions", "%1 uses a pack that is installed but not allowed to run. Allow it in Settings > Packs, then run it again.").arg(actionName);
     if (error.code == QLatin1String("out_of_memory"))
         return QCoreApplication::translate("CanvasActions", "Not enough GPU memory. Try a smaller selection.");
     if (error.code == QLatin1String("input_invalid") && error.message.contains(QLatin1String(" is locked: ")))
@@ -287,7 +289,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     if (rect && (selects ? selected < 1 : routed.action == RouteAction::None))
         return makeError(QStringLiteral("mask_empty"), QCoreApplication::translate("CanvasActions", "The selection is empty. Draw one, then Generate."));
     if (action.needsPrompt() && prompt.isEmpty())
-        return refused(entry.graph.makesSelection() ? QCoreApplication::translate("CanvasActions", "Type what to select, then Generate.")
+        return refused(entry.graph.makesSelection() ? QCoreApplication::translate("CanvasActions", "Type what to select.")
                                                     : QCoreApplication::translate("CanvasActions", "Type what to put in the selection, then Generate."),
                        QStringLiteral("Give --prompt <text>."));
     if (request.beforeChange)

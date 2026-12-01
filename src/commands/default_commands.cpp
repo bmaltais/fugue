@@ -135,6 +135,8 @@ QList<Row> defaultRows() {
         {"canvas-view.deselect", QT_TRANSLATE_NOOP("Command", "Clear the selection: the rectangle, the Region node's area and the painted selection"), {"Ctrl+D"}, {"Escape"}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Deselect")},
         {"canvas-view.invert-selection", QT_TRANSLATE_NOOP("Command", "Invert the painted selection"), {"Ctrl+Shift+I"}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Inverse")},
         {"canvas-view.use-selection", QT_TRANSLATE_NOOP("Command", "Give the painted selection to the followed Canvas Region (one undo step)"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Use selection")},
+        {"canvas-view.select-subject", QT_TRANSLATE_NOOP("Command", "Select the main subject of the picture with a model (a pack)"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Select subject…")},
+        {"canvas-view.select-words", QT_TRANSLATE_NOOP("Command", "Select what you name in words with a model (a pack)"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Select by words…")},
         {"canvas-view.selection-expand", QT_TRANSLATE_NOOP("Command", "Expand the selection by a number of pixels (a rectangle becomes a painted selection)"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Expand…")},
         {"canvas-view.selection-contract", QT_TRANSLATE_NOOP("Command", "Contract the selection by a number of pixels"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Contract…")},
         {"canvas-view.selection-feather", QT_TRANSLATE_NOOP("Command", "Feather the selection's edge by a radius in pixels"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Feather…")},

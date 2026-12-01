@@ -3,7 +3,7 @@
 // test's own FUGUE_HOME: draw a rectangle and the bar floats under it; choose an action, type a prompt, Enter, and a
 // real queued run shows its progress and the shimmer, then lands a layer the layers panel lists; Escape cancels; an
 // error is one plain line; an action whose models are missing offers Download and keeps Generate off; the same in a
-// Canvas area. FUGUE_SHOT_DIR pictures, dark and light, and a narrow area.
+// Canvas area; Select subject and Select by words of the Select menu (#238) end in marching ants that Ctrl+Z takes back. FUGUE_SHOT_DIR pictures, dark and light, and a narrow area.
 
 #include <QDir>
 #include <QQuickStyle>
@@ -127,6 +127,26 @@ class TestCanvasActionsWindow : public QObject {
         QTRY_VERIFY(find(app.window, "canvasTaskPrompt")->hasActiveFocus());
         typeInto(app.window, text);
         QTRY_COMPARE(textOf(app.window, "canvasTaskPrompt"), text);
+    }
+
+    // A row of the view's own menu bar, pressed.
+    void viaMenu(App &app, const QString &menu, const QString &command) {
+        click(app, "canvasMenuTitle-" + menu);
+        click(app, "menuItem-" + command);
+    }
+    MaskLayer *selectionOf(App &app) const { return view(app)->property("selectionMask").value<MaskLayer *>(); }
+    // What the model answers a select action: the left half of the canvas is red.
+    static QByteArray leftHalf() {
+        QImage image(512, 384, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        for (int y = 0; y < 384; ++y)
+            for (int x = 0; x < 256; ++x)
+                image.setPixel(x, y, qRgb(255, 0, 0));
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return bytes;
     }
 
 private slots:
@@ -325,6 +345,64 @@ private slots:
         QCOMPARE(asked.size(), 1);
     }
 
+    // Select > Select subject… (#238): the run, the marching ants, Ctrl+Z back to the area that was drawn, and the chosen action left as it was.
+    // Select by words…: the field takes the words and every key with them, nothing typed is refused, and the bar keeps the mode.
+    void selectingFromTheMenuEndsInAntsAndCtrlZBringsTheAreaBack() {
+        Rig r;
+        r.addTemplate("select-subject", selectByModel("Select subject", false));
+        r.addTemplate("select-words", selectByModel("Select by words", true));
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app); // 100 px from 160, 120
+        QTRY_VERIFY(taskBar(r.app));
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QTRY_VERIFY(textOf(r.app.window, "canvasTaskStatus").startsWith("Selecting"));
+        QCOMPARE(textOf(r.app.window, "canvasTaskAction"), QStringLiteral("Auto"));
+        QVERIFY(selectionOf(r.app)->isEmpty()); // the rectangle is still the selection
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!selectionOf(r.app)->isEmpty());
+        QCOMPARE(r.actions->error(), QString());
+        QCOMPARE(selectionOf(r.app)->valueAt(20, 20), 255);
+        QCOMPARE(selectionOf(r.app)->valueAt(400, 200), 0);
+        QTRY_VERIFY(find(r.app.window, "canvasViewAnts"));
+        QTRY_VERIFY(find(r.app.window, "canvasViewAnts")->property("outlined").toBool());
+        QCOMPARE(head(), m_head); // no layer, no revision
+        QMetaObject::invokeMethod(view(r.app), "refresh"); // the store read again is no change: Ctrl+Z is still the selection's
+        QTest::keyClick(r.app.window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(20, 20), 0);
+        QCOMPARE(selectionOf(r.app)->valueAt(200, 160), 255); // the area drawn before
+        QCOMPARE(head(), m_head);
+        // By words.
+        QVERIFY(!find(r.app.window, "canvasTaskSelectRow"));
+        viaMenu(r.app, "Select", "canvas-view.select-words");
+        QTRY_VERIFY(find(r.app.window, "canvasTaskSelectRow"));
+        QTRY_VERIFY(find(r.app.window, "canvasTaskPrompt")->hasActiveFocus());
+        QVERIFY(!find(r.app.window, "canvasTaskGenerate")->isEnabled());
+        QCOMPARE(find(r.app.window, "canvasTaskGenerate")->property("tip").toString(), QStringLiteral("Type what to select"));
+        QTest::keyClick(r.app.window, Qt::Key_Return);
+        QCOMPARE(r.jobs().size(), 1); // empty: nothing ran
+        const QString tool = view(r.app)->property("tool").toString();
+        typeInto(r.app.window, "bevx q1");
+        QTest::keyClick(r.app.window, Qt::Key_Delete); // at the end of the field: nothing there, and not the layer's
+        QTest::keyClick(r.app.window, Qt::Key_Backspace);
+        QCOMPARE(textOf(r.app.window, "canvasTaskPrompt"), QStringLiteral("bevx q"));
+        QCOMPARE(view(r.app)->property("tool").toString(), tool);
+        QVERIFY(!view(r.app)->property("quickMask").toBool());
+        QCOMPARE(head(), m_head);
+        click(r.app, "canvasTaskSelectMode-subtract");
+        click(r.app, "canvasTaskGenerate");
+        QTRY_COMPARE(r.jobs().size(), 2);
+        r.onFake([&](FakeProvider &f) {
+            QCOMPARE(f.submitted(f.jobs().at(1)).params.value("prompt").toString(), QStringLiteral("bevx q"));
+            f.finish(f.jobs().at(1), {{"image.png", leftHalf()}});
+        });
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(200, 160), 0); // taken from the area (160 to 260)
+        QCOMPARE(selectionOf(r.app)->valueAt(258, 160), 255);
+        QCOMPARE(textOf(r.app.window, "canvasTaskAction"), QStringLiteral("Select by words"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // The same bar in a Canvas area (#217): it works in either host.
     void theBarWorksInACanvasArea() {
         Rig r;
@@ -482,6 +560,68 @@ private slots:
             drawRectangle(r.app, 80);
             QTRY_VERIFY(taskBar(r.app));
             save(r.app, "area");
+        }
+    }
+
+    // Pictures of selecting (#238), as above: the menu's Select group, the words and the modes, the run, the ants, a refusal, a narrow area.
+    void savesThePicturesOfSelecting_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("dark") << "tokyo-night" << false;
+        QTest::newRow("light") << "catppuccin-latte" << false;
+        QTest::newRow("rtl") << "tokyo-night" << true;
+    }
+    void savesThePicturesOfSelecting() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("FUGUE_SHOT_DIR is not set");
+        QFETCH(QString, theme);
+        QFETCH(bool, mirrored);
+        const QString name = QTest::currentDataTag();
+        const auto save = [&](App &app, const QString &what) {
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/canvas-select-%2-%3.png").arg(QString::fromLocal8Bit(dir), name, what)));
+        };
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        for (const bool area : {false, true}) {
+            Rig r(R"({"fugue": 1, "graph": {"nodes": {}}})", Look{theme, 8});
+            r.addTemplate("select-subject", selectByModel("Select subject", false));
+            r.addTemplate("select-words", selectByModel("Select by words", true));
+            QVERIFY(r.app.open());
+            if (mirrored)
+                QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+            if (area) {
+                QVERIFY(r.app.commands.trigger("area.split-row"));
+                QTRY_VERIFY(find(r.app.window, "canvasArea"));
+                QTRY_VERIFY(find(r.app.window, "canvasLayer-0"));
+                drawRectangle(r.app, 80);
+                QTRY_VERIFY(taskBar(r.app));
+                taskBar(r.app)->setProperty("chosen", "select-words");
+                save(r.app, "area");
+                continue;
+            }
+            openDialog(r.app);
+            click(r.app, "canvasMenuTitle-Select");
+            save(r.app, "menu");
+            click(r.app, "menuItem-canvas-view.select-words");
+            QTRY_VERIFY(find(r.app.window, "canvasTaskSelectRow"));
+            save(r.app, "words");
+            click(r.app, "canvasTaskAction");
+            save(r.app, "actions");
+            QTest::keyClick(r.app.window, Qt::Key_Escape);
+            QTRY_VERIFY(!r.app.window->findChild<QObject *>("canvasTaskActionMenu"));
+            typePrompt(r.app, "the left half");
+            QTest::keyClick(r.app.window, Qt::Key_Return);
+            QTRY_COMPARE(r.jobs().size(), 1);
+            r.onFake([&](FakeProvider &f) { f.progress(f.jobs().at(0), 0.45, "sampling"); });
+            QTRY_COMPARE(textOf(r.app.window, "canvasTaskStatus"), QStringLiteral("Selecting… 45%"));
+            save(r.app, "running");
+            r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+            QTRY_VERIFY(!selectionOf(r.app)->isEmpty());
+            save(r.app, "ants");
+            QMetaObject::invokeMethod(view(r.app), "selectionSays",
+                                      Q_ARG(QVariant, "The selection was not put in: you changed the selection meanwhile. Run it again to replace it."), Q_ARG(QVariant, true));
+            save(r.app, "refused");
         }
     }
 };

@@ -41,6 +41,10 @@
 // named "<name> (n of N)"; variations 2 to N land hidden (Canvas Write's `visible` and `suffix`). Cancel ends all of them; a
 // run that fails ends the rest. runNumber and runTotal say which one is going.
 //
+// A select action (#238, makesSelection in its row) runs the same way and lands nothing on the canvas: when its run ends ok, selectionMade()
+// says which stored selection it made, and the view that asked for it puts it in (canvas/selection_landing.h). `selecting` says the runs
+// going are one's. Auto never picks one, and it takes no Count, no Live and no Batch.
+//
 // Prompt history (design 4, decision 8): per action, newest first, at most 200, in the root's state folder
 // (canvas-prompts.json, atomic writes, never inherited by a project); clearHistory() empties it.
 
@@ -83,13 +87,15 @@ class CanvasActions : public QObject {
     // [{id, name, description, glyph, selection, needsPrompt, hasLayer (its block has a layer role: it works on the current layer),
     //   broken, reason, missing (models not here), total, download (the button's text, "" when nothing can be fetched), size,
     //   packMissing (a pack its nodes need is not installed), packName, packText ("Needs the Remove Background pack"),
-    //   packInstallable (the template says where to get it)}], the bundled first, in name order.
+    //   packInstallable (the template says where to get it), makesSelection (a select action, #238)}], the bundled first,
+    //   in name order.
     Q_PROPERTY(QVariantList actions READ actions NOTIFY actionsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)       // runs of the last Generate waiting or active
     Q_PROPERTY(bool running READ running NOTIFY stateChanged) // one of them is active
     Q_PROPERTY(int count READ count NOTIFY stateChanged)      // how many are left
     Q_PROPERTY(QString canvas READ canvas NOTIFY stateChanged)
     Q_PROPERTY(QString action READ action NOTIFY stateChanged) // the action they run (its id)
+    Q_PROPERTY(bool selecting READ selecting NOTIFY stateChanged) // they are a select action's
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(QString errorCode READ errorCode NOTIFY stateChanged)
@@ -137,6 +143,7 @@ public:
     QVariantList actions() const { return m_list; }
     bool busy() const { return !m_runs.isEmpty(); }
     bool running() const { return !m_active.isEmpty(); }
+    bool selecting() const { return busy() && m_selecting; }
     int count() const { return int(m_runs.size()); }
     QString canvas() const { return m_canvas; }
     QString action() const { return m_action; }
@@ -184,6 +191,8 @@ public:
     Q_INVOKABLE QVariantMap selectionBounds(fugue::MaskLayer *selection) const;
     // Fetches the action's missing models through the window's download line (a template's Download).
     Q_INVOKABLE void download(const QString &action);
+    // The licences of what download() would fetch, as the model catalogs state them ("Apache-2.0, credit the author"); "" when none does.
+    Q_INVOKABLE QString downloadLicense(const QString &action) const;
     // Asks the window to install the pack the action needs (its template carries it, or says where it is): Settings > Packs shows what it
     // is and asks before it installs and before it is trusted (6.6, 6.7). False when nothing says where to get it. Nothing is fetched here.
     Q_INVOKABLE bool installPack(const QString &action);
@@ -237,6 +246,9 @@ signals:
     // An action whose result is a new canvas (Upscale: Canvas New) finished: the canvas it ran on and the one it made. The view that
     // shows `source` switches to `made`; the source itself is as it was.
     void canvasMade(const QString &source, const QString &made);
+    // A select action's run ended ok (before its `finished`): the canvas it ran on and the hash of the selection it stored (checked against
+    // what it was asked: canvas_act_outcome.h). A cancelled or failed run says nothing. Nobody may edit from here: it is a run's event.
+    void selectionMade(const QString &run, const QString &canvas, const QString &hash);
 
 private:
     using Entry = canvas::ActionEntry;
@@ -278,6 +290,7 @@ private:
     QString m_canvas;
     QString m_action;
     QString m_actionName;
+    bool m_selecting = false;
     qreal m_progress = -1;
     QString m_error, m_errorCode, m_errorAction, m_notice, m_lastRun;
     // Per run, where its pictures go: the context box and the selection inside it (canvas pixels), made when it starts.
