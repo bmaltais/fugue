@@ -69,6 +69,7 @@ scripts/devkit/bin/dev find 'menuTitle-*'        # visible items by objectName: 
 scripts/devkit/bin/dev press menuItem-node.tidy  # click it by name (rpress: right button)
 scripts/devkit/bin/dev chord ctrl+a              # dev key has no modifiers
 scripts/devkit/bin/dev drag 'node-A/outputDot-value' 'node-B/inputDot-value'
+scripts/devkit/bin/dev drag 300,300 500,420      # or points: a mask stroke, a rubber band
 scripts/devkit/bin/dev gone runPillBox 60        # wait until nothing matches
 scripts/devkit/bin/dev shot out.png; scripts/devkit/bin/dev errors; scripts/devkit/bin/dev down
 ```
