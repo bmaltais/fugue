@@ -218,11 +218,12 @@ Item {
             } else if (action === "lasso") {
                 if (path.length >= 3) {
                     const how = (modifiers | pressModifiers) & Qt.AltModifier ? "subtract" : (modifiers | pressModifiers) & Qt.ShiftModifier ? "add" : "replace"
-                    if (pen.selects)
-                        pen.target.selectPolygon(path, how)
-                    else
+                    if (pen.selects) {
+                        done = pen.target.selectPolygon(path, how) // one that changes nothing is nothing done
+                    } else {
                         pen.target.fillPolygon(path, erases(alt))
-                    done = true
+                        done = true
+                    }
                 }
             } else if (action === "rect") {
                 const a = pixelAt(pressAt.x, pressAt.y), b = pixelAt(at.x, at.y)

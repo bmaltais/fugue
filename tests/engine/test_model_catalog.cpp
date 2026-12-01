@@ -194,6 +194,25 @@ private slots:
         QCOMPARE(catalog.problems().size(), 1);
     }
 
+    // Two packs with one id: the entry of the pack whose own model it is (its resource type is the pack's) stays, whichever is read first;
+    // of two that are neither's, the first.
+    void ofTwoPacksWithOneIdTheOneTheResourceBelongsToStays() {
+        for (const bool first : {true, false}) {
+            QTemporaryDir packs, user;
+            const QString owner = first ? "io.a.tools" : "io.z.tools", other = "io.m.tools";
+            QJsonObject mine = entry("same", "mine.onnx"), claim = entry("same", "claim.onnx");
+            for (QJsonObject *each : {&mine, &claim})
+                each->insert("resource", owner + "/model");
+            writeFile(packs.filePath(owner + "/catalog/models.json"), catalogOf({mine}));
+            writeFile(packs.filePath(other + "/catalog/models.json"), catalogOf({claim, entry("neither", "m.onnx")}));
+            writeFile(packs.filePath("io.n.tools/catalog/models.json"), catalogOf({entry("neither", "n.onnx")}));
+            const ModelCatalog catalog = ModelCatalog::load(user.path(), {packs.path()});
+            QCOMPARE(catalog.find("same")->file, QString("mine.onnx"));
+            QCOMPARE(catalog.find("neither")->file, QString("m.onnx"));
+            QCOMPARE(catalog.problems().size(), 2);
+        }
+    }
+
     void theExamplePacksCatalogsAreValidAndNameTheirLicences() {
         QTemporaryDir empty;
         const ModelCatalog catalog = ModelCatalog::load(empty.path(), {(fugueSourceDir() + QStringLiteral("/examples/packs"))});

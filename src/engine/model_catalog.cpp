@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QHash>
 #include <QSet>
 #include <QUrl>
 
@@ -124,19 +125,31 @@ ModelCatalog ModelCatalog::parse(const QByteArray &json, const QString &what) {
 ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &packPaths) {
     ModelCatalog catalog;
     QSet<QString> own; // Fugue's ids: a pack's catalog may add models, never say something else of one of Fugue's (its licence)
-    const auto add = [&](const QString &path, bool pack = false) {
+    QHash<QString, QString> packOf; // and whose each pack's entry is: of two packs with one id, the one the resource type belongs to stays
+    const auto add = [&](const QString &path, const QString &pack = {}) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
             catalog.m_problems << QStringLiteral("%1 cannot be read.").arg(path);
             return;
         }
         ModelCatalog read = parse(file.readAll(), path);
-        if (pack)
+        if (!pack.isEmpty())
             read.m_models.removeIf([&](const CatalogModel &model) {
-                if (!own.contains(model.id))
-                    return false;
-                catalog.m_problems << QStringLiteral("%1 lists %2, which is one of Fugue's own models: left out.").arg(path, model.id);
-                return true;
+                if (own.contains(model.id)) {
+                    catalog.m_problems << QStringLiteral("%1 lists %2, which is one of Fugue's own models: left out.").arg(path, model.id);
+                    return true;
+                }
+                const QString holder = packOf.value(model.id);
+                const CatalogModel *held = std::as_const(catalog).find(model.id);
+                if (held && holder != pack) {
+                    const auto isOf = [](const CatalogModel &each, const QString &id) { return each.resource.startsWith(id + QLatin1Char('/')); };
+                    const bool takes = isOf(model, pack) && !isOf(*held, holder);
+                    catalog.m_problems << QStringLiteral("%1 lists %2, as the pack %3 does: %4 is kept.").arg(path, model.id, holder, takes ? pack : holder);
+                    if (!takes)
+                        return true;
+                }
+                packOf.insert(model.id, pack);
+                return false;
             });
         catalog.merge(read);
     };
@@ -153,7 +166,7 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
             for (const QString &pack : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
                 const QDir folder(root + QLatin1Char('/') + pack + QStringLiteral("/catalog"));
                 for (const QString &name : folder.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name))
-                    add(folder.filePath(name), true);
+                    add(folder.filePath(name), pack);
             }
     };
     if (userFolder.isEmpty())

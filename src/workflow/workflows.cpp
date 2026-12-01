@@ -188,12 +188,18 @@ QList<const CatalogModel *> catalogued(const QJsonObject &handle, const ModelCat
 }
 
 // What the catalogs say of a model's licence, each thing once: two that disagree are both shown, so one cannot hide the other. A catalog may
-// be a pack's: shown on one line, at most 60 characters each. With no entry it is said to be not stated.
+// be a pack's: its name of a licence is shown on one line, at most 80 characters. With no entry it is said to be not stated.
 QStringList licenseLines(const QList<const CatalogModel *> &found) {
     QStringList lines;
-    for (const CatalogModel *entry : found)
-        if (const QString line = sandbox::printable(licenseLine(*entry).left(1000)).simplified().left(60); !lines.contains(line))
+    constexpr int most = 80;
+    for (const CatalogModel *entry : found) {
+        CatalogModel shown = *entry;
+        shown.license = sandbox::printable(shown.license.left(1000)).simplified(); // the name alone is cut: what it asks is always said
+        if (shown.license.size() > most)
+            shown.license = shown.license.left(most - 1) + QChar(0x2026);
+        if (const QString line = licenseLine(shown); !lines.contains(line))
             lines << line;
+    }
     if (lines.isEmpty())
         lines << licenseLine(CatalogModel());
     return lines;

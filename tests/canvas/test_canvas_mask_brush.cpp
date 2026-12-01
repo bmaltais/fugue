@@ -299,6 +299,12 @@ private slots:
         QCOMPARE(sel.valueAt(25, 25), 255);
         sel.undo();
         QCOMPARE(sel.paint().pixels(), layer.paint().pixels());
+        // Taken to a rectangle that is the same: false and no step, so the view keeps the rectangle.
+        sel.reset();
+        sel.setRectangle(QRectF(QPointF(0, 0), QSizeF(sel.imageSize())));
+        QVERIFY(!model.selectFromLayer(1, false, &sel, "replace"));
+        QVERIFY(!model.selectFromLayer(1, false, &sel, "add"));
+        QVERIFY(sel.isEmpty() && !sel.canUndo());
     }
 
     void aPaintedSelectionGoesIntoTheFollowedRegionAsOneUndoStep() {

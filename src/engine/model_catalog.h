@@ -10,7 +10,8 @@
 // Catalog files are JSON, {"catalog": 1, "models": [{...}]}; see src/catalog/upscale-models.json.
 // Fugue's own are compiled in (`:/fugue/catalog/*.json`); the person's, in dataDir()/catalog/*.json,
 // are read after them (and after those of installed packs: <pack folder>/catalog/*.json under the
-// pack search paths, engine/pack_loader.h), and an entry there with the id of an earlier one replaces it (a pack's never one of Fugue's own), so a catalog
+// pack search paths, engine/pack_loader.h), and an entry there with the id of an earlier one replaces it (a pack's never one of Fugue's own, nor another pack's unless the model is of a
+// resource type of its own and not of the other's), so a catalog
 // is updated by dropping a newer file in (no code or release needed). An entry that is not valid
 // (no https URL, a sha256 that is not 64 hex digits, a name that is not a relative file name, no
 // size, a repeated id) is left out and said in problems(): a model whose hash was not checked has

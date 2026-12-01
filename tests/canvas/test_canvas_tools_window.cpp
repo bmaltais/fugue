@@ -364,6 +364,38 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A lasso that changes nothing of a rectangle (Shift inside it, Alt outside it) is no step, and leaves the rectangle as it is.
+    void aLassoThatChangesNothingKeepsTheRectangle_data() {
+        QTest::addColumn<QRect>("rect");
+        QTest::addColumn<int>("modifier");
+        QTest::newRow("add inside") << QRect(0, 0, 256, 256) << int(Qt::ShiftModifier);
+        QTest::newRow("subtract outside") << QRect(0, 0, 20, 20) << int(Qt::AltModifier);
+    }
+    void aLassoThatChangesNothingKeepsTheRectangle() {
+        QFETCH(QRect, rect);
+        QFETCH(int, modifier);
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        const QPoint at = hoverPicture(app);
+        const QVariant area = QVariantMap{{"x", rect.x()}, {"y", rect.y()}, {"width", rect.width()}, {"height", rect.height()}};
+        QVERIFY(QMetaObject::invokeMethod(view(app), "placeFree", Q_ARG(QVariant, area)));
+        QTRY_VERIFY(view(app)->property("hasFreeRect").toBool());
+        key(app, Qt::Key_L);
+        QTRY_VERIFY(view(app)->property("lassoing").toBool());
+        const auto keys = Qt::KeyboardModifiers(modifier);
+        QTest::mousePress(app.window, Qt::LeftButton, keys, at);
+        for (const QPoint &to : {at + QPoint(20, 0), at + QPoint(20, 20), at + QPoint(0, 20)})
+            QTest::mouseMove(app.window, to);
+        QTRY_VERIFY(view(app)->property("lassoDragging").toBool());
+        QTest::mouseRelease(app.window, Qt::LeftButton, keys, at + QPoint(0, 20));
+        QTRY_VERIFY(!view(app)->property("lassoDragging").toBool());
+        QVERIFY(view(app)->property("hasFreeRect").toBool());
+        QCOMPARE(view(app)->property("freeRect").toMap().value("width").toInt(), rect.width());
+        QVERIFY(!selection(app)->canUndo());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // A layer-mask stroke is one revision and leaves the selection alone; a Quick Mask stroke is no revision.
     void aLayerMaskStrokeLeavesTheSelectionAlone() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));

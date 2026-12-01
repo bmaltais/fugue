@@ -13,6 +13,7 @@
 #include "../quick_try.h"
 
 #include "canvas/canvas_batch.h"
+#include "engine/model_catalog.h"
 #include "canvas_actions_rig.h"
 #include "canvas/mask_layer.h"
 #include "canvas/canvas_model.h"
@@ -755,8 +756,13 @@ private slots:
         const QStringList both = r.actions->downloadLicense("remove-background-action").split("; ");
         QCOMPARE(both.size(), 2);
         QVERIFY(both.contains("MIT"));
-        QCOMPARE(both.first().size(), 60);
+        QCOMPARE(both.first().size(), 80);
         QVERIFY(both.first().startsWith("Do anything xxx"));
+        // What the licence asks is never cut: one of Fugue's own, with a long name.
+        const ModelCatalog catalog = ModelCatalog::load();
+        const CatalogModel *krea = catalog.find("krea2-identity-edit-v2-r128");
+        QVERIFY(krea);
+        QCOMPARE(r.app.workflows.licensesToDownload({krea->handle()}), krea->license + ", not for commercial use");
     }
 
     void thePromptHistoryIsPerActionNewestFirstAndClearable() {

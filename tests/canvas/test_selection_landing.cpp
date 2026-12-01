@@ -181,6 +181,13 @@ private slots:
         QVERIFY(v.selection.isEmpty());
         v.selection.undo();
         QCOMPARE(returned.last().at(0).toRectF(), QRectF(30, 0, 10, kSide));
+        // The very rectangle is no step: it stays what it is.
+        v.selection.reset();
+        const int changed = v.changed;
+        v.landing.expect("run", "replace");
+        made(columns(30, 40));
+        QCOMPARE(v.changed, changed);
+        QVERIFY(v.selection.isEmpty() && !v.selection.canUndo());
         // A rectangle drawn since is an edit: Replace refuses.
         v.said.clear();
         v.selection.reset();
