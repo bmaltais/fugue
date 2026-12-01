@@ -46,6 +46,7 @@ struct UploadHost {
     qint64 holdChunkAfter = -1;
     int chunks = 0;
     bool upload = true; // describe lists it
+    qint64 chunkMost = 33554432;
     int dropCancels = 0; // the first n upload_cancel requests lose their connection unanswered
 
     UploadHost() {
@@ -56,7 +57,7 @@ struct UploadHost {
                                   {"capabilities", QJsonArray{"latent.sample"}},
                                   {"operations", upload ? QJsonArray{"models", "upload"} : QJsonArray{"models"}}};
             if (upload)
-                described.insert("upload", QJsonObject{{"chunk_most", 33554432}});
+                described.insert("upload", QJsonObject{{"chunk_most", double(chunkMost)}});
             return HttpResponse{200, json(described)};
         });
         keyed("upload_begin", [this](const QJsonObject &body) {
@@ -316,6 +317,29 @@ private slots:
             spin([] { return false; }, 150);
             QCOMPARE(host.count("upload_cancel"), 4);
         }
+        RemoteHelperProvider::setTimingForTest(0, 0);
+    }
+
+    // The id is the content's hash: the file submitted again at once is not hit by the resend of the cancel before it. The new upload
+    // is held on a chunk, so it is going on when the resend is due.
+    void aResendDoesNotDropAnUploadBegunAgain() {
+        RemoteHelperProvider::setTimingForTest(0, 400);
+        UploadHost host;
+        host.chunkMost = qint64(4) << 20; // a small file, quick to hash: the new upload has begun well before the resend
+        host.holdChunkAfter = qint64(4) << 20;
+        host.dropCancels = 1000;
+        auto helper = provider(host);
+        const QString path = sparse(QStringLiteral("again.bin"), qint64(8) << 20);
+        const Result<QString> job = await<QString>([&](Reply<QString> reply) { helper->submit(sample(path), reply); });
+        QVERIFY(job.ok());
+        QVERIFY(spin([&] { return host.chunks == 2; }));
+        QVERIFY(await<QString>([&](Reply<QString> reply) { helper->cancel(job.value(), reply); }).ok());
+        QVERIFY(spin([&] { return host.count("upload_cancel") == 1; })); // dropped, to be sent again in 400 ms
+        const Result<QString> again = await<QString>([&](Reply<QString> reply) { helper->submit(sample(path), reply); });
+        QVERIFY(again.ok());
+        QVERIFY(spin([&] { return host.chunks > 2; })); // the new upload sent a chunk, which is held
+        spin([] { return false; }, 600);
+        QCOMPARE(host.count("upload_cancel"), 1);
         RemoteHelperProvider::setTimingForTest(0, 0);
     }
 

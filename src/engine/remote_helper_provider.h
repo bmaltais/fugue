@@ -184,6 +184,7 @@ private:
     void uploadProgress(const QString &id);
     void uploadFailed(const QString &id, const Error &error);
     struct ModelSend;
+    bool uploadLive(const QString &id) const; // an upload of this provider that is going on under that host id
     void cancelUpload(const QString &id, std::function<bool()> wanted, std::function<void()> done, int tries = 1);
     void modelBegin(const std::shared_ptr<ModelSend> &send);
     void modelChunk(const std::shared_ptr<ModelSend> &send);
@@ -246,6 +247,7 @@ private:
     int m_linkCount = 0;
     bool m_linkedPending = false;
     QHash<QString, std::shared_ptr<Upload>> m_uploads;
+    QList<std::weak_ptr<ModelSend>> m_modelSends;
     int m_uploadCount = 0;
     qint64 m_uploadThreshold = qint64(8) << 20;
     QStringList m_operations;   // the host's describe "operations", once it answered

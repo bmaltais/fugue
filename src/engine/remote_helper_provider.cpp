@@ -846,6 +846,8 @@ std::function<void()> RemoteHelperProvider::uploadModel(const QString &path, con
     send->size = size;
     send->progress = progress;
     send->reply = std::move(reply);
+    m_modelSends.removeIf([](const std::weak_ptr<ModelSend> &old) { return old.expired(); });
+    m_modelSends.append(send);
     // The chunk size and the operations are learned from describe, which a run has asked already; a provider made for this asks first.
     const auto go = [this, send] {
         if (!takesModelUploads())
@@ -888,12 +890,27 @@ std::function<void()> RemoteHelperProvider::uploadModel(const QString &path, con
 // of the chunk that a stop aborted closes the ones queued behind it) is sent again a few times, `wanted` (when set) still true: the part stays
 // on the host otherwise. Nothing waits for it: a provider that is gone takes its resends with it.
 void RemoteHelperProvider::cancelUpload(const QString &id, std::function<bool()> wanted, std::function<void()> done, int tries) {
+    if (uploadLive(id)) { // the id is the content's hash: an upload begun again meanwhile has it, and a cancel would drop its part
+        if (done)
+            done();
+        return;
+    }
     post(QStringLiteral("upload_cancel"), QJsonObject{{"id", id}}, [this, id, wanted, done, tries](const Result<QJsonObject> &answer) {
         if (!answer && answer.error().code == QLatin1String("provider_unreachable") && tries < kCancelTries && (!wanted || wanted()))
             return void(QTimer::singleShot(retryDelayMs(), this, [this, id, wanted, done, tries] { cancelUpload(id, wanted, done, tries + 1); }));
         if (done)
             done();
     });
+}
+
+bool RemoteHelperProvider::uploadLive(const QString &id) const {
+    for (const std::weak_ptr<ModelSend> &weak : m_modelSends)
+        if (const std::shared_ptr<ModelSend> send = weak.lock(); send && send->id == id && !send->finished && !send->stopping)
+            return true;
+    for (const std::shared_ptr<Upload> &upload : m_uploads)
+        if (upload->next < upload->files.size() && upload->files.at(upload->next).sha == id && !upload->cancelled->load())
+            return true;
+    return false;
 }
 
 void RemoteHelperProvider::modelBegin(const std::shared_ptr<ModelSend> &send) {
