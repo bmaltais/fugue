@@ -20,7 +20,7 @@ ApplicationWindow {
     property string behind
     property string front
     function openAll() { lower.open(); top.open(); side.open() }
-    signal nest // a tap on "nest" runs it: an event delivered inside the delivery of another
+    signal nest // a tap on the nest item runs it: an event delivered inside the delivery of another
     component Catch: Item {
         id: caught
         property string name
@@ -31,7 +31,7 @@ ApplicationWindow {
         Item { anchors.fill: parent; DragHandler { target: null; onActiveChanged: if (active) win.behind += caught.name + " drag " } }
     }
     Catch { name: "window"; objectName: "windowCatch" }
-    Item { x: 130; y: 50; width: 60; height: 40; TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: win.behind += "spot tap " } } // under "sharedTap" alone
+    Item { x: 130; y: 50; width: 60; height: 40; TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: win.behind += "spot tap " } } // under sharedTap alone
     Popup { // a modal popup behind another: its content is behind too
         id: lower
         modal: true; parent: Overlay.overlay; width: 600; height: 400; padding: 0; closePolicy: Popup.NoAutoClose
