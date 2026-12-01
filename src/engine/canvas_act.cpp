@@ -292,24 +292,16 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         return refused(entry.graph.makesSelection() ? QCoreApplication::translate("CanvasActions", "Type what to select.")
                                                     : QCoreApplication::translate("CanvasActions", "Type what to put in the selection, then Generate."),
                        QStringLiteral("Give --prompt <text>."));
-    // A click's points and a drag's box (#238): those of an action that takes them are checked against the canvas now; an action is not given
-    // what it did not declare.
+    // A click's points and a drag's box (#238): those of an action that takes a click are checked against the canvas now; any other is not given them.
     std::optional<PointPrompt> points;
-    const bool gavePoints = !request.include.isEmpty() || !request.exclude.isEmpty();
     if (entry.graph.takesClick()) {
-        if (gavePoints && !entry.graph.takesPoints())
-            return refused(QCoreApplication::translate("CanvasActions", "%1 takes a box, not points.").arg(action.name), QStringLiteral("Leave --point and --exclude out; give --box x1,y1,x2,y2."));
-        if (request.box && !entry.graph.takesBox())
-            return refused(QCoreApplication::translate("CanvasActions", "%1 takes points, not a box.").arg(action.name), QStringLiteral("Leave --box out; give --point x,y."));
-        if (!entry.graph.takesPoints() && !request.box)
-            return refused(QCoreApplication::translate("CanvasActions", "Drag a box around the object first."), QStringLiteral("Give --box x1,y1,x2,y2."));
-        const Result<PointPrompt> made = PointPrompt::make(request.include, request.exclude, request.box, QSize(shown->width, shown->height));
+        const Result<PointPrompt> made = PointPrompt::make(request.include, request.box, QSize(shown->width, shown->height));
         if (!made)
             return made.errors();
         points = made.value();
-    } else if (gavePoints || request.box) {
+    } else if (!request.include.isEmpty() || request.box) {
         return refused(QCoreApplication::translate("CanvasActions", "%1 takes no points: nothing in it reads a click.").arg(action.name),
-                       QStringLiteral("Leave --point, --exclude and --box out."));
+                       QStringLiteral("Leave --point and --box out."));
     }
     if (request.beforeChange)
         if (const std::optional<Error> why = request.beforeChange())
@@ -399,8 +391,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     if (action.input(QStringLiteral("prompt")))
         binding.values.insert(QStringLiteral("prompt"), prompt);
     for (auto it = request.values.begin(); it != request.values.end(); ++it)
-        if (!isClickRole(it.key())) // the click's points are only the click's
-            binding.values.insert(it.key(), it.value());
+        binding.values.insert(it.key(), it.value());
     // Count N: N runs of the same head and selection (an action with no seed role would repeat itself: one).
     const int total = action.input(QStringLiteral("seed")) ? std::clamp(request.count, 1, maxActVariations) : 1;
     for (int n = 0; n < total; ++n) {

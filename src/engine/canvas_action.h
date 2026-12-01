@@ -23,13 +23,13 @@
 // Write, New or Select is not inside a group; no group of the workflow takes a canvas node's id. bindAction puts the shown canvas in last, and
 // ActOutcome checks what the run answered (canvas_act_outcome.h).
 //
-// A select action that takes a click or a drag (#238 slice 4) has up to three more roles, and the block is of `format` 2 (an older Fugue
-// says "Needs a newer Fugue"; format 1 with one of them is refused). They are the run's, like the canvas: the click's points, in canvas
-// pixels, one `x y` a line, and the drag's box, the edges `x1 y1 x2 y2`. `include_points` goes to the `include` of ONE top-level Points in
-// Region (`fugue/region-points`) whose `stitch` comes from the selection's Region, `exclude_points` to the `exclude` of the same node (both
-// or neither), `include_box` to its `box`. An action takes points, a box, or both; none beside a prompt role; so nothing can be written in
-// another frame than the Region's picture. ActionGraph::points names that node, takesPoints() and takesBox() which of them the action
-// declared. No input of the block, no --set and no node of the file reaches them (belongsToRun).
+// A select action that takes a click or a drag (#238 slice 4) has two more roles, and the block is of `format` 2 (an older Fugue says "Needs a newer
+// Fugue"; format 1 with one of them is refused). They go together: `include_points` (a click's points, in canvas pixels, one `x y` a line) goes
+// to the `include` of ONE top-level Points in Region (`fugue/region-points`) whose `stitch` comes from the selection's Region, `include_box`
+// (a drag's box, the edges `x1 y1 x2 y2`) to its `box`; neither takes a name, and neither goes beside a prompt role. They are the run's, like
+// the canvas: no input of the block, no --set and no node of the file reaches any port of that node (belongsToRun). The points are mapped into
+// the picture of THAT Region by Points in Region, so what feeds Segment is whatever the author's graph makes of that picture; the check only
+// guarantees that the click is read against the selection's Region. ActionGraph::points names the node.
 //
 // A select action (#238) ends in one Canvas Select instead: its result is a stored selection and the canvas is not changed.
 // It has exactly one, at the top level, under the rules of the Writes, and no Canvas Write or Canvas New; it does not grow the
@@ -90,9 +90,9 @@ struct Action {
     bool needsPrompt() const;
 };
 
-// prompt, negative_prompt, strength, seed, model, layer, and the click's three (format 2).
+// prompt, negative_prompt, strength, seed, model, layer, and the click's two (format 2).
 const QStringList &actionRoles();
-// include_points, exclude_points, include_box: what a click or a drag gives.
+// include_points, include_box: what a click or a drag gives.
 bool isClickRole(const QString &role);
 
 // The block alone.
@@ -109,16 +109,13 @@ struct ActionGraph {
     QStringList sources; // the Regions that read the shown canvas: the selection's, and those with a blank canvas
     QStringList selects; // the one top-level Canvas Select of a select action, else empty
     QString points;      // the Points in Region node the click's roles go to (#238), else empty: the action takes no click
-    bool withPoints = false, withBox = false; // which of the roles the action declared; one of them whenever `points` is set
     // Of a select action: the nodes the prompt goes to, and every top-level node that reads them, however far down. What says that
     // nothing was found for the words (a Segment that got no box) comes from one of these (canvas_act_outcome.h).
     QStringList words;
     QSet<QString> afterWords;
 
     bool makesSelection() const { return !selects.isEmpty(); }
-    bool takesPoints() const { return withPoints; }
-    bool takesBox() const { return withBox; }
-    bool takesClick() const { return !points.isEmpty(); } // points, a box or both: the run needs a PointPrompt
+    bool takesClick() const { return !points.isEmpty(); } // points or a box, as the click or the drag gives: the run needs a PointPrompt
 };
 
 // Whether `target` (a node's input, or a group instance's exposed one, however deep) is one the run puts the shown canvas and
@@ -133,28 +130,25 @@ struct BoxCorners {
     QPoint first, second;
 };
 
-// What a click or a drag gave, checked once: either whole canvas pixels, 1 to 32 to include and 0 to 32 to leave out, every one in the canvas,
-// none twice (and none both), or a box (normalised, cut to the canvas, with an area) with the same points optional beside it. Never nothing:
-// `make` is the only way in, and it refuses a prompt with neither an include point nor a box. Nothing below planAct sees a point or a corner
-// that is not in the canvas.
+// What a click or a drag gave, checked once: whole canvas pixels, 1 to 32 of them, every one in the canvas, none twice; or a box (normalised, cut
+// to the canvas, with an area), with points optional beside it. Never nothing: `make` is the only way in, and it refuses a prompt with neither an
+// include point nor a box. Nothing below planAct sees a point or a corner that is not in the canvas.
 class PointPrompt {
 public:
     static constexpr int most = 32;
     // `act_refused` with the words the person sees: "The point 5000,20 is outside the canvas (4096 x 2160)."
-    static Result<PointPrompt> make(const QList<QPoint> &include, const QList<QPoint> &exclude, const std::optional<BoxCorners> &box, QSize canvas);
+    static Result<PointPrompt> make(const QList<QPoint> &include, const std::optional<BoxCorners> &box, QSize canvas);
     const QList<QPoint> &include() const { return m_include; }
-    const QList<QPoint> &exclude() const { return m_exclude; }
     // The box, x and y its top left edge, width and height more than 0, inside the canvas.
     const std::optional<QRect> &box() const { return m_box; }
-    // One `x y` a line, in the order given: what Points in Region's inputs hold. Empty for no point.
+    // One `x y` a line, in the order given: what Points in Region's include holds. Empty for no point.
     QString includeText() const;
-    QString excludeText() const;
     // `x1 y1 x2 y2`: Points in Region's box. Empty for no box.
     QString boxText() const;
 
 private:
     PointPrompt() = default;
-    QList<QPoint> m_include, m_exclude;
+    QList<QPoint> m_include;
     std::optional<QRect> m_box;
 };
 
@@ -172,9 +166,8 @@ struct ActionBinding {
     // lands hidden when `hidden` (variations 2 to N).
     QString suffix = {};
     bool hidden = false;
-    // The click's points and the drag's box (#238), for an action that takes them: the texts of the Points in Region node it declared are
-    // set, last, so the exclude list of an earlier click (or of the file) never stays. An action that takes a click and gets none, or gets
-    // a box or points it did not declare, is refused.
+    // The click's points and the drag's box (#238), for an action that takes a click: the include, the box and the exclude of its Points in Region
+    // are set, last, all three, the exclude always empty, so nothing the file held there stays. An action that takes a click and gets none is refused.
     std::optional<PointPrompt> points = std::nullopt;
 };
 

@@ -93,10 +93,10 @@ QJsonObject pointsWorkflow() {
     return QJsonDocument::fromJson(R"({
       "fugue": 1,
       "action": {"format": 2, "name": "Select object", "selection": "none", "region": "region",
-                 "inputs": [{"role": "include_points", "targets": ["points.include"]}, {"role": "exclude_points", "targets": ["points.exclude"]}]},
+                 "inputs": [{"role": "include_points", "targets": ["points.include"]}, {"role": "include_box", "targets": ["points.box"]}]},
       "graph": {"nodes": {
         "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "padding": 0}},
-        "points": {"type": "fugue/region-points", "version": "1.0.0", "inputs": {"include": "1 1", "exclude": "9 9", "stitch": {"from": "region.stitch"}}},
+        "points": {"type": "fugue/region-points", "version": "1.0.0", "inputs": {"include": "1 1", "exclude": "9 9", "box": "9 9 20 20", "stitch": {"from": "region.stitch"}}},
         "segment": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "region.image"}, "channel": {"from": "points.include"}}},
         "select": {"type": "fugue/canvas-select", "version": "1.0.0",
                    "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "segment.mask"}, "stitch": {"from": "region.stitch"}}}
@@ -275,82 +275,70 @@ private slots:
         QVERIFY(parsed.error().hint.contains("Needs a newer Fugue"));
     }
 
-    // A select action that takes a click (#238 slice 4): the point roles go to one Points in Region on the selection's Region's stitch.
+    // A select action that takes a click (#238 slice 4): the two roles go to one Points in Region on the selection's Region's stitch.
     void aSelectThatTakesAClickKnowsItsPointsNode() {
         const QJsonObject workflow = pointsWorkflow();
         const Document document = load(workflow);
         const Result<ActionGraph> graph = check(workflow);
         QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
         QVERIFY(graph->makesSelection());
-        QVERIFY(graph->takesPoints());
+        QVERIFY(graph->takesClick());
         QCOMPARE(graph->points, QStringLiteral("points"));
         QVERIFY(graph->words.isEmpty()); // no prompt: nothing is "matched"
-        QVERIFY(!check(selectWorkflow())->takesPoints());
-        // The run's, like the canvas: nothing but the click writes to them.
-        QVERIFY(belongsToRun(*graph, document, {"points", "include"}));
-        QVERIFY(belongsToRun(*graph, document, {"points", "exclude"}));
+        QVERIFY(!check(selectWorkflow())->takesClick());
+        // The run's, like the canvas, every port of the node: nothing but the click writes to it.
+        for (const char *port : {"include", "exclude", "box", "stitch"})
+            QVERIFY2(belongsToRun(*graph, document, {"points", port}), port);
         QVERIFY(!belongsToRun(*graph, document, {"segment", "channel"}));
-        // They are not a row of the popover or the Advanced list, and not a value `--set` can give.
+        // Not a row of the popover or the Advanced list, and not a value `--set` can give.
         const Action action = **actionOf(document);
         QVERIFY(!inPopover(*action.input("include_points")));
-        QVERIFY(!inPopover(*action.input("exclude_points")));
+        QVERIFY(!inPopover(*action.input("include_box")));
     }
 
-    // The box role (#238): a drag. An action takes points, a box or both, and says which.
-    void aSelectDeclaresWhetherItTakesPointsABoxOrBoth() {
-        const QJsonObject box{{"role", "include_box"}, {"targets", QJsonArray{"points.box"}}};
-        const QJsonObject include{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}};
-        const QJsonObject exclude{{"role", "exclude_points"}, {"targets", QJsonArray{"points.exclude"}}};
-        const auto checked = [&](const QJsonArray &roles) { return check(withInputs(pointsWorkflow(), roles)); };
-        const Result<ActionGraph> both = checked({include, exclude, box});
-        QVERIFY2(both, qPrintable(firstMessage(both.errors())));
-        QVERIFY(both->takesPoints() && both->takesBox() && both->takesClick());
-        QCOMPARE(both->points, QStringLiteral("points"));
-        const Result<ActionGraph> boxOnly = checked({box});
-        QVERIFY2(boxOnly, qPrintable(firstMessage(boxOnly.errors())));
-        QVERIFY(!boxOnly->takesPoints() && boxOnly->takesBox() && boxOnly->takesClick());
-        const Result<ActionGraph> pointsOnly = checked({include, exclude});
-        QVERIFY(pointsOnly->takesPoints() && !pointsOnly->takesBox() && pointsOnly->takesClick());
-        QVERIFY(!check(selectWorkflow())->takesClick());
-        // Only what an action declared is the run's: the box port of a points-only action is the author's.
-        const Document document = load(pointsWorkflow());
-        QVERIFY(belongsToRun(*both, document, {"points", "box"}));
-        QVERIFY(!belongsToRun(*pointsOnly, document, {"points", "box"}));
-        QVERIFY(belongsToRun(*boxOnly, document, {"points", "box"}));
-        QVERIFY(!belongsToRun(*boxOnly, document, {"points", "include"}));
-        // Not a row of the popover.
-        QVERIFY(!inPopover(*parseAction(withInputs(pointsWorkflow(), {include, exclude, box}).value("action"))->input("include_box")));
-    }
-
-    void theBoxRoleIsRefusedWhereItCouldPutACornerInAnotherFrame_data() {
+    void theClickRolesAreRefusedWhereTheyCouldPutPointsInAnotherFrame_data() {
         QTest::addColumn<QJsonObject>("workflow");
         QTest::addColumn<QString>("words");
         const QJsonObject base = pointsWorkflow();
-        const auto taking = [&](const QJsonArray &box) { return withInputs(base, QJsonArray{QJsonObject{{"role", "include_box"}, {"targets", box}}}); };
+        const auto role = [](const QString &name, const QJsonArray &targets) { return QJsonObject{{"role", name}, {"targets", targets}}; };
+        const auto taking = [&](const QJsonObject &workflow, const QJsonArray &include, const QJsonArray &box) {
+            return withInputs(workflow, QJsonArray{role("include_points", include), role("include_box", box)});
+        };
+        const QJsonObject otherRegion{{"type", "fugue/canvas-region"}, {"version", "1.4.0"}, {"inputs", QJsonObject{{"canvas", ""}, {"padding", 0}}}};
+        QJsonObject strayed = nodeOf(base, "points");
+        strayed.insert("inputs", QJsonObject{{"include", "1 1"}, {"stitch", QJsonObject{{"from", "other.stitch"}}}});
         QJsonObject unlinked = nodeOf(base, "points");
         unlinked.insert("inputs", QJsonObject{{"include", "1 1"}});
-        QTest::newRow("onto the include") << taking({"points.include"}) << "is not the box of a Points in Region";
-        QTest::newRow("onto another node") << taking({"segment.channel"}) << "is not the box of a Points in Region";
-        QTest::newRow("two targets") << taking({"points.box", "points.box"}) << "exactly one input";
-        QTest::newRow("another node than the points'") << withNode(withInputs(base, QJsonArray{QJsonObject{{"role", "include_box"}, {"targets", QJsonArray{"again.box"}}},
-                                                                                              QJsonObject{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}},
-                                                                                              QJsonObject{{"role", "exclude_points"}, {"targets", QJsonArray{"points.exclude"}}}}),
-                                                                   "again", nodeOf(base, "points"))
-                                                          << "different Points in Region nodes";
-        QTest::newRow("no stitch link") << withNode(taking({"points.box"}), "points", unlinked) << "does not come from the stitch of region";
-        QTest::newRow("beside a prompt") << withNode(withInputs(base, QJsonArray{QJsonObject{{"role", "include_box"}, {"targets", QJsonArray{"points.box"}}},
-                                                                                  QJsonObject{{"role", "prompt"}, {"targets", QJsonArray{"find.text"}}}}),
+        QJsonObject frozen = nodeOf(base, "points");
+        frozen.insert("frozen", "sha256:" + QString(64, 'f'));
+        const QJsonObject second = nodeOf(base, "points");
+        QTest::newRow("only the points") << withInputs(base, QJsonArray{role("include_points", {"points.include"})}) << "has both include_points and include_box";
+        QTest::newRow("only the box") << withInputs(base, QJsonArray{role("include_box", {"points.box"})}) << "has both include_points and include_box";
+        QTest::newRow("beside a prompt") << withNode(withInputs(base, QJsonArray{role("include_points", {"points.include"}), role("include_box", {"points.box"}),
+                                                                                  role("prompt", {"find.text"})}),
                                                      "find", QJsonObject{{"type", "fugue/text"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"text", ""}}}})
                                          << "words or a click";
-        QTest::newRow("no select") << withNode(withNode(taking({"points.box"}), "select", {}), "write", kWriteOfRegion) << "makes a selection";
-        QTest::newRow("a plain input on it") << withInputs(base, QJsonArray{QJsonObject{{"role", "include_box"}, {"targets", QJsonArray{"points.box"}}},
-                                                                            QJsonObject{{"name", "mine"}, {"targets", QJsonArray{"points.box"}}}})
-                                             << "fill in";
-        QTest::newRow("an include with no exclude") << withInputs(base, QJsonArray{QJsonObject{{"role", "include_box"}, {"targets", QJsonArray{"points.box"}}},
-                                                                                    QJsonObject{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}}})
-                                                    << "has both include_points and exclude_points";
+        QTest::newRow("no select") << withNode(withNode(base, "select", {}), "write", kWriteOfRegion) << "makes a selection";
+        QTest::newRow("the points onto the exclude") << taking(base, {"points.exclude"}, {"points.box"}) << "is not the include of a Points in Region";
+        QTest::newRow("the box onto the include") << taking(base, {"points.include"}, {"points.include"}) << "is not the box of a Points in Region";
+        QTest::newRow("onto another node") << taking(base, {"segment.channel"}, {"points.box"}) << "is not the include of a Points in Region";
+        QTest::newRow("onto no node") << taking(base, {"nowhere.include"}, {"points.box"}) << "is not the include of a Points in Region";
+        QTest::newRow("two targets") << taking(base, {"points.include", "points.include"}, {"points.box"}) << "exactly one input";
+        QTest::newRow("two nodes") << taking(withNode(base, "again", second), {"points.include"}, {"again.box"}) << "different Points in Region nodes";
+        QTest::newRow("a stitch of another Region") << withNode(withNode(base, "other", otherRegion), "points", strayed) << "does not come from the stitch of region";
+        QTest::newRow("no stitch link") << withNode(base, "points", unlinked) << "does not come from the stitch of region";
+        QTest::newRow("a plain input on the include") << withInputs(base, QJsonArray{role("include_points", {"points.include"}), role("include_box", {"points.box"}),
+                                                                                      QJsonObject{{"name", "mine"}, {"targets", QJsonArray{"points.include"}}}})
+                                                      << "fill in";
+        QTest::newRow("a plain input on the stitch") << withInputs(base, QJsonArray{role("include_points", {"points.include"}), role("include_box", {"points.box"}),
+                                                                                     QJsonObject{{"name", "mine"}, {"targets", QJsonArray{"points.stitch"}}}})
+                                                     << "fill in";
+        QTest::newRow("a frozen points node") << withNode(base, "points", frozen) << "is frozen";
+        QJsonObject shadowed = base;
+        shadowed.insert("groups", QJsonObject{{"fugue/region-points", QJsonObject{{"version", "1.0.0"}, {"name", "x"}, {"inputs", QJsonArray{}}, {"outputs", QJsonArray{}}, {"nodes", QJsonObject{}}}}});
+        QTest::newRow("a group called fugue/region-points") << shadowed << "the id of the built-in node";
     }
-    void theBoxRoleIsRefusedWhereItCouldPutACornerInAnotherFrame() {
+    void theClickRolesAreRefusedWhereTheyCouldPutPointsInAnotherFrame() {
         QFETCH(QJsonObject, workflow);
         QFETCH(QString, words);
         const Result<ActionGraph> graph = check(workflow);
@@ -359,50 +347,40 @@ private slots:
         QVERIFY2(graph.error().message.contains(words), qPrintable(graph.error().message));
     }
 
-    void bindingWritesTheBoxAndOnlyWhatTheActionDeclared() {
-        const QJsonObject box{{"role", "include_box"}, {"targets", QJsonArray{"points.box"}}};
-        const QJsonObject include{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}};
-        const QJsonObject exclude{{"role", "exclude_points"}, {"targets", QJsonArray{"points.exclude"}}};
-        const auto bound = [&](const QJsonArray &roles, const std::optional<PointPrompt> &prompt) {
-            QJsonObject workflow = withInputs(pointsWorkflow(), roles);
-            QJsonObject points = nodeOf(workflow, "points");
-            QJsonObject inputs = points.value("inputs").toObject();
-            inputs.insert("box", "9 9 20 20"); // the file's own
-            points.insert("inputs", inputs);
-            const Document document = load(withNode(workflow, "points", points));
-            const Action action = **actionOf(document);
-            const ActionGraph graph = checkAction(action, document, m_registry).value();
-            ActionBinding binding;
-            binding.canvas = "c1";
-            binding.revision = "sha256:" + QString(64, 'a');
-            binding.points = prompt;
-            return bindAction(document, action, graph, binding);
-        };
+    // A click and a drag go to the same node, so binding writes all three of its texts and nothing of the file's stays.
+    void bindingWritesAllThreeTextsOfTheClickAndNeverKeepsAnOldOne() {
+        const Document document = load(pointsWorkflow()); // the file holds include "1 1", exclude "9 9" and box "9 9 20 20"
+        const Action action = **actionOf(document);
+        const ActionGraph graph = checkAction(action, document, m_registry).value();
+        ActionBinding binding;
+        binding.canvas = "c1";
+        binding.revision = "sha256:" + QString(64, 'a');
         const QSize canvas(100, 60);
-        const PointPrompt dragged = PointPrompt::make({}, {{1, 2}}, BoxCorners{{40, 30}, {10, 5}}, canvas).value();
-        const PointPrompt clicked = PointPrompt::make({{5, 6}}, {}, std::nullopt, canvas).value();
-        // Points and a box: the box (no include point) clears the file's include and writes its own box.
-        const Result<Document> both = bound({include, exclude, box}, dragged);
-        QVERIFY2(both, qPrintable(firstMessage(both.errors())));
-        QCOMPARE(both->graph.nodes.value("points").inputs.value("box").literal(), QJsonValue("10 5 40 30"));
-        QCOMPARE(both->graph.nodes.value("points").inputs.value("include").literal(), QJsonValue(""));
-        QCOMPARE(both->graph.nodes.value("points").inputs.value("exclude").literal(), QJsonValue("1 2"));
-        // A click with no box: the file's own box does not stay.
-        const Result<Document> click = bound({include, exclude, box}, clicked);
-        QVERIFY2(click, qPrintable(firstMessage(click.errors())));
-        QCOMPARE(click->graph.nodes.value("points").inputs.value("box").literal(), QJsonValue(""));
-        // A box-only action writes the box and leaves the file's points; one that gets points it did not declare, or a box it did not, is refused.
-        const Result<Document> only = bound({box}, PointPrompt::make({}, {}, BoxCorners{{40, 30}, {10, 5}}, canvas).value());
-        QVERIFY2(only, qPrintable(firstMessage(only.errors())));
-        QCOMPARE(only->graph.nodes.value("points").inputs.value("box").literal(), QJsonValue("10 5 40 30"));
-        QCOMPARE(only->graph.nodes.value("points").inputs.value("include").literal(), QJsonValue("1 1"));
-        const Result<Document> stray = bound({box}, PointPrompt::make({{5, 6}}, {}, BoxCorners{{1, 1}, {9, 9}}, canvas).value());
-        QVERIFY(!stray);
-        QVERIFY2(stray.error().message.contains("takes a box, not points"), qPrintable(stray.error().message));
-        const Result<Document> unwanted = bound({include, exclude}, dragged);
-        QVERIFY(!unwanted);
-        QVERIFY2(unwanted.error().message.contains("takes points, not a box"), qPrintable(unwanted.error().message));
-        QVERIFY(!bound({box}, std::nullopt));
+        const auto written = [&](const PointPrompt &prompt, const QString &port) {
+            binding.points = prompt;
+            return bindAction(document, action, graph, binding).value().graph.nodes.value("points").inputs.value(port).literal();
+        };
+        const PointPrompt clicked = PointPrompt::make({{5, 6}, {7, 8}}, std::nullopt, canvas).value();
+        QCOMPARE(written(clicked, "include"), QJsonValue("5 6\n7 8"));
+        QCOMPARE(written(clicked, "exclude"), QJsonValue("")); // the file's "9 9" does not stay
+        QCOMPARE(written(clicked, "box"), QJsonValue(""));     // nor its box
+        binding.points = clicked;
+        QCOMPARE(bindAction(document, action, graph, binding)->graph.nodes.value("points").inputs.value("stitch").kind(), InputValue::Kind::Link);
+        const PointPrompt dragged = PointPrompt::make({}, BoxCorners{{40, 30}, {10, 5}}, canvas).value();
+        QCOMPARE(written(dragged, "box"), QJsonValue("10 5 40 30"));
+        QCOMPARE(written(dragged, "include"), QJsonValue("")); // nor the file's point
+        QCOMPARE(written(dragged, "exclude"), QJsonValue(""));
+        QCOMPARE(written(PointPrompt::make({{5, 6}}, BoxCorners{{40, 30}, {10, 5}}, canvas).value(), "include"), QJsonValue("5 6")); // points beside a box stay
+        QCOMPARE(document.graph.nodes.value("points").inputs.value("exclude").literal(), QJsonValue("9 9")); // the file is as it was
+        // A value for a click role in the bar's values changes nothing: the click is the only way in.
+        binding.points = clicked;
+        binding.values.insert("include_points", "50 50");
+        QCOMPARE(bindAction(document, action, graph, binding)->graph.nodes.value("points").inputs.value("include").literal(), QJsonValue("5 6\n7 8"));
+        // No click, no run.
+        binding.points.reset();
+        const Result<Document> none = bindAction(document, action, graph, binding);
+        QVERIFY(!none);
+        QVERIFY2(none.error().message.contains("Click an object"), qPrintable(none.error().message));
     }
 
     void aDraggedBoxIsNormalisedCutToTheCanvasAndNeverEmpty_data() {
@@ -429,7 +407,7 @@ private slots:
         QFETCH(QPoint, first);
         QFETCH(QPoint, second);
         QFETCH(QString, text);
-        const Result<PointPrompt> made = PointPrompt::make(include, {}, BoxCorners{first, second}, QSize(100, 60));
+        const Result<PointPrompt> made = PointPrompt::make(include, BoxCorners{first, second}, QSize(100, 60));
         if (text.at(0).isDigit()) {
             QVERIFY2(made, qPrintable(firstMessage(made.errors())));
             QCOMPARE(made->boxText(), text);
@@ -441,13 +419,11 @@ private slots:
         QVERIFY2(made.error().message.contains(text), qPrintable(made.error().message));
     }
 
-    // Never nothing: no include point and no box is no prompt, whatever else is given.
+    // Never nothing: no include point and no box is no prompt.
     void aPromptIsPointsOrABoxNeverNothing() {
-        QVERIFY(!PointPrompt::make({}, {}, std::nullopt, QSize(100, 60)));
-        QVERIFY(!PointPrompt::make({}, {{1, 1}}, std::nullopt, QSize(100, 60)));
-        const Result<PointPrompt> boxed = PointPrompt::make({}, {{1, 1}}, BoxCorners{{0, 0}, {5, 5}}, QSize(100, 60));
-        QVERIFY(boxed);
-        QCOMPARE(boxed->exclude(), (QList<QPoint>{{1, 1}}));
+        QVERIFY(!PointPrompt::make({}, std::nullopt, QSize(100, 60)));
+        QVERIFY(PointPrompt::make({{1, 1}}, std::nullopt, QSize(100, 60)));
+        QVERIFY(PointPrompt::make({}, BoxCorners{{0, 0}, {5, 5}}, QSize(100, 60)));
     }
 
     void aPointRoleNeedsFormat2AndAnOlderFugueSaysSo() {
@@ -463,112 +439,32 @@ private slots:
                                                          [](QJsonObject &a) { a.insert("format", 1); }).value("action"));
         QVERIFY(!box);
         QVERIFY2(box.error().message.contains("include_box"), qPrintable(box.error().message));
-        // A block that says no format is format 1; a block without point roles is still read at 1 and 2.
+        // A block that says no format is format 1; a block without click roles is read at 1 and 2 alike.
         QJsonObject silent = withAction(pointsWorkflow(), [](QJsonObject &a) { a.remove("format"); });
         QVERIFY(!parseAction(silent.value("action")));
         QCOMPARE(parseAction(withAction(selectWorkflow(), [](QJsonObject &a) { a.remove("format"); }).value("action"))->format, 1);
         QCOMPARE(parseAction(withAction(selectWorkflow(), [](QJsonObject &a) { a.insert("format", 2); }).value("action"))->format, 2);
     }
 
-    void thePointRolesAreRefusedWhereTheyCouldPutPointsInAnotherFrame_data() {
-        QTest::addColumn<QJsonObject>("workflow");
-        QTest::addColumn<QString>("words");
-        const QJsonObject base = pointsWorkflow();
-        const auto taking = [&](const QJsonObject &workflow, const QJsonArray &include, const QJsonArray &exclude) {
-            return withInputs(workflow, QJsonArray{QJsonObject{{"role", "include_points"}, {"targets", include}}, QJsonObject{{"role", "exclude_points"}, {"targets", exclude}}});
-        };
-        const QJsonObject otherRegion{{"type", "fugue/canvas-region"}, {"version", "1.4.0"}, {"inputs", QJsonObject{{"canvas", ""}, {"padding", 0}}}};
-        QJsonObject strayed = nodeOf(base, "points");
-        strayed.insert("inputs", QJsonObject{{"include", "1 1"}, {"stitch", QJsonObject{{"from", "other.stitch"}}}});
-        QJsonObject unlinked = nodeOf(base, "points");
-        unlinked.insert("inputs", QJsonObject{{"include", "1 1"}});
-        QJsonObject frozen = nodeOf(base, "points");
-        frozen.insert("frozen", "sha256:" + QString(64, 'f'));
-        QJsonObject second = nodeOf(base, "points");
-        QTest::newRow("only the include") << withInputs(base, QJsonArray{QJsonObject{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}}}) << "has both include_points and exclude_points";
-        QTest::newRow("only the exclude") << withInputs(base, QJsonArray{QJsonObject{{"role", "exclude_points"}, {"targets", QJsonArray{"points.exclude"}}}}) << "has both include_points and exclude_points";
-        QTest::newRow("beside a prompt") << withNode(withInputs(base, QJsonArray{QJsonObject{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}},
-                                                                                  QJsonObject{{"role", "exclude_points"}, {"targets", QJsonArray{"points.exclude"}}},
-                                                                                  QJsonObject{{"role", "prompt"}, {"targets", QJsonArray{"find.text"}}}}),
-                                                     "find", QJsonObject{{"type", "fugue/text"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"text", ""}}}})
-                                         << "words or a click";
-        QTest::newRow("no select") << withNode(withNode(base, "select", {}), "write", kWriteOfRegion) << "makes a selection";
-        QTest::newRow("the include onto the exclude") << taking(base, {"points.exclude"}, {"points.exclude"}) << "is not the include of a Points in Region";
-        QTest::newRow("onto another node") << taking(base, {"segment.channel"}, {"points.exclude"}) << "is not the include of a Points in Region";
-        QTest::newRow("onto no node") << taking(base, {"nowhere.include"}, {"points.exclude"}) << "is not the include of a Points in Region";
-        QTest::newRow("two targets") << taking(base, {"points.include", "points.include"}, {"points.exclude"}) << "exactly one input";
-        QTest::newRow("two nodes") << taking(withNode(base, "again", second), {"points.include"}, {"again.exclude"}) << "different Points in Region nodes";
-        QTest::newRow("a stitch of another Region") << withNode(withNode(base, "other", otherRegion), "points", strayed) << "does not come from the stitch of region";
-        QTest::newRow("no stitch link") << withNode(base, "points", unlinked) << "does not come from the stitch of region";
-        QTest::newRow("a plain input on them") << withInputs(base, QJsonArray{QJsonObject{{"role", "include_points"}, {"targets", QJsonArray{"points.include"}}},
-                                                                              QJsonObject{{"role", "exclude_points"}, {"targets", QJsonArray{"points.exclude"}}},
-                                                                              QJsonObject{{"name", "mine"}, {"targets", QJsonArray{"points.include"}}}})
-                                               << "fill in";
-        QTest::newRow("a frozen points node") << withNode(base, "points", frozen) << "is frozen";
-        QJsonObject shadowed = base;
-        shadowed.insert("groups", QJsonObject{{"fugue/region-points", QJsonObject{{"version", "1.0.0"}, {"name", "x"}, {"inputs", QJsonArray{}}, {"outputs", QJsonArray{}}, {"nodes", QJsonObject{}}}}});
-        QTest::newRow("a group called fugue/region-points") << shadowed << "the id of the built-in node";
-    }
-    void thePointRolesAreRefusedWhereTheyCouldPutPointsInAnotherFrame() {
-        QFETCH(QJsonObject, workflow);
-        QFETCH(QString, words);
-        const Result<ActionGraph> graph = check(workflow);
-        QVERIFY(!graph);
-        QCOMPARE(graph.error().code, QStringLiteral("action_invalid"));
-        QVERIFY2(graph.error().message.contains(words), qPrintable(graph.error().message));
-    }
-
-    void bindingWritesBothTextsOfTheClickAndNeverKeepsAnOldExclude() {
-        const Document document = load(pointsWorkflow());
-        const Action action = **actionOf(document);
-        const ActionGraph graph = checkAction(action, document, m_registry).value();
-        ActionBinding binding;
-        binding.canvas = "c1";
-        binding.revision = "sha256:" + QString(64, 'a');
-        binding.points = PointPrompt::make({{5, 6}, {7, 8}}, {{1, 2}}, std::nullopt, QSize(100, 100)).value();
-        const Document bound = bindAction(document, action, graph, binding).value();
-        QCOMPARE(bound.graph.nodes.value("points").inputs.value("include").literal(), QJsonValue("5 6\n7 8"));
-        QCOMPARE(bound.graph.nodes.value("points").inputs.value("exclude").literal(), QJsonValue("1 2"));
-        QCOMPARE(bound.graph.nodes.value("points").inputs.value("stitch").kind(), InputValue::Kind::Link);
-        // The file holds an exclude point ("9 9"): a click with none must not keep it.
-        binding.points = PointPrompt::make({{5, 6}}, {}, std::nullopt, QSize(100, 100)).value();
-        const Document again = bindAction(document, action, graph, binding).value();
-        QCOMPARE(again.graph.nodes.value("points").inputs.value("exclude").literal(), QJsonValue(""));
-        QCOMPARE(document.graph.nodes.value("points").inputs.value("exclude").literal(), QJsonValue("9 9")); // the file is as it was
-        // A value for a point role in the bar's values changes nothing: the click is the only way in.
-        binding.values.insert("include_points", "50 50");
-        QCOMPARE(bindAction(document, action, graph, binding)->graph.nodes.value("points").inputs.value("include").literal(), QJsonValue("5 6"));
-        // No click, no run.
-        binding.points.reset();
-        const Result<Document> none = bindAction(document, action, graph, binding);
-        QVERIFY(!none);
-        QVERIFY2(none.error().message.contains("Click an object"), qPrintable(none.error().message));
-    }
-
     void aClicksPointsAreCheckedOnceAgainstTheCanvas_data() {
         QTest::addColumn<QList<QPoint>>("include");
-        QTest::addColumn<QList<QPoint>>("exclude");
         QTest::addColumn<QString>("words");
-        QTest::newRow("good") << QList<QPoint>{{0, 0}, {99, 59}} << QList<QPoint>{{50, 30}} << "";
-        QTest::newRow("none") << QList<QPoint>{} << QList<QPoint>{{50, 30}} << "Click an object on the picture first.";
-        QTest::newRow("right of the canvas") << QList<QPoint>{{100, 20}} << QList<QPoint>{} << "The point 100,20 is outside the canvas (100 x 60).";
-        QTest::newRow("below it") << QList<QPoint>{{1, 60}} << QList<QPoint>{} << "The point 1,60 is outside the canvas (100 x 60).";
-        QTest::newRow("before it") << QList<QPoint>{{-1, 5}} << QList<QPoint>{} << "The point -1,5 is outside the canvas";
-        QTest::newRow("an exclude outside") << QList<QPoint>{{5, 5}} << QList<QPoint>{{5, 600}} << "The point 5,600 is outside the canvas";
-        QTest::newRow("twice") << QList<QPoint>{{5, 5}, {5, 5}} << QList<QPoint>{} << "The point 5,5 is given twice.";
-        QTest::newRow("both ways") << QList<QPoint>{{5, 5}} << QList<QPoint>{{5, 5}} << "The point 5,5 is both to include and to leave out.";
+        QTest::newRow("good") << QList<QPoint>{{0, 0}, {99, 59}} << "";
+        QTest::newRow("none") << QList<QPoint>{} << "Click an object on the picture first.";
+        QTest::newRow("right of the canvas") << QList<QPoint>{{100, 20}} << "The point 100,20 is outside the canvas (100 x 60).";
+        QTest::newRow("below it") << QList<QPoint>{{1, 60}} << "The point 1,60 is outside the canvas (100 x 60).";
+        QTest::newRow("before it") << QList<QPoint>{{-1, 5}} << "The point -1,5 is outside the canvas";
+        QTest::newRow("twice") << QList<QPoint>{{5, 5}, {5, 5}} << "The point 5,5 is given twice.";
         QList<QPoint> many;
         for (int n = 0; n < 33; ++n)
             many << QPoint(n, 1);
-        QTest::newRow("33 include") << many << QList<QPoint>{} << "At most 32 points";
-        QTest::newRow("33 exclude") << QList<QPoint>{{99, 59}} << many << "At most 32 points";
-        QTest::newRow("32 are many enough") << many.mid(0, 32) << many.mid(0, 0) << "";
+        QTest::newRow("33 points") << many << "At most 32 points";
+        QTest::newRow("32 are many enough") << many.mid(0, 32) << "";
     }
     void aClicksPointsAreCheckedOnceAgainstTheCanvas() {
         QFETCH(QList<QPoint>, include);
-        QFETCH(QList<QPoint>, exclude);
         QFETCH(QString, words);
-        const Result<PointPrompt> made = PointPrompt::make(include, exclude, std::nullopt, QSize(100, 60));
+        const Result<PointPrompt> made = PointPrompt::make(include, std::nullopt, QSize(100, 60));
         if (words.isEmpty()) {
             QVERIFY2(made, qPrintable(firstMessage(made.errors())));
             QCOMPARE(made->include(), include);

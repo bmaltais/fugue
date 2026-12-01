@@ -15,11 +15,10 @@
 //     each run. A select action that is `optional` takes the rectangle and the stored selection it is given and looks only there (the
 //     Region keeps the workflow's own padding and scale, the router does not decide for it), and the whole picture without them;
 //     `ActPlan::inArea` says which, so "Nothing matched" can name the area (canvas_act_outcome.h).
-//   - a select action that takes a click (ActionGraph::points, #238) is given `ActRequest::include` and `exclude`: whole pixels of the shown
-//     canvas, and/or `box`, two corners that are edges of a rectangle, checked once into a PointPrompt (`act_refused` with the words
-//     "Click an object on the picture first.", "The point 5000,20 is outside the canvas (4096 x 2160)."). An action takes points, a box or
-//     both (ActionGraph::takesPoints, takesBox) and refuses what it did not declare; one that takes neither refuses all, and a click role's
-//     key in `values` is dropped;
+//   - a select action that takes a click (ActionGraph::points, #238) is given `ActRequest::include`, whole pixels of the shown canvas, and/or `box`,
+//     two corners that are edges of a rectangle, checked once into a PointPrompt (`act_refused` with the words "Click an object on the picture
+//     first.", "The point 5000,20 is outside the canvas (4096 x 2160)."); one that takes no click refuses both, and a click role's key in `values`
+//     is not read (bindAction leaves it);
 // An Expand that ends cancelled or failed has its growth taken back (takeBackGrowth).
 // Errors are coded: `mask_empty`, `canvas_head_moved`, `action_invalid`, `pack_missing`, `model_missing` (from the caller's
 // check) and `act_refused` for the rest (a word the person fixes: select an area, type a prompt, pick a side).
@@ -131,7 +130,7 @@ struct ActRequest {
     QVariantMap expand;                   // {side, percent | pixels}: for an action on the canvas bounds
     QJsonObject values;                   // by input key: the Advanced values the person set (a choice input's word)
     QList<NodeSet> nodeSets;              // literals put straight into the copy's nodes after the binding
-    QList<QPoint> include, exclude;       // the click's points, raw, in canvas pixels (#238): checked by planAct, for an action that takes them
+    QList<QPoint> include;                // the click's points, raw, in canvas pixels (#238): checked by planAct, for an action that takes a click
     std::optional<BoxCorners> box;        // the drag's two corners, raw, as edges in canvas pixels (#238): normalised and cut to the canvas by planAct
     std::optional<qint64> seed;           // fixed (s, s+1, ...); none: random each
     int count = 1;                        // 1 to maxVariations; 1 for an action with no seed role

@@ -82,30 +82,19 @@ const char *kSelect = R"({"fugue": 1,
    "mask": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "region.image"}, "channel": "red"}},
    "select": {"type": "fugue/canvas-select", "version": "1.0.0", "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "mask.mask"}, "stitch": {"from": "region.stitch"}}}}}})";
 
-// A select action that takes a click (#238 slice 4, format 2), as Select object with no pack: the picture's red channel is the object. Two
-// Previews show what Points in Region gave, so the run's events say which points the action was given.
+// A select action that takes a click or a drag (#238 slice 4, format 2), as Select object with no pack: the picture's red channel is the object. Three
+// Previews show what Points in Region gave, so the run's events say what the action was given. The file's own "1 1", "2 2" and "9 9 20 20" must never stay.
 const char *kClick = R"({"fugue": 1,
  "action": {"format": 2, "name": "Stand-in object", "selection": "none", "region": "region",
-            "inputs": [{"role": "include_points", "targets": ["points.include"]}, {"role": "exclude_points", "targets": ["points.exclude"]}]},
+            "inputs": [{"role": "include_points", "targets": ["points.include"]}, {"role": "include_box", "targets": ["points.box"]}]},
  "graph": {"nodes": {
    "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 0, "height": 0, "padding": 0, "scale": 1, "multiple": 1}},
-   "points": {"type": "fugue/region-points", "version": "1.0.0", "inputs": {"include": "1 1", "exclude": "2 2", "stitch": {"from": "region.stitch"}}},
+   "points": {"type": "fugue/region-points", "version": "1.0.0", "inputs": {"include": "1 1", "exclude": "2 2", "box": "9 9 20 20", "stitch": {"from": "region.stitch"}}},
    "look": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "points.include"}}},
    "unlook": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "points.exclude"}}},
+   "unbox": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "points.box"}}},
    "mask": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "region.image"}, "channel": "red"}},
    "select": {"type": "fugue/canvas-select", "version": "1.0.0", "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "mask.mask"}, "stitch": {"from": "region.stitch"}}}}}})";
-
-// The same with a box (#238): points and a drag's box, the file's own box "9 9 20 20" must not stay; and an action that takes only a box.
-QByteArray clickWithBox(bool points) {
-    QByteArray text = kClick;
-    text.replace("{\"role\": \"exclude_points\", \"targets\": [\"points.exclude\"]}]", points ? "{\"role\": \"exclude_points\", \"targets\": [\"points.exclude\"]}, {\"role\": \"include_box\", \"targets\": [\"points.box\"]}]"
-                                                                                           : "{\"role\": \"include_box\", \"targets\": [\"points.box\"]}]");
-    if (!points)
-        text.replace("{\"role\": \"include_points\", \"targets\": [\"points.include\"]}, ", "");
-    text.replace("\"include\": \"1 1\"", "\"include\": \"1 1\", \"box\": \"9 9 20 20\"");
-    text.replace("\"unlook\"", "\"unbox\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"points.box\"}}},\n   \"unlook\"");
-    return text;
-}
 
 } // namespace
 
@@ -153,7 +142,7 @@ class TestCliCanvasAct : public QObject {
         return made.data().value("canvas").toString();
     }
 
-    // What Points in Region gave in run `run`: {include, exclude}, from its events.
+    // What Points in Region gave in run `run`: {include, exclude, box}, from its events.
     QJsonObject pointsOf(const QString &run) const {
         const Outcome events = fugue({"runs", "events", run, "--follow", "--json"});
         for (const QByteArray &line : events.out.split('\n')) {
@@ -463,22 +452,18 @@ private slots:
         QCOMPARE(looped.errorCode(), QString("group_recursion"));
     }
 
-    // A click (#238 slice 4): --point and --exclude reach the action's Points in Region, in the bound copy of that run and nowhere else.
+    // A click (#238 slice 4): --point reaches the action's Points in Region, in the bound copy of that run and nowhere else.
     void aClickIsGivenToTheActionsPointsNodeAndNothingOfTheFileStays() {
         const QString id = canvas();
         const QString click = write("click.fugue", kClick);
-        const Outcome ran = fugue({"canvas", "act", id, click, "--point", "10,20", "--point", "30,40", "--exclude", "5,6", "--wait", "--json"});
-        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
-        QVERIFY(ran.data().value("selection").toString().startsWith("sha256:"));
-        const QJsonObject given = pointsOf(ran.data().value("runs").toArray().at(0).toObject().value("run").toString());
-        QCOMPARE(given.value("include").toString(), QString("10 20\n30 40"));
-        QCOMPARE(given.value("exclude").toString(), QString("5 6"));
-        // No exclude point: the file's own ("2 2") is not kept, and the file's include ("1 1") is not either.
-        const Outcome alone = fugue({"canvas", "act", id, click, "--point", "7,8", "--wait", "--json"});
-        QVERIFY2(alone.exitCode == 0, alone.out + alone.err);
-        const QJsonObject only = pointsOf(alone.data().value("runs").toArray().at(0).toObject().value("run").toString());
-        QCOMPARE(only.value("include").toString(), QString("7 8"));
-        QCOMPARE(only.value("exclude").toString(), QString());
+        const auto given = [&](const QStringList &args) {
+            const Outcome ran = fugue(QStringList{"canvas", "act", id, click} + args + QStringList{"--wait", "--json"});
+            return ran.exitCode == 0 ? pointsOf(ran.data().value("runs").toArray().at(0).toObject().value("run").toString()) : QJsonObject{{"failed", QString::fromUtf8(ran.out + ran.err)}};
+        };
+        const QJsonObject points = given({"--point", "10,20", "--point", "30,40"});
+        QCOMPARE(points.value("include").toString(), QString("10 20\n30 40"));
+        QCOMPARE(points.value("exclude").toString(), QString()); // the file's own "2 2" is not kept, nor its box
+        QCOMPARE(points.value("box").toString(), QString());
         QFile file(click);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QVERIFY(file.readAll().contains("\"include\": \"1 1\"")); // the file is as it was
@@ -495,23 +480,21 @@ private slots:
         QCOMPARE(none.errorCode(), QString("act_refused"));
         QCOMPARE(none.error().value("message").toString(), QString("Click an object on the picture first."));
         QCOMPARE(none.error().value("hint").toString(), QString("Give --point x,y, or --box x1,y1,x2,y2."));
-        QCOMPARE(said({"--exclude", "1,1"}).errorCode(), QString("act_refused")); // an exclude is of an object that was clicked
         const Outcome outside = said({"--point", "64,0"});
         QCOMPARE(outside.errorCode(), QString("act_refused"));
         QCOMPARE(outside.error().value("message").toString(), QString("The point 64,0 is outside the canvas (64 x 64)."));
-        QCOMPARE(said({"--point", "5,5", "--exclude", "-1,5"}).errorCode(), QString("act_refused"));
         QCOMPARE(said({"--point", "5,5", "--point", "5,5"}).errorCode(), QString("act_refused"));
         for (const QString &bad : {QString("5"), QString("5,"), QString("5 5"), QString("a,b"), QString("1,2,3"), QString("1.5,2")}) {
             const Outcome out = said({"--point", bad});
             QVERIFY2(out.errorCode() == "usage" && out.error().value("message").toString().startsWith("--point is x,y in canvas pixels"), qPrintable(bad + ": " + out.out));
         }
-        QCOMPARE(said({"--point", "5,5", "--exclude", "x"}).error().value("message").toString().left(10), QString("--exclude "));
-        // An action with no point role reads no click.
+        QCOMPARE(said({"--point", "5,5", "--exclude", "1,1"}).errorCode(), QString("usage")); // there is no such option
+        // An action with no click role reads no click.
         const Outcome words = fugue({"canvas", "act", id, write("select.fugue", kSelect), "--prompt", "mug", "--point", "5,5", "--json"});
         QCOMPARE(words.errorCode(), QString("act_refused"));
         QVERIFY2(words.error().value("message").toString().contains("takes no points"), words.out);
-        // The points node is the run's: neither --set nor an input of the block puts others in it.
-        for (const QString &set : {QString("points.include=1 1"), QString("points.exclude=1 1")}) {
+        // The points node is the run's, every port of it: neither --set nor an input of the block puts anything in it.
+        for (const QString &set : {QString("points.include=1 1"), QString("points.exclude=1 1"), QString("points.box=1 1 5 5")}) {
             const Outcome out = said({"--point", "5,5", "--set", set});
             QVERIFY2(out.errorCode() == "act_refused" && out.error().value("message").toString().contains("cannot be set"), qPrintable(set + ": " + out.out));
         }
@@ -523,51 +506,37 @@ private slots:
     // A drag (#238): --box is a rectangle's edges, corners in any order, cut to the canvas; points beside it stay; the file's own box does not.
     void aDragIsGivenAsABoxAndTheFilesOwnBoxDoesNotStay() {
         const QString id = canvas(); // 64 x 64
-        const QString both = write("both.fugue", clickWithBox(true));
+        const QString click = write("click.fugue", kClick);
         const auto run = [&](const QStringList &args) {
-            const Outcome ran = fugue(QStringList{"canvas", "act", id, both} + args + QStringList{"--wait", "--json"});
+            const Outcome ran = fugue(QStringList{"canvas", "act", id, click} + args + QStringList{"--wait", "--json"});
             return ran.exitCode == 0 ? pointsOf(ran.data().value("runs").toArray().at(0).toObject().value("run").toString()) : QJsonObject{{"failed", QString::fromUtf8(ran.out + ran.err)}};
         };
         const QJsonObject swapped = run({"--box", "40,30,10,5"});
         QCOMPARE(swapped.value("box").toString(), QString("10 5 40 30"));
         QCOMPARE(swapped.value("include").toString(), QString()); // a box needs no point, and the file's "1 1" is not kept
+        QCOMPARE(swapped.value("exclude").toString(), QString());
         QCOMPARE(run({"--box", "-10,-10,30,100"}).value("box").toString(), QString("0 0 30 64"));
-        const QJsonObject mixed = run({"--box", "10,5,40,30", "--point", "20,20", "--exclude", "12,6"});
+        const QJsonObject mixed = run({"--box", "10,5,40,30", "--point", "20,20"});
         QCOMPARE(mixed.value("box").toString(), QString("10 5 40 30"));
         QCOMPARE(mixed.value("include").toString(), QString("20 20"));
-        QCOMPARE(mixed.value("exclude").toString(), QString("12 6"));
-        // An action of points only gets no box, and a click with no box leaves the box empty.
-        QCOMPARE(run({"--point", "20,20"}).value("box").toString(), QString());
     }
 
     void aBoxThatIsNotOneIsRefusedBeforeAnyRun() {
         const QString id = canvas(); // 64 x 64
-        const QString both = write("both.fugue", clickWithBox(true));
-        const auto said = [&](const QStringList &args, const QString &file) { return fugue(QStringList{"canvas", "act", id, file} + args + QStringList{"--json"}); };
+        const QString click = write("click.fugue", kClick);
         const auto message = [&](const QStringList &args, const QString &code, const QString &file = {}) {
-            const Outcome out = said(args, file.isEmpty() ? both : file);
+            const Outcome out = fugue(QStringList{"canvas", "act", id, file.isEmpty() ? click : file} + args + QStringList{"--json"});
             return out.errorCode() == code ? out.error().value("message").toString() : "WRONG CODE " + out.errorCode() + ": " + out.out;
         };
         QCOMPARE(message({"--box", "64,0,90,10"}, "act_refused"), QString("The box 64,0,90,10 is outside the canvas (64 x 64)."));
         QCOMPARE(message({"--box", "10,10,10,40"}, "act_refused"), QString("The box has no area: its two corners share an x or a y."));
         QCOMPARE(message({"--box", "0,10,64,10"}, "act_refused"), QString("The box has no area: its two corners share an x or a y."));
         QCOMPARE(message({"--box", "-30,0,0,10"}, "act_refused"), QString("The box -30,0,0,10 is outside the canvas (64 x 64)."));
-        QCOMPARE(message({}, "act_refused"), QString("Click an object on the picture first."));
-        QCOMPARE(message({"--exclude", "1,1"}, "act_refused"), QString("Click an object on the picture first.")); // an exclude alone is of nothing
         QCOMPARE(message({"--box", "1,2,3,4", "--box", "5,6,7,8"}, "usage"), QString("Give --box once: an action takes one box around one object."));
         for (const QString &bad : {QString("1,2,3"), QString("1,2,3,x"), QString("1 2 3 4"), QString("1,2,3,4,5"), QString("1.5,2,3,4")})
             QVERIFY2(message({"--box", bad}, "usage").startsWith("--box is x1,y1,x2,y2 in canvas pixels"), qPrintable(bad));
-        // An action takes what it declared: points only, a box only, or neither.
-        QVERIFY2(message({"--box", "1,2,30,40"}, "act_refused", write("points-only.fugue", kClick)).contains("takes points, not a box"), "points only");
-        const QString boxOnly = write("box-only.fugue", clickWithBox(false));
-        QVERIFY2(message({"--point", "5,5"}, "act_refused", boxOnly).contains("takes a box, not points"), "box only");
-        QCOMPARE(message({}, "act_refused", boxOnly), QString("Drag a box around the object first."));
         QVERIFY2(message({"--prompt", "mug", "--box", "1,2,30,40"}, "act_refused", write("select.fugue", kSelect)).contains("takes no points"), "words");
         QCOMPARE(fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray().size(), 1); // nothing ran
-        // A box-only action runs with the box, and keeps the author's own include point (it is the file's, not a click's).
-        const Outcome ran = fugue({"canvas", "act", id, boxOnly, "--box", "1,2,30,40", "--wait", "--json"});
-        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
-        QCOMPARE(pointsOf(ran.data().value("runs").toArray().at(0).toObject().value("run").toString()).value("box").toString(), QString("1 2 30 40"));
     }
 
     void aClickThatFindsNothingSaysSoWithoutWords() {
@@ -583,12 +552,24 @@ private slots:
     }
 
     void theListSaysWhichActionsTakeAClick() {
+        QVERIFY(QDir().mkpath(path("home/Documents/Fugue/templates/stand-in-click")));
+        for (const auto &[name, text] : {std::pair<const char *, QByteArray>{"template.json", R"({"title":"Stand-in object"})"}, {"workflow.fugue", kClick}}) {
+            QFile file(path(QString("home/Documents/Fugue/templates/stand-in-click/") + name));
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+        }
         const Outcome list = fugue({"canvas", "actions", "--json"});
         QVERIFY2(list.exitCode == 0, list.out + list.err);
-        for (const QJsonValue &row : list.data().value("actions").toArray())
-            QVERIFY2(row.toObject().contains("needs_points") && !row.toObject().value("needs_points").toBool() && !row.toObject().value("takes_points").toBool() &&
-                         !row.toObject().value("takes_box").toBool(),
-                     qPrintable(row.toObject().value("id").toString())); // none of the bundled ones
+        int takes = 0;
+        for (const QJsonValue &row : list.data().value("actions").toArray()) {
+            const QJsonObject action = row.toObject();
+            const bool click = action.value("id").toString() == "stand-in-click";
+            QVERIFY2(action.contains("needs_points") && action.value("needs_points").toBool() == click, qPrintable(action.value("id").toString())); // none of the bundled ones
+            takes += click;
+            if (click) // the click's roles are --point and --box, not rows of the inputs
+                QVERIFY2(action.value("inputs").toArray().isEmpty(), qPrintable(QJsonDocument(action).toJson()));
+        }
+        QCOMPARE(takes, 1);
+        QVERIFY2(fugue({"canvas", "actions"}).out.contains("selection: none, --point or --box, makes a selection"), "the plain text says so");
     }
 
     // --set reaches no canvas, revision, selection or rectangle of the Region, nor the Write's canvas: another canvas is never written.
