@@ -6,12 +6,16 @@
 //   - note() reads a run's Canvas Write and Canvas New results and its errors from the events;
 //   - endRun() settles one run. An ok run reports the canvases it made and has a fully cached Write placed on the head again (design
 //     decision 5). A failed or cancelled run lands nothing of its own;
+//     What the run answered is checked against the plan (the second guard of canvas_action.h's rule): a Region that read another
+//     canvas or revision, a Write that landed on another canvas or at another size, a New that answered with the shown canvas or one that
+//     is not there end the run as `action_invalid`, and nothing of it is reported or placed;
 //   - finish() takes an Expand's growth back when a run did not end ok and the canvas is still as the growth left it.
 // Call endRun() as each run ends, so a variation that landed keeps the growth it was written on. No queue and no Qt GUI.
 
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -51,7 +55,13 @@ private:
         QString canvas, revision;
     };
 
-    QStringList m_writeNodes, m_newNodes;
+    // Why the results are not of the shown canvas; nothing when they are.
+    std::optional<Error> elsewhere(const QString &run, const QList<Written> &writes, const QStringList &made) const;
+
+    ActionGraph m_graph;
+    QString m_canvas, m_revision;
+    int m_width = 0, m_height = 0;
+    QSet<QString> m_readElsewhere; // the runs whose Region read another canvas or revision
     QString m_actionName;
     ActPlan m_growth; // only what takeBackGrowth reads
     QString m_firstNotOk;

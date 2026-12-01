@@ -345,6 +345,24 @@ private slots:
         QCOMPARE(fugue({"canvas", "act", id, "upscale", "--set", "model=" + handle, "--json"}).errorCode(), QString("model_missing"));
     }
 
+    // --set reaches no canvas, revision, selection or rectangle of the Region, nor the Write's canvas: another canvas is never written.
+    void setCannotPointTheActionAtAnotherCanvas() {
+        const QString id = canvas(), other = canvas();
+        const QString fill = write("fill.fugue", kFill);
+        for (const QString &set : {"region.canvas=" + other, QString("region.revision=head"), QString("region.selection=x"), QString("region.x=3"), QString("region.width=3"),
+                                   QString(R"(write.canvas={"from":"region.canvas"})")}) {
+            const Outcome out = fugue({"canvas", "act", id, fill, "--rect", "0,0,16,16", "--prompt", "x", "--set", set, "--wait", "--json"});
+            QVERIFY2(out.errorCode() == "act_refused" && out.error().value("message").toString().contains("cannot be set"), qPrintable(set + ": " + out.out));
+        }
+        QByteArray aimed = kFill;
+        aimed.replace("{\"role\": \"prompt\", \"targets\": [\"said.text\"], \"optional\": true}",
+                      "{\"name\": \"style\", \"targets\": [\"region.canvas\"], \"default\": \"" + other.toUtf8() + "\"}");
+        QVERIFY(aimed.contains("style"));
+        QCOMPARE(fugue({"canvas", "act", id, write("aimed.fugue", aimed), "--rect", "0,0,16,16", "--wait", "--json"}).errorCode(), QString("action_invalid"));
+        QCOMPARE(fugue({"canvas", "log", other, "--json"}).data().value("revisions").toArray().size(), 1);
+        QCOMPARE(fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray().size(), 1);
+    }
+
     // What cannot run says why, in words, with a coded error and a failing exit status.
     void whatCannotRunSaysWhy() {
         const QString id = canvas();

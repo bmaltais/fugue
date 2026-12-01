@@ -18,6 +18,11 @@
 // top-level node's input (or a group instance's exposed input) of the role's type, not linked, all targets of one input
 // of one type. Fugue never guesses a binding when it runs an action.
 //
+// The shown canvas is the run's, not the file's: no input of the block (and no --set, planAct) sets a Region's canvas, revision
+// or selection, the selection Region's rectangle, or the canvas of a Write (belongsToRun); a Region or sink is not frozen; a Write
+// or New is not inside a group; no group of the workflow takes a canvas node's id. bindAction puts the shown canvas in last, and
+// ActOutcome checks what the run answered (canvas_act_outcome.h).
+//
 // The binding (design 1.3, 5): the selection's Region gets the canvas, the full hash of the head that was shown, the
 // rectangle (or a stored selection's hash and its bounds), and the router's padding and scale; a Region with a blank
 // canvas gets the same canvas and revision; each bound input's value goes into its targets. The file is never changed.
@@ -81,7 +86,12 @@ struct ActionGraph {
     QStringList regions; // every top-level Canvas Region
     QStringList writes;  // every top-level Canvas Write
     QStringList news;    // every top-level Canvas New: the action's result is a new canvas, not a layer
+    QStringList sources; // the Regions that read the shown canvas: the selection's, and those with a blank canvas
 };
+
+// Whether `target` (a node's input, or a group instance's exposed one, however deep) is one the run puts the shown canvas and
+// the selection in.
+bool belongsToRun(const ActionGraph &graph, const Document &document, const PortRef &target);
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry);
 

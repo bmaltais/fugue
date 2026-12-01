@@ -3,6 +3,8 @@
 #include <QJsonArray>
 #include <QSet>
 
+#include <algorithm>
+
 #include "engine/node_type.h"
 #include "engine/registry.h"
 
@@ -17,6 +19,36 @@ const BindingReader &reader() {
 }
 
 Error invalid(const QString &message, const QString &hint = {}) { return reader().invalid(message, hint); }
+
+// A Region's canvas that is left blank: the shown canvas goes in. (A linked one is whatever the link brings.)
+bool isBlank(const InputValue &canvas) {
+    return canvas.isEmpty() || (canvas.kind() == InputValue::Kind::Literal && canvas.literal().toString().trimmed().isEmpty());
+}
+
+// The types of `wanted` that are somewhere inside a group the graph uses, with the group first met holding one. Each group is read
+// once, so one that contains itself (the compile refuses it) ends the walk too.
+QMap<QString, QString> insideGroups(const Document &document, const QStringList &wanted) {
+    QMap<QString, QString> found;
+    QSet<QString> seen;
+    QStringList queue;
+    const auto enter = [&](const Nodes &nodes) {
+        for (const Node &node : nodes)
+            if (document.groups.contains(node.type) && !seen.contains(node.type)) {
+                seen.insert(node.type);
+                queue << node.type;
+            }
+    };
+    enter(document.graph.nodes);
+    while (!queue.isEmpty()) {
+        const QString id = queue.takeFirst();
+        const GroupDefinition group = document.groups.value(id);
+        for (const Node &node : group.nodes)
+            if (wanted.contains(node.type) && !found.contains(node.type))
+                found.insert(node.type, group.name.isEmpty() ? id : group.name);
+        enter(group.nodes);
+    }
+    return found;
+}
 
 void setLiteral(Node &node, const QString &input, const QJsonValue &value) { node.inputs.insert(input, InputValue::fromJson(value)); }
 
@@ -79,6 +111,36 @@ Result<std::optional<Action>> actionOf(const Document &document) {
     return std::optional<Action>(action.value());
 }
 
+bool belongsToRun(const ActionGraph &graph, const Document &document, const PortRef &target) {
+    static const QStringList shown{QStringLiteral("canvas"), QStringLiteral("revision"), QStringLiteral("selection")};
+    static const QStringList rectangle{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height")};
+    const auto top = document.graph.nodes.constFind(target.node);
+    if (top == document.graph.nodes.cend())
+        return false;
+    if (target.node == graph.region && rectangle.contains(target.port))
+        return true;
+    // The ports it stands for, through the groups: each (type, port) once, so a group that exposes itself ends.
+    QList<PortRef> left{{top->type, target.port}};
+    QSet<QString> seen;
+    while (!left.isEmpty()) {
+        const PortRef each = left.takeLast(); // `node` is a type here
+        if (seen.contains(each.toString()))
+            continue;
+        seen.insert(each.toString());
+        if (const GroupDefinition *group = document.group(each.node)) {
+            for (const GroupInput &exposed : group->inputs)
+                if (exposed.name == each.port)
+                    for (const PortRef &inner : exposed.targets)
+                        if (const auto node = group->nodes.constFind(inner.node); node != group->nodes.cend())
+                            left << PortRef{node->type, inner.port};
+        } else if (each.node == QLatin1String(regionType) ? shown.contains(each.port)
+                                                          : each.node == QLatin1String(writeType) && each.port == QLatin1String("canvas")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry) {
     ActionGraph graph;
     for (auto it = document.graph.nodes.cbegin(); it != document.graph.nodes.cend(); ++it) {
@@ -90,6 +152,11 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
             graph.news << it.key();
     }
     Errors errors;
+    // A group of the workflow wins over an installed type of its id (spec 5.3), so what looks like a Canvas Region would be anything.
+    for (const char *type : {regionType, writeType, newType})
+        if (document.groups.contains(QLatin1String(type)))
+            return invalid(QStringLiteral("This action has a group with the id of the built-in node %1.").arg(QLatin1String(type)),
+                           QStringLiteral("Give the group another id."));
     if (graph.regions.isEmpty())
         return invalid(QStringLiteral("This action has no Canvas Region to read the selection."));
     if (!action.region.isEmpty()) {
@@ -108,15 +175,28 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
             errors << invalid(QStringLiteral("The %1 of %2 is linked to another node, so the selection cannot be put in.").arg(QLatin1String(input), graph.region));
     if (graph.writes.isEmpty() && graph.news.isEmpty())
         errors << invalid(QStringLiteral("This action has no Canvas Write or Canvas New, so nothing would land anywhere."));
+    for (const QString &each : graph.regions)
+        if (each == graph.region || isBlank(document.graph.nodes.value(each).inputs.value(QStringLiteral("canvas"))))
+            graph.sources << each;
+    const QMap<QString, QString> grouped = insideGroups(document, {QLatin1String(writeType), QLatin1String(newType)});
+    if (!grouped.isEmpty())
+        errors << invalid(QStringLiteral("This action's %1 is inside the group %2, where it could land on any canvas.")
+                              .arg(grouped.firstKey() == QLatin1String(newType) ? QStringLiteral("Canvas New") : QStringLiteral("Canvas Write"), grouped.first()),
+                          QStringLiteral("Ungroup it: an action's Canvas Write and Canvas New are at the top level."));
+    for (const QString &node : graph.sources + graph.writes + graph.news)
+        if (!document.graph.nodes.value(node).frozen.isEmpty())
+            errors << invalid(QStringLiteral("%1 is frozen, so it would answer with an old result, perhaps of another canvas.").arg(node),
+                              QStringLiteral("Edit workflow and unfreeze it."));
+    for (const ActionInput &input : action.inputs)
+        for (const PortRef &target : input.targets)
+            if (belongsToRun(graph, document, target))
+                errors << invalid(QStringLiteral("The %1 goes to %2, which the canvas it runs on and its selection fill in.").arg(describe(input), target.toString()));
     // Every Write lands on the shown canvas: its canvas comes from the selection's Region, or from a Region that is left
     // blank (it gets the shown canvas too).
     for (const QString &write : graph.writes) {
         const InputValue canvas = document.graph.nodes.value(write).inputs.value(QStringLiteral("canvas"));
         const QString from = canvas.kind() == InputValue::Kind::Link ? canvas.from().node : QString();
-        const bool own = graph.regions.contains(from) &&
-                         (from == graph.region ||
-                          document.graph.nodes.value(from).inputs.value(QStringLiteral("canvas")).literal().toString().trimmed().isEmpty());
-        if (!own)
+        if (!graph.sources.contains(from))
             errors << invalid(QStringLiteral("This action writes to another canvas: %1 does not take its canvas from a Canvas Region of the shown canvas.").arg(write));
     }
     errors << checkInputTargets(reader(), action.inputs, document, registry);
@@ -132,38 +212,14 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         return invalid(QStringLiteral("Select an area first."), QStringLiteral("Draw a rectangle on the picture, or paint a selection with Quick Mask."));
     Document bound = document;
     Node &region = bound.graph.nodes[graph.region];
-    setLiteral(region, QStringLiteral("canvas"), binding.canvas);
-    setLiteral(region, QStringLiteral("revision"), binding.revision);
     // `none` (Upscale): the action takes the whole picture whatever is selected; the Region keeps its own rectangle, padding and scale.
     const bool wholePicture = action.selection == QLatin1String("none");
-    if (binding.rect && !wholePicture) {
-        setLiteral(region, QStringLiteral("x"), binding.rect->x);
-        setLiteral(region, QStringLiteral("y"), binding.rect->y);
-        setLiteral(region, QStringLiteral("width"), binding.rect->width);
-        setLiteral(region, QStringLiteral("height"), binding.rect->height);
-    }
-    // A stored selection, or none: a rectangle never reads one the workflow happened to hold.
-    if (!binding.selection.isEmpty() && !wholePicture)
-        setLiteral(region, QStringLiteral("selection"), binding.selection);
-    else
-        region.inputs.remove(QStringLiteral("selection"));
     if (!binding.layer.isEmpty()) // else the workflow's own Layer stays (an action may read one layer by design)
         setLiteral(region, QStringLiteral("layer"), binding.layer);
     if (binding.padding && !wholePicture)
         setLiteral(region, QStringLiteral("padding"), *binding.padding);
     if (binding.scale && !wholePicture)
         setLiteral(region, QStringLiteral("scale"), *binding.scale);
-    // Other Regions of a blank canvas read the same picture: the same canvas and revision.
-    for (const QString &other : graph.regions) {
-        if (other == graph.region)
-            continue;
-        Node &node = bound.graph.nodes[other];
-        const InputValue canvas = node.inputs.value(QStringLiteral("canvas"));
-        if (canvas.isEmpty() || (canvas.kind() == InputValue::Kind::Literal && canvas.literal().toString().trimmed().isEmpty())) {
-            setLiteral(node, QStringLiteral("canvas"), binding.canvas);
-            setLiteral(node, QStringLiteral("revision"), binding.revision);
-        }
-    }
     for (const ActionInput &input : action.inputs) {
         QJsonValue value = binding.values.value(input.key(), QJsonValue::Undefined);
         if (input.role == QLatin1String("prompt") && (value.isUndefined() || value.toString().trimmed().isEmpty())) {
@@ -177,6 +233,24 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
             return resolved.errors();
         setInputValue(bound, input, resolved.value());
     }
+    // Last, so nothing above can set them: the shown canvas and revision (a Region of a blank canvas reads the same picture), and the
+    // selection.
+    for (const QString &source : graph.sources) {
+        Node &node = bound.graph.nodes[source];
+        setLiteral(node, QStringLiteral("canvas"), binding.canvas);
+        setLiteral(node, QStringLiteral("revision"), binding.revision);
+    }
+    if (binding.rect && !wholePicture) {
+        setLiteral(region, QStringLiteral("x"), binding.rect->x);
+        setLiteral(region, QStringLiteral("y"), binding.rect->y);
+        setLiteral(region, QStringLiteral("width"), binding.rect->width);
+        setLiteral(region, QStringLiteral("height"), binding.rect->height);
+    }
+    // A stored selection, or none: a rectangle never reads one the workflow happened to hold.
+    if (!binding.selection.isEmpty() && !wholePicture)
+        setLiteral(region, QStringLiteral("selection"), binding.selection);
+    else
+        region.inputs.remove(QStringLiteral("selection"));
     for (const QString &write : graph.writes) {
         Node &node = bound.graph.nodes[write];
         if (!binding.suffix.isEmpty())

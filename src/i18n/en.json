@@ -1553,6 +1553,8 @@
   "Advanced details": "Advanced details",
   "The context and model size, the revision and what changed in it": "The context and model size, the revision and what changed in it",
   "%1 did not finish.": "%1 did not finish.",
+  "%1 did not work on the canvas that was shown, so its result is not used.": "%1 did not work on the canvas that was shown, so its result is not used.",
+  "%1 cannot be set: the canvas and the selection %2 runs on fill it in.": "%1 cannot be set: the canvas and the selection %2 runs on fill it in.",
   "%1 needs %n models, %2.": {
     "one": "%1 needs %n model, %2.",
     "other": "%1 needs %n models, %2."
