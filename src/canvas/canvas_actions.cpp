@@ -137,7 +137,21 @@ QVariantMap CanvasActions::editWorkflow(const QString &id) {
     return {{"ok", true}, {"action", e->id}, {"name", name}};
 }
 
+QVariantList CanvasActions::actions() {
+    if (!m_looked) {
+        m_looked = true;
+        readRows();
+    }
+    return m_list;
+}
+
 void CanvasActions::rebuildList() {
+    if (m_looked)
+        readRows();
+    emit actionsChanged();
+}
+
+void CanvasActions::readRows() {
     m_list.clear();
     const QJsonObject remembered = readSettings();
     const QList<Entry> entries = m_entries; // held: what is asked below may lead to a refresh
@@ -174,7 +188,6 @@ void CanvasActions::rebuildList() {
         }
         m_list << row;
     }
-    emit actionsChanged();
 }
 
 const CanvasActions::Entry *CanvasActions::entry(const QString &id) const {
@@ -329,8 +342,12 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
     else if (m_link.enabled())
         act.seed = m_liveSeed; // live: the preview and the Generate that keeps it are the same picture
     act.count = live ? 1 : request.contains("count") ? request.value("count").toInt() : variations(id);
+    const QJsonArray models = withRemembered(*chosen, remembered).models();
+    RunModels found;
     act.models = [&]() -> Result<Uses> {
-        if (m_workflows && !m_workflows->lacking(withRemembered(*chosen, remembered).models()).missing.isEmpty())
+        if (m_workflows)
+            found = m_workflows->modelsForRun(models);
+        if (!found.missing.isEmpty())
             return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this machine. Download them first.").arg(m_actionName));
         return Uses(); // launch() puts the files in, once they are read
     };
@@ -344,15 +361,19 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
         return refuse(plan.error().message);
     }
     if (live)
-        return startLive(*chosen, *plan, canvasId);
+        return startLive(*chosen, *plan, canvasId, models, found);
     m_outcome = canvas::ActOutcome(chosen->graph, *plan, m_actionName);
-    QStringList started;
+    QList<RunRequest> requests;
     for (const Document &bound : plan->runs) {
         RunRequest run;
         run.document = bound;
         run.workflow = chosen->file;
-        const QString runId = launch(run);
-        started << runId;
+        requests << run;
+    }
+    const QStringList started = launch(requests, models, found);
+    for (qsizetype i = 0; i < started.size(); ++i) {
+        const QString &runId = started.at(i);
+        const Document &bound = plan->runs.at(i);
         m_runs << runId;
         if (plan->rect) {
             // Where a step picture of this run goes: the Region's context box (the selection grown by padding, raised for the
@@ -396,49 +417,62 @@ Result<canvas::BatchAction> CanvasActions::batchAction(const QString &id) const 
         return makeError(QStringLiteral("action_invalid"), tr("%1 works on a layer of a canvas, so it cannot run over a folder.").arg(chosen->action->name));
     if (chosen->action->selection == QLatin1String("bounds"))
         return makeError(QStringLiteral("action_invalid"), tr("%1 works on a crop frame beyond the canvas, so it cannot run over a folder.").arg(chosen->action->name));
-    if (m_workflows && !m_workflows->lacking(chosen->document.models()).missing.isEmpty())
+    const RunModels found = m_workflows ? m_workflows->modelsForRun(withRemembered(*chosen, {}).models()) : RunModels();
+    if (!found.missing.isEmpty())
         return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this machine. Download them first.").arg(chosen->action->name));
-    QList<OnDiskUse> unread;
-    canvas::BatchAction batch{chosen->id, chosen->file, m_workflows ? m_workflows->withStandIns(chosen->document, &unread) : chosen->document, *chosen->action, chosen->graph};
-    if (!unread.isEmpty()) {
+    if (!found.unread.isEmpty()) {
         const QString key = QStringLiteral("batch:") + id;
         if (!m_reads->holds(key))
-            m_reads->read(key, unread, [](const QString &) {});
-        return makeError(QStringLiteral("model_reading"), tr("Reading %1 first (once). Run again in a moment.").arg(QFileInfo(unread.first().match.path).fileName()));
+            m_reads->read(key, found.unread, [](const QString &) {});
+        return makeError(QStringLiteral("model_reading"), tr("Reading %1 first (once). Run again in a moment.").arg(QFileInfo(found.unread.first().match.path).fileName()));
     }
-    return batch;
+    return canvas::BatchAction{chosen->id, chosen->file, chosen->document, *chosen->action, chosen->graph, found.uses};
 }
 
 QString CanvasActions::reading() const { return m_reads ? m_reads->text() : QString(); }
 
-QString CanvasActions::launch(const RunRequest &request) {
-    if (!m_workflows)
-        return m_service->start(request);
-    QList<OnDiskUse> unread;
-    RunRequest run = request;
-    run.document = m_workflows->withStandIns(request.document, &unread);
-    if (unread.isEmpty())
-        return m_service->start(run);
-    run = request;
-    if (run.id.isEmpty())
-        run.id = newRunId();
-    m_reads->read(run.id, unread, [this, run](const QString &failed) {
+QStringList CanvasActions::launch(QList<RunRequest> runs, const QJsonArray &models, const RunModels &found) {
+    QStringList ids;
+    if (found.unread.isEmpty()) {
+        for (RunRequest &run : runs) {
+            run.document = withUses(run.document, found.uses);
+            ids << m_service->start(run);
+        }
+        return ids;
+    }
+    for (RunRequest &run : runs) {
+        if (run.id.isEmpty())
+            run.id = newRunId();
+        ids << run.id;
+    }
+    const QString key = ids.first();
+    m_held.insert(key, runs);
+    m_reads->read(key, found.unread, [this, key, models](const QString &failed) {
+        const QList<RunRequest> held = m_held.take(key);
         refresh(); // what a read file is may change what the action uses, and one that cannot be read is a download
         if (failed.isEmpty()) {
-            launch(run);
+            launch(held, models, m_workflows->modelsForRun(models));
             return;
         }
         const Error why = makeError(QStringLiteral("media_unreadable"), tr("Could not read %1, so it is not used.").arg(QFileInfo(failed).fileName()));
-        onEvent(run.id, {{"event", "run.done"}, {"status", "failed"}, {"errors", QJsonArray{why.toJson()}}});
+        for (const RunRequest &run : held)
+            onEvent(run.id, {{"event", "run.done"}, {"status", "failed"}, {"errors", QJsonArray{why.toJson()}}});
     });
-    return run.id;
+    return ids;
 }
 
 void CanvasActions::stop(const QString &run) {
-    if (!m_reads || !m_reads->holds(run))
-        return m_service->cancel(run);
-    m_reads->forget(run);
-    QMetaObject::invokeMethod(this, [this, run] { onEvent(run, {{"event", "run.done"}, {"status", "cancelled"}}); }, Qt::QueuedConnection);
+    for (auto it = m_held.begin(); it != m_held.end(); ++it) {
+        if (it->removeIf([&](const RunRequest &one) { return one.id == run; }) == 0)
+            continue;
+        if (it->isEmpty()) {
+            m_reads->forget(it.key());
+            m_held.erase(it);
+        }
+        QMetaObject::invokeMethod(this, [this, run] { onEvent(run, {{"event", "run.done"}, {"status", "cancelled"}}); }, Qt::QueuedConnection);
+        return;
+    }
+    m_service->cancel(run);
 }
 
 void CanvasActions::cancel() {
@@ -881,7 +915,7 @@ void CanvasActions::detachLive() {
     emit liveStateChanged();
 }
 
-QVariantMap CanvasActions::startLive(const Entry &chosen, const canvas::ActPlan &plan, const QString &canvasId) {
+QVariantMap CanvasActions::startLive(const Entry &chosen, const canvas::ActPlan &plan, const QString &canvasId, const QJsonArray &models, const RunModels &found) {
     // The run stops where Canvas Write would take the picture: the node its `image` comes from.
     const Document &bound = plan.runs.first();
     QString target;
@@ -899,7 +933,7 @@ QVariantMap CanvasActions::startLive(const Entry &chosen, const canvas::ActPlan 
     run.workflow = chosen.file;
     run.target = target;
     run.live = true;
-    m_liveRun = launch(run);
+    m_liveRun = launch({run}, models, found).first();
     m_liveTarget = target;
     m_liveErrors.clear();
     m_canvas = canvasId;

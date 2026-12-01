@@ -27,6 +27,10 @@ Uses onDiskSwaps(const Document &document, Context &context, QList<OnDiskUse> *u
 // then a substitution onDiskSwaps() makes and prints, not a run that fails.
 void readByName(const Document &document, Context &context);
 
+// Both, when no model would be missing then; else nothing, and no file is read (the run is refused anyway). `missing` gets those no file stands
+// in for, or whose file could not be read.
+Uses usesWhenAllCovered(const Document &document, Context &context, QList<OnDiskUse> *used = nullptr, QList<MissingModel> *missing = nullptr);
+
 // The document with each missing model that has a file of the same weights on disk replaced by it; each substitution is printed
 // (`context.log`).
 Document useOnDisk(const Document &document, Context &context);

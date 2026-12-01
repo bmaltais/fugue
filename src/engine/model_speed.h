@@ -33,7 +33,10 @@ struct ComputeDevice {
 };
 
 // This machine's, as the local helper runs: found once and kept. No GPU, no helper: backend "cpu".
+// The first call asks nvidia-smi or Vulkan (up to seconds): not on the window's thread when it can be helped.
 ComputeDevice localComputeDevice();
+// Whether that was found already, so the call is free.
+bool localComputeDeviceKnown();
 
 class ModelSpeeds {
 public:

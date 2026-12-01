@@ -22,6 +22,7 @@
 #include "engine/canvas_store.h"
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
+#include "engine/lazy_reach.h"
 #include "engine/mask_paint.h"
 #include "engine/model_library.h"
 #include "engine/model_offers.h"
@@ -58,9 +59,10 @@ const ActionEntry *find(const QList<ActionEntry> &entries, const QString &id) {
     return nullptr;
 }
 
+// What the workflow's run has to have and is not here: the models `fugue run` counts, and the ones it swaps.
 QList<MissingModel> missingModels(const Document &document, Context &context) {
     FileHashes hashes(FileHashes::defaultPath());
-    return ModelLibrary::current(&context.registry).missing(document.models(), hashes);
+    return ModelLibrary::current(&context.registry).missing(modelsToHave(document, context.registry), hashes);
 }
 
 // Those no file on disk stands in for, and the files that do for the others (nothing is read but headers).
@@ -443,24 +445,14 @@ Reply canvasAct(const Command &command, Context &context) {
     request.models = [&]() -> Result<Uses> {
         const Document document = canvas::withValues(*chosen, request.values);
         const bool uses = usesOnDisk(command);
-        QList<MissingModel> missing = missingModels(document, context);
-        if (uses && lacking(missing, context).missing.isEmpty()) {
-            readByName(document, context);
-            missing = missingModels(document, context);
-        }
-        if (missing.isEmpty())
-            return Uses();
-        // The files of the same weights on disk, read only when nothing else is missing (a run that cannot start reads no file).
-        const StandIns found = lacking(missing, context);
-        QList<MissingModel> absent = uses ? found.missing : missing;
-        if (absent.isEmpty()) {
-            const Uses swaps = onDiskSwaps(document, context, &used);
-            for (const MissingModel &model : missing) // a file that could not be read
-                if (!swaps.contains(model.handle.value(QStringLiteral("hash")).toString()))
-                    absent << model;
-            if (absent.isEmpty())
-                return swaps;
-        }
+        QList<MissingModel> absent;
+        Uses swaps;
+        if (uses)
+            swaps = usesWhenAllCovered(document, context, &used, &absent);
+        else
+            absent = missingModels(document, context);
+        if (absent.isEmpty())
+            return swaps;
         QStringList names;
         for (const MissingModel &model : absent)
             names << model.handle.value(QStringLiteral("name")).toString();
@@ -468,7 +460,7 @@ Reply canvasAct(const Command &command, Context &context) {
                                 QStringLiteral("%1 needs %2 model(s) that are not on this machine: %3.").arg(action.name).arg(absent.size()).arg(names.join(QStringLiteral(", "))),
                                 download(*chosen) + QStringLiteral(" (or put the files in the models folder)."));
         if (!uses)
-            for (const OnDiskUse &use : found.uses)
+            for (const OnDiskUse &use : lacking(absent, context).uses)
                 error.hint += QStringLiteral(" The same model as %1 is on disk as %2: pass --use-on-disk to use it.").arg(use.wanted.value(QStringLiteral("name")).toString(), use.match.path);
         return error;
     };

@@ -36,6 +36,7 @@
 #include "engine/canvas_export.h"
 #include "engine/canvas_store.h"
 #include "engine/document.h"
+#include "engine/model_use.h"
 #include "engine/result.h"
 
 namespace fugue {
@@ -51,6 +52,7 @@ struct BatchAction {
     Document document;
     Action action;
     ActionGraph graph;
+    Uses uses = {}; // the files on disk that stand in for missing models (engine/model_use.h): put in each picture's bound copy
 };
 
 // `ref` is a file (an existing path), else the id of an action in one of `roots` (`<root>/<id>.fugue`; a root may be a

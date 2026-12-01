@@ -305,21 +305,16 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         return refused(QCoreApplication::translate("CanvasActions", "%1 takes no points: nothing in it reads a click.").arg(action.name),
                        QStringLiteral("Leave --point and --box out."));
     }
-    Uses uses;
-    if (request.models) {
-        const Result<Uses> found = request.models();
-        if (!found)
-            return found.errors();
-        uses = found.value();
-    }
-
-    for (const NodeSet &set : request.nodeSets)
+    for (const NodeSet &set : request.nodeSets) {
+        if (!entry.document.graph.nodes.contains(set.node))
+            return refused(QStringLiteral("%1 has no node %2.").arg(action.name, set.node));
         if (belongsToRun(entry.graph, entry.document, {set.node, set.input}))
             return refused(set.node == entry.graph.points
                                ? QCoreApplication::translate("CanvasActions", "%1 cannot be set: %2 fills it in from the click.").arg(set.node + QLatin1Char('.') + set.input, action.name)
                                : QCoreApplication::translate("CanvasActions", "%1 cannot be set: the canvas and the selection %2 runs on fill it in.").arg(set.node + QLatin1Char('.') + set.input, action.name),
                            set.node == entry.graph.points ? QStringLiteral("Give --point x,y or --box x1,y1,x2,y2.")
                                                           : QStringLiteral("Give --rect or --selection, and the canvas as the command's first word."));
+    }
     ActionBinding binding;
     binding.canvas = request.canvas;
     binding.revision = shown->revision;
@@ -363,6 +358,15 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     // Remove continues its surroundings, so it wants the router's Remove margin even when a prompt routed the pick elsewhere.
     if (id == QLatin1String("remove") && !bounds)
         binding.padding = std::max(binding.padding.value_or(0), RouteTuning{}.removeMinPadding);
+    // The last check: the caller may read files for it, which a run refused for anything else never needs.
+    Uses uses;
+    if (request.models) {
+        const Result<Uses> found = request.models();
+        if (!found)
+            return found.errors();
+        uses = found.value();
+    }
+
     ActPlan plan;
     plan.canvas = request.canvas;
     plan.width = shown->width;
@@ -414,14 +418,8 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
             return bound.errors();
         }
         *bound = withUses(*bound, uses); // after the binding, which writes a block's default over the node
-        for (const NodeSet &set : request.nodeSets) {
-            const auto node = bound->graph.nodes.find(set.node);
-            if (node == bound->graph.nodes.end()) {
-                takeBackGrowth(plan);
-                return refused(QStringLiteral("%1 has no node %2.").arg(action.name, set.node));
-            }
-            node->inputs.insert(set.input, InputValue::fromJson(set.value));
-        }
+        for (const NodeSet &set : request.nodeSets)
+            bound->graph.nodes[set.node].inputs.insert(set.input, InputValue::fromJson(set.value));
         plan.runs << bound.value();
     }
     if (const ActionInput *words = action.input(QStringLiteral("prompt")); words && entry.graph.makesSelection() && !words->targets.isEmpty()) {

@@ -87,8 +87,8 @@ using Uses = QMap<QString, QJsonObject>;
 
 // The uses with their hashes read (a file's hash is remembered, so only a file never hashed is read: call it off the window's
 // thread). A file that cannot be read has no entry. `progress` is told as a file is read, with the file's path first (a command
-// line says that it is reading).
-using UseProgress = std::function<void(const QString &path, qint64 done, qint64 total)>;
+// line says that it is reading); false stops the reading, and that file has no entry.
+using UseProgress = std::function<bool(const QString &path, qint64 done, qint64 total)>;
 Uses resolveUses(const QList<OnDiskUse> &uses, FileHashes &hashes, const UseProgress &progress = {});
 
 // The same without reading any file: the uses whose file's hash is remembered, and in `unread` the others.
@@ -96,7 +96,7 @@ Uses knownUses(const QList<OnDiskUse> &uses, FileHashes &hashes, QList<OnDiskUse
 
 // The models that count as here by a file's name alone (a file never hashed), when that file could stand in for the model: read before a run,
 // it is the model or it is another source of it. Else the run finds out by itself, and fails.
-QList<OnDiskUse> unreadByName(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes, const RecommendContext &context, ModelShapes &shapes);
+QList<OnDiskUse> unreadByName(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes, ModelShapes &shapes);
 
 // `value` with every handle whose hash is a key of `uses` replaced, wherever it is nested (a derived model's parts).
 QJsonValue withUses(const QJsonValue &value, const Uses &uses);

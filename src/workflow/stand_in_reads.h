@@ -26,7 +26,8 @@ public:
     void read(const QString &key, const QList<OnDiskUse> &uses, Done done);
     void forget(const QString &key);
     bool holds(const QString &key) const;
-    // What is being read for the first ask: "Reading flux-2-klein-4b-Q8_0.gguf… 45%"; "" when nothing is.
+    // What is being read for the first ask: "Reading flux-2-klein-4b-Q8_0.gguf… 45%", "Waiting to read ..." while another read has the disk; ""
+    // when nothing is.
     QString text() const;
 
 signals:
@@ -45,7 +46,7 @@ private:
     Workflows *m_workflows;
     QList<Ask> m_asks;
     int m_number = 0;
-    int m_percent = 0;
+    int m_percent = -1; // -1: the read of the first ask's file has not begun
 };
 
 } // namespace fugue

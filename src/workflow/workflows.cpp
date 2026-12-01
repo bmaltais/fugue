@@ -151,10 +151,9 @@ bool sameModels(const QList<ListedModel> &a, const QList<ListedModel> &b) {
     });
 }
 
-// The models of `models` that are not here (ModelLibrary::missing), after the download root is fitted to the types of those that
-// have a source, each with the folder it goes in under that root: read once, the folders set again (the root changes only them).
-QList<MissingModel> absentWithFolders(const QJsonArray &models, ModelLibrary &library, FileHashes &hashes) {
-    QList<MissingModel> absent = library.missing(models, hashes);
+// The download root is fitted to the types of those of `absent` that have a source, and each gets the folder it goes in under that root (the
+// root changes only the folders).
+void fitFolders(QList<MissingModel> &absent, ModelLibrary &library) {
     QList<PortType> types;
     for (const MissingModel &model : std::as_const(absent))
         if (const std::optional<PortType> type = PortType::parse(model.handle.value(QStringLiteral("resource")).toString());
@@ -164,6 +163,12 @@ QList<MissingModel> absentWithFolders(const QJsonArray &models, ModelLibrary &li
     for (MissingModel &model : absent)
         if (const std::optional<PortType> type = PortType::parse(model.handle.value(QStringLiteral("resource")).toString()))
             model.folder = library.downloadFolder(*type);
+}
+
+// The models of `models` that are not here (ModelLibrary::missing), so fitted: read once.
+QList<MissingModel> absentWithFolders(const QJsonArray &models, ModelLibrary &library, FileHashes &hashes) {
+    QList<MissingModel> absent = library.missing(models, hashes);
+    fitFolders(absent, library);
     return absent;
 }
 
@@ -1346,40 +1351,80 @@ bool Workflows::templateMatches(const QString &query, const QVariantMap &templ) 
     return templateMatchesSearch(query, templ);
 }
 
-StandIns Workflows::lacking(const QJsonArray &models, QList<OnDiskUse> *offered) const {
-    FileHashes hashes(FileHashes::defaultPath());
-    ModelLibrary library = ModelLibrary::current(m_registry);
+StandIns Workflows::lookFor(const QJsonArray &models, FileHashes &hashes, bool exact, QList<OnDiskUse> *offered, QList<OnDiskUse> *byName) const {
+    ModelLibrary library = ModelLibrary::current(m_registry); // one for the whole look: each type's folders are walked once
     library.setHostHaving(HostModelCache::shared().availabilityFunction()); // on a paired host: not missing (#735)
-    downloadable(models, library); // the folders they would go in
-    const QList<MissingModel> absent = library.missing(models, hashes);
-    if (absent.isEmpty())
-        return {}; // everything is here: no folder, header or device is read
-    const ModelSpeeds speeds;
-    StandIns found = standIns(absent, library, RecommendContext{localComputeDevice(), 0, &speeds}, ModelShapes::shared());
-    found.uses.removeIf([&](const OnDiskUse &use) {
-        if (!m_unreadable.contains(use.match.path))
+    QList<MissingModel> absent = library.missing(models, hashes);
+    const bool use = autoUseOn();
+    // Here by a name alone: one that could not be read is missing, the others are read before a run.
+    QList<OnDiskUse> named;
+    if (use && (byName || !m_unreadable.isEmpty()))
+        named = unreadByName(models, library, hashes, ModelShapes::shared());
+    QList<MissingModel> unreadable;
+    named.removeIf([&](const OnDiskUse &one) {
+        if (!m_unreadable.contains(one.match.path))
             return false;
-        for (const MissingModel &model : absent)
-            if (model.handle == use.wanted)
-                found.missing.append(model);
+        for (const QJsonValue entry : models)
+            if (const QJsonObject model = entry.toObject(); model.value(QStringLiteral("hash")) == one.wanted.value(QStringLiteral("hash")))
+                unreadable.append({one.wanted, model.value(QStringLiteral("source")).toString(), {}, model.contains(QStringLiteral("size")) ? qint64(model.value(QStringLiteral("size")).toDouble()) : -1});
         return true;
     });
+    if (byName)
+        *byName = named;
+    StandIns found;
+    if (!absent.isEmpty()) {
+        // Which of several files stands in depends on this machine's device; that one does, does not. The device is asked for off the window's
+        // thread when only the list wants it (then the list is made again), and at once for a run.
+        ComputeDevice device;
+        if (exact || localComputeDeviceKnown())
+            device = localComputeDevice();
+        else
+            askForDevice();
+        const ModelSpeeds speeds;
+        found = standIns(absent, library, RecommendContext{device, 0, &speeds}, ModelShapes::shared());
+        found.uses.removeIf([&](const OnDiskUse &one) {
+            if (!m_unreadable.contains(one.match.path))
+                return false;
+            for (const MissingModel &model : std::as_const(absent))
+                if (model.handle == one.wanted)
+                    found.missing.append(model);
+            return true;
+        });
+    }
     if (offered)
         *offered = found.uses;
-    return autoUseOn() ? found : StandIns{absent, {}};
+    if (!use)
+        found = StandIns{absent, {}};
+    found.missing += unreadable;
+    fitFolders(found.missing, library);
+    return found;
 }
 
-Document Workflows::withStandIns(const Document &document, QList<OnDiskUse> *unread) {
-    const QJsonArray models = document.models();
+StandIns Workflows::lacking(const QJsonArray &models, QList<OnDiskUse> *offered) const {
+    FileHashes hashes(FileHashes::defaultPath());
+    return lookFor(models, hashes, false, offered, nullptr);
+}
+
+RunModels Workflows::modelsForRun(const QJsonArray &models) {
+    RunModels out;
     if (models.isEmpty())
-        return document;
+        return out;
     FileHashes &hashes = m_work.hashes(); // what readModel reads is known here, also when the store could not be written
-    if (autoUseOn()) {
-        const ModelSpeeds speeds;
-        *unread = unreadByName(models, ModelLibrary::current(m_registry), hashes, RecommendContext{localComputeDevice(), 0, &speeds}, ModelShapes::shared());
-        unread->removeIf([this](const OnDiskUse &use) { return m_unreadable.contains(use.match.path); });
-    }
-    return withUses(document, knownUses(lacking(models).uses, hashes, unread));
+    const StandIns lacks = lookFor(models, hashes, true, nullptr, &out.unread);
+    out.missing = lacks.missing;
+    out.uses = knownUses(lacks.uses, hashes, &out.unread);
+    return out;
+}
+
+void Workflows::askForDevice() const {
+    if (m_deviceAsked)
+        return;
+    m_deviceAsked = true;
+    Workflows *self = const_cast<Workflows *>(this);
+    m_work.read(self, [self] {
+        localComputeDevice();
+        return [self] { emit self->templatesChanged(); };
+    });
 }
 
 QVariantMap Workflows::missingModels(const QJsonArray &models) const {
@@ -1397,14 +1442,7 @@ QVariantMap Workflows::missingModels(const QJsonArray &models) const {
 }
 
 void Workflows::downloadModels(const QJsonArray &models, const QString &what) {
-    QSet<QString> keep; // a model a file on disk stands in for is not fetched
-    for (const MissingModel &model : lacking(models).missing)
-        keep.insert(model.handle.value(QStringLiteral("hash")).toString());
-    QJsonArray wanted;
-    for (const QJsonValue &entry : models)
-        if (keep.contains(entry.toObject().value(QStringLiteral("hash")).toString()))
-            wanted.append(entry);
-    startDownloads(wanted, what);
+    startDownloads(lacking(models).missing, what); // a model a file on disk stands in for is not fetched; a companion is in no workflow's list
 }
 
 void Workflows::readModel(QObject *owner, const QString &path, std::function<void(int)> progress, std::function<void(const QString &)> done) {
@@ -1767,9 +1805,16 @@ QList<MissingModel> Workflows::downloadable(const QJsonArray &models, ModelLibra
 
 void Workflows::startDownloads(const QJsonArray &models, const QString &what) {
     ModelLibrary library = ModelLibrary::current(m_registry);
+    startDownloads(downloadable(models, library), what);
+}
+
+void Workflows::startDownloads(QList<MissingModel> missing, const QString &what) {
+    missing.removeIf([](const MissingModel &model) { return model.source.isEmpty(); });
+    ModelLibrary library = ModelLibrary::current(m_registry);
+    fitFolders(missing, library);
     QList<DownloadTarget> targets;
     Errors refused;
-    for (const MissingModel &model : downloadable(models, library)) {
+    for (const MissingModel &model : std::as_const(missing)) {
         const Result<DownloadTarget> target = planDownload(library, model);
         if (target)
             targets << target.value();
@@ -1804,14 +1849,8 @@ bool Workflows::downloadTemplate(const QString &id) {
     ModelLibrary library = ModelLibrary::current(m_registry);
     downloadable(chosen->models, library);
     const ModelSpeeds speeds;
-    QSet<QString> keep;
-    for (const MissingModel &model : uncoveredModels(library.missing(chosen->models, hashes), library, RecommendContext{localComputeDevice(), 0, &speeds}))
-        keep.insert(model.handle.value(QStringLiteral("hash")).toString());
-    QJsonArray wanted;
-    for (const QJsonValue &entry : chosen->models)
-        if (keep.contains(entry.toObject().value(QStringLiteral("hash")).toString()) || entry.toObject().value(QStringLiteral("hash")).toString().isEmpty())
-            wanted.append(entry);
-    startDownloads(wanted, QStringLiteral("template:") + id);
+    startDownloads(uncoveredModels(library.missing(chosen->models, hashes), library, RecommendContext{localComputeDevice(), 0, &speeds}),
+                   QStringLiteral("template:") + id);
     return false;
 }
 

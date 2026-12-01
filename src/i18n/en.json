@@ -413,6 +413,7 @@
   "Use the files you have": "Use the files you have",
   "Reading %1 first (once). Run again in a moment.": "Reading %1 first (once). Run again in a moment.",
   "Reading %1… %2%": "Reading %1… %2%",
+  "Waiting to read %1…": "Waiting to read %1…",
   "Using %1 from your disk.": "Using %1 from your disk.",
   "You have the same model on disk: %1. To use it, choose Use my file in Settings > General.": "You have the same model on disk: %1. To use it, choose Use my file in Settings > General.",
   "Using %1 in place of %2 (%3).": "Using %1 in place of %2 (%3).",

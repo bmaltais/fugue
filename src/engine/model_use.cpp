@@ -168,8 +168,7 @@ Uses resolveUses(const QList<OnDiskUse> &uses, FileHashes &hashes, const UseProg
     Uses out;
     for (const OnDiskUse &use : uses) {
         const QString hash = progress ? hashes.hash(use.match.path, [&](qint64 done, qint64 total) {
-            progress(use.match.path, done, total);
-            return true;
+            return progress(use.match.path, done, total);
         }) : hashes.hash(use.match.path);
         if (!hash.isEmpty())
             out.insert(use.wanted.value(QStringLiteral("hash")).toString(), useHandle(use, hash));
@@ -188,16 +187,16 @@ Uses knownUses(const QList<OnDiskUse> &uses, FileHashes &hashes, QList<OnDiskUse
     return out;
 }
 
-QList<OnDiskUse> unreadByName(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes, const RecommendContext &context, ModelShapes &shapes) {
+QList<OnDiskUse> unreadByName(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes, ModelShapes &shapes) {
     QList<OnDiskUse> out;
     for (const QJsonValue entry : models) {
         QJsonObject handle = entry.toObject();
         handle.remove(QStringLiteral("source"));
-        handle.remove(QStringLiteral("size"));
         const Result<QString> path = library.resolve(handle, hashes, ModelLibrary::Hashing::RememberedOnly);
         if (!path || !hashes.known(*path).isEmpty())
             continue;
-        if (std::optional<OnDiskMatch> match = findOnDisk(handle, library, context, shapes)) {
+        handle.remove(QStringLiteral("size"));
+        if (std::optional<OnDiskMatch> match = findOnDisk(handle, library, {}, shapes)) { // that there is one, whatever the device
             match->path = *path;
             out.append({handle, *match, -1});
         }

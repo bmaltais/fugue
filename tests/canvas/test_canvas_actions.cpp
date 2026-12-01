@@ -16,6 +16,8 @@
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
 #include "engine/model_catalog.h"
+#include "engine/model_library.h"
+#include "engine/model_shape.h"
 #include "engine/settings.h"
 #include "canvas_actions_rig.h"
 #include "canvas/mask_layer.h"
@@ -827,8 +829,12 @@ private slots:
         const QVariantMap started = press(r, {{"action", "model-fill"}});
         QVERIFY2(started.value("ok").toBool(), qPrintable(started.value("reason").toString()));
         QVERIFY(r.actions->busy());
-        QVERIFY2(r.actions->reading().startsWith("Reading "), qPrintable(r.actions->reading()));
+        QCOMPARE(r.actions->reading(), QStringLiteral("Waiting to read flux-2-klein-4b.safetensors…")); // the disk's turn, not a 0% that stands
+        QStringList said;
+        connect(r.actions.get(), &CanvasActions::readingChanged, this, [&] { said << r.actions->reading(); });
         QTRY_COMPARE(r.jobs().size(), 1);
+        QVERIFY2(said.contains("Reading flux-2-klein-4b.safetensors… 100%"), qPrintable(said.join('|')));
+        disconnect(r.actions.get(), &CanvasActions::readingChanged, this, nullptr);
         QCOMPARE(r.actions->reading(), QString());
         const QJsonObject models = runModels(started.value("run").toString());
         QCOMPARE(models.value("diffusion_model").toObject().value("name").toString(), QStringLiteral("flux-2-klein-4b.safetensors"));
@@ -845,22 +851,43 @@ private slots:
         r.actions->cancel();
         QTRY_VERIFY(!r.actions->busy());
         // A folder of pictures has them too, and the action's file is never written.
+        canvas::BatchSpec spec;
         const auto batch = r.actions->batchAction("model-fill");
         QVERIFY2(batch, qPrintable(batch ? QString() : batch.error().message));
-        QCOMPARE(batch->document.graph.nodes.value("models").inputs.value("text_encoder").handle().value("name").toString(), QStringLiteral("qwen_3_4b.safetensors"));
-        // A file of the workflow's own name that was never read counts as here; it is read before the run, and it is another source of the model:
-        // the run has it, and the bar says so.
+        spec.action = *batch;
+        spec.prompt = "x";
+        writeFile(m_dir.filePath("p.png"), png(64, 64));
+        canvas::CanvasStore batchStore = canvas::CanvasStore::forSession();
+        const auto prepared = canvas::batchPrepare(spec, m_dir.filePath("p.png"), batchStore);
+        QVERIFY(prepared);
+        QCOMPARE(prepared->bound.graph.nodes.value("models").inputs.value("text_encoder").handle().value("name").toString(), QStringLiteral("qwen_3_4b.safetensors"));
+        canvas::batchDiscard(spec, *prepared, batchStore);
+        // Also when the block gives the model input a default, which the binding writes over the node.
+        r.addTemplate("model-default", QByteArray(kModelFill).replace(R"({"role": "seed", "targets": ["gen.seed"]}])",
+            R"({"role": "seed", "targets": ["gen.seed"]}, {"role": "model", "targets": ["models.diffusion_model"], "section": "Advanced",
+                "default": {"resource": "fugue/diffusion-model", "name": "flux-2-klein-4b-fp8.safetensors", "hash": ")" + kKlein.toUtf8() + R"("}}])"));
+        QCOMPARE(r.row("model-default").value("broken").toBool(), false);
+        const auto defaulted = r.actions->batchAction("model-default");
+        QVERIFY2(defaulted, qPrintable(defaulted ? QString() : defaulted.error().message));
+        spec.action = *defaulted;
+        const auto again2 = canvas::batchPrepare(spec, m_dir.filePath("p.png"), batchStore);
+        QVERIFY(again2);
+        QCOMPARE(again2->bound.graph.nodes.value("models").inputs.value("diffusion_model").handle().value("name").toString(), QStringLiteral("flux-2-klein-4b.safetensors"));
+        canvas::batchDiscard(spec, *again2, batchStore);
+        // A file of the workflow's own name and another size is another source of the model: the bar says so before Generate.
         writeModel(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors", 3);
         r.actions->refresh();
-        QCOMPARE(r.row("model-fill").value("onDisk").toString(), QStringLiteral("Using qwen_3_4b.safetensors (same model, full-precision) from your disk."));
-        const QVariantMap named = press(r, {{"action", "model-fill"}, {"prompt", "a boat"}});
-        QVERIFY2(r.actions->reading().startsWith("Reading flux-2-klein-4b-fp8.safetensors"), qPrintable(r.actions->reading()));
-        QTRY_COMPARE(r.jobs().size(), 3);
-        QCOMPARE(runModels(named.value("run").toString()).value("diffusion_model").toObject().value("hash").toString(),
-                 sha256File(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors"));
         QVERIFY(r.row("model-fill").value("onDisk").toString().startsWith("Using flux-2-klein-4b-fp8.safetensors (same model, fp8, from another source)"));
+        const QVariantMap named = press(r, {{"action", "model-fill"}, {"prompt", "a boat"}, {"count", 2}});
+        QVERIFY2(r.actions->reading().contains("flux-2-klein-4b-fp8.safetensors"), qPrintable(r.actions->reading()));
+        QTRY_COMPARE(r.jobs().size(), 3);
+        for (const QString &run : named.value("runs").toStringList()) {
+            QTRY_COMPARE(runModels(run).value("diffusion_model").toObject().value("hash").toString(), sha256File(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors"));
+            QCOMPARE(runModels(run).value("text_encoder").toObject().value("name").toString(), QStringLiteral("qwen_3_4b.safetensors"));
+        }
         r.actions->cancel();
         QTRY_VERIFY(!r.actions->busy());
+        QFile::remove(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors");
         // Cancelled while its file is read: nothing is queued, and the bar is free.
         QFile::remove(FileHashes::defaultPath());
         writeModel(folder + "diffusion_models/flux-2-klein-4b.safetensors", 7);
@@ -873,6 +900,77 @@ private slots:
         QTest::qWait(100); // the read ends: no run comes of it
         QCOMPARE(r.jobs().size(), 3);
         QCOMPARE(r.actions->error(), QString());
+    }
+
+    // A file the workflow names, never read and with no size recorded, is here until it is read: one that cannot be read is said, and then it is a
+    // download, as any missing model (spec 2.5). The one that can be read and is another source stands in, and the bar says so.
+    void aFileOfTheNameIsReadBeforeTheRunAndOneThatCannotBeIsADownload() {
+        Rig r;
+        const QString file = dataDir() + "/models/diffusion_models/flux-2-klein-4b-fp8.safetensors";
+        writeModel(file);
+        writeModel(dataDir() + "/models/text_encoders/qwen_3_4b.safetensors");
+        r.addTemplate("model-fill", QByteArray(kModelFill).replace(R"(, "size": 4070624520)", ""));
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 0);
+        QVERIFY(QFile::setPermissions(file, {}));
+        QVERIFY(press(r, {{"action", "model-fill"}}).value("ok").toBool());
+        QTRY_VERIFY(!r.actions->busy());
+        QCOMPARE(r.actions->error(), QStringLiteral("Could not read flux-2-klein-4b-fp8.safetensors, so it is not used."));
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 1);
+        QCOMPARE(r.row("model-fill").value("download").toString(), QStringLiteral("Download 1 models"));
+        QVERIFY(QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner));
+        Rig other; // a window that has not failed on it
+        other.addTemplate("model-fill", QByteArray(kModelFill).replace(R"(, "size": 4070624520)", ""));
+        const QVariantMap started = press(other, {{"action", "model-fill"}});
+        QVERIFY2(started.value("ok").toBool(), qPrintable(started.value("reason").toString()));
+        QTRY_COMPARE(other.jobs().size(), 1);
+        QVERIFY(other.row("model-fill").value("onDisk").toString().startsWith("Using flux-2-klein-4b-fp8.safetensors (same model, fp8, from another source)"));
+        other.actions->cancel();
+        QTRY_VERIFY(!other.actions->busy());
+    }
+
+    // Nothing is looked for in the model folders until somebody looks at the list: not when the window is made.
+    void theModelFoldersAreReadWhenTheListIsFirstLookedAt() {
+        const QString covering = dataDir() + "/models/diffusion_models/lazy/flux-2-klein-4b.safetensors";
+        writeModel(covering);
+        Rig r;
+        std::optional<ModelShape> shape;
+        QVERIFY(!ModelShapes::shared().known(covering, &shape));
+        QCOMPARE(r.row("generative-fill").value("missing").toInt(), 2);
+        QVERIFY(ModelShapes::shared().known(covering, &shape));
+    }
+
+    // A model's companion (the weights beside VGGT's graph) is in no workflow's list: the offer counts it, and the download fetches it.
+    void aDownloadFetchesTheCompanionsItCounts() {
+        Rig r;
+        const ModelCatalog catalog = ModelCatalog::load();
+        const CatalogModel *graph = nullptr;
+        for (const CatalogModel &model : catalog.all())
+            if (!model.companion.isEmpty() && catalog.find(model.companion))
+                graph = &model;
+        QVERIFY(graph);
+        QJsonObject handle = graph->handle();
+        handle.insert("source", "http://127.0.0.1:9/g");
+        const PortType type = *PortType::parse(handle.value("resource").toString());
+        const QString graphFile = ModelLibrary::current(&r.app.registry).downloadFolder(type) + "/" + graph->file;
+        QDir().mkpath(QFileInfo(graphFile).absolutePath());
+        writeFile(graphFile, "the graph, by its name"); // here: only its companion is not
+        const QVariantMap lacks = r.app.workflows.missingModels({handle});
+        QCOMPARE(lacks.value("count").toInt(), 1);
+        QVERIFY(lacks.value("download").toString().startsWith("Download 1 models"));
+        const QString companion = QFileInfo(catalog.find(graph->companion)->file).fileName();
+        r.app.workflows.downloadModels({handle}, "action:x");
+        QVERIFY2(r.app.workflows.downloads()->label().contains(companion), qPrintable(r.app.workflows.downloads()->label() + r.app.workflows.notice()));
+        r.app.workflows.downloads()->cancel();
+        QTRY_VERIFY(!r.app.workflows.downloads()->busy());
+        // A template's Download too.
+        const QJsonObject bare = graph->handle();
+        r.addTemplate("vggt", QJsonDocument(QJsonObject{{"fugue", 1}, {"requires", QJsonObject{{"models", QJsonArray{handle}}}},
+                                                        {"graph", QJsonObject{{"nodes", QJsonObject{{"n", QJsonObject{{"type", "fugue/load-models"}, {"version", "1.0.0"},
+                                                                                                                  {"inputs", QJsonObject{{"diffusion_model", bare}}}}}}}}}}).toJson());
+        r.app.workflows.downloadTemplate("vggt");
+        QVERIFY2(r.app.workflows.downloads()->label().contains(companion), qPrintable(r.app.workflows.downloads()->label() + r.app.workflows.notice()));
+        r.app.workflows.downloads()->cancel();
+        QTRY_VERIFY(!r.app.workflows.downloads()->busy());
     }
 
     // What is not covered is still a download, and a fine-tune covers nothing: only its size, only its licence. With "Ask me" nothing is used.

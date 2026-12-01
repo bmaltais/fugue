@@ -126,7 +126,7 @@ Result<BatchPrepared> batchPrepare(const BatchSpec &spec, const QString &file, C
         batchDiscard(spec, prepared, store);
         return bound.errors();
     }
-    prepared.bound = bound.value();
+    prepared.bound = withUses(bound.value(), spec.action.uses); // after the binding, which writes a block's default over the node
     return prepared;
 }
 

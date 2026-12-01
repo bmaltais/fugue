@@ -73,12 +73,13 @@
 #include "engine/error.h"
 #include "engine/live_link.h"
 #include "engine/templates.h"
+#include "run/run_service.h"
 
 namespace fugue {
 
 class Registry;
 class RunService;
-struct RunRequest;
+struct RunModels;
 class StandInReads;
 class Workflows;
 
@@ -145,7 +146,7 @@ public:
     // canvas-actions.json; default <stateDir>/canvas-actions.json.
     void setSettingsPath(const QString &path);
 
-    QVariantList actions() const { return m_list; }
+    QVariantList actions(); // the models of each are looked for when somebody first looks
     bool busy() const { return !m_runs.isEmpty(); }
     bool running() const { return !m_active.isEmpty(); }
     bool selecting() const { return busy() && m_selecting; }
@@ -288,6 +289,9 @@ private:
     const Registry *m_registry;
     Workflows *m_workflows;
     StandInReads *m_reads = nullptr; // with m_workflows
+    // The runs waiting for the files one Generate reads, by the first one's id (its key at m_reads).
+    QHash<QString, QList<RunRequest>> m_held;
+    bool m_looked = false; // actions() was asked for
     QStringList m_roots;
     QString m_historyPath, m_settingsPath;
     CanvasModel *m_form = nullptr; // the popover's own, owned by this
@@ -316,11 +320,13 @@ private:
     void clearLive(bool fade);
     // The live link's preview run.
     QVariantMap generateNow(const QVariantMap &request, bool live);
-    QVariantMap startLive(const Entry &chosen, const canvas::ActPlan &plan, const QString &canvasId);
-    // Starts a run with the files on disk that stand in for its missing models (Workflows::withStandIns), at once or when those never read are
-    // read (it is this object's until then: stop() ends it either way). Its id.
-    QString launch(const RunRequest &request);
+    QVariantMap startLive(const Entry &chosen, const canvas::ActPlan &plan, const QString &canvasId, const QJsonArray &models, const RunModels &found);
+    // Starts the runs of one Generate (or the preview) with the files on disk that stand in for missing models, resolved once for all of them:
+    // at once, or when the files never read are read (they are this object's until then: stop() ends one either way). `models` are what the
+    // runs need. The ids.
+    QStringList launch(QList<RunRequest> runs, const QJsonArray &models, const RunModels &found);
     void stop(const QString &run);
+    void readRows();
     void onLiveEvent(const QJsonObject &event);
     void endLive(const QString &status, const Errors &errors);
     void liveStep();

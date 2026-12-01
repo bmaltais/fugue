@@ -170,9 +170,7 @@ Reply canvasBatch(const Command &command, Context &context) {
     if (const Errors conflict = onDiskFlagConflict(command); !conflict.isEmpty())
         return Reply::failure(conflict);
     installStopHandlers();
-    if (usesOnDisk(command))
-        readByName(spec.action.document, context);
-    const Uses uses = usesOnDisk(command) ? onDiskSwaps(spec.action.document, context) : Uses(); // once, for every picture
+    std::optional<Uses> uses; // found, and read, once: at the first picture, when nothing else refuses the batch
 
     bool streaming = false;
     canvas::BatchHooks hooks;
@@ -182,7 +180,14 @@ Reply canvasBatch(const Command &command, Context &context) {
         context.line(command.json ? compactJson(event) : humanLine(event).toUtf8());
     };
     const Result<canvas::BatchReport> report = canvas::runBatch(
-        spec, [&](const Document &bound, const QString &workflow) { return runOne(withUses(bound, uses), workflow, context); }, hooks);
+        spec, [&](const Document &bound, const QString &workflow) -> canvas::BatchRunResult {
+            if (!uses) {
+                uses = usesOnDisk(command) ? usesWhenAllCovered(bound, context) : Uses();
+                if (stopRequested())
+                    return {QStringLiteral("cancelled"), {}, QStringLiteral("Cancelled.")};
+            }
+            return runOne(withUses(bound, *uses), workflow, context);
+        }, hooks);
     if (!report)
         return Reply::failure(report.errors());
     Reply reply;

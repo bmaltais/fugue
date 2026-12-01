@@ -68,6 +68,14 @@ struct WorkflowLocations {
     std::function<Errors(Registry &)> registerProviders = nullptr;
 };
 
+// What a run's models come to on this machine: those missing, the files that stand in for others (applied with withUses), and the files to read
+// before that is known.
+struct RunModels {
+    QList<MissingModel> missing;
+    Uses uses;
+    QList<OnDiskUse> unread;
+};
+
 class Workflows : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -352,8 +360,8 @@ public:
     // run uses in place of them ("Use my file", spec 2.5). With "Ask me" nothing stands in; `offered` gets the files there are either way. A
     // file that could not be read (readModel) stands in for nothing more.
     StandIns lacking(const QJsonArray &models, QList<OnDiskUse> *offered = nullptr) const;
-    // `document` with those files in place; what is in `unread` has to be read first (and this asked again).
-    Document withStandIns(const Document &document, QList<OnDiskUse> *unread);
+    // The same for a run about to start: what it uses, once. Nothing is read here: `unread` has to be read first (readModel), and this asked again.
+    RunModels modelsForRun(const QJsonArray &models);
     // Reads a file's hash off the window's thread and remembers it: progress(percent), then done(hash), "" when it cannot be read.
     void readModel(QObject *owner, const QString &path, std::function<void(int)> progress, std::function<void(const QString &)> done);
     // The same as a template card counts it: {count (missing), total, download (the button's text, empty when none has a source), size,
@@ -547,6 +555,10 @@ private:
     QList<MissingModel> downloadable(const QJsonArray &models, ModelLibrary &library) const;
     // Plans the downloads of `models`' missing ones that have a source and queues them.
     void startDownloads(const QJsonArray &models, const QString &what);
+    void startDownloads(QList<MissingModel> missing, const QString &what);
+    // lacking() and modelsForRun(): `exact` waits for this machine's device when it was never found; `byName` gets unreadByName's.
+    StandIns lookFor(const QJsonArray &models, FileHashes &hashes, bool exact, QList<OnDiskUse> *offered, QList<OnDiskUse> *byName) const;
+    void askForDevice() const; // off the window's thread; templatesChanged() when it is found
     // Adds the packs not asked about yet to pendingTrust; true when one was added.
     bool addPendingTrust(const QList<PackUse> &uses);
     static QString toPath(const QString &pathOrUrl);
@@ -588,13 +600,14 @@ private:
     DownloadOffer m_offer; // what goes with m_missingNotice
     Errors m_refused;      // models of the downloads under way that could not be planned
     ModelDownloads *m_downloads;
-    ModelWorkers m_work; // reads the hash of a file chosen in place of a missing model (#605)
+    mutable ModelWorkers m_work; // reads the hash of a file chosen in place of a missing model (#605)
     std::unique_ptr<GraphDestination> m_graphDestination;
     std::unique_ptr<ModelChoice> m_choice; // after m_work: it is gone before the worker stops
     mutable QList<OnDiskUse> m_onDisk; // onDiskNow()'s answer
     mutable QByteArray m_onDiskKey;
     mutable QElapsedTimer m_onDiskAge;
     Uses m_openUses; // the files a template opens with (openWithUses)
+    mutable bool m_deviceAsked = false;
     QSet<QString> m_unreadable; // files readModel could not read: they stand in for nothing
     QList<std::function<void()>> m_afterSheet;
     ReadinessSheet *m_readiness;

@@ -210,6 +210,30 @@ private slots:
         QCOMPARE(QJsonDocument::fromJson(workflow.readAll()).object().value("graph").toObject().value("nodes").toObject().value("models").toObject()
                      .value("inputs").toObject().value("text_encoder").toObject().value("name").toString(), QString("qwen_3_4b.safetensors"));
 
+        // Refused for something else: no file is read (no hash of it is remembered), whatever is refused.
+        put("text_encoders/more/qwen_3_4b.safetensors");
+        QFile::remove(models + "text_encoders/qwen_3_4b.safetensors");
+        const QString store = path("home/.local/state/fugue/hashes.json");
+        const auto wasRead = [&] {
+            QFile file(store);
+            return file.open(QIODevice::ReadOnly) && file.readAll().contains("more/qwen_3_4b");
+        };
+        QCOMPARE(fugue(act + QStringList{"--set", "nowhere.x=1"}).errorCode(), QString("act_refused"));
+        QVERIFY(!wasRead());
+        QCOMPARE(fugue({"canvas", "batch", action, "none", "out"}).exitCode, 1); // no such folder
+        QVERIFY(!wasRead());
+        QDir().mkpath(path("work/in"));
+        QFile::remove(models + "diffusion_models/flux-2-klein-4b-fp8.safetensors"); // another model is missing: a batch that fails reads nothing
+        {
+            fugue::mask::MaskPaint white(32, 32);
+            QFile picture(path("work/in/a.png"));
+            QVERIFY(picture.open(QIODevice::WriteOnly));
+            picture.write(white.toPng().value());
+        }
+        fugue({"canvas", "batch", action, "in", "out-none"});
+        QVERIFY(!wasRead());
+        put("diffusion_models/flux-2-klein-4b-fp8.safetensors");
+
         const Outcome none = fugue(act + QStringList{"--no-use-on-disk"});
         QCOMPARE(none.errorCode(), QString("model_missing"));
         QVERIFY2(none.error().value("hint").toString().contains("--use-on-disk"), none.out);
@@ -223,14 +247,20 @@ private slots:
         QCOMPARE(fugue(act + QStringList{"--use-on-disk"}).exitCode, 0);
 
         // A folder of pictures too (the flag is the same one).
-        QDir().mkpath(path("work/in"));
-        fugue::mask::MaskPaint white(32, 32);
-        QFile picture(path("work/in/a.png"));
-        QVERIFY(picture.open(QIODevice::WriteOnly));
-        picture.write(white.toPng().value());
-        picture.close();
         const Outcome batch = fugue({"canvas", "batch", action, "in", "out", "--use-on-disk"});
         QVERIFY2(batch.exitCode == 0 && batch.err.contains("qwen_3_4b.safetensors"), batch.out + batch.err);
+    }
+
+    // A model only a side of a Switch that is not taken holds stops nothing, as `fugue run`: one list says what is missing and what is swapped.
+    void aModelOfASideNotTakenIsNotMissing() {
+        QByteArray fill(kFill);
+        fill.replace("\"image\": {\"from\": \"flip.image\"}", "\"image\": {\"from\": \"pick.value\"}");
+        fill.replace("\"graph\": {\"nodes\": {", R"("graph": {"nodes": {
+   "up": {"type": "fugue/upscale-with-model", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}, "tile": 512,
+     "model": {"resource": "fugue/upscale-model", "name": "RealESRGAN_x4plus.safetensors", "hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444"}}},
+   "pick": {"type": "fugue/switch", "version": "1.0.0", "inputs": {"condition": false, "on_true": {"from": "up.image"}, "on_false": {"from": "flip.image"}}},)");
+        const Outcome run = fugue({"canvas", "act", canvas(), write("fill.fugue", fill), "--rect", "16,16,32,32", "--seed", "1", "--wait", "--json"});
+        QVERIFY2(run.exitCode == 0, run.out + run.err);
     }
 
     // The bundled actions: Klein 4B and Qwen3 4B from other files leave the VAE alone to fetch.

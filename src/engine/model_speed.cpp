@@ -1,5 +1,6 @@
 #include "engine/model_speed.h"
 
+#include <atomic>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -70,6 +71,12 @@ std::optional<double> ModelSpeeds::speed(const QString &device, const QString &m
     return values.at(values.size() / 2);
 }
 
+namespace {
+std::atomic_bool deviceKnown{false};
+}
+
+bool localComputeDeviceKnown() { return deviceKnown; }
+
 ComputeDevice localComputeDevice() {
     static const ComputeDevice device = [] {
         ComputeDevice found;
@@ -110,6 +117,7 @@ ComputeDevice localComputeDevice() {
             found.name = QStringLiteral("unknown");
         return found;
     }();
+    deviceKnown = true;
     return device;
 }
 

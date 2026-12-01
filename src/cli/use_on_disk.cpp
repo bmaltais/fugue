@@ -1,5 +1,7 @@
 #include "cli/use_on_disk.h"
 
+#include "cli/canvas_run.h"
+
 #include <QElapsedTimer>
 #include <QJsonObject>
 
@@ -83,6 +85,7 @@ Uses readUses(const QList<OnDiskUse> &uses, Context &context) {
             sayWaiting(context, QStringLiteral("model_hashes"), QJsonObject{{"file", path}},
                        QStringLiteral("Reading %1 to tell it is the model (once; the hash is remembered)…").arg(path));
         }
+        return !stopRequested(); // a batch handles Ctrl+C itself
     });
     // A file read once is known to every process. Another Fugue may be writing the store: said after a second, and given up
     // after ten, with the model used all the same (the hash is only a memo).
@@ -135,10 +138,34 @@ Uses onDiskSwaps(const Document &document, Context &context, QList<OnDiskUse> *u
 
 void readByName(const Document &document, Context &context) {
     FileHashes hashes(FileHashes::defaultPath());
-    const ModelSpeeds speeds;
-    readUses(unreadByName(modelsToHave(document, context.registry), ModelLibrary::current(&context.registry), hashes,
-                          RecommendContext{localComputeDevice(), 0, &speeds}, ModelShapes::shared()),
-             context);
+    readUses(unreadByName(modelsToHave(document, context.registry), ModelLibrary::current(&context.registry), hashes, ModelShapes::shared()), context);
+}
+
+Uses usesWhenAllCovered(const Document &document, Context &context, QList<OnDiskUse> *used, QList<MissingModel> *missing) {
+    const QJsonArray models = modelsToHave(document, context.registry);
+    const auto uncovered = [&] {
+        FileHashes hashes(FileHashes::defaultPath());
+        const ModelLibrary library = ModelLibrary::current(&context.registry);
+        const QList<MissingModel> absent = library.missing(models, hashes);
+        // Whether a file stands in does not depend on the device, so it is not asked.
+        return absent.isEmpty() ? StandIns() : standIns(absent, library, {}, ModelShapes::shared());
+    };
+    StandIns found = uncovered();
+    if (found.missing.isEmpty()) {
+        readByName(document, context);
+        found = uncovered(); // a file read may be another source of its model, or one of another
+    }
+    Uses swaps;
+    if (found.missing.isEmpty() && !found.uses.isEmpty())
+        swaps = onDiskSwaps(document, context, used);
+    if (missing) {
+        *missing = found.missing;
+        if (found.missing.isEmpty())
+            for (const OnDiskUse &use : std::as_const(found.uses))
+                if (!swaps.contains(use.wanted.value(QStringLiteral("hash")).toString()))
+                    missing->append({use.wanted, {}, {}, use.wantedSize});
+    }
+    return swaps;
 }
 
 Document useOnDisk(const Document &document, Context &context) { return withUses(document, onDiskSwaps(document, context)); }
