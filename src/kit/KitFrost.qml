@@ -85,7 +85,7 @@ Item {
     // The window is asked through the attached `Window.window`: an Item has no `window` property in QML, so `backdrop.window` was
     // always undefined, the measuring never ran and every glass stayed at its unmeasured, nearly black base.
     function measure() {
-        if (frozen || !backdrop || !backdrop.Window.window || backdrop.width <= 0 || backdrop.height <= 0 || width <= 0)
+        if (frozen || !backdrop || !backdrop.Window.window || !backdrop.Window.window.visible || backdrop.width <= 0 || backdrop.height <= 0 || width <= 0)
             return
         const at = frost.mapToItem(backdrop, 0, 0, width, height)
         const nx = at.x / backdrop.width, ny = at.y / backdrop.height, nw = at.width / backdrop.width, nh = at.height / backdrop.height

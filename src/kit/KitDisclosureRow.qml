@@ -78,7 +78,7 @@ Item {
         id: head
         width: parent.width
         height: (row.narrow ? 13 : 10) * row.look.unit
-        activeFocusOnTab: row.tabStop && row.enabled
+        activeFocusOnTab: (row.tabStop && row.enabled) || activeFocus // Qt refuses to switch it off for the item that has the focus
         Accessible.role: Accessible.Button
         Accessible.name: row.label
         Accessible.description: [row.where !== "" ? row.where : row.detail, row.status].filter(t => t !== "").join(", ")
