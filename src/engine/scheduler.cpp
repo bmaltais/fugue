@@ -275,6 +275,14 @@ QJsonObject withShown(QJsonObject record, const QJsonObject &shown) {
     return record;
 }
 
+// An event of a node that ends with the key of the result it shows (node.done, node.cached), when it has one: the window's Freeze
+// and `fugue runs events` read it (10.4, 9.4).
+QJsonObject withKey(QJsonObject event, const QString &key) {
+    if (!key.isEmpty())
+        event.insert("key", key);
+    return event;
+}
+
 // Gives every output a file and a hash, on the worker thread: an image held
 // in memory is written to <workDir>/<output>.png, and a data handle gets its
 // content hash.
@@ -913,6 +921,9 @@ private:
                                                        : m_env.cache->lookup(n.node->frozen, usedBy(n), *m_env.hashes);
             if (frozen) {
                 n.key = n.node->frozen;
+                // A real run protects what it serves: a hand-written or received `frozen` has no marker until now (10.4, freeze.h).
+                if (!m_dry)
+                    m_env.cache->freeze(n.key);
                 return hit(n, *frozen, NodeState::Frozen);
             }
             Error warning = nodeError(QStringLiteral("frozen_result_missing"),
@@ -2990,7 +3001,7 @@ private:
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
         recordTime(n, seconds, early);
-        emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.shown));
+        emitEvent(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key), n.shown));
         advance();
     }
 
@@ -3352,7 +3363,7 @@ private:
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
         recordTime(n, seconds, n.sentEarly);
-        emitEvent(withShown({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}},
+        emitEvent(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key),
                             n.shown));
         advance();
     }
@@ -3590,7 +3601,7 @@ private:
         n.state = state;
         n.outputs = outputs;
         n.shown = n.mapped ? joinShown(n) : shownBy(n);
-        QJsonObject event{{"event", "node.cached"}, {"node", n.path}, {"outputs", valuesJson(outputs)}};
+        QJsonObject event = withKey({{"event", "node.cached"}, {"node", n.path}, {"outputs", valuesJson(outputs)}}, n.key);
         if (state == NodeState::Frozen)
             event.insert("frozen", true); // its frozen result (10.4), so the canvas shows it frozen
         emitEvent(withShown(event, n.shown));

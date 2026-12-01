@@ -44,6 +44,8 @@ struct Validation {
     // "reason"?} with the compiler's reason for a node it left out. Empty when the
     // graph does not compile.
     QJsonObject nodes;
+    // The cache key the check made for each node whose key could be made (GraphCheck::keys), by path id: what Freeze keeps (10.4).
+    QMap<QString, QString> keys;
     // The GPU memory a run would hold at its peak, per place (engine/gpu_estimate.h, #602); none when nothing would run on a GPU.
     QList<GpuPlaceEstimate> gpu;
     // How long a run would take, from the runs before it (engine/run_times.h, #603); hasEstimate() false when not known.

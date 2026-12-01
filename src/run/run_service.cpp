@@ -1227,6 +1227,9 @@ private:
             const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
             for (auto it = graphCheck.states.begin(); it != graphCheck.states.end(); ++it) {
                 QJsonObject node{{"state", nodeStateName(it.value())}};
+                // The key of the result it would take (10.1): what Freeze keeps when the node has not run in this window (10.4).
+                if (const auto key = graphCheck.keys.constFind(it.key()); key != graphCheck.keys.cend())
+                    node.insert("key", *key);
                 // A node routed to an off-machine service says so on its face (#404).
                 const auto route = graphCheck.routes.constFind(it.key());
                 if (route != graphCheck.routes.cend())

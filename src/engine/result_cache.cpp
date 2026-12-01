@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimeZone>
 
@@ -417,16 +418,33 @@ std::optional<Values> ResultCache::lookup(const QString &key, const UsedBy &by, 
 
 bool ResultCache::contains(const QString &key) const { return QFile::exists(keyPath(key)); }
 
+bool ResultCache::isKey(const QString &key) {
+    static const QRegularExpression shape(QStringLiteral("^sha256:[0-9a-f]{64}$"));
+    return shape.match(key).hasMatch();
+}
+
 bool ResultCache::freeze(const QString &key) {
-    if (!contains(key) || !QDir().mkpath(m_root + QStringLiteral("/frozen")))
+    if (!isKey(key) || !contains(key))
+        return false;
+    if (isFrozen(key))
+        return true;
+    if (!QDir().mkpath(m_root + QStringLiteral("/frozen")))
         return false;
     QFile marker(frozenPath(key));
     return marker.open(QIODevice::WriteOnly);
 }
 
-void ResultCache::unfreeze(const QString &key) { QFile::remove(frozenPath(key)); }
+QList<UsedBy> ResultCache::usersOf(const QString &key) const {
+    const std::optional<Record> record = read(key);
+    return record ? record->usedBy : QList<UsedBy>();
+}
 
-bool ResultCache::isFrozen(const QString &key) const { return QFile::exists(frozenPath(key)); }
+void ResultCache::unfreeze(const QString &key) {
+    if (isKey(key))
+        QFile::remove(frozenPath(key));
+}
+
+bool ResultCache::isFrozen(const QString &key) const { return isKey(key) && QFile::exists(frozenPath(key)); }
 
 QStringList ResultCache::frozen() const {
     QStringList keys;

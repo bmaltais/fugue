@@ -129,11 +129,17 @@ public:
     bool contains(const QString &key) const;
 
     // Freeze (10.4): a frozen result is never evicted or cleared. freeze()
-    // fails when there is no record for the key.
+    // fails when there is no record for the key; with a marker already there it
+    // changes nothing and succeeds (engine/freeze.h says who calls it, and when).
+    // A key that is not "sha256:" and 64 hex digits (a hand-written `frozen`) is no key: freeze() fails, unfreeze() and isFrozen() do nothing,
+    // so a document can never name a file outside the store.
+    static bool isKey(const QString &key);
     bool freeze(const QString &key);
     void unfreeze(const QString &key);
     bool isFrozen(const QString &key) const;
     QStringList frozen() const; // keys, sorted; includes markers whose record is gone
+    // Who produced or reused the record under `key` (its `used_by`); empty when there is no record.
+    QList<UsedBy> usersOf(const QString &key) const;
 
     // Every record, least recently used first.
     QList<CacheEntry> entries() const;

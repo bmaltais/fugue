@@ -52,6 +52,7 @@ Validation validateDocument(const Document &document, Context &context, const QS
         error.severity = Error::Severity::Warning;
         validation.errors.append(error);
     }
+    validation.keys = check.keys;
     for (auto it = check.states.begin(); it != check.states.end(); ++it)
         validation.nodes.insert(it.key(), QJsonObject{{"state", nodeStateName(it.value())}});
     for (auto it = compilation->skipped.begin(); it != compilation->skipped.end(); ++it)
