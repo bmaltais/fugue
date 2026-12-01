@@ -110,14 +110,27 @@ Item {
                 property string runTip: ""
                 function readTip() { runTip = runState !== "" ? App.runs.tabTip(modelData.id) : "" }
                 onRunStateChanged: readTip()
-                ToolTip.visible: hovered && runState !== ""
-                ToolTip.delay: root.look.tooltipDelay
-                ToolTip.text: runTip
-                ToolTip.onVisibleChanged: if (ToolTip.visible) readTip()
+                // Its own tooltip, so the words (an error's text is not ours) are plain text, never rich text that could fetch an address.
+                ToolTip {
+                    id: runTipPopup
+                    visible: tabButton.hovered && tabButton.runState !== ""
+                    delay: root.look.tooltipDelay
+                    text: tabButton.runTip
+                    width: Math.min(implicitWidth, 40 * root.look.unit)
+                    onVisibleChanged: if (visible) tabButton.readTip()
+                    contentItem: Text {
+                        objectName: "tabRunTip"
+                        text: runTipPopup.text
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font: runTipPopup.font
+                        color: runTipPopup.palette.toolTipText
+                    }
+                }
                 Timer {
                     interval: 1000
                     repeat: true
-                    running: tabButton.ToolTip.visible && tabButton.runState === "running"
+                    running: runTipPopup.visible && tabButton.runState === "running"
                     onTriggered: tabButton.readTip()
                 }
                 // A double click renames, as a sheet tab in Excel or Google Sheets does; the two clicks have made the tab current.
