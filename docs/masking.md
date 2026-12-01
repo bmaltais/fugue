@@ -324,7 +324,7 @@ is your selection, a result that Undo or Redo brought back too. To look inside a
 
 Pick **Object select** (W, the tool column, or Select > Object select) and **click** an object: the part of the picture under the pointer is
 selected (a click on a shirt gives the shirt, not the person). **Drag a box** around an object, a rough one is enough: the whole object is
-selected. A drag shorter than the system's drag distance is a click. Each is one run of the `select-object` template (SAM 2.1; the same
+selected. A press that moves less than the system's drag distance is a click; the box has the pixels of both its ends, so a straight drag is a box too. Each is one run of the `select-object` template (SAM 2.1; the same
 pack, trust and model download as Select by words, offered by the task bar the first time, the click kept until you press **Select**), and the
 result is the selection, one Ctrl+Z step, as for Select subject.
 
@@ -339,8 +339,12 @@ result is the selection, one Ctrl+Z step, as for Select subject.
 A **marker** shows each click, a 12 px circle (+ for New and Add, a minus for Subtract) and each box as an outline, hollow while the
 click waits, runs or is held, filled while its result is the selection shown; they go when anything else changes the selection, or the
 canvas, the version or the tool. Clicks do not wait for each other to be cancelled: a new New drops what waits and what runs, Add, Subtract
-and Intersect queue (eight at most, "Wait for the clicks before."), Escape drops them all and cancels the run, and the selection stays as it
-was. Subtract or Intersect with nothing selected, an older version shown, Compare and another run going are said at once and nothing runs.
+and Intersect queue (eight at most, "Wait for the clicks before."), Escape and Cancel drop them all and cancel the run, and the selection stays as it
+was; a click made while the cancelled run is still ending starts when it has ended. What waits was meant for the selection it was clicked on: a change of
+the selection by hand (a stroke, a rectangle, Deselect, Undo) drops it, in words, and so does a result that was refused. Subtract or Intersect with nothing
+selected, an older version shown, Compare, a point outside the canvas and another run of this window (the Graph's and a Batch's too) are said at once:
+nothing runs, and nothing is dropped for it. A run of the command line is not seen here: the click waits in the queue behind it.
+While Free Transform is on, a press starts nothing.
 A click is about 0.4 s after the first, which takes about 5 s (the worker starts and looks at the picture). Not done: a hover preview, handles
 on the box, and a second click that refines the object of the first (a click gives the part under it, so Shift+click adds another).
 
