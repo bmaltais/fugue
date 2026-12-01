@@ -1395,8 +1395,9 @@ Item {
         model: maskTools
         prefix: "canvasView"
         tone: "sea"
-        // A tool chosen by the pointer takes the focus back from a text field (the task bar's words): Ctrl+Z then undoes on the canvas, not in the words.
-        onPicked: tool => { root.setTool(tool); pictureView.forceActiveFocus() }
+        // A tool chosen by the pointer takes the focus back from a text field (the task bar's words): Ctrl+Z then undoes on the canvas. By keyboard the focus stays on the button.
+        readonly property bool byKeyboard: FocusInput.keyboard // read from the start: the singleton watches from its first use on
+        onPicked: tool => { root.setTool(tool); if (!byKeyboard) pictureView.forceActiveFocus() }
         ViewButton {
             objectName: "canvasViewQuickMask"
             look: root.look

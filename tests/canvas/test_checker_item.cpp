@@ -53,6 +53,19 @@ private slots:
         QCOMPARE(image.pixelColor(13, 0), QColor(Qt::white));
     }
 
+    // Squares that are not whole pixels (a layer's thumbnail) keep to the same pattern.
+    void squaresOfHalfPixelsAlternateToo() {
+        CheckerItem item;
+        item.setSize(QSizeF(22, 22));
+        item.setCell(5.5);
+        item.setLight(Qt::white);
+        item.setDark(Qt::black);
+        const QImage image = drawn(item);
+        QCOMPARE(image.pixelColor(2, 2), QColor(Qt::white));
+        QCOMPARE(image.pixelColor(8, 2), QColor(Qt::black));
+        QCOMPARE(image.pixelColor(8, 8), QColor(Qt::white));
+    }
+
     void aHugeCanvasNeverMakesABigItem() {
         // The view cuts the canvas's rectangle to the screen, so the item's size is the view's, not the canvas's at this zoom.
         CheckerItem item;

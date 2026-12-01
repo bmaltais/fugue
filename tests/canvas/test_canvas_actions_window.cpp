@@ -400,6 +400,12 @@ private slots:
         QTest::keyClick(r.app.window, Qt::Key_Z, Qt::ControlModifier);
         QTRY_VERIFY(selectionOf(r.app)->isEmpty());
         QCOMPARE(textOf(r.app.window, "canvasTaskPrompt"), QStringLiteral("the cat"));
+        // A tool chosen with the keyboard leaves the focus on its button: Tab goes on from there.
+        QQuickItem *button = find(r.app.window, "canvasViewTool-brush");
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(r.app.window, Qt::Key_Space);
+        QTRY_COMPARE(view(r.app)->property("tool").toString(), QStringLiteral("brush"));
+        QVERIFY(button->hasActiveFocus());
         // A press on the picture, with the focus back in the field.
         click(r.app, "canvasTaskPrompt");
         QTRY_VERIFY(find(r.app.window, "canvasTaskPrompt")->hasActiveFocus());
