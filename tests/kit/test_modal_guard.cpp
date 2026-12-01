@@ -1,8 +1,8 @@
 // A press on a popup never reaches the handlers behind it (modal_guard.h): a tap, a drag, a row that shares its press. A bare window with every kind of
 // handler behind a modal popup; the popup's own gestures (tap, reorder, flick) still work. The app's window itself: test_canvas_layers_window.
 
+#include <QContextMenuEvent>
 #include <QQmlApplicationEngine>
-#include <QQmlComponent>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -20,15 +20,18 @@ ApplicationWindow {
     property string behind
     property string front
     function openAll() { lower.open(); top.open(); side.open() }
+    signal nest // a tap on "nest" runs it: an event delivered inside the delivery of another
     component Catch: Item {
         id: caught
         property string name
+        ContextMenu.onRequested: win.behind += caught.name + " menu "
         anchors.fill: parent
         TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: win.behind += caught.name + " tap " }
         Item { anchors.fill: parent; TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: win.behind += caught.name + " shared tap " } }
         Item { anchors.fill: parent; DragHandler { target: null; onActiveChanged: if (active) win.behind += caught.name + " drag " } }
     }
-    Catch { name: "window" }
+    Catch { name: "window"; objectName: "windowCatch" }
+    Item { x: 130; y: 50; width: 60; height: 40; TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: win.behind += "spot tap " } } // under "sharedTap" alone
     Popup { // a modal popup behind another: its content is behind too
         id: lower
         modal: true; parent: Overlay.overlay; width: 600; height: 400; padding: 0; closePolicy: Popup.NoAutoClose
@@ -62,6 +65,8 @@ ApplicationWindow {
             MouseArea { objectName: "area"; y: 120; width: 60; height: 40; onClicked: win.front += "tap " }
             Button { objectName: "button"; x: 80; y: 120; width: 60; height: 40; onClicked: win.front += "tap " }
             Item { x: 0; y: 220; width: 200; height: 60; TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: win.behind += "top tap " } } // under `side`
+            Rectangle { objectName: "nest"; x: 240; y: 120; width: 60; height: 40; TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: win.nest() } }
+            TextField { objectName: "field"; x: 320; y: 120; width: 100; height: 40; ContextMenu.onRequested: win.front += "menu " }
             Item { objectName: "blank"; x: 160; y: 120; width: 60; height: 40 }
         }
     }
@@ -80,7 +85,10 @@ class TestModalGuard : public QObject {
     QQmlApplicationEngine m_engine;
     QQuickWindow *m_window = nullptr;
 
-    QPoint at(const char *name) const {
+    QPoint m_inside;
+    int m_insideDone = 0;
+
+    QQuickItem *item(const char *name) const {
         std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *from) -> QQuickItem * {
             for (QQuickItem *child : from->childItems()) {
                 if (child->objectName() == QLatin1String(name))
@@ -90,8 +98,16 @@ class TestModalGuard : public QObject {
             }
             return nullptr;
         };
-        QQuickItem *item = find(m_window->contentItem());
-        return item ? item->mapToScene(QPointF(20, 20)).toPoint() : QPoint(-1, -1);
+        return find(m_window->contentItem());
+    }
+    QPoint at(const char *name) const {
+        const QQuickItem *found = item(name);
+        return found ? found->mapToScene(QPointF(20, 20)).toPoint() : QPoint(-1, -1);
+    }
+    void closeAll() {
+        for (QObject *popup : m_window->findChildren<QObject *>())
+            if (popup->inherits("QQuickPopup"))
+                QMetaObject::invokeMethod(popup, "close");
     }
     void drag(const QPoint &from, const QPoint &by) {
         QTest::mousePress(m_window, Qt::LeftButton, {}, from);
@@ -101,6 +117,17 @@ class TestModalGuard : public QObject {
     }
     QString behind() const { return m_window->property("behind").toString(); }
     QString front() const { return m_window->property("front").toString(); }
+
+public slots:
+    void pressInside() {
+        ++m_insideDone;
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, m_inside);
+    }
+    void closeAndPress() {
+        closeAll();
+        QTRY_COMPARE(at("row0"), QPoint(-1, -1));
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, m_inside);
+    }
 
 private slots:
     void initTestCase() {
@@ -160,6 +187,47 @@ private slots:
         QCOMPARE(behind(), QString());
     }
 
+    void aRightClickOnAPopupOpensNoMenuBehind() {
+        for (const char *where : {"tap", "row0", "blank"})
+            QTest::mouseClick(m_window, Qt::RightButton, {}, at(where));
+        QContextMenuEvent key(QContextMenuEvent::Keyboard, QPoint(), QPoint()); // at the item with the focus
+        QCoreApplication::sendEvent(m_window, &key);
+        QCOMPARE(behind(), QString());
+        QTest::mouseClick(m_window, Qt::RightButton, {}, at("field"));
+        QCOMPARE(front(), QString("menu ")); // the popup's own
+    }
+
+    // A handler may run an event loop: a press in it is guarded, and one on what a closed popup showed is not.
+    void aPressInsideADeliveryIsGuardedToo() {
+        const auto nest = connect(m_window, SIGNAL(nest()), this, SLOT(pressInside()));
+        m_inside = at("sharedTap");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, at("nest"));
+        disconnect(nest);
+        QCOMPARE(m_insideDone, 1);
+        QCOMPARE(front(), QString("tap "));
+        QCOMPARE(behind(), QString());
+        // The last event's masks are gone, also after an event in an event.
+        QCOMPARE(item("windowCatch")->containmentMask(), nullptr);
+    }
+    void aPopupClosedInsideADeliveryHidesNothingMore() {
+        const auto nest = connect(m_window, SIGNAL(nest()), this, SLOT(closeAndPress()));
+        m_inside = at("blank");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, at("nest"));
+        disconnect(nest);
+        QCOMPARE(behind(), QString("window tap window shared tap "));
+    }
+
+    // A long drag on an item (a brush stroke) does not mask what is behind, move by move.
+    void aMoveThatAnItemHoldsMasksNothing() {
+        QTest::mousePress(m_window, Qt::LeftButton, {}, at("area"));
+        QSignalSpy masks(item("windowCatch"), &QQuickItem::containmentMaskChanged);
+        for (int i = 1; i <= 6; ++i)
+            QTest::mouseMove(m_window, at("area") + QPoint(i, 0));
+        QCOMPARE(masks.size(), 0);
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, at("area") + QPoint(6, 0));
+        QCOMPARE(behind(), QString());
+    }
+
     void aListStillFlicks() {
         QObject *list = m_window->findChild<QObject *>("top")->property("contentItem").value<QQuickItem *>()->findChild<QObject *>("list");
         QVERIFY(list);
@@ -170,9 +238,7 @@ private slots:
 
     // A press made before the popup opened (a long press that opens it) ends where it began.
     void aGestureBegunBeforeThePopupEnds() {
-        for (QObject *popup : m_window->findChildren<QObject *>())
-            if (popup->inherits("QQuickPopup"))
-                QMetaObject::invokeMethod(popup, "close");
+        closeAll();
         QTRY_COMPARE(at("row0"), QPoint(-1, -1));
         QTest::mousePress(m_window, Qt::LeftButton, {}, QPoint(70, 70));
         QMetaObject::invokeMethod(m_window, "openAll");

@@ -298,6 +298,24 @@ private slots:
 
     // The mask layers' overlay and the mask layers alone, with the Canvas view's keys; an operation on a mask layer shows with
     // the overlay off, one on a paint layer has its color to show it.
+    // The hidden name field kept the focus and ate every key after it: Escape did not close the window any more.
+    void escapeEndsARenameThenClosesTheWindow() {
+        QTemporaryDir files;
+        PaintApp r(graphOf({}));
+        QVERIFY(r.app.open());
+        Window w(r, files.filePath("inputs"));
+        QTRY_VERIFY(r.byName("paintLayerName-0"));
+        QQuickItem *name = r.byName("paintLayerName-0");
+        QTest::mouseDClick(r.app.window, Qt::LeftButton, {}, name->mapToScene(QPointF(8, name->height() / 2)).toPoint());
+        QQuickItem *field = r.byName("paintLayerRename");
+        QTRY_VERIFY(field->isVisible() && field->hasActiveFocus());
+        QTest::keyClick(r.app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!field->isVisible());
+        QVERIFY(w.editor->property("visible").toBool());
+        QTest::keyClick(r.app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!w.editor->property("visible").toBool());
+    }
+
     void theOverlayAndMaskAloneAreTheMaskLayers() {
         QTemporaryDir files;
         PaintApp r(graphOf({}));

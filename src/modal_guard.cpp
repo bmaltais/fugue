@@ -1,28 +1,31 @@
 #include "modal_guard.h"
 
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QPointerEvent>
 #include <QQuickWindow>
 
 #include <algorithm>
+#include <utility>
 
 namespace fugue {
 namespace {
 
-// Its handlers: a TapHandler, a DragHandler and the rest are QObject children of the item they stand on.
-bool hasPointerHandler(const QQuickItem *item) {
-    return std::any_of(item->children().cbegin(), item->children().cend(),
-                       [](const QObject *child) { return child->inherits("QQuickPointerHandler"); });
+// A TapHandler, a DragHandler, the rest and the ContextMenu are QObject children of the item they stand on.
+bool takesPresses(const QQuickItem *item) {
+    return std::any_of(item->children().cbegin(), item->children().cend(), [](const QObject *child) {
+        return child->inherits("QQuickPointerHandler") || child->inherits("QQuickContextMenu");
+    });
 }
 
-// `item` and the items in it that have a handler under the point.
+// `item` and the items in it that take presses, under the point.
 void collect(QQuickItem *item, const QPointF &scene, QList<QQuickItem *> &found) {
     if (!item->isVisible() || !item->isEnabled())
         return;
     const bool under = item->contains(item->mapFromScene(scene));
     if (item->clip() && !under)
         return;
-    if (under && hasPointerHandler(item) && !found.contains(item))
+    if (under && takesPresses(item) && !found.contains(item))
         found.append(item);
     for (QQuickItem *child : item->childItems())
         collect(child, scene, found);
@@ -63,45 +66,94 @@ void ModalGuard::install() {
     QCoreApplication::instance()->installEventFilter(guard);
 }
 
-QList<ModalGuard::Masked> ModalGuard::maskBehind(const QQuickWindow *window, const QPointerEvent &event) {
-    QList<QQuickItem *> items;
-    for (const QEventPoint &point : event.points())
-        for (QQuickItem *root : rootsBehind(window, point.scenePosition()))
-            collect(root, point.scenePosition(), items);
-    QList<Masked> masked;
-    for (QQuickItem *item : std::as_const(items)) {
-        masked.append({item, item->containmentMask()});
-        item->setContainmentMask(this);
+void ModalGuard::mask(const QList<Masked> &items) {
+    for (const Masked &one : items)
+        if (one.item)
+            one.item->setContainmentMask(this);
+}
+
+void ModalGuard::unmask(const QList<Masked> &items) {
+    for (const Masked &one : items)
+        if (one.item)
+            one.item->setContainmentMask(one.before);
+}
+
+// Whether the event may reach what is behind a popup: a press on one, what follows it, and a context menu.
+bool ModalGuard::guards(const QQuickWindow *window, QEvent *event) {
+    switch (event->type()) {
+    case QEvent::ContextMenu:
+        return true;
+    case QEvent::MouseButtonPress:
+    case QEvent::TouchBegin: {
+        const QList<QEventPoint> &points = static_cast<QPointerEvent *>(event)->points();
+        m_guarding = std::any_of(points.cbegin(), points.cend(),
+                                 [window](const QEventPoint &point) { return !rootsBehind(window, point.scenePosition()).isEmpty(); });
+        return m_guarding;
     }
-    return masked;
+    case QEvent::MouseMove:
+    case QEvent::TouchUpdate: {
+        // An item that holds the point is all Qt offers a move to (a brush stroke: many moves, nothing to hide).
+        const auto *pointer = static_cast<QPointerEvent *>(event);
+        return m_guarding && !std::all_of(pointer->points().cbegin(), pointer->points().cend(), [pointer](const QEventPoint &point) {
+            return qobject_cast<QQuickItem *>(pointer->exclusiveGrabber(point)) != nullptr;
+        });
+    }
+    case QEvent::MouseButtonRelease:
+        return std::exchange(m_guarding, m_guarding && static_cast<QMouseEvent *>(event)->buttons() != Qt::NoButton);
+    case QEvent::TouchEnd:
+        return std::exchange(m_guarding, false);
+    default:
+        return false;
+    }
 }
 
 bool ModalGuard::eventFilter(QObject *watched, QEvent *event) {
-    if (m_delivering)
+    if (event == m_sent)
         return false;
-    const QEvent::Type type = event->type();
-    const bool press = type == QEvent::MouseButtonPress || type == QEvent::TouchBegin;
-    const bool later = type == QEvent::MouseMove || type == QEvent::MouseButtonRelease || type == QEvent::TouchUpdate || type == QEvent::TouchEnd;
-    if (!press && !(later && m_guarding))
+    switch (event->type()) {
+    case QEvent::ContextMenu:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonRelease:
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+        break;
+    default:
         return false;
+    }
     auto *window = qobject_cast<QQuickWindow *>(watched);
     if (!window)
         return false;
-    const auto *pointer = static_cast<QPointerEvent *>(event);
-    if (press)
-        m_guarding = std::any_of(pointer->points().cbegin(), pointer->points().cend(),
-                                 [window](const QEventPoint &point) { return !rootsBehind(window, point.scenePosition()).isEmpty(); });
-    if (!m_guarding)
+
+    // An event inside the delivery of another (a handler that runs an event loop) is looked at without that one's masks.
+    const QList<Masked> outer = std::exchange(m_masked, {});
+    QEvent *const outerSent = m_sent;
+    unmask(outer);
+    if (guards(window, event)) {
+        QList<QPointF> points;
+        if (event->type() == QEvent::ContextMenu) {
+            const QPoint at = static_cast<QContextMenuEvent *>(event)->pos(); // none: the Menu key, at the item with the focus, as Qt does
+            points.append(at.isNull() && window->activeFocusItem() ? window->activeFocusItem()->mapToScene({}) : QPointF(at));
+        } else {
+            for (const QEventPoint &point : static_cast<QPointerEvent *>(event)->points())
+                points.append(point.scenePosition());
+        }
+        QList<QQuickItem *> items;
+        for (const QPointF &point : std::as_const(points))
+            for (QQuickItem *root : rootsBehind(window, point))
+                collect(root, point, items);
+        for (QQuickItem *item : std::as_const(items))
+            m_masked.append({item, item->containmentMask()});
+        mask(m_masked);
+    }
+    if (m_masked.isEmpty() && !outerSent)
         return false;
-    const QList<Masked> masked = maskBehind(window, *pointer);
-    m_delivering = true;
+    m_sent = event;
     QCoreApplication::sendEvent(window, event);
-    m_delivering = false;
-    for (const Masked &one : masked)
-        if (one.item)
-            one.item->setContainmentMask(one.before);
-    if (type == QEvent::TouchEnd || (type == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->buttons() == Qt::NoButton))
-        m_guarding = false;
+    unmask(std::exchange(m_masked, outer));
+    m_sent = outerSent;
+    mask(outer);
     return true;
 }
 

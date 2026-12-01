@@ -112,7 +112,7 @@ which Qt may change without notice, then run the whole suite and look at the pic
   `theInterfaceEditorLook`) and a right-click on any field.
 - Qt 6.12.1 does not draw a clipped custom-node item ([ui-ergonomics.md](ui-ergonomics.md), the mask layers): a newer Qt may,
   and the parent-clips workaround can then go.
-- `src/modal_guard.cpp` knows Qt's class names (`QQuickOverlay`, `QQuickPopup`, `QQuickToolTip`, `QQuickPointerHandler`) and that a
+- `src/modal_guard.cpp` knows Qt's class names (`QQuickOverlay`, `QQuickPopup`, `QQuickToolTip`, `QQuickPointerHandler`, `QQuickContextMenu`) and that a
   popup's item is a QObject child of its popup. Checked by `test_modal_guard`; a Qt that asks its overlay's filter for every press lets the guard go.
 
 ## CI

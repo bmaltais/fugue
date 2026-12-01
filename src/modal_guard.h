@@ -5,17 +5,19 @@
 // press it wants, also with a passive grab (QQuickSinglePointHandler::wantsPointerEvent, Qt 6.12), and from there on
 // Qt still offers it to every handler under the pointer, popup or not, without asking the filter: a click on a
 // layer's row in the Canvas view opened the app on the shelf behind it.
-// The guard stands before the delivery: while a mouse or touch event of such a press is delivered, the items behind the popup
-// that have handlers under the pointer have a containment mask that holds no point, so their handlers do not want it.
+// The guard stands before the delivery: while a mouse or touch event of such a press (or the context menu event of a right
+// click) is delivered, the items behind the popup that have handlers or a ContextMenu under the pointer have a containment mask
+// that holds no point, so they do not want it. A handler with a `margin` over 0 does not ask its item's mask, so it would still
+// see the press: src has none, and a new one needs its own answer here. Wheel and drag-and-drop are Qt's own (its block of them works).
 // Nothing else of them changes (focus, enabled, look), and a gesture that began before the popup opened ends as ever.
 // One per application; exposeToQml() installs it.
 
+#include <QEvent>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
 #include <QQuickItem>
 
-class QPointerEvent;
 class QQuickWindow;
 
 namespace fugue {
@@ -38,10 +40,13 @@ private:
         QPointer<QObject> before;
     };
     using QObject::QObject;
-    QList<Masked> maskBehind(const QQuickWindow *window, const QPointerEvent &event);
+    bool guards(const QQuickWindow *window, QEvent *event);
+    void mask(const QList<Masked> &items);
+    void unmask(const QList<Masked> &items);
 
-    bool m_guarding = false;   // the press under way was made on a popup
-    bool m_delivering = false; // the event is the one this guard sends on
+    bool m_guarding = false;    // the press under way was made on a popup
+    QEvent *m_sent = nullptr;   // the event this guard sends on, masks on
+    QList<Masked> m_masked;     // its masks
 };
 
 } // namespace fugue
