@@ -364,6 +364,7 @@ private slots:
         profile.packDir = m_root.path() + "/gpu/pack";
         profile.program = "/usr/bin/true";
         QVERIFY(!sandbox::build(profile).arguments.join(' ').contains("nvidia"));
+        QVERIFY(!sandbox::build(profile).arguments.contains("/opt/cuda"));
         profile.needs.gpu = true;
         profile.needs.gpuApi = "cuda";
         profile.gpuNodes = {"/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm"};
@@ -372,6 +373,7 @@ private slots:
             QVERIFY2(hasPair(args, "--dev-bind-try", node, node), node);
         QVERIFY(hasPair(args, "--ro-bind-try", "/sys/module/nvidia", "/sys/module/nvidia"));
         QVERIFY(hasPair(args, "--ro-bind-try", "/sys/module/nvidia_uvm", "/sys/module/nvidia_uvm"));
+        QVERIFY(hasPair(args, "--ro-bind-try", "/opt/cuda", "/opt/cuda")); // CUDA's libraries, where Arch has them
         QVERIFY(!args.join(' ').contains("/dev/dri"));
         // Found under /dev: the driver's nodes by name, never nvidia-modeset or the caps.
         profile.gpuNodes.clear();

@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "io.github.bmaltais.fugue-segment/find-by-text",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Find by Text",
   "description": "Finds what you name in words and gives a box around each match, in the picture's pixels. Wire Boxes to the Box input of Segment by Points or Box to get the mask of what the words name (one object per box, joined in one mask); Preview shows what was found. GroundingDINO tiny through ONNX Runtime.",
   "category": "Image/Mask",
@@ -18,12 +18,12 @@
     {"name": "max_results", "type": "number", "default": 0, "min": 0, "max": 100, "step": 1, "integer": true, "advanced": true, "label": "Most matches",
      "description": "Keep only this many matches, the best first. 0 keeps every match above Threshold."},
     {"name": "device", "type": "text", "default": "auto", "choices": ["auto", "cpu", "cuda"], "advanced": true,
-     "description": "Auto uses the GPU when the pack's environment has the CUDA build of ONNX Runtime."}
+     "description": "Auto uses an NVIDIA GPU when CUDA and cuDNN are installed and it has memory left, else the processor."}
   ],
   "outputs": [
     {"name": "boxes", "type": "text", "label": "Boxes",
      "description": "One line per match, best first: x1 y1 x2 y2 in the picture's pixels. Empty when nothing matched."},
     {"name": "preview", "type": "image", "label": "Preview", "description": "The picture with each match's box, phrase and score."}
   ],
-  "needs": {"memory_mb": 6000}
+  "needs": {"gpu": {"api": "cuda"}, "memory_mb": 6000}
 }

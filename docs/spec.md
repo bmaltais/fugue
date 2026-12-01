@@ -1561,7 +1561,7 @@ Epic #731. A pack's command programs, and its setup, run inside bubblewrap (`bwr
 - `/usr` and the few files of `/etc` a program needs (the library cache, `ld.so.conf`, `localtime`, `nsswitch.conf`, `passwd`, `group`, `hosts`, `resolv.conf`, certificates), read-only; `/bin`, `/lib` as the host has them;
 - a minimal `/proc` and `/dev`, an empty `/tmp`; no home folder (`HOME` is `/tmp/home`); uv's Python installs (`$UV_PYTHON_INSTALL_DIR`, else `$XDG_DATA_HOME/uv/python`, else `~/.local/share/uv/python`, where a venv's python links) read-only, by descriptor, and not at all when the folder lies in a denied area;
 - the paths of `needs.files.read`, read-only;
-- `needs.gpu`: the driver's nodes by name (`/dev/nvidiactl`, `/dev/nvidia0`..`N`, `/dev/nvidia-uvm`, `/dev/nvidia-uvm-tools`; never `nvidia-modeset` or the caps) with device access, `/sys/module/nvidia` and `/sys/module/nvidia_uvm` read-only (the driver's init reads them), and the render nodes `/dev/dri/renderD*` (never `/dev/dri/card*`, which can drive the displays) when `gpu.api` is `vulkan`. Only `cuInit` was tried on a machine (research note of #731); a real CUDA kernel, Vulkan and the GB10 are not;
+- `needs.gpu`: the driver's nodes by name (`/dev/nvidiactl`, `/dev/nvidia0`..`N`, `/dev/nvidia-uvm`, `/dev/nvidia-uvm-tools`; never `nvidia-modeset` or the caps) with device access, `/sys/module/nvidia` and `/sys/module/nvidia_uvm` read-only (the driver's init reads them), and the render nodes `/dev/dri/renderD*` (never `/dev/dri/card*`, which can drive the displays) when `gpu.api` is `vulkan`. CUDA's libraries where a distribution keeps them outside `/usr`: `/opt/cuda` (Arch), read-only. A real CUDA program (the Segment pack's ONNX Runtime) was run inside these flags on an RTX 3090 (2026-12-01, the flags by hand in bwrap); Vulkan and the GB10 are not;
 - bwrap's `--unshare-all --unshare-user --disable-userns --new-session --die-with-parent`: new user, pid, ipc, uts, cgroup and network namespaces. The network is shared only when the node declares `needs.network`. **Shared means the host's network namespace**: the program can reach what listens on this computer's loopback and local networks as well as the internet (a pasta or slirp4netns namespace is a later slice);
 - a clean environment: `PATH`, `HOME`, `TMPDIR`, `XDG_*` (all inside `/tmp/home`), `LANG`/`LC_*`/`TZ`, `PYTHONDONTWRITEBYTECODE`, and `FUGUE_PROTOCOL`, `FUGUE_NODE_DIR`, `FUGUE_WORK_DIR`. Nothing else of Fugue's environment. Secrets stay on stdin ([6.4.1](#641-secrets)); the secrets file is never bound. The protocol of [7](#7-command-node-protocol) is unchanged: stdin and stdout pass through.
 
@@ -6059,7 +6059,11 @@ picture's pixels (x right, y down, one `x y` per line; the box `x1 y1 x2 y2`), s
 on the node's face is a later slice and needs a new widget kind in 6.2 (no pack ships interface code). Its model is one
 `.zip` per size with the encoder and the decoder inside (the file the catalog downloads and checks by sha256; the node reads
 the parts in memory); the catalog (`catalog/sam2.json`) offers SAM 2.1 tiny and base+. The node keeps the sessions and the
-embedding of the last picture while it is loaded, so only the first run of a picture pays for the encoder. Both packs share
+embedding of the last picture while it is loaded, so only the first run of a picture pays for the encoder. Since 1.1.0 (pack 1.2.0, #238) a box
+alone takes the mask that covers its middle rather than its rim, weighted into the predicted IoU, is asked again with its centre when
+all three masks are background, and has the enclosed holes the model is unsure of filled; points, also beside a box, take the best-scored mask as before. Both
+nodes declare `needs.gpu` (`api: cuda`, no `vram_mb`: a selection never unloads a model to make room); the setup installs `onnxruntime-gpu`
+(275 MB), which runs on the processor where there is no CUDA 13 with cuDNN 9 or no memory left, and says so. Both packs share
 `onnx_node.py` (kept identical by hand; extract it to a library with a third ONNX pack).
 
 Built (#178, text to mask): a second node in the Segment pack, **Find by Text** (`find-by-text` 1.0.0, `Image/Mask`; guide:

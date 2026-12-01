@@ -36,9 +36,18 @@ and **base+** (272 MB). `small` and `large` of the same repository work if their
 (same layout). The encoder takes `image` `[1, 3, 1024, 1024]` (ImageNet mean and deviation, the picture squashed to
 the square) and gives `image_embed`, `high_res_feats_0` and `high_res_feats_1`; the decoder takes those and
 `point_coords` (the picture's pixels scaled to 1024), `point_labels` (1 include, 0 leave out, 2 and 3 the box corners)
-and gives three logit maps and their predicted IoUs; the node takes the best-scored map, scales its logits up to the
+and gives three logit maps and their predicted IoUs; the node picks one (below), scales its logits up to the
 picture and cuts at 0. A persistent run keeps the embedding of the last picture, so changing only the prompts costs the
 decoder (0.05 s) and not the encoder.
+
+**Which of the three.** Points take the best-scored map, also together with a box: the points say which part. A box alone takes the best of
+score x weight, where the weight is below 1 for a map that covers the box's rim more than its middle (`weights()` in `segment.py`): the
+score alone took a head's hair, a bowl's filling, or the clean background around an object. When even the best lies along the
+rim, the box is asked again with its centre as a point. Enclosed holes the model is unsure of
+are filled (glasses in a face), gaps it is sure of are not. Measured 2026-12-01 with tiny on 506 boxes of 41 objects in 17 pictures, and 120 of 12
+objects not used while choosing: 44 better by more than 0.02 IoU, none worse (mean 0.838 to 0.876; under 0.5, 44 to 17), and 1 better and 1 worse in the
+second set. Tried and not kept: score x fit of the mask's extent to the box (it takes the background of a loose box: mean 0.705 to 0.597 there), always
+adding the centre point (worse on a cut box), a second pass with the mask fed back, SAM's single-mask output, filling by size alone, dropping specks.
 
 Measured here (12 threads, CPU, a 1200 x 900 picture): tiny 2.6 s for the first run (loading the model, the encoder
 1 s), base+ 4.9 s (encoder 2.5 s), then 0.05 s for each change of prompts; peak memory 1.1 GB and 2.0 GB.
@@ -55,14 +64,17 @@ The 8-bit file of the same repository was tried and is not offered: its boxes ar
 
 Measured here (RTX 3090 with another job holding 15 GB of it, and a 12-thread CPU; a 832 x 1216 picture): half precision 0.9 s a phrase
 on the GPU, 4 s on the CPU; full precision 3 to 7 s on the CPU (it did not fit the 4 GB of GPU memory left). Peak memory 1.7 GB.
-Real pictures (see the spec's decision rows): "clown", "red balloon", "glove" (two gloves), "fox" give a box on the object and
+Threshold and wording (2026-12-01, 35 queries): 0.3 stays: it finds 34 of 40 objects with 25 boxes
+on other things, 0.35 the same 34 with 11 (nine of the difference are the icon buttons of one screenshot), 0.4 and 0.25 33 and 34. The plural often scores
+higher (`heads` 0.63 where `head` found nothing), and so does an article (`an awning`), but an article also finds what is not there (`a zebra` 0.35 to 0.69 in
+six of six pictures without one), so the node does not add it. Small controls of a screenshot are mostly not found. Real pictures (see the spec's decision rows): "clown", "red balloon", "glove" (two gloves), "fox" give a box on the object and
 a clean SAM mask; "tree" in a dense forest gives boxes that overlap into one big mask (raise the threshold, or use points).
 
 ## Develop
 
 ```sh
 uv sync --extra cpu                 # with the dev group: onnx, pytest
-uv run --extra cpu pytest           # 55 tests, 2 KB stand-in models, no network
+uv run --extra cpu pytest           # 77 tests, 2 KB stand-in models, no network
 FUGUE_SAM_MODEL=$PWD/tests/fixtures/tiny-sam.zip fugue node test segment
 # the real model: any bundle, from the node's picker or the repository above
 FUGUE_SAM_REAL_MODEL=/path/to/sam2.1_hiera_tiny_20260221.zip uv run --extra cpu pytest -k real
@@ -75,8 +87,19 @@ A node test cannot give a model (a resource), so the nodes also read `FUGUE_SAM_
 input is empty. `tests/make_fixture.py` rebuilds the SAM stand-in (its decoder gives the box of the box corners and Include points),
 `tests/make_dino_fixture.py` the GroundingDINO one (two constant boxes, 0.9 and 0.2).
 
-GPU: `uv sync --no-dev --extra cuda` swaps in `onnxruntime-gpu` (CUDA and cuDNN must be installed); Device `auto` then uses it
-(Find by Text with the half-precision model is tried on an RTX 3090 here; Segment on the GPU gave the same mask as on the CPU for the glove and balloon boxes). The node does not declare `needs.gpu`, so Fugue does not schedule its GPU memory against the helper's.
+## GPU
+
+The setup installs `onnxruntime-gpu` (`--extra cuda`, 275 MB in all; the `cpu` extra, 52 MB, is for a machine that will never have one). Its
+wheel of Python 3.11 and later needs **CUDA 13 and cuDNN 9** from the system (Arch: `cuda`, `cudnn`); nothing of them is in the
+environment (that would be another 1 GB). Device `auto` runs on the GPU when they are there and it has memory left, else on the
+processor, and says which and why in the run's progress; when the memory runs out in the middle of a run, the run goes on on the processor.
+`cuda` is an error instead (`gpu_unavailable`, `out_of_memory`). Both nodes declare `needs.gpu` with no `vram_mb`: they take the GPU lane and
+the sandbox gives them the driver and `/opt/cuda`, but a selection never unloads the picture model to make room for itself.
+
+Measured on an RTX 3090 in Fugue's sandbox flags: a new picture 0.08 to 0.11 s (processor 1.5 to 1.9), new prompts 0.03 s (0.04),
+Find by Text 0.8 to 1.1 s a phrase (4 to 6), the first run 2.6 s with the load. Memory: SAM 1.5 GB at its peak and 0.5 GB kept between runs, GroundingDINO
+1.4 GB and 0.7 GB. The masks are the processor's (IoU 0.9996 at the least on 41 boxes); a box whose score is at the threshold can differ.
+`segment/gpu.py` is this pack's own; it gives the memory back after each run.
 
 `segment/onnx_node.py` (the command protocol, execution providers, the picture as a tensor) is the same file as in
 `io.github.bmaltais.fugue-remove-background`; change both together (Find by Text imports this pack's copy). A third ONNX pack is the time to make it a library.

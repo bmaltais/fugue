@@ -6,7 +6,8 @@ github.com/facebookresearch/sam2): the picture is squashed to 1024 x 1024 and no
 the ImageNet mean and deviation; the encoder makes an embedding of it once, and the small decoder
 turns the embedding and the prompts into three low-resolution logit masks and their predicted IoUs.
 A point is a coordinate with the label 1 (include) or 0 (leave out); a box is two coordinates
-with the labels 2 (top left) and 3 (bottom right), put before the points.
+with the labels 2 (top left) and 3 (bottom right), put before the points. Points take the mask with the best
+predicted IoU; a box alone takes the mask that is not the background around the object (Runner.look).
 
 The model is a bundle (a .zip with `*.encoder.onnx` and `*.decoder.onnx`, as the Hugging Face
 repository vietanhdev/segment-anything-2.1-onnx-models has them), read in memory, never unpacked.
@@ -20,6 +21,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+import gpu
 import numpy as np
 import onnx_node
 from onnx_node import NodeError, image_tensor
@@ -97,6 +99,56 @@ def decoder_prompts(prompts: dict, size: tuple[int, int]) -> tuple[np.ndarray, n
     return (np.asarray(coords, np.float32)[None] * scale).astype(np.float32), np.asarray(labels, np.float32)[None]
 
 
+def weights(masks: np.ndarray, box: tuple, size: tuple[int, int]) -> np.ndarray:
+    """How far each logit map [n, h, w] can be the object of a box (0 to 1): 1 when it covers the middle of the box at least as
+    much as the box's rim, less when it lies along the rim, as the background around an object does. The predicted IoU does not
+    say so: a background is a clean mask too. A side of the box on the picture's edge has no rim, an object cut off there ends on it."""
+    height, width = masks.shape[1:]
+    scale = np.array([width / size[0], height / size[1]] * 2)
+    x1, y1, x2, y2 = np.rint(np.asarray(box) * scale).astype(int)
+    x1, y1 = min(x1, width - 1), min(y1, height - 1)
+    inside = np.asarray(masks)[:, y1:max(y2, y1 + 1), x1:max(x2, x1 + 1)] > 0
+    h, w = inside.shape[1:]
+    thick = max(1, round(min(h, w) * 0.04))
+    rim = np.zeros((h, w), bool)
+    rim[:thick] |= y1 > 1
+    rim[h - thick:] |= y2 < height - 1
+    rim[:, :thick] |= x1 > 1
+    rim[:, w - thick:] |= x2 < width - 1
+    middle = inside[:, h // 4:h - h // 4, w // 4:w - w // 4].mean(axis=(1, 2))
+    along = inside[:, rim].mean(axis=1) if rim.any() else np.zeros(len(inside))
+    return np.minimum(1.0, (middle + 0.05) / (along + 0.05))
+
+
+def fill_unsure(logits: np.ndarray) -> np.ndarray:
+    """The logit map with the holes filled the model is not sure of: background cells with object all around them, a
+    twentieth of the object at most, whose mean logit is above -1 (glasses in a face). A gap it is sure of (between two legs) stays."""
+    inside = logits > 0
+    ys, xs = np.nonzero(inside)
+    if not len(ys):
+        return logits
+    top, left = ys.min(), xs.min()
+    part = inside[top:ys.max() + 1, left:xs.max() + 1]
+    height, width = part.shape
+    seen, out = part.copy(), logits.copy()
+    for start in np.argwhere(~part).tolist():
+        if seen[tuple(start)]:
+            continue
+        seen[tuple(start)] = True
+        hole, enclosed = [start], True
+        for y, x in hole:  # grows while it is read: the cells reached from the first
+            enclosed = enclosed and 0 < y < height - 1 and 0 < x < width - 1
+            for near in ([y - 1, x], [y + 1, x], [y, x - 1], [y, x + 1]):
+                if 0 <= near[0] < height and 0 <= near[1] < width and not seen[tuple(near)]:
+                    seen[tuple(near)] = True
+                    hole.append(near)
+        if enclosed and len(hole) <= 0.05 * len(ys):
+            cells = tuple((np.asarray(hole) + [top, left]).T)
+            if logits[cells].mean() > -1:
+                out[cells] = 5.0
+    return out
+
+
 def to_mask(logits: np.ndarray, size: tuple[int, int], invert: bool, soft: bool) -> Image.Image:
     """A [h, w] logit map as an 8-bit gray mask of `size` (width, height): 255 where the model says the object is.
     The logits are scaled up first and cut after, so the edge is as fine as the picture."""
@@ -145,14 +197,14 @@ class Runner:
         self.embedding_key = self.embedding = None
         self.encoder_runs = 0
 
-    def load(self, path: Path, device: str):
+    def load(self, path: Path, device: str, say=lambda *a: None):
         key = (str(path), path.stat().st_mtime_ns, device)
         if self.encoder is None or key != self.key:
             self.encoder = self.decoder = None  # free the old model before the new one is read
             self.embedding_key = self.embedding = None
             encoder, decoder = read_bundle(path)
-            self.encoder = onnx_node.open_session(encoder, device, f"{path.name} (encoder)")
-            self.decoder = onnx_node.open_session(decoder, device, f"{path.name} (decoder)")
+            self.encoder = gpu.Session(encoder, device, f"{path.name} (encoder)", say)
+            self.decoder = gpu.Session(decoder, device, f"{path.name} (decoder)", say)
             self.key = key
         return self.encoder, self.decoder
 
@@ -170,6 +222,31 @@ class Runner:
             self.encoder_runs += 1
         return self.embedding
 
+    def decode(self, prompts: dict, size: tuple[int, int], embedding: dict) -> tuple[np.ndarray, np.ndarray]:
+        """The decoder's logit maps [n, h, w] and their predicted IoUs [n] for one object's prompts."""
+        coords, labels = decoder_prompts(prompts, size)
+        feed = {"point_coords": coords, "point_labels": labels,
+                "mask_input": np.zeros((1, 1, 256, 256), np.float32), "has_mask_input": np.zeros(1, np.float32), **embedding}
+        wanted = {i.name for i in self.decoder.get_inputs()}
+        masks, scores = self.decoder.run(None, {k: v for k, v in feed.items() if k in wanted})[:2]
+        return np.asarray(masks)[0], np.asarray(scores).reshape(-1)
+
+    def look(self, prompts: dict, size: tuple[int, int], embedding: dict) -> np.ndarray:
+        """The logit map of one object. With points: the best-scored map. With a box alone: the best of score x weights();
+        when even that one lies along the box's rim, the box is asked again with its centre as a point, and the best of both
+        answers is taken (a loose box on a plain background gives the background in all three maps). Its unsure holes are filled."""
+        masks, scores = self.decode(prompts, size, embedding)
+        box = prompts["box"]
+        if box is None or prompts["include"] or prompts["exclude"]:
+            return masks[int(np.argmax(scores))]
+        weight = weights(masks, box, size)
+        if weight[int(np.argmax(scores * weight))] < 1:
+            centre = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]
+            more, theirs = self.decode({**prompts, "include": [centre]}, size, embedding)
+            masks, scores = np.concatenate([masks, more]), np.concatenate([scores, theirs])
+            weight = weights(masks, box, size)
+        return fill_unsure(np.asarray(masks[int(np.argmax(scores * weight))], np.float32))
+
     def run(self, request: dict, say) -> dict:
         inputs = request["inputs"]
         work = Path(request["work_dir"])
@@ -177,18 +254,13 @@ class Runner:
         image.load()
         prompts = parse_prompts(inputs.get("positive", ""), inputs.get("negative", ""), inputs.get("box", ""), image.size)
         say(0.05, "loading the model")
-        self.load(model_path(inputs), inputs.get("device", "auto"))
+        self.load(model_path(inputs), inputs.get("device", "auto"), say)
         say(0.2, "looking at the picture")
         embedding = self.embed(Path(inputs["image"]["path"]), image)
         say(0.8, "finding the object")
-        wanted = {i.name for i in self.decoder.get_inputs()}
         union = None  # the logits of the objects, each cell the largest: the union of their masks
         for each in objects(prompts):
-            coords, labels = decoder_prompts(each, image.size)
-            feed = {"point_coords": coords, "point_labels": labels,
-                    "mask_input": np.zeros((1, 1, 256, 256), np.float32), "has_mask_input": np.zeros(1, np.float32), **embedding}
-            masks, scores = self.decoder.run(None, {k: v for k, v in feed.items() if k in wanted})[:2]
-            best = np.asarray(masks)[0, int(np.argmax(np.asarray(scores).reshape(-1)))]
+            best = self.look(each, image.size, embedding)
             union = best if union is None else np.maximum(union, best)
         say(0.95, "making the mask")
         mask = to_mask(union, image.size, bool(inputs.get("invert")), bool(inputs.get("soft")))

@@ -23,6 +23,7 @@ from pathlib import Path
 NODE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(NODE_DIR.parent / "segment"))  # the pack's one copy of the ONNX Runtime helpers
 
+import gpu
 import numpy as np
 import onnx_node
 from onnx_node import MEAN, STD, NodeError
@@ -207,11 +208,11 @@ class Runner:
         self.session = self.key = None
         self.tokenizer = None
 
-    def load(self, path: Path, device: str):
+    def load(self, path: Path, device: str, say=lambda *a: None):
         key = (str(path), path.stat().st_mtime_ns, device)
         if self.session is None or key != self.key:
             self.session = None  # free the old model before the new one is read
-            self.session = onnx_node.open_session(str(path), device, path.name)
+            self.session = gpu.Session(str(path), device, path.name, say)
             self.key = key
         if self.tokenizer is None:
             self.tokenizer = WordPiece((NODE_DIR / "vocab.txt").read_text(encoding="utf-8").splitlines())
@@ -225,7 +226,7 @@ class Runner:
         image = Image.open(inputs["image"]["path"])
         image.load()
         say(0.05, "loading the model")
-        session = self.load(model_path(inputs), inputs.get("device", "auto"))
+        session = self.load(model_path(inputs), inputs.get("device", "auto"), say)
         meta = {i.name: i for i in session.get_inputs()}
         shape = meta["pixel_values"].shape[2:4]
         side = int(shape[0]) if all(isinstance(n, int) for n in shape) else DEFAULT_SIDE

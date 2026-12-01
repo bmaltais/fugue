@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "io.github.bmaltais.fugue-segment/segment",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Segment by Points or Box",
   "description": "Cuts one object out of the picture as a mask (white is the object). Say where it is with points inside it (Include points), points on what must stay out (Exclude points) and/or a Box around it, all in the picture's pixels. Wire the mask to Inpaint, Crop to Mask or Composite Masked. SAM 2.1 through ONNX Runtime.",
   "category": "Image/Mask",
@@ -22,8 +22,8 @@
     {"name": "soft", "type": "boolean", "default": false, "widget": "toggle", "advanced": true, "label": "Soft edge",
      "description": "Give the model's confidence (gray at the edge) instead of a hard black and white edge."},
     {"name": "device", "type": "text", "default": "auto", "choices": ["auto", "cpu", "cuda"], "advanced": true,
-     "description": "Auto uses the GPU when the pack's environment has the CUDA build of ONNX Runtime."}
+     "description": "Auto uses an NVIDIA GPU when CUDA and cuDNN are installed and it has memory left, else the processor."}
   ],
   "outputs": [{"name": "mask", "type": "image", "role": "mask", "label": "Mask"}],
-  "needs": {"memory_mb": 4000}
+  "needs": {"gpu": {"api": "cuda"}, "memory_mb": 4000}
 }

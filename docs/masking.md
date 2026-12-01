@@ -199,8 +199,8 @@ only. The pack's own README has the licences and the tests.
 
 The pack **Segment by Points or Box** cuts one object out of a picture and gives it as a mask (white is the object,
 with a clean edge). It is SAM 2.1, an optional pack like Remove Background: install it from Settings > Packs or with
-`fugue pack add examples/packs/io.github.bmaltais.fugue-segment`; the setup command, `uv sync --no-dev --extra cpu`,
-makes its own Python environment (`--extra cuda` for an NVIDIA GPU). The node is in the node menu under Image > Mask.
+`fugue pack add examples/packs/io.github.bmaltais.fugue-segment`; the setup command, `uv sync --no-dev --extra cuda`,
+makes its own Python environment (275 MB; it runs on an NVIDIA GPU when CUDA 13 and cuDNN 9 are installed, else on the processor). The node is in the node menu under Image > Mask.
 
 Say which object with the node's three text inputs, in **pixels from the picture's top left** (x goes right, y goes down;
 the picture's size is on its node):
@@ -217,7 +217,8 @@ ship interface code); read the pixel position from the picture's large view. On 
 moves points and a box given in the canvas's pixels into the picture Canvas Region redrew (it may crop, scale and shrink it), and the
 `select-object` template does it for `fugue canvas act <canvas> select-object --point x,y` (a click) or `--box x1,y1,x2,y2` (a drag).
 A click gives the part under it (a shirt, a skirt, a face): SAM keeps its best-scored mask for the point. A box around the object gives
-the whole object, and a rough one is enough; `--box` can go with a `--point` to refine it. The box is the edges of a
+the whole object, and a rough one is enough: of SAM's three masks a box takes the one that covers its middle, not the background along its
+rim, and asks again with its centre when all three are background; `--box` can go with a `--point` to refine it. The box is the edges of a
 rectangle in canvas pixels (0 to the canvas's width and height), corners in any order; one that runs past the canvas is cut to it. The
 Canvas view's click and drag are the next slice.
 
@@ -226,7 +227,7 @@ base+** (272 MB, finer edges). Picking one asks first, naming the licence (Apach
 commercial use allowed), the size, the host (huggingface.co) and the folder, and downloads only when you say so. A
 bundle of your own (`.zip` with an encoder and a decoder, as in the same repository) goes in the `sam2` models folder.
 
-On a CPU the tiny model looks at a picture in about a second (base+ about 2.5 s); the node keeps what it saw, so changing the
+On a CPU the tiny model looks at a picture in about 1.5 s (base+ about 2.5 s), on an RTX 3090 in under a tenth of a second; the node keeps what it saw, so changing the
 points or the box and running again takes a twentieth of a second. It needs a few GB of memory while it runs and frees it a minute
 after the last run. Invert gives everything but the object. Soft edge (advanced) gives the model's confidence instead of a hard
 edge. For a cleaner seam, follow it with Grow Mask or Feather Mask. The pack's folder has its own README with the tests.
@@ -261,7 +262,7 @@ naming the licence (Apache-2.0, credit to IDEA-Research and the exporter, commer
 (huggingface.co) and the folder. A GroundingDINO `.onnx` file of your own goes in the `grounding-dino` models folder (the `.pth`
 checkpoints of ComfyUI's custom node, which may sit in the same folder, are not read).
 
-It looks once for each phrase: about a second each on an NVIDIA GPU, about 4 s on a CPU. It does best on one clear thing ("the dog",
+It looks once for each phrase: under a second each on an NVIDIA GPU, about 4 s on a CPU. It does best on one clear thing ("the dog",
 "a red mug", "glove"), and finds each of several ("tree") but takes a whole thicket for one tree when they overlap: raise the threshold
 until the Preview shows one box on each, or give Segment a box or points of your own. It follows names it knows, not
 positions ("the left one") or reading text. The first stage gives only boxes, so Boxes can also feed a crop or a script.

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import gpu
 import segment as sg
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny-sam.zip"
@@ -94,6 +95,166 @@ def test_decoder_prompts_put_the_box_first_then_include_then_exclude_in_model_sp
 def test_decoder_prompts_with_one_point_have_no_padding_point():
     coords, labels = sg.decoder_prompts(sg.objects(sg.parse_prompts("50 40", "", "", SIZE))[0], SIZE)
     assert coords.shape == (1, 1, 2) and labels.tolist() == [[1.0]]
+
+
+# which of the model's masks is the object of a box
+
+BOX = (20, 20, 80, 60)  # in a 100 x 80 picture, whose maps are 80 x 100 here: a cell is a pixel
+
+
+def maps(*areas):
+    """One logit map for each area (a list of x1, y1, x2, y2 that are in the mask, "-" before one takes it out again)."""
+    out = np.full((len(areas), 80, 100), -5.0, np.float32)
+    for m, parts in zip(out, areas):
+        for sign, (x1, y1, x2, y2) in parts:
+            m[y1:y2, x1:x2] = sign
+    return out
+
+
+OBJECT = [(5, (32, 28, 68, 52))]
+PART = [(5, (40, 30, 50, 40))]
+AROUND = [(5, BOX), (-5, (32, 28, 68, 52))]  # the background inside the box, the object left out
+WHOLE_BOX = [(5, BOX)]
+
+
+class Asked(sg.Runner):
+    """A runner whose decoder gives the answers it was made with, and keeps the prompts it was asked."""
+
+    def __init__(self, *answers):
+        super().__init__()
+        self.answers, self.asked = list(answers), []
+
+    def decode(self, prompts, size, embedding):
+        self.asked.append(prompts)
+        masks, scores = self.answers[len(self.asked) - 1]
+        return masks, np.asarray(scores, np.float32)
+
+    def picked(self, positive="", negative="", box="20 20 80 60"):
+        return self.look(sg.objects(sg.parse_prompts(positive, negative, box, SIZE))[0], SIZE, {})
+
+
+def test_the_background_around_an_object_weighs_less_than_the_object_and_a_filled_box_weighs_full():
+    weight = sg.weights(maps(OBJECT, AROUND, WHOLE_BOX), BOX, SIZE)
+    assert weight[0] == 1 and weight[2] == 1 and weight[1] < 0.2  # a button fills its box to the rim
+
+
+def test_an_object_the_picture_cuts_off_is_not_the_background():
+    weight = sg.weights(maps([(5, (0, 66, 100, 80))]), (0, 40, 100, 80), SIZE)  # along the bottom edge, up to both sides
+    assert weight[0] == 1
+
+
+def test_a_box_takes_the_object_and_not_the_better_scored_background():
+    runner = Asked((maps(AROUND, OBJECT, PART), [0.95, 0.7, 0.4]))
+    assert runner.picked()[40, 50] > 0 and len(runner.asked) == 1
+
+
+def test_a_box_whose_masks_are_all_background_is_asked_again_with_its_centre():
+    runner = Asked((maps(AROUND, AROUND, AROUND), [0.9, 0.8, 0.7]), (maps(PART, OBJECT, AROUND), [0.3, 0.8, 0.9]))
+    got = runner.picked()
+    assert got[30, 34] > 0 and got[22, 22] < 0
+    assert runner.asked[0]["include"] == [] and runner.asked[1]["include"] == [[50, 40]] and runner.asked[1]["box"] == BOX
+
+
+def test_the_best_scored_of_the_masks_that_can_be_the_object_is_taken():
+    assert Asked((maps(PART, OBJECT, WHOLE_BOX), [0.5, 0.8, 0.7])).picked()[30, 34] > 0
+
+
+def test_points_take_the_best_scored_mask_whatever_it_covers_also_with_a_box():
+    for prompts in ({"positive": "50 40", "box": ""}, {"positive": "50 40"}, {"negative": "5 5"}):
+        runner = Asked((maps(AROUND, OBJECT, PART), [0.95, 0.7, 0.4]))
+        assert runner.picked(**prompts)[40, 50] < 0 and len(runner.asked) == 1
+
+
+def test_a_box_fills_a_hole_the_model_is_unsure_of_and_not_one_it_is_sure_of():
+    masks = maps([(5, (32, 28, 68, 52)), (-0.4, (36, 32, 40, 36)), (-5, (60, 32, 64, 36)), (-0.4, (66, 50, 68, 52))])
+    got = Asked((masks, [0.9])).picked()
+    assert got[33, 37] > 0  # unsure, with the object all around it
+    assert got[33, 61] < 0 and got[51, 67] < 0  # sure of it; open to the outside at a corner
+    big = Asked((maps([(5, (32, 28, 68, 52)), (-0.4, (40, 32, 60, 48))]), [0.9])).picked()
+    assert big[40, 50] < 0  # a large one is the shape of the object
+
+
+def test_points_leave_the_holes_as_the_model_gave_them():
+    masks = maps([(5, (32, 28, 68, 52)), (-0.4, (36, 32, 40, 36))])
+    assert np.array_equal(Asked((masks, [0.9])).picked(positive="50 40", box=""), masks[0])
+
+
+# the GPU
+
+class FakeSession:
+    def __init__(self, fails=None, providers=(gpu.CUDA, "CPUExecutionProvider")):
+        self.fails, self.providers = fails, list(providers)
+
+    def get_providers(self):
+        return self.providers
+
+    def run(self, names, feed, options=None):
+        if self.fails:
+            raise RuntimeError(self.fails)
+        return ["answer"]
+
+
+def session(monkeypatch, device, cuda, available=True):
+    """A gpu.Session whose CUDA session is `cuda` (or the error it raises), and what it said."""
+    import onnxruntime as ort
+
+    def start(*args, **kwargs):
+        if isinstance(cuda, Exception):
+            raise cuda
+        return cuda
+
+    said = []
+    monkeypatch.setattr(ort, "get_available_providers", lambda: ([gpu.CUDA] if available else []) + ["CPUExecutionProvider"])
+    monkeypatch.setattr(ort, "InferenceSession", start)
+    monkeypatch.setattr(gpu.onnx_node, "open_session", lambda model, device, name: FakeSession(providers=["CPUExecutionProvider"]))
+    return gpu.Session(b"model", device, "a.zip", lambda value, words: said.append(words)), said
+
+
+def test_auto_runs_on_cuda_and_says_nothing(monkeypatch):
+    s, said = session(monkeypatch, "auto", FakeSession())
+    assert s.run(None, {}) == ["answer"] and s.session.get_providers()[0] == gpu.CUDA and not said
+
+
+@pytest.mark.parametrize("cuda, available, words", [
+    (None, False, "needs the NVIDIA driver"),  # the CPU build of ONNX Runtime
+    (FakeSession(providers=["CPUExecutionProvider"]), True, "needs the NVIDIA driver"),  # the GPU build without CUDA's libraries
+    (RuntimeError("Failed to allocate memory for requested buffer"), True, "no memory left")])
+def test_auto_without_a_usable_gpu_runs_on_the_processor_and_says_why(monkeypatch, cuda, available, words):
+    s, said = session(monkeypatch, "auto", cuda, available)
+    assert s.run(None, {}) == ["answer"] and s.session.get_providers() == ["CPUExecutionProvider"]
+    assert len(said) == 1 and words in said[0] and "on the processor" in said[0]
+
+
+def test_auto_goes_on_on_the_processor_when_the_gpu_runs_out_of_memory_in_a_run(monkeypatch):
+    s, said = session(monkeypatch, "auto", FakeSession("bfc_arena.cc: Failed to allocate memory for requested buffer of size 1"))
+    assert s.run(None, {}) == ["answer"] and "no memory left" in said[0]
+    assert s.run(None, {}) == ["answer"] and len(said) == 1  # and stays there
+
+
+def test_another_error_of_a_run_is_not_hidden(monkeypatch):
+    s, _ = session(monkeypatch, "auto", FakeSession("Unexpected input data type"))
+    with pytest.raises(RuntimeError):
+        s.run(None, {})
+
+
+@pytest.mark.parametrize("cuda, available, code", [(None, False, "gpu_unavailable"), (FakeSession(providers=["CPUExecutionProvider"]), True, "gpu_unavailable"),
+                                                   (RuntimeError("out of memory"), True, "out_of_memory"), (RuntimeError("not a model"), True, "model_invalid")])
+def test_cuda_asked_for_and_not_there_is_an_error(monkeypatch, cuda, available, code):
+    with pytest.raises(sg.NodeError) as error:
+        session(monkeypatch, "cuda", cuda, available)
+    assert error.value.code == code and "Set Device to Auto or CPU" in str(error.value)
+
+
+def test_cuda_asked_for_and_out_of_memory_in_a_run_is_an_error(monkeypatch):
+    s, _ = session(monkeypatch, "cuda", FakeSession("out of memory"))
+    with pytest.raises(sg.NodeError) as error:
+        s.run(None, {})
+    assert error.value.code == "out_of_memory"
+
+
+def test_the_processor_is_never_asked_for_a_gpu(monkeypatch):
+    s, said = session(monkeypatch, "cpu", RuntimeError("asked"))
+    assert s.run(None, {}) == ["answer"] and not said
 
 
 # the mask
