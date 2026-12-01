@@ -163,15 +163,25 @@ private slots:
     void aKeyThatIsNoKeyNamesNoFileOfTheStore() {
         World world;
         addTypes(world);
+        const QString real = world.run(world.graph(chain("fox"))).outcome.keys.value("d");
+        QVERIFY(world.cache->freeze(real)); // makes the folder a path can climb out of
         QFile outside(world.dir.filePath("outside"));
         QVERIFY(outside.open(QIODevice::WriteOnly));
         outside.close();
         // A received document names whatever it likes.
-        QVERIFY(!ResultCache::isKey("../../outside"));
-        QVERIFY(!world.cache->freeze("../../outside"));
-        world.cache->unfreeze("../../outside");
+        const QString climbing = "../../outside";
+        QVERIFY(!ResultCache::isKey(climbing));
+        QVERIFY(!world.cache->freeze(climbing));
+        world.cache->unfreeze(climbing);
         QVERIFY(QFile::exists(world.dir.filePath("outside")));
-        QVERIFY(!world.cache->isFrozen("../../outside"));
+        QVERIFY(!world.cache->isFrozen(climbing));
+
+        // Another way to the same record is not the record's key: the run does not serve it as a frozen result.
+        const QString around = "../keys/" + real.mid(7);
+        QVERIFY(world.cache->contains(around)); // the path leads to the real record
+        const Ran ran = world.run(world.graph(chain("owl", around)));
+        QCOMPARE(ran.outcome.states.value("d"), NodeState::Cached);
+        QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("frozen_result_missing"));
     }
 
     // --- what a freeze protects ---
@@ -302,7 +312,7 @@ private slots:
         World world;
         addTypes(world);
         // Gone from the cache, and a hand-written key that names nothing of the store: both are a missing result.
-        for (const QString &key : {"sha256:" + QString(64, 'b'), QString("../results/keys/x")}) {
+        for (const QString &key : {"sha256:" + QString(64, 'b'), QString("nonsense")}) {
             const Ran ran = world.run(world.graph(chain("fox", key)));
             QCOMPARE(ran.outcome.states.value("d"), NodeState::Cached);
             QVERIFY(!world.cache->isFrozen(key)); // no record, no marker
