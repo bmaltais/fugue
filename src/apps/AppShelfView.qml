@@ -60,7 +60,7 @@ KitPanel {
                 objectName: "appsStartBlank"
                 KeyNavigation.tab: search
                 KeyNavigation.backtab: browse
-                visible: !view.asDialog
+                visible: !view.asDialog && App.appShelf.landing // over a tab with work in it, This graph is the way back, not a blank one
                 glyph: "workflow"
                 text: qsTr("Start blank")
                 tip: qsTr("An empty graph, to build a workflow from nothing")

@@ -95,16 +95,19 @@ Rectangle {
             list[last ? list.length - 1 : 0].forceActiveFocus(Qt.TabFocusReason)
     }
 
-    // The corner list, made from the file the first time it opens, as the tabs' menu is.
+    // The corner list, made from the file the first time it opens, as the tabs' menu is. It opens beside the bar, at the top of This app's
+    // row, on the side away from the bar's edge (the right; the left in right-to-left), never over the rows.
     property var cornerMenu: null
-    function openCorner(anchor: Item, x: real, y: real, byKey: bool) {
+    function openCorner(byKey: bool) {
         if (!strip.cornerMenu)
             strip.cornerMenu = Qt.createComponent("../menu/CommandMenu.qml").createObject(strip, {objectName: "sideCornerMenu"})
         const menu = strip.cornerMenu
         menu.close()
         menu.items = App.sidePanels.corner()
         menu.byKey = byKey
-        menu.popupFit(anchor, x, y, 0, 0)
+        ;(menu.contentItem as ListView).forceLayout()
+        const y = strip.cornerIndex >= 0 ? (strip.topLayout.ys[strip.cornerIndex] ?? 0) : 0
+        menu.popupFit(strip, strip.rightToLeft ? -menu.implicitWidth : strip.stripWidth, y, 0, 0)
     }
 
     // One row: the same look and keys for a panel, an action and a view; only what a press asks for differs.
@@ -186,7 +189,7 @@ Rectangle {
             enabled: tab.hasCorner
             acceptedButtons: Qt.RightButton
             gesturePolicy: TapHandler.WithinBounds
-            onTapped: point => strip.openCorner(tab, point.position.x, point.position.y, false)
+            onTapped: strip.openCorner(false)
         }
         Keys.onShortcutOverride: event => {
             // The keys that open the corner list are the row's while it has the focus, not the window's.
@@ -201,7 +204,7 @@ Rectangle {
             const alt = (event.modifiers & Qt.AltModifier) !== 0
             if (tab.hasCorner && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
                                   || (event.key === Qt.Key_Down && alt))) {
-                strip.openCorner(tab, tab.width, 0, true)
+                strip.openCorner(true)
             } else if (event.key === Qt.Key_Down && !alt) {
                 strip.step(tab, 1)
             } else if (event.key === Qt.Key_Up) {
@@ -278,7 +281,7 @@ Rectangle {
         HoverHandler { id: cornerHover; cursorShape: Qt.PointingHandCursor }
         TapHandler {
             gesturePolicy: TapHandler.WithinBounds
-            onTapped: strip.openCorner(corner, 0, corner.height, false)
+            onTapped: strip.openCorner(false)
         }
     }
 }

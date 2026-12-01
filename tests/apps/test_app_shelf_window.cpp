@@ -764,6 +764,7 @@ private slots:
         press("apps");
         QTRY_VERIFY(find(app.window, "appsHome"));
         QCOMPARE(lit(), QStringList{"apps"});
+        QVERIFY(!find(app.window, "appsStartBlank")); // over a tab with work in it, This graph is the way back
         QCOMPARE(app.model.nodes()->rowCount(), 1);
         QCOMPARE(app.workflows.count(), 2);
         press("graph");

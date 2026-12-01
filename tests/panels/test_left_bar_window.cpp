@@ -232,6 +232,7 @@ private slots:
         QCOMPARE(cornerRows(app), (QStringList{"app.make", "file.export-share", "app.open-own-window"}));
         QVERIFY(!app.commands.isEnabled("app.open-own-window")); // greyed: a plain graph has no window of its own to open
         QVERIFY(lit(app, "graph")); // the press on the arrow switched nothing
+        QVERIFY(cornerMenu(app)->property("x").toReal() >= find(app.window, "sideTabStrip")->width()); // beside the bar, over no row
         QVERIFY(!find(app.window, "noAppView"));
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!cornerOpen(app));

@@ -54,6 +54,8 @@ Item {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: view.u
                 look: view.look
+                Layout.preferredHeight: 9 * view.u
+                Layout.preferredWidth: implicitWidth + 4 * view.u
                 primary: true
                 text: qsTr("Make an app from this graph")
                 onTapped: App.commands.trigger("app.make")
