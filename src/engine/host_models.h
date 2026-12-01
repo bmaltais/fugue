@@ -132,6 +132,9 @@ public:
 
     // The list kept for the instance (its name and address), empty and unknown when none. Reads one small file.
     HostModelList cached(const ProviderInstance &instance) const;
+    // The same, and for a RunPod instance with no pod up (no address, so no file of its own) the newest list kept under any address for
+    // its name: what its last pod reported (#848). Reads the folder's lists, newest first, until one is that instance's.
+    HostModelList lastKept(const ProviderInstance &instance) const;
     // Whether the list should be fetched again: never fetched, or older than `ttl`.
     static bool stale(const HostModelList &list, int ttlSeconds, const QDateTime &now = QDateTime::currentDateTimeUtc());
     // Threads: refresh() and refreshStale() belong to the thread that owns the cache (the window's); its shared state is not locked.
@@ -180,6 +183,7 @@ public:
 private:
     QString pathOf(const ProviderInstance &instance) const;
     QString unverifiedPathOf(const ProviderInstance &instance) const;
+    HostModelList readKept(const QString &path, const QString &host) const;
     void keep(const ProviderInstance &instance, const HostModelList &list) const;
     void settle(const ProviderInstance &instance, const HostModelList &list) const;
     // The results made with uses that can no longer be settled (evicted, or kept too long with no hash): dropped, as unverified for good.

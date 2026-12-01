@@ -3064,5 +3064,26 @@
     "other": "%n frozen results · %1"
   },
   "Release…": "Release…",
-  "Release": "Release"
+  "Release": "Release",
+  "same hash": "same hash",
+  "by name": "by name",
+  "by name, not verified": "by name, not verified",
+  "offline, its list of %1": "offline, its list of %1",
+  "offline": "offline",
+  "this computer": "this computer",
+  "Not on this computer, so it can't be dragged into a loader. On: %1": "Not on this computer, so it can't be dragged into a loader. On: %1",
+  "%1 is not on this computer, so no loader can take it. On: %2": "%1 is not on this computer, so no loader can take it. On: %2",
+  "On: %1": "On: %1",
+  "Matched by name, and by size where both are known. No file was hashed for this.": "Matched by name, and by size where both are known. No file was hashed for this.",
+  "Matched by hash: the same file.": "Matched by hash: the same file.",
+  "Nothing listed at this place.": "Nothing listed at this place.",
+  "Every model: here and on the hosts": "Every model: here and on the hosts",
+  "The model files in this computer's folders": "The model files in this computer's folders",
+  "paired helper": "paired helper",
+  "%1 (%2) is offline. Its list of %3 is shown.": "%1 (%2) is offline. Its list of %3 is shown.",
+  "The model files on %1 (%2), as its list of %3 says": "The model files on %1 (%2), as its list of %3 says",
+  "%n only on hosts": {
+    "one": "%n only on a host",
+    "other": "%n only on hosts"
+  }
 }

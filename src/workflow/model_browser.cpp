@@ -2,7 +2,9 @@
 
 #include <QCollator>
 #include <QFileInfo>
+#include <QLocale>
 #include <QMap>
+#include <QPointer>
 
 #include <algorithm>
 #include <tuple>
@@ -10,6 +12,8 @@
 
 #include "canvas/canvas_model.h"
 #include "engine/file_hashes.h"
+#include "engine/model_family.h"
+#include "engine/host_models.h"
 #include "engine/model_inspect.h"
 #include "engine/model_name.h"
 #include "engine/model_shape.h"
@@ -97,6 +101,17 @@ QList<BrowserFile> scanModels(BrowserScan &scan, const QHash<QString, ModelMark>
         return ra != rb ? ra < rb : order.compare(a->name, b->name) < 0;
     });
 
+    // A host names a file's folder as ComfyUI's layout does, or as one of this library's roots does: both say its type. No folder is read.
+    scan.typesOfFolder.clear();
+    for (const DeclaredPortType *type : std::as_const(types)) {
+        QStringList names{scan.library.layoutFolderName(type->type)};
+        for (const QString &folder : scan.library.folders(type->type))
+            names << QFileInfo(folder).fileName();
+        for (const QString &name : std::as_const(names))
+            if (!name.isEmpty() && !scan.typesOfFolder[name].contains(type->type.toString()))
+                scan.typesOfFolder[name] << type->type.toString();
+    }
+
     QList<BrowserFile> files;
     for (const DeclaredPortType *type : std::as_const(types)) {
         if (stop && stop())
@@ -164,7 +179,28 @@ QHash<QString, QStringList> standIns(const BrowserScan &scan, const RecommendCon
     return found;
 }
 
-std::vector<BrowserRow> browserRows(const QList<BrowserFile> &files, const QString &query, const QSet<QString> &closed) {
+QString computerPlace() { return QStringLiteral("computer"); }
+QString hostPlace(const QString &host) { return QStringLiteral("host:") + host; }
+
+bool atPlace(const BrowserFile &file, const QString &place) {
+    if (place.isEmpty())
+        return true;
+    if (place == computerPlace())
+        return file.local;
+    return std::any_of(file.at.begin(), file.at.end(), [&](const ModelAt &at) { return !at.host.isEmpty() && hostPlace(at.host) == place; });
+}
+
+namespace {
+// "this computer, gx10 (same hash), RunPod (by name, offline, its list of 1 Dec)".
+QString placesLine(const QList<ModelAt> &at) {
+    QStringList parts;
+    for (const ModelAt &each : at)
+        parts << sandbox::printable(placeText(each));
+    return parts.join(QStringLiteral(", "));
+}
+} // namespace
+
+std::vector<BrowserRow> browserRows(const QList<BrowserFile> &files, const QString &query, const QSet<QString> &closed, const QString &place) {
     const QStringList words = query.split(QChar::Space, Qt::SkipEmptyParts);
     const auto matches = [&words](const BrowserFile &file) {
         return std::all_of(words.begin(), words.end(), [&](const QString &word) {
@@ -183,7 +219,7 @@ std::vector<BrowserRow> browserRows(const QList<BrowserFile> &files, const QStri
     QHash<QString, size_t> at;
     for (qsizetype i = 0; i < files.size(); ++i) {
         const BrowserFile &file = files.at(i);
-        if (!words.isEmpty() && !matches(file))
+        if (!atPlace(file, place) || (!words.isEmpty() && !matches(file)))
             continue;
         const bool family = !file.family.isEmpty();
         const QString key = family ? QStringLiteral("family:") + file.family : QStringLiteral("kind:") + file.type;
@@ -228,6 +264,11 @@ std::vector<BrowserRow> browserRows(const QList<BrowserFile> &files, const QStri
             row.size = ModelDownloads::sizeText(file.model.size);
             row.detail = parts.join(QStringLiteral(" · "));
             row.file = index;
+            if (!file.local) {
+                row.local = false;
+                row.dim = std::all_of(file.at.begin(), file.at.end(), [](const ModelAt &at) { return at.off; });
+                row.where = ModelBrowser::tr("Not on this computer, so it can't be dragged into a loader. On: %1").arg(placesLine(file.at));
+            }
             rows.push_back(row);
         }
     }
@@ -312,12 +353,19 @@ QVariant BrowserRows::data(const QModelIndex &index, int role) const {
         return row.file >= 0 && m_files.at(row.file).recommended;
     case FullName:
         return row.file >= 0 ? m_files.at(row.file).fullName : row.label;
+    case Local:
+        return row.local;
+    case Dim:
+        return row.dim;
+    case Where:
+        return row.where;
     }
     return {};
 }
 
 QHash<int, QByteArray> BrowserRows::roleNames() const {
-    return {{Group, "group"}, {Key, "key"}, {Label, "label"}, {Detail, "detail"}, {Size, "size"}, {Open, "open"}, {Recommended, "recommended"}, {FullName, "fullName"}};
+    return {{Group, "group"}, {Key, "key"}, {Label, "label"}, {Detail, "detail"}, {Size, "size"}, {Open, "open"}, {Recommended, "recommended"}, {FullName, "fullName"},
+            {Local, "local"}, {Dim, "dim"}, {Where, "where"}};
 }
 
 void BrowserRows::set(std::vector<BrowserRow> rows, const QList<BrowserFile> &files) {
@@ -396,12 +444,47 @@ void ModelBrowser::setActive(bool active) {
     if (m_workflows && !m_workflows->templatesKnown())
         m_workflows->refreshTemplates(); // its cards come with templateCardsChanged
     startScan();
+    askHosts();
 }
 
 void ModelBrowser::refresh() {
     if (m_workflows)
         m_workflows->refreshTemplates();
     startScan();
+    askHosts(); // the hosts' own rule: one whose list is older than a few minutes
+}
+
+// The hosts: the instances now, their kept lists read (asking nobody), and those whose list is stale asked in the background. The answer
+// of a host is one more merge of lists already in memory: no folder is read again and nothing is hashed.
+void ModelBrowser::readHosts() {
+    QList<ProviderInstance> all;
+    if (m_hosts) {
+        all = m_hosts();
+    } else if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok()) {
+        all = loaded.value();
+    }
+    m_instances.clear();
+    for (const ProviderInstance &instance : std::as_const(all)) {
+        // A RunPod instance with no pod up is no host, and its last report is still the list of its place.
+        if (instance.enabled && (isPairedHelper(instance) || instance.type == QLatin1String("runpod")))
+            m_instances.append(instance);
+    }
+}
+
+void ModelBrowser::askHosts() {
+    if (!m_active)
+        return;
+    readHosts();
+    HostModelCache &cache = m_cache ? *m_cache : HostModelCache::shared();
+    QPointer<ModelBrowser> self(this);
+    cache.refreshStale(m_instances, HostModelCache::kTtlSeconds,
+                       [self](const HostModelList &list) {
+                           if (!self || !self->m_active)
+                               return;
+                           self->applyPlaces();
+                           self->rebuild();
+                       },
+                       m_make);
 }
 
 void ModelBrowser::changed() {
@@ -441,6 +524,7 @@ void ModelBrowser::startScan() {
 void ModelBrowser::scanned(const BrowserScan &scan, QList<BrowserFile> files, int generation) {
     if (generation != m_scan)
         return;
+    m_typesOfFolder = scan.typesOfFolder;
     QHash<QString, QString> notes;
     for (const BrowserFile &file : std::as_const(m_files))
         notes.insert(file.key(), file.note);
@@ -452,6 +536,7 @@ void ModelBrowser::scanned(const BrowserScan &scan, QList<BrowserFile> files, in
     }
     m_scanning = false;
     m_known = true;
+    applyPlaces();
     rebuild();
     emit scanningChanged();
     if (std::exchange(m_again, false)) {
@@ -522,21 +607,143 @@ void ModelBrowser::mark(const BrowserScan &scan, int generation) {
     });
 }
 
+QList<BrowserFile> ModelBrowser::everything() const { return m_hostOnly.isEmpty() ? m_files : m_files + m_hostOnly; }
+
+QString ModelBrowser::effectivePlace() const {
+    // The choice is kept; it counts while the chips are there to show it.
+    return m_chips.isEmpty() ? QString() : m_place;
+}
+
 void ModelBrowser::rebuild() {
-    m_rows.set(browserRows(m_files, m_query, m_closed), m_files);
+    const QList<BrowserFile> all = everything();
+    m_rows.set(browserRows(all, m_query, m_closed, effectivePlace()), all);
     ++m_revision;
     emit filesChanged();
 }
 
+void ModelBrowser::setPlace(const QString &place) {
+    if (place == m_place)
+        return;
+    m_place = place;
+    emit placeChanged();
+    rebuild();
+}
+
+// Merges the files of this computer with the hosts' kept lists (placeModels): no file is read and no host asked. Cheap enough to run for
+// each answer of a host (about a millisecond for a thousand local files and a thousand more on hosts).
+void ModelBrowser::applyPlaces() {
+    HostModelCache &cache = m_cache ? *m_cache : HostModelCache::shared();
+    QList<HostPlace> hosts;
+    for (const ProviderInstance &instance : std::as_const(m_instances))
+        hosts.append(hostPlaceOf(instance, cache.lastKept(instance), m_typesOfFolder, !isPairedHelper(instance)));
+    QList<PlaceFile> local;
+    local.reserve(m_files.size());
+    for (const BrowserFile &file : std::as_const(m_files))
+        local.append({file.type, file.model.name, file.model.size, file.model.handle.value(QStringLiteral("hash")).toString(), {}});
+    const bool any = std::any_of(hosts.begin(), hosts.end(), [](const HostPlace &host) { return !host.files.isEmpty(); });
+    const PlacedModels placed = any ? placeModels(local, hosts) : PlacedModels{};
+    for (qsizetype i = 0; i < m_files.size(); ++i)
+        m_files[i].at = any ? placed.local.at(i) : QList<ModelAt>{};
+
+    m_hostOnly.clear();
+    for (const HostOnlyFile &only : placed.hostOnly) {
+        BrowserFile file;
+        file.local = false;
+        file.type = only.file.type;
+        file.kind = sandbox::printable(resourceKindLabel(*m_registry, file.type));
+        file.at = only.at;
+        ListedModel &model = file.model;
+        model.name = only.file.name;
+        model.size = only.file.size;
+        model.handle = diskHandle(file.type, only.file.name, only.file.hash);
+        model.status = QStringLiteral("ready");
+        model.remote = true;
+        model.host = model.provider = only.at.value(0).host;
+        // The family as the pickers name a host's file: the table's, else what the host says.
+        model.family = modelFamily(familyKindOf(file.type), QFileInfo(model.name).fileName());
+        if (model.family.isEmpty() && !only.file.family.isEmpty())
+            model.family = engineFamilyName(only.file.family);
+        m_hostOnly.append(file);
+    }
+    if (!m_hostOnly.isEmpty()) {
+        markFiles(m_hostOnly, {});
+        const QCollator order = nameOrder();
+        std::stable_sort(m_hostOnly.begin(), m_hostOnly.end(), [&](const BrowserFile &a, const BrowserFile &b) {
+            const int ra = typeRank(a.type), rb = typeRank(b.type);
+            return ra != rb ? ra < rb : order.compare(a.title, b.title) < 0;
+        });
+    }
+
+    // The chips: every host with a file, in the user's order; none while no host has one (the panel is as it was).
+    QVariantList chips;
+    if (any) {
+        qsizetype here = 0;
+        QHash<QString, int> counts;
+        const auto count = [&](const QList<BrowserFile> &files) {
+            for (const BrowserFile &file : files) {
+                here += file.local ? 1 : 0;
+                for (const ModelAt &at : file.at)
+                    if (!at.host.isEmpty())
+                        ++counts[at.host];
+            }
+        };
+        count(m_files);
+        count(m_hostOnly);
+        chips.append(QVariantMap{{"id", QString()}, {"label", tr("All")}, {"count", int(m_files.size() + m_hostOnly.size())}, {"off", false},
+                                 {"tip", tr("Every model: here and on the hosts")}});
+        chips.append(QVariantMap{{"id", computerPlace()}, {"label", tr("This computer")}, {"count", int(here)}, {"off", false},
+                                 {"tip", tr("The model files in this computer's folders")}});
+        for (const HostPlace &host : std::as_const(hosts)) {
+            if (counts.value(host.name) <= 0)
+                continue;
+            const QString name = sandbox::printable(host.name);
+            const QString kind = host.kind == PlaceKind::Ssh ? tr("SSH host") : host.kind == PlaceKind::RunPod ? tr("RunPod") : tr("paired helper");
+            const QString date = host.fetchedAt.isValid() ? QLocale().toString(host.fetchedAt.toLocalTime(), QLocale::ShortFormat) : QString();
+            const QString tip = host.off ? tr("%1 (%2) is offline. Its list of %3 is shown.").arg(name, kind, date)
+                                         : tr("The model files on %1 (%2), as its list of %3 says").arg(name, kind, date);
+            chips.append(QVariantMap{{"id", hostPlace(host.name)}, {"label", name}, {"count", counts.value(host.name)}, {"off", host.off}, {"tip", tip}});
+        }
+    }
+    const bool changed = chips != m_chips;
+    m_chips = chips;
+    if (!m_place.isEmpty() && !chips.isEmpty()) {
+        const bool known = std::any_of(chips.begin(), chips.end(), [&](const QVariant &chip) { return chip.toMap().value("id").toString() == m_place; });
+        if (!known) { // a host gone from the providers: the choice goes with it
+            m_place.clear();
+            emit placeChanged();
+        }
+    }
+    if (changed)
+        emit placesChanged();
+}
+
 QString ModelBrowser::summary() const {
+    const QString place = effectivePlace();
     qint64 bytes = 0;
     QSet<QString> paths; // a file of two types is on the disk once
-    for (const BrowserFile &file : m_files)
-        if (!paths.contains(file.model.path)) {
-            paths.insert(file.model.path);
-            bytes += file.model.size;
-        }
-    return paths.isEmpty() ? QString() : tr("%n files", nullptr, int(paths.size())) + QStringLiteral(" · ") + ModelDownloads::sizeText(bytes);
+    if (place.isEmpty() || place == computerPlace())
+        for (const BrowserFile &file : m_files)
+            if (!paths.contains(file.model.path)) {
+                paths.insert(file.model.path);
+                bytes += file.model.size;
+            }
+    int count = int(paths.size());
+    // A host's chip counts that host's files, each with its size there.
+    if (!place.isEmpty() && place != computerPlace()) {
+        const QString host = place.mid(5);
+        for (const QList<BrowserFile> *files : {&m_files, &m_hostOnly})
+            for (const BrowserFile &file : *files)
+                for (const ModelAt &at : file.at)
+                    if (at.host == host) {
+                        ++count;
+                        bytes += at.size;
+                    }
+        return count == 0 ? QString() : tr("%n files", nullptr, count) + QStringLiteral(" · ") + ModelDownloads::sizeText(bytes);
+    }
+    QString text = count == 0 ? QString() : tr("%n files", nullptr, count) + QStringLiteral(" · ") + ModelDownloads::sizeText(bytes);
+    if (place.isEmpty() && !m_hostOnly.isEmpty())
+        text += (text.isEmpty() ? QString() : QStringLiteral(" · ")) + tr("%n only on hosts", nullptr, int(m_hostOnly.size()));
+    return text;
 }
 
 QString ModelBrowser::emptyText() const {
@@ -544,8 +751,14 @@ QString ModelBrowser::emptyText() const {
         return {};
     if (!m_known)
         return tr("Reading the model folders…");
-    if (m_files.isEmpty())
+    if (m_files.isEmpty() && m_hostOnly.isEmpty())
         return tr("No model files found in the model folders.");
+    if (m_query.trimmed().isEmpty()) {
+        const QString place = effectivePlace();
+        if (place == computerPlace())
+            return tr("No model files found in the model folders.");
+        return tr("Nothing listed at this place.");
+    }
     return tr("No model matches “%1”.").arg(m_query);
 }
 
@@ -567,7 +780,7 @@ QVariantMap ModelBrowser::rowAt(int index) const {
     if (index < 0 || index >= int(m_rows.rows().size()))
         return {};
     const BrowserRow &row = m_rows.rows()[size_t(index)];
-    return {{"group", row.group}, {"key", row.key}, {"open", row.open}};
+    return {{"group", row.group}, {"key", row.key}, {"open", row.open}, {"local", row.local}};
 }
 
 int ModelBrowser::firstFile() const {
@@ -577,8 +790,17 @@ int ModelBrowser::firstFile() const {
 }
 
 const BrowserFile *ModelBrowser::find(const QString &key) const {
-    const auto found = std::find_if(m_files.begin(), m_files.end(), [&key](const BrowserFile &file) { return file.key() == key; });
-    return found == m_files.end() ? nullptr : &*found;
+    for (const QList<BrowserFile> *files : {&m_files, &m_hostOnly}) {
+        const auto found = std::find_if(files->begin(), files->end(), [&key](const BrowserFile &file) { return file.key() == key; });
+        if (found != files->end())
+            return &*found;
+    }
+    return nullptr;
+}
+
+// Why a file that only hosts have takes no loader, with where it is.
+QString ModelBrowser::notHereText(const BrowserFile &file) const {
+    return tr("%1 is not on this computer, so no loader can take it. On: %2").arg(file.title, placesLine(file.at));
 }
 
 QVariantMap ModelBrowser::details(const QString &key) const {
@@ -586,11 +808,27 @@ QVariantMap ModelBrowser::details(const QString &key) const {
     if (!file)
         return {};
     const std::optional<PortType> type = PortType::parse(file->type);
-    const std::optional<FileLoader> loader = type ? loaderFor(*m_registry, *type, file->model.name) : std::nullopt;
+    const std::optional<FileLoader> loader = type && file->local ? loaderFor(*m_registry, *type, file->model.name) : std::nullopt;
+    // Where it is and how it was told (#848): only once a host has files, else the panel says what it said before.
+    QString on, matched;
+    if (!file->at.isEmpty()) {
+        on = tr("On: %1").arg(placesLine(file->at));
+        const auto has = [&](ModelAt::State state) {
+            return std::any_of(file->at.begin(), file->at.end(), [state](const ModelAt &at) { return at.state == state; });
+        };
+        if (has(ModelAt::Name) || has(ModelAt::Unverified))
+            matched = tr("Matched by name, and by size where both are known. No file was hashed for this.");
+        else if (has(ModelAt::Hash))
+            matched = tr("Matched by hash: the same file.");
+    }
     return {{"title", file->title},
             {"fullName", file->fullName},
             {"path", file->model.path},
-            {"folder", sandbox::printable(QFileInfo(file->model.path).absolutePath())},
+            {"folder", file->local ? sandbox::printable(QFileInfo(file->model.path).absolutePath()) : QString()},
+            {"local", file->local},
+            {"on", on},
+            {"matched", matched},
+            {"notHere", file->local ? QString() : notHereText(*file)},
             {"size", ModelDownloads::sizeText(file->model.size)},
             {"kind", file->kind},
             {"family", file->family},
@@ -612,6 +850,8 @@ QString ModelBrowser::add(const QString &key, qreal x, qreal y, bool *done) {
     if (!found)
         return tr("This file is not in the model library any more.");
     const BrowserFile file = *found; // a copy: the add makes nodes, and what follows an edit may read the library again
+    if (!file.local)
+        return notHereText(file);
     const std::optional<PortType> type = PortType::parse(file.type);
     const std::optional<FileLoader> loader = type ? loaderFor(*m_registry, *type, file.model.name) : std::nullopt;
     if (!loader)
@@ -625,6 +865,8 @@ QString ModelBrowser::add(const QString &key, qreal x, qreal y, bool *done) {
 }
 
 ModelBrowser::Drop ModelBrowser::dropFor(const BrowserFile &file, qreal x, qreal y) const {
+    if (!file.local)
+        return {Drop::Refuse, {}, {}, notHereText(file)};
     const QString node = m_canvas->nodeAt(x, y);
     const auto withNote = [&file](const QString &text) { return file.note.isEmpty() ? text : text + QStringLiteral(" · ") + file.note; };
     const std::optional<PortType> type = PortType::parse(file.type);
@@ -688,7 +930,7 @@ QVariantList ModelBrowser::targets(const QString &key) const {
     const BrowserFile *file = find(key);
     const QStringList selected = m_canvas->selectedIds();
     QVariantList out;
-    if (!file || selected.size() != 1)
+    if (!file || !file->local || selected.size() != 1)
         return out;
     for (const WidgetEdit::ModelInput &input : m_canvas->widgets()->modelInputs(selected.first()))
         if (m_canvas->widgets()->fileRefusal(selected.first(), input.name, file->type, file->model).isEmpty())
@@ -708,6 +950,8 @@ QString ModelBrowser::set(const QString &key, const QString &node, const QString
     if (!file)
         return tr("This file is not in the model library any more.");
     const BrowserFile chosen = *file; // a copy: what follows an edit may read the library again
+    if (!chosen.local)
+        return notHereText(chosen);
     const QString problem = m_canvas->widgets()->setListedFile(node, input, chosen.model);
     *done = problem.isEmpty();
     return *done ? warningOf(chosen) : sandbox::printable(problem);

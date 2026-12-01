@@ -425,10 +425,9 @@ void HostModelCache::settle(const ProviderInstance &instance, const HostModelLis
     m_settled += settled;
 }
 
-HostModelList HostModelCache::cached(const ProviderInstance &instance) const {
+HostModelList HostModelCache::readKept(const QString &path, const QString &host) const {
     HostModelList list;
-    list.host = instance.name;
-    const QString path = pathOf(instance);
+    list.host = host;
     const QFileInfo info(path);
     QMutexLocker lock(&m_parsedMutex);
     const auto kept = m_parsed.constFind(path); // the GUI asks often: the file is parsed again only when it changed
@@ -438,8 +437,29 @@ HostModelList HostModelCache::cached(const ProviderInstance &instance) const {
     if (!file.open(QIODevice::ReadOnly))
         return list;
     list = HostModelList::fromJson(QJsonDocument::fromJson(file.read(kMostListBytes)).object());
-    list.host = instance.name;
+    if (!host.isEmpty())
+        list.host = host;
     m_parsed.insert(path, {info.lastModified(), info.size(), list});
+    return list;
+}
+
+HostModelList HostModelCache::cached(const ProviderInstance &instance) const { return readKept(pathOf(instance), instance.name); }
+
+HostModelList HostModelCache::lastKept(const ProviderInstance &instance) const {
+    HostModelList list = cached(instance);
+    if (list.known() || instance.type != QLatin1String("runpod") || !instance.address.isEmpty())
+        return list;
+    // A pod that is not up has no address, and its list is kept under the address it had (its proxy address names the pod): the newest
+    // list of this host's name is what it last reported. A folder holds a few lists, one for each pod this instance ever ran.
+    const QString folder = m_folder.isEmpty() ? stateDir() + QStringLiteral("/host_models") : m_folder;
+    const QFileInfoList files = QDir(folder).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Time);
+    for (const QFileInfo &info : files) {
+        if (info.fileName().endsWith(QLatin1String(".unverified.json")))
+            continue;
+        const HostModelList found = readKept(info.filePath(), {});
+        if (found.host == instance.name && found.known())
+            return found;
+    }
     return list;
 }
 

@@ -1028,6 +1028,53 @@ private slots:
         QVERIFY(kept.unverified(instance()).isEmpty());
         QVERIFY(!cache.contains("sha256:" + QString(64, '6')));
     }
+
+    // #848: a RunPod instance with no pod up has no address, and its list is kept under the address its last pod had; the panel lists
+    // what it last reported, from the newest list of its name. Another instance's list, and a helper with no address, are never taken.
+    void aPodThatIsNotUpKeepsItsLastReport() {
+        HostModelCache kept(m_dir.filePath(QStringLiteral("pods"))); // a folder of its own: it counts the lists in it
+        const auto pod = [](const QString &name, const QString &address) {
+            ProviderInstance made;
+            made.name = name;
+            made.type = QStringLiteral("runpod");
+            made.address = address;
+            return made;
+        };
+        const ProviderInstance first = pod("pod", "https://aaaa-8765.proxy.runpod.net"), second = pod("pod", "https://bbbb-8765.proxy.runpod.net"),
+                               other = pod("elsewhere", "https://cccc-8765.proxy.runpod.net");
+        kept.record(first, reply(QJsonArray{entry("diffusion_models/old.gguf", 10, kHash)}));
+        kept.record(other, reply(QJsonArray{entry("diffusion_models/other.gguf", 11, kHash)}));
+        kept.record(second, reply(QJsonArray{entry("diffusion_models/new.gguf", 12, kHash)}));
+        // The first pod's list is the oldest on disk, the other instance's in the middle.
+        const QDir folder(m_dir.filePath(QStringLiteral("pods")));
+        const QStringList files = folder.entryList({QStringLiteral("*.json")}, QDir::Files);
+        QCOMPARE(files.size(), 3);
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        for (const QString &name : files) {
+            QFile file(folder.filePath(name));
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            const QByteArray text = file.readAll();
+            if (text.contains("old.gguf"))
+                QVERIFY(file.setFileTime(now.addSecs(-3600), QFileDevice::FileModificationTime));
+            else if (text.contains("other.gguf"))
+                QVERIFY(file.setFileTime(now.addSecs(-1800), QFileDevice::FileModificationTime));
+        }
+
+        const ProviderInstance down = pod("pod", QString());
+        QVERIFY(!kept.cached(down).known()); // no address, no file of its own
+        const HostModelList last = kept.lastKept(down);
+        QVERIFY(last.known());
+        QCOMPARE(last.host, QStringLiteral("pod"));
+        QCOMPARE(last.models.size(), 1);
+        QVERIFY(last.models.first().name.endsWith(".gguf"));
+        QVERIFY(!last.models.first().name.contains("other"));
+        // A pod that is up reads its own list, as cached does; a helper with no address and an instance never listed read nothing.
+        QCOMPARE(kept.lastKept(first).models.first().name, QStringLiteral("diffusion_models/old.gguf"));
+        ProviderInstance helper = down;
+        helper.type = QStringLiteral("fugue-helper");
+        QVERIFY(!kept.lastKept(helper).known());
+        QVERIFY(!kept.lastKept(pod("never", QString())).known());
+    }
 };
 
 QTEST_MAIN(TestHostModels)
