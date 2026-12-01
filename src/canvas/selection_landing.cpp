@@ -23,6 +23,7 @@ void SelectionLanding::setView(CanvasViewModel *view) {
     if (m_view)
         disconnect(m_view, nullptr, this, nullptr);
     m_view = view;
+    forgetResult();
     if (view)
         connect(view, &CanvasViewModel::canvasChanged, this, &SelectionLanding::viewReset);
     emit partsChanged();
@@ -35,10 +36,10 @@ void SelectionLanding::setSelection(MaskLayer *selection) {
         disconnect(m_selection, nullptr, this, nullptr);
     m_selection = selection;
     m_wasEmpty = !selection || selection->isEmpty();
-    ++m_edits;
+    edited();
     if (selection) {
         connect(selection, &MaskLayer::historyChanged, this, &SelectionLanding::selectionEdited);
-        connect(selection, &MaskLayer::rectangleChanged, this, [this] { ++m_edits; });
+        connect(selection, &MaskLayer::rectangleChanged, this, &SelectionLanding::edited);
         connect(selection, &MaskLayer::imageSizeChanged, this, &SelectionLanding::viewReset);
         connect(selection, &MaskLayer::strokingChanged, this, &SelectionLanding::settleLater);
     }
@@ -49,13 +50,27 @@ void SelectionLanding::setSelection(MaskLayer *selection) {
 void SelectionLanding::selectionEdited() {
     const bool empty = !m_selection || m_selection->isEmpty();
     if (!empty || !m_wasEmpty)
-        ++m_edits;
+        edited();
     m_wasEmpty = empty;
+}
+
+// The selection was changed by someone: what is shown is nobody's result any more.
+void SelectionLanding::edited() {
+    ++m_edits;
+    forgetResult();
+}
+
+void SelectionLanding::forgetResult() {
+    if (!m_shown)
+        return;
+    m_shown.reset();
+    emit resultChanged();
 }
 
 void SelectionLanding::viewReset() {
     if (m_request)
         m_request->viewReset = true;
+    forgetResult();
 }
 
 // Whether the person changed the selection since the request: not when the view emptied it and nothing new is there.
@@ -93,7 +108,21 @@ QString SelectionLanding::storeRoot() const {
     return m_view && !m_view->storeRoot().isEmpty() ? canvas::CanvasStore(m_view->storeRoot()).root() : canvas::CanvasStore::forSession().root();
 }
 
-void SelectionLanding::expect(const QString &run, const QString &mode) {
+namespace {
+// {x, y, width, height[, selection]} as the request carries it: nothing else, and an empty map when it has no size (the whole picture).
+QVariantMap areaOf(const QVariantMap &given) {
+    if (given.value(QStringLiteral("width")).toInt() <= 0 || given.value(QStringLiteral("height")).toInt() <= 0)
+        return {};
+    QVariantMap area;
+    for (const char *key : {"x", "y", "width", "height"})
+        area.insert(QLatin1String(key), given.value(QLatin1String(key)).toInt());
+    if (const QString hash = given.value(QStringLiteral("selection")).toString(); !hash.isEmpty())
+        area.insert(QStringLiteral("selection"), hash);
+    return area;
+}
+} // namespace
+
+void SelectionLanding::expect(const QString &run, const QString &mode, const QVariantMap &area) {
     forget();
     if (run.isEmpty() || !m_view || !m_selection || m_view->canvasId().isEmpty())
         return;
@@ -103,6 +132,7 @@ void SelectionLanding::expect(const QString &run, const QString &mode) {
     request.revision = m_view->revisionB();
     request.store = storeRoot();
     request.mode = mode;
+    request.area = areaOf(area);
     request.size = m_view->pictureSize();
     request.edits = m_edits;
     request.rectangle = m_selection->rectangle();
@@ -179,10 +209,16 @@ void SelectionLanding::settle() {
     if (!next)
         return forget(); // no such mode
     const bool moved = m_request->revision != m_view->head();
+    const QVariantMap lookedIn = m_request->area;
     forget(); // before the edit: what it leads to may ask for the next one
     const bool changed = *next != area.pixels();
     if (changed)
         m_selection->combine(found.value(), mode);
+    // After its own edit, which is no one else's: what is shown is this run's result, made in the area it looked in.
+    if (m_shown != lookedIn) {
+        m_shown = lookedIn;
+        emit resultChanged();
+    }
     const bool nothingLeft = changed && m_selection->isEmpty();
     emit landed(changed);
     if (nothingLeft)

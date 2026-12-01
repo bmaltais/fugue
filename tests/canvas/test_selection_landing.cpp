@@ -400,6 +400,102 @@ private slots:
         QCOMPARE(v.refused.size(), lands ? 0 : 1);
     }
 
+    // What the shown selection came from (#238 slice 2): a result made in an area, remembered after a landing (a changed one or not, its own
+    // edit no exception) until the selection is changed by anything else.
+    static QVariantMap area(int x = 10, int y = 10, int width = 60, int height = 60) {
+        return {{"x", x}, {"y", y}, {"width", width}, {"height", height}};
+    }
+    void aResultIsRememberedWithItsAreaUntilTheSelectionIsChanged_data() {
+        QTest::addColumn<QString>("change");
+        QTest::addColumn<bool>("unchanged"); // the result was what was selected already: nothing was done
+        QTest::newRow("nothing happens") << "" << false;
+        QTest::newRow("nothing happens, an unchanged result") << "" << true;
+        QTest::newRow("a stroke") << "stroke" << false;
+        QTest::newRow("a stroke, an unchanged result") << "stroke" << true;
+        QTest::newRow("a new rectangle") << "rectangle" << false;
+        QTest::newRow("a deselect") << "deselect" << false;
+        QTest::newRow("an undo") << "undo" << false;
+        QTest::newRow("another canvas") << "canvas" << false;
+        QTest::newRow("another size") << "size" << false;
+    }
+    void aResultIsRememberedWithItsAreaUntilTheSelectionIsChanged() {
+        QFETCH(QString, change);
+        QFETCH(bool, unchanged);
+        View v(m_rig->actions.get(), m_canvas);
+        QVERIFY(!v.landing.resultShown());
+        QVERIFY(v.landing.resultArea().isEmpty());
+        QSignalSpy told(&v.landing, &SelectionLanding::resultChanged);
+        if (unchanged)
+            paintColumns(v, 20, 60);
+        v.landing.expect("run", "replace", QVariantMap{{"x", 10}, {"y", 10}, {"width", 60}, {"height", 60}, {"selection", "sha256:a"}, {"other", 1}});
+        QVERIFY(!v.landing.resultShown()); // asked for, not here yet
+        made(columns(20, 60));
+        QCOMPARE(v.changed, unchanged ? 0 : 1);
+        QVERIFY(v.landing.resultShown());
+        QCOMPARE(v.landing.resultArea(), (QVariantMap{{"x", 10}, {"y", 10}, {"width", 60}, {"height", 60}, {"selection", "sha256:a"}}));
+        QCOMPARE(told.size(), 1);
+        bool kept = change.isEmpty();
+        if (change == "stroke") {
+            paintColumns(v, 80, 90);
+        } else if (change == "rectangle") {
+            v.selection.setRectangle(QRectF(70, 0, 10, kSide));
+        } else if (change == "deselect") {
+            v.selection.clear();
+        } else if (change == "undo") {
+            v.selection.undo();
+        } else if (change == "canvas") {
+            v.data.setCanvasId({});
+        } else if (change == "size") {
+            v.selection.setImageSize(QSize(kSide + 16, kSide));
+        }
+        QCOMPARE(v.landing.resultShown(), kept);
+        QCOMPARE(v.landing.resultArea().isEmpty(), !kept);
+        QCOMPARE(told.size(), kept ? 1 : 2);
+        QVERIFY(v.refused.isEmpty());
+    }
+
+    void theWholePictureAndAnAreaAreBothRememberedAndTheLastLandingWins() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("run", "replace"); // no area: the whole picture
+        made(columns(20, 60));
+        QVERIFY(v.landing.resultShown());
+        QVERIFY(v.landing.resultArea().isEmpty());
+        v.landing.expect("run", "replace", area());
+        made(columns(30, 50));
+        QCOMPARE(v.landing.resultArea(), area());
+        v.landing.expect("run", "add", area(0, 0, 0, 20)); // a rectangle with no width is no area
+        made(columns(60, 70));
+        QVERIFY(v.landing.resultShown() && v.landing.resultArea().isEmpty());
+        v.landing.expect("run", "add", area(5, 6, 7, 8));
+        made(columns(60, 70)); // what is selected already: nothing is done, and it is the result shown all the same
+        QCOMPARE(v.landing.resultArea(), area(5, 6, 7, 8));
+    }
+
+    // A run that is refused, cancelled or failed has made no selection: the one shown, and where it was made, stay. The next landing says where
+    // it was made, which the bar carried forward.
+    void aRefusedCancelledOrFailedRunLeavesWhatWasRemembered() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.landing.expect("first", "replace", area());
+        made(columns(20, 60), "first");
+        QCOMPARE(v.landing.resultArea(), area());
+        for (const QString status : {"cancelled", "failed"}) {
+            v.landing.expect("second", "replace", area(0, 0, 5, 5));
+            emit m_rig->actions->finished("second", status);
+            QCoreApplication::processEvents();
+            QCOMPARE(v.landing.resultArea(), area());
+        }
+        v.landing.expect("third", "replace", area(0, 0, 5, 5));
+        v.landing.setComparing(true);
+        made(columns(30, 50), "third");
+        QCOMPARE(v.refused.size(), 1);
+        QCOMPARE(v.landing.resultArea(), area());
+        v.landing.setComparing(false);
+        v.landing.expect("fourth", "replace", v.landing.resultArea()); // as the bar does: trying other words in the same area
+        made(columns(30, 50), "fourth");
+        QCOMPARE(v.landing.resultArea(), area());
+        QCOMPARE(v.landed, 2);
+    }
+
     // A selection taken away by the person is an edit, though nothing is left of it.
     void aDeselectSinceIsAnEdit() {
         View v(m_rig->actions.get(), m_canvas);

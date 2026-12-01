@@ -20,6 +20,13 @@
 //   Subtract or Intersect with nothing selected                              refused, in words
 //   otherwise                                                                lands
 //
+// What the shown selection came from (#238 slice 2): the person's own, or a result made in an area (a rectangle, with the hash of the painted
+// selection when there was one) or in the whole picture. A landing, changed or not, makes it the latter and remembers the area the request
+// carried; it holds until the selection is changed by anything else (a stroke, a new rectangle, a deselect, an undo, another canvas, another
+// size, the view emptied: whatever moves the count of changes). The landing's own edit is not one. A refused, cancelled or failed run leaves
+// what was remembered. The task bar reads it (`resultShown`, `resultArea`) so that trying other words looks again where the person pointed,
+// not in the result.
+//
 // What the view does itself is no edit: another canvas shown and this one again, or a picture read again, empties the selection, and an
 // empty one (or the rectangle that was there) is nobody's newer work, so Replace lands.
 // A landing is one undo step of the selection: Ctrl+Z gives back the area that was there, the rectangle itself when it was one
@@ -30,6 +37,7 @@
 #include <QPointer>
 #include <QRectF>
 #include <QSize>
+#include <QVariantMap>
 #include <QString>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -52,6 +60,10 @@ class SelectionLanding : public QObject {
     Q_PROPERTY(bool busy READ busy WRITE setBusy NOTIFY stateChanged FINAL)
     // A result is here and waits for `busy` to end.
     Q_PROPERTY(bool waiting READ waiting NOTIFY stateChanged FINAL)
+    // The selection shown is a select action's result (not the person's own), and the area it was made in: {x, y, width, height[, selection]}
+    // in canvas pixels, empty for the whole picture.
+    Q_PROPERTY(bool resultShown READ resultShown NOTIFY resultChanged FINAL)
+    Q_PROPERTY(QVariantMap resultArea READ resultArea NOTIFY resultChanged FINAL)
 
 public:
     explicit SelectionLanding(QObject *parent = nullptr) : QObject(parent) {}
@@ -67,16 +79,20 @@ public:
     bool busy() const { return m_busy; }
     void setBusy(bool on);
     bool waiting() const { return m_waiting; }
+    bool resultShown() const { return m_shown.has_value(); }
+    QVariantMap resultArea() const { return m_shown.value_or(QVariantMap()); }
 
     // The view asked for this run: what is shown now is what the result is for. `mode` is "replace", "add", "subtract" or "intersect".
+    // `area`: where the run looks, {x, y, width, height[, selection]} in canvas pixels; empty (or no width) is the whole picture.
     // An earlier request is forgotten.
-    Q_INVOKABLE void expect(const QString &run, const QString &mode);
+    Q_INVOKABLE void expect(const QString &run, const QString &mode, const QVariantMap &area = {});
     // Whatever is expected lands nothing (the view was closed).
     Q_INVOKABLE void forget();
 
 signals:
     void partsChanged();
     void stateChanged();
+    void resultChanged();
     // A result was put into the selection (`changed` false: it is what was selected already, nothing was done).
     void landed(bool changed);
     // Words for the person: why a result was not put in (`refused`), or what to know about one that was.
@@ -85,6 +101,7 @@ signals:
 private:
     struct Request {
         QString run, canvas, revision, store, mode, hash; // `hash`: the result, empty until the run ends ok
+        QVariantMap area; // where the run looks: empty is the whole picture
         QSize size;
         quint64 edits = 0;
         QRectF rectangle;
@@ -98,6 +115,8 @@ private:
     void refuse(const QString &words);
     void setWaiting(bool on);
     void selectionEdited();
+    void edited();
+    void forgetResult();
     void viewReset();
     bool editedSince() const;
     QString storeRoot() const;
@@ -110,6 +129,7 @@ private:
     bool m_waiting = false;
     bool m_wasEmpty = true;
     quint64 m_edits = 0; // how often the selection was changed
+    std::optional<QVariantMap> m_shown; // the selection shown is a result: made in this area (empty: the whole picture)
     std::optional<Request> m_request;
 };
 
