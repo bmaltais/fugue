@@ -43,12 +43,18 @@ QJsonObject result(const char *kind, const char *node, const QString &canvas, co
     return {{"event", kind}, {"node", node}, {"outputs", QJsonObject{{"canvas", QJsonObject{{"meta", meta}}}}}};
 }
 
+// The run reads the canvas's head as it is now (64 x 64, or 80 x 64 once Expand grew it).
 ActOutcome outcomeFor(const QString &canvas, const QString &growRevision = {}) {
     ActionGraph graph;
+    graph.region = "region";
+    graph.sources << "region";
     graph.writes << "write";
     graph.news << "new";
     ActPlan plan;
     plan.canvas = canvas;
+    plan.revision = head(canvas);
+    plan.width = growRevision.isEmpty() ? 64 : 80;
+    plan.height = 64;
     plan.grew = !growRevision.isEmpty();
     plan.growRevision = growRevision;
     return ActOutcome(graph, plan, "Fill");
@@ -60,17 +66,23 @@ MaskPaint filled(int width, int height) {
     return mask;
 }
 
-QJsonObject selected(const char *kind, const QString &hash, const QString &node = "select") {
-    return {{"event", kind}, {"node", node}, {"outputs", QJsonObject{{"selection", hash}}}};
+QJsonObject selected(const QString &canvas, const QString &hash, int size = 64, const QString &node = "select") {
+    const QJsonObject meta{{"canvas", canvas}, {"revision", head(canvas)}};
+    return {{"event", "node.done"}, {"node", node}, {"outputs", QJsonObject{{"canvas", QJsonObject{{"meta", meta}}}, {"selection", hash}, {"width", size}, {"height", size}}}};
 }
 
-// A select action whose words go to `find` (which may be a group) and are read by `segment`.
-ActOutcome selects(const QString &words) {
+// A select action on `canvas` whose words go to `find` (which may be a group) and are read by `segment`.
+ActOutcome selects(const QString &words, const QString &canvas = {}) {
     ActionGraph graph;
+    graph.region = "region";
+    graph.sources << "region";
     graph.selects << "select";
     graph.words << "find";
     graph.afterWords = {"segment", "select"};
     ActPlan plan;
+    plan.canvas = canvas;
+    plan.revision = canvas.isEmpty() ? QString() : head(canvas);
+    plan.width = plan.height = 64;
     plan.words = words;
     return ActOutcome(graph, plan, "Select");
 }
@@ -132,28 +144,54 @@ private slots:
 
     // A select action (#238): an ok run ends with the hash its Canvas Select stored.
     void anOkSelectEndsWithItsSelection() {
-        const QString hash = CanvasStore::forSession().storeSelection(filled(16, 16)).value();
-        ActOutcome outcome = selects("mug");
-        outcome.note("r", selected("node.done", hash));
-        outcome.note("r", selected("node.done", "sha256:" + QString(64, 'e'), "other")); // not this action's node
+        const QString canvas = makeCanvas(), hash = CanvasStore::forSession().storeSelection(filled(64, 64)).value();
+        ActOutcome outcome = selects("mug", canvas);
+        outcome.note("r", selected(canvas, hash));
+        outcome.note("r", selected(canvas, "sha256:" + QString(64, 'e'), 64, "other")); // not this action's node
         const ActOutcome::RunEnd end = outcome.endRun("r", "ok");
         QVERIFY(!end.error);
         QCOMPARE(end.selection, hash);
-        // A frozen Select stores nothing: one still there is the answer, one that is gone is an error, as no answer at all is.
-        outcome.note("frozen", selected("node.cached", hash));
-        QCOMPARE(outcome.endRun("frozen", "ok").selection, hash);
-        outcome.note("gone", selected("node.cached", "sha256:" + QString(64, 'd')));
-        const ActOutcome::RunEnd gone = outcome.endRun("gone", "ok");
-        QVERIFY(gone.selection.isEmpty());
-        QCOMPARE(gone.error->code, QString("canvas_not_found"));
-        QVERIFY(outcome.endRun("silent", "ok").error);
+        QVERIFY(outcome.endRun("silent", "ok").error); // no answer at all
         // A run that did not end ok has none.
-        outcome.note("stopped", selected("node.done", hash));
+        outcome.note("stopped", selected(canvas, hash));
         QVERIFY(outcome.endRun("stopped", "cancelled").selection.isEmpty());
         // Another action's run says nothing of a selection.
-        ActOutcome fill = outcomeFor(makeCanvas());
-        fill.note("r", selected("node.done", hash));
+        ActOutcome fill = outcomeFor(canvas);
+        fill.note("r", selected(canvas, hash));
         QVERIFY(fill.endRun("r", "ok").selection.isEmpty());
+    }
+
+    // What the run answered is checked: the canvas, the revision, the size, one selection, and that it is stored whole.
+    void aSelectOfSomethingElseIsNotAResult() {
+        CanvasStore store = CanvasStore::forSession();
+        const QString canvas = makeCanvas(), other = makeCanvas(), hash = store.storeSelection(filled(64, 64)).value();
+        const auto ends = [&](const QJsonObject &event) {
+            ActOutcome outcome = selects("mug", canvas);
+            outcome.note("r", event);
+            const ActOutcome::RunEnd end = outcome.endRun("r", "ok");
+            return end.selection.isEmpty() && end.error ? end.error->code : QString("accepted");
+        };
+        QCOMPARE(ends(selected(canvas, hash)), QString("accepted"));
+        QCOMPARE(ends(selected(other, hash)), QString("action_invalid"));
+        const QJsonObject before = selected(canvas, hash);
+        const QString moved = land(canvas); // the plan is of the new head now
+        QCOMPARE(ends(before), QString("action_invalid"));
+        QCOMPARE(ends(selected(canvas, hash)), QString("accepted"));
+        QVERIFY(!moved.isEmpty());
+        QCOMPARE(ends(selected(canvas, hash, 32)), QString("action_invalid"));
+        QCOMPARE(ends(selected(canvas, store.storeSelection(filled(32, 64)).value())), QString("action_invalid")); // a stored one of another size
+        QCOMPARE(ends(selected(canvas, "sha256:" + QString(64, 'd'))), QString("canvas_not_found"));
+        QJsonObject two = selected(canvas, hash);
+        QJsonObject outputs = two.value("outputs").toObject();
+        outputs.insert("canvas", QJsonArray{outputs.value("canvas"), outputs.value("canvas")});
+        outputs.insert("selection", QJsonArray{hash, hash});
+        two.insert("outputs", outputs);
+        QCOMPARE(ends(two), QString("node_failed"));
+        // Read by a Region of another canvas, whatever the Select says.
+        ActOutcome outcome = selects("mug", canvas);
+        outcome.note("r", result("node.done", "region", other, head(other)));
+        outcome.note("r", selected(canvas, hash));
+        QCOMPARE(outcome.endRun("r", "ok").error->code, QString("action_invalid"));
     }
 
     void aSelectThatFoundNothingSaysSoInPlainWords_data() {
@@ -176,6 +214,8 @@ private slots:
         QTest::newRow("the words' own node") << "mug" << "find" << "node_failed" << nothing << nothing;
         QTest::newRow("no words") << "" << "segment" << "node_failed" << nothing << nothing;
         QTest::newRow("another failure") << "mug" << "segment" << "node_failed" << "It broke. (model_invalid)" << "It broke. (model_invalid)";
+        QTest::newRow("the code named in another error's words") << "mug" << "segment" << "node_failed" << "Not a (prompt_missing) at all. (model_invalid)"
+                                                                 << "Not a (prompt_missing) at all. (model_invalid)";
     }
     void aSelectThatFoundNothingSaysSoInPlainWords() {
         QFETCH(QString, words);
@@ -201,6 +241,68 @@ private slots:
         error.node = "segment";
         outcome.note("r", {{"event", "node.error"}, {"error", error.toJson()}});
         QCOMPARE(outcome.endRun("r", "failed").error->message, error.message);
+    }
+
+    // The second guard of "the shown canvas is the run's": what the run answered is of another canvas, revision or size, so nothing of it
+    // counts, whatever got the workflow that far.
+    void aRunThatWorkedElsewhereIsNotAResult_data() {
+        QTest::addColumn<QString>("node");
+        QTest::addColumn<QString>("what");
+        for (const char *what : {"canvas", "revision", "a list"})
+            QTest::newRow(qPrintable(QString("Region: ") + what)) << "region" << what;
+        for (const char *what : {"canvas", "revision", "size", "a list"})
+            QTest::newRow(qPrintable(QString("Write: ") + what)) << "write" << what;
+        for (const char *what : {"the shown canvas", "no canvas"})
+            QTest::newRow(qPrintable(QString("New: ") + what)) << "new" << what;
+    }
+    void aRunThatWorkedElsewhereIsNotAResult() {
+        QFETCH(QString, node);
+        QFETCH(QString, what);
+        const QString canvas = makeCanvas(), other = makeCanvas(), before = head(canvas);
+        ActOutcome outcome = outcomeFor(canvas);
+        QString landedCanvas = canvas, landed = node == "write" ? land(canvas) : before;
+        if (what == "canvas") {
+            landedCanvas = other;
+            landed = head(other);
+        } else if (what == "revision") {
+            landed = node == "write" ? "sha256:" + QString(64, '1') : land(canvas);
+        } else if (what == "size") {
+            landed = grow(canvas);
+        } else if (what == "no canvas") {
+            landedCanvas = "canvas-000000000000";
+        }
+        QJsonObject event = result("node.done", qPrintable(node), landedCanvas, landed);
+        if (what == "a list") {
+            const QJsonValue good = event.value("outputs").toObject().value("canvas");
+            const QJsonValue bad = result("node.done", qPrintable(node), other, head(other)).value("outputs").toObject().value("canvas");
+            event.insert("outputs", QJsonObject{{"canvas", QJsonArray{good, bad}}});
+        }
+        outcome.note("r", event);
+        const ActOutcome::RunEnd end = outcome.endRun("r", "ok");
+        QVERIFY(end.error);
+        QCOMPARE(end.error->code, QString(node == "write" && what == "revision" ? "canvas_not_found" : "action_invalid"));
+        QVERIFY(end.made.isEmpty());
+    }
+
+    // A cached Write of another canvas is not placed there again.
+    void aCachedWriteOfAnotherCanvasIsNotPlaced() {
+        const QString canvas = makeCanvas(), other = makeCanvas(), before = head(other), landed = land(other);
+        QVERIFY(CanvasStore::forSession().undo(other, landed)->moved);
+        ActOutcome outcome = outcomeFor(canvas);
+        QCOMPARE(outcome.note("r", result("node.cached", "write", other, landed)), QString());
+        QCOMPARE(outcome.endRun("r", "ok").error->code, QString("action_invalid"));
+        QCOMPARE(head(other), before);
+    }
+
+    // A Write over a list of pictures lands one layer each; all of them are of the shown canvas.
+    void aWriteOverAListIsFine() {
+        const QString canvas = makeCanvas();
+        ActOutcome outcome = outcomeFor(canvas);
+        const QJsonValue one = result("node.done", "write", canvas, land(canvas)).value("outputs").toObject().value("canvas");
+        const QString last = land(canvas);
+        const QJsonValue two = result("node.done", "write", canvas, last).value("outputs").toObject().value("canvas");
+        QCOMPARE(outcome.note("r", {{"event", "node.done"}, {"node", "write"}, {"outputs", QJsonObject{{"canvas", QJsonArray{one, two}}}}}), last);
+        QVERIFY(!outcome.endRun("r", "ok").error);
     }
 
     void aFailedExpandTakesItsGrowthBack() {

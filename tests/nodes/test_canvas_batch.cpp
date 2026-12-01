@@ -272,7 +272,7 @@ private slots:
         QVERIFY(!refused);
         QCOMPARE(refused.error().message, QString("Fill makes a selection, so it cannot run over a folder."));
         BatchSpec direct = spec("in8", "out8"); // however the action got there
-        direct.action.graph.selects << "write";
+        direct.action.graph.selects << "write"; // a graph that says it selects
         QCOMPARE(runBatch(direct, writes()).error().code, QString("action_invalid"));
         QCOMPARE(m_runs, 0);
         QCOMPARE(loadBatchAction("nonesuch", {}, m_registry).error().code, QString("file_not_found"));

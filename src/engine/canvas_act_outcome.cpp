@@ -16,7 +16,7 @@ namespace {
 
 // A pack node's own code: the engine reports it as node_failed with the code after the message (command_node.cpp, reportedError).
 bool reported(const Error &error, QLatin1String code) {
-    return error.code == code || (error.code == QLatin1String("node_failed") && error.message.contains(QStringLiteral(" (%1)").arg(code)));
+    return error.code == code || (error.code == QLatin1String("node_failed") && error.message.endsWith(QStringLiteral(" (%1)").arg(code)));
 }
 
 // Words that are not Fugue's, for a sentence: no control characters, one line, at most 60 characters.
@@ -61,7 +61,7 @@ Error failureOf(const Errors &errors, const QString &actionName) {
 }
 
 ActOutcome::ActOutcome(const ActionGraph &graph, const ActPlan &plan, const QString &actionName)
-    : m_graph(graph), m_words(plan.words), m_actionName(actionName) {
+    : m_graph(graph), m_canvas(plan.canvas), m_revision(plan.revision), m_width(plan.width), m_height(plan.height), m_words(plan.words), m_actionName(actionName) {
     m_growth.canvas = plan.canvas;
     m_growth.grew = plan.grew;
     m_growth.growRevision = plan.growRevision;
@@ -72,17 +72,27 @@ QString ActOutcome::note(const QString &run, const QJsonObject &event) {
     if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
         const QString node = event.value("node").toString();
         const bool cached = kind == QLatin1String("node.cached");
-        const QJsonObject meta = event.value("outputs").toObject().value("canvas").toObject().value("meta").toObject();
-        const QString canvas = meta.value("canvas").toString();
-        if (m_graph.selects.contains(node))
-            m_selected.insert(run, {cached, event.value("outputs").toObject().value("selection").toString()});
-        if (!cached && m_graph.news.contains(node) && !canvas.isEmpty())
-            m_made[run] << canvas;
-        if (m_graph.writes.contains(node)) {
-            const QString revision = meta.value("revision").toString();
-            m_writes[run] << Written{cached, canvas, revision};
-            return revision;
+        // One handle, or one for each item of a node that ran over a list.
+        const QJsonValue answered = event.value("outputs").toObject().value("canvas");
+        QString landed;
+        for (const QJsonValue &each : answered.isArray() ? answered.toArray() : QJsonArray{answered}) {
+            const QJsonObject meta = each.toObject().value("meta").toObject();
+            const QString canvas = meta.value("canvas").toString(), revision = meta.value("revision").toString();
+            if (m_graph.sources.contains(node) && !each.isUndefined() && (canvas != m_canvas || revision != m_revision))
+                m_readElsewhere.insert(run);
+            if (!cached && m_graph.news.contains(node) && !canvas.isEmpty())
+                m_made[run] << canvas;
+            if (m_graph.selects.contains(node)) {
+                const QJsonObject outputs = event.value("outputs").toObject();
+                m_selected[run] << Selected{canvas, revision, outputs.value("selection").toString(), outputs.value("width").toInt(), outputs.value("height").toInt()};
+            }
+            if (m_graph.writes.contains(node)) {
+                m_writes[run] << Written{cached && !answered.isArray(), canvas, revision};
+                if (canvas == m_canvas)
+                    landed = revision;
+            }
         }
+        return landed;
     } else if (kind == QLatin1String("node.error")) {
         m_errors[run] << Error::fromJson(event.value("error").toObject());
     } else if (kind == QLatin1String("run.done")) {
@@ -92,11 +102,35 @@ QString ActOutcome::note(const QString &run, const QJsonObject &event) {
     return {};
 }
 
+std::optional<Error> ActOutcome::elsewhere(const QString &run, const QList<Written> &writes, const QStringList &made) const {
+    const CanvasStore store = CanvasStore::forSession();
+    bool other = m_readElsewhere.contains(run);
+    for (const Written &write : writes) {
+        other = other || write.canvas != m_canvas;
+        if (other || write.revision.isEmpty())
+            continue;
+        const Result<Shown> landed = shownOf(m_canvas, write.revision);
+        if (!landed)
+            return failureOf(landed.errors(), m_actionName);
+        other = landed->width != m_width || landed->height != m_height;
+    }
+    for (const QString &canvas : made)
+        other = other || canvas == m_canvas || !store.info(canvas);
+    if (!other)
+        return std::nullopt;
+    return notTheShown();
+}
+
+Error ActOutcome::notTheShown() const {
+    return makeError(QStringLiteral("action_invalid"), QCoreApplication::translate("CanvasActions", "%1 did not work on the canvas that was shown, so its result is not used.").arg(m_actionName),
+                     QStringLiteral("Its workflow reads or writes another canvas: Edit workflow to fix it."));
+}
+
 ActOutcome::RunEnd ActOutcome::endRun(const QString &run, const QString &status, const Errors &errors) {
     const QList<Written> writes = m_writes.take(run);
     const QStringList made = m_made.take(run);
+    const QList<Selected> selected = m_selected.take(run);
     const Errors seen = m_errors.take(run) + errors;
-    const Selected selected = m_selected.take(run);
     RunEnd end;
     if (status != QLatin1String("ok")) {
         if (m_firstNotOk.isEmpty())
@@ -105,15 +139,22 @@ ActOutcome::RunEnd ActOutcome::endRun(const QString &run, const QString &status,
             end.error = nothingSelected(seen, m_graph, m_words).value_or(failureOf(seen, m_actionName));
         return end;
     }
+    if ((end.error = elsewhere(run, writes, made)))
+        return end;
     end.made = made;
     if (m_graph.makesSelection()) {
-        Errors gone; // a frozen Canvas Select stores nothing: its selection may not be there any more
-        if (selected.cached)
-            gone = CanvasStore::forSession().selection(selected.hash).errors();
-        if (!isSha256(selected.hash) || hasErrors(gone))
-            end.error = failureOf(gone, m_actionName);
+        if (selected.size() != 1 || !isSha256(selected.first().hash)) {
+            end.error = failureOf({}, m_actionName); // it answered nothing, or one for each item of a list
+            return end;
+        }
+        const Selected &one = selected.first();
+        const Result<mask::MaskPaint> stored = CanvasStore::forSession().selection(one.hash); // whole: every tile is read and hashed
+        if (!stored)
+            end.error = failureOf(stored.errors(), m_actionName);
+        else if (one.canvas != m_canvas || one.revision != m_revision || one.width != m_width || one.height != m_height || stored->width() != m_width || stored->height() != m_height)
+            end.error = notTheShown();
         else
-            end.selection = selected.hash;
+            end.selection = one.hash;
     }
     for (const Written &write : writes) {
         if (!write.cached || write.revision.isEmpty())

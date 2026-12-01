@@ -294,6 +294,11 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         if (const std::optional<Error> why = request.beforeChange())
             return *why;
 
+    for (const NodeSet &set : request.nodeSets)
+        if (belongsToRun(entry.graph, entry.document, {set.node, set.input}))
+            return refused(QCoreApplication::translate("CanvasActions", "%1 cannot be set: the canvas and the selection %2 runs on fill it in.")
+                               .arg(set.node + QLatin1Char('.') + set.input, action.name),
+                           QStringLiteral("Give --rect or --selection, and the canvas as the command's first word."));
     ActionBinding binding;
     binding.canvas = request.canvas;
     binding.revision = shown->revision;

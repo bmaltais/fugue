@@ -18,9 +18,14 @@
 // top-level node's input (or a group instance's exposed input) of the role's type, not linked, all targets of one input
 // of one type. Fugue never guesses a binding when it runs an action.
 //
+// The shown canvas is the run's, not the file's: no input of the block (and no --set, planAct) sets a Region's canvas, revision
+// or selection, the selection Region's rectangle, or the canvas of a Write or Select (belongsToRun); a Region or sink is not frozen; a
+// Write, New or Select is not inside a group; no group of the workflow takes a canvas node's id. bindAction puts the shown canvas in last, and
+// ActOutcome checks what the run answered (canvas_act_outcome.h).
+//
 // A select action (#238) ends in one Canvas Select instead: its result is a stored selection and the canvas is not changed.
-// It has exactly one, at the top level, under the rule of the Writes, and no Canvas Write or Canvas New anywhere, groups
-// included; it does not grow the canvas (`selection` is not bounds).
+// It has exactly one, at the top level, under the rules of the Writes, and no Canvas Write or Canvas New; it does not grow the
+// canvas (`selection` is not bounds).
 //
 // The binding (design 1.3, 5): the selection's Region gets the canvas, the full hash of the head that was shown, the
 // rectangle (or a stored selection's hash and its bounds), and the router's padding and scale; a Region with a blank
@@ -87,6 +92,7 @@ struct ActionGraph {
     QStringList regions; // every top-level Canvas Region
     QStringList writes;  // every top-level Canvas Write
     QStringList news;    // every top-level Canvas New: the action's result is a new canvas, not a layer
+    QStringList sources; // the Regions that read the shown canvas: the selection's, and those with a blank canvas
     QStringList selects; // the one top-level Canvas Select of a select action, else empty
     // Of a select action: the nodes the prompt goes to, and every top-level node that reads them, however far down. What says that
     // nothing was found for the words (a Segment that got no box) comes from one of these (canvas_act_outcome.h).
@@ -95,6 +101,10 @@ struct ActionGraph {
 
     bool makesSelection() const { return !selects.isEmpty(); }
 };
+
+// Whether `target` (a node's input, or a group instance's exposed one, however deep) is one the run puts the shown canvas and
+// the selection in.
+bool belongsToRun(const ActionGraph &graph, const Document &document, const PortRef &target);
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry);
 

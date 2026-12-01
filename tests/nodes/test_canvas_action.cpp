@@ -2,6 +2,7 @@
 // built-in node types, and bound into the run's copy of the workflow. Pure: no window, no store, no run. The bundled
 // Generative fill action (share/actions/generative-fill.fugue) is checked and bound here too.
 
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -302,6 +303,128 @@ private slots:
         QVERIFY(!graph.error().hint.isEmpty());
     }
 
+    // The canvas, the revision and the selection are the run's: no input of the block reaches them, under any name or through any
+    // group, and what would answer for another canvas (a frozen node, a sink in a group, a group with a canvas node's id) is refused.
+    void whatTheRunFillsInCannotBeSetByTheFile_data() {
+        QTest::addColumn<QJsonObject>("workflow");
+        QTest::addColumn<QString>("words");
+        const QJsonObject base = fillWorkflow();
+        const QJsonObject other = withNode(base, "other", QJsonObject{{"type", "fugue/canvas-region"}, {"version", "1.2.0"}, {"inputs", QJsonObject{{"canvas", "else"}}}});
+        const auto taking = [](const QJsonObject &workflow, const QJsonArray &targets, const QJsonObject &fields = {{"name", "harmless"}, {"label", "Style"}}) {
+            QJsonObject input = fields;
+            input.insert("targets", targets);
+            return withAction(workflow, [&](QJsonObject &a) { a.insert("inputs", QJsonArray{input}); });
+        };
+        for (const char *port : {"canvas", "revision", "selection", "x", "y", "width", "height"})
+            QTest::newRow(port) << taking(base, {QString("region.") + port}) << "fill in";
+        QTest::newRow("with a default") << taking(base, {"region.canvas"}, {{"name", "n"}, {"default", "canvas-b"}}) << "fill in";
+        QTest::newRow("as the prompt") << taking(base, {"region.canvas"}, {{"role", "prompt"}}) << "fill in";
+        QTest::newRow("as the layer") << taking(base, {"region.selection"}, {{"role", "layer"}}) << "fill in";
+        QTest::newRow("as the seed") << taking(base, {"region.x"}, {{"role", "seed"}}) << "fill in";
+        QTest::newRow("a choice's numbers") << taking(base, {"region.width"}, {{"name", "n"}, {"choices", QJsonArray{"A"}}, {"choice_values", QJsonArray{1}}, {"default", "A"}}) << "fill in";
+        QTest::newRow("among other targets") << taking(base, {"encode.prompt", "region.revision"}, {{"role", "prompt"}}) << "fill in";
+        for (const char *port : {"canvas", "revision", "selection"})
+            QTest::newRow(qPrintable(QString("another Region's ") + port)) << taking(other, {QString("other.") + port}) << "fill in";
+        // A group that exposes a Region's canvas as "style", also second among its targets and two groups down.
+        const QJsonObject region{{"type", "fugue/canvas-region"}, {"version", "1.2.0"}, {"inputs", QJsonObject{}}};
+        const QJsonObject text{{"type", "fugue/text"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}};
+        const auto exposing = [](const QJsonObject &nodes, const QJsonArray &targets) {
+            return QJsonObject{{"version", "1.0.0"}, {"name", "Look"}, {"inputs", QJsonArray{QJsonObject{{"name", "style"}, {"targets", targets}}}}, {"outputs", QJsonArray{}}, {"nodes", nodes}};
+        };
+        QJsonObject grouped = base;
+        grouped.insert("groups", QJsonObject{{"local/look", exposing({{"r", region}, {"t", text}}, {"t.text", "r.canvas"})},
+                                             {"local/outer", exposing({{"in", QJsonObject{{"type", "local/look"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}}}, {"in.style"})}});
+        QTest::newRow("through a group") << taking(withNode(grouped, "g", QJsonObject{{"type", "local/look"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}), {"g.style"}) << "fill in";
+        QTest::newRow("through two groups") << taking(withNode(grouped, "g", QJsonObject{{"type", "local/outer"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}), {"g.style"}) << "fill in";
+        const auto frozen = [&](const QString &node) {
+            QJsonObject json = base.value("graph").toObject().value("nodes").toObject().value(node).toObject();
+            json.insert("frozen", "sha256:" + QString(64, 'f'));
+            return withNode(base, node, json);
+        };
+        QTest::newRow("a frozen Region") << frozen("region") << "is frozen";
+        QTest::newRow("a frozen Write") << frozen("write") << "is frozen";
+        const QJsonObject write{{"type", "fugue/canvas-write"}, {"version", "1.3.0"}, {"inputs", QJsonObject{}}};
+        QJsonObject hidden = base;
+        hidden.insert("groups", QJsonObject{{"local/w", exposing({{"r", region}, {"w", write}}, {"r.canvas"})}});
+        QTest::newRow("a Write in a group") << withNode(hidden, "g", QJsonObject{{"type", "local/w"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}) << "inside the group Look";
+        for (const char *type : {"fugue/canvas-region", "fugue/canvas-write", "fugue/canvas-new"}) {
+            QJsonObject shadowed = base;
+            shadowed.insert("groups", QJsonObject{{type, exposing({{"t", text}}, {"t.text"})}});
+            QTest::newRow(qPrintable(QString("a group called ") + type)) << shadowed << "the id of the built-in node";
+        }
+        // A select action is under the same rules.
+        const QJsonObject select = selectWorkflow();
+        QTest::newRow("a select's canvas") << taking(select, {"region.canvas"}) << "fill in";
+        QTest::newRow("a select's revision") << taking(select, {"region.revision"}, {{"role", "prompt"}}) << "fill in";
+        QJsonObject frozenSelect = select.value("graph").toObject().value("nodes").toObject().value("select").toObject();
+        frozenSelect.insert("frozen", "sha256:" + QString(64, 'f'));
+        QTest::newRow("a frozen Select") << withNode(select, "select", frozenSelect) << "is frozen";
+        QJsonObject shadowedSelect = select;
+        shadowedSelect.insert("groups", QJsonObject{{"fugue/canvas-select", exposing({{"t", text}}, {"t.text"})}});
+        QTest::newRow("a group called fugue/canvas-select") << shadowedSelect << "the id of the built-in node";
+        // A Region whose canvas comes over a link reads whatever the link brings.
+        const QJsonObject linked{{"type", "fugue/canvas-region"}, {"version", "1.2.0"}, {"inputs", QJsonObject{{"canvas", QJsonObject{{"from", "named.text"}}}}}};
+        QTest::newRow("a Write of a Region with a linked canvas")
+            << withNode(withNode(withNode(base, "named", text), "other", linked), "write",
+                        QJsonObject{{"type", "fugue/canvas-write"}, {"version", "1.3.0"}, {"inputs", QJsonObject{{"canvas", QJsonObject{{"from", "other.canvas"}}}}}})
+            << "writes to another canvas";
+    }
+    void whatTheRunFillsInCannotBeSetByTheFile() {
+        QFETCH(QJsonObject, workflow);
+        QFETCH(QString, words);
+        const Result<ActionGraph> graph = check(workflow);
+        QVERIFY(!graph);
+        QCOMPARE(graph.error().code, QStringLiteral("action_invalid"));
+        QStringList said;
+        for (const Error &error : graph.errors())
+            said << error.message;
+        QVERIFY2(said.join('\n').contains(words), qPrintable(said.join('\n')));
+    }
+
+    // Every action Fugue ships stays one.
+    void everyBundledAndTemplateActionFitsItsGraph() {
+        QStringList files{kBundled};
+        const QDir templates(fugueSourceDir() + QStringLiteral("/templates"));
+        for (const QString &id : templates.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            files << templates.filePath(id + QStringLiteral("/workflow.fugue"));
+        int actions = 0;
+        for (const QString &file : std::as_const(files)) {
+            const Result<Document> document = Document::loadFile(file);
+            if (!document || !document->extra.contains("action"))
+                continue;
+            Result<std::optional<Action>> action = actionOf(*document);
+            QVERIFY2(action, qPrintable(file + ": " + firstMessage(action.errors())));
+            // Inputs of a pack that is not here wait for it, as in collectActions.
+            (*action)->inputs.removeIf([&](const ActionInput &input) {
+                return std::any_of(input.targets.cbegin(), input.targets.cend(), [&](const PortRef &t) {
+                    const QString type = document->graph.nodes.value(t.node).type;
+                    return !document->groups.contains(type) && !m_registry.nodeType(type);
+                });
+            });
+            const Result<ActionGraph> graph = checkAction(**action, *document, m_registry);
+            QVERIFY2(graph, qPrintable(file + ": " + firstMessage(graph.errors())));
+            ++actions;
+        }
+        QCOMPARE(actions, 9);
+    }
+
+    // Were an input to name them all the same (a graph that was not checked), the shown canvas still goes in last.
+    void theShownCanvasGoesInLast() {
+        const Document document = load(withAction(fillWorkflow(), [](QJsonObject &a) {
+            a.insert("inputs", QJsonArray{QJsonObject{{"name", "c"}, {"targets", QJsonArray{"region.canvas"}}, {"default", "canvas-b"}},
+                                          QJsonObject{{"name", "r"}, {"targets", QJsonArray{"region.revision"}}, {"default", "other"}},
+                                          QJsonObject{{"name", "x"}, {"targets", QJsonArray{"region.x"}}, {"default", 900}},
+                                          QJsonObject{{"name", "s"}, {"targets", QJsonArray{"region.selection"}}, {"default", "sha256:b"}}});
+        }));
+        const ActionGraph graph = check(fillWorkflow()).value();
+        const ActionBinding binding{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {}, {}};
+        const Node region = bindAction(document, **actionOf(document), graph, binding)->graph.nodes.value("region");
+        QCOMPARE(region.inputs.value("canvas").literal(), QJsonValue("c1"));
+        QCOMPARE(region.inputs.value("revision").literal(), QJsonValue(binding.revision));
+        QCOMPARE(region.inputs.value("x").literal(), QJsonValue(1));
+        QVERIFY(!region.inputs.contains("selection"));
+    }
+
     // A Region whose canvas comes over a link reads whatever the link brings, so a sink of it is not of the shown canvas.
     void aSinkOfARegionWithALinkedCanvasIsOfAnotherCanvas() {
         const QJsonObject linked{{"type", "fugue/canvas-region"}, {"version", "1.4.0"},
@@ -339,10 +462,10 @@ private slots:
         QTest::newRow("two selects") << withNode(base, "again", selectFrom("region")) << "2 Canvas Selects";
         QTest::newRow("with a Write") << withNode(base, "write", kWriteOfRegion) << "both makes a selection and changes a canvas";
         QTest::newRow("with a New") << withNode(base, "new", kNew) << "both makes a selection and changes a canvas";
-        QTest::newRow("a Write inside a group") << withGroup(base, "local/inner", {{"w", kWriteOfRegion}}) << "both makes a selection and changes a canvas";
+        QTest::newRow("a Write inside a group") << withGroup(base, "local/inner", {{"w", kWriteOfRegion}}) << "Canvas Write is inside the group local/inner";
         QTest::newRow("a New two groups down") << withGroup(withGroup(base, "local/deep", {{"n", kNew}}), "local/outer",
                                                             {{"d", QJsonObject{{"type", "local/deep"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}}}})
-                                               << "both makes a selection and changes a canvas";
+                                               << "Canvas New is inside the group local/deep";
         QTest::newRow("a Select inside a group") << withGroup(withNode(base, "select", {}), "local/inner", {{"s", selectFrom("region")}}) << "inside the group local/inner";
         QTest::newRow("a hidden Select in a fill") << withGroup(fillWorkflow(), "local/inner", {{"s", selectFrom("region")}}) << "inside the group local/inner";
         QTest::newRow("bounds") << withAction(base, [](QJsonObject &a) { a.insert("selection", "bounds"); }) << "cannot grow the canvas";
@@ -371,7 +494,7 @@ private slots:
         const QJsonObject pair = withGroup(withGroup(selectWorkflow(), "local/a", {{"b", instance("local/b")}, {"w", kWriteOfRegion}}), "local/b", {{"a", instance("local/a")}});
         const Result<ActionGraph> mixed = check(pair);
         QVERIFY(!mixed);
-        QVERIFY(mixed.error().message.contains("both makes a selection"));
+        QVERIFY(mixed.error().message.contains("inside the group local/a"));
         // A group whose exposed input is its own instance's.
         QJsonObject exposed = withGroup(selectWorkflow(), "local/self", {{"again", instance("local/self")}});
         QJsonObject groups = exposed.value("groups").toObject();
