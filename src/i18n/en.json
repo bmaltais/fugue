@@ -3006,5 +3006,22 @@
   "It is bypassed or muted, so it shows no result. Turn that off first.": "It is bypassed or muted, so it shows no result. Turn that off first.",
   "It makes nothing to keep: it only shows or saves.": "It makes nothing to keep: it only shows or saves.",
   "It works on the canvas shown at each run, so an old result would be the wrong one.": "It works on the canvas shown at each run, so an old result would be the wrong one.",
-  "Run it first: there is no result to freeze.": "Run it first: there is no result to freeze."
+  "Run it first: there is no result to freeze.": "Run it first: there is no result to freeze.",
+  "Frozen results": "Frozen results",
+  "Release %n frozen results?": {
+    "one": "Release %n frozen result?",
+    "other": "Release %n frozen results?"
+  },
+  "They become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs the node again, with a warning, if it goes. Nothing is deleted now.": "They become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs the node again, with a warning, if it goes. Nothing is deleted now.",
+  "Released %n frozen results. They are ordinary results again.": {
+    "one": "Released %n frozen result. It is an ordinary result again.",
+    "other": "Released %n frozen results. They are ordinary results again."
+  },
+  "A frozen result is never removed. These are held by no saved workflow.": "A frozen result is never removed. These are held by no saved workflow.",
+  "%n frozen results · %1": {
+    "one": "%n frozen result · %1",
+    "other": "%n frozen results · %1"
+  },
+  "Release…": "Release…",
+  "Release": "Release"
 }

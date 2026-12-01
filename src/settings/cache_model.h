@@ -34,6 +34,9 @@ class CacheModel : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged) // measuring or clearing
     // The question waiting for a yes: kind, title, what (what is lost), size; empty when none.
     Q_PROPERTY(QVariantMap question READ question NOTIFY questionChanged)
+    // The frozen results (10.4) that no saved workflow holds, the ones a deleted workflow leaves: {count, size (text)}; empty when none. The
+    // page offers to release them (ask("frozen")): they become ordinary results the limit and Clear may remove.
+    Q_PROPERTY(QVariantMap frozenLeft READ frozenLeft NOTIFY changed)
     // How the last clear ended, a sentence.
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
 
@@ -48,11 +51,13 @@ public:
     bool canClearAll() const { return m_canClearAll; }
     bool busy() const { return m_working > 0; }
     QVariantMap question() const { return m_question; }
+    QVariantMap frozenLeft() const { return m_frozenLeft; }
     QString message() const { return m_message; }
 
     // Measures again, off the UI thread.
     Q_INVOKABLE void refresh();
-    // Asks what clearing `kind` ("results", "thumbnails", "runs", or "all" for every kind) would lose; nothing is cleared yet.
+    // Asks what clearing `kind` ("results", "thumbnails", "runs", or "all" for every kind) would lose, or with "frozen" what releasing the
+    // frozen results no workflow holds would do; nothing is cleared yet.
     Q_INVOKABLE void ask(const QString &kind);
     // The person's answer to the question.
     Q_INVOKABLE void answer(bool yes);
@@ -81,6 +86,7 @@ private:
     QString m_total;
     bool m_canClearAll = false;
     QVariantMap m_question;
+    QVariantMap m_frozenLeft;
     QString m_message;
     std::atomic<int> m_working{0};
     QList<QThread *> m_threads;

@@ -766,7 +766,7 @@ private:
                     break;
                 }
         // A valid frozen result is served whatever the inputs are (10.4), so a dropped input does not skip the node.
-        const bool frozenServes = !dropReason.isEmpty() && !n.node->frozen.isEmpty() &&
+        const bool frozenServes = !dropReason.isEmpty() && ResultCache::isKey(n.node->frozen) &&
                                   m_env.cache->peek(n.node->frozen, *m_env.hashes).has_value();
         if (frozenServes)
             dropReason.clear();
@@ -917,8 +917,11 @@ private:
         // Freeze (10.4) comes first: the frozen key's result is served whatever the
         // inputs are now and whatever happened upstream, a failure included.
         if (!n.node->frozen.isEmpty()) {
-            const std::optional<Values> frozen = m_dry ? m_env.cache->peek(n.node->frozen, *m_env.hashes)
-                                                       : m_env.cache->lookup(n.node->frozen, usedBy(n), *m_env.hashes);
+            // A key that is no key (a hand-written `frozen`) names nothing of the store: it is a missing result.
+            const bool valid = ResultCache::isKey(n.node->frozen);
+            const std::optional<Values> frozen = !valid ? std::nullopt
+                                                 : m_dry ? m_env.cache->peek(n.node->frozen, *m_env.hashes)
+                                                         : m_env.cache->lookup(n.node->frozen, usedBy(n), *m_env.hashes);
             if (frozen) {
                 n.key = n.node->frozen;
                 // A real run protects what it serves: a hand-written or received `frozen` has no marker until now (10.4, freeze.h).

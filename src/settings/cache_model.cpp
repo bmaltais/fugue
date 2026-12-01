@@ -6,7 +6,9 @@
 
 #include <algorithm>
 
+#include "engine/freeze.h"
 #include "engine/model_download.h"
+#include "engine/result_cache.h"
 
 namespace fugue {
 
@@ -116,10 +118,29 @@ void CacheModel::work(Work job, Done done) {
     thread->start();
 }
 
+namespace {
+struct Measured {
+    CacheStatus status;
+    QStringList left; // the frozen results no saved workflow holds (a marker whose record is gone too)
+    qint64 leftBytes = 0;
+};
+} // namespace
+
 void CacheModel::refresh() {
     const CacheFolders folders = m_folders;
-    work([folders] { return CacheManager(folders).status(CachePolicy::current()); },
-         [this](const CacheStatus &status) {
+    work([folders] {
+             Measured measured{CacheManager(folders).status(CachePolicy::current()), {}, 0};
+             for (const FrozenResult &result : frozenResults(ResultCache(folders.results)))
+                 if (!result.heldByAFile()) {
+                     measured.left << result.key;
+                     measured.leftBytes += result.size;
+                 }
+             return measured;
+         },
+         [this](const Measured &measured) {
+             const CacheStatus &status = measured.status;
+             m_frozenLeft = measured.left.isEmpty() ? QVariantMap()
+                                                    : QVariantMap{{"count", int(measured.left.size())}, {"size", sizeText(measured.leftBytes)}};
              QVariantList list;
              for (const KindUsage &usage : status.kinds)
                  list.append(QVariantMap{{"kind", cacheKindName(usage.kind)},
@@ -148,6 +169,18 @@ void CacheModel::refresh() {
 }
 
 void CacheModel::ask(const QString &kind) {
+    if (kind == QLatin1String("frozen")) {
+        if (m_frozenLeft.isEmpty())
+            return;
+        m_question = QVariantMap{{"kind", kind},
+                                 {"title", tr("Frozen results")},
+                                 {"heading", tr("Release %n frozen results?", nullptr, m_frozenLeft.value("count").toInt())},
+                                 {"what", tr("They become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs "
+                                             "the node again, with a warning, if it goes. Nothing is deleted now.")},
+                                 {"size", m_frozenLeft.value("size")}};
+        emit questionChanged();
+        return;
+    }
     const bool all = kind == QLatin1String("all");
     const std::optional<CacheKind> parsed = parseCacheKind(kind);
     if (!parsed && !all)
@@ -168,6 +201,26 @@ void CacheModel::answer(bool yes) {
     const QString kind = m_question.value("kind").toString();
     m_question.clear();
     emit questionChanged();
+    if (kind == QLatin1String("frozen")) {
+        if (!yes)
+            return;
+        const QString root = m_folders.results;
+        work([root] {
+                 ResultCache cache(root);
+                 int released = 0;
+                 for (const FrozenResult &result : frozenResults(cache))
+                     if (!result.heldByAFile()) {
+                         cache.unfreeze(result.key);
+                         ++released;
+                     }
+                 return released;
+             },
+             [this](int released) {
+                 setMessage(tr("Released %n frozen results. They are ordinary results again.", nullptr, released));
+                 refresh();
+             });
+        return;
+    }
     const bool all = kind == QLatin1String("all");
     const std::optional<CacheKind> parsed = parseCacheKind(kind);
     if (!yes || (!parsed && !all))

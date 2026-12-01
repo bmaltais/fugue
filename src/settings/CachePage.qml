@@ -51,6 +51,30 @@ ColumnLayout {
         onActionClicked: index => page.cache.ask(page.cache.kinds[index].kind)
     }
 
+    // Frozen results (10.4) that no saved workflow holds: a deleted workflow leaves them, and nothing else frees them.
+    SettingsParts.Setting {
+        objectName: "cacheFrozen"
+        visible: page.cache.frozenLeft.count !== undefined
+        title: qsTr("Frozen results")
+        note: qsTr("A frozen result is never removed. These are held by no saved workflow.")
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 4 * page.u
+            Text {
+                objectName: "cacheFrozenCount"
+                text: page.cache.frozenLeft.count === undefined ? "" : qsTr("%n frozen results · %1", "", page.cache.frozenLeft.count).arg(page.cache.frozenLeft.size)
+                color: page.look.label
+                font.pixelSize: page.look.labelSize
+            }
+            SettingsParts.SmallButton {
+                objectName: "cacheFrozenRelease"
+                text: qsTr("Release…")
+                enabled: !page.cache.busy
+                onClicked: page.cache.ask("frozen")
+            }
+        }
+    }
+
     // The question: what will be lost, and the person says yes or no.
     Rectangle {
         id: ask
@@ -75,7 +99,8 @@ ColumnLayout {
                 color: page.look.text
                 font.pixelSize: page.look.textSize
                 font.weight: Font.DemiBold
-                text: qsTr("Clear %1 of %2?").arg(ask.q.size === undefined || ask.q.size === "" ? "…" : ask.q.size)
+                text: ask.q.kind === "frozen" ? ask.q.heading
+                    : qsTr("Clear %1 of %2?").arg(ask.q.size === undefined || ask.q.size === "" ? "…" : ask.q.size)
                           .arg(ask.q.title === undefined ? "" : ask.q.title.toLowerCase())
             }
             Text {
@@ -100,8 +125,8 @@ ColumnLayout {
                 SettingsParts.SmallButton {
                     objectName: "cacheYes"
                     dialogRole: "destructive"
-                    danger: true
-                    text: qsTr("Clear")
+                    danger: ask.q.kind !== "frozen" // a release deletes nothing
+                    text: ask.q.kind === "frozen" ? qsTr("Release") : qsTr("Clear")
                     onClicked: page.cache.answer(true)
                 }
             }

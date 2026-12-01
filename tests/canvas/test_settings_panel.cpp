@@ -10,10 +10,14 @@
 
 #include "canvas_app.h"
 #include "../scroll_checks.h"
+#include "../test_home_guard.h"
 #include "../window_grab.h"
+#include "engine/file_hashes.h"
+#include "engine/hash.h"
 #include "engine/json.h"
 #include "engine/paths.h"
 #include "engine/providers.h"
+#include "engine/result_cache.h"
 #include "engine/runpod.h"
 #include "settings/runpod_dc_picker.h"
 #include "settings/runpod_gpu_picker.h"
@@ -313,6 +317,40 @@ private slots:
         click(app, NEED("cacheYes"));
         QTRY_VERIFY(!QFile::exists(file));
         QTRY_VERIFY(NEED("cacheMessage")->property("text").toString().contains("everything cached"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // 10.4: a frozen result no saved workflow holds (a deleted workflow left it) is offered for release on the Cache page, which says
+    // what it will do first; a no keeps it frozen, the yes lets it go.
+    void aFrozenResultNoWorkflowHoldsIsReleasedFromTheCachePage() {
+        const QString root = fugue::ResultCache::defaultRoot();
+        FUGUE_REQUIRE_TEST_HOME(root);
+        QDir(root).removeRecursively();
+        QTemporaryDir scratch;
+        fugue::FileHashes hashes(scratch.filePath("hashes.json"));
+        fugue::ResultCache cache(root);
+        const QString key = fugue::sha256(QByteArray("left behind"));
+        QVERIFY(cache.store(key, "fugue/text", fugue::Values{{"text", fugue::Value(QString("x"))}}, scratch.path(),
+                            fugue::UsedBy{"/gone/deleted.fugue", "a"}, hashes).ok());
+        QVERIFY(cache.freeze(key));
+
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("cache.clear-previews");
+        QTRY_VERIFY(panelOpen(app.window));
+        click(app, NEED("cacheNo"));
+        QTRY_VERIFY(find(app.window, "cacheFrozenRelease")); // measured off the UI thread
+        QVERIFY2(NEED("cacheFrozenCount")->property("text").toString().contains("1 frozen result"), qPrintable(NEED("cacheFrozenCount")->property("text").toString()));
+        click(app, NEED("cacheFrozenRelease"));
+        QTRY_VERIFY(NEED("cacheQuestionDetail")->property("text").toString().contains("Nothing is deleted now"));
+        QVERIFY(NEED("cacheYes")->property("text").toString() == "Release");
+        click(app, NEED("cacheNo"));
+        QVERIFY(cache.isFrozen(key));
+        click(app, NEED("cacheFrozenRelease"));
+        click(app, NEED("cacheYes"));
+        QTRY_VERIFY(!cache.isFrozen(key));
+        QTRY_VERIFY(NEED("cacheMessage")->property("text").toString().contains("Released 1 frozen"));
+        QTRY_VERIFY(!find(app.window, "cacheFrozenRelease"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

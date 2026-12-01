@@ -298,15 +298,17 @@ private slots:
         QVERIFY2(world.cache->isFrozen(key), "a run that serves it protects it");
     }
 
-    void aFrozenResultThatIsGoneWarnsAndTheNodeRuns() {
+    void aFrozenResultThatIsGoneOrIsNoKeyWarnsAndTheNodeRuns() {
         World world;
         addTypes(world);
-        const QString key = "sha256:" + QString(64, 'b');
-        const Ran ran = world.run(world.graph(chain("fox", key)));
-        QCOMPARE(ran.outcome.states.value("d"), NodeState::Cached);
-        QVERIFY(!world.cache->isFrozen(key)); // no record, no marker
-        QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("frozen_result_missing"));
-        QVERIFY(ran.outcome.errors.first().hint.contains("Freeze it again"));
+        // Gone from the cache, and a hand-written key that names nothing of the store: both are a missing result.
+        for (const QString &key : {"sha256:" + QString(64, 'b'), QString("../results/keys/x")}) {
+            const Ran ran = world.run(world.graph(chain("fox", key)));
+            QCOMPARE(ran.outcome.states.value("d"), NodeState::Cached);
+            QVERIFY(!world.cache->isFrozen(key)); // no record, no marker
+            QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("frozen_result_missing"));
+            QVERIFY(ran.outcome.errors.first().hint.contains("Freeze it again"));
+        }
     }
 
     // --- where the key comes from ---
