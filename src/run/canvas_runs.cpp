@@ -278,12 +278,16 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     });
     connect(m_workflows, &Workflows::tabSaved, this, [this](int index) {
         ResultCache cache(m_service->cacheRoot());
-        settleHolder(cache, fileHolder(m_workflows->pathOf(index)), m_workflows->frozenKeysOf(index));
-        settleHolder(cache, untitledHolder(tabId(index)), {});
+        const Holder holder = m_workflows->holderOf(index);
+        QSet<QString> keys;
+        for (int i = 0; i < m_workflows->count(); ++i) // another tab may have the file open (Save As over it)
+            if (m_workflows->holderOf(i).id == holder.id)
+                keys.unite(m_workflows->frozenKeysOf(i));
+        letGoExcept(cache, untitledHolder(tabId(index)), settleHolder(cache, holder, keys));
     });
-    connect(m_workflows, &Workflows::fileRenamed, this, [this](const QString &from, const QString &to) {
+    connect(m_workflows, &Workflows::holderRenamed, this, [this](const Holder &was, const Holder &now) {
         ResultCache cache(m_service->cacheRoot());
-        moveHolder(cache, from, to);
+        moveHolder(cache, was, now);
     });
     for (int i = 0; i < m_workflows->count(); ++i)
         holdFrozen(i, m_workflows->frozenKeysOf(i));
@@ -332,8 +336,7 @@ QString CanvasRuns::tabId(int index) const { return m_workflows->tabs().value(in
 void CanvasRuns::holdFrozen(int index, const QSet<QString> &keys) const {
     if (index < 0 || keys.isEmpty())
         return;
-    const QString path = m_workflows->pathOf(index);
-    const Holder holder = path.isEmpty() ? untitledHolder(tabId(index)) : fileHolder(path);
+    const Holder holder = m_workflows->holderOf(index);
     ResultCache cache(m_service->cacheRoot());
     for (const QString &key : keys)
         cache.hold(key, holder); // no record: nothing to hold, and the run warns

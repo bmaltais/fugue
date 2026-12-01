@@ -72,6 +72,7 @@ Reply workflowFreeze(const Command &command, Context &context) {
         return Reply::failure(error);
     }
     const QString key = choice.key;
+    // Nothing is let go here: the file may be open with changes of its own.
     // Held first, then written: a holder whose file does not name the key is harmless, a file that nothing holds for is open to eviction
     // until its next run.
     if (!cache.hold(key, fileHolder(file)))
@@ -82,7 +83,6 @@ Reply workflowFreeze(const Command &command, Context &context) {
         if (const Errors saved = document.saveFile(path); !saved.isEmpty())
             return Reply::failure(saved);
     }
-    settleHolder(cache, fileHolder(file), frozenKeys(document));
     QString text = QStringLiteral("%1 was already frozen to %2.").arg(node, shortKey(key));
     if (!already)
         text = QStringLiteral("Froze %1 to %2, the result of its %3.").arg(node, shortKey(key), from == QLatin1String("check") ? from : QStringLiteral("last run"));
@@ -172,6 +172,8 @@ Reply cacheFrozen(const Command &, Context &) {
         lines << line;
         if (result.open)
             lines << QStringLiteral("    unsaved work (a recovery copy) holds it");
+        if (result.unsavedUnread)
+            lines << QStringLiteral("    unsaved work (a recovery copy) cannot be read, and may hold it");
         for (const FrozenHolder &each : result.holders)
             lines << QStringLiteral("    %1 %2").arg(each.holder.id, stateWords(each.state));
     }
@@ -194,6 +196,8 @@ Reply cacheRelease(const Command &command, Context &) {
         QStringList holders;
         if (result->open)
             holders << QStringLiteral("unsaved work holds it");
+        if (result->unsavedUnread)
+            holders << QStringLiteral("unsaved work (a recovery copy) cannot be read");
         for (const FrozenHolder &each : result->holders)
             if (each.state == HolderState::Holds || each.state == HolderState::Unknown)
                 holders << each.holder.id + QLatin1Char(' ') + stateWords(each.state);

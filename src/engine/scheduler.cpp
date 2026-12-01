@@ -465,6 +465,8 @@ public:
                 n.providerKernel = m_env.kernels->provider(*n.type);
             }
             needsProviders = needsProviders || n.providerKernel;
+            if (!m_dry && !m_holder && !n.node->frozen.isEmpty() && !m_options.workflow.isEmpty())
+                m_holder = fileHolder(m_options.workflow); // once, on the run's thread
             m_nodes.insert(path, n);
         }
         for (NodeRun &n : m_nodes) {
@@ -2019,8 +2021,8 @@ private:
         n.key = n.node->frozen;
         if (!m_dry) {
             m_env.cache->lookup(n.key, usedBy(n), *m_env.hashes); // used now
-            if (!m_options.workflow.isEmpty())
-                m_env.cache->hold(n.key, fileHolder(m_options.workflow));
+            if (m_holder)
+                m_env.cache->hold(n.key, *m_holder);
         }
         hit(n, frozen, NodeState::Frozen);
     }
@@ -3725,6 +3727,7 @@ private:
     QStringList m_order;
     QMap<QString, NodeRun> m_nodes;
     QList<Candidate> m_candidates;
+    std::optional<Holder> m_holder; // the workflow file, when a node of the run is frozen (10.4)
     int m_describing = 0;
     QHash<QString, QString> m_jobs;    // "<instance>/<job>" -> node
     QHash<QString, JobStatus> m_early; // statuses of jobs not yet known by id

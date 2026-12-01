@@ -735,6 +735,7 @@ int Workflows::addTab(const Document &document, const QString &path, const QStri
     Tab tab;
     tab.id = id.isEmpty() ? newTabId() : id;
     tab.path = path;
+    tab.holder = path.isEmpty() ? untitledHolder(tab.id) : fileHolder(path);
     tab.title = title.isEmpty() ? untitledName() : title;
     tab.document = document;
     // A saved workflow gets its remembered color back; any other tab the first color no open tab has.
@@ -1868,6 +1869,7 @@ bool Workflows::saveTab(int index, const QString &path, bool replace) {
     }
     Tab &tab = m_tabs[size_t(index)];
     tab.path = path;
+    tab.holder = fileHolder(path);
     tab.title = QFileInfo(path).fileName();
     rememberTabColor(tab); // a saved tab keeps its color under the new name
     // After the path: the repointed inputs are relative to the new place (Appendix A).
@@ -1952,12 +1954,14 @@ bool Workflows::renameTab(int index, const QString &name) {
         setNotice(tr("Could not rename %1 to %2.").arg(old.fileName(), wanted));
         return false;
     }
+    const Holder was = tab.holder, now = fileHolder(path);
     tab.path = path;
+    tab.holder = now;
     tab.title = wanted;
     rememberTabColor(tab);
     setNotice({});
     emit tabsChanged();
-    emit fileRenamed(old.filePath(), path);
+    emit holderRenamed(was, now);
     return true;
 }
 

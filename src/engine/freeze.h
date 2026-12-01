@@ -12,6 +12,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
+#include <functional>
+
 #include "engine/document.h"
 #include "engine/result_cache.h"
 
@@ -57,13 +60,20 @@ QSet<QString> frozenKeys(const Document &document);
 
 // --- who holds it ---
 
-Holder fileHolder(const QString &path);        // a saved workflow: its canonical path
+// A saved workflow: its canonical path, and where its drive is mounted (empty when the file is not there, and then nothing is known of it
+// once it is gone). Reads the file system: at open, save and rename, or off the window's thread.
+Holder fileHolder(const QString &path);
 Holder untitledHolder(const QString &tab);     // an open document never saved: the tab's id, in this process
 
-// A document was saved as `holder`: it holds `keys` and nothing else.
-void settleHolder(ResultCache &cache, const Holder &holder, const QSet<QString> &keys);
-// Fugue renamed a workflow file: the new path holds what the old one did.
-void moveHolder(ResultCache &cache, const QString &from, const QString &to);
+// Where the drive a file is on is mounted, read from the file system; a test puts its own in place (a drive that is away, or that
+// stalls), and an empty one puts the file system's back.
+void setMountLookup(std::function<QString(const QString &path)> lookup);
+
+// A document was saved as `holder`: it holds `keys` and nothing else. The keys it could not take hold of.
+QSet<QString> settleHolder(ResultCache &cache, const Holder &holder, const QSet<QString> &keys);
+void letGoExcept(ResultCache &cache, const Holder &holder, const QSet<QString> &keys);
+// Fugue renamed a workflow file: the new path holds what the old one did. One that cannot be held stays the old one's.
+void moveHolder(ResultCache &cache, const Holder &was, const Holder &now);
 
 // --- the cache view (reads the holders' files: on a worker thread only) ---
 
@@ -86,13 +96,16 @@ struct FrozenResult {
     QDateTime lastUsed;
     bool hasRecord = true; // false: it protects nothing
     bool open = false;     // an open document, or a recovery copy of one, has the key
+    bool unsavedUnread = false; // a recovery copy cannot be read: it may have any key
     QList<FrozenHolder> holders;
 
     // Nothing that could be told of still holds it.
     bool releasable() const;
 };
 // `open`: the keys of the documents open in this window. `recoveryDir`: the copies kept of unsaved work (11.3), whose keys count as open.
-QList<FrozenResult> frozenResults(const ResultCache &cache, const QSet<QString> &open, const QString &recoveryDir);
+// `stop` ends the look before the next holder, with nothing.
+QList<FrozenResult> frozenResults(const ResultCache &cache, const QSet<QString> &open, const QString &recoveryDir,
+                                  const std::atomic<bool> *stop = nullptr);
 // Lets go for the holders that were looked at; one that came since keeps the result.
 void releaseFrozen(ResultCache &cache, const FrozenResult &result);
 

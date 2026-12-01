@@ -78,6 +78,10 @@ void GroupEdit::setNotice(const QString &notice) {
     emit noticeChanged();
 }
 
+void GroupEdit::sayThawed(int count) {
+    setNotice(count == 0 ? QString() : tr("%n nodes were unfrozen: a frozen result inside a group would be every copy's.", nullptr, count));
+}
+
 void GroupEdit::announceLibraryResult(const QString &notice, const QString &problem) {
     setProblem(problem);
     setNotice(problem.isEmpty() ? notice : QString());
@@ -200,8 +204,7 @@ QString GroupEdit::makeGroup(bool leaveSinks) {
         level.groups[outer].outputs = face.outputs;
     }
     setProblem({});
-    setNotice(made->thawed.isEmpty() ? QString()
-                                     : tr("%n nodes were unfrozen: a frozen result inside a group would be every copy's.", nullptr, int(made->thawed.size())));
+    sayThawed(int(made->thawed.size()));
     m_canvas->commit(level, tr("Make group"));
     m_canvas->select({made->instance}, QStringLiteral("replace"));
     return made->instance;

@@ -249,7 +249,7 @@ private slots:
         QVERIFY(!newer.isEmpty() && newer != key);
         QCOMPARE(frozenOf(file, "both"), newer);
         QVERIFY(isFrozen(newer));
-        QVERIFY(!isFrozen(key)); // the file holds what it names, and no more
+        QVERIFY(isFrozen(key)); // a freeze lets go of nothing
     }
 
     void unfreezeReachesANodeInsideAGroup() {

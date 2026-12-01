@@ -3017,7 +3017,10 @@
     "one": "Release %n frozen result?",
     "other": "Release %n frozen results?"
   },
-  "They become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs the node again, with a warning, if it goes. Nothing is deleted now.": "They become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs the node again, with a warning, if it goes. Nothing is deleted now.",
+  "%n frozen results become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs the node again, with a warning, if it goes. Nothing is deleted now.": {
+    "one": "%n frozen result becomes an ordinary result again: the size limit and Clear may remove it, and a workflow that still names it runs the node again, with a warning, if it goes. Nothing is deleted now.",
+    "other": "%n frozen results become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs the node again, with a warning, if it goes. Nothing is deleted now."
+  },
   "Released %n frozen results. They are ordinary results again.": {
     "one": "Released %n frozen result. It is an ordinary result again.",
     "other": "Released %n frozen results. They are ordinary results again."

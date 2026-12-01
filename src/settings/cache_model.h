@@ -10,6 +10,7 @@
 // idle, never while a run is going (it takes the engine lock and skips when it cannot).
 
 #include <QObject>
+#include <QPointer>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -19,6 +20,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 
 #include "engine/cache_manager.h"
 
@@ -35,6 +37,8 @@ class CacheModel : public QObject {
     // Something is there to clear in some kind (frozen results and runs going do not count).
     Q_PROPERTY(bool canClearAll READ canClearAll NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged) // measuring or clearing
+    // Looking at who holds the frozen results, or releasing them. A holder's drive can stall, so nothing else waits for it, quitting included.
+    Q_PROPERTY(bool looking READ looking NOTIFY lookingChanged)
     // The question waiting for a yes: kind, title, what (what is lost), size; empty when none.
     Q_PROPERTY(QVariantMap question READ question NOTIFY questionChanged)
     // The frozen results (10.4) that nothing holds any more (no saved or open workflow, and none that cannot be read now), the ones a
@@ -53,6 +57,7 @@ public:
     QString total() const { return m_total; }
     bool canClearAll() const { return m_canClearAll; }
     bool busy() const { return m_working > 0; }
+    bool looking() const { return m_looking; }
     QVariantMap question() const { return m_question; }
     QVariantMap frozenLeft() const { return m_frozenLeft; }
     QString message() const { return m_message; }
@@ -76,6 +81,7 @@ public:
 signals:
     void changed();
     void busyChanged();
+    void lookingChanged();
     void questionChanged();
     void messageChanged();
     // A clear or cleaning ended: bytes freed.
@@ -84,6 +90,10 @@ signals:
 private:
     template <class Work, class Done>
     void work(Work work, Done done);
+    // Runs `look(stop)` on a thread that owns all it uses, one at a time.
+    template <class Look, class Done>
+    void startLook(Look look, Done done);
+    void lookAtFrozen();
     void cleanAutomatically();
     void setMessage(const QString &text);
 
@@ -98,6 +108,10 @@ private:
     QString m_message;
     std::atomic<int> m_working{0};
     QList<QThread *> m_threads;
+    QPointer<QThread> m_lookThread;
+    std::shared_ptr<std::atomic<bool>> m_stop = std::make_shared<std::atomic<bool>>(false); // the look ends at its next holder
+    bool m_looking = false;
+    bool m_lookAgain = false; // asked while one was going
     QTimer m_timer;
     int m_intervalMs = 0;
 };

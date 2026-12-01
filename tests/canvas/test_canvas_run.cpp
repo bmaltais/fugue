@@ -2434,6 +2434,79 @@ private slots:
         QVERIFY(fugue::ResultCache(r.app.dir.path() + "/results").isFrozen(r.app.model.document().graph.nodes.value("gen").frozen));
     }
 
+    // No edit, undo, tab shown or run event reads the drive the document is on (it may stall); a run reads it once, on its own thread.
+    void holdingAResultReadsTheDocumentsDriveOnlyAtOpenAndSave() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        QVERIFY(r.app.workflows.saveAs(r.app.dir.filePath("flow.fugue")));
+        std::atomic<int> here{0}, elsewhere{0};
+        QThread *window = QThread::currentThread();
+        fugue::setMountLookup([&, window](const QString &) {
+            ++(QThread::currentThread() == window ? here : elsewhere);
+            return QString("/");
+        });
+        const auto back = qScopeGuard([] { fugue::setMountLookup({}); });
+        r.app.model.select({"words", "gen", "rz"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        const QSet<QString> keys = fugue::frozenKeys(r.app.model.document());
+        QCOMPARE(keys.size(), 3);
+        QVERIFY(fugue::ResultCache(r.app.dir.path() + "/results").isFrozen(*keys.begin()));
+        r.app.model.undo();
+        r.app.model.redo();
+        r.app.workflows.newWorkflow();
+        r.app.workflows.setCurrent(0);
+        QVERIFY(r.runOnce());
+        QCOMPARE(r.state("gen"), QStringLiteral("frozen"));
+        QCOMPARE(here.load(), 0);
+        QVERIFY2(elsewhere.load() <= 1, qPrintable(QString::number(elsewhere.load())));
+    }
+
+    // Save As over a file another tab has open: that tab's document still names its key, and the file's holder keeps it.
+    void savingOverAnotherTabsFileKeepsWhatThatTabHolds() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        const fugue::ResultCache cache(r.app.dir.path() + "/results");
+        const QString file = r.app.dir.filePath("flow.fugue");
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        const QString key = r.app.model.document().graph.nodes.value("gen").frozen;
+        QVERIFY(r.app.workflows.saveAs(file));
+        r.app.workflows.newWorkflow();
+        QVERIFY(r.app.workflows.saveAs(file));
+        QVERIFY(cache.isFrozen(key));
+    }
+
+    // Saved, and the file could not take hold: the untitled document does not let go.
+    void anUntitledDocumentKeepsWhatItsFileCouldNotTake() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        const fugue::ResultCache cache(r.app.dir.path() + "/results");
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        const QString key = r.app.model.document().graph.nodes.value("gen").frozen;
+        QVERIFY(QFile::remove(r.app.dir.path() + "/results/keys/" + key.mid(7) + ".json"));
+        QVERIFY(r.app.workflows.saveAs(r.app.dir.filePath("flow.fugue")));
+        QVERIFY(cache.isFrozen(key));
+    }
+
+    // A copy that lands inside a group is every copy's too.
+    void aPasteIntoAGroupIsNotFrozen() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        r.app.model.select({"rz"});
+        r.app.model.groups()->makeGroup(false);
+        const QString instance = r.app.model.selectedIds().value(0);
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        const QString copied = r.app.model.copySelection();
+        QVERIFY(r.app.model.groups()->enterGroup(instance));
+        r.app.model.groups()->dismiss();
+        const QStringList pasted = r.app.model.paste(copied);
+        QCOMPARE(pasted.size(), 1);
+        QVERIFY(r.app.model.scopeDocument().graph.nodes.value(pasted.first()).frozen.isEmpty());
+        QVERIFY2(r.app.model.groups()->notice().contains("unfrozen"), qPrintable(r.app.model.groups()->notice()));
+    }
+
     // Inside a group one frozen result would be every copy's: Make group unfreezes in the same step and says so.
     void makeGroupUnfreezesAndSaysSo() {
         RunApp r(kChain);

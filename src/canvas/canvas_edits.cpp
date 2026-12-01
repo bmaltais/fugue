@@ -1073,6 +1073,7 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
 
     QHash<QString, QString> ids; // copied id -> new id
     QSet<QString> fresh;
+    int thawed = 0;
     for (auto it = copy.graph.nodes.cbegin(); it != copy.graph.nodes.cend(); ++it) {
         const QString id = newNodeId(document.graph.nodes);
         document.graph.nodes.insert(id, Node{});
@@ -1084,6 +1085,10 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
     for (auto it = copy.graph.nodes.cbegin(); it != copy.graph.nodes.cend(); ++it) {
         Node node = it.value();
         node.type = typeOf(node.type);
+        if (!m_scope.isEmpty() && !node.frozen.isEmpty()) { // inside a group one frozen result would be every copy's
+            node.frozen.clear();
+            ++thawed;
+        }
         const QString id = ids.value(it.key());
         for (auto in = node.inputs.begin(); in != node.inputs.end(); ++in) {
             // A link between copied nodes follows them; one from outside stays only with
@@ -1198,6 +1203,8 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
         }
     }
 
+    if (thawed > 0)
+        m_groups->sayThawed(thawed);
     beginEdit();
     commit(document, text);
     if (!external.isEmpty()) {

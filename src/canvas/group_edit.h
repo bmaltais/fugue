@@ -149,6 +149,8 @@ public:
 
     // Sets the problem (a paste or a face edit the model refused).
     void setProblem(const QString &problem);
+    // Says on the notice line that `count` nodes put inside a group were unfrozen (10.4).
+    void sayThawed(int count);
 
 signals:
     void problemChanged();

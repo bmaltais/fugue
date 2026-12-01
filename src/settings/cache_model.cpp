@@ -5,6 +5,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <utility>
 
 #include "engine/freeze.h"
 #include "engine/model_download.h"
@@ -81,7 +82,12 @@ CacheModel::CacheModel(CacheFolders folders, QObject *parent) : QObject(parent),
     connect(&m_timer, &QTimer::timeout, this, &CacheModel::cleanAutomatically);
 }
 
-CacheModel::~CacheModel() { waitIdle(); }
+CacheModel::~CacheModel() {
+    *m_stop = true;
+    if (m_lookThread)
+        m_lookThread->wait(200); // one that goes on ends at its next holder; one stuck on a stalled drive is left behind
+    waitIdle();
+}
 
 void CacheModel::waitIdle() {
     while (!m_threads.isEmpty()) {
@@ -119,37 +125,65 @@ void CacheModel::work(Work job, Done done) {
     thread->start();
 }
 
+template <class Look, class Done>
+void CacheModel::startLook(Look look, Done done) {
+    m_looking = true;
+    emit lookingChanged();
+    const auto result = std::make_shared<decltype(look(*m_stop))>();
+    QThread *thread = QThread::create([look, result, stop = m_stop] { *result = look(*stop); });
+    m_lookThread = thread;
+    // The thread is nobody's child: it outlives this model when its drive stalls.
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    connect(thread, &QThread::finished, this, [this, result, done] {
+        m_looking = false;
+        done(*result);
+        emit lookingChanged();
+        if (std::exchange(m_lookAgain, false))
+            lookAtFrozen();
+    });
+    thread->start();
+}
+
 namespace {
-struct Measured {
-    CacheStatus status;
-    QStringList left; // the frozen results nothing holds any more
-    qint64 leftBytes = 0;
+struct FrozenLeft {
+    QStringList keys; // the frozen results nothing holds any more
+    qint64 bytes = 0;
 };
 
 // Those that may be offered for release. A key whose record is gone protects nothing and is not a result.
-QList<FrozenResult> frozenLeftIn(const ResultCache &cache, const QSet<QString> &open) {
-    QList<FrozenResult> left = frozenResults(cache, open, stateDir() + QStringLiteral("/recovery"));
+QList<FrozenResult> frozenLeftIn(const ResultCache &cache, const QSet<QString> &open, const std::atomic<bool> &stop) {
+    QList<FrozenResult> left = frozenResults(cache, open, stateDir() + QStringLiteral("/recovery"), &stop);
     left.removeIf([](const FrozenResult &result) { return !result.hasRecord || !result.releasable(); });
     return left;
 }
 } // namespace
 
+void CacheModel::lookAtFrozen() {
+    if (m_looking) {
+        m_lookAgain = true;
+        return;
+    }
+    startLook(
+        [root = m_folders.results, open = m_openKeys ? m_openKeys() : QSet<QString>()](const std::atomic<bool> &stop) {
+            FrozenLeft left;
+            for (const FrozenResult &result : frozenLeftIn(ResultCache(root), open, stop)) {
+                left.keys << result.key;
+                left.bytes += result.size;
+            }
+            return left;
+        },
+        [this](const FrozenLeft &left) {
+            m_leftKeys = left.keys;
+            m_frozenLeft = left.keys.isEmpty() ? QVariantMap() : QVariantMap{{"count", int(left.keys.size())}, {"size", sizeText(left.bytes)}};
+            emit changed();
+        });
+}
+
 void CacheModel::refresh() {
+    lookAtFrozen();
     const CacheFolders folders = m_folders;
-    const QSet<QString> open = m_openKeys ? m_openKeys() : QSet<QString>();
-    work([folders, open] {
-             Measured measured{CacheManager(folders).status(CachePolicy::current()), {}, 0};
-             for (const FrozenResult &result : frozenLeftIn(ResultCache(folders.results), open)) {
-                 measured.left << result.key;
-                 measured.leftBytes += result.size;
-             }
-             return measured;
-         },
-         [this](const Measured &measured) {
-             const CacheStatus &status = measured.status;
-             m_leftKeys = measured.left;
-             m_frozenLeft = measured.left.isEmpty() ? QVariantMap()
-                                                    : QVariantMap{{"count", int(measured.left.size())}, {"size", sizeText(measured.leftBytes)}};
+    work([folders] { return CacheManager(folders).status(CachePolicy::current()); },
+         [this](const CacheStatus &status) {
              QVariantList list;
              for (const KindUsage &usage : status.kinds)
                  list.append(QVariantMap{{"kind", cacheKindName(usage.kind)},
@@ -179,14 +213,14 @@ void CacheModel::refresh() {
 
 void CacheModel::ask(const QString &kind) {
     if (kind == QLatin1String("frozen")) {
-        if (m_frozenLeft.isEmpty())
+        if (m_frozenLeft.isEmpty() || m_looking)
             return;
         m_askedKeys = m_leftKeys;
         m_question = QVariantMap{{"kind", kind},
                                  {"title", tr("Frozen results")},
                                  {"heading", tr("Release %n frozen results?", nullptr, m_frozenLeft.value("count").toInt())},
-                                 {"what", tr("They become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one runs "
-                                             "the node again, with a warning, if it goes. Nothing is deleted now.")},
+                                 {"what", tr("%n frozen results become ordinary results again: the size limit and Clear may remove them, and a workflow that still names one "
+                                             "runs the node again, with a warning, if it goes. Nothing is deleted now.", nullptr, m_frozenLeft.value("count").toInt())},
                                  {"size", m_frozenLeft.value("size")}};
         emit questionChanged();
         return;
@@ -212,24 +246,23 @@ void CacheModel::answer(bool yes) {
     m_question.clear();
     emit questionChanged();
     if (kind == QLatin1String("frozen")) {
-        if (!yes)
+        if (!yes || m_looking)
             return;
-        const QString root = m_folders.results;
-        const QSet<QString> open = m_openKeys ? m_openKeys() : QSet<QString>();
-        work([root, open, asked = m_askedKeys] { // the ones the question counted, looked at again
-                 ResultCache cache(root);
-                 int released = 0;
-                 for (const FrozenResult &result : frozenLeftIn(cache, open))
-                     if (asked.contains(result.key)) {
-                         releaseFrozen(cache, result);
-                         ++released;
-                     }
-                 return released;
-             },
-             [this](int released) {
-                 setMessage(tr("Released %n frozen results. They are ordinary results again.", nullptr, released));
-                 refresh();
-             });
+        startLook(
+            [root = m_folders.results, open = m_openKeys ? m_openKeys() : QSet<QString>(), asked = m_askedKeys](const std::atomic<bool> &stop) {
+                ResultCache cache(root); // the ones the question counted, looked at again
+                int released = 0;
+                for (const FrozenResult &result : frozenLeftIn(cache, open, stop))
+                    if (asked.contains(result.key)) {
+                        releaseFrozen(cache, result);
+                        ++released;
+                    }
+                return released;
+            },
+            [this](int released) {
+                setMessage(tr("Released %n frozen results. They are ordinary results again.", nullptr, released));
+                refresh();
+            });
         return;
     }
     const bool all = kind == QLatin1String("all");

@@ -20,6 +20,7 @@
 #include "canvas/link_jump.h"
 #include "commands/command_registry.h"
 #include "engine/document.h"
+#include "engine/result_cache.h"
 #include "engine/model_offers.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
@@ -408,6 +409,7 @@ public:
     // The keys the nodes of an open workflow are frozen to (10.4, engine/freeze.h), and of all of them.
     QSet<QString> frozenKeysOf(int index) const;
     QSet<QString> openFrozenKeys() const;
+    Holder holderOf(int index) const { return index >= 0 && index < count() ? m_tabs[size_t(index)].holder : Holder(); }
     // A swap's banner, in lines (what ModelChoice says; a test's picture).
     void notifySwaps(const SwapNotice &swaps) {
         setNotice(swaps.text, swaps.title, swaps.lines);
@@ -428,7 +430,7 @@ signals:
     void currentChanged(int from, int to);
     void tabClosed(const QString &id);
     void tabSaved(int index); // its document is its file's now
-    void fileRenamed(const QString &from, const QString &to); // by Fugue (renameTab)
+    void holderRenamed(const fugue::Holder &was, const fugue::Holder &now); // Fugue renamed the tab's file (renameTab)
     void recoverableChanged();
     void pendingTrustChanged();
     void noticeChanged();
@@ -460,6 +462,7 @@ private:
     struct Tab {
         QString id;
         QString path;
+        Holder holder; // who it holds frozen results as (10.4): made at open, save and rename, so no edit reads its drive
         QString title;
         Document document; // current while the tab is not shown; the canvas holds the live one
         QString savedHash; // empty: never matches, so the tab is unsaved

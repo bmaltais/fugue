@@ -69,7 +69,7 @@ ColumnLayout {
             SettingsParts.SmallButton {
                 objectName: "cacheFrozenRelease"
                 text: qsTr("Release…")
-                enabled: !page.cache.busy
+                enabled: !page.cache.busy && !page.cache.looking
                 onClicked: page.cache.ask("frozen")
             }
         }
@@ -129,6 +129,7 @@ ColumnLayout {
                     objectName: "cacheYes"
                     dialogRole: "destructive"
                     danger: ask.q.kind !== "frozen" // a release deletes nothing
+                    enabled: ask.q.kind !== "frozen" || !page.cache.looking
                     text: ask.q.kind === "frozen" ? qsTr("Release") : qsTr("Clear")
                     onClicked: page.cache.answer(true)
                 }

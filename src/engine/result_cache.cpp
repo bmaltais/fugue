@@ -463,7 +463,8 @@ bool ResultCache::hold(const QString &key, const Holder &holder) {
         return false;
     const QString dir = frozenDir(key), path = holderFile(dir, holder.id);
     const QByteArray text = QJsonDocument(QJsonObject{{"holder", holder.id}, {"note", holder.note}}).toJson(QJsonDocument::Compact);
-    bool held = contentOf(path) == text;
+    const QByteArray there = contentOf(path);
+    bool held = there == text || (!holder.renews && QJsonDocument::fromJson(there).object().value("holder").toString() == holder.id);
     // The last holder before this one can take the folder away between the two steps: again.
     for (int tries = 0; !held && tries < 3; ++tries) {
         QFile file(path); // no sync to disk: an edit does not wait for it

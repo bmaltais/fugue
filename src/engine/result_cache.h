@@ -81,6 +81,7 @@ struct CacheEntry {
 struct Holder {
     QString id;
     QString note;
+    bool renews = false; // the note says who holds it now (a process), so a later hold writes it again; else the first one stands
 };
 
 class ResultCache {
@@ -142,7 +143,7 @@ public:
     // A key that is not "sha256:" and 64 hex digits (a hand-written `frozen`) is no key: nothing is read or written about it, so a
     // document can never name a file outside the store. A plain file at frozen/<hex> is no holder.
     static bool isKey(const QString &key);
-    // False when there is no record for the key, or the file cannot be written.
+    // False when there is no record for the key, or the file cannot be written. A holder that is there already keeps its note (Holder::renews).
     bool hold(const QString &key, const Holder &holder);
     // A result made with a host's file that turned out wrong (dropMadeWith) goes when its last holder does.
     void letGo(const QString &key, const QString &holderId);

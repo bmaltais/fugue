@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <memory>
 #include <sys/stat.h>
 
 #include <QCoreApplication>
@@ -10,6 +11,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonObject>
+#include <QMutex>
 #include <QStorageInfo>
 
 #include "engine/canvas_action.h"
@@ -112,34 +114,57 @@ QSet<QString> frozenKeys(const Document &document) {
 // --- who holds it ---
 
 namespace {
+using MountLookup = std::function<QString(const QString &)>;
+QMutex mountMutex;
+std::shared_ptr<const MountLookup> mountLookup;
+
 // Where the drive the file is on is mounted: a file that is gone while its drive is not mounted is not known to be gone.
-QString mountOf(const QString &path) { return QStorageInfo(nearestExistingFolder(QFileInfo(path).path())).rootPath(); }
+QString mountOf(const QString &path) {
+    std::shared_ptr<const MountLookup> lookup;
+    {
+        const QMutexLocker lock(&mountMutex);
+        lookup = mountLookup;
+    }
+    return lookup ? (*lookup)(path) : QStorageInfo(nearestExistingFolder(QFileInfo(path).path())).rootPath();
+}
 } // namespace
+
+void setMountLookup(std::function<QString(const QString &path)> lookup) {
+    const QMutexLocker lock(&mountMutex);
+    mountLookup = lookup ? std::make_shared<const MountLookup>(std::move(lookup)) : nullptr;
+}
 
 Holder fileHolder(const QString &path) {
     const QString canonical = canonicalPath(path);
     const QString file = canonical.isEmpty() ? QFileInfo(path).absoluteFilePath() : canonical;
-    return Holder{file, mountOf(file)};
+    const QString mount = mountOf(file);
+    return Holder{file, QFileInfo::exists(file) ? mount : QString(), false};
 }
 
-Holder untitledHolder(const QString &tab) { return Holder{untitledPrefix + tab, QString::number(QCoreApplication::applicationPid())}; }
+Holder untitledHolder(const QString &tab) { return Holder{untitledPrefix + tab, QString::number(QCoreApplication::applicationPid()), true}; }
 
-void settleHolder(ResultCache &cache, const Holder &holder, const QSet<QString> &keys) {
+QSet<QString> settleHolder(ResultCache &cache, const Holder &holder, const QSet<QString> &keys) {
+    QSet<QString> failed;
     for (const QString &key : keys)
-        cache.hold(key, holder);
+        if (!cache.hold(key, holder))
+            failed.insert(key);
+    letGoExcept(cache, holder, keys);
+    return failed;
+}
+
+void letGoExcept(ResultCache &cache, const Holder &holder, const QSet<QString> &keys) {
     for (const QString &key : cache.frozen())
         if (!keys.contains(key))
             cache.letGo(key, holder.id);
 }
 
-void moveHolder(ResultCache &cache, const QString &from, const QString &to) {
-    const Holder was = fileHolder(from), now = fileHolder(to);
+void moveHolder(ResultCache &cache, const Holder &was, const Holder &now) {
     for (const QString &key : cache.frozen()) {
         const QList<Holder> holders = cache.holders(key);
         if (std::none_of(holders.cbegin(), holders.cend(), [&](const Holder &each) { return each.id == was.id; }))
             continue;
-        cache.hold(key, now);
-        cache.letGo(key, was.id);
+        if (cache.hold(key, now))
+            cache.letGo(key, was.id);
     }
 }
 
@@ -171,7 +196,7 @@ Looked lookAt(const QString &path, const QString &mount) {
     constexpr qint64 largest = 64LL * 1024 * 1024; // far over any workflow: not read into memory to be told it is none
     struct stat info = {};
     if (::stat(QFile::encodeName(path).constData(), &info) != 0)
-        return {(errno == ENOENT || errno == ENOTDIR) && mountOf(path) == mount ? HolderState::FileGone : HolderState::Unknown, {}};
+        return {(errno == ENOENT || errno == ENOTDIR) && !mount.isEmpty() && mountOf(path) == mount ? HolderState::FileGone : HolderState::Unknown, {}};
     if (!S_ISREG(info.st_mode) || info.st_size > largest)
         return {};
     const Result<Document> document = Document::loadFile(path);
@@ -187,23 +212,28 @@ bool processLives(const QString &pid) {
 } // namespace
 
 bool FrozenResult::releasable() const {
-    return !open && std::none_of(holders.cbegin(), holders.cend(), [](const FrozenHolder &each) {
+    return !open && !unsavedUnread && std::none_of(holders.cbegin(), holders.cend(), [](const FrozenHolder &each) {
         return each.state == HolderState::Holds || each.state == HolderState::Unknown;
     });
 }
 
-QList<FrozenResult> frozenResults(const ResultCache &cache, const QSet<QString> &open, const QString &recoveryDir) {
+QList<FrozenResult> frozenResults(const ResultCache &cache, const QSet<QString> &open, const QString &recoveryDir, const std::atomic<bool> *stop) {
     QSet<QString> unsaved = open;
+    bool unread = false;
     QList<FrozenResult> list;
     const QStringList keys = cache.frozen();
     if (keys.isEmpty())
         return list;
     for (const QFileInfo &copy : QDir(recoveryDir).entryInfoList({QStringLiteral("*.fugue")}, QDir::Files))
-        unsaved.unite(lookAt(copy.absoluteFilePath(), {}).keys);
+        if (const Looked looked = lookAt(copy.absoluteFilePath(), {}); looked.state == HolderState::Holds)
+            unsaved.unite(looked.keys);
+        else // one that went meanwhile is none
+            unread = unread || QFileInfo::exists(copy.absoluteFilePath());
     QHash<QString, Looked> files; // each file is read once
     for (const QString &key : keys) {
         FrozenResult result;
         result.key = key;
+        result.unsavedUnread = unread;
         result.open = unsaved.contains(key);
         const std::optional<CacheEntry> entry = cache.entryOf(key);
         result.hasRecord = entry.has_value();
@@ -213,6 +243,8 @@ QList<FrozenResult> frozenResults(const ResultCache &cache, const QSet<QString> 
             result.lastUsed = entry->lastUsed;
         }
         for (const Holder &holder : cache.holders(key)) {
+            if (stop && *stop)
+                return {};
             FrozenHolder each{holder, HolderState::Unknown};
             if (holder.id.startsWith(untitledPrefix)) {
                 // This window's own open documents are in `open`; another Fugue's are not known here.

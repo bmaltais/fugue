@@ -290,7 +290,7 @@ private slots:
         QVERIFY(QFile::link(world.dir.path(), world.dir.filePath("link")));
         QCOMPARE(fileHolder(world.dir.filePath("link/first.fugue")).id, first.id);
         // Renamed by Fugue: the new path holds it.
-        moveHolder(*world.cache, world.dir.filePath("first.fugue"), world.dir.filePath("renamed.fugue"));
+        moveHolder(*world.cache, first, fileHolder(world.dir.filePath("renamed.fugue")));
         QCOMPARE(world.cache->holders(other).first().id, fileHolder(world.dir.filePath("renamed.fugue")).id);
         QCOMPARE(world.cache->holders(other).size(), 1);
         // A writer that died, or a file of somebody else, is no holder.
@@ -325,6 +325,13 @@ private slots:
         QCOMPARE(state(), QString("not_held")); // unsaved work a crash left has it
         QVERIFY(QFile::remove(recovery + "/tab.fugue"));
 
+        QFile copy(recovery + "/torn.fugue"); // unsaved work that cannot be read: what it holds is not known
+        QVERIFY(copy.open(QIODevice::WriteOnly));
+        copy.write("{ not json");
+        copy.close();
+        QCOMPARE(state(), QString("not_held"));
+        QVERIFY(copy.remove());
+
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write("{ not json");
@@ -335,14 +342,12 @@ private slots:
         QVERIFY(QDir().mkdir(path)); // not a regular file
         QCOMPARE(state(), QString("unknown"));
         QVERIFY(QDir().rmdir(path));
-        QVERIFY(world.cache->hold(key, Holder{fileHolder(path).id, "/some/drive/not/mounted"}));
-        QCOMPARE(state(), QString("unknown"));
 
         // An untitled document: this process's own are in `open`, a Fugue that has ended holds nothing, one that runs may.
         world.cache->letGo(key, fileHolder(path).id);
         QVERIFY(world.cache->hold(key, untitledHolder("tab")));
         QCOMPARE(state(), QString("file_gone free"));
-        QVERIFY(world.cache->hold(key, Holder{untitledHolder("tab").id, "1"})); // another process, which lives
+        QVERIFY(world.cache->hold(key, Holder{untitledHolder("tab").id, "1", true})); // another process, which lives
         QCOMPARE(state(), QString("unknown"));
         QVERIFY(QDir(world.dir.filePath("results/frozen/" + key.mid(7))).removeRecursively());
         QFile torn(world.dir.filePath("results/frozen/" + key.mid(7) + "/" + QString(64, 'b')));
@@ -352,6 +357,47 @@ private slots:
         releaseFrozen(*world.cache, frozenResults(*world.cache, {}, recovery).first());
         QVERIFY(!world.cache->isFrozen(key));
         QVERIFY(world.cache->contains(key));
+    }
+
+    // A drive that is away: its files are not known to be gone, also after the document that is still open holds again.
+    void aFileOnADriveThatIsAwayIsNotGone() {
+        World world;
+        addTypes(world);
+        const QString key = world.run(world.graph(chain("fox"))).outcome.keys.value("a");
+        const QString drive = world.dir.filePath("drive"), path = drive + "/flow.fugue";
+        setMountLookup([drive](const QString &) { return QFileInfo::exists(drive) ? drive : QString("/"); });
+        const auto back = qScopeGuard([] { setMountLookup({}); });
+        const auto state = [&] {
+            const FrozenResult result = frozenResults(*world.cache, {}, {}).value(0);
+            return holderStateName(result.holders.value(0).state) + (result.releasable() ? " free" : "");
+        };
+        QVERIFY(QDir().mkpath(drive));
+        QVERIFY(frozenAt(documentOf(chain("fox")), "a", key).saveFile(path).isEmpty());
+        QVERIFY(world.cache->hold(key, fileHolder(path)));
+        QCOMPARE(state(), QString("holds"));
+        QVERIFY(QDir(drive).removeRecursively()); // unmounted
+        QCOMPARE(state(), QString("unknown"));
+        QVERIFY(world.cache->hold(key, fileHolder(path))); // a run or a tab shown meanwhile
+        QCOMPARE(state(), QString("unknown"));
+        QVERIFY(QDir().mkpath(drive)); // mounted again, without the file: it is gone
+        QCOMPARE(state(), QString("file_gone free"));
+
+        // First held while the drive is away: nothing is known of it.
+        world.cache->letGo(key, fileHolder(path).id);
+        QVERIFY(QDir(drive).removeRecursively());
+        QVERIFY(world.cache->hold(key, fileHolder(path)));
+        QCOMPARE(state(), QString("unknown"));
+    }
+
+    void aHolderIsLetGoOnlyWhenTheNewOneHolds() {
+        World world;
+        addTypes(world);
+        const QString key = world.run(world.graph(chain("fox"))).outcome.keys.value("a");
+        const QString from = world.dir.filePath("from.fugue"), to = world.dir.filePath("to.fugue");
+        QVERIFY(world.cache->hold(key, fileHolder(from)));
+        QVERIFY(QFile::remove(world.dir.filePath("results/keys/" + key.mid(7) + ".json"))); // nothing can hold it now
+        moveHolder(*world.cache, fileHolder(from), fileHolder(to));
+        QCOMPARE(world.cache->holders(key).value(0).id, fileHolder(from).id);
     }
 
     void aHandWrittenFrozenIsHeldFromARealRunOnNotFromACheck() {

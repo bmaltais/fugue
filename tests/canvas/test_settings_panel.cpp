@@ -333,13 +333,17 @@ private slots:
         const QString key = fugue::sha256(QByteArray("left behind"));
         QVERIFY(cache.store(key, "fugue/text", fugue::Values{{"text", fugue::Value(QString("x"))}}, scratch.path(),
                             {}, hashes).ok());
-        QVERIFY(cache.hold(key, fugue::fileHolder(scratch.filePath("deleted.fugue"))));
+        QFile deleted(scratch.filePath("deleted.fugue"));
+        QVERIFY(deleted.open(QIODevice::WriteOnly));
+        const fugue::Holder left = fugue::fileHolder(deleted.fileName()); // made while the file is there
+        QVERIFY(cache.hold(key, left));
         // Not offered: one whose drive is not mounted, and a key with no record.
         const QString away = fugue::sha256(QByteArray("away")), gone = fugue::sha256(QByteArray("no record"));
         for (const QString &each : {away, gone})
             QVERIFY(cache.store(each, "fugue/text", fugue::Values{{"text", fugue::Value(QString("y"))}}, scratch.path(), {}, hashes).ok());
         QVERIFY(cache.hold(away, fugue::Holder{"/mnt/away/flow.fugue", "/mnt/away"}));
-        QVERIFY(cache.hold(gone, fugue::fileHolder(scratch.filePath("deleted.fugue"))));
+        QVERIFY(cache.hold(gone, left));
+        QVERIFY(deleted.remove());
         QVERIFY(QFile::remove(root + "/keys/" + gone.mid(7) + ".json"));
 
         App app(load(emptyDoc));
@@ -351,6 +355,7 @@ private slots:
         QVERIFY2(NEED("cacheFrozenCount")->property("text").toString().contains("1 frozen result"), qPrintable(NEED("cacheFrozenCount")->property("text").toString()));
         click(app, NEED("cacheFrozenRelease"));
         QTRY_VERIFY(NEED("cacheQuestionDetail")->property("text").toString().contains("Nothing is deleted now"));
+        QVERIFY(NEED("cacheQuestionDetail")->property("text").toString().contains("becomes an ordinary result again"));
         QVERIFY(NEED("cacheYes")->property("text").toString() == "Release");
         click(app, NEED("cacheNo"));
         QVERIFY(cache.isFrozen(key));
@@ -362,7 +367,7 @@ private slots:
         QVERIFY(cache.isFrozen(key));
         app.workflows.closeTab(app.workflows.current());
         app.settings.cache()->refresh();
-        QTRY_VERIFY(find(app.window, "cacheFrozenRelease"));
+        QTRY_VERIFY(find(app.window, "cacheFrozenRelease") && !app.settings.cache()->looking());
         click(app, NEED("cacheFrozenRelease"));
         click(app, NEED("cacheYes"));
         QTRY_VERIFY(!cache.isFrozen(key));
@@ -370,6 +375,41 @@ private slots:
         QTRY_VERIFY(NEED("cacheMessage")->property("text").toString().contains("Released 1 frozen"));
         QTRY_VERIFY(!find(app.window, "cacheFrozenRelease"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A drive that stalls while the Cache page looks at who holds what: Release is off meanwhile, and quitting does not wait.
+    void aStalledDriveHoldsUpNeitherQuittingNorTheClears() {
+        QTemporaryDir scratch;
+        const QString root = scratch.filePath("results");
+        fugue::FileHashes hashes(scratch.filePath("hashes.json"));
+        fugue::ResultCache cache(root);
+        const QString key = fugue::sha256(QByteArray("stalled"));
+        QVERIFY(cache.store(key, "fugue/text", fugue::Values{{"text", fugue::Value(QString("x"))}}, scratch.path(), {}, hashes).ok());
+        QVERIFY(cache.hold(key, fugue::Holder{scratch.filePath("away.fugue"), "/drive"}));
+        auto drive = std::make_shared<QSemaphore>();
+        auto looks = std::make_shared<std::atomic<int>>(0);
+        fugue::setMountLookup([drive, looks](const QString &) {
+            ++*looks;
+            drive->tryAcquire(1, 12000);
+            return QString("/");
+        });
+        const auto back = qScopeGuard([] { fugue::setMountLookup({}); });
+        fugue::CacheFolders folders;
+        folders.results = root;
+        folders.thumbnails = scratch.filePath("thumbnails");
+        folders.runs = scratch.filePath("runs");
+        auto model = std::make_unique<fugue::CacheModel>(folders);
+        model->refresh();
+        QTRY_COMPARE(looks->load(), 1);
+        QTRY_VERIFY(!model->kinds().isEmpty() && !model->busy()); // the sizes and the Clears do not wait for it
+        QVERIFY(model->looking());
+        model->refresh(); // no second one beside it
+        QElapsedTimer timer;
+        timer.start();
+        model.reset();
+        QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed())));
+        drive->release(); // the look ends on its own, with nothing of the model
+        QTest::qWait(50);
     }
 
     void theCacheLimitsAreChoicesThatPersist() {
