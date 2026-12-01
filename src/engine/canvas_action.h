@@ -23,6 +23,13 @@
 // Write, New or Select is not inside a group; no group of the workflow takes a canvas node's id. bindAction puts the shown canvas in last, and
 // ActOutcome checks what the run answered (canvas_act_outcome.h).
 //
+// A select action that takes a click (#238 slice 4) has two more roles, `include_points` and `exclude_points`, and the block is of
+// `format` 2 (an older Fugue says "Needs a newer Fugue"; format 1 with a point role is refused). They are the run's, like the canvas: the
+// click's points, in canvas pixels, one `x y` a line. `include_points` goes to the `include` of ONE top-level Points in Region
+// (`fugue/region-points`) whose `stitch` comes from the selection's Region, `exclude_points` to the `exclude` of the same node; both or
+// neither, and not beside a prompt role; so a point cannot be written in another frame than the Region's picture. ActionGraph::points names
+// that node. No input of the block, no --set and no node of the file reaches them (belongsToRun).
+//
 // A select action (#238) ends in one Canvas Select instead: its result is a stored selection and the canvas is not changed.
 // It has exactly one, at the top level, under the rules of the Writes, and no Canvas Write or Canvas New; it does not grow the
 // canvas (`selection` is not bounds).
@@ -38,7 +45,9 @@
 #include <QJsonValue>
 #include <QList>
 #include <QMap>
+#include <QPoint>
 #include <QSet>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 
@@ -55,17 +64,18 @@ class Registry;
 
 namespace fugue::canvas {
 
-inline constexpr int actionFormat = 1;
+inline constexpr int actionFormat = 2; // the newest block this Fugue reads; a block that says nothing is 1
 inline constexpr char regionType[] = "fugue/canvas-region";
 inline constexpr char writeType[] = "fugue/canvas-write";
 inline constexpr char newType[] = "fugue/canvas-new"; // a sink that makes a canvas of its own (Upscale, slice 8)
 inline constexpr char selectType[] = "fugue/canvas-select"; // a sink that stores a selection (#238)
+inline constexpr char pointsType[] = "fugue/region-points"; // the click's points in the Region's picture (#238)
 
 // The inputs are the list an app shares (engine/input_binding.h).
 using ActionInput = InputBinding;
 
 struct Action {
-    int format = actionFormat;
+    int format = 1;
     QString name;
     QString description;
     QString glyph;
@@ -78,8 +88,10 @@ struct Action {
     bool needsPrompt() const;
 };
 
-// prompt, negative_prompt, strength, seed, model, layer.
+// prompt, negative_prompt, strength, seed, model, layer, and the two point roles (format 2).
 const QStringList &actionRoles();
+// include_points, exclude_points.
+bool isPointRole(const QString &role);
 
 // The block alone.
 Result<Action> parseAction(const QJsonValue &block);
@@ -94,12 +106,14 @@ struct ActionGraph {
     QStringList news;    // every top-level Canvas New: the action's result is a new canvas, not a layer
     QStringList sources; // the Regions that read the shown canvas: the selection's, and those with a blank canvas
     QStringList selects; // the one top-level Canvas Select of a select action, else empty
+    QString points;      // the Points in Region node the point roles go to (#238), else empty: the action takes no click
     // Of a select action: the nodes the prompt goes to, and every top-level node that reads them, however far down. What says that
     // nothing was found for the words (a Segment that got no box) comes from one of these (canvas_act_outcome.h).
     QStringList words;
     QSet<QString> afterWords;
 
     bool makesSelection() const { return !selects.isEmpty(); }
+    bool takesPoints() const { return !points.isEmpty(); }
 };
 
 // Whether `target` (a node's input, or a group instance's exposed one, however deep) is one the run puts the shown canvas and
@@ -107,6 +121,23 @@ struct ActionGraph {
 bool belongsToRun(const ActionGraph &graph, const Document &document, const PortRef &target);
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry);
+
+// A click's points, checked once: whole canvas pixels, 1 to 32 to include and 0 to 32 to leave out, every one in the canvas, none twice (and none
+// both). Nothing below planAct sees a point that is not in the canvas.
+class PointPrompt {
+public:
+    static constexpr int most = 32;
+    // `act_refused` with the words the person sees: "The point 5000,20 is outside the canvas (4096 x 2160)."
+    static Result<PointPrompt> make(const QList<QPoint> &include, const QList<QPoint> &exclude, QSize canvas);
+    const QList<QPoint> &include() const { return m_include; }
+    const QList<QPoint> &exclude() const { return m_exclude; }
+    // One `x y` a line, in the order given: what Points in Region's inputs hold. Empty for no point.
+    QString includeText() const;
+    QString excludeText() const;
+
+private:
+    QList<QPoint> m_include, m_exclude;
+};
 
 struct ActionBinding {
     QString canvas;   // the shown canvas
@@ -122,6 +153,9 @@ struct ActionBinding {
     // lands hidden when `hidden` (variations 2 to N).
     QString suffix = {};
     bool hidden = false;
+    // The click's points (#238), for an action that takes them: both texts of the Points in Region node are set, last, so the exclude
+    // list of an earlier click (or of the file) never stays. An action that takes points and gets none is refused.
+    std::optional<PointPrompt> points = std::nullopt;
 };
 
 // The run's copy of the workflow: `document` with the binding put in. An input with no value keeps its block default,

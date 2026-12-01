@@ -72,7 +72,7 @@ QJsonObject selected(const QString &canvas, const QString &hash, int size = 64, 
 }
 
 // A select action on `canvas` whose words go to `find` (which may be a group) and are read by `segment`.
-ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea = false) {
+ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea = false, bool byPoints = false) {
     ActionGraph graph;
     graph.region = "region";
     graph.sources << "region";
@@ -85,6 +85,7 @@ ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea
     plan.width = plan.height = 64;
     plan.words = words;
     plan.inArea = inArea;
+    plan.byPoints = byPoints;
     return ActOutcome(graph, plan, "Select");
 }
 
@@ -262,6 +263,25 @@ private slots:
         QCOMPARE(end.error->code, QString("selection_nothing"));
         QCOMPARE(end.error->message, said);
         QCOMPARE(end.error->hint, error.message); // the node's own sentence stays as the hint
+    }
+
+    // A click (#238 slice 4) has no words to name: nothing at the point says where to click again, and nothing else is a "nothing found".
+    void nothingUnderAClickSaysSo() {
+        ActOutcome outcome = selects("", {}, false, true);
+        Error empty = makeError("selection_nothing", "The mask selects nothing.");
+        empty.node = "select";
+        outcome.note("r", {{"event", "node.error"}, {"node", "select"}, {"error", empty.toJson()}});
+        const ActOutcome::RunEnd end = outcome.endRun("r", "failed");
+        QVERIFY(end.error);
+        QCOMPARE(end.error->code, QString("selection_nothing"));
+        QCOMPARE(end.error->message, QString("Nothing found there. Click nearer the middle of the object."));
+        QCOMPARE(end.error->hint, empty.message);
+        // Another failure of a click keeps its own sentence.
+        ActOutcome other = selects("", {}, false, true);
+        Error broke = makeError("node_failed", "It broke. (model_invalid)");
+        broke.node = "segment";
+        other.note("r", {{"event", "node.error"}, {"node", "segment"}, {"error", broke.toJson()}});
+        QCOMPARE(other.endRun("r", "failed").error->message, broke.message);
     }
 
     // The same error in an action that makes a picture keeps its own sentence.

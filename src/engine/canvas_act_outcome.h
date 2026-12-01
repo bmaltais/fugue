@@ -36,7 +36,8 @@ Error failureOf(const Errors &errors, const QString &actionName);
 // words, "No clear subject found.", with the code `selection_nothing` and the original sentence as the hint. It is Canvas Select's own
 // `selection_nothing`, or a node after the words that got nothing to work on (Segment's `prompt_missing` when Find by Text found no
 // box). `words` are a person's or a file's: shown plain, on one line, at most 60 characters. Nothing for any other error.
-std::optional<Error> nothingSelected(const Errors &errors, const ActionGraph &graph, const QString &words, bool inArea = false);
+// After a click (`byPoints`, #238) there are no words: "Nothing found there. Click nearer the middle of the object."
+std::optional<Error> nothingSelected(const Errors &errors, const ActionGraph &graph, const QString &words, bool inArea = false, bool byPoints = false);
 
 class ActOutcome {
 public:
@@ -73,6 +74,7 @@ private:
     QSet<QString> m_readElsewhere; // the runs whose Region read another canvas or revision
     QString m_words;
     bool m_inArea = false;
+    bool m_byPoints = false;
     QString m_actionName;
     ActPlan m_growth; // only what takeBackGrowth reads
     QString m_firstNotOk;

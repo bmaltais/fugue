@@ -15,12 +15,16 @@
 //     each run. A select action that is `optional` takes the rectangle and the stored selection it is given and looks only there (the
 //     Region keeps the workflow's own padding and scale, the router does not decide for it), and the whole picture without them;
 //     `ActPlan::inArea` says which, so "Nothing matched" can name the area (canvas_act_outcome.h).
+//   - a select action that takes a click (ActionGraph::points, #238) is given `ActRequest::include` and `exclude`: whole pixels of the shown
+//     canvas, checked once into a PointPrompt (`act_refused` with the words "Click an object on the picture first.", "The point 5000,20 is
+//     outside the canvas (4096 x 2160)."); an action that takes none refuses them, and a point role's key in `values` is dropped;
 // An Expand that ends cancelled or failed has its growth taken back (takeBackGrowth).
 // Errors are coded: `mask_empty`, `canvas_head_moved`, `action_invalid`, `pack_missing`, `model_missing` (from the caller's
 // check) and `act_refused` for the rest (a word the person fixes: select an area, type a prompt, pick a side).
 
 #include <QJsonObject>
 #include <QList>
+#include <QPoint>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -125,6 +129,7 @@ struct ActRequest {
     QVariantMap expand;                   // {side, percent | pixels}: for an action on the canvas bounds
     QJsonObject values;                   // by input key: the Advanced values the person set (a choice input's word)
     QList<NodeSet> nodeSets;              // literals put straight into the copy's nodes after the binding
+    QList<QPoint> include, exclude;       // the click's points, raw, in canvas pixels (#238): checked by planAct, for an action that takes them
     std::optional<qint64> seed;           // fixed (s, s+1, ...); none: random each
     int count = 1;                        // 1 to maxVariations; 1 for an action with no seed role
     // Called after every check that needs no change and before the canvas is grown: the caller's own refusal (the models are not
@@ -138,6 +143,7 @@ struct ActPlan {
     int width = 0, height = 0;            // that canvas's size
     std::optional<RouteRect> rect;        // the selection the Region got
     bool inArea = false;                  // an `optional` action that got a rectangle or a stored selection: it looks only there, and could look in the whole picture
+    bool byPoints = false;                // a select action that was given a click's points: "Nothing found there" is its words (canvas_act_outcome.h)
     bool grew = false;                    // Expand made a revision first
     QString growRevision;
     QList<Document> runs;                 // one bound copy per run, in order

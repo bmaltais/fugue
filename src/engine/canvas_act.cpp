@@ -123,7 +123,7 @@ std::optional<Error> makesSelectionSo(const ActionGraph &graph, const QString &a
 }
 
 bool inPopover(const ActionInput &input) {
-    return input.role != QLatin1String("prompt") && input.role != QLatin1String("seed") && input.role != QLatin1String("layer");
+    return input.role != QLatin1String("prompt") && input.role != QLatin1String("seed") && input.role != QLatin1String("layer") && !isPointRole(input.role);
 }
 
 Document withValues(const ActionEntry &entry, const QJsonObject &values) {
@@ -292,6 +292,17 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         return refused(entry.graph.makesSelection() ? QCoreApplication::translate("CanvasActions", "Type what to select.")
                                                     : QCoreApplication::translate("CanvasActions", "Type what to put in the selection, then Generate."),
                        QStringLiteral("Give --prompt <text>."));
+    // A click's points (#238): the ones of an action that takes them are checked against the canvas now; another action is not given any.
+    std::optional<PointPrompt> points;
+    if (entry.graph.takesPoints()) {
+        const Result<PointPrompt> made = PointPrompt::make(request.include, request.exclude, QSize(shown->width, shown->height));
+        if (!made)
+            return made.errors();
+        points = made.value();
+    } else if (!request.include.isEmpty() || !request.exclude.isEmpty()) {
+        return refused(QCoreApplication::translate("CanvasActions", "%1 takes no points: nothing in it reads a click.").arg(action.name),
+                       QStringLiteral("Leave --point and --exclude out."));
+    }
     if (request.beforeChange)
         if (const std::optional<Error> why = request.beforeChange())
             return *why;
@@ -307,6 +318,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     binding.rect = rect;
     binding.selection = bounds || whole ? QString() : request.selection;
     binding.layer = request.layer.trimmed();
+    binding.points = points;
     // An action with a layer role works on the current layer (Remove background: its mask): that layer's name goes into every target
     // of the role (Canvas Region's Layer, Canvas Write's Onto), and Region keeps its own padding and scale: the layer whole, as it is.
     const bool onLayer = action.input(QStringLiteral("layer")) != nullptr;
@@ -375,10 +387,12 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     plan.revision = binding.revision;
     plan.rect = binding.rect;
     plan.inArea = action.selection == QLatin1String("optional") && (binding.rect.has_value() || !binding.selection.isEmpty());
+    plan.byPoints = points.has_value();
     if (action.input(QStringLiteral("prompt")))
         binding.values.insert(QStringLiteral("prompt"), prompt);
     for (auto it = request.values.begin(); it != request.values.end(); ++it)
-        binding.values.insert(it.key(), it.value());
+        if (!isPointRole(it.key())) // the click's points are only the click's
+            binding.values.insert(it.key(), it.value());
     // Count N: N runs of the same head and selection (an action with no seed role would repeat itself: one).
     const int total = action.input(QStringLiteral("seed")) ? std::clamp(request.count, 1, maxActVariations) : 1;
     for (int n = 0; n < total; ++n) {
