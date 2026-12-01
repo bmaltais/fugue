@@ -130,7 +130,8 @@ private:
     QVariantMap destination(const QStringList &scope, const QString &node, const QString &port, bool output, int item,
                             const QString &crossing) const;
     QString titleOf(const QStringList &scope, const QString &node) const;
-    QString portLabel(const QStringList &scope, const QString &node, const QString &port, bool output) const;
+    // `seen`: the groups the label was looked for in already; a group that holds itself (a loaded document may) ends the walk at the name.
+    QString portLabel(const QStringList &scope, const QString &node, const QString &port, bool output, const QStringList &seen = {}) const;
     QString pinOf(const QStringList &scope, const QString &node) const;
     // Shows the node: the levels left and entered, then CanvasModel::reveal. False when it is not there.
     bool navigate(const Spot &spot);

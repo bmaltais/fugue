@@ -512,6 +512,68 @@ private slots:
         QCOMPARE(into.last().toMap().value("node").toString(), inner);
     }
 
+    // A walk goes on before the focused row of a list is asked: with a row focused on the node reached, J keeps stepping.
+    void aWalkGoesOnBeforeTheFocusedRow() {
+        Document whole = m_canvas->document();
+        Node enc2 = whole.graph.nodes.value("enc");
+        whole.graph.nodes.insert("enc2", enc2);
+        QJsonObject nodes = whole.layout.value("nodes").toObject();
+        nodes.insert("enc2", QJsonObject{{"pos", QJsonArray{900, 900}}});
+        whole.layout.insert("nodes", nodes);
+        m_canvas->commitWhole(whole, "enc2");
+        jumps().setHovered(at("a", "image", true));
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"enc"});
+        jumps().pointerMoved();
+        jumps().setHovered({});
+        m_canvas->setItemFocus("enc", "references", 1);
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"enc2"}); // the next target of a.image, not the source of enc's row 2 (b)
+        QVERIFY(jumps().jump({}));
+        QCOMPARE(selected(), QStringList{"enc"});
+    }
+
+    // A loaded document may hold a group that holds itself (only the compiler refuses it): nothing here ends in a loop.
+    void groupsThatHoldThemselvesDoNotLoopTheJumpKeys() {
+        for (const bool mutual : {false, true}) {
+            const char *json = mutual ? R"({"fugue": 1,
+              "graph": {"nodes": {"c": {"type": "local/a", "version": "1.0.0", "inputs": {}},
+                                  "j": {"type": "fugue/text-concat", "version": "1.0.0", "inputs": {"a": {"from": "c.o"}}}}},
+              "groups": {
+                "local/a": {"version": "1.0.0", "name": "A", "inputs": [{"name": "i", "targets": ["me.i"]}],
+                            "outputs": [{"name": "o", "from": "me.o"}],
+                            "nodes": {"me": {"type": "local/b", "version": "1.0.0", "inputs": {}}}},
+                "local/b": {"version": "1.0.0", "name": "B", "inputs": [{"name": "i", "targets": ["me.i"]}],
+                            "outputs": [{"name": "o", "from": "me.o"}],
+                            "nodes": {"me": {"type": "local/a", "version": "1.0.0", "inputs": {}}}}},
+              "layout": {"nodes": {"c": {"pos": [0, 0]}, "j": {"pos": [300, 0]}}}})"
+                                   : R"({"fugue": 1,
+              "graph": {"nodes": {"c": {"type": "local/loop", "version": "1.0.0", "inputs": {}},
+                                  "j": {"type": "fugue/text-concat", "version": "1.0.0", "inputs": {"a": {"from": "c.o"}}}}},
+              "groups": {"local/loop": {"version": "1.0.0", "name": "Loop", "inputs": [{"name": "i", "targets": ["me.i"]}],
+                            "outputs": [{"name": "o", "from": "me.o"}],
+                            "nodes": {"me": {"type": "local/loop", "version": "1.0.0", "inputs": {}}}}},
+              "layout": {"nodes": {"c": {"pos": [0, 0]}, "j": {"pos": [300, 0]}}}})";
+            m_canvas->setDocument(document(json));
+            m_canvas->select({"j"});
+            QVERIFY(jumps().canJump({})); // the label of the source's port, through the faces
+            QCOMPARE(nodesOf(jumps().destinations(at("j", "a"))), QStringList{"c"});
+            QCOMPARE(nodesOf(jumps().destinations(at("c", "o", true))), (QStringList{"j", "me"}));
+            QVERIFY(jumps().jump(at("j", "a")));
+            QVERIFY(m_canvas->scope().isEmpty());
+            QVERIFY(jumps().jump(at("c", "o", true)));
+            QVERIFY(jumps().jump(at("c", "o", true)));
+            QCOMPARE(m_canvas->scope().size(), 1); // into the group, one face at a time
+            QVERIFY(m_canvas->groups()->enterGroup("me"));
+            QVERIFY(!jumps().destinations(at("me", "o", true)).isEmpty()); // out through the face again
+            QVERIFY(m_canvas->groups()->enterGroup("me"));
+            QVERIFY(jumps().canJump(at("me", "o", true)));
+            jumps().jump(at("me", "o", true)); // out through the faces: it ends
+            jumps().jump(at("me", "i")); // an input that leads nowhere: it ends too
+            QVERIFY(jumps().canGoBack());
+        }
+    }
+
     // The user's own J on another command in the Graph's context wins, and Fugue says so with its other keymap problems.
     void aUserKeyOnJIsAKeymapProblemNotASilentLoss() {
         fugue::CommandRegistry registry;

@@ -161,23 +161,26 @@ QString LinkJump::titleOf(const QStringList &scope, const QString &node) const {
     return type ? type->name : found->type;
 }
 
-QString LinkJump::portLabel(const QStringList &scope, const QString &node, const QString &port, bool output) const {
+QString LinkJump::portLabel(const QStringList &scope, const QString &node, const QString &port, bool output, const QStringList &seen) const {
     const Node *found = nodeAt(scope, node);
     if (!found)
         return port;
     if (const GroupDefinition *group = m_canvas->m_document.group(found->type)) {
         // The label the face gives the port, else the inner port's own, else the name.
         const QStringList inside = scope + QStringList{node};
+        if (seen.contains(found->type))
+            return port;
+        const QStringList deeper = seen + QStringList{found->type};
         if (output) {
             for (const GroupOutput &exposed : group->outputs)
                 if (exposed.name == port)
-                    return !exposed.label.isEmpty() ? exposed.label : portLabel(inside, exposed.from.node, exposed.from.port, true);
+                    return !exposed.label.isEmpty() ? exposed.label : portLabel(inside, exposed.from.node, exposed.from.port, true, deeper);
         } else {
             for (const GroupInput &exposed : group->inputs)
                 if (exposed.name == port)
                     return !exposed.label.isEmpty() || exposed.targets.isEmpty()
                                ? (exposed.label.isEmpty() ? port : exposed.label)
-                               : portLabel(inside, exposed.targets.first().node, exposed.targets.first().port, false);
+                               : portLabel(inside, exposed.targets.first().node, exposed.targets.first().port, false, deeper);
         }
         return port;
     }
@@ -371,7 +374,9 @@ QVariantMap LinkJump::portFor(const QVariantMap &target) const {
     // The pointer, unless a jump moved the view under it since it last moved.
     if (!m_still && m_hovered.contains("node") && m_hovered.contains("port"))
         return port(m_hovered);
-    // The focused row of a list input (the keys' row, 12.6), when its node is selected.
+    // A walk in progress goes on before anything else; else the focused row of a list input (the keys' row, 12.6), when its node is selected.
+    if (continuing())
+        return {};
     const QVariantMap row = m_canvas->itemTarget({});
     if (!row.isEmpty())
         return port(row);
