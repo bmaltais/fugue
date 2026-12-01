@@ -24,12 +24,14 @@ You get a mask from:
 
 ## Painting
 
-Paint mask opens the editor at full size. Brush (B) and Eraser (E, or X to swap them) paint with
-a round brush: `[` and `]` change its size and Shift with them its hardness, or Alt+drag does
-both. Lasso (L) fills a shape you draw, Rectangle (R) a box. I inverts, Shift+Delete clears.
-Ctrl+Z and Ctrl+Shift+Z undo and redo each stroke. The wheel zooms, a middle drag or Space+drag
-pans, 0 fits and 1 shows 100%. H shows the mask alone. OK keeps the mask, Cancel or Escape drops
-what you painted since opening.
+Paint mask opens the editor at full size, with the Canvas view's tools and keys. Brush (B) and
+Eraser (E, or X to swap them) paint with a round brush: `[` and `]` change its size and Shift with
+them its hardness, or Alt+drag does both; the bar over the picture has them as numbers, with the
+brush's opacity. Lasso (L) fills a shape you draw, Rectangle (M or R) a box; Alt erases it. Ctrl+I
+inverts, Shift+Delete clears, and each has a button in the top row, as Fill has. Ctrl+Z and
+Ctrl+Shift+Z undo and redo each stroke. Hand (H), a middle drag or Space+drag pans, Zoom (Z) or the
+wheel zooms, 0 fits and 1 shows 100%. `\` hides the mask's tint, Alt+`\` shows the mask alone. OK
+keeps the mask, Cancel or Escape drops what you painted since opening.
 
 <p align="center"><img src="images/mask-editor.png" alt="The mask editor over the Inpaint template's picture: the armchair painted in the accent color" width="760"></p>
 

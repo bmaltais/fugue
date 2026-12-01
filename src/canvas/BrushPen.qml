@@ -205,7 +205,8 @@ Item {
         // The wheel zooms at the pointer, as the viewer's does (this area is over it).
         onWheel: wheel => pen.viewer.zoomAt(wheel.x, wheel.y, Math.pow(1.15, wheel.angleDelta.y / 120))
         onReleased: mouse => finish(mouse.modifiers)
-        onCanceled: finish(Qt.NoModifier)
+        // The press was taken away (the pen was hidden by a tool without it): a stroke ends where it is, a shape is dropped.
+        onCanceled: if (pen.shaping) cancelDrag(); else finish(Qt.NoModifier)
         onContainsMouseChanged: if (!containsMouse && !pressed) action = ""
 
         function finish(modifiers) {

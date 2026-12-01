@@ -5709,19 +5709,23 @@ so a pack's node gets it too:
 - Tools: the Canvas view's (14.5, #511), from the same components: `MaskTools` (`src/canvas/mask_tools.{h,cpp}`: the one
   tool order, the current tool, the brush's settings and steps; tests `tests/canvas/test_mask_tools.cpp`),
   `MaskToolStrip.qml`, `MaskOptionsBar.qml`, `BrushPen.qml` and `ViewToolPointer.qml`, and the keys of the registry's
-  `canvas-view` context (12.4), a person's own bindings too (`CommandRegistry::commandOfPress`). Hand (H), Zoom (Z),
+  `canvas-view` commands (12.4), a person's own bindings too, as shortcuts of the window while it is open. Hand (H), Zoom (Z),
   Rectangle (M or R), Lasso (L, a freehand outline filled when released), Brush (B), Eraser (E; X swaps the two). A
   window has no layers to move and no selection, so it has no Move, Selection Brush or Quick Mask, and the shapes
-  fill the mask (Alt at the release erases) where the Canvas view's select.
-- Options bar: Size, Hardness and Opacity (drag-number fields; Size scrubs on a square law; the wheel steps them),
-  Overlay (`\`), Mask alone (Alt+`\`: white on black) and a menu: Invert (Ctrl+I), Fill, Clear (Shift+Delete). Size `[`
-  and `]`, hardness Shift+`[` and Shift+`]`; Alt+drag sizes left and right and sets hardness up and down, as
+  fill the mask (Alt at the release erases) where the Canvas view's select. A tool without the pen (Hand, Zoom) picked
+  while a shape is drawn drops the shape.
+- Options bar: Size, Hardness and Opacity (drag-number fields; Size scrubs on a square law; whole notches of the
+  wheel step them; a click or F2 types, Enter takes the value and gives the picture the focus back), Overlay (`\`) and
+  Mask alone (Alt+`\`: white on black). With the overlay off a stroke shows while it is drawn, and any other change
+  (a shape, Invert, Fill, Clear, Undo, Redo) turns it on again; with the mask alone nothing needs to.
+- Frame's bar: Undo, Redo, Invert (Ctrl+I), Fill, then Clear (Shift+Delete) apart, then Fit, 100% and close.
+- Size `[` and `]`, hardness Shift+`[` and Shift+`]`; Alt+drag sizes left and right and sets hardness up and down, as
   ComfyUI's editor does. Undo Ctrl+Z, redo Ctrl+Shift+Z or Ctrl+Y: one step per stroke or tool use, at least 100
   steps, each kept as the 64 px tiles it changed, so memory is the area touched and not the picture times the
   steps. The wheel zooms at the pointer, a middle drag or Space+drag pans, Home or 0 fits, 1 is 100%.
 - Look: the mask in the accent color at 50% over the picture. The brush is drawn as its circle (the hardness as an
   inner ring).
-- Frame: the dialog's bar (Undo, Redo, Fit, 100%, close), the options bar, the strip beside the picture. Footer: the
+- Frame: the dialog's bar, the options bar, the strip beside the picture. Footer: the
   status line (zoom and size, or what is wrong), Cancel and OK (the primary). Enter is OK; Escape drops a lasso or
   rectangle being drawn, else it is Cancel, which drops the session's strokes, as the crop window does (12.7).
 - Saving: OK writes the buffer as an 8-bit gray PNG with `storeImage` (the inputs folder, named
@@ -5985,13 +5989,13 @@ Built (#178, text to mask): a second node in the Segment pack, **Find by Text** 
 two small nodes, not one, so each is useful alone (boxes for a crop or a script, Segment for clicks).
 
 **Paint window (#181 slice 2, shipped).** The `paint` row of the Paint node opens `MaskEditor.qml` with `layers: true`:
-the same frame, pointer, brush (Size, Hardness), Lasso and Rectangle, undo, zoom and keys as the mask editor, driving a
+the same frame, tool strip, options bar, pointer, undo, zoom and keys as the mask editor, driving a
 `PaintLayer` item (`canvas/paint_layer.*`, over `PaintDocument`; the 256 px texture cells are `canvas/cell_grid.*`, shared with
-`MaskLayer`) instead of a `MaskLayer`. The bar gains the brush color (a swatch that opens the shared color picker) and the
-brush Opacity; a layers panel at the right lists the layers top first, each with an eye, a kind glyph and its name (a double
+`MaskLayer`) instead of a `MaskLayer`. The strip's foot has the brush color (a swatch that opens the shared color
+picker); a layers panel at the right lists the layers top first, each with an eye, a kind glyph and its name (a double
 click renames), the picture's placeholder as the bottom row ("The input picture" or "No picture: a blank canvas"), the active
 layer's Opacity, add a paint layer, add a mask layer, move up, move down and remove (the picture layer cannot be removed).
-The paint and picture layers are drawn as the result will be; the visible mask layers are the mask editor's tinted overlay (H shows them
+The paint and picture layers are drawn as the result will be; the visible mask layers are the mask editor's tinted overlay (Alt+`\` shows them
 alone, white on black); a canvas with no picture has a checkerboard under it. A mask layer is painted white whatever the color; painting
 while the picture layer is active does nothing, and the footer says to pick another layer. The canvas is the input picture's size
 (the file of the node arriving at `image`, so a picture that has not run gives the notice "Run the node above first"), else the node's Width

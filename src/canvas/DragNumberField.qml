@@ -4,7 +4,7 @@ import Fugue
 
 // A number as Blender's property fields have it (#226): a well with the label at the left, the value at the right and
 // a fill for its share of the range. Drag left or right to scrub it (Shift: ten times finer, Ctrl: snap to `snap`),
-// click to type it (Enter takes it, Escape puts it back), double-click to put back `defaultValue`. Left and Right step
+// click or F2 to type it (Enter takes it, Escape puts it back), double-click to put back `defaultValue`. Left and Right step
 // it when it has the focus; `wheelSteps` lets the wheel step it (five steps a notch, Shift ten), for a value that is no revision.
 // `curved` scrubs on a square law, finer at the small end (a brush's size); `tip` is its tooltip. The value shown follows the pointer while it is dragged; `committed(v)` says once, on
 // release or Enter, what the person chose, so a caller that makes a revision per change makes one per gesture. It knows
@@ -27,6 +27,9 @@ Rectangle {
     property var format: v => String(Math.round(v * 100) / 100)
     property var parse: text => Number(text)
     signal committed(real v)
+    // A typed value taken, a scrub let go or the default put back: the caller may give the focus back to its work (the arrows
+    // and the wheel keep it).
+    signal finished
 
     readonly property bool scrubbing: mouse.dragging
     readonly property real shownValue: mouse.dragging ? mouse.liveValue : value
@@ -59,11 +62,15 @@ Rectangle {
         editor.selectAll()
     }
 
+    // F2 types, before a window's own F2 (rename). Enter with no editor open is not the field's: it is the dialog's OK.
+    Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_F2 && !editor.visible
     Keys.onPressed: event => {
+        if (editor.visible)
+            return
         const k = event.modifiers & Qt.ShiftModifier ? 10 : 1
         if (event.key === Qt.Key_Left) field.commit(field.value - field.step * k)
         else if (event.key === Qt.Key_Right) field.commit(field.value + field.step * k)
-        else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) field.openEditor()
+        else if (event.key === Qt.Key_F2) field.openEditor()
         else return
         event.accepted = true
     }
@@ -111,13 +118,17 @@ Rectangle {
         selectionColor: field.look.accent
         selectedTextColor: field.look.accentForeground
         font.pixelSize: field.look.labelSize
-        onAccepted: {
+        // Enter takes the value and goes no further (TextInput itself lets it pass on to the field and the dialog).
+        function take() {
             const v = field.parse(text)
             visible = false
             field.forceActiveFocus()
             if (!isNaN(v))
                 field.commit(v)
+            field.finished()
         }
+        Keys.onReturnPressed: take()
+        Keys.onEnterPressed: take()
         Keys.onEscapePressed: event => {
             visible = false
             field.forceActiveFocus()
@@ -174,22 +185,31 @@ Rectangle {
             if (dragging) {
                 dragging = false
                 field.commit(liveValue)
+                field.finished()
                 return
             }
             if (clickWait.running) {
                 clickWait.stop()
                 field.commit(field.defaultValue)
+                field.finished()
             } else {
                 clickWait.start()
             }
         }
         onCanceled: dragging = false
+        // Whole notches (120) of the vertical wheel: a touchpad's small events add up, a sideways scroll does nothing.
+        property int scrolled: 0
         onWheel: wheel => {
             if (!field.wheelSteps) {
                 wheel.accepted = false
                 return
             }
-            field.commit(field.value + (wheel.angleDelta.y > 0 ? 1 : -1) * field.step * (wheel.modifiers & Qt.ShiftModifier ? 10 : 5))
+            scrolled += wheel.angleDelta.y
+            const notches = Math.trunc(scrolled / 120)
+            if (notches === 0)
+                return
+            scrolled -= notches * 120
+            field.commit(field.value + notches * field.step * (wheel.modifiers & Qt.ShiftModifier ? 10 : 5))
         }
     }
     HoverHandler { id: hover }

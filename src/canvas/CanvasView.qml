@@ -1121,6 +1121,7 @@ Item {
         onOverlayToggled: root.runTool("canvas-view.mask-overlay")
         onAloneToggled: root.runTool("canvas-view.mask-alone")
         onOperated: value => root.operateMask(value)
+        onSettled: pictureView.forceActiveFocus()
 
         // The region: Snap to the node's Multiple of.
         ViewButton {

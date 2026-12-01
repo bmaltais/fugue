@@ -10,7 +10,7 @@ import "../kit"
 //
 // Its tools are the Canvas view's (#511): the strip at the start (MaskToolStrip), the options bar over the picture
 // (MaskOptionsBar), the tools and the brush (MaskTools), the pointer (BrushPen, ViewToolPointer) and the keys (the registry's
-// `canvas-view` context, with the person's own bindings). A window has no layers to move and no selection, so it has no Move,
+// `canvas-view` commands, with the person's own bindings). A window has no layers to move and no selection, so it has no Move,
 // Selection Brush or Quick Mask, and its lasso and rectangle fill the mask (Alt erases) where the Canvas view's select.
 //
 // `layers: true` is the paint window of the Paint node (#181) in the same frame: the pointer, brush,
@@ -29,7 +29,7 @@ import "../kit"
 //         close button or Escape. Each open starts from `maskPath`, so a cancel drops the session.
 //
 // Keys: the Canvas view's: H, Z, M or R, L, B, E (X swaps), [ and ] size, Shift+[ and Shift+] hardness (Alt+drag does both),
-// \ the overlay, Alt+\ the mask alone, Ctrl+I inverts, Shift+Delete clears, Ctrl+Z and Ctrl+Shift+Z or Ctrl+Y. The wheel
+// \ the overlay (anything but a stroke turns it on again), Alt+\ the mask alone, Ctrl+I inverts, Shift+Delete clears, Ctrl+Z and Ctrl+Shift+Z or Ctrl+Y. The wheel
 // zooms, a middle drag or Space+drag pans, Home or 0 fits and 1 is 100% (the dialog's). Enter is OK; Escape drops a lasso or
 // rectangle being drawn, else it is Cancel.
 LargeViewDialog {
@@ -86,18 +86,48 @@ LargeViewDialog {
     zoomable: pictureViewer
 
     function keysOf(id) { return (App.commands.entry(id).keys ?? []).join(", ") }
-    // A command of the Canvas view's keymap; false when a mask window has no such thing.
+    // The Canvas view's commands a mask window has: each tool's, the brush's, and what is done here.
+    readonly property var commands: ({
+        "canvas-view.undo": () => edit(() => canvasLayer.undo()),
+        "canvas-view.redo": () => edit(() => canvasLayer.redo()),
+        "canvas-view.mask-invert": () => edit(() => canvasLayer.invert()),
+        "canvas-view.mask-reveal": () => edit(() => canvasLayer.clear()), // nothing painted, as on a layer mask revealed
+        "canvas-view.mask-hide": () => edit(() => canvasLayer.fill()),
+        "canvas-view.mask-overlay": () => overlay = !overlay,
+        "canvas-view.mask-alone": () => maskAlone = !maskAlone})
+    readonly property var brushCommands: ["swap", "smaller", "larger", "softer", "harder"].map(what => "canvas-view.brush-" + what)
     function runCommand(id) {
-        switch (id) {
-        case "canvas-view.undo": canvasLayer.undo(); return true
-        case "canvas-view.redo": canvasLayer.redo(); return true
-        case "canvas-view.mask-invert": canvasLayer.invert(); return true
-        case "canvas-view.mask-reveal": canvasLayer.clear(); return true // nothing painted, as on a layer mask revealed
-        case "canvas-view.mask-hide": canvasLayer.fill(); return true
-        case "canvas-view.mask-overlay": overlay = !overlay; return true
-        case "canvas-view.mask-alone": maskAlone = !maskAlone; return true
+        if (commands[id])
+            commands[id]()
+        else
+            maskTools.run(id)
+    }
+    // A change that is no stroke (a stroke shows while it is drawn): with the overlay off it would show nothing, so it is on again.
+    function edit(change) {
+        change()
+        showEdit()
+    }
+    function showEdit() {
+        if (!maskAlone && (!layers || (activeLayer && activeLayer.kind === "mask")))
+            overlay = true
+    }
+    // The keys of those commands, as the Canvas view's dialog carries them (a modal window's keys are its own): one shortcut per
+    // key, made while the window is open, so the same press means the same thing on every keyboard layout.
+    Instantiator {
+        model: root.visible ? Object.keys(root.commands).concat(root.brushCommands, maskTools.strip.map(t => t.command))
+                                    .reduce((keys, id) => keys.concat((App.commands.entry(id).keys ?? []).map(key => ({id: id, key: key}))), []) : []
+        delegate: Shortcut {
+            required property var modelData
+            sequence: modelData.key
+            enabled: !(App.commands.textFieldFocus && App.commands.belongsToTextField(modelData.key))
+            onActivated: root.runCommand(modelData.id)
         }
-        return maskTools.run(id)
+    }
+    // Escape while a shape is drawn drops the shape, wherever the focus is; else it is the dialog's, Cancel.
+    Shortcut {
+        sequence: "Escape"
+        enabled: pen.shaping
+        onActivated: pen.cancel()
     }
     function pickColor() { colorPicker.openWith(String(color)) }
     // OK: the mask (or the layers) is stored and its path said; nothing painted is no file, an empty path.
@@ -145,17 +175,10 @@ LargeViewDialog {
     onClosed: if (!done) canceled()
     onConfirm: accept()
 
-    // The Canvas view's keys, after the dialog's own (Home, 0, 1, + and -, Enter) did not take the key.
     onKeyPressed: event => {
-        if (event.key === Qt.Key_Space) {
-            if (!event.isAutoRepeat) spaceHeld = true
-        } else if (event.key === Qt.Key_Escape) {
-            if (!pen.shaping)
-                return // the dialog's: Cancel
-            pen.cancel()
-        } else if (!runCommand(App.commands.commandOfPress("canvas-view", event.key, event.modifiers))) {
+        if (event.key !== Qt.Key_Space)
             return
-        }
+        if (!event.isAutoRepeat) spaceHeld = true
         event.accepted = true
     }
     onKeyReleased: event => {
@@ -163,7 +186,8 @@ LargeViewDialog {
             spaceHeld = false
     }
 
-    // ---- the dialog's bar: Undo and Redo (the Canvas view's are in its Layers panel), then Fit, 100% and close -------
+    // ---- the dialog's bar: Undo and Redo (the Canvas view's are in its Layers panel), what is done to the whole mask or
+    // layer, one click each, then Fit, 100% and close --------------------------------------------------------------------
 
     tools: Row {
         spacing: root.look.unit
@@ -173,7 +197,7 @@ LargeViewDialog {
             glyph: "undo-2"
             tip: qsTr("Undo (%1)").arg(root.keysOf("canvas-view.undo"))
             enabled: root.canvasLayer.canUndo
-            onTapped: root.canvasLayer.undo()
+            onTapped: root.runCommand("canvas-view.undo")
         }
         ViewButton {
             objectName: "maskRedo"
@@ -181,7 +205,32 @@ LargeViewDialog {
             glyph: "redo-2"
             tip: qsTr("Redo (%1)").arg(root.keysOf("canvas-view.redo"))
             enabled: root.canvasLayer.canRedo
-            onTapped: root.canvasLayer.redo()
+            onTapped: root.runCommand("canvas-view.redo")
+        }
+        Item { width: root.look.unit; height: 1 }
+        ViewButton {
+            objectName: "maskInvert"
+            look: root.look
+            glyph: "contrast"
+            tip: qsTr("Invert (%1)").arg(root.keysOf("canvas-view.mask-invert"))
+            onTapped: root.runCommand("canvas-view.mask-invert")
+        }
+        ViewButton {
+            objectName: "maskFill"
+            look: root.look
+            glyph: "paint-bucket"
+            tip: root.layers ? qsTr("Fill the layer with the color") : qsTr("Fill the whole picture")
+            onTapped: root.runCommand("canvas-view.mask-hide")
+        }
+        // The destructive one, apart by twice the gap, and undoable.
+        Item { width: root.look.unit; height: 1 }
+        ViewButton {
+            objectName: "maskClear"
+            look: root.look
+            glyph: "trash-2"
+            tip: (root.layers ? qsTr("Clear the layer (%1)") : qsTr("Clear the mask (%1)")).arg(root.keysOf("canvas-view.mask-reveal"))
+            danger: true
+            onTapped: root.runCommand("canvas-view.mask-reveal")
         }
     }
 
@@ -191,8 +240,6 @@ LargeViewDialog {
         anchors.fill: parent
         LayoutMirroring.enabled: root.rightToLeft
         LayoutMirroring.childrenInherit: true
-        // Escape while a shape is drawn drops the shape: the popup's own Escape (Cancel) does not get it.
-        Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape && pen.shaping
 
         MaskOptionsBar {
             id: optionsBar
@@ -209,14 +256,9 @@ LargeViewDialog {
             alone: root.maskAlone
             aloneTip: root.layers ? qsTr("Show the mask layers alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
                                   : qsTr("Show the mask alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
-            operations: [{text: qsTr("Invert"), value: "invert", detail: root.keysOf("canvas-view.mask-invert")},
-                         {text: root.layers ? qsTr("Fill the layer") : qsTr("Fill the whole picture"), value: "hide"},
-                         {separator: true, enabled: false},
-                         {text: root.layers ? qsTr("Clear the layer") : qsTr("Clear the mask"), value: "reveal", detail: root.keysOf("canvas-view.mask-reveal")}]
-            operationsTip: root.layers ? qsTr("Invert, fill or clear the layer") : qsTr("Invert, fill or clear the whole mask")
             onOverlayToggled: root.overlay = !root.overlay
             onAloneToggled: root.maskAlone = !root.maskAlone
-            onOperated: value => root.runCommand("canvas-view.mask-" + value)
+            onSettled: pictureViewer.forceActiveFocus()
         }
         MaskToolStrip {
             id: toolStrip
@@ -328,6 +370,7 @@ LargeViewDialog {
                     brushHardness: root.brushHardness
                     spaceHeld: root.spaceHeld
                     onPressedAt: pictureViewer.forceActiveFocus()
+                    onPainted: if (maskTools.shaping) root.showEdit()
                     onResize: (size, hardness) => { root.brushSize = size; root.brushHardness = hardness }
                 }
                 ViewToolPointer {

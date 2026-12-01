@@ -167,6 +167,19 @@ private slots:
         key(app, Qt::Key_E);
         key(app, Qt::Key_X);
         QTRY_COMPARE(view(app)->property("tool").toString(), QString("brush"));
+        // A typed size: Enter takes it and leaves the field, so the next letter is a tool again.
+        click(app, "canvasViewBrushSize");
+        QQuickItem *typing = find(app.window, "canvasViewBrushSize")->findChild<QQuickItem *>("dragNumberEditor");
+        QTRY_VERIFY(typing && typing->isVisible());
+        key(app, Qt::Key_3);
+        key(app, Qt::Key_3);
+        key(app, Qt::Key_Return);
+        QTRY_COMPARE(view(app)->property("brushSize").toDouble(), 33.0);
+        QVERIFY(!typing->isVisible());
+        hoverPicture(app);
+        key(app, Qt::Key_E);
+        QTRY_COMPARE(view(app)->property("tool").toString(), QString("eraser"));
+        key(app, Qt::Key_B);
         const double before = view(app)->property("brushSize").toDouble();
         key(app, Qt::Key_BracketRight);
         QTRY_VERIFY(view(app)->property("brushSize").toDouble() > before);

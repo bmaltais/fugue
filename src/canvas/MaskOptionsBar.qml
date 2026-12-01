@@ -33,12 +33,13 @@ Flow {
     property string overlayTip
     property bool alone: false
     property string aloneTip
-    property var operations: [] // WidgetMenu entries
+    property var operations: [] // WidgetMenu entries; none: no menu (a mask window has them as buttons in its frame's bar)
     property string operationsTip
     property bool altSizes: true // Alt+drag on the picture sizes the brush
     signal overlayToggled
     signal aloneToggled
     signal operated(var value)
+    signal settled // a brush field was set: the surface takes the focus back
     readonly property real u: look.unit
 
     objectName: prefix + "Options"
@@ -153,6 +154,7 @@ Flow {
             format: v => qsTr("%1 px").arg(Math.round(v))
             parse: text => Number(String(text).replace("px", "").trim())
             onCommitted: v => bar.model.brushSize = v
+            onFinished: bar.settled()
         }
         DragNumberField {
             objectName: bar.prefix + "BrushHardness"
@@ -171,6 +173,7 @@ Flow {
             format: v => qsTr("%1%").arg(Math.round(v * 100))
             parse: text => Number(String(text).replace("%", "").trim()) / 100
             onCommitted: v => bar.model.brushHardness = v
+            onFinished: bar.settled()
         }
         DragNumberField {
             objectName: bar.prefix + "BrushOpacity"
@@ -188,6 +191,7 @@ Flow {
             format: v => qsTr("%1%").arg(Math.round(v * 100))
             parse: text => Number(String(text).replace("%", "").trim()) / 100
             onCommitted: v => bar.model.brushOpacity = v
+            onFinished: bar.settled()
         }
     }
     // The whole mask.
@@ -217,6 +221,7 @@ Flow {
         }
         ViewButton {
             id: menuButton
+            visible: bar.operations.length > 0
             objectName: bar.prefix + "MaskMenu"
             look: bar.look
             glyph: "ellipsis"
