@@ -877,7 +877,8 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         if (cropped.width > 0 && cropped.height > 0)
         {
             image(cropped.thumbnail, cropped.width, cropped.height, {});
-            state.insert("thumbnailId", cropped.id);
+            if (!m_tabs.value(tab).nodes.value(info.cropFrom).replayed) // an old run's picture resets no frame
+                state.insert("thumbnailId", cropped.id);
         }
         else
             text(tr("No picture yet"), 0.5, true);
@@ -927,8 +928,9 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         text(tr("No point cloud yet"), 0.75, true);
     }
     // The photo of the cloud a 3D view holds, and which result it is: the model resets a camera set for another one (spec 14.6).
-    if (info.views && !view.points.isEmpty()) {
-        state.insert("viewPhoto", view.cloudPhoto.isEmpty() ? view.cloudPicture : view.cloudPhoto);
+    // An old run shown again resets nothing, and neither does a cloud that names no photo (an older Fugue's).
+    if (info.views && !view.points.isEmpty() && !view.replayed && !view.cloudPhoto.isEmpty()) {
+        state.insert("viewPhoto", view.cloudPhoto);
         state.insert("viewRun", view.cloudRuns);
     }
     // A 3D view (spec 14.6): its viewport, once it made a cloud, with the photo at its image input for the overlay.
@@ -1370,6 +1372,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 }
             }
             if (!inner) {
+                view.replayed = !m_order.contains(run);
                 const QJsonObject outputs = event.value("outputs").toObject();
                 // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
                 view.points.clear();

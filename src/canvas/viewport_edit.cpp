@@ -96,7 +96,8 @@ bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) 
 
 void CanvasModel::viewSees(const QString &node, const QString &id) {
     const QString source = QStringLiteral("source");
-    if (!isViewport(node) || widgets()->spec(node, source).isEmpty())
+    // At the top level only: a group's definition is every instance's, each with a photo of its own.
+    if (!m_scope.isEmpty() || !isViewport(node) || widgets()->spec(node, source).isEmpty())
         return;
     const auto moved = [this, node] {
         const QVariantMap now = viewCamera(node);
@@ -122,17 +123,17 @@ void CanvasModel::viewSees(const QString &node, const QString &id) {
         return;
     }
     // Not set for any photo yet: this one's from now on. It changes nothing a run makes (the kernel's key leaves `source` out), so it is
-    // no step of its own: it goes into the document and every step that has the node without one.
+    // no step of its own: it goes into the document and every step that has the node (at the top level, where this is) without one.
     onNextPass(node, [this, node, id, source, moved] {
-        if (!moved() || !m_document.graph.nodes.value(node).inputs.value(source).literal().toString().isEmpty())
+        const auto due = [&] { return moved() && m_document.graph.nodes.value(node).inputs.value(source).literal().toString().isEmpty(); };
+        if (!due())
             return;
-        const QString group = scopeGroup();
+        finishGestures(); // a step still open is one of its own, and may have recorded the photo itself
+        if (!due())
+            return;
         rewriteDocuments([&](Document &document) {
-            Nodes *nodes = group.isEmpty() ? &document.graph.nodes : nullptr;
-            if (const auto found = document.groups.find(group); !group.isEmpty() && found != document.groups.end())
-                nodes = &found->nodes;
-            if (const auto found = nodes ? nodes->find(node) : Nodes::iterator(); nodes && found != nodes->end()
-                && found->inputs.value(source).literal().toString().isEmpty())
+            if (const auto found = document.graph.nodes.find(node);
+                found != document.graph.nodes.end() && found->inputs.value(source).literal().toString().isEmpty())
                 found->inputs.insert(source, InputValue::literal(id));
         });
         contentChanged();
@@ -140,29 +141,20 @@ void CanvasModel::viewSees(const QString &node, const QString &id) {
 }
 
 void CanvasModel::recordViewPhotos() {
-    std::optional<Document> before;
+    if (!m_scope.isEmpty())
+        return;
     QHash<QString, QString> photos;
     for (auto it = m_document.graph.nodes.cbegin(); it != m_document.graph.nodes.cend(); ++it) {
+        const QString photo = m_run.value(it.key()).viewPhoto;
         const QStringList camera = pictureBoundInputs(it->type);
-        if (camera.isEmpty() || !isViewport(it.key()))
-            continue;
-        if (!before) {
-            before = m_scope.isEmpty() ? m_editBefore.document : levelOf(m_editBefore.document, m_scope);
-            if (!before)
-                return;
-        }
-        const auto was = before->graph.nodes.constFind(it.key());
-        if (was == before->graph.nodes.cend())
+        if (photo.isEmpty() || camera.isEmpty() || !isViewport(it.key()))
+            continue; // the photo is not known: the camera stays the recorded one's
+        const auto was = m_editBefore.document.graph.nodes.constFind(it.key());
+        if (was == m_editBefore.document.graph.nodes.cend())
             continue; // a new node brings its own
         if (std::any_of(camera.cbegin(), camera.cend(), [&](const QString &name) { return was->inputs.value(name).toJson() != it->inputs.value(name).toJson(); }))
-            photos.insert(it.key(), viewCamera(it.key()).value("editable").toBool() ? m_run.value(it.key()).viewPhoto : QString());
+            photos.insert(it.key(), photo);
     }
-    const QString source = QStringLiteral("source");
-    for (auto it = photos.cbegin(); it != photos.cend(); ++it) {
-        Node &node = m_document.graph.nodes[it.key()];
-        if (!it->isEmpty())
-            node.inputs.insert(source, InputValue::literal(*it));
-        else if (node.inputs.contains(source))
-            node.inputs.remove(source);
-    }
+    for (auto it = photos.cbegin(); it != photos.cend(); ++it)
+        m_document.graph.nodes[it.key()].inputs.insert(QStringLiteral("source"), InputValue::literal(*it));
 }

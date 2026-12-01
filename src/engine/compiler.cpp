@@ -2,6 +2,7 @@
 
 #include "engine/canonical.h"
 #include "engine/ids.h"
+#include "engine/picture_identity.h"
 #include "engine/result.h"
 #include "engine/suggest.h"
 
@@ -517,6 +518,10 @@ QMap<QString, Bound> Compiler::effective(Scope *scope, const QString &id) const 
             }
         }
     }
+    // A frame or a camera is bound to its picture at the top level only (12.7, 14.6): a definition is every instance's, so a `source` in it
+    // names another instance's picture.
+    if (scope->definition && !pictureBoundInputs(node.type).isEmpty())
+        result.remove(QStringLiteral("source"));
     // A value given for this compile only wins over both (CompileOptions::overrides).
     for (const InputOverride &given : m_options.overrides)
         if (given.path == path) {

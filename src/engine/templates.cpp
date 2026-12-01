@@ -1,3 +1,4 @@
+#include "engine/share_copy.h"
 #include "engine/templates.h"
 
 #include "engine/fugue_home.h"
@@ -665,11 +666,19 @@ Errors dropCommunityMark(const QString &folder) {
 
 } // namespace
 
+namespace {
+// The workflow's bytes as a template keeps them: which picture of this machine's a frame or a camera was set for is not in them.
+QByteArray templateBytes(const QByteArray &workflow) {
+    const QJsonObject document = QJsonDocument::fromJson(workflow).object(), kept = withoutPictureSources(document);
+    return kept == document ? workflow : QJsonDocument(kept).toJson();
+}
+} // namespace
+
 Errors TemplateLibrary::saveOwn(const Template &chosen, const QByteArray &workflow) const {
     if (chosen.own && !chosen.inherited) {
         if (workflow.isEmpty())
             return {};
-        return replaceFile(chosen.workflow, workflow, QFileInfo(chosen.workflow).fileName());
+        return replaceFile(chosen.workflow, templateBytes(workflow), QFileInfo(chosen.workflow).fileName());
     }
     const QString target = QDir(ownFolder()).filePath(chosen.id);
     if (QFileInfo::exists(target))
@@ -698,7 +707,7 @@ Errors TemplateLibrary::saveOwn(const Template &chosen, const QByteArray &workfl
         if (Errors failed = replaceFile(QDir(target).filePath(kAbout), about, kAbout); !failed.isEmpty())
             return undo(failed);
     }
-    if (Errors failed = replaceFile(QDir(target).filePath(kWorkflow), bytes, kWorkflow); !failed.isEmpty())
+    if (Errors failed = replaceFile(QDir(target).filePath(kWorkflow), templateBytes(bytes), kWorkflow); !failed.isEmpty())
         return undo(failed);
     return {};
 }

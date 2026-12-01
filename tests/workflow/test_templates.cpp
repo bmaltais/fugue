@@ -425,6 +425,20 @@ private slots:
         QVERIFY(QJsonDocument::fromJson(readFile(f.bundled.filePath("crowd/template.json"))).object().contains("community"));
     }
 
+    // A saved own template says nothing of a picture of this machine's: which one its 3D View's camera or Crop's frame was set for.
+    void anOwnTemplateHasNoPhotoBinding() {
+        Fixture f;
+        makeTemplate(f.bundled.filePath("turn"), {{"title", "Turn"}});
+        const TemplateLibrary library = f.library();
+        const QString target = QDir(TemplateLibrary::ownFolder()).filePath("turn");
+        const QScopeGuard tidy([target] { QDir(target).removeRecursively(); });
+        QVERIFY(library.saveOwn(*library.find("turn"), QByteArray(R"({"fugue": 1, "graph": {"nodes": {
+            "view": {"type": "fugue/view-3d", "version": "1.2.0", "inputs": {"azimuth": 20, "source": "aaa"}}}},
+            "groups": {"local/g": {"nodes": {"crop": {"type": "fugue/crop", "version": "1.1.0", "inputs": {"x": 1, "source": "bbb"}}}}}})")).isEmpty());
+        const QByteArray saved = readFile(target + "/workflow.fugue");
+        QVERIFY2(saved.contains("azimuth") && saved.contains("crop") && !saved.contains("source"), saved.constData());
+    }
+
     // A community canvas action that keeps to the rule is listed, flagged, and so reaches the task bar (which lists the library whole).
     void aCommunityCanvasActionIsListedAndFlagged() {
         Fixture f;

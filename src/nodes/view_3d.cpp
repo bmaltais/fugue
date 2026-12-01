@@ -157,7 +157,6 @@ public:
     // the numbers to match). Nothing changes with a camera number linked, with no `source`, or with a photo of no identity.
     // `source` itself never decides the picture, so it is left out of the key.
     Values effectiveInputs(const NodeContext &context, Errors *warnings) const override {
-        Q_UNUSED(warnings);
         Values inputs = context.inputs;
         const QString source = context.input(QStringLiteral("source")).text();
         if (source.isEmpty())
@@ -168,8 +167,15 @@ public:
         const bool linked = std::any_of(camera.cbegin(), camera.cend(), [&](const QString &name) { return context.linkedInputs.contains(name); });
         if (photo.isEmpty() || photo == source || linked)
             return inputs;
-        for (const QString &name : camera)
+        bool changed = false;
+        for (const QString &name : camera) {
+            changed = changed || context.input(name).number() != neutralCamera(name);
             inputs.insert(name, Value(neutralCamera(name)));
+        }
+        if (changed && warnings)
+            warnings->append(makeError(QStringLiteral("camera_of_another_photo"),
+                                       QStringLiteral("The camera was set for another photo; this photo's own view was drawn."),
+                                       QStringLiteral("Move the camera again for this photo.")));
         return inputs;
     }
 

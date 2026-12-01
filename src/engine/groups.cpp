@@ -3,6 +3,7 @@
 #include "engine/compiler.h"
 #include "engine/ids.h"
 #include "engine/links.h"
+#include "engine/picture_identity.h"
 #include "engine/registry.h"
 
 #include <QJsonArray>
@@ -429,6 +430,8 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
         if (!node.frozen.isEmpty())
             thawed << id;
         node.frozen.clear();
+        if (!pictureBoundInputs(node.type).isEmpty())
+            node.inputs.remove(QStringLiteral("source")); // nor is a frame or a camera bound to a picture (12.7, 14.6)
         group.nodes.insert(id, node);
     }
 

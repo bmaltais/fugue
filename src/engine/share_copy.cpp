@@ -1,5 +1,7 @@
 #include "share_copy.h"
 
+#include "engine/picture_identity.h"
+
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QSet>
@@ -209,6 +211,8 @@ QJsonObject rewriteNodes(const Context &context, const QJsonObject &nodes, const
             input.value() =
                 rewrite(input.value(), kindOfInput(context, nodes, it.key(), input.key(), 0), options, intoPath);
         }
+        if (!pictureBoundInputs(type).isEmpty())
+            inputs.remove(QStringLiteral("source")); // which picture of this machine's it was set for
         if (node.contains("inputs"))
             node.insert("inputs", inputs);
         out.insert(it.key(), node);
@@ -223,6 +227,35 @@ bool isLocalAbsolutePath(const QString &text) {
     // alone name nothing of anyone's, and a separator is common text (Text Concat).
     static const QRegularExpression path(QStringLiteral("^(?:/+|~/+|[A-Za-z]:[\\\\/]+)[^/\\\\]"));
     return path.match(text.trimmed()).hasMatch();
+}
+
+QJsonObject withoutPictureSources(QJsonObject document) {
+    const auto stripped = [](QJsonObject nodes) {
+        for (auto it = nodes.begin(); it != nodes.end(); ++it) {
+            QJsonObject node = it.value().toObject();
+            QJsonObject inputs = node.value("inputs").toObject();
+            if (pictureBoundInputs(node.value("type").toString()).isEmpty() || !inputs.contains("source"))
+                continue;
+            inputs.remove("source");
+            node.insert("inputs", inputs);
+            it.value() = node;
+        }
+        return nodes;
+    };
+    QJsonObject graph = document.value("graph").toObject();
+    if (graph.contains("nodes")) {
+        graph.insert("nodes", stripped(graph.value("nodes").toObject()));
+        document.insert("graph", graph);
+    }
+    QJsonObject groups = document.value("groups").toObject();
+    for (auto it = groups.begin(); it != groups.end(); ++it) {
+        QJsonObject group = it.value().toObject();
+        group.insert("nodes", stripped(group.value("nodes").toObject()));
+        it.value() = group;
+    }
+    if (!groups.isEmpty())
+        document.insert("groups", groups);
+    return document;
 }
 
 QJsonObject shareCopy(const QJsonObject &document, const Registry &registry, const ShareOptions &options) {

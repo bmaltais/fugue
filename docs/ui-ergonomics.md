@@ -288,7 +288,9 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Decisions:
   - **As the Crop's frame** (high, the owner's rule of 2026-11-29): the photo is remembered, the reset is one undo step, an undo keeps the old camera on the new photo.
   - **The first photo is recorded without an undo step** (medium): a template's starting angle is kept for the first photo, and the second one must not be rendered through it. Cost: a workflow whose camera is not the photo's own view becomes unsaved at its first run.
-  - **A number typed after picking another photo is for that photo** (medium-high): picking a photo, setting the angle and running would else lose the angle. An app's form and `--set` are the same.
+  - **A number typed while the photo is not known stays the recorded photo's** (medium-high, after the review): the smallest rule under which a photo is never drawn through another one's camera. Cost: an angle typed after picking another photo, before running it, is taken back by the reset (one undo brings it back); the run's warning says so. An app's form, `--set` and a sweep are for the photo of their run.
+  - **Not inside a group** (high, the coordinator's): one definition is every instance's, each with its own photo.
+  - **A reset ends a drag without committing it** (high): the drag was of the other photo's view.
   - **No step when the camera is already the photo's own view** (high): nothing changes.
 - Rules met: Predictable undo, Feedback (the viewport moves when the cloud arrives), Stable layout.
 

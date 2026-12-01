@@ -996,11 +996,17 @@ private:
         }
         // The values the node means (its camera set for another photo does not apply): keyed and run with, as if they were written.
         if (n.providerKernel && !unknown && !plan.mapped()) {
-            const Values meant = n.providerKernel->effectiveInputs(checkContext(n), nullptr);
+            Errors said;
+            const Values meant = n.providerKernel->effectiveInputs(checkContext(n), m_dry ? nullptr : &said);
             for (auto it = meant.cbegin(); it != meant.cend(); ++it)
                 if (const QJsonValue identity = it->identity(); identity != n.inputs.value(it.key()).identity())
                     keyInputs.insert(it.key(), identity);
             n.inputs = meant;
+            for (Error warning : std::as_const(said)) {
+                warning.severity = Error::Severity::Warning;
+                warning.node = n.path;
+                m_outcome.errors.append(warning);
+            }
         }
         const Values wholeInputs = n.inputs;
         if (plan.mapped())

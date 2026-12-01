@@ -3668,7 +3668,7 @@ write a duplicate.
 ### 10.3 Per-node state
 
 The canvas and `fugue validate --json` show one of these per node: `cached`, `stale` (would
-run), `running`, `frozen`, `error`, `skipped`. `fugue validate --json` gives them (and the `sizes` of the pictures a node would make, known before a run, #601: `{"view": [1328, 752]}`; "makes: view 1328 x 752" without `--json`) in `data` as
+run), `running`, `frozen`, `error`, `skipped`. `fugue validate --json` gives them (and the `sizes` of the pictures, not the latents, a node would make, known before a run, #601: `{"view": [1328, 752]}`; "makes: view 1328 x 752" without `--json`) in `data` as
 `nodes`, keyed by path id: `{"state": "stale"}`, and for a node the compiler left out
 `{"state": "skipped", "reason": "muted"}`. A node a Switch did not choose is `skipped` with the reason `not_chosen` in a run (never under validate, which does not know the condition and shows both sides as `stale` or `cached`); it never ran, so it has no key. Without `--json` it prints one line per node. A size view shows what the cache holds per
 workflow and per node.
@@ -4433,7 +4433,7 @@ view (#73): the full file, the wheel zooms at the pointer, a drag pans, Fit and 
 the pixel size and the zoom shown, Escape closes. A Compare Images node's opens its own viewer (#62); a
 Crop node's opens the crop window ([14.1](#141-m1-the-first-twelve), `fugue/crop`). A double click on a node's **text result** (the excerpt that stands where a picture would, not a placeholder or a number) opens the **text window** ([6.2](#62-widgets)) on the whole text of the node's last run on its first text output, read-only and selectable: no caret to conflict with, so the picture convention carries over. It shows a later run's text as it arrives, and Escape closes it (#715).
 
-**The Crop resets on a new picture (owner, 2026-11-29: reset on every new image).** The Crop node (`fugue/crop` 1.1.0) keeps an internal input, `source` (text, [6.1](#61-nodejson) `internal`; in the file, the key and `describe`, not drawn): the identity of the picture its frame was set for, which is the hash its thumbnail is kept under (the content hash of the result; for a file with no hash, of its path, time and size). When a run shows the node a picture whose identity differs from `source`, the frame becomes the **whole picture** (x and y 0, width and height the picture's) and `source` takes the new identity, as **one undo step, "Reset crop"** (undo puts the old frame back, now set for this picture, so the next run cuts with it, and it is not reset again until another picture comes). The same pixels again (a rerun served from the cache, the same file) keep the frame. A node with no `source` yet (a file made before, a Crop never framed) compares with the picture it saw last in this session and writes nothing on the first one, so a run adds no undo step; a frame drawn or typed through the node's window writes `source` in the same step. A live preview frame has no identity and never resets; with one of the four numbers linked nothing is reset. **The same run shows the whole picture**: the kernel gets `source` as an input, and when it is not empty and differs from the identity of the picture reaching it (`pictureIdentity` of the handle's content hash, `engine/picture_identity.h`, the one function the thumbnail's name and the kernel both use) it outputs the whole picture instead of cutting with the stale numbers. A picture with no content hash has no identity and is cut as before. `source` is an input, so it is in the cache key: the run that brought the picture is keyed with the old `source`, the next with the new `source` and the reset frame (one miss, then hits). A Crop whose file has no `source` yet is reset by the canvas from the picture it saw last in this session, and that first run cuts with the numbers given: run again. Prior art: ComfyUI's crop nodes are numeric (`ImageCrop` x, y, width, height) and keep them whatever arrives; Photoshop's Crop tool frames the document it is on and has no input that changes. Fugue resets because a frame of another picture means nothing on this one (the owner's call; "same size keeps" was dropped). Tests: `tests/canvas/test_canvas_model.cpp` (`cropResetsOnANewPicture`).
+**The Crop resets on a new picture (owner, 2026-11-29: reset on every new image).** The Crop node (`fugue/crop` 1.1.0) keeps an internal input, `source` (text, [6.1](#61-nodejson) `internal`; in the file, the key and `describe`, not drawn): the identity of the picture its frame was set for, which is the hash its thumbnail is kept under (the content hash of the result; for a file with no hash, of its path, time and size). When a run shows the node a picture whose identity differs from `source`, the frame becomes the **whole picture** (x and y 0, width and height the picture's) and `source` takes the new identity, as **one undo step, "Reset crop"** (undo puts the old frame back, now set for this picture, so the next run cuts with it, and it is not reset again until another picture comes). The same pixels again (a rerun served from the cache, the same file) keep the frame. A node with no `source` yet (a file made before, a Crop never framed) compares with the picture it saw last in this session and writes nothing on the first one, so a run adds no undo step; a frame drawn or typed through the node's window writes `source` in the same step. A live preview frame has no identity and never resets; with one of the four numbers linked nothing is reset, and neither by an old run shown again (the Queue, History) nor inside a group, whose definition is every instance's (the compile drops `source` there and Make group takes it away). **The same run shows the whole picture**: the kernel gets `source` as an input, and when it is not empty and differs from the identity of the picture reaching it (`pictureIdentity` of the handle's content hash, `engine/picture_identity.h`, the one function the thumbnail's name and the kernel both use) it outputs the whole picture instead of cutting with the stale numbers. A picture with no content hash has no identity and is cut as before. `source` is an input, so it is in the cache key: the run that brought the picture is keyed with the old `source`, the next with the new `source` and the reset frame (one miss, then hits). A Crop whose file has no `source` yet is reset by the canvas from the picture it saw last in this session, and that first run cuts with the numbers given: run again. Prior art: ComfyUI's crop nodes are numeric (`ImageCrop` x, y, width, height) and keep them whatever arrives; Photoshop's Crop tool frames the document it is on and has no input that changes. Fugue resets because a frame of another picture means nothing on this one (the owner's call; "same size keeps" was dropped). Tests: `tests/canvas/test_canvas_model.cpp` (`cropResetsOnANewPicture`).
 
 **Node pictures** (#263). A chain of nodes that each repeat the picture before them is noise, so which
 nodes show a picture is a choice at three levels. The **picture mode** (`picture_mode` in Settings > General,
@@ -6245,23 +6245,35 @@ is the photo.
 they reset as the Crop's frame does (12.7). The node keeps an internal input, `source` (text): the identity of the photo its camera
 was set for (the hex of its content hash, `engine/picture_identity.h`). When the cloud of another photo arrives, every camera number
 goes to its neutral value as **one undo step, "Reset view"**, in the node and so in its viewport. The photo's identity is the one the
-kernel writes into the cloud's handle (`points`' `meta.photo`), so it holds in a group and behind any chain of nodes. **The same run
+kernel writes into the cloud's handle (`points`' `meta.photo`), so it holds behind any chain of nodes; a cloud that names none (an older
+Fugue's) resets nothing. **The same run
 renders the photo's own view**: `ProviderKernel::effectiveInputs` gives the scheduler the inputs as the node means them, neutral
 camera and no `source` when `source` is another photo's, and those are what the run is keyed by and runs with. So the run that
 brought the photo and the reset workflow have one cache key, the node is not will-run after the reset, and what reads it is not made again.
+Such a run **says so**, also when the cache served it: the warning `camera_of_another_photo` on the node ("The camera was set for another
+photo; this photo's own view was drawn."), in the events, `fugue run` and the window.
 
-- The same photo again (a rerun, a cache hit), a live preview and a check reset nothing. A camera already neutral has nothing to
+- **At the top level only.** A group's definition is every instance's and each instance may have a photo of its own, so inside a group no
+  camera (and no Crop's frame) is bound: the compile drops `source` there, the canvas neither resets nor records while a group is entered,
+  and Make group takes it away.
+- The same photo again (a rerun, a cache hit), a live preview, a check and an old run shown again (the Queue, History) reset nothing. A camera already neutral has nothing to
   reset: no step.
 - A node with no `source` (a template's starting angle, a file made before) keeps its camera for the first photo seen. When that
   camera is not neutral the photo is then recorded, with no undo step (into the document and every step of its history), so the file
   is unsaved; the next photo resets it, in that run too.
 - A drag in the viewport, a typed number and any other edit of a camera number write `source` in the same step: the photo of the cloud
-  shown, or none while it is not known (another photo picked and not run, so the camera is for the photo that comes).
-- With a camera number linked nothing is reset; linking one takes `source` away.
+  shown. While that is not known (a file just opened, another photo picked and not run) `source` stays as it is: the photo it names keeps
+  the new number, and another one is seen from its own view, with the warning above. So a number typed after picking another photo and
+  before running it is taken back by the reset; type it after the run (or undo the reset), or use the App view.
+- With a camera number linked nothing is reset.
+- A reset that lands during a drag in the viewport ends the drag, uncommitted; a typing or slider session that is open ends as a step of
+  its own first.
+- The share copy (11.5), the workflow saved in an image and a saved own template have no `source`.
 - Undo brings the old camera back and keeps `source` at the new photo (the step before the reset already holds it), so the next run
   renders that camera on it and nothing is reset until another photo comes. A reset is queued, never made inside a run event (12.7).
 - A node run once per item of a list (2.7) keeps its one camera for every item. A camera number given from outside the graph (an app's
-  form, `--set`, a sweep) is for the photo of that run: `setNodeInput` takes `source` away.
+  form, also in a field left as the workflow has it, `--set`, a sweep) is for the photo of that run: `bindApp` and `setNodeInput` take
+  `source` away.
 
 Tests: `tests/canvas/test_viewport_model.cpp` (`aNewPhotoResetsTheCamera`), `tests/canvas/test_canvas_run.cpp`
 (`theCloudOfANewPhotoResetsTheViewport`), `tests/nodes/test_view_3d.cpp`, `tests/engine/test_scheduler_providers.cpp`. Prior art:

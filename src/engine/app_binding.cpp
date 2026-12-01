@@ -6,6 +6,7 @@
 
 #include "engine/app_input.h"
 #include "engine/node_type.h"
+#include "engine/picture_identity.h"
 #include "engine/registry.h"
 
 namespace fugue::app {
@@ -235,6 +236,11 @@ Result<Document> bindApp(const Document &document, const App &app, const QMap<QS
         if (!resolved)
             return resolved.errors();
         setInputValue(bound, input, resolved.value());
+        // A camera or a frame on the form is the one the person sees, whichever picture comes, also in a field left as the workflow has it.
+        for (const PortRef &target : input.targets)
+            if (const auto node = bound.graph.nodes.find(target.node);
+                node != bound.graph.nodes.end() && pictureBoundInputs(node->type).contains(target.port))
+                node->inputs.remove(QStringLiteral("source"));
     }
     return bound;
 }

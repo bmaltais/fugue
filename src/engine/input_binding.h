@@ -101,11 +101,11 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
 // none of the choices.
 Result<QJsonValue> resolveInputValue(const BindingReader &reader, const InputBinding &input, QJsonValue given);
 
-// Puts `value` in every target of `input`. Nothing for Undefined; a target whose node is gone is skipped.
 // One input of a node given a value from outside the graph (an app form, --set, a sweep). A value that is bound to a picture (a Crop's
 // frame, a 3D View's camera) is meant for the picture of this run, whichever it is, so the picture it was set for (`source`) goes.
 void setNodeInput(Node &node, const QString &input, const QJsonValue &value);
 
+// Puts `value` in every target of `input`. Nothing for Undefined; a target whose node is gone is skipped.
 void setInputValue(Document &document, const InputBinding &input, const QJsonValue &value);
 
 // "prompt role" or "input \"steps\"": how errors name an input.

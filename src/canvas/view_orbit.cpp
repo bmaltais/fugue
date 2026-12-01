@@ -118,9 +118,14 @@ ViewOrbit::ViewOrbit(QObject *parent) : QObject(parent) {
 QVariantMap ViewOrbit::camera() const { return cameraMap(m_camera); }
 
 void ViewOrbit::setCamera(const QVariantMap &camera) {
-    if (dragging())
-        return;
     const Camera value = clamped(cameraFrom(camera), m_limits);
+    // The numbers the drag started from again: an unrelated edit. Others (a reset for a new photo, an undo) end the drag, uncommitted.
+    if (dragging()) {
+        if (value == m_committed)
+            return;
+        m_mode = Mode::None;
+        emit draggingChanged();
+    }
     // The same numbers again while steps wait to be committed: an unrelated edit of the document made the face read them
     // anew. The steps stay and are committed as they would have been.
     if (m_commit.isActive() && value == m_committed)

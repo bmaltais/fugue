@@ -46,7 +46,7 @@ bool CanvasModel::setCropRect(const QString &node, const QVariantMap &rect) {
     for (const QString &name : std::as_const(changed))
         widgets()->setValue(node, name, rect.value(name).toInt());
     // The crop now belongs to the picture it was framed on.
-    if (!id.isEmpty())
+    if (!id.isEmpty() && m_scope.isEmpty()) // at the top level only: a group's definition is every instance's
         widgets()->setText(node, QStringLiteral("source"), id);
     endEdit(tr("Crop"));
     return true;
@@ -105,10 +105,10 @@ QString CanvasModel::linkedFrom(const QString &node, const QString &input) const
 
 
 void CanvasModel::cropSees(const QString &node, const QString &id, const QSize &size) {
-    if (!cropRect(node).value("editable").toBool())
+    if (!m_scope.isEmpty() || !cropRect(node).value("editable").toBool())
         return;
     // The picture the node was set for: the one the file records, else the one this session saw first (no step for that).
-    QString &seen = m_cropSeen[scopePath() + QLatin1Char('|') + node];
+    QString &seen = m_cropSeen[node];
     QString recorded = m_document.graph.nodes.value(node).inputs.value(QStringLiteral("source")).literal().toString();
     if (recorded.isEmpty())
         recorded = seen;

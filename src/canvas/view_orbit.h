@@ -25,7 +25,7 @@ namespace fugue {
 class ViewOrbit : public QObject {
     Q_OBJECT
     QML_ELEMENT
-    // The node's numbers. Setting it while a gesture runs is ignored (the gesture's own echo).
+    // The node's numbers. The same ones again while a gesture runs change nothing; other ones (an undo, a reset) end it, uncommitted.
     Q_PROPERTY(QVariantMap camera READ camera WRITE setCamera NOTIFY cameraChanged)
     // The photo's camera (points_file's header): {width, height, fx, fy, cx, cy, pivot}.
     Q_PROPERTY(QVariantMap source READ source WRITE setSource NOTIFY sourceChanged)

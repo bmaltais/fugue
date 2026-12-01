@@ -198,7 +198,8 @@ public:
 
     // The inputs as the node means them, when some of them say that others do not apply (the 3D View's camera set for another photo,
     // spec 14.6): what comes back is in the cache key and reaches request() and outputs() in place of the written values. `inputs` and
-    // `linkedInputs` are the ones to read; every input is known, and it is one value (a mapped node keeps what is written). The default
+    // `linkedInputs` are the ones to read; every input is known, and it is one value (a mapped node keeps what is written). `warnings` (may be null)
+    // takes what a run must say of it, also a run served from the cache; they are the run's warnings on this node. The default
     // changes nothing. Called on the scheduler's thread, so it must be quick.
     virtual Values effectiveInputs(const NodeContext &context, Errors *warnings) const;
 

@@ -3546,7 +3546,7 @@ echo '{"outputs": {"text": "painted"}}'
         QTRY_COMPARE(r.jobs().size(), 1);
         const QString run = r.runs->runs().first();
         emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "a"}});
-        const auto made = [&](const QString &seen, const QSize &size = {32, 16}) {
+        const auto made = [&](const QString &seen, const QSize &size = {320, 160}) {
             emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "view"}, {"outputs", QJsonObject{{"points",
                 QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points.ply")}, {"meta", QJsonObject{{"photo", seen}}}}}}},
                 {"thumbnails", QJsonObject{{"view", QJsonObject{{"url", QUrl::fromLocalFile(photo).toString()}, {"width", size.width()}, {"height", size.height()}, {"source", photo}, {"type", "image"}}}}}});
@@ -3573,7 +3573,7 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.app.model.widgets()->setValue("view", "aspect", "custom"), QString());
         QVERIFY(r.app.model.connectPorts("num", "value", "view", "width"));
         QTRY_COMPARE(cloud->width(), 2 * cloud->height());
-        made("bbb", {16, 32});
+        made("bbb", {160, 320});
         QTRY_COMPARE(cloud->height(), 2 * cloud->width());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
