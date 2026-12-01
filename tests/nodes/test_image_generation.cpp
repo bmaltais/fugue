@@ -157,6 +157,27 @@ public:
         return kernel(id)->request(context(id, inputs), chosen);
     }
 
+    // What the check says of the node's picture before a run (#403): the written values, with the inputs in `linked` (name -> the
+    // size of the picture the link brings) left out and known by their size alone, as the dry check hands them over.
+    PictureSizes predicted(const QString &id, Values inputs, const QMap<QString, QSize> &linked = {}) {
+        for (auto it = linked.cbegin(); it != linked.cend(); ++it)
+            inputs.remove(it.key());
+        NodeContext checked = context(id, inputs);
+        for (auto it = linked.cbegin(); it != linked.cend(); ++it) {
+            checked.linkedInputs.insert(it.key());
+            checked.inputSizes.insert(it.key(), it.value());
+        }
+        return kernel(id)->outputSizes(checked);
+    }
+
+    // The size request() sends for the same inputs, from its width and height.
+    QSize sent(const QString &id, const Values &inputs) {
+        const Result<JobRequest> job = request(id, inputs);
+        if (!job.ok())
+            qFatal("request failed: %s", qPrintable(job.error().message));
+        return QSize(job->params.value("width").toInt(), job->params.value("height").toInt());
+    }
+
     QTemporaryDir dir;
     FileHashes hashes;
     Registry registry;
@@ -376,6 +397,84 @@ private slots:
         QVERIFY(!sent->params.contains("width"));
         QVERIFY(!sent->params.contains("height"));
         QCOMPARE(sent->params.value("steps").toInt(), 8);
+    }
+
+    // --- the size asked for, known before a run (#403): outputSizes is request()'s own ---
+
+    void thePredictedSizeIsTheSizeSentForEachWayTheNodeSetsIt_data() {
+        QTest::addColumn<QString>("node");
+        QTest::addColumn<int>("pictureWidth");   // 0: no picture
+        QTest::addColumn<int>("pictureHeight");
+        QTest::addColumn<int>("width");          // 0: not written
+        QTest::addColumn<int>("height");
+        QTest::addColumn<int>("pictures");       // Edit Image: how many references
+        QTest::newRow("generate, both sides written") << kGenerate << 0 << 0 << 832 << 1216 << 0;
+        QTest::newRow("generate from a start image") << kGenerate << 1000 << 600 << 0 << 0 << 0;
+        QTest::newRow("generate from a start image that goes as it is") << kGenerate << 1152 << 896 << 0 << 0 << 0;
+        QTest::newRow("generate, a start image and a width") << kGenerate << 2048 << 1024 << 768 << 0 << 0;
+        QTest::newRow("generate, a start image and a height") << kGenerate << 2048 << 1024 << 0 << 512 << 0;
+        QTest::newRow("generate, a start image and both sides") << kGenerate << 1000 << 600 << 512 << 640 << 0;
+        QTest::newRow("edit, one picture") << kEdit << 1000 << 600 << 0 << 0 << 1;
+        QTest::newRow("edit, one picture that goes as it is") << kEdit << 1152 << 896 << 0 << 0 << 1;
+        QTest::newRow("edit, three pictures") << kEdit << 1000 << 600 << 0 << 0 << 3;
+    }
+
+    void thePredictedSizeIsTheSizeSentForEachWayTheNodeSetsIt() {
+        QFETCH(QString, node);
+        QFETCH(int, pictureWidth);
+        QFETCH(int, pictureHeight);
+        QFETCH(int, width);
+        QFETCH(int, height);
+        QFETCH(int, pictures);
+        Bench bench;
+        Values inputs{{"prompt", "a cat"}};
+        if (width)
+            inputs.insert("width", width);
+        if (height)
+            inputs.insert("height", height);
+        if (pictureWidth && node == kGenerate)
+            inputs.insert("image", bench.image(writePng(bench.file("start.png"), pictureWidth, pictureHeight)));
+        if (node == kEdit) {
+            inputs = {{"instruction", "mix"}};
+            QList<Value> references;
+            for (int i = 0; i < pictures; ++i) // the first sets the size; the others are other shapes
+                references.append(bench.image(writePng(bench.file(QString("r%1.png").arg(i)), i ? 1024 : pictureWidth, i ? 1024 : pictureHeight)));
+            inputs.insert("images", Value::list(references));
+        }
+        const QSize asked = bench.sent(node, inputs);
+        QVERIFY(asked.isValid());
+        // The check has the picture itself (a cached result), as the run has it.
+        QCOMPARE(bench.predicted(node, inputs).value("image"), asked);
+    }
+
+    // A linked picture whose size alone is known: the size is given when it settles the answer, and left out when it does not.
+    void aLinkedPicturesSizeAloneGivesTheSizeSentWhenItSettlesIt() {
+        Bench bench;
+        const QMap<QString, QSize> odd{{"image", QSize(1000, 600)}};
+        QCOMPARE(bench.predicted(kGenerate, {{"prompt", "a cat"}}, odd).value("image"), QSize(1344, 768));
+        QCOMPARE(bench.predicted(kGenerate, {{"prompt", "a cat"}, {"width", 768}}, odd).value("image"), QSize(768, 448));
+        QCOMPARE(bench.predicted(kGenerate, {{"prompt", "a cat"}, {"width", 512}, {"height", 640}}, odd).value("image"), QSize(512, 640));
+        QCOMPARE(bench.predicted(kEdit, {{"instruction", "mix"}}, {{"images", QSize(1000, 600)}}).value("image"), QSize(1344, 768));
+        // 1024 x 768 goes as it is when it is an upright PNG, and is fitted to 1152 x 896 when it is anything else: not known.
+        QVERIFY(bench.predicted(kGenerate, {{"prompt", "a cat"}}, {{"image", QSize(1024, 768)}}).isEmpty());
+        // 1024 x 1024 is the same either way.
+        QCOMPARE(bench.predicted(kGenerate, {{"prompt", "a cat"}}, {{"image", QSize(1024, 1024)}}).value("image"), QSize(1024, 1024));
+    }
+
+    // What is not known stays unknown: a size left to the model's default, a side written by a link, a picture of no known size.
+    void aSizeNotKnownBeforeARunIsLeftOut() {
+        Bench bench;
+        QVERIFY(bench.predicted(kGenerate, {{"prompt", "a cat"}}).isEmpty());
+        QVERIFY(bench.predicted(kGenerate, {{"prompt", "a cat"}, {"width", 832}}).isEmpty());
+        NodeContext linkedSide = bench.context(kGenerate, {{"prompt", "a cat"}, {"height", 512}});
+        linkedSide.linkedInputs.insert("width");
+        QVERIFY(bench.kernel(kGenerate)->outputSizes(linkedSide).isEmpty());
+        NodeContext unknownPicture = bench.context(kGenerate, {{"prompt", "a cat"}});
+        unknownPicture.linkedInputs.insert("image");
+        QVERIFY(bench.kernel(kGenerate)->outputSizes(unknownPicture).isEmpty());
+        NodeContext noReference = bench.context(kEdit, {{"instruction", "mix"}});
+        noReference.linkedInputs.insert("images");
+        QVERIFY(bench.kernel(kEdit)->outputSizes(noReference).isEmpty());
     }
 
     // --- Generate Image: the start image (Fantasi's prepareBase) ---

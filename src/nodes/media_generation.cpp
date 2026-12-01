@@ -5,7 +5,7 @@
 // (Load-style nodes, Save, the video stages of #105) streams the file and never holds it whole.
 
 #include "nodes/image_cover.h"
-#include "nodes/image_size.h"
+#include "engine/picture_fit.h"
 #include "nodes/kernels.h"
 
 #include <QDir>

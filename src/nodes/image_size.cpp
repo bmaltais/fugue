@@ -1,4 +1,4 @@
-#include "nodes/image_size.h"
+#include "engine/picture_fit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,13 +8,6 @@
 #include "nodes/kernels.h"
 
 namespace fugue::nodes {
-
-QSize sizeForMegapixels(double aspect, double megapixels, int multiple) {
-    const double area = megapixels * kMegapixel;
-    const int w = std::max(1, int(std::lround(std::sqrt(area * aspect) / multiple))) * multiple;
-    const int h = std::max(1, int(std::lround(area / w / multiple))) * multiple;
-    return {w, h};
-}
 
 namespace {
 
