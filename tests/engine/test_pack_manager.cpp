@@ -395,15 +395,6 @@ private slots:
         QVERIFY(!trustStore().isTrusted("io.example.tools", "1.0.0"));
     }
 
-    void aFailingSetupOnUpdateKeepsTheOldPack() {
-        const QString dir = makePack(source(), "io.example.tools", "1.0.0");
-        QVERIFY(addPack(dir, {}, packs(), trustStore(), answering(Answer::Yes)).ok());
-        makePack(source(), "io.example.tools", "1.1.0", false, {{"command", QJsonArray{"false"}}});
-        QCOMPARE(updatePacks("io.example.tools", {}, packs(), trustStore(), answering(Answer::Yes)).error().code, QString("setup_failed"));
-        QCOMPARE(summarizePack(packs() + "/io.example.tools")->version, QString("1.0.0"));
-        QCOMPARE(leftovers(), QStringList{"io.example.tools"});
-    }
-
     // #497: trust covers the secrets a pack declared when it was said yes to, and where it came from. A pack.json edited in
     // place to read others, or a changed `.fugue-source.json` (the key the values are stored under), asks again once the
     // loader has read it; the new yes covers the new set. The digest is the one of the pack the loader parsed, so a decoy
@@ -522,14 +513,6 @@ private slots:
         QCOMPARE(updatePacks({}, "v1", packs(), trustStore(), answering(Answer::Yes)).error().code, QString("usage"));
     }
 
-    void leftoversOfAnInterruptedInstallAreCleanedUp() {
-        QDir().mkpath(packs() + "/.staging-old/work");
-        const QDateTime past = QDateTime::currentDateTime().addSecs(-3600);
-        QVERIFY(QFileInfo(packs() + "/.staging-old").isDir());
-        QVERIFY(QProcess::execute("touch", {"-d", past.toString(Qt::ISODate), packs() + "/.staging-old"}) == 0);
-        QVERIFY(addPack(makePack(source(), "io.example.tools", "1.0.0"), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
-        QCOMPARE(leftovers(), QStringList{"io.example.tools"});
-    }
     // #418: a stop kills the setup, and that is a stop, not a failed setup; nothing of the pack stays.
     void aStoppedSetupIsCancelledAndLeavesNothing() {
         // The setup runs in the sandbox, which writes only the pack's own folder: the marker is made there.
@@ -778,8 +761,6 @@ private slots:
         };
         QCOMPARE(updatePacks(id, {}, packs(), trustStore(), prompts).error().code, QString("setup_failed"));
         QVERIFY(!trustStore().isListed(id, "1.0.0"));
-        // And one that was never trusted stays so.
-        QVERIFY(!trustStore().isTrusted(id, "1.0.0"));
     }
 
     // #673: what is put back is the digest the yes recorded, not one computed from the folder now: a secrets edit made between

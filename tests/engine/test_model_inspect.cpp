@@ -43,6 +43,19 @@ done
         QVERIFY(QFile::setPermissions(path("helper.sh"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
     }
 
+    // A helper that dies (exit 3) on a file named "crash", after answering the files before it.
+    void crashingHelper() {
+        write("crasher.sh", QByteArray("#!/bin/sh\necho \"$#\" >> '" + path("runs.log").toUtf8() + "'\nshift\n" +
+                                       R"(for f in "$@"; do
+  case "$f" in
+    *crash*) exit 3 ;;
+    *) printf '{"path":"%s","recognised":true,"version":"Fake DiT","id":"fake_dit","is_dit":true,"video":false,"inpaint":false,"latent_channels":16,"vae_kind":"flux"}\n' "$f" ;;
+  esac
+done
+)"));
+        QVERIFY(QFile::setPermissions(path("crasher.sh"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
     // The files each run was asked about, in order.
     QStringList runs() const {
         QFile log(path("runs.log"));
@@ -122,19 +135,6 @@ private slots:
         QCOMPARE(answers.size(), 1);
         QVERIFY(inspector.inspect({path("bad.safetensors")}).isEmpty());
         QCOMPARE(runs().size(), 1);
-    }
-
-    // A helper that dies (exit 3) on a file named "crash", after answering the files before it.
-    void crashingHelper() {
-        write("crasher.sh", QByteArray("#!/bin/sh\necho \"$#\" >> '" + path("runs.log").toUtf8() + "'\nshift\n" +
-                                       R"(for f in "$@"; do
-  case "$f" in
-    *crash*) exit 3 ;;
-    *) printf '{"path":"%s","recognised":true,"version":"Fake DiT","id":"fake_dit","is_dit":true,"video":false,"inpaint":false,"latent_channels":16,"vae_kind":"flux"}\n' "$f" ;;
-  esac
-done
-)"));
-        QVERIFY(QFile::setPermissions(path("crasher.sh"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
     }
 
     void aCrashOnOneFileCostsTheGoodFilesNothing() {

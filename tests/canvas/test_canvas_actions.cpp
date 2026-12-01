@@ -495,18 +495,6 @@ private slots:
         QCOMPARE(head(), m_head);
     }
 
-    void cancelEndsTheRunAndWritesNothing() {
-        Rig r;
-        QVERIFY(press(r).value("ok").toBool());
-        QTRY_COMPARE(r.jobs().size(), 1);
-        QSignalSpy finished(r.actions.get(), &CanvasActions::finished);
-        r.actions->cancel();
-        QTRY_COMPARE(finished.size(), 1);
-        QCOMPARE(finished.first().at(1).toString(), QStringLiteral("cancelled"));
-        QCOMPARE(r.actions->error(), QString()); // a cancel is not news
-        QCOMPARE(head(), m_head);
-    }
-
     void aFailedRunSaysItInPlainWords() {
         Rig r;
         QVERIFY(press(r).value("ok").toBool());

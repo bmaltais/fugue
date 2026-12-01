@@ -144,16 +144,6 @@ private slots:
         text.close();
         QVERIFY(!library.capabilitiesOf(text.fileName()).value("loadImage").toBool());
     }
-
-    void modeAndViewAreTheLibrarys() {
-        MediaLibrary library(root(), dir.filePath("thumbs"), dir.filePath("other.json"));
-        QCOMPARE(library.resultsMode(), QString("grid"));
-        library.setResultsMode("single");
-        library.setResultsView("results");
-        MediaLibrary again(root(), dir.filePath("thumbs"), dir.filePath("other.json"));
-        QCOMPARE(again.resultsMode(), QString("single"));
-        QCOMPARE(again.resultsView(), QString("results"));
-    }
 };
 
 QTEST_MAIN(TestMediaState)

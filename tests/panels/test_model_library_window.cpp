@@ -6,7 +6,6 @@
 #include <QtTest>
 
 #include "../canvas/canvas_app.h"
-#include "../window_grab.h"
 
 using namespace canvas_test;
 
@@ -33,7 +32,7 @@ QByteArray zImage() {
 struct Library {
     QTemporaryDir models;
     App app;
-    explicit Library(const Look &look = {}) : app(load(blank), {}, look) {
+    Library() : app(load(blank)) {
         write(models.filePath("diffusion_models/flux-2-klein-9b-Q8_0.gguf"));
         write(models.filePath("diffusion_models/z_image_turbo_bf16.safetensors"), zImage());
         write(models.filePath("diffusion_models/z_image_turbo_fp8.safetensors"), zImage());
@@ -424,51 +423,6 @@ private slots:
         walk(library.named("modelLibrary"));
         QVERIFY(shown >= 2); // the row and the details
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    // Not a check: with FUGUE_SHOT_DIR set, saves the panel, dark and light, with a file current and one dragged over a wrong row.
-    void savesTheShots_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::newRow("dark") << QString();
-        QTest::newRow("light") << "catppuccin-latte";
-        QTest::newRow("rtl") << QString();
-    }
-    void savesTheShots() {
-        QFETCH(QString, theme);
-        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
-        const bool rtl = QByteArrayView(QTest::currentDataTag()) == "rtl";
-        const auto back = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
-        Library library(Look{theme, 8});
-        if (rtl) // after the translator, which sets its language's
-            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
-        QVERIFY(library.open());
-        App &app = library.app;
-        app.window->resize(1100, 720);
-        const QString name = dir + "/model-library-" + QString::fromLatin1(QTest::currentDataTag());
-        const QString zImageKey = library.key("fugue/diffusion-model", "diffusion_models/z_image_turbo_bf16.safetensors");
-        QTRY_VERIFY(app.modelBrowser.details(zImageKey).value("recommended").toBool());
-        library.drag(library.rowPoint(zImageKey), app.canvas->mapToScene(QPointF(120, 80)).toPoint());
-        QTRY_COMPARE(app.model.document().graph.nodes.size(), 1);
-        const QString node = app.model.document().graph.nodes.firstKey();
-        QTRY_VERIFY(!library.value(node, "diffusion_model").isEmpty());
-        QTest::qWait(300);
-        test_support::grab(app.window).save(name + ".png");
-        const QPointF row = app.model.inputRowRect(node, "vae").center();
-        const QPoint at = app.screen(row.x(), row.y());
-        library.drag(library.rowPoint(library.key("fugue/text-encoder", "text_encoders/qwen_3_4b.safetensors")), at, false);
-        QTest::qWait(100);
-        test_support::grab(app.window).save(name + "-refused.png");
-        QTest::mouseRelease(app.window, Qt::LeftButton, {}, at);
-        app.workflows.dismissNotice();
-        QTest::mouseClick(app.window, Qt::RightButton, {}, library.rowPoint(library.key("fugue/vae", "vae/ae.safetensors")));
-        QTest::qWait(300);
-        test_support::grab(app.window).save(name + "-menu.png");
-        app.key(Qt::Key_Escape);
-        app.sidePanels.setWidth(fugue::SidePanels::kMinWidth);
-        QTest::qWait(200);
-        test_support::grab(app.window).save(name + "-narrow.png");
     }
 };
 

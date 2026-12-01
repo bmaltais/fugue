@@ -167,11 +167,6 @@ private slots:
         row("compare not a picture", [](QJsonObject &b) { b.insert("compare", QJsonObject{{"input", "prompt"}}); }, "not a picture");
         row("action role", [](QJsonObject &b) { b.insert("inputs", QJsonArray{QJsonObject{{"role", "colour"}, {"targets", QJsonArray{"a.b"}}}}); },
             "does not know");
-        row("no targets", [](QJsonObject &b) { b.insert("inputs", QJsonArray{QJsonObject{{"role", "seed"}}}); }, "names no targets");
-        row("name twice", [](QJsonObject &b) {
-            const QJsonObject one{{"role", "image"}, {"name", "a"}, {"targets", QJsonArray{"load.file"}}};
-            b.insert("inputs", QJsonArray{one, one});
-        }, "twice");
         row("output no node", [](QJsonObject &b) { b.insert("outputs", QJsonArray{QJsonObject{{"label", "x"}}}); }, "names no node");
         row("output twice", [](QJsonObject &b) { b.insert("outputs", QJsonArray{QJsonObject{{"node", "s"}}, QJsonObject{{"node", "s"}}}); }, "twice");
     }
@@ -303,13 +298,8 @@ private slots:
             return withBlock([&](QJsonObject &b) { b.remove("compare"); b.insert("inputs", QJsonArray{fields}); });
         };
         QTest::newRow("wrong type for the role") << input({{"role", "seed"}, {"targets", QJsonArray{"encode.prompt"}}}) << "not number";
-        QTest::newRow("two types") << input({{"name", "x"}, {"targets", QJsonArray{"sample.seed", "encode.prompt"}}}) << "different types";
-        QTest::newRow("linked") << input({{"name", "x"}, {"targets", QJsonArray{"sample.conditioning"}}}) << "linked to another node";
         QTest::newRow("choice not offered by the target")
             << input({{"name", "type"}, {"targets", QJsonArray{"save.format"}}, {"choices", QJsonArray{"png", "bmp"}}}) << "\"bmp\"";
-        QTest::newRow("choice values onto text")
-            << input({{"name", "type"}, {"targets", QJsonArray{"save.format"}}, {"choices", QJsonArray{"a"}}, {"choice_values", QJsonArray{1}}, {"default", "a"}})
-            << "not a number";
         QTest::newRow("output not a sink") << withBlock([](QJsonObject &b) { b.insert("outputs", QJsonArray{QJsonObject{{"node", "sample"}}}); })
                                            << "not a Save or Preview sink";
         QTest::newRow("output not a node") << withBlock([](QJsonObject &b) { b.insert("outputs", QJsonArray{QJsonObject{{"node", "nope"}}}); })

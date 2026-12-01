@@ -128,17 +128,6 @@ private slots:
         QCOMPARE(r.value("x").toInt(), 150);
         QCOMPARE(r.value("y").toInt(), 22); // 22 is 22 off the grid line 0 and 28 off 50: not pulled
     }
-
-    void theSnapPointIsTheSameFunction() {
-        GuidesModel model;
-        model.setStoreRoot(m_dir.path());
-        model.setCanvasId(m_a);
-        model.setCanvasSize({400, 300});
-        model.addGuide("y", 200);
-        const QVariantMap p = model.snapPoint({{"x", 17}, {"y", 203}}, {{"guides", true}, {"zoom", 1.0}});
-        QCOMPARE(p.value("y").toInt(), 200);
-        QCOMPARE(p.value("x").toInt(), 17);
-    }
 };
 
 QTEST_GUILESS_MAIN(TestGuidesModel)

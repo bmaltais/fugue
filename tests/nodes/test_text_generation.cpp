@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -291,7 +292,7 @@ private slots:
         QCOMPARE(bench.request(kEnhance, {{"prompt", "a fox"}})->params.value("thinking"), QJsonValue(false));
     }
 
-    void enhancePromptAsksForItsStyle() {
+    void enhancePromptAsksForTheDetailedStyleByDefault() {
         Bench bench;
         const Result<JobRequest> detailed = bench.request(kEnhance, {{"prompt", "a fox in snow"}});
         QVERIFY(detailed.ok());
@@ -299,11 +300,6 @@ private slots:
         const QString paragraph = detailed->params.value("system").toString();
         QVERIFY2(paragraph.contains("one paragraph"), qPrintable(paragraph));
         QVERIFY(paragraph.contains("the prompt alone"));
-
-        const Result<JobRequest> tags = bench.request(kEnhance, {{"prompt", "a fox in snow"}, {"style", "tags"}});
-        QVERIFY(tags->params.value("system").toString().contains("comma-separated"));
-        const Result<JobRequest> photo = bench.request(kEnhance, {{"prompt", "a fox in snow"}, {"style", "photograph"}});
-        QVERIFY(photo->params.value("system").toString().contains("lens"));
     }
 
     // The three styles Enhance Prompt had before its prompts became data (#140), word for word.
@@ -330,24 +326,20 @@ private slots:
                          "details, setting, composition, lighting, style. No sentences. " + answer);
     }
 
-    void theStyleChoicesAreThePromptTemplates() {
+    void theStyleInputsDescriptionNamesEachPromptTemplate() {
         Bench bench;
         const InputSpec *style = nullptr;
         for (const InputSpec &input : bench.type(kEnhance).inputs)
             if (input.name == "style")
                 style = &input;
-        QVERIFY(style && style->choices);
-        QVERIFY(style->choices->contains("minimax-video"));
-        QCOMPARE(style->choices->mid(0, 3), (QStringList{"detailed", "photograph", "tags"}));
+        QVERIFY(style);
         QVERIFY(style->description.contains("minimax-video: MiniMax H3 video"));
     }
 
-    void aVideoStyleAsksForMotionAndTheNodesLengthAndLanguage() {
+    void aVideoStyleAsksForTheNodesLengthAndLanguage() {
         Bench bench;
         const QString plain =
             bench.request(kEnhance, {{"prompt", "a fox"}, {"style", "minimax-video"}})->params.value("system").toString();
-        QVERIFY2(plain.contains("integrated_multimodal_description"), qPrintable(plain));
-        QVERIFY(plain.contains("Do not use bracketed commands"));
         QVERIFY(!plain.contains("seconds"));
         const QString full = bench.request(kEnhance, {{"prompt", "a fox"}, {"style", "minimax-video"}, {"duration", 8},
                                                       {"language", "French"}, {"instructions", "Night."}})
@@ -357,10 +349,8 @@ private slots:
         QVERIFY(full.endsWith("Also: Night."));
         // An image style does not use a length.
         QVERIFY(!bench.request(kEnhance, {{"prompt", "a fox"}, {"duration", 8}})->params.value("system").toString().contains("8 seconds"));
-        const QString fromImage = bench.request(kEnhance, {{"prompt", "she smiles"}, {"style", "video-from-image"}})
-                                      ->params.value("system").toString();
-        QVERIFY(fromImage.contains("first frame"));
-        QVERIFY(bench.request(kEnhance, {{"prompt", "jazz"}, {"style", "music"}})->params.value("system").toString().contains("caption"));
+        // Music is a style too: the audio family is Enhance Prompt's.
+        QVERIFY(bench.request(kEnhance, {{"prompt", "jazz"}, {"style", "music"}}).ok());
     }
 
     // A file a person drops in the data folder's prompts folder is a style (#140).
@@ -368,6 +358,7 @@ private slots:
         writeFile(fugue::dataDir() + "/prompts/mine.json",
                   R"({"prompt_templates": 1, "templates": [{"id": "my-style", "label": "Mine", "family": "image",
                       "system": "Write it my way. Answer with the prompt alone."}]})");
+        const auto cleanup = qScopeGuard([] { QFile::remove(fugue::dataDir() + "/prompts/mine.json"); });
         Bench bench;
         const InputSpec *style = nullptr;
         for (const InputSpec &input : bench.type(kEnhance).inputs)
@@ -376,7 +367,6 @@ private slots:
         QVERIFY(style && style->choices && style->choices->contains("my-style"));
         QCOMPARE(bench.request(kEnhance, {{"prompt", "a fox"}, {"style", "my-style"}})->params.value("system").toString(),
                  QStringLiteral("Write it my way. Answer with the prompt alone."));
-        QFile::remove(fugue::dataDir() + "/prompts/mine.json");
     }
 
     // The template is read from files, so it is part of the result's cache key (10.1).
@@ -397,12 +387,6 @@ private slots:
         const Result<JobRequest> job = bench.request(kEnhance, {{"prompt", "a fox"}, {"style", "nonesuch"}});
         QVERIFY(!job.ok());
         QCOMPARE(job.errors().first().code, QStringLiteral("value_not_in_choices"));
-    }
-
-    void enhancePromptAddsTheUsersInstructions() {
-        Bench bench;
-        const Result<JobRequest> job = bench.request(kEnhance, {{"prompt", "a fox"}, {"instructions", "Make it night."}});
-        QVERIFY(job->params.value("system").toString().endsWith("Make it night."));
     }
 
     // --- Describe Image (#194): a picture and a fixed question over a describe template ---

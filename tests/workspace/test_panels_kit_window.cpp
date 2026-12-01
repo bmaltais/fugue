@@ -1,8 +1,6 @@
 // The side panels, the areas and the dialogs on the Drift kit (docs/canvas-look.md 20.21; #465), in the real window, offscreen:
-// the pictures to look at (FUGUE_PANELS_SHOTS), the keyboard path of each restyled dialog, and the idle check (a settled window with
-// its panels open swaps no frame).
+// the gap between cards, the keyboard path of the node library, and the idle check (a settled window with its panels open swaps no frame).
 
-#include <QDir>
 #include <QElapsedTimer>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -10,7 +8,6 @@
 #include <QtTest>
 
 #include "../canvas/canvas_app.h"
-#include "../window_grab.h"
 #include "../idle_frames.h"
 #include "../test_shard.h"
 
@@ -73,14 +70,17 @@ private slots:
         App app(load(graph));
         QVERIFY(app.open());
         const qreal half = 4; // 2u at the 12 px text size, halved
-        QTRY_COMPARE(app.canvas->x(), 44.0); // the fixture's no-gap look: the canvas right after the strip
+        QVERIFY(named(app, "sideTabStrip"));
+        const qreal strip = named(app, "sideTabStrip")->width();
+        QVERIFY(strip > 0);
+        QTRY_COMPARE(app.canvas->x(), strip); // the fixture's no-gap look: the canvas right after the strip
         calm(app);
-        QTRY_COMPARE(app.canvas->x(), 44.0 + half);
-        QCOMPARE(app.canvas->width(), app.window->width() - 44.0 - 2 * half);
+        QTRY_COMPARE(app.canvas->x(), strip + half);
+        QCOMPARE(app.canvas->width(), app.window->width() - strip - 2 * half);
         app.commands.trigger("panel.nodes");
         QTRY_VERIFY(named(app, "nodeLibrary"));
         QQuickItem *panel = named(app, "sidePanel");
-        QTRY_COMPARE(app.canvas->x(), 44.0 + app.sidePanels.width() + half);
+        QTRY_COMPARE(app.canvas->x(), strip + app.sidePanels.width() + half);
         // The panel's card (inset half) and the canvas's are a whole gap apart.
         QCOMPARE(app.canvas->x() - (panel->x() + panel->width() - half), 2 * half);
         app.commands.trigger("area.split-row");
@@ -129,52 +129,6 @@ private slots:
     // One function per look (not a data row), so the two are separate shards (the app's first frame after a change costs about a second here).
     void anIdleWindowWithPanelsDoesNotRedrawCalm() { idleWindowDoesNotRedraw("calm"); }
     void anIdleWindowWithPanelsDoesNotRedrawFlat() { idleWindowDoesNotRedraw("flat"); }
-
-    // FUGUE_PANELS_SHOTS=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_LOOK="preset=flat"] [QT_QUICK_BACKEND=rhi]: the main window with
-    // its panels, an area split and a context menu, at the two sizes of the owner's checks (one theme and look per process).
-    void screenshots() {
-        const QString out = qEnvironmentVariable("FUGUE_PANELS_SHOTS");
-        if (out.isEmpty())
-            QSKIP("Set FUGUE_PANELS_SHOTS to a folder to write the pictures there.");
-        QDir().mkpath(out);
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("shot"));
-        App app(load(graph), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        const auto save = [&](const QString &what, const QSize &size) {
-            QTest::qWait(300);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/%2-%3-%4x%5.png").arg(out, tag, what).arg(size.width()).arg(size.height())));
-        };
-        for (const QSize size : {QSize(1888, 971), QSize(900, 700)}) {
-            app.window->resize(size);
-            QTest::mouseMove(app.window, QPoint(size.width() / 2, size.height() / 2)); // no tooltip over the panels
-            QTest::qWait(100);
-            save("graph", size);
-            app.commands.trigger("panel.nodes");
-            QTRY_VERIFY(named(app, "nodeLibrary"));
-            save("library", size);
-            app.commands.trigger("panel.workflows");
-            QTRY_VERIFY(named(app, "workflowsPanel"));
-            save("workflows", size);
-            app.commands.trigger("panel.workflows");
-            QTRY_VERIFY(!named(app, "sidePanel"));
-            app.commands.trigger("area.split-row");
-            QTRY_VERIFY(named(app, "areaHost"));
-            QTest::qWait(200);
-            save("areas", size);
-            app.commands.trigger("area.close");
-            QTRY_VERIFY(!named(app, "areaHost"));
-            app.window->requestActivate();
-            QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(120, 110));
-            QTest::qWait(300);
-            save("menu", size);
-            QTest::keyClick(app.window, Qt::Key_Escape);
-        }
-    }
 };
 
 FUGUE_TEST_MAIN(TestPanelsKitWindow, QGuiApplication)

@@ -258,20 +258,4 @@ Handle handleAt(const Rect &frame, double px, double py, double grab) {
     return Handle::Inside;
 }
 
-Rect Mapping::imageRect(double vx0, double vy0, double vx1, double vy1, const Size &image) const {
-    const Point a = toImage(vx0, vy0), b = toImage(vx1, vy1);
-    const int x0 = clampInt(roundInt(std::min(a.x, b.x)), 0, image.width - 1);
-    const int y0 = clampInt(roundInt(std::min(a.y, b.y)), 0, image.height - 1);
-    const int x1 = clampInt(roundInt(std::max(a.x, b.x)), x0 + 1, image.width);
-    const int y1 = clampInt(roundInt(std::max(a.y, b.y)), y0 + 1, image.height);
-    return {x0, y0, x1 - x0, y1 - y0};
-}
-
-Mapping fitted(const Size &image, double boxWidth, double boxHeight) {
-    if (image.width <= 0 || image.height <= 0 || boxWidth <= 0 || boxHeight <= 0)
-        return {};
-    const double scale = std::min(boxWidth / image.width, boxHeight / image.height);
-    return {(boxWidth - image.width * scale) / 2, (boxHeight - image.height * scale) / 2, scale};
-}
-
 } // namespace fugue::crop

@@ -882,26 +882,18 @@ private slots:
         QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib.prev/libfake.so")), QByteArray("lib one"));
     }
 
-    void aFailedUpgradeRestoresExactlyThisRunsPreviousHelper_data() {
-        QTest::addColumn<bool>("ssh");
-        QTest::newRow("paired host") << false;
-        QTest::newRow("ssh host") << true;
-    }
-
-    void aFailedUpgradeRestoresExactlyThisRunsPreviousHelper() {
-        QFETCH(bool, ssh);
-        const QString home = newHost(ssh ? QStringLiteral("upssh") : QStringLiteral("uppair"));
+    void aFailedUpgradeOfAnSshHostRestoresExactlyThisRunsPreviousHelper() {
+        const QString home = newHost(QStringLiteral("upssh"));
         ScratchShell shell(home, m_bin);
         const QString bin = home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda");
-        const QString entryName = ssh ? QStringLiteral("up-ssh") : QStringLiteral("up-pair");
-        const auto opts = [&](const QString &) { PairOptions o = optionsFor(home, entryName); o.ssh = ssh; return o; };
+        const auto opts = [&] { PairOptions o = optionsFor(home, QStringLiteral("up-ssh")); o.ssh = true; return o; };
         makeRelease(QStringLiteral("one"));
-        QVERIFY2(pair(shell, opts(QStringLiteral("up"))).ok, "first");
+        QVERIFY2(pair(shell, opts()).ok, "first");
         makeRelease(QStringLiteral("two"));
-        QVERIFY2(pair(shell, opts(QStringLiteral("up"))).ok, "second"); // leaves .prev = one
+        QVERIFY2(pair(shell, opts()).ok, "second"); // leaves .prev = one
         makeRelease(QStringLiteral("three"));
         shell.failSwitch = true;
-        QVERIFY(!pair(shell, opts(QStringLiteral("up"))).ok);
+        QVERIFY(!pair(shell, opts()).ok);
         QCOMPARE(run(bin), QStringLiteral("two")); // what was live when this run began, not the .prev of the run before
         QCOMPARE(readFile(home + QStringLiteral("/.local/lib/fugue/lib/libfake.so")), QByteArray("lib two"));
     }

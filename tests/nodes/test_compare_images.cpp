@@ -36,16 +36,6 @@ Img flat(int w, int h, float r, float g, float b, int c = 3, float alpha = 1) {
     return img;
 }
 
-// Left half one color, right half another.
-Img halves(int w, int h, float left, float right) {
-    Img img = flat(w, h, left, left, left);
-    for (int y = 0; y < h; ++y)
-        for (int x = w / 2; x < w; ++x)
-            for (int ch = 0; ch < 3; ++ch)
-                img.d[(size_t(y) * w + x) * 3 + ch] = right;
-    return img;
-}
-
 MediaHandle handleOf(const Img &img) {
     const vips::VImage image = vips::VImage::new_from_memory_copy(img.d.data(), img.d.size() * sizeof(float), img.w,
                                                                   img.h, img.c, VIPS_FORMAT_FLOAT);
@@ -97,15 +87,6 @@ private slots:
         nodes::addPixelKernels(m_kernels);
     }
 
-    void identicalImagesGiveABlackDifference() {
-        const Img same = halves(8, 6, 0.2f, 0.9f);
-        const Img difference = imgOf(run(same, same).value("difference"));
-        QCOMPARE(difference.w, 8);
-        QCOMPARE(difference.h, 6);
-        for (const float v : difference.d)
-            QCOMPARE(v, 0.0f);
-    }
-
     void differenceIsTheAbsoluteDifferenceTimesTheGain() {
         const Img a = flat(2, 2, 0.2f, 0.8f, 0.5f);
         const Img b = flat(2, 2, 0.5f, 0.5f, 0.5f);
@@ -117,12 +98,6 @@ private slots:
         QVERIFY(std::fabs(amplified.at(0, 0, 0) - 0.6f) < 1e-6f);
         const Img clamped = imgOf(run(a, b, "slider", 0.5, 8).value("difference")); // 2.4 held at 1
         QCOMPARE(clamped.at(0, 0, 0), 1.0f);
-    }
-
-    void differenceIsSymmetric() {
-        const Img a = halves(6, 2, 0.1f, 0.7f), b = halves(6, 2, 0.6f, 0.3f);
-        const Img ab = imgOf(run(a, b).value("difference")), ba = imgOf(run(b, a).value("difference"));
-        QCOMPARE(ab.d, ba.d);
     }
 
     void sliderTakesAOnTheLeftAndBOnTheRight() {

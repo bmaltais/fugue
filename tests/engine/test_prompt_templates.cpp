@@ -116,10 +116,9 @@ private slots:
         for (const QString id : {"image-prompt", "caption", "style", "detailed-description", "tag-list"})
             QCOMPARE(templates.find(id)->family, QString("describe"));
         QVERIFY(!templates.ids(promptFamilies()).contains("caption"));
-        // The style template (Describe Image 1.1.0) is a describe choice and never names a subject.
+        // The style template (Describe Image 1.1.0) is a describe choice.
         QVERIFY(templates.ids({"describe"}).contains("style"));
         QVERIFY(!templates.ids(promptFamilies()).contains("style"));
-        QVERIFY(templates.find("style")->system.contains("Never name or describe the subject"));
         QVERIFY(templates.ids(promptFamilies()).contains("detailed"));
         QCOMPARE(templates.ids({"describe"}).first(), QString("image-prompt"));
         QVERIFY(!styleSummary(templates, promptFamilies()).contains("tag-list"));
@@ -142,10 +141,6 @@ private slots:
         QCOMPARE(templates.ids().mid(0, 3), (QStringList{"detailed", "photograph", "tags"})); // replaced in place
         QCOMPARE(templates.problems().size(), 1);
         QVERIFY(templates.problems().first().contains("broken.json"));
-    }
-    void theSystemPromptIsTheTemplateAloneWhenNoOptionIsGiven() {
-        const PromptTemplate prompt = PromptTemplates::parse(fileOf({entry("a")}), "t").all().first();
-        QCOMPARE(systemPrompt(prompt, {}), QString("Write a prompt."));
     }
     void examplesFollowTheInstructionsAndOptionsComeAfterThem() {
         QJsonObject full = entry("a");

@@ -41,7 +41,6 @@ private slots:
         }
         fugue::RunBar again(nullptr, path);
         QCOMPARE(again.place(), QPointF(0.25, 0.75));
-        QVERIFY(!read(path).contains("dock"));
     }
 
     void whetherItIsShownIsTheRegistrysAndAnOlderFileIsReadOnce() {

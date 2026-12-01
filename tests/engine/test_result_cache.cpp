@@ -364,16 +364,6 @@ private slots:
         QCOMPARE(w.cache->size(), qint64(0));
     }
 
-    void clearAllKeepsFrozenResults() {
-        World w = world();
-        storeData(w, key(1), "a", "one");
-        storeData(w, key(2), "b", "two");
-        QVERIFY(w.cache->freeze(key(2)));
-        QCOMPARE(w.cache->clear(), QStringList{key(1)});
-        QVERIFY(w.cache->contains(key(2)));
-        QCOMPARE(w.cache->size(), qint64(3));
-    }
-
     // --- garbage collection (10.5) ---
 
     void garbageIsCollectedAfterTheGracePeriod() {

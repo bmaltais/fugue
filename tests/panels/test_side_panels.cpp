@@ -19,12 +19,6 @@ class TestSidePanels : public QObject {
     }
 
 private slots:
-    void startsClosedOnTheLeft() {
-        SidePanels panels({});
-        QCOMPARE(panels.tab(), QString());
-        QCOMPARE(panels.dock(), QString("left"));
-        QCOMPARE(panels.width(), int(SidePanels::kDefaultWidth));
-    }
     void oneIsOpenAtATimeAndTheSameKeyCloses() {
         SidePanels panels({});
         QSignalSpy focus(&panels, &SidePanels::focusRequested);
@@ -104,16 +98,6 @@ private slots:
     void anActionRowIsATabButNeverAPanel() {
         ChromeVisibility chrome({});
         SidePanels panels({}, &chrome);
-        const QVariantList list = panels.panels();
-        QCOMPARE(list.size(), 5);
-        int panelRows = 0, actionRows = 0;
-        for (const QVariant &row : list) {
-            const QVariantMap map = row.toMap();
-            (map.value("kind").toString() == "action" ? actionRows : panelRows)++;
-        }
-        QCOMPARE(panelRows, 3);
-        QCOMPARE(actionRows, 2);
-        QCOMPARE(list.last().toMap().value("tab").toString(), QString("settings"));
         for (const QString &action : {QString("templates"), QString("settings")}) {
             panels.toggle(action);
             QCOMPARE(panels.tab(), QString());
@@ -152,11 +136,9 @@ private slots:
         QCOMPARE(list[3].toMap().value("tab").toString(), QString("templates"));
         QCOMPARE(list[3].toMap().value("kind").toString(), QString("action"));
         QCOMPARE(list[3].toMap().value("command").toString(), QString("file.templates"));
-        QCOMPARE(list[3].toMap().value("glyph").toString(), QString("layout-template"));
         QCOMPARE(list[4].toMap().value("tab").toString(), QString("settings"));
         QCOMPARE(list[4].toMap().value("kind").toString(), QString("action"));
         QCOMPARE(list[4].toMap().value("command").toString(), QString("app.settings"));
-        QCOMPARE(list[4].toMap().value("glyph").toString(), QString("settings"));
         QCOMPARE(list[4].toMap().value("keys").toStringList(), QStringList{"Ctrl+,"});
         // The registry says where each sits: the panels and Templates at the top, Settings at the bottom.
         for (int i = 0; i < 4; ++i)

@@ -104,7 +104,6 @@ private slots:
         needs.setUseSource([](const QString &hash) { return hash == hashA ? QVariantMap{{"file", "have.safetensors"}, {"same", "same model, INT8"}} : QVariantMap(); });
         needs.setPlan(modelsPlan());
         QCOMPARE(needs.headerAction(), QString("getReady"));
-        QVERIFY(!needs.startsAtOnce()); // Download all would fetch the covered model
         QVERIFY2(needs.headline().contains("needs 1 model") && needs.headline().contains("You have 1 on disk."), qPrintable(needs.headline()));
         QSignalSpy used(&needs, &NeedsModel::useRequested);
         QSignalSpy sheet(&needs, &NeedsModel::getReadyRequested);
@@ -112,17 +111,6 @@ private slots:
         QCOMPARE(used.size(), 0);
         QCOMPARE(sheet.size(), 1);
         QCOMPARE(sheet.first().first().toBool(), false);
-    }
-    void aRowReadsItsOwnFileOnly() {
-        NeedsModel needs;
-        needs.setPlan(modelsPlan());
-        QSignalSpy moved(&needs, &NeedsModel::readingChanged);
-        needs.setReading({{hashA, 42}});
-        QCOMPARE(moved.size(), 1);
-        QVERIFY(needs.reading().contains(hashA));
-        QVERIFY(!needs.reading().contains(hashB));
-        needs.setReading({{hashA, 42}}); // the same again: no redraw
-        QCOMPARE(moved.size(), 1);
     }
     // #626: a file read for another tab's model must not hold this list's header chip.
     void theHeaderWaitsOnlyForReadsOfItsOwnModels() {
@@ -184,7 +172,6 @@ private slots:
         QCOMPARE(needs.items().size(), 3);
         QCOMPARE(needs.items().at(0).toMap().value("kind").toString(), QStringLiteral("pack"));
         QVERIFY(!needs.items().at(0).toMap().value("canDownload").toBool());
-        QVERIFY(!needs.startsAtOnce()); // a pack needs the person's yes in the sheet
         QSignalSpy sheet(&needs, &NeedsModel::getReadyRequested);
         QSignalSpy single(&needs, &NeedsModel::downloadRequested);
         needs.downloadAll();
@@ -198,7 +185,6 @@ private slots:
     void onlyModelsStartAtOnceAndOneModelDownloadsAlone() {
         NeedsModel needs;
         needs.setPlan(modelsPlan());
-        QVERIFY(needs.startsAtOnce());
         QSignalSpy sheet(&needs, &NeedsModel::getReadyRequested);
         QSignalSpy single(&needs, &NeedsModel::downloadRequested);
         needs.downloadAll();
@@ -261,7 +247,6 @@ private slots:
         ReadinessPlan plan = withPack(ReadinessPlan());
         plan.models << model(QStringLiteral("typed-by-pack.bin"), hashA, 10, QString(), true);
         needs.setPlan(plan);
-        QVERIFY(!needs.startsAtOnce());
         QVERIFY(!needs.items().at(1).toMap().value("canDownload").toBool());
         QSignalSpy single(&needs, &NeedsModel::downloadRequested);
         QSignalSpy sheet(&needs, &NeedsModel::getReadyRequested);

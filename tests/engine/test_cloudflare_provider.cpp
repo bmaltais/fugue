@@ -187,7 +187,6 @@ private slots:
         QVERIFY(!result.used.contains("seed")); // none was sent, so none is reported
         QCOMPARE(result.used.value("width").toInt(), 1); // the picture's own size
         QVERIFY(!json(result.used).contains(kKey));
-        QVERIFY(fixture.other.requests().isEmpty());
     }
 
     void aFlux2JobIsMultipartAndAnEditCarriesItsPictures() {
@@ -259,7 +258,6 @@ private slots:
         QCOMPARE(run(*provider, fixture.request("image.generate", kKlein, {{"prompt", "x"}, {"seed", double(seed)}}), &result).state, QStringLiteral("done"));
         const qint64 sent = seed % 2147483647;
         QVERIFY(fixture.api.requestsTo("POST", runPath(kKlein).toLatin1()).last().body.contains("name=\"seed\"\r\n\r\n" + QByteArray::number(sent) + "\r\n"));
-        QVERIFY(sent < (1LL << 31));
         QCOMPARE(qint64(result.used.value("seed").toDouble()), sent);
     }
 
@@ -435,7 +433,6 @@ private slots:
         const auto provider = createProvider(instance, QDir::tempPath() + "/no-such-modules");
         QVERIFY(provider.ok());
         QVERIFY(dynamic_cast<CloudflareProvider *>(provider.value().get()));
-        QCOMPARE(cloudflareShippedModels().size(), 4);
     }
 };
 

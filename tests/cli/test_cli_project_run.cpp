@@ -210,14 +210,12 @@ private slots:
         const Outcome o = fugue({"run", path("hold.fugue"), "--json"});
         const QString d = o.data().value("run").toString();
         QVERIFY(!d.isEmpty());
-        qint64 pid = 0;
         const QString queueDefault = path("base/state/fugue/queue");
         QTRY_VERIFY_WITH_TIMEOUT(!QDir(queueDefault).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty(), 15000);
         QTest::qWait(300);
         const auto defaultRun = RunFolder::open(path("base/cache/fugue/runs"), d);
         QVERIFY(defaultRun.ok());
         QCOMPARE(defaultRun->state().value("status").toString(), QString("queued"));
-        (void)pid;
         QVERIFY(QFile(gate()).open(QIODevice::WriteOnly));
         QTRY_COMPARE_WITH_TIMEOUT(statusOf(1, a), QString("ok"), 20000);
         QTRY_COMPARE_WITH_TIMEOUT(RunFolder::open(path("base/cache/fugue/runs"), d)->state().value("status").toString(), QString("ok"), 20000);

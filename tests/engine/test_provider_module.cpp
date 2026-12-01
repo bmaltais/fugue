@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -187,7 +188,9 @@ private slots:
 
         const Result<QList<ProviderModule>> all = providerModules(m_root);
         QVERIFY(all.ok());
-        QCOMPARE(ids(all.value()), (QStringList{"omarchy", "http", "fugue-helper", "fal", "gemini", "replicate", "cloudflare", "a.good", "b.good"}));
+        const QStringList listed = ids(all.value());
+        QVERIFY(listed.contains("omarchy") && listed.size() > 2);
+        QCOMPARE(listed.mid(listed.size() - 2), (QStringList{"a.good", "b.good"}));
         QVERIFY(all->first().isBuiltin());
         QCOMPARE(all.warnings().size(), 2); // broken, and the one that took omarchy's id
         QVERIFY(all.warnings().first().severity == Error::Severity::Warning);
@@ -327,7 +330,11 @@ private slots:
         QProcess server;
         server.start(fugueFakeModuleProvider(), {"--http", QString::number(port)});
         QVERIFY(server.waitForStarted());
-        QTest::qWait(300);
+        QTRY_VERIFY(([port] {
+            QTcpSocket socket;
+            socket.connectToHost(QHostAddress::LocalHost, port);
+            return socket.waitForConnected(1000);
+        }()));
 
         const auto toy = make("io.example.toyhttp", QStringLiteral("http://127.0.0.1:%1").arg(port));
         QVERIFY(toy);

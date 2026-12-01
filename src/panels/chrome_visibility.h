@@ -46,21 +46,16 @@ public:
     // only when this registry's file has nothing for the id.
     void seed(const QString &id, bool shown);
     // The bar `id` auto-hides instead of disappearing when it is not shown: only its saved form
-    // and `mode` differ; the window draws the slim edge (`isVisible` is false then, as ever).
+    // differs; the window draws the slim edge (`isVisible` is false then, as ever).
     void setAutoHide(const QString &id);
     bool autoHides(const QString &id) const { return m_autoHide.contains(id); }
-    // "shown" or "auto-hide" for the wanted state of an id; empty for an unknown id.
-    Q_INVOKABLE QString mode(const QString &id) const;
     // At most one of these is shown: showing one hides the others. When the file shows several,
     // the first stays.
     void setExclusive(const QStringList &ids);
 
-    QStringList ids() const { return m_order; }
     bool contains(const QString &id) const { return m_wanted.contains(id); }
     // What the window shows: the wanted state, seen through focus mode. False for an unknown id.
     Q_INVOKABLE bool isVisible(const QString &id) const;
-    // The user's choice, whatever focus mode does.
-    bool wanted(const QString &id) const { return m_wanted.value(id, false); }
     QVariantMap shown() const;
 
     void setVisible(const QString &id, bool visible);
@@ -79,9 +74,6 @@ signals:
     // After any of the above, once: for the `shown` map.
     void changed();
     void focusModeChanged();
-    // `id` was hidden by a request (a menu item, a key), not by focus mode or a reset: the window
-    // says how to bring it back.
-    void hiddenByRequest(const QString &id);
 
 private:
     QHash<QString, bool> snapshot() const;

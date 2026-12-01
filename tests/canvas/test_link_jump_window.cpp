@@ -2,15 +2,13 @@
 // J on the port under the pointer (an input's socket, an output with two targets, a list item's row), on nothing, with a node
 // selected and no pointer on a port (the keyboard's way in: the node's links in a list); J typed in a text widget types a j;
 // J does nothing while a 3D view has the focus, while a dialog is open, nor in the Canvas view (it acts on the Graph);
-// Shift+J goes back. FUGUE_SHOT_DIR: pictures of the port menu and the list, dark and light.
+// Shift+J goes back.
 
 #include <QQuickStyle>
 #include <QtTest>
 
 #include "canvas_app.h"
-#include "look.h"
 #include "../test_shard.h"
-#include "../window_grab.h"
 
 using namespace canvas_test;
 
@@ -126,12 +124,13 @@ private slots:
         QCOMPARE(selected(), QStringList{"join"});
         // The command (the port's menu item) with the same port opens the list; Down and Enter pick.
         point("prompt", "text", true);
+        app().model.select({}); // so the pick is what selects
         QVERIFY(app().commands.trigger("port.go-target"));
         QTRY_VERIFY(listOpen());
         app().key(Qt::Key_Down);
         app().key(Qt::Key_Return);
         QTRY_VERIFY(!listOpen());
-        QCOMPARE(selected().size(), 1);
+        QTRY_COMPARE(selected().size(), 1);
         QVERIFY(order.contains(selected().first()));
     }
 
@@ -266,35 +265,6 @@ private slots:
         QCoreApplication::sendEvent(view, &other); // a key of the Graph's that is not a jump's keeps the old behavior (no cloud: not the view's)
         QVERIFY(!other.isAccepted());
         view->setParentItem(nullptr);
-    }
-
-    // FUGUE_SHOT_DIR=<folder>: the port's menu with the jump entries, and the list, dark and light.
-    void pictures() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        QDir().mkpath(out);
-        struct Shot {
-            const char *theme, *name;
-        };
-        m_app.reset();
-        for (const Shot &each : {Shot{"catppuccin", "dark"}, Shot{"catppuccin-latte", "light"}}) {
-            m_app = std::make_unique<App>(load(kGraph), std::function<void(fugue::Registry &)>{}, Look{each.theme, 8});
-            QVERIFY(app().open());
-            point("prompt", "text", true);
-            QVERIFY(app().commands.trigger("port.go-target"));
-            QTRY_VERIFY(listOpen());
-            QVERIFY(test_support::grab(app().window).save(out + "/jump-list-" + each.name + ".png"));
-            app().key(Qt::Key_Escape);
-            QTRY_VERIFY(!listOpen());
-            // The port's own menu: a right-click on an input's socket.
-            const QPointF in = portIn(app(), "gen", "prompt", false);
-            QTest::mouseMove(app().window, app().screen(in.x(), in.y()));
-            QTest::mouseClick(app().window, Qt::RightButton, {}, app().screen(in.x(), in.y()));
-            QVERIFY(test_support::grab(app().window).save(out + "/jump-menu-" + each.name + ".png"));
-            m_app.reset();
-        }
-        m_app = std::make_unique<App>(load(kGraph)); // cleanupTestCase's own
     }
 };
 

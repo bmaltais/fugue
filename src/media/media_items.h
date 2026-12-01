@@ -14,7 +14,6 @@
 //   runIdentityOf    what to call a run in a list of runs: a lead file (the first image it made, else
 //                     the first video or sound), and a label (the prompt, else the lead's file name),
 //                     so a row is not just the workflow's name.
-//   groupByRun        the items in groups of one run each, in the order given.
 //   embeddedSummary   what a PNG or WebP file's embedded workflow says (11.7): the prompt, the
 //                     seed and the model that made it.
 
@@ -35,12 +34,6 @@ struct MediaItem {
     QDateTime time;   // when the run started (UTC)
 };
 
-struct MediaGroup {
-    QString run;
-    QDateTime time;
-    QList<MediaItem> items;
-};
-
 // When a run id ("20261121-174052-080-k3f9") says the run started; invalid for any other text.
 QDateTime runStartOf(const QString &runId);
 
@@ -52,8 +45,6 @@ struct RunIdentity {
     QString label;    // the first Text node's text on one line, else the lead's file name, else ""
 };
 RunIdentity runIdentityOf(const QString &runsRoot, const QString &runId);
-
-QList<MediaGroup> groupByRun(const QList<MediaItem> &items);
 
 // {"embedded": bool, "prompt", "seed", "model" (each only when found), "nodes": count}. The prompt is
 // the first Text node's text, the seed and model the first the run section records. A file that is

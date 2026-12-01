@@ -271,9 +271,6 @@ private slots:
             root = root->parentItem();
         // The editor's fields are there once it has opened.
         QTRY_VERIFY((fields = 0, walk(root), fields >= 3));
-        fields = 0;
-        walk(root);
-        QVERIFY2(fields >= 3, qPrintable(QString::number(fields)));
     }
 
     // #74: a dialog's highlighted button (Rename, Save) reads: its label at 4.5:1 on its fill,
@@ -527,60 +524,46 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // Inside a group, a Seed an exposed input drives reads "Group: <value>", the value of the instance entered. With
-    // FUGUE_SHOT_DIR=<folder>, pictures of it too, in tokyo-night and catppuccin-latte.
+    // Inside a group, a Seed an exposed input drives reads "Group: <value>", the value of the instance entered.
     void anExposedSeedInsideAGroupSaysWhereItIsSet() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        struct Shot {
-            const char *theme;
-            const char *tag;
-        };
-        for (const Shot &each : {Shot{"tokyo-night", "dark"}, Shot{"catppuccin-latte", "light"}}) {
-            App app(load(R"({"fugue": 1, "graph": {"nodes": {
-                "prompt": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a fox"}},
-                "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": {"from": "prompt.text"}, "seed": 0}}}},
-              "layout": {"nodes": {"prompt": {"pos": [0, 0]}, "gen": {"pos": [300, 0]}}}})"), {}, Look{each.theme, 8});
-            QVERIFY(app.open());
-            app.window->resize(1100, 760);
-            app.workflows.dismissPendingTrust();
-            app.workflows.dismissNotice();
-            app.model.select({"gen"});
-            const QString instance = app.model.groups()->makeGroup();
-            QVERIFY(!instance.isEmpty());
-            QVERIFY(app.model.groups()->enterGroup(instance));
-            QVERIFY(app.model.groups()->exposeInput("gen", "seed"));
-            QVERIFY(app.model.groups()->leaveGroup());
-            QVERIFY(app.model.widgets()->setValue(instance, "seed", 12345).isEmpty());
-            QVERIFY(app.model.groups()->enterGroup(instance));
-            app.model.setView(app.model.position("gen").x() + 120, app.model.position("gen").y() + 200, 1.2);
-            QTest::qWait(300);
-            QQuickItem *seed = nullptr;
-            const std::function<void(QQuickItem *)> look = [&](QQuickItem *from) {
-                for (QQuickItem *child : from->childItems()) {
-                    if (child->objectName() == "widgetValue" && child->isVisible()
-                        && child->property("text").toString().startsWith("Group: "))
-                        seed = child;
-                    look(child);
-                }
-            };
-            const auto find = [&] {
-                look(app.window->contentItem());
-                return seed != nullptr;
-            };
-            QTRY_VERIFY(find());
-            QCOMPARE(seed->property("text").toString(), QStringLiteral("Group: 12345"));
-            // The text is the card's value, the one the run is given.
-            QCOMPARE(app.model.document().graph.nodes.value(instance).inputs.value("seed").literal().toDouble(), 12345.0);
-            if (!out.isEmpty()) {
-                QDir().mkpath(out);
-                QVERIFY(test_support::grab(app.window).save(QString("%1/inside-group-%2.png").arg(out, each.tag)));
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {
+            "prompt": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a fox"}},
+            "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": {"from": "prompt.text"}, "seed": 0}}}},
+          "layout": {"nodes": {"prompt": {"pos": [0, 0]}, "gen": {"pos": [300, 0]}}}})"), {}, Look{"tokyo-night", 8});
+        QVERIFY(app.open());
+        app.window->resize(1100, 760);
+        app.workflows.dismissPendingTrust();
+        app.workflows.dismissNotice();
+        app.model.select({"gen"});
+        const QString instance = app.model.groups()->makeGroup();
+        QVERIFY(!instance.isEmpty());
+        QVERIFY(app.model.groups()->enterGroup(instance));
+        QVERIFY(app.model.groups()->exposeInput("gen", "seed"));
+        QVERIFY(app.model.groups()->leaveGroup());
+        QVERIFY(app.model.widgets()->setValue(instance, "seed", 12345).isEmpty());
+        QVERIFY(app.model.groups()->enterGroup(instance));
+        app.model.setView(app.model.position("gen").x() + 120, app.model.position("gen").y() + 200, 1.2);
+        QTest::qWait(300);
+        QQuickItem *seed = nullptr;
+        const std::function<void(QQuickItem *)> look = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == "widgetValue" && child->isVisible()
+                    && child->property("text").toString().startsWith("Group: "))
+                    seed = child;
+                look(child);
             }
-            // A click on it goes up to the group's card, selected.
-            QTest::mouseClick(app.window, Qt::LeftButton, {}, seed->mapToScene(QPointF(seed->width() - 4, seed->height() / 2)).toPoint());
-            QTRY_VERIFY(!app.model.inGroup());
-            QCOMPARE(app.model.selectedIds(), QStringList{instance});
-            QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-        }
+        };
+        const auto find = [&] {
+            look(app.window->contentItem());
+            return seed != nullptr;
+        };
+        QTRY_VERIFY(find());
+        QCOMPARE(seed->property("text").toString(), QStringLiteral("Group: 12345"));
+        // A click on it goes up to the group's card, selected.
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, seed->mapToScene(QPointF(seed->width() - 4, seed->height() / 2)).toPoint());
+        QTRY_VERIFY(!app.model.inGroup());
+        QCOMPARE(app.model.selectedIds(), QStringList{instance});
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     // FUGUE_SHOT_DIR=<folder>: the interface editor of a group like the owner's (one model input that sets two nodes, one image

@@ -115,13 +115,6 @@ private slots:
         QVERIFY(!jumps().canGoBack());
     }
 
-    void aRerouteOnTheWireIsFollowed() {
-        // The point sits in layout.links; the link is still prompt to gen.
-        QVERIFY(m_canvas->document().layout.value("links").toObject().contains("gen.prompt"));
-        QCOMPARE(nodesOf(jumps().destinations(at("gen", "prompt"))), QStringList{"prompt"});
-        QCOMPARE(nodesOf(jumps().destinations(at("prompt", "text", true))).first(), QStringLiteral("gen"));
-    }
-
     void anOutputWithSeveralTargetsHasAStableReadingOrder() {
         // Top to bottom on the canvas, not by id.
         const QStringList order{"gen", "join2", "join"};
@@ -669,17 +662,6 @@ private slots:
         QVERIFY(jumps().destinations(at("gen", "prompt")).isEmpty());
         QVERIFY(!jumps().jump(at("gen", "prompt")));
         QCOMPARE(m_canvas->scope(), QStringList{card});
-    }
-
-    void placesAreOnTheDestinationsWhenTheyDiffer() {
-        Document whole = m_canvas->document();
-        whole.graph.nodes["join"].provider = "gx10";
-        m_canvas->commitWhole(whole, "pin");
-        const QVariantList found = jumps().destinations(at("prompt", "text", true));
-        QStringList pins;
-        for (const QVariant &d : found)
-            pins << d.toMap().value("pin").toString();
-        QCOMPARE(pins, (QStringList{"", "", "gx10"}));
     }
 };
 

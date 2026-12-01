@@ -279,18 +279,6 @@ private slots:
         QCOMPARE(route.canvasAfter, (RouteRect{100, 0, 1200, 1024}));
         QCOMPARE(route.fill, (RouteRect{892, 0, 308, 1024})); // x 924 - 32 in the new canvas's pixels
     }
-
-    void tuningChangesTheNumbers() {
-        RouteInput in = onCanvas(1024, 1024);
-        in.selection = RouteRect{400, 400, 100, 100};
-        in.hasPrompt = true;
-        RouteTuning tuning;
-        tuning.minPadding = 32;
-        tuning.maxScale = 2.0;
-        const Route route = routeAction(in, tuning);
-        QCOMPARE(route.padding, 50);
-        QCOMPARE(route.scale, 2.0);
-    }
 };
 
 QTEST_GUILESS_MAIN(TestCanvasRouter)

@@ -188,23 +188,15 @@ private slots:
         openDialog(app);
         QTRY_COMPARE(model(app)->property("canvasId").toString(), m_canvas);
         QTRY_VERIFY(!model(app)->property("revisionB").toString().isEmpty());
-        // No strip and no hashes (#228), and no review of candidates (#239): no chip for the two kept apart.
-        QVERIFY(!find(app.window, "canvasViewChoice-head"));
-        QVERIFY(!find(app.window, "canvasViewPending"));
         QVERIFY(!find(app.window, "canvasHistoryPanel")); // closed at first
         QCOMPARE(model(app)->property("revisionB").toString(), m_head);
         // The head alone: Export is there.
-        QVERIFY(!find(app.window, "canvasViewAccept"));
-        QVERIFY(!find(app.window, "canvasViewOverlay")); // it lives in the View menu now
-        QVERIFY(!find(app.window, "canvasViewExport")); // and Export in the File menu
         QTRY_VERIFY(find(app.window, "canvasMenuBar"));
         menuRow(app, "Canvas", "canvas-view.new");
         click(app, "subMenu-Export"); // the submenu opens
         QQuickItem *exportRow = nullptr;
         QTRY_VERIFY((exportRow = find(app.window, "menuItem-canvas-view.export")));
         QVERIFY(exportRow->isEnabled());
-        closeMenu(app);
-        QVERIFY(!menuRow(app, "View", "canvas-view.show-candidate")); // no candidate toggle in the product (#239)
         closeMenu(app);
         QVERIFY(!find(app.window, "canvasViewRegionRow")); // nothing followed
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
@@ -226,8 +218,6 @@ private slots:
             QQuickItem *row = nullptr;
             QTRY_VERIFY((row = find(app.window, "menuItem-" + command)));
             QVERIFY(row->isEnabled());
-            QVERIFY(!find(app.window, "menuPlanned-247-Export with quality and scale…"));
-            QVERIFY(!find(app.window, "menuPlanned-248-Export layers as files…"));
             click(app, "menuItem-" + command);
         };
         openRow("canvas-view.export-options");
@@ -254,19 +244,14 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // #239: a revision kept apart (made by the command line) can be looked at from All revisions: read only, no Accept or Drop.
-    void aCandidateShownIsReadOnlyWithBackToLatestAndNoDecision() {
+    // #239: a revision kept apart (made by the command line) can be looked at from All revisions: read only, with a way back.
+    void aCandidateShownIsReadOnlyWithBackToLatest() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());
         openDialog(app);
         showRevision(app, m_a);
         QTRY_VERIFY(find(app.window, "canvasLayersReadOnly"));
         QVERIFY(find(app.window, "canvasLayersGoHead"));
-        QVERIFY(!find(app.window, "canvasViewAccept"));
-        QVERIFY(!find(app.window, "canvasViewDrop"));
-        QVERIFY(!find(app.window, "canvasLayersAccept"));
-        QVERIFY(!find(app.window, "canvasLayersDrop"));
-        QVERIFY(!find(app.window, "canvasViewNewResult"));
         click(app, "canvasLayersGoHead");
         QTRY_COMPARE(model(app)->property("revisionB").toString(), m_head);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
@@ -291,21 +276,6 @@ private slots:
         QTRY_COMPARE(viewer->property("mode").toString(), QString("single"));
     }
 
-    void aStoreChangeWhileOpenShowsWithoutAClick() {
-        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
-        QVERIFY(app.open());
-        openDialog(app);
-        QTRY_VERIFY(!model(app)->property("revisionB").toString().isEmpty());
-        PaintDocument base(512, 512);
-        base.addLayer(LayerKind::Paint, "Base");
-        const QString c = canvas::CanvasStore::forSession()
-                              .addRevision(m_canvas, withFill(base, "Fill C", 200), m_head, "canvas-write:c")
-                              .value()
-                              .id;
-        QTRY_COMPARE_WITH_TIMEOUT(model(app)->property("choices").toList().size(), 4, 4000);
-        QVERIFY(c.size() > 0);
-    }
-
     // A candidate is added the way the command line does (addRevision from the head, the head left where it is),
     // from another thread a moment later; the view sees it through the folder watch alone.
     static std::thread arrivesLater(const QString &canvas, const QString &head, const QString &name, int x) {
@@ -317,8 +287,8 @@ private slots:
         });
     }
 
-    // #239: a candidate arriving (made apart, by the command line) does not move the view and shows no banner.
-    void aCandidateWhileOpenLeavesTheViewOnTheHeadWithNoBanner() {
+    // #239: a candidate arriving (made apart, by the command line) does not move the view.
+    void aCandidateWhileOpenLeavesTheViewOnTheHead() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());
         openDialog(app);
@@ -328,8 +298,6 @@ private slots:
         run.join();
         QTest::qWait(300);
         QCOMPARE(model(app)->property("revisionB").toString(), m_head);
-        QVERIFY(!find(app.window, "canvasViewNewResult"));
-        QVERIFY(!find(app.window, "canvasViewAccept"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -352,8 +320,6 @@ private slots:
         QVERIFY(model(app)->property("head").toString() != m_head);
         QCOMPARE(model(app)->property("revisionB").toString(), model(app)->property("head").toString());
         QCOMPARE(find(app.window, "canvasViewHeadToastText")->property("text").toString(), QString("Layer Fill 9 added"));
-        QVERIFY(!find(app.window, "canvasViewNewResult"));
-        QVERIFY(!find(app.window, "canvasViewAccept"));
         click(app, "canvasViewHeadToastUndo");
         QTRY_COMPARE(model(app)->property("head").toString(), m_head);
         QTRY_VERIFY(!find(app.window, "canvasViewHeadToast"));
@@ -506,7 +472,6 @@ private slots:
         const QString note = find(app.window, "canvasViewStatusSelection")->property("text").toString();
         QVERIFY2(note.contains(QString::number(160 + 60)) || note.contains(QString::number(160 + 59)) || note.contains(QString::number(160 + 61)),
                  qPrintable(note));
-        QVERIFY(!find(app.window, "canvasViewRegionInfo")); // the paragraph is gone: a small label and the frame's tooltip
         QVERIFY(find(app.window, "canvasViewContextLabel")->property("text").toString().startsWith("Context "));
         QTest::mouseRelease(app.window, Qt::LeftButton, {}, to);
         QCOMPARE(app.model.undoStack()->count(), 1);
@@ -554,7 +519,6 @@ private slots:
         run.join();
         QTest::qWait(300);
         QCOMPARE(model(app)->property("revisionB").toString(), m_head); // the picture under the pointer did not change
-        QVERIFY(!find(app.window, "canvasViewNewResult"));
         QVERIFY(find(app.window, "canvasViewFrame")->property("dragging").toBool());
         QTest::mouseRelease(app.window, Qt::LeftButton, {}, to);
         QCOMPARE(app.model.undoStack()->count(), 1); // the drag was committed
@@ -573,9 +537,7 @@ private slots:
         QCOMPARE(find(app.window, "canvasViewStatusSelection")->property("text").toString(), QString("160 × 96 at 100, 60"));
         QTest::keyClick(app.window, Qt::Key_1);
         QTRY_COMPARE(find(app.window, "canvasViewStatusZoom")->property("text").toString(), QString("100% · 512 × 512"));
-        // The removed lines: the store diff, the context paragraph, the how-to, the note while it reads the latest version.
-        QVERIFY(!find(app.window, "canvasViewSummary"));
-        QVERIFY(!find(app.window, "canvasViewRegionInfo"));
+        // Not shown here: the how-to, and the note while it reads the latest version.
         QVERIFY(!find(app.window, "canvasViewRegionHint"));
         QVERIFY(!find(app.window, "canvasViewRegionNote"));
         QVERIFY(!find(app.window, "sizeNotice")); // the size is the status line's now
@@ -588,23 +550,6 @@ private slots:
         QVERIFY2(details.contains("Model ") && details.contains("Reads the latest version"), qPrintable(details));
         click(app, "canvasViewAdvancedDetails");
         QTRY_VERIFY(!find(app.window, "canvasViewStatusDetails"));
-        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    void theSelectionInTheStatusLineFollowsTheDragAndTheContextLabelIsSmall() {
-        App app(load(fixture(m_canvas)));
-        openFollowing(app);
-        QObject *viewer = view(app)->property("viewer").value<QObject *>();
-        const qreal k = viewer->property("imageScale").toReal();
-        const QPoint corner = pixelAt(app, 260, 156);
-        drag(app, corner, corner + QPoint(qRound(40 * k), qRound(20 * k)), false);
-        const QString live = find(app.window, "canvasViewStatusSelection")->property("text").toString();
-        QVERIFY2(live.startsWith("200 × 116") || live.startsWith("199 × ") || live.startsWith("201 × "), qPrintable(live));
-        QTest::mouseRelease(app.window, Qt::LeftButton, {}, corner + QPoint(qRound(40 * k), qRound(20 * k)));
-        QQuickItem *label = find(app.window, "canvasViewContextLabel");
-        QVERIFY(label);
-        QVERIFY(label->height() < 30);
-        QVERIFY(label->property("text").toString().startsWith("Context "));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -1018,7 +963,7 @@ private slots:
             }
             return item;
         };
-        // Nothing selected: every row is greyed, and none is a placeholder any more.
+        // Nothing selected: every row is greyed.
         for (const char *command : {"expand", "contract", "feather", "border", "smooth"}) {
             QQuickItem *item = row(QString("canvas-view.selection-") + command, true);
             QVERIFY(item && !item->isEnabled());
@@ -1026,7 +971,6 @@ private slots:
         }
         QQuickItem *transform = row("canvas-view.selection-transform", false);
         QVERIFY(transform && !transform->isEnabled());
-        QVERIFY(!find(app.window, "menuPlanned-251-Modify selection…"));
         closeMenu(app);
         // A rectangle: Contract begins from it and takes 3 px off every side.
         const QVariant rect = QVariantMap{{"x", 20}, {"y", 30}, {"width", 100}, {"height", 80}};
@@ -1161,7 +1105,6 @@ private slots:
         const double unit = 8; // the test app's look unit; the rule is in units
         const QRectF frame(QPointF(ask->property("x").toDouble(), ask->property("y").toDouble()),
                            QSizeF(ask->property("width").toDouble(), ask->property("height").toDouble()));
-        qInfo() << "frame" << frame << "text" << rect(text) << "keep" << rect(keep) << "yes" << rect(yes);
         QVERIFY2(rect(text).top() - frame.top() >= 2 * unit, "the text touches the top of the surface");
         QVERIFY2(rect(text).left() - frame.left() >= 2 * unit, "the text touches the left of the surface");
         QVERIFY2(rect(keep).top() - rect(text).bottom() >= 2 * unit, "the answers are jammed against the text");
@@ -1285,7 +1228,6 @@ private slots:
         QQuickItem *fit = find(app.window, "canvasViewFit"), *actual = find(app.window, "canvasViewActual"),
                    *close = find(app.window, "canvasViewClose");
         QVERIFY(fit && actual && close);
-        QVERIFY(!find(app.window, "canvasViewLayers")); // the View menu has Layers and History now
         const auto x = [](QQuickItem *item) { return item->mapToScene(QPointF(0, 0)).x(); };
         const auto y = [](QQuickItem *item) { return item->mapToScene(QPointF(0, 0)).y(); };
         QTRY_VERIFY(x(fit) < x(actual) && x(actual) < x(close)); // once laid out
@@ -1295,7 +1237,7 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // D5: Home fits as in the Graph; Enter does nothing here (#239: no candidate to accept; it is the host's).
+    // D5: Home fits as in the Graph; Enter does not close the view (it is the host's).
     void homeFitsAndEnterDoesNothingInTheView() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());
@@ -1307,18 +1249,12 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Home);
         QTRY_VERIFY(!viewer->property("actual").toBool());
         QTest::keyClick(app.window, Qt::Key_Return);
-        QCOMPARE(model(app)->property("head").toString(), m_head);
         QVERIFY(dialog(app)->property("opened").toBool());
-        showRevision(app, m_a);
-        QTRY_COMPARE(model(app)->property("revisionB").toString(), m_a);
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "canvasViewViewer")));
-        QTest::keyClick(app.window, Qt::Key_Return);
-        QCOMPARE(model(app)->property("head").toString(), m_head); // a revision kept apart is not accepted by Enter
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // L13 and D7: the five compare modes of Compare Images, the mode remembered; toggles and the strip in the quiet marking.
-    void theCompareModesAreCompareImagesFiveAndTogglesAreQuiet() {
+    // L13 and D7: the five compare modes of Compare Images, the mode remembered.
+    void theCompareModesAreCompareImagesFive() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());
         openDialog(app);
@@ -1330,9 +1266,7 @@ private slots:
         click(app, "canvasViewMode-slider_horizontal");
         QObject *viewer = view(app)->property("viewer").value<QObject *>();
         QTRY_COMPARE(viewer->property("mode").toString(), QString("slider_horizontal"));
-        // Compare on and its mode are quiet.
-        for (const char *name : {"canvasViewMode-slider_horizontal"})
-            QVERIFY2(!find(app.window, name)->property("marked").toBool() && find(app.window, name)->property("current").toBool(), name);
+        QVERIFY(find(app.window, "canvasViewMode-slider_horizontal")->property("current").toBool());
         QQuickItem *compareRow = menuRow(app, "View", "canvas-view.compare");
         QVERIFY(compareRow && compareRow->property("checkable").toBool() && compareRow->property("checked").toBool()); // on, in the menu
         closeMenu(app);
@@ -1423,78 +1357,6 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // Pictures: FUGUE_SHOT_DIR=<dir> test_canvas_view_window savesThePicturesOfTheWindow (nothing without the variable),
-    // dark and light: a revision with a region followed, the canvas menu, the
-    // New canvas question, and the empty store.
-    void savesThePicturesOfTheWindow_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::addColumn<QString>("name");
-        QTest::newRow("dark") << "tokyo-night" << "dark";
-        QTest::newRow("light") << "catppuccin-latte" << "light";
-    }
-    void savesThePicturesOfTheWindow() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("FUGUE_SHOT_DIR is not set");
-        QFETCH(QString, theme);
-        QFETCH(QString, name);
-        const auto save = [&](App &app, const QString &what) {
-            QTest::qWait(400);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/canvas-view-%2-%3.png").arg(QString::fromLocal8Bit(dir), name, what)));
-        };
-        {
-            App app(load(fixture(m_canvas)), {}, Look{theme, 8});
-            QVERIFY(app.open());
-            app.model.select({"region"});
-            openDialog(app);
-            showRevision(app, m_a);
-            QTRY_VERIFY(find(app.window, "canvasViewRegion"));
-            save(app, "candidate");
-            QTest::keyClick(app.window, Qt::Key_0);
-            click(app, "canvasViewAdvancedDetails");
-            QTRY_VERIFY(find(app.window, "canvasViewStatusDetails"));
-            save(app, "status-line");
-            click(app, "canvasViewAdvancedDetails");
-            // Rulers, a grid and two guides (#253).
-            viaMenu(app, "View", "canvas-view.rulers");
-            viaMenu(app, "View", "canvas-view.grid");
-            QObject *guides = guidesOf(app);
-            QTRY_COMPARE(guides->property("canvasSize").toSize(), QSize(512, 512));
-            QVERIFY(QMetaObject::invokeMethod(guides, "addGuide", Q_ARG(QString, "x"), Q_ARG(int, 180)));
-            QVERIFY(QMetaObject::invokeMethod(guides, "addGuide", Q_ARG(QString, "y"), Q_ARG(int, 300)));
-            QTRY_VERIFY(find(app.window, "canvasViewRulerTop"));
-            save(app, "rulers");
-            viaMenu(app, "View", "canvas-view.rulers");
-            viaMenu(app, "View", "canvas-view.grid");
-            viaMenu(app, "View", "canvas-view.history");
-            QTRY_VERIFY(find(app.window, "canvasHistoryPanel"));
-            save(app, "history");
-            viaMenu(app, "View", "canvas-view.history");
-            showRevision(app, model(app)->property("head").toString());
-            QTRY_COMPARE(model(app)->property("revisionB").toString(), m_head);
-            click(app, "canvasViewCanvas");
-            QTRY_VERIFY(app.window->findChild<QObject *>("widgetMenu"));
-            save(app, "menu");
-        }
-        {
-            App app(load(fixture(m_canvas)), {}, Look{theme, 8});
-            QVERIFY(app.open());
-            openDialog(app);
-            QVERIFY(QMetaObject::invokeMethod(view(app), "newCanvas"));
-            QTRY_VERIFY(app.window->findChild<QObject *>("newCanvasDialog"));
-            save(app, "new-canvas");
-        }
-        QDir(m_dir.filePath("home")).removeRecursively();
-        QDir(m_dir.filePath("data")).removeRecursively();
-        {
-            App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"), {}, Look{theme, 8});
-            QVERIFY(app.open());
-            QVERIFY(app.commands.trigger("file.canvas-view"));
-            QTRY_VERIFY(find(app.window, "canvasViewEmptyNew"));
-            save(app, "empty");
-        }
-    }
-
     // ---- rulers, grid and guides (#253) ----
 
     QObject *guidesOf(App &app) const { return app.window->findChild<QObject *>("canvasViewGuides"); }
@@ -1511,7 +1373,6 @@ private slots:
         QCOMPARE(keysOf("canvas-view.grid"), QStringList{"Ctrl+'"});
         QCOMPARE(keysOf("canvas-view.guides"), QStringList{"Ctrl+;"});
         QCOMPARE(keysOf("canvas-view.snap-to"), QStringList{"Ctrl+Shift+;"});
-        QVERIFY(!find(app.window, "menuPlanned-253-Rulers, grid and guides"));
         QTRY_VERIFY(find(app.window, "canvasViewViewer"));
         QVERIFY(!find(app.window, "canvasViewRulerTop")); // off at first
         QVERIFY(!find(app.window, "canvasViewGrid"));

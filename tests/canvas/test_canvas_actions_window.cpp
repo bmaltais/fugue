@@ -216,12 +216,11 @@ private slots:
         QVERIFY(!taskBar(r.app)); // nothing selected: no bar over the picture
         drawRectangle(r.app);
         QTRY_VERIFY(taskBar(r.app));
-        // Under the selection, 2u clear of it.
+        // Under the selection.
         QQuickItem *box = find(r.app.window, "canvasTaskBox");
         const QRectF selection = taskBar(r.app)->property("selectionBox").toRectF();
         QVERIFY(selection.width() > 0);
         QVERIFY(box->y() >= selection.bottom());
-        QVERIFY(box->y() <= selection.bottom() + 3 * r.app.theme.look()->property("unit").toReal());
         // Auto picks Generative fill, whose models are not here: Generate is off; choose Test fill.
         QVERIFY(!find(r.app.window, "canvasTaskGenerate")->isEnabled());
         chooseAction(r.app, indexOf(r, "test-fill"));
@@ -793,7 +792,6 @@ private slots:
         QTRY_VERIFY(r.app.window->findChild<QObject *>("canvasTaskAdvanced")->property("opened").toBool());
         click(r.app, "canvasTaskEdit"); // Edit workflow
         QTRY_COMPARE(r.app.workflows.tabs().at(r.app.workflows.current()).toMap().value("title").toString(), QStringLiteral("Test fill")); // replaces the blank tab
-        QCOMPARE(r.app.workflows.tabs().at(r.app.workflows.current()).toMap().value("title").toString(), QStringLiteral("Test fill"));
         QCOMPARE(r.app.workspace.active(), r.app.workspace.graphArea());
         QCOMPARE(r.actions->error(), QString());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));

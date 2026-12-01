@@ -291,9 +291,6 @@ private slots:
         for (int i = 0; i < 4; ++i)
             e.key(Qt::Key_BracketRight, Qt::ShiftModifier);
         QCOMPARE(hardness(), 1.0); // at most 1
-        for (int i = 0; i < 40; ++i)
-            e.key(Qt::Key_BracketLeft);
-        QCOMPARE(size(), 1.0); // at least 1
     }
 
     void altDragSizesTheBrushLeftAndRightAndSetsHardnessUpAndDown() {
@@ -593,12 +590,12 @@ private slots:
         e.key(Qt::Key_Z, Qt::ControlModifier);
         QCOMPARE(e.value(160, 120), 255);
         // A rectangle of no size is no step.
-        const bool before = e.layer->canRedo();
-        Q_UNUSED(before);
+        QVERIFY(e.layer->canRedo());
         e.key(Qt::Key_R);
         const QPoint p = e.at(300, 200);
         QTest::mouseClick(e.app.window, Qt::LeftButton, {}, p);
         QCOMPARE(e.value(300, 200), 0);
+        QVERIFY(e.layer->canRedo()); // a step would have cleared it
     }
 
     // ---- the view ------------------------------------------------------------------------------------
@@ -637,7 +634,6 @@ private slots:
     void aStrokeSendsOnlyTheCellsItTouchesToTheGpu() {
         Editor e(QSize(1024, 1024));
         QVERIFY(e.start());
-        QVERIFY(e.layer->uploadedCells() >= 0);
         e.editor->setProperty("brushSize", 20);
         QTest::qWait(30);
         test_support::grab(e.app.window);

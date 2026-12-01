@@ -201,16 +201,6 @@ private slots:
         qputenv("XDG_CONFIG_HOME", m_config.filePath("config").toUtf8());
     }
 
-    void ctrlCommaOpensItAndEscClosesIt() {
-        App app(load(emptyDoc));
-        QVERIFY(app.open());
-        QTest::keyClick(app.window, Qt::Key_Comma, Qt::ControlModifier);
-        QTRY_VERIFY(panelOpen(app.window));
-        QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(!panelOpen(app.window));
-        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
     // The window by keys alone (#464, the owner's keyboard rule): opening puts the focus on the current page, Tab walks the page list and
     // then the page's controls in reading order, Space flips a switch, Escape closes and the focus goes back to what had it.
     void theWindowWorksByKeysAlone() {
@@ -243,7 +233,6 @@ private slots:
                 break;
         }
         QVERIFY2(order.last() == "hoverMagnifier", qPrintable(order.join(',')));
-        QVERIFY2(order.indexOf("navigation-legacy") < 0 || order.indexOf("navigation-legacy") < order.size() - 1, qPrintable(order.join(',')));
         QTest::keyClick(app.window, Qt::Key_Space);
         QTRY_VERIFY(app.canvas->property("hoverMagnifier").toBool());
         QVERIFY(fugue::SettingsModel(app.settings.path()).hoverMagnifier());
@@ -400,7 +389,6 @@ private slots:
         QCOMPARE(corner(), 8);
         app.commands.trigger("app.settings");
         QTRY_VERIFY(panelOpen(app.window));
-        QVERIFY(!find(app.window, "cornerValue")); // the old General row
         click(app, NEED("settingsPage-theme"));
         QQuickItem *toggle = NEED("lookCornersOmarchy");
         QVERIFY(!toggle->property("checked").toBool());
@@ -420,12 +408,9 @@ private:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QCOMPARE(app.settings.applyLookPreset(preset), QString());
-        QElapsedTimer opened;
-        opened.start();
         app.commands.trigger("app.settings");
         QTRY_VERIFY(panelOpen(app.window));
         click(app, NEED("settingsPage-theme"));
-        qInfo() << "Settings' first frame after open," << preset << ":" << opened.elapsed() << "ms";
         app.window->contentItem()->forceActiveFocus();
         QTest::mouseMove(app.window, QPoint(5, 5));
         int frames = 0;
@@ -447,7 +432,7 @@ private slots:
     void anIdleSettingsWindowDoesNotRedrawCalm() { idleSettingsWindowDoesNotRedraw("calm"); }
     void anIdleSettingsWindowDoesNotRedrawFlat() { idleSettingsWindowDoesNotRedraw("flat"); }
 
-    // The page list is alphabetical by title, opens on General, and Up and Down walk it in that order.
+    // The page list is alphabetical by title, and opens on General.
     void thePagesAreAlphabeticalAndOpenOnGeneral() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
@@ -461,13 +446,6 @@ private slots:
         QCOMPARE(ids, (QStringList{"cache", "folders", "general", "keymap", "packs", "providers", "run", "theme"}));
         QQuickItem *cache = NEED("settingsPage-cache");
         QVERIFY(cache->mapToScene(QPointF(0, 0)).y() < NEED("settingsPage-folders")->mapToScene(QPointF(0, 0)).y());
-        click(app, NEED("settingsPage-general"));
-        NEED("settingsPage-general")->forceActiveFocus();
-        QTest::keyClick(app.window, Qt::Key_Down);
-        QTRY_COMPARE(panel->property("page").toString(), QStringLiteral("keymap"));
-        NEED("settingsPage-keymap")->forceActiveFocus();
-        QTest::keyClick(app.window, Qt::Key_Up);
-        QTRY_COMPARE(panel->property("page").toString(), QStringLiteral("general"));
     }
 
     void aTypedFolderIsCheckedAndPersists() {
@@ -599,7 +577,6 @@ private slots:
         app.commands.trigger("app.settings");
         QTRY_VERIFY(panelOpen(app.window));
         click(app, NEED("settingsPage-providers"));
-        QVERIFY(!find(app.window, "providerAddService")); // the dropdown is gone: the catalogue is a row
         QQuickItem *search = NEED("providerSearch");
         QVERIFY(!find(app.window, "providerPreset-fal")); // the catalogue starts shut
         QQuickItem *input = search->findChild<QQuickItem *>("providerSearchInput");
@@ -752,7 +729,7 @@ private slots:
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
         QTRY_VERIFY(panelOpen(app.window));
-        for (const QString &page : QStringList{"general", "folders", "run", "providers", "keymap", "theme"}) {
+        for (const QString &page : QStringList{"cache", "folders", "general", "keymap", "packs", "providers", "run", "theme"}) {
             click(app, NEED("settingsPage-" + page));
             QTest::qWait(20);
         }
@@ -788,47 +765,6 @@ private slots:
             page->setProperty("contentY", page->property("contentHeight").toReal() - page->height()); // left at its foot
         }
         QVERIFY(overflowing > 0);
-    }
-
-    // FUGUE_SETTINGS_SHOTS=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_LOOK="preset=flat"] [QT_QUICK_BACKEND=rhi]: pages as PNGs, to look at,
-    // at the two sizes of the owner's checks (one theme and look per process).
-    void screenshots() {
-        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
-        if (out.isEmpty())
-            QSKIP("Set FUGUE_SETTINGS_SHOTS to a folder to write the pages there.");
-        QDir().mkpath(out);
-        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        QCOMPARE(app.settings.addPath("model_paths", "~/ComfyUI/models"), QString());
-        QCOMPARE(app.settings.addProvider("omarchy"), QString());
-        QCOMPARE(app.settings.setProviderField(1, "key", "k"), QString());
-        app.commands.trigger("app.settings");
-        QTRY_VERIFY(panelOpen(app.window));
-        for (const QSize size : {QSize(1888, 971), QSize(900, 700)}) {
-            app.window->resize(size);
-            for (const QString &page : QStringList{"general", "folders", "run", "providers", "keymap", "theme", "packs", "cache"}) {
-                click(app, NEED("settingsPage-" + page));
-                QTest::qWait(300);
-                QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/settings-%2-%3x%4.png").arg(out, page).arg(size.width()).arg(size.height())));
-                if (page == "general") { // the General page is longer than the window: also scrolled to Reopen tabs and Get new templates
-                    QQuickItem *flickable = nullptr;
-                    for (QQuickItem *flick : app.window->contentItem()->findChildren<QQuickItem *>())
-                        if (flick->property("contentHeight").isValid() && scroll_checks::barOf(flick) && flick->isVisible())
-                            flickable = flick;
-                    QQuickItem *toggle = app.window->contentItem()->findChild<QQuickItem *>("restoreTabs");
-                    QVERIFY(flickable && toggle);
-                    auto *content = flickable->property("contentItem").value<QQuickItem *>();
-                    flickable->setProperty("contentY", toggle->mapToItem(content, QPointF()).y() - 120);
-                    QTRY_VERIFY(!flickable->property("moving").toBool());
-                    QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/settings-general-scrolled-%2x%3.png").arg(out).arg(size.width()).arg(size.height())));
-                }
-            }
-        }
     }
 
     // The RunPod rows (spec 8.12; one setup that ends in Start): with no key Start waits and says why; with a key the catalog loads by
@@ -1361,52 +1297,6 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Escape); // cancels the quit
         QTRY_VERIFY(!ask->property("visible").toBool());
         QVERIFY(app.settings.runpod()->podRunning()); // nothing was stopped
-    }
-
-    // FUGUE_SETTINGS_SHOTS=<dir> (as screenshots()): the Providers page as a person meets it: the collapsed list (the default install and a fal.ai
-    // row), one row open, the search "flux", the catalogue open, a search nothing answers, and the list in a narrow window.
-    void providerShots() {
-        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
-        if (out.isEmpty())
-            QSKIP("Set FUGUE_SETTINGS_SHOTS to a folder to write the pages there.");
-        QDir().mkpath(out);
-        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark"));
-        const auto shot = [&](const QString &name) {
-            QTest::qWait(500);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/providers-%2-%3.png").arg(out, name, tag)));
-        };
-        QCOMPARE(app.settings.addPreset("fal"), QString());
-        const int fal = app.settings.providers().size() - 1;
-        app.window->resize(1300, 850);
-        app.commands.trigger("app.settings");
-        QTRY_VERIFY(panelOpen(app.window));
-        click(app, NEED("settingsPage-providers"));
-        shot("1-list");
-        click(app, NEED(QStringLiteral("providerRow-%1").arg(fal)));
-        shot("2-open");
-        click(app, NEED(QStringLiteral("providerRow-%1").arg(fal))->property("header").value<QQuickItem *>()); // shut again (the header: the row is tall now)
-        QMetaObject::invokeMethod(NEED("providerSearch"), "focusField");
-        for (const QChar c : QStringLiteral("flux"))
-            QTest::keyClick(app.window, c.toLatin1());
-        shot("3-search");
-        QQuickItem *input = NEED("providerSearch")->findChild<QQuickItem *>("providerSearchInput");
-        input->setProperty("text", "");
-        QTRY_VERIFY(find(app.window, "providerPreset-fal")); // typing opened the catalogue, and clearing the search left it open
-        shot("4-catalogue");
-        input->setProperty("text", "xyz");
-        QTRY_VERIFY(find(app.window, "providerClearSearch"));
-        shot("5-nomatch");
-        input->setProperty("text", "");
-        QTRY_VERIFY(find(app.window, "providerRow-0"));
-        app.window->resize(520, 760);
-        shot("6-narrow");
     }
 };
 

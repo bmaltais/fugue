@@ -146,7 +146,6 @@ private slots:
         QCOMPARE(effective.settings.language, QString("da"));
         QCOMPARE(effective.settings.embedWorkflow, QString("full")); // set nowhere
         QCOMPARE(effective.origins.value("embed_workflow"), SettingOrigin::BuiltIn);
-        QCOMPARE(settingOriginName(SettingOrigin::Default), QString("inherited from Default"));
         QCOMPARE(currentSettings().frost, 0.2);
     }
 
@@ -159,9 +158,10 @@ private slots:
         QVERIFY(s.inputsFolder.isEmpty());
         QVERIFY(s.downloadFolder.isEmpty());
         QVERIFY(s.packPaths.isEmpty());
-        QCOMPARE(s.cacheResultsGb, 10.0);
-        QCOMPARE(s.cacheThumbnailsGb, 1.0);
-        QCOMPARE(s.runsKept, 20);
+        const Settings builtIn;
+        QCOMPARE(s.cacheResultsGb, builtIn.cacheResultsGb);
+        QCOMPARE(s.cacheThumbnailsGb, builtIn.cacheThumbnailsGb);
+        QCOMPARE(s.runsKept, builtIn.runsKept);
         for (const char *key : {"output_folder", "inputs_folder", "download_folder", "pack_paths", "cache_results_gb",
                                 "cache_thumbnails_gb", "runs_kept"}) {
             QCOMPARE(settingClass(key), SettingClass::Own);

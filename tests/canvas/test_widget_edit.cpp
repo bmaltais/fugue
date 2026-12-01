@@ -498,11 +498,6 @@ private slots:
         QCOMPARE(f.stored("all", "model"), QJsonValue(zimage));
         // A handle of another resource type is refused by the engine's check.
         QVERIFY(!f.edits.setModel("all", "model", QVariantMap{{"resource", "fugue/lora"}, {"name", "x"}}).isEmpty());
-        // A typed name is a model served by that name.
-        QCOMPARE(f.edits.setModelName("all", "model", " flux2-klein "), QString());
-        QCOMPARE(f.stored("all", "model"),
-                 QJsonValue(QJsonObject{{"resource", "fugue/image-model"}, {"name", "flux2-klein"}}));
-        QCOMPARE(f.edits.value("all", "model").toMap().value("name").toString(), QString("flux2-klein"));
         // Unset: any ready model (8.4).
         f.edits.unset("all", "model");
         QCOMPARE(f.stored("all", "model"), QJsonValue(QJsonValue::Undefined));
@@ -615,9 +610,9 @@ private slots:
         Fixture f;
         f.edits.setModelRoots({models.path()});
         QCOMPARE(f.edits.setDiskModel("all", "model", path), QString());
-        QCOMPARE(f.edits.setModelName("all", "model", "flux2-klein"), QString());
+        QCOMPARE(f.edits.setModel("all", "model", QVariantMap{{"resource", "fugue/image-model"}, {"name", "flux2-klein"}}), QString());
         QVERIFY(f.edits.hashState("all", "model").isEmpty());
-        // The hash still arrives and is remembered, but does not replace the typed name.
+        // The hash still arrives and is remembered, but does not replace the picked model.
         QTRY_COMPARE(FileHashes(FileHashes::defaultPath()).known(path), sha256(QByteArray(4 * 1024 * 1024, 'q')));
         QTest::qWait(50);
         QCOMPARE(f.stored("all", "model").toObject().value("name").toString(), QString("flux2-klein"));

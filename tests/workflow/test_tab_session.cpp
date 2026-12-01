@@ -23,14 +23,6 @@ class TestTabSession : public QObject {
     }
 
 private slots:
-    void savedAndReadBack() {
-        QTemporaryDir dir;
-        const QString path = dir.filePath("state/tabs.json");
-        QVERIFY(saveTabSession(path, {{"/a/one.fugue", "/a/two.fugue"}, "/a/two.fugue"}).isEmpty());
-        const TabSession read = loadTabSession(path);
-        QCOMPARE(read.paths, (QStringList{"/a/one.fugue", "/a/two.fugue"}));
-        QCOMPARE(read.active, QString("/a/two.fugue"));
-    }
     void aMissingOrBrokenFileIsNoSession() {
         QTemporaryDir dir;
         QVERIFY(loadTabSession(dir.filePath("none.json")).paths.isEmpty());
@@ -62,22 +54,6 @@ private slots:
         QVERIFY(saveTabSession(path, {{}, {}}).isEmpty());
         QVERIFY(loadTabSession(path).paths.isEmpty());
         QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"tabs.json"});
-    }
-    void everyExistingFileIsKeptInOrder() {
-        QTemporaryDir dir;
-        const QString a = touch(dir, "a.fugue"), b = touch(dir, "b.fugue"), c = touch(dir, "c.fugue");
-        const TabRestore plan = planRestore({{a, b, c}, b});
-        QCOMPARE(plan.paths, (QStringList{a, b, c}));
-        QCOMPARE(plan.active, b);
-        QVERIFY(plan.skipped.isEmpty());
-    }
-    void aGoneFileIsSkippedAndNamed() {
-        QTemporaryDir dir;
-        const QString a = touch(dir, "a.fugue");
-        const QString gone = dir.filePath("gone.fugue");
-        const TabRestore plan = planRestore({{a, gone}, a});
-        QCOMPARE(plan.paths, QStringList{a});
-        QCOMPARE(plan.skipped, QStringList{gone});
     }
     void aFolderOrARelativePathIsSkipped() {
         QTemporaryDir dir;

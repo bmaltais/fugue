@@ -578,7 +578,7 @@ below are the rest.
 
 ## 6. The router
 
-`fugue::canvas::routeAction(input, tuning)` in [`src/engine/canvas_router.h`](../src/engine/canvas_router.h)
+`fugue::canvas::routeAction(input)` in [`src/engine/canvas_router.h`](../src/engine/canvas_router.h)
 (pure C++, no Qt; tests in [`tests/engine/test_canvas_router.cpp`](../tests/engine/test_canvas_router.cpp)). The
 task bar calls it with what the person did; it returns the action, the region and the numbers the action's
 workflow needs, and its reasons in words (for a tooltip or the error line).

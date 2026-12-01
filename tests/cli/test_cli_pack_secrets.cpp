@@ -186,7 +186,7 @@ private slots:
 
         const QString stored = secretsFile();
         QVERIFY(!stored.isEmpty());
-        QVERIFY(stored.contains("/config/") || stored.contains("/fugue-home/")); // the config folder of the root
+        QVERIFY2(stored.startsWith(m_dir.filePath("fugue-home/config/")), qPrintable(stored)); // the config folder of the root
         QVERIFY(!stored.contains("/packs/")); // never in a pack folder
         QCOMPARE(QFileInfo(stored).permissions() & ~QFileDevice::Permissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser), QFileDevice::Permissions());
         QCOMPARE(filesHolding(kKey), QStringList{stored}); // the only file that holds it

@@ -17,7 +17,6 @@
 
 #include "../test_home_guard.h"
 #include "../test_paths.h"
-#include "../window_grab.h"
 #include "canvas_app.h"
 #include "engine/fake_provider.h"
 #include "engine/media.h"
@@ -102,7 +101,7 @@ struct RunApp {
     std::unique_ptr<RunService> service;
     std::unique_ptr<CanvasRuns> runs;
 
-    RunApp(const QByteArray &graph, const QList<QJsonObject> &pictures, const Look &look = {}) : app(load(graph), {}, look) {
+    RunApp(const QByteArray &graph, const QList<QJsonObject> &pictures) : app(load(graph)) {
         RunSetup setup;
         addManyPicturesType(app.registry);
         addSeededPictureType(app.registry);
@@ -426,34 +425,6 @@ private slots:
         strip->forceActiveFocus();
         QTest::keyClick(r.app.window, Qt::Key_Space);
         QTRY_COMPARE(r.pickedOf("choose"), (QStringList{}));
-    }
-
-    // Not a check: with FUGUE_SHOT_DIR set, saves the waiting node in a light and a dark theme.
-    void saveTheWaitingNodeInALightAndADarkTheme() {
-        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
-        QDir().mkpath(dir);
-        for (const QString &theme : {QStringLiteral("catppuccin-latte"), QStringLiteral("catppuccin")}) {
-            QTemporaryDir files;
-            RunApp r(kGraph, fourPictures(files.path()), Look{theme, 8});
-            QVERIFY(r.app.open());
-            QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
-            r.app.key(Qt::Key_Return, Qt::ControlModifier);
-            QTRY_COMPARE(finished.size(), 1);
-            QTRY_VERIFY(item(r.app.window->contentItem(), "stripCheck1"));
-            QVERIFY(r.clickCheck(0));
-            QVERIFY(r.clickCheck(1));
-            QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"0", "1"}));
-            QSignalSpy applied(r.runs.get(), &CanvasRuns::checkApplied);
-            r.runs->checkNow();
-            QVERIFY(applied.wait(5000));
-            QCOMPARE(r.state("choose"), QStringLiteral("waiting"));
-            QTest::qWait(300);
-            const QImage shot = test_support::grab(r.app.window);
-            QVERIFY(!shot.isNull());
-            QVERIFY(shot.save(QStringLiteral("%1/waiting-choose-%2.png").arg(dir, theme)));
-        }
     }
 };
 

@@ -74,11 +74,6 @@ double snapCoordinate(double value, const std::vector<int> &lines, int spacing, 
     return found ? line : value;
 }
 
-crop::Point snapPoint(const crop::Point &point, const Targets &targets) {
-    return {snapCoordinate(point.x, targets.xs, targets.gridX, targets.threshold),
-            snapCoordinate(point.y, targets.ys, targets.gridY, targets.threshold)};
-}
-
 crop::Rect snapRect(const crop::Rect &rect, const Targets &targets, const crop::Size &canvas, bool keepSize) {
     if (canvas.width <= 0 || canvas.height <= 0)
         return rect;

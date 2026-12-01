@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 
 #include "engine/points_file.h"
 #include "engine/view_render.h"
@@ -169,19 +170,29 @@ private slots:
         QVERIFY(std::all_of(empty.rgb.begin(), empty.rgb.end(), [](float c) { return c == 0.0f; }));
     }
 
-    void aSmoothFillOfAMegapixelIsQuick() {
-        Frame frame;
-        frame.width = 1333;
-        frame.height = 750;
-        frame.rgb.assign(std::size_t(frame.width) * frame.height * 3, 0.5f);
-        frame.blank.assign(std::size_t(frame.width) * frame.height, 0);
-        for (int y = 100; y < 600; ++y)
-            for (int x = 200; x < 700; ++x)
-                frame.blank[std::size_t(y) * frame.width + x] = 1;
-        QElapsedTimer timer;
-        timer.start();
-        smoothBlanks(frame, 40);
-        QVERIFY2(timer.elapsed() < 500, qPrintable(QString::number(timer.elapsed())));
+    // The fill costs the same whatever the hole: a distance found by looking at every blank pixel's neighbours does not.
+    void aSmoothFillCostsTheSameWhateverTheHole() {
+        const auto bestOfThree = [](int side) {
+            Frame frame;
+            frame.width = 1333;
+            frame.height = 750;
+            frame.rgb.assign(std::size_t(frame.width) * frame.height * 3, 0.5f);
+            frame.blank.assign(std::size_t(frame.width) * frame.height, 0);
+            for (int y = 100; y < 100 + side; ++y)
+                for (int x = 200; x < 200 + side; ++x)
+                    frame.blank[std::size_t(y) * frame.width + x] = 1;
+            qint64 best = std::numeric_limits<qint64>::max();
+            for (int round = 0; round < 3; ++round) {
+                Frame copy = frame;
+                QElapsedTimer timer;
+                timer.start();
+                smoothBlanks(copy, 40);
+                best = std::min(best, timer.nsecsElapsed());
+            }
+            return best;
+        };
+        const qint64 small = bestOfThree(20), big = bestOfThree(500);
+        QVERIFY2(big < 8 * small, qPrintable(QStringLiteral("%1 ns, %2 ns for the small hole").arg(big).arg(small)));
     }
 
     // ---- the helper's file ----------------------------------------------------------------

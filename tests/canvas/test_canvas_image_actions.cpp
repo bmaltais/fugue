@@ -213,7 +213,6 @@ private slots:
             QVERIFY2(r.menuItemEnabled("show", id), id);
             QVERIFY2(!r.menuItemEnabled("show-size", id), id); // a number is no image
         }
-        QCOMPARE(r.app.commands.entry("node.save-image").value("label").toString(), QStringLiteral("Save Image\u2026"));
         QVERIFY(r.app.warnings.isEmpty());
     }
 

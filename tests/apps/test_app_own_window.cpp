@@ -134,7 +134,6 @@ private slots:
         // Add to launcher: an entry that starts this app, in the scratch folder only.
         QTRY_VERIFY(find(app.window, "appLauncherToggle"));
         QQuickItem *toggle = find(app.window, "appLauncherToggle");
-        QCOMPARE(toggle->property("glyph").toString(), QStringLiteral("app-window"));
         QVERIFY(!toggle->property("current").toBool());
         QVERIFY(toggle->property("tip").toString().startsWith("Add to the app launcher"));
         tap(app.window, toggle);
@@ -163,90 +162,6 @@ private slots:
         app.workflows.readiness()->show();
         QTRY_VERIFY(app.window->findChild<QObject *>("getReadySheet"));
         QCOMPARE(app.window->findChild<QObject *>("getReadySheet")->property("visible").toBool(), true);
-        qDeleteAll(app.engine.rootObjects());
-    }
-
-    // FUGUE_SHOT_DIR=<folder>: the failed run's error line with its copy button, and the hero's launcher toggle off and on, over the
-    // Dusk gradient (no preview) and over a pale preview picture. Pictures only; nothing is asserted.
-    void theErrorCopyButtonAndTheLauncherToggleLook() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        QDir().mkpath(out);
-        for (const bool pale : {false, true}) {
-            QTemporaryDir root;
-            makeApp(root.path(), "shot-app", "Shot app");
-            if (pale) {
-                QImage picture(640, 400, QImage::Format_RGB32);
-                for (int y = 0; y < picture.height(); ++y)
-                    for (int x = 0; x < picture.width(); ++x)
-                        picture.setPixelColor(x, y, QColor::fromHsv(40 + x * 40 / picture.width(), 25, 235 + 20 * y / picture.height()));
-                QVERIFY(picture.save(root.path() + "/shot-app/preview.png"));
-            }
-            App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
-            Rig rig(app, root.path());
-            QVERIFY(app.workflows.openPath(root.path() + "/shot-app/workflow.fugue"));
-            rig.view.showApp();
-            QVERIFY(app.open());
-            app.window->resize(1100, 700);
-            QTRY_VERIFY(find(app.window, "appLauncherToggle"));
-            const QString tag = pale ? "pale" : "dusk";
-            const auto hero = [&](const char *state) {
-                QTest::qWait(500); // the chip's fade and the measuring of the picture under it
-                QImage whole = test_support::grab(app.window);
-                QQuickItem *toggle = find(app.window, "appLauncherToggle");
-                const QPoint at = toggle->mapToScene(QPointF(0, 0)).toPoint();
-                whole.copy(QRect(at - QPoint(160, 40), QSize(260, 100))).scaled(780, 300, Qt::KeepAspectRatio, Qt::FastTransformation)
-                    .save(QString("%1/launcher-%2-%3.png").arg(out, tag, state));
-            };
-            hero("off");
-            tap(app.window, find(app.window, "appLauncherToggle"));
-            QTRY_VERIFY(find(app.window, "appLauncherToggle")->property("current").toBool());
-            tap(app.window, find(app.window, "appPage")); // off the toggle, so the on-state is not hover
-            hero("on");
-            if (pale)
-                continue;
-            rig.view.run();
-            rig.view.onEvent("r1", QJsonObject{{"event", "run.done"}, {"status", "failed"},
-                                               {"errors", QJsonArray{QJsonObject{{"code", "oom"}, {"message", "Not enough GPU memory (request abc123)."}, {"hint", "Close other programs using the GPU, or lower the size."}}}}});
-            QTRY_VERIFY(find(app.window, "appErrorCopy"));
-            QTest::qWait(300);
-            test_support::grab(app.window).save(out + "/app-error-copy.png");
-            qDeleteAll(app.engine.rootObjects());
-        }
-    }
-
-    // FUGUE_SHOT_DIR=<folder> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>]: the window's notice with two swaps of "Use my
-    // file", as the owner saw it (2026-11-27). Pictures only; nothing is asserted.
-    void theSwapNoticeLooks() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        QDir().mkpath(out);
-        const QString theme = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("shot"));
-        QTemporaryDir root;
-        makeApp(root.path(), "shot-app", "Shot app");
-        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"), {}, Look{theme});
-        Rig rig(app, root.path());
-        QVERIFY(app.workflows.openPath(root.path() + "/shot-app/workflow.fugue"));
-        rig.view.showApp();
-        QVERIFY(app.open());
-        app.window->resize(1000, 640);
-        OnDiskUse qwen, flux;
-        qwen.wanted = QJsonObject{{"resource", "fugue/text-encoder"}, {"name", "qwen3/Qwen3-4B-Q8_0.gguf"}};
-        qwen.match.name = "Qwen3-4B-Q8_0.gguf";
-        qwen.match.path = "/models/text_encoders/Qwen3-4B-Q8_0.gguf";
-        qwen.match.tier = "Q8_0";
-        qwen.match.otherSource = true;
-        flux.wanted = QJsonObject{{"resource", "fugue/diffusion-model"}, {"name", "flux-2-klein-4b-fp8.safetensors"}};
-        flux.match.name = "flux-2-klein-4b.safetensors";
-        flux.match.path = "/models/diffusion_models/flux-2-klein-4b.safetensors";
-        flux.match.tier = "full-precision";
-        app.workflows.notifySwaps(swapNotice(SwapKind::Opened, {qwen, flux})); // the owner's two swaps (2026-11-27)
-        QTRY_VERIFY(find(app.window, "appNotice"));
-        QTest::qWait(500);
-        QVERIFY(test_support::grab(app.window).save(QString("%1/swap-notice-app-window-%2-%3.png").arg(out, theme, tag)));
         qDeleteAll(app.engine.rootObjects());
     }
 
@@ -299,7 +214,6 @@ private slots:
         QVERIFY(app.open());
         QTRY_COMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("First app"));
         QVERIFY(find(app.window, "appRail"));
-        QVERIFY(!find(app.window, "appOpenInGraph")); // the app's own window has no graph to open
         QVERIFY(find(app.window, "appRailResults"));
 
         tap(app.window, find(app.window, "appRailApps"));

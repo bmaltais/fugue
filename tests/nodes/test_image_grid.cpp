@@ -6,6 +6,7 @@
 #include "engine/vips.h"
 #include "nodes/builtin.h"
 #include "nodes/kernels.h"
+#include "nodes/pixel_io.h"
 #include "nodes/resample.h"
 
 using namespace fugue;
@@ -62,10 +63,19 @@ private slots:
         QVERIFY(sizeOf(labelled).height() > sizeOf(automatic).height() + 20);
     }
 
-    void aSingleImageIsFittedNotCropped() {
-        const Result<Values> one = run({solid(50, 30, 1.0f)});
-        QVERIFY(one.ok());
-        QCOMPARE(sizeOf(one), QSize(66, 46));
+    void picturesAreDrawnWholeInTheMiddleOfTheirCells() {
+        // A white 100 x 80 and a grey 50 x 100 in 100 x 100 cells: at (8, 18) and (141, 8).
+        const Result<Values> two = run({solid(100, 80, 1.0f), solid(50, 100, 0.5f)});
+        QVERIFY(two.ok());
+        QCOMPARE(sizeOf(two), QSize(8 + 100 + 8 + 100 + 8, 8 + 100 + 8));
+        const Result<Pixels> sheet = nodes::pixelsOf(two.value().value("image"), "image");
+        QVERIFY(sheet.ok());
+        const auto shows = [&](int x, int y, float v) { return std::abs(sheet->at(x, y, 0) - v) < 0.01f; };
+        const float background = 0x1e / 255.0f;
+        QVERIFY(shows(8, 18, 1.0f) && shows(107, 97, 1.0f));
+        QVERIFY(shows(8, 17, background) && shows(107, 98, background));
+        QVERIFY(shows(141, 8, 0.5f) && shows(190, 107, 0.5f));
+        QVERIFY(shows(140, 58, background) && shows(191, 58, background));
     }
 
     void limitsAreInputErrors() {

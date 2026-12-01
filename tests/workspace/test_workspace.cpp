@@ -160,7 +160,6 @@ private slots:
     // The Queue (#648) is one per window: panel.queue splits the active area along its bottom (30% of its height, never under the
     // Queue's minimum) and a second press closes that area; a choice of Queue in another area trades the two.
     void theQueueIsOnePerWindowAndPanelQueueSplitsAndClosesIt() {
-        QCOMPARE(Workspace().views()->multiplicity("queue"), QString("one-per-window"));
         CommandRegistry commands;
         registerDefaultCommands(commands);
         Workspace w;
@@ -290,12 +289,14 @@ private slots:
     }
 
     void panelQueueRemembersItsPlaceInTheLayoutFile() {
+        QString shown;
         {
             Workspace w(file());
-            w.splitArea(1, "row");
-            w.splitArea(1, "column"); // so hiding the Queue leaves a layout that is kept
-            QVERIFY(w.showView(2, "queue"));
-            w.resizeBorder({}, 0, -100, 1000);
+            w.splitArea(1, "row"); // so hiding the Queue leaves a layout that is kept
+            w.splitArea(2, "column"); // row [1, column [2, 3]]
+            QVERIFY(w.showView(3, "queue"));
+            QVERIFY(w.resizeBorder({1}, 0, -100, 1000));
+            shown = shape(w);
             QVERIFY(w.toggleQueue());
         }
         Workspace again(file());
@@ -303,7 +304,7 @@ private slots:
         QCOMPARE(again.queueArea(), 0);
         const QString hidden = shape(again);
         QVERIFY(again.toggleQueue());
-        QVERIFY(again.queueArea() > 0);
+        QCOMPARE(shape(again), shown);
         QVERIFY(again.toggleQueue());
         QCOMPARE(shape(again), hidden);
         QVERIFY(!readFile(file()).isEmpty());
@@ -386,12 +387,10 @@ private slots:
         QVERIFY(!QFile::exists(file()));
     }
 
-    void theBordersMoveAndShareEqually() {
+    void anEqualizedBorderSharesEvenlyAndASecondTimeChangesNothing() {
         Workspace w;
         w.splitArea(1, "row");
         QVERIFY(w.resizeBorder({}, 0, 100, 1000));
-        QVERIFY(qAbs(w.areaTree().root().children[0].size - 0.6) < 1e-9);
-        QVERIFY(!w.resizeBorder({0}, 0, 100, 1000)); // a leaf has no border
         QVERIFY(w.equalizeBorder({}, 0));
         QVERIFY(qAbs(w.areaTree().root().children[0].size - 0.5) < 1e-9);
         QVERIFY(!w.equalizeBorder({}, 0));
@@ -473,9 +472,6 @@ private slots:
         CommandRegistry commands;
         Workspace w;
         w.registerCommands(commands);
-        for (const char *id : {"area.split-row", "area.split-column", "area.close", "area.view-graph", "area.view-canvas",
-                               "view.reset-layout"})
-            QVERIFY2(commands.contains(id), id);
         QCOMPARE(commands.keys("area.split-row"), QStringList({"Ctrl+\\"}));
         QCOMPARE(commands.keys("area.split-column"), QStringList({"Ctrl+Alt+\\"}));
         QCOMPARE(commands.keys("area.close"), QStringList({"Ctrl+Alt+W"}));

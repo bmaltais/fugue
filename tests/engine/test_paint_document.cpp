@@ -428,17 +428,6 @@ private slots:
         QCOMPARE(alone.flatten().rgbaAt(0, 0), (Rgba{153, 10, 200, 128}));
     }
 
-    void normalIsTheSameAsBefore() {
-        PaintDocument d(2, 2);
-        d.loadLayer(LayerKind::Paint, "under", true, 1, solid(2, 2, {10, 200, 30, 200}));
-        d.loadLayer(LayerKind::Paint, "over", true, 0.7, solid(2, 2, {250, 20, 90, 100}));
-        const Rgba before = d.flatten().rgbaAt(0, 0);
-        d.setBlend(d.layer(1).id, Blend::Multiply);
-        d.setBlend(d.layer(1).id, Blend::Normal);
-        QCOMPARE(d.layer(1).compositeOp, QString());
-        QCOMPARE(d.flatten().rgbaAt(0, 0), before);
-    }
-
     // An op Fugue does not draw is kept as it is and composites as Normal.
     void anUnknownCompositeOpIsKeptAndDrawnAsNormal() {
         bool known = true;
@@ -467,13 +456,10 @@ private slots:
         QCOMPARE(flat.rgbaAt(0, 0), (Rgba{255, 255, 255, 255}));
         QCOMPARE(flat.rgbaAt(1, 0), (Rgba{128, 128, 128, 255}));
         QCOMPARE(flat.rgbaAt(2, 0), (Rgba{0, 0, 0, 255}));
-        // Off, the layer shows whole and the mask is kept; removed, it is gone.
+        // Off, the layer shows whole and the mask is kept.
         QVERIFY(d.setMaskEnabled(top, false));
         QCOMPARE(d.flatten().rgbaAt(2, 0), (Rgba{255, 255, 255, 255}));
         QVERIFY(d.maskPixels(top) != nullptr);
-        QVERIFY(d.removeLayerMask(top));
-        QVERIFY(!d.layer(1).hasMask);
-        QVERIFY(d.maskPixels(top) == nullptr);
         // A mask layer cannot own one, and the mask output does not see a layer mask.
         const int maskLayer = d.addLayer(LayerKind::Mask);
         QVERIFY(!d.setLayerMask(maskLayer, MaskPaint(3, 1, 1)));

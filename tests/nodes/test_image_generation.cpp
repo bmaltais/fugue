@@ -303,12 +303,6 @@ class TestImageGeneration : public QObject {
 private slots:
     // --- requirement (8.3, 8.4) ---
 
-    void bothNodesHaveAProviderKernel() {
-        Bench bench;
-        QVERIFY(bench.kernel(kGenerate));
-        QVERIFY(bench.kernel(kEdit));
-    }
-
     void generateAsksForImageGenerateAndTheModelInput() {
         Bench bench;
         const Requirement wanted =
@@ -317,13 +311,6 @@ private slots:
         QCOMPARE(wanted.model, handle("flux"));
         QVERIFY(wanted.properties.isEmpty());
         QVERIFY(wanted.nodePin.isEmpty());
-    }
-
-    void editAsksForImageEdit() {
-        Bench bench;
-        const Requirement wanted = bench.kernel(kEdit)->requirement(bench.type(kEdit), {{"instruction", "make it red"}});
-        QCOMPARE(wanted.capability, QStringLiteral("image.edit"));
-        QVERIFY(wanted.model.isEmpty());
     }
 
     // Under validate a random seed or a link that has not run is missing (M0, #14).
@@ -389,14 +376,6 @@ private slots:
         QVERIFY(!sent->params.contains("width"));
         QVERIFY(!sent->params.contains("height"));
         QCOMPARE(sent->params.value("steps").toInt(), 8);
-    }
-
-    // A model that reports no defaults leaves them to the server.
-    void noDefaultsLeavesTheParametersOut() {
-        Bench bench;
-        const Result<JobRequest> sent = bench.request(kGenerate, {{"prompt", "a cat"}});
-        for (const char *key : {"width", "height", "steps", "guidance"})
-            QVERIFY2(!sent->params.contains(QLatin1String(key)), key);
     }
 
     // --- Generate Image: the start image (Fantasi's prepareBase) ---

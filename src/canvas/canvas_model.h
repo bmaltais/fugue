@@ -793,10 +793,6 @@ public:
     Q_INVOKABLE void resizeBy(qreal dx, qreal dy); // the corner's travel since beginResize
     Q_INVOKABLE void endResize();
     Q_INVOKABLE bool autoSize(const QString &node);
-    // The hook for anything that changes what a node's content needs without a document
-    // edit (a run's thumbnail arriving, #19): lays the node out again, tells the views what
-    // moved (size, thumbnail, ports) and brings its wires along. False when nothing changed.
-    Q_INVOKABLE bool refreshSize(const QString &node);
 
     // The node whose Advanced section header (5.4, 6.1) holds the point, or empty; and showing
     // or folding that section (layout only, one undo step).

@@ -12,7 +12,6 @@
 #include <QtTest>
 
 #include "../canvas/canvas_app.h"
-#include "../window_grab.h"
 #include "../workspace/window_items.h"
 #include "apps/app_shelf.h"
 #include "apps/app_window.h"
@@ -348,30 +347,6 @@ private slots:
         QVERIFY(rig.view.shown());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         qDeleteAll(app.engine.rootObjects());
-    }
-
-    // FUGUE_APP_AREA_SHOTS=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_LOOK="preset=flat"]: App at the start, Graph at the end.
-    void screenshots() {
-        const QString out = qEnvironmentVariable("FUGUE_APP_AREA_SHOTS");
-        if (out.isEmpty())
-            QSKIP("Set FUGUE_APP_AREA_SHOTS to a folder to write the pictures there.");
-        QDir().mkpath(out);
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("shot"));
-        App app(load(appWorkflow), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
-        Rig rig(app);
-        QVERIFY(app.open());
-        QCOMPARE(app.settings.applyLookPreset(qEnvironmentVariable("FUGUE_SHOT_PRESET", QStringLiteral("calm"))), QString());
-        QVERIFY(app.commands.trigger("area.split-row"));
-        QVERIFY(app.workspace.showView(2, "graph")); // the Graph at the end, the App takes its old area at the start
-        QVERIFY(app.workspace.showView(1, "app"));
-        app.workspace.setActive(1);
-        QTRY_VERIFY(find(app.window, "appPage"));
-        for (const QSize size : {QSize(1888, 971), QSize(1100, 700)}) {
-            app.window->resize(size);
-            QTest::mouseMove(app.window, QPoint(size.width() / 2, size.height() / 2));
-            QTest::qWait(400);
-            QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/%2-%3x%4.png").arg(out, tag).arg(size.width()).arg(size.height())));
-        }
     }
 
 private:

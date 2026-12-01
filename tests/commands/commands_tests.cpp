@@ -233,16 +233,11 @@ private slots:
         for (const QString &id : registry.ids())
             if (id.startsWith("canvas-view."))
                 QVERIFY2(seen.contains(id), qPrintable(id + " is in no menu"));
-        // No command id is made for a placeholder.
-        for (const QString &id : registry.ids())
-            QVERIFY2(!id.contains("planned"), qPrintable(id));
         registry.setContextActive("canvas-view", true);
         QVERIFY(registry.setHandler("canvas-view.deselect", [] {}));
         QCOMPARE(registry.ownerOf("Ctrl+D"), QString("canvas-view.deselect"));
         QCOMPARE(registry.ownerOf("Ctrl+A"), QString("canvas-view.select-all"));
         QCOMPARE(registry.ownerOf("Ctrl+Shift+I"), QString("canvas-view.invert-selection"));
-        // A planned row does not show in a context menu list either way: the bar of the view shows all, the others do not.
-        QVERIFY(registry.menu("canvas").isEmpty());
     }
 
     // Which of a surface's own commands a key runs, whatever contexts are on: the person's binding, else the first registered.
@@ -439,10 +434,6 @@ private slots:
         QVERIFY(!registry.activeKeys().contains("Q"));
         // Applying a new diff starts from the defaults again.
         registry.applyKeymap("{}");
-        // The overlay lists them in the keymap table's order, Run before Cancel the run.
-        const QVariantList listed = registry.list();
-        QCOMPARE(listed.first().toMap().value("id").toString(), QString("run.start"));
-        QCOMPARE(listed.at(3).toMap().value("id").toString(), QString("run.cancel"));
         QCOMPARE(registry.keys("app.quit"), (QStringList{"Q", "Ctrl+Q"}));
         QCOMPARE(registry.keys("view.fit"), (QStringList{".", "Home"}));
     }
@@ -478,10 +469,6 @@ private slots:
         registry.applyKeymap(json);
         QVERIFY(!registry.problems().isEmpty());
         QCOMPARE(registry.keys("view.fit"), (QStringList{".", "Home"}));
-        // The overlay lists them in the keymap table's order, Run before Cancel the run.
-        const QVariantList listed = registry.list();
-        QCOMPARE(listed.first().toMap().value("id").toString(), QString("run.start"));
-        QCOMPARE(listed.at(3).toMap().value("id").toString(), QString("run.cancel"));
         QCOMPARE(registry.keys("app.quit"), (QStringList{"Q", "Ctrl+Q"}));
     }
 

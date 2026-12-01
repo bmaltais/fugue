@@ -1014,6 +1014,7 @@ private slots:
         QVERIFY(!body.contains("seed"));
         QVERIFY(!body.contains("max_tokens"));
         QVERIFY(!body.contains("temperature"));
+        QVERIFY(!body.contains("chat_template_kwargs")); // thinking unsaid: the model's own way
     }
 
     // Thinking goes out as the chat template's switch (Qwen3 templates; llama.cpp, vLLM and
@@ -1034,10 +1035,6 @@ private slots:
             QCOMPARE(body.value("chat_template_kwargs").toObject(), (QJsonObject{{"enable_thinking", thinking}}));
             QVERIFY(!body.contains("reasoning_effort"));
         }
-        // Unsaid: the model's own way.
-        QVERIFY(!QJsonDocument::fromJson(fixture.server.requestsTo("POST", "/v1/chat/completions").first().body)
-                     .object()
-                     .contains("max_tokens"));
     }
 
     void aTextJobSendsItsImageAsADataUrl() {

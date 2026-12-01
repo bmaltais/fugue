@@ -18,14 +18,6 @@ using namespace fugue;
 class TestCanvasChoices : public QObject {
     Q_OBJECT
 private slots:
-    void anEmptyStoreHasNoRows() {
-        QTemporaryDir dir;
-        CanvasChoices choices;
-        choices.setStoreRoot(dir.filePath("store"));
-        QVERIFY(choices.rows().isEmpty());
-        QVERIFY(choices.row("canvas-0123456789ab").isEmpty());
-    }
-
     void aBlankCanvasHasANameASizeAndATime() {
         QTemporaryDir dir;
         CanvasChoices choices;

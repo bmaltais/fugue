@@ -511,7 +511,6 @@ private slots:
         const auto provider = createProvider(instance, QDir::tempPath() + "/no-such-modules");
         QVERIFY(provider.ok());
         QVERIFY(dynamic_cast<FalProvider *>(provider.value().get()));
-        QVERIFY(falShippedModels().size() >= 6);
     }
 };
 

@@ -71,7 +71,6 @@ public:
     // Where the bookmarks are kept ({"bookmarks": [ids]}); read now, written on each change. Without it they last the session.
     void setBookmarksFile(const QString &path);
     void setActions(Duplicate duplicate, Rename rename);
-    Q_INVOKABLE bool isBookmarked(const QString &id) const { return m_bookmarks.contains(id); }
     Q_INVOKABLE void toggleBookmark(const QString &id);
     // A copy of the app as the person's own, opened in the App view; false when it could not be made (the window says why).
     Q_INVOKABLE bool duplicate(const QString &id);

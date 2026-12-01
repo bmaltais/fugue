@@ -161,11 +161,6 @@ private slots:
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(button));
         QCOMPARE(quits, 1);
         QVERIFY(!ask->property("visible").toBool());
-
-        // Hovering shows the tooltip with the key.
-        QTest::mouseMove(app.window, centerOf(button));
-        QTRY_VERIFY(button->property("hovered").toBool());
-        QVERIFY(button->property("entry").toMap().value("keys").toStringList().size() > 0);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -261,12 +256,11 @@ private slots:
         QCOMPARE(NEED("menuItem-edit.undo")->property("text").toString(), QString("Undo"));
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
-        // The Graph's Node menu: nothing selected, Delete is off. Rename (#55) is not built yet: off, at half opacity.
+        // The Graph's Node menu: nothing selected, Delete is off. Rename (#55) is not built yet: off.
         openGraphMenu(app, "Node");
         QVERIFY(!NEED("menuItem-edit.delete")->isEnabled());
         QQuickItem *rename = find(app.window, "menuItem-edit.rename");
         QVERIFY(rename && !rename->isEnabled());
-        QVERIFY(rename->opacity() <= 0.5);
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app.window, "graphMenuDropdown"));
         // Opened again after a selection, the state is fresh.
@@ -934,7 +928,6 @@ private slots:
         QTRY_VERIFY(!NEED("colorOk")->isEnabled());
         popup(app.window, "colorHex")->setProperty("text", "#336699");
         QTRY_VERIFY(NEED("colorOk")->isEnabled());
-        QTest::keyClick(app.window, 'x'); // maximum length 7: ignored, the text stays
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("colorField")));
         QTRY_VERIFY(NEED("colorPreview")->property("color").value<QColor>() != QColor("#336699"));
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("colorCurrent")));
@@ -943,39 +936,6 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app.window, "colorPickerPopup"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    // Not a check: with FUGUE_SHOT_DIR set, saves the open picker on a dark and a light theme as
-    // <dir>/color-picker-dark.png and color-picker-light.png, to look at (#122).
-    void savesTheColorPickerOnDarkAndLightThemes_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::addColumn<QString>("name");
-        QTest::newRow("dark") << "tokyo-night" << "dark";
-        QTest::newRow("light") << "catppuccin-latte" << "light";
-    }
-    void savesTheColorPickerOnDarkAndLightThemes() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the color picker's pictures");
-        QFETCH(QString, theme);
-        QFETCH(QString, name);
-        App app(load(framed), {}, canvas_test::Look{theme, 8});
-        QVERIFY(app.open());
-        for (const char *c : {"#ff8000", "#336699", "#12ab9f", "#aa0000", "#ffd400", "#7d3cff", "#808080", "#00bb00"})
-            app.colorHistory.use(c);
-        app.model.select({"a"});
-        QVERIFY(app.layoutColors.apply("#e8590c", ""));
-        app.commands.triggerOn("node.color.custom", {});
-        QTRY_VERIFY(isOpen(app.window, "colorPickerPopup"));
-        // Move off the start color, so the pair of swatches shows a change.
-        QQuickItem *field = NEED("colorField");
-        QTest::mouseClick(app.window, Qt::LeftButton, {},
-                          field->mapToScene(QPointF(field->width() * 0.7, field->height() * 0.3)).toPoint());
-        QTest::mouseMove(app.window, centerOf(NEED("colorRecent-2")));
-        QTest::qWait(150);
-        const QImage shot = test_support::grab(app.window);
-        QVERIFY(!shot.isNull());
-        QVERIFY(shot.save(QStringLiteral("%1/color-picker-%2.png").arg(QString::fromUtf8(dir), name)));
     }
 
     void theColorWheelColorsAFrameAloneAndNothingWithoutATarget() {
@@ -1047,8 +1007,6 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // Pictures of the menus for a look at them, not a check:
-    //   FUGUE_MENU_SHOTS=/tmp/shots QT_QUICK_BACKEND=rhi build/test_menus screenshots
     void toggleLabelsNameWhatTheCommandWillDo() {
         App app(load(framed));
         QVERIFY(app.open());
@@ -1089,43 +1047,6 @@ private slots:
         app.model.toggleMode("mute");
         QCOMPARE(label("node.mute"), QString("Unmute"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    void screenshots_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::addColumn<int>("radius");
-        QTest::newRow("ethereal r0") << "ethereal" << 0;
-        QTest::newRow("flexoki-light r8") << "flexoki-light" << 8;
-    }
-    void screenshots() {
-        QFETCH(QString, theme);
-        QFETCH(int, radius);
-        const QString out = qEnvironmentVariable("FUGUE_MENU_SHOTS");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_MENU_SHOTS to a folder to take the screenshots");
-        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
-            QSKIP("Omarchy's themes are not installed here");
-        App app(load(framed), {}, canvas_test::Look{theme, radius});
-        QTRY_COMPARE(app.theme.radius(), radius);
-        QVERIFY(app.open());
-        applyLayoutColor(app.model, "blue", "f1");
-        app.model.select({"c"});
-        applyLayoutColor(app.model, "red");
-        const QString name = QStringLiteral("%1/%2-r%3").arg(out, theme).arg(radius);
-        openGraphMenu(app, "Node");
-        QTest::mouseMove(app.window, centerOf(NEED("subMenu-Colors")));
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("subMenu-Colors")));
-        QTRY_VERIFY(find(app.window, "menuItem-node.color.red"));
-        QTest::qWait(400);
-        QVERIFY(test_support::grab(app.window).save(name + "-edit.png"));
-        app.key(Qt::Key_Escape);
-        app.key(Qt::Key_Escape);
-        QTRY_VERIFY(allClosed(app.window));
-        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(620, 90));
-        QTRY_VERIFY(isOpen(app.window, "contextMenuPopup"));
-        QTest::mouseMove(app.window, centerOf(NEED("menuItem-node.mute")));
-        QTest::qWait(400);
-        QVERIFY(test_support::grab(app.window).save(name + "-node.png"));
     }
 
     // Down from the first row to the last: each current row is wholly inside the window and

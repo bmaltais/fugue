@@ -385,7 +385,6 @@ private slots:
         grid->setProperty("currentIndex", 2); // beta
         QTest::keyClick(app.window, Qt::Key_B, Qt::ControlModifier);
         QTRY_COMPARE(order().first(), QString("beta-app"));
-        QVERIFY(rig.shelf.isBookmarked("beta-app"));
         QVERIFY(QFileInfo(app.dir.path() + "/app-bookmarks.json").size() > 0);
 
         // F2 on a bundled app does nothing; on the person's own it opens the name field, Enter keeps the new name.
@@ -420,74 +419,13 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
-
-    // FUGUE_SHOT_DIR=<dir>: the shelf at home, the Apps dialog over a graph and the Templates window, at 1888x971 and 900x700, over
-    // the bundled templates (their moving previews stay on the poster here: the clip needs the window to be the active one).
-    // FUGUE_SHOT_THEME (default tokyo-night) and FUGUE_SHOT_LOOK ("preset=flat;frost=0") as test_app_window's. For looking.
-    void theShelfAndTemplatesInTwoSizes() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        const QString themeName = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG");
-        const QString out = QString::fromLocal8Bit(dir) + "/" + themeName + (tag.isEmpty() ? QString() : "-" + tag);
-        QDir().mkpath(out);
-        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"), {}, Look{themeName, 12});
-        Rig rig(app);
-        app.workflows.setTemplateRoots({{(fugueSourceDir() + QStringLiteral("/templates")), false}});
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        rig.shelf.toggleBookmark("remove-background"); // one pinned, to see it
-        rig.shelf.setLanding(app.workflows.nothingOpen());
-        const auto grab = [&](const QString &name) {
-            QTest::qWait(400); // the pictures decode, the frosted buttons measure
-            test_support::grab(app.window).save(out + "/" + name + ".png");
-        };
-        const QList<QSize> sizes{QSize(1888, 971), QSize(900, 700)};
-        const auto suffixOf = [](const QSize &size) { return QString("-%1x%2").arg(size.width()).arg(size.height()); };
-        for (const QSize &size : sizes) {
-            app.window->resize(size);
-            QTRY_COMPARE(app.window->width(), size.width());
-            QTRY_VERIFY(find(app.window, "appsHome"));
-            QTRY_VERIFY(find(app.window, "appCard-remove-background"));
-            grab("shelf-home" + suffixOf(size));
-            if (QQuickItem *card = find(app.window, "appCard-image-upscale")) { // the pointer on a card: its buttons show
-                QTest::mouseMove(app.window, card->mapToScene(QPointF(card->width() / 2, card->height() / 3)).toPoint());
-                grab("shelf-hover" + suffixOf(size));
-            }
-            QTest::mouseMove(app.window, QPoint(2, 2));
-        }
-        tap(app.window, "appsStartBlank");
-        QTRY_VERIFY(find(app.window, "canvas"));
-        for (const QSize &size : sizes) {
-            app.window->resize(size);
-            QTRY_COMPARE(app.window->width(), size.width());
-            QVERIFY(app.commands.run("app.show-all"));
-            QTRY_VERIFY(app.window->findChild<QObject *>("appsDialog")->property("opened").toBool());
-            grab("apps-dialog" + suffixOf(size));
-            QTest::keyClick(app.window, Qt::Key_Escape);
-            QTRY_VERIFY(!app.window->findChild<QObject *>("appsDialog")->property("visible").toBool());
-            QVERIFY(app.commands.run("file.templates"));
-            QTRY_VERIFY(app.window->findChild<QObject *>("templatesDialog")->property("opened").toBool());
-            QTRY_VERIFY(find(app.window, "templatesGrid"));
-            grab("templates" + suffixOf(size));
-            QTest::keyClick(app.window, Qt::Key_Escape);
-            QTRY_VERIFY(!app.window->findChild<QObject *>("templatesDialog")->property("visible").toBool());
-        }
-        qDeleteAll(app.engine.rootObjects());
-    }
-
-
     // Community templates (11.10): the card's chip, the details' line and the Community chip that hides them. The pictures with
     // FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>]: the Browse templates window with the badge, with the
     // filter turned off, and the details; the cards without the mark are the "without" of each.
     void communityTemplatesWearTheChipAndTheFilterHidesThem() {
         QTemporaryDir root;
         const QString bundled = fugueSourceDir() + QStringLiteral("/templates");
+        QString kleinTitle;
         for (const char *id : {"flux2-klein-4b", "camera-angles", "enhance-prompt", "expand"}) {
             for (const char *name : {"template.json", "workflow.fugue", "preview.webp", "poster.png"})
                 if (QFileInfo::exists(bundled + "/" + id + "/" + name)) {
@@ -500,8 +438,10 @@ private slots:
                 QJsonObject json = QJsonDocument::fromJson(about.readAll()).object();
                 json.insert("community", QJsonObject{{"author", QString(id) == "camera-angles" ? "Ann Example" : "Bo"},
                                                      {"issue", 12}});
-                if (QString(id) == "flux2-klein-4b")
+                if (QString(id) == "flux2-klein-4b") {
                     json.insert("community", QJsonObject{{"author", "Bo"}}); // no issue: no link
+                    kleinTitle = json.value("title").toString();
+                }
                 about.resize(0);
                 about.seek(0);
                 about.write(QJsonDocument(json).toJson());
@@ -590,7 +530,7 @@ private slots:
         QVERIFY(!find(app.window, "templateCommunity-flux2-klein-4b")->property("activeFocusOnTab").toBool());
         QVERIFY(find(app.window, "templateCommunity-camera-angles")->property("activeFocusOnTab").toBool());
         tap(app.window, "templateCommunity-flux2-klein-4b");
-        QTRY_COMPARE(app.workflows.tabs().at(app.workflows.current()).toMap().value("title").toString(), QString("FLUX.2 Klein 4B"));
+        QTRY_COMPARE(app.workflows.tabs().at(app.workflows.current()).toMap().value("title").toString(), kleinTitle);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(app.commands.run("file.templates"));
         QTRY_VERIFY(dialog->property("opened").toBool());
@@ -610,20 +550,14 @@ private slots:
 
     // Every control of the shelf is reachable by keys (the epic's keyboard rule): Shift+Tab from the search goes back to the header's
     // buttons, Enter on Start blank gives the graph.
-    void theHeaderButtonsAreReachableByTab_data() {
-        QTest::addColumn<QString>("preset");
-        QTest::newRow("calm") << "calm";
-        QTest::newRow("flat") << "flat";
-    }
     void theHeaderButtonsAreReachableByTab() {
-        QFETCH(QString, preset);
         QTemporaryDir root;
         makeApp(root.path(), "alpha-app", "Alpha app", false);
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         Rig rig(app);
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
-        QCOMPARE(app.settings.applyLookPreset(preset), QString());
+        QCOMPARE(app.settings.applyLookPreset("calm"), QString());
         rig.shelf.setLanding(app.workflows.nothingOpen());
         QQuickItem *search = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());

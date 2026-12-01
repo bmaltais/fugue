@@ -11,7 +11,6 @@
 #include <QtTest>
 
 #include "canvas_app.h"
-#include "../window_grab.h"
 #include "engine/canvas_store.h"
 #include "../test_shard.h"
 
@@ -374,7 +373,6 @@ private slots:
         QTRY_VERIFY(find(app.window, "canvasLayersReadOnly"));
         QCOMPARE(find(app.window, "canvasLayersReadOnlyText")->property("text").toString(),
                  QString("You are looking at an earlier step. Go back to the latest version to change layers."));
-        QVERIFY(!find(app.window, "canvasLayersAccept")); // nothing to decide on an earlier revision
         QVERIFY(!find(app.window, "canvasLayerDelete")->isEnabled());
         click(app, "canvasLayerEye-1");
         QTest::qWait(100);
@@ -389,7 +387,7 @@ private slots:
     }
 
     // #239: a revision kept apart (made by the command line) shown: the panel says it is not the latest and offers only Back
-    // to latest; once there, its layers can be changed. No Accept or Drop.
+    // to latest; once there, its layers can be changed.
     void aCandidateShownOffersOnlyBackToLatest() {
         PaintDocument d(256, 256);
         d.loadLayer(LayerKind::Paint, "Base", true, 1, solid(256, 256, {30, 60, 200, 255}));
@@ -404,48 +402,10 @@ private slots:
         QCOMPARE(find(app.window, "canvasLayersReadOnlyText")->property("text").toString(),
                  QString("You are looking at an earlier step. Go back to the latest version to change layers."));
         QVERIFY(find(app.window, "canvasLayersGoHead"));
-        QVERIFY(!find(app.window, "canvasLayersAccept") && !find(app.window, "canvasLayersDrop"));
         click(app, "canvasLayersGoHead");
         QTRY_VERIFY(!find(app.window, "canvasLayersReadOnly"));
         QTRY_VERIFY(find(app.window, "canvasLayerDelete")->isEnabled());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
-    }
-
-    // Pictures: FUGUE_SHOT_DIR=<dir> test_canvas_layers_window savesThePictureOfThePanel (nothing without the variable).
-    void savesThePictureOfThePanel() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("FUGUE_SHOT_DIR is not set");
-        // A layer's rename field, dark and light (the kit's text field over the panel's rows), before the tree below groups the layers.
-        for (const auto &[theme, tag] : {std::pair{"catppuccin", "dark"}, std::pair{"catppuccin-latte", "light"}}) {
-            App themed(load(R"({"fugue": 1, "graph": {"nodes": {}}})"), {}, Look{theme, 8});
-            QVERIFY(themed.open());
-            openDialog(themed);
-            QTest::mouseDClick(themed.window, Qt::LeftButton, {}, settled(themed.window, "canvasLayerName-2"));
-            QTRY_VERIFY(find(themed.window, "canvasLayerRename"));
-            QTest::qWait(300);
-            QVERIFY(test_support::grab(themed.window).save(QString("%1/canvas-layers-rename-%2.png").arg(QString::fromLocal8Bit(dir), tag)));
-        }
-        {
-            App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
-            QVERIFY(app.open());
-            openDialog(app);
-            click(app, "canvasLayer-1");
-            click(app, "canvasLayer-0", Qt::ControlModifier);
-            QTest::qWait(400);
-            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/canvas-layers.png"));
-            click(app, "canvasLayer-1", {}, Qt::RightButton);
-            QTRY_VERIFY(menu(app) && menu(app)->property("opened").toBool());
-            QTest::qWait(300);
-            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/canvas-layers-menu.png"));
-            QTest::keyClick(app.window, Qt::Key_Escape);
-            QVERIFY(QMetaObject::invokeMethod(model(app), "groupLayers", Q_ARG(QVariantList, (QVariantList{1, 2}))));
-            QTRY_VERIFY(find(app.window, "canvasLayerArrow-1"));
-            click(app, "canvasLayerArrow-1");
-            QTRY_VERIFY(find(app.window, "canvasLayerEye-2"));
-            QTest::qWait(400);
-            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/canvas-layers-tree.png"));
-        }
     }
 };
 

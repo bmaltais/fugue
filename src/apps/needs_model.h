@@ -38,9 +38,6 @@ class NeedsModel : public QObject {
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
     // "This app needs 1 pack and 2 models (7.1 GB)", for the panel's header line.
     Q_PROPERTY(QString headline READ headline NOTIFY changed)
-    // Every model of the list can be downloaded on its own and no pack is among the rows: Download all starts at once (nothing to
-    // approve); else it opens the Get ready sheet for the one yes.
-    Q_PROPERTY(bool startsAtOnce READ startsAtOnce NOTIFY changed)
     // Use what you have (#605, UI design 2026-11-26): how many models of the list have a file of the same weights on disk, and what the
     // header chip does with them: "use" (every model is covered and no pack: the files go in at once), "getReady" (some are covered:
     // the sheet asks, with Use my file chosen for them), "downloadAll" (none; starts at once when it can) or "getReady" for the rest.
@@ -77,7 +74,6 @@ public:
     }
     QVariantList items() const { return m_items; }
     QString headline() const { return m_headline; }
-    bool startsAtOnce() const { return m_atOnce; }
     bool canShowInGraph() const { return m_graph; }
     int coveredCount() const { return m_covered; }
     QString headerAction() const { return m_action; }

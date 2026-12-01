@@ -67,15 +67,6 @@ QString layerOpName(LayerOp op) {
     return {};
 }
 
-bool layerOpFromName(const QString &name, LayerOp *op) {
-    for (const OpName &o : kOps)
-        if (name == QLatin1String(o.name)) {
-            *op = o.op;
-            return true;
-        }
-    return false;
-}
-
 QString duplicateName(const Tree &tree, const QString &name) {
     const auto taken = [&tree](const QString &candidate) {
         return std::any_of(tree.layers.begin(), tree.layers.end(), [&candidate](const LayerRecord &l) { return l.name == candidate; });

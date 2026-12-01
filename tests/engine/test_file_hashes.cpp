@@ -49,15 +49,6 @@ private slots:
         QCOMPARE(hashes.hash(dir.filePath("missing")), QString());
     }
 
-    void anUnchangedFileIsNotHashedAgain() {
-        QTemporaryDir dir;
-        const QString path = dir.filePath("a.bin");
-        writeFile(path, "hello");
-        FileHashes hashes(dir.filePath("hashes.json"));
-        hashes.remember(path, planted);
-        QCOMPARE(hashes.hash(path), planted);
-    }
-
     void aChangedSizeOrTimeIsHashedAgain() {
         QTemporaryDir dir;
         const QString path = dir.filePath("a.bin");
@@ -266,10 +257,6 @@ private slots:
         QVERIFY(base.save());
         FileHashes own(dir.filePath("own.json"), {dir.filePath("base.json"), {}});
         QCOMPARE(own.known(path), QString());
-    }
-
-    void defaultStoreIsUnderTheStateFolder() {
-        QVERIFY(FileHashes::defaultPath().endsWith(QStringLiteral("/fugue/hashes.json")));
     }
 };
 

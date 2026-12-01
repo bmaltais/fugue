@@ -179,9 +179,4 @@ QVariantMap GuidesModel::snapFloating(const QVariantMap &rect, bool keepSize, co
     return {{"x", snapped.x}, {"y", snapped.y}, {"width", snapped.width}, {"height", snapped.height}};
 }
 
-QVariantMap GuidesModel::snapPoint(const QVariantMap &point, const QVariantMap &options) const {
-    const crop::Point snapped = snap::snapPoint({point.value("x").toDouble(), point.value("y").toDouble()}, targets(options));
-    return {{"x", snapped.x}, {"y", snapped.y}};
-}
-
 } // namespace fugue

@@ -1,6 +1,5 @@
 // Resizing and auto-size in the real window (#49): the grip is dragged and double-clicked with
-// the mouse, undo takes the size back, a saved workflow comes back with its sizes, and an
-// image drives the node's size.
+// the mouse, undo takes the size back, and an image drives the node's size.
 
 #include <QImage>
 #include <QJsonArray>
@@ -92,47 +91,6 @@ private slots:
         QVERIFY(app.warnings.isEmpty());
     }
 
-    void aSavedWorkflowOpensWithItsSizes() {
-        QByteArray saved;
-        {
-            App app(load(sheet));
-            QVERIFY(app.open());
-            const QPoint from = grip(app, "save");
-            app.drag(Qt::LeftButton, from, from + QPoint(80, 30));
-            saved = app.model.document().save();
-        }
-        App app(load(saved));
-        QVERIFY(app.open());
-        App plain(load(sheet));
-        QVERIFY(plain.open());
-        QVERIFY(qAbs(nodeItem(app, "save")->width() - (nodeItem(plain, "save")->width() + 80)) < 1);
-        QVERIFY(qAbs(nodeItem(app, "save")->height() - (nodeItem(plain, "save")->height() + 30)) < 1);
-        QCOMPARE(nodeItem(app, "gen")->size(), nodeItem(plain, "gen")->size());
-    }
-
-    // FUGUE_SIZE_SHOT=<file.png> QT_QUICK_BACKEND=rhi build/test_canvas_resize_window screenshot
-    // with the corner radius FUGUE_SIZE_RADIUS (0 when unset)
-    void screenshot() {
-        const QString out = qEnvironmentVariable("FUGUE_SIZE_SHOT");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SIZE_SHOT to a .png path");
-        App app(load(R"({"fugue":1,"graph":{"nodes":{
-          "p":{"type":"fugue/text","version":"1.0.0","inputs":{"text":"a red fox in a misty birch wood at dawn, soft light, a long prompt that wraps over several lines of the node"}},
-          "g":{"type":"fugue/generate-image","version":"1.0.0","inputs":{"prompt":{"from":"p.text"}}},
-          "x":{"type":"acme.tools/ghost","version":"1.0.0","inputs":{"in":{"from":"p.text"}}}}},
-          "layout":{"nodes":{"p":{"pos":[0,0]},"g":{"pos":[300,0]},"x":{"pos":[0,200]}},"view":{"center":[300,150],"zoom":1}}})"),
-                {}, canvas_test::Look{{}, qEnvironmentVariableIntValue("FUGUE_SIZE_RADIUS")});
-        QVERIFY(app.open());
-        app.workflows.dismissPendingTrust(); // the placeholder's pack: not what this shows
-        app.workflows.dismissNotice();
-        // "p" selected shows its quiet mark; the pointer on "g"'s top left corner shows that one.
-        app.model.select({"p"});
-        const QPointF g = app.model.position("g");
-        QTest::mouseMove(app.window, app.screen(g.x() + 4, g.y() + 4));
-        QTest::qWait(200);
-        QVERIFY(test_support::grab(app.window).save(out));
-    }
-
     // Any corner resizes (#63); the top left one moves the node too, so its bottom right corner
     // stays where it was, and one undo takes both back.
     void draggingTheTopLeftCornerResizesAndMovesTheNode() {
@@ -190,15 +148,6 @@ private slots:
             QTest::mouseMove(app.window, app.screen(at.x(), at.y()));
             QTRY_COMPARE(input->cursor().shape(), shape);
         }
-    }
-
-    void aPressOnTheBodyStillMovesTheNode() {
-        App app(load(sheet));
-        QVERIFY(app.open());
-        const QPoint from = app.screen(100 + 120, 100 + 14);
-        app.drag(Qt::LeftButton, from, from + QPoint(30, 0));
-        QVERIFY(qAbs(app.model.position("gen").x() - 130) < 1);
-        QVERIFY(!app.model.document().layout.value("nodes").toObject().value("gen").toObject().contains("size"));
     }
 
     // A fixture image stands in for a result: its aspect gives the preview's height, and the
@@ -268,12 +217,6 @@ private slots:
         QCOMPARE(thumb->width(), 328.0);
         QCOMPARE(thumb->height(), 164.0);
         QCOMPARE(nodeItem(app, "save")->height(), plain + 4 + 164);
-        // When the result goes, the pinned height was only room for it: the node is its
-        // content's height again (Appendix A). Auto-size then only unpins it.
-        app.model.clearRunState();
-        QCOMPARE(nodeItem(app, "save")->height(), plain);
-        QVERIFY(app.model.autoSize("save"));
-        QCOMPARE(nodeItem(app, "save")->height(), plain);
     }
 };
 

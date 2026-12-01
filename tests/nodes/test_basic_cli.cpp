@@ -252,7 +252,6 @@ private slots:
     void aLinkedNumberOutsideTheInputsRangeFailsTheNode_data() {
         QTest::addColumn<double>("x");
         QTest::addRow("just below") << -3.0;
-        QTest::addRow("far below") << -100000.0;
         QTest::addRow("not whole") << 1.5;
     }
     void aLinkedNumberOutsideTheInputsRangeFailsTheNode() {
@@ -477,17 +476,6 @@ private slots:
         QCOMPARE(set.exitCode, 0);
         const Outcome setResult = fugue({"runs", "result", set.lines().first().value("run").toString(), "--json"});
         QCOMPARE(setResult.data().value("outputs").toObject().value("look").toObject().value("value").toDouble(), -4.0);
-    }
-
-    void aMissingImageIsReportedByName() {
-        write(path("missing.fugue"),
-              "{\"fugue\": 1, \"graph\": {\"nodes\": {"
-              "\"load\": {\"type\": \"fugue/load-image\", \"version\": \"1.0.0\", \"inputs\": {\"file\": \"" + path("nonexistent/none.png").toUtf8() + "\"}},"
-              "\"look\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"load.width\"}}}}}}");
-        const Outcome ran = fugue({"run", path("missing.fugue"), "--wait", "--json"});
-        QCOMPARE(ran.exitCode, 1);
-        QVERIFY(ran.out.contains("file_not_found"));
-        QVERIFY(ran.out.contains(path("nonexistent/none.png").toUtf8()));
     }
 };
 

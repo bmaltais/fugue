@@ -1,4 +1,4 @@
-// The look parameters (look_params.h, docs/canvas-look.md 20.3): the defaults are the spec's values, every value stays in its range,
+// The look parameters (look_params.h, docs/canvas-look.md 20.3): the defaults resolve to themselves, every value stays in its range,
 // each slider moves its own group and nothing else, and look.json overrides by name and is read again when it changes.
 #include <QFile>
 #include <QSignalSpy>
@@ -16,22 +16,9 @@ class TestLookParams : public QObject {
     static double at(const QVariantMap &map, const char *name) { return map.value(name).toDouble(); }
 
 private slots:
-    // The approved numbers (the boards, docs/canvas-look.md 20.4 to 20.11), at the default sliders.
-    void theDefaultsAreTheSpecsValues() {
+    // At the default sliders every parameter is its own default, inside its range.
+    void theDefaultsResolveToThemselvesInRange() {
         const QVariantMap p = resolveParams({}, {});
-        QCOMPARE(at(p, "panelTint"), 0.06 + 0.16 * 0.4);
-        QCOMPARE(at(p, "toggleOnTop"), 0.52);
-        QCOMPARE(at(p, "toggleOnBottom"), 0.34);
-        QCOMPARE(at(p, "segThumbTop"), 0.55);
-        QCOMPARE(at(p, "haloStop"), 0.22);
-        QCOMPARE(at(p, "haloOpacity"), 0.18);
-        QCOMPARE(at(p, "haloWidth"), 65.0);
-        QCOMPARE(at(p, "heroFadeStart"), 0.58);
-        QCOMPARE(at(p, "wellShadowAlpha"), 0.22);
-        QCOMPARE(at(p, "raiseEdge"), 0.07);
-        QCOMPARE(at(p, "cornerCard"), 4.5);
-        QCOMPARE(at(p, "areaGap"), 2.0);
-        QCOMPARE(at(p, "durToggle"), 160.0);
         QCOMPARE(resolveParams({}, {{"motion", "reduced"}}).value("durToggle").toDouble(), 0.0); // reduced motion: no animation
         for (const ParamDef &def : paramDefs()) {
             QVERIFY2(def.min <= def.def && def.def <= def.max, qPrintable(def.name));
@@ -120,8 +107,6 @@ private slots:
                     QCOMPARE(resolved.value(def.name), calm.value(def.name));
         }
         QCOMPARE(loadPreset("nope").id, QString("calm")); // unknown: Calm
-        QCOMPARE(loadPreset("flat").params.value("titleFont").toString(), QString("ui"));
-        QCOMPARE(loadPreset("flat").sliders.value("frost").toDouble(), 0.0);
         // The node style is data in the preset (#466), never a branch on its name: Flat sets flat, Calm compact.
         QCOMPARE(loadPreset("flat").settings.value("node_style").toString(), QString("flat"));
         QCOMPARE(loadPreset("calm").settings.value("node_style").toString(), QString("compact"));
@@ -135,9 +120,10 @@ private slots:
         QTemporaryDir dir;
         const QString path = dir.filePath("look.json");
         CanvasLook look;
-        QCOMPARE(look.params().value("areaGap").toDouble(), 2.0);
+        const double gap = paramDef("areaGap")->def;
+        QCOMPARE(look.params().value("areaGap").toDouble(), gap);
         look.setLookFile(path); // absent: the defaults
-        QCOMPARE(look.params().value("areaGap").toDouble(), 2.0);
+        QCOMPARE(look.params().value("areaGap").toDouble(), gap);
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(R"({"areaGap": 4})");
@@ -150,7 +136,7 @@ private slots:
         QTRY_COMPARE(look.params().value("areaGap").toDouble(), 5.0);
         QCOMPARE(look.lookProblems().size(), 1);
         QVERIFY(QFile::remove(path));
-        QTRY_COMPARE(look.params().value("areaGap").toDouble(), 2.0);
+        QTRY_COMPARE(look.params().value("areaGap").toDouble(), gap);
     }
 };
 

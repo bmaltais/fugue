@@ -406,16 +406,20 @@ private slots:
         QCOMPARE(app.model.selectedIds(), QStringList{"n0"});
         app.drag(Qt::LeftButton, app.screen(100, 10), app.screen(100, 40));
         QCOMPARE(app.model.position("n0"), QPointF(0, 30));
-        start = test_support::cpuMs();
+        QSignalSpy moved(app.model.nodes(), &QAbstractItemModel::dataChanged);
+        QSignalSpy resets(app.model.nodes(), &QAbstractItemModel::modelReset);
+        QSignalSpy gone(app.model.nodes(), &QAbstractItemModel::rowsRemoved);
         app.key(Qt::Key_Z, Qt::ControlModifier);
-        const qint64 moved = test_support::cpuMs() - start;
-        qInfo("302 nodes, CPU time: open %lld ms, delete all %lld ms, undo it %lld ms, undo a move %lld ms", opened, deleted, undone, moved);
         QCOMPARE(app.model.position("n0"), QPointF(0, 0));
+        QVERIFY(!moved.isEmpty());
+        for (const QList<QVariant> &change : moved)
+            for (int row = change.at(0).toModelIndex().row(); row <= change.at(1).toModelIndex().row(); ++row)
+                QCOMPARE(app.model.nodes()->data(app.model.nodes()->index(row, 0), NodeList::NodeId).toString(), QString("n0"));
+        QCOMPARE(resets.count() + gone.count(), 0);
         // Undoing the delete makes the graph again, as opening did (about as long, 280 ms against 230 on 2026-11-23); a
         // whole-graph rebuild per edit would take many times that. The floor is for a window that opened very fast.
         const qint64 limit = 4 * opened + 300;
         QVERIFY2(deleted < limit && undone < limit, qPrintable(QStringLiteral("%1 %2, open %3").arg(deleted).arg(undone).arg(opened)));
-        QVERIFY2(moved < 200, qPrintable(QString::number(moved)));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

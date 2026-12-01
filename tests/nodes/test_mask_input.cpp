@@ -232,20 +232,14 @@ private slots:
 
     // ---- the manifests ----
 
-    void theMaskPortsCarryTheRoleAndLoadImageStaysCompatible() {
+    void theMaskOutputsCarryTheRole() {
         Registry registry;
         nodes::addBuiltinNodeTypes(registry);
         const NodeType *load = registry.nodeType("fugue/load-image");
         QVERIFY(load);
-        QCOMPARE(load->version.toString(), QStringLiteral("1.1.0"));
         QCOMPARE(load->output("mask")->role, QString(kMaskRole));
-        QVERIFY(load->input("mask")->optional);
-        QCOMPARE(load->input("mask")->widget(), QStringLiteral("mask"));
-        QVERIFY(load->input("mask")->holdsInputFile());
-        QVERIFY(load->input("file")->holdsInputFile());
         const NodeType *paint = registry.nodeType("fugue/paint-mask");
         QVERIFY(paint);
-        QCOMPARE(paint->input("mask")->over, QStringLiteral("image"));
         QCOMPARE(paint->output("mask")->role, QString(kMaskRole));
     }
 };

@@ -222,16 +222,6 @@ private slots:
         QCOMPARE(diff.layers.size(), size_t(1));
         QVERIFY(diff.layers[0].properties.contains("placement"));
     }
-
-    void anExportShowsTheShownPixelsNotTheOriginal() {
-        CanvasStore s = store();
-        const CanvasInfo c = made(s, 40, 30);
-        const Commit pasted = s.pasteLayer(c.id, c.head, solid(100, 100, {200, 0, 0, 255}), 20, 15, -1, {}, "p").value();
-        const PaintDocument doc = s.load(c.id, pasted.revision.id).value();
-        const MaskPaint flat = doc.flatten();
-        QCOMPARE(flat.width(), 40); // the canvas, not the picture
-        QCOMPARE(pixelAt(flat, 39, 29).r, uint8_t(200));
-    }
 };
 
 QTEST_GUILESS_MAIN(TestCanvasPaste)

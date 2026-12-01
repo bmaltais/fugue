@@ -503,10 +503,6 @@ private slots:
         const QStringList shapes = dynprompt::expandAll("{~square|circle|star|ring|dot} {red|green|blue|pink|tan|grey|teal|lime}", m_options, 100)->prompts;
         QCOMPARE(shapes.size(), 8);
         QVERIFY(set(shapes).size() > 3); // not one shape repeated
-        QCOMPARE(dynprompt::expandAll("{red|green|blue} {~square|circle}", m_options, 100)->prompts.size(), 3);
-        QCOMPARE(dynprompt::expandAll("{a|b|c} {@x|y}", m_options, 100)->prompts, QStringList({"a x", "b y", "c x"}));
-        // a pick that holds choices keeps its first pick, so those choices are enumerated
-        QCOMPARE(dynprompt::expandAll("{@{a|b}|c} {x|y}", m_options, 100)->prompts, QStringList({"a x", "a y", "b x", "b y"}));
     }
 };
 

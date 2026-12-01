@@ -669,8 +669,6 @@ QVariantList SettingsModel::providers() const {
     return list;
 }
 
-QStringList SettingsModel::providerTypes() const { return {QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh")}; }
-
 // The Test button of an ssh host: starts the session, describes, and keeps the one line it came to (checkSshHost) for the row to show.
 HostUpdates::Seams SettingsModel::hostUpdateSeams() {
     HostUpdates::Seams seams;
@@ -824,24 +822,6 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         else
             instance.settings.insert(field, text);
     }
-    return saveProviders(instances);
-}
-
-QString SettingsModel::addProvider(const QString &type) {
-    if (!m_providersProblem.isEmpty())
-        return saveProviders({});
-    if (!providerTypes().contains(type))
-        return tr("Fugue has no provider module %1.").arg(type);
-    QSet<QString> names;
-    for (const ProviderInstance &instance : m_instances)
-        names.insert(instance.name);
-    ProviderInstance added;
-    added.type = type;
-    added.name = tr("New provider");
-    for (int n = 2; names.contains(added.name); ++n)
-        added.name = tr("New provider %1").arg(n);
-    QList<ProviderInstance> instances = m_instances;
-    instances.append(added);
     return saveProviders(instances);
 }
 

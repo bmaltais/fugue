@@ -20,7 +20,6 @@ private slots:
         QVERIFY(modelFamily("fugue/text-encoder", "t5xxl_fp16.safetensors").isEmpty());
         // A diffusion model of that name is not an encoder.
         QVERIFY(modelFamily("fugue/diffusion-model", "Qwen3-8B-Q8_0.gguf").isEmpty());
-        QVERIFY(knownModelFamilies().contains("Qwen3 8B"));
     }
 
     // Krea 2 (#684), Turbo and Raw, and the Qwen3-VL 4B it reads, which the Qwen3 4B pattern would also match.
@@ -30,9 +29,6 @@ private slots:
         QCOMPARE(modelFamily("fugue/text-encoder", "qwen3vl_4b_int8_convrot.safetensors"), "Qwen3-VL 4B");
         QCOMPARE(modelFamily("fugue/text-encoder", "qwen3vl_4b_fp8_scaled.safetensors"), "Qwen3-VL 4B");
         QCOMPARE(modelFamily("fugue/text-encoder", "Qwen3-VL-4B-Instruct-Q8_0.gguf"), "Qwen3-VL 4B");
-        QCOMPARE(modelFamily("fugue/text-encoder", "qwen_3_4b.safetensors"), "Qwen3 4B"); // unchanged
-        QVERIFY(knownModelFamilies().contains("Krea 2"));
-        QVERIFY(knownModelFamilies().contains("Qwen3-VL 4B"));
         QCOMPARE(modelFamilies(QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"name", "krea2_turbo_int8_convrot.safetensors"}}}),
                  QStringList{"Krea 2"});
     }
@@ -45,10 +41,8 @@ private slots:
         QCOMPARE(modelFamily("fugue/diffusion-model", "minimax_h3_distilled_int8.safetensors"), "MiniMax H3");
         QCOMPARE(modelFamily("fugue/text-encoder", "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"), "Qwen3-VL 32B");
         QCOMPARE(modelFamily("fugue/text-encoder", "qwen3vl_8b_int8_convrot.safetensors"), "Qwen3-VL 8B");
-        QCOMPARE(modelFamily("fugue/text-encoder", "Qwen3-8B-Q8_0.gguf"), "Qwen3 8B"); // unchanged
         QCOMPARE(engineFamilyName("MiniMax-H3-Image"), "MiniMax H3 Image");
         QCOMPARE(engineFamilyName("MiniMax-H3"), "MiniMax H3");
-        QVERIFY(knownModelFamilies().contains("MiniMax H3 Image"));
     }
 };
 

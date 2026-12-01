@@ -298,14 +298,10 @@ private slots:
         QVERIFY(refused.blocked.first().message.contains("gx10 did not offer text.encode when it last answered")); // the scheduler's words
         QVERIFY(refused.silent.isEmpty());
 
-        FakeHosts quiet; // (c) silent, nothing remembered (or it offered it): silent, never the host
-        const PairedVerdict none = verdict(workflow(), missing(), request(), quiet);
-        QCOMPARE(none.silent, QStringList{"gx10"});
-        QVERIFY(none.hostOf.isEmpty() && none.blocked.isEmpty());
         PairedPlacementRequest offered = request();
         offered.remembered = [](const ProviderInstance &) { return std::optional<Description>(offering({"text.encode"})); };
-        FakeHosts quiet2;
-        QCOMPARE(verdict(workflow(), missing(), offered, quiet2).silent, QStringList{"gx10"});
+        FakeHosts quiet; // (c) silent, and it offered it: silent, never the host
+        QCOMPARE(verdict(workflow(), missing(), offered, quiet).silent, QStringList{"gx10"});
     }
 
     // The scheduler's own choice per node: the first helper in the user's order that answered, offers the capability and respects a pin.

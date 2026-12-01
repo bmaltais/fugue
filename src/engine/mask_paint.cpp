@@ -175,7 +175,6 @@ void MaskPaint::undo() {
     const size_t bytes = bytesOf(step);
     m_undoBytes -= bytes;
     swapStep(step);
-    m_redoBytes += bytes;
     m_redo.push_back(std::move(step));
 }
 
@@ -185,7 +184,6 @@ void MaskPaint::redo() {
     Step step = std::move(m_redo.back());
     m_redo.pop_back();
     const size_t bytes = bytesOf(step);
-    m_redoBytes -= bytes;
     swapStep(step);
     m_undoBytes += bytes;
     m_undo.push_back(std::move(step));
@@ -194,13 +192,12 @@ void MaskPaint::redo() {
 
 void MaskPaint::forgetRedo() {
     m_redo.clear();
-    m_redoBytes = 0;
 }
 
 void MaskPaint::forgetHistory() {
     m_undo.clear();
     m_redo.clear();
-    m_undoBytes = m_redoBytes = 0;
+    m_undoBytes = 0;
 }
 
 void MaskPaint::note(const IRect &area) { m_dirty = m_dirty.united(area); }

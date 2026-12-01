@@ -385,7 +385,7 @@ private slots:
     }
 
     // The catalog's flag (#387, 11.10) is what `app list` lists by; `template list` carries it with the card's words.
-    void templateListCarriesTheAppFlagAndAppListFollowsIt() {
+    void templateListCarriesTheAppFlag() {
         const Outcome listed = fugue({"template", "list", "--json"});
         QCOMPARE(listed.exitCode, 0);
         QMap<QString, QJsonValue> app;
@@ -395,10 +395,6 @@ private slots:
                  (QJsonObject{{"title", "Invert"}, {"summary", "Flip the colors."}, {"kind", "image"}}));
         QCOMPARE(app.value("hidden"), QJsonValue(false)); // app: false keeps a workflow with a block out of the Apps
         QCOMPARE(app.value("plain"), QJsonValue(false));
-        QStringList ids;
-        for (const QJsonValue entry : fugue({"app", "list", "--json"}).data().value("apps").toArray())
-            ids << entry.toObject().value("id").toString();
-        QCOMPARE(ids, (QStringList{"invert"}));
         QCOMPARE(fugue({"app", "info", "hidden", "--json"}).exitCode, 0); // still an app by its block, by name
     }
 

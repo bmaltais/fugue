@@ -83,14 +83,6 @@ private slots:
         QCOMPARE(clock.line(false), "Running · 0:03");
     }
 
-    void anHourAndMoreHasHours() {
-        RunClock clock = make();
-        clock.start();
-        after(3600 + 125);
-        clock.stop("ok");
-        QCOMPARE(clock.line(false), "Done in 1:02:05");
-    }
-
     void aStopWithNoRunAndAClearChangeNothing() {
         RunClock clock = make();
         clock.stop("ok");

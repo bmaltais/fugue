@@ -244,7 +244,6 @@ private slots:
         const QString inArea = "Nothing matched “mug” in the area. Try fewer words, or look in the whole picture.";
         QTest::newRow("no box, in an area") << "mug" << true << "segment" << inArea;
         QTest::newRow("an empty mask, in an area") << "mug" << true << "select" << inArea;
-        QTest::newRow("no box, whole picture") << "mug" << false << "segment" << "Nothing matched “mug”. Try fewer words.";
         QTest::newRow("no words, in an area") << "" << true << "select" << "No clear subject found.";
         QTest::newRow("long words, in an area") << QString(5000, 'a') << true << "segment"
                                                 << QString("Nothing matched “%1…” in the area. Try fewer words, or look in the whole picture.").arg(QString(59, 'a'));

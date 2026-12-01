@@ -228,8 +228,7 @@ private slots:
         QVERIFY(saved);
         QCOMPARE(saved->width(), 200);
         QCOMPARE(saved->flatten().rgbaAt(100, 60), (fugue::mask::Rgba{220, 30, 30, 255}));
-        // The face says so, and a run gives the picture with the paint on it.
-        QCOMPARE(r.role("paint", NodeList::Inputs).toList().isEmpty(), false);
+        // A run gives the picture with the paint on it.
         r.run();
         const QString result = r.runs->imageFile("paint");
         QVERIFY(!result.isEmpty());
@@ -381,7 +380,7 @@ private slots:
         QVERIFY(editor->property("pictureFile").toString().endsWith(".png"));
     }
 
-    void theWindowOnAPictureDrawsItPaintsOverItAndAScaledPaintingWarns() {
+    void theWindowOnAPictureDrawsItAndPaintsOverIt() {
         QTemporaryDir files;
         PaintApp r(graphOf(write(files.filePath("a.png"), 160, 100)));
         QVERIFY(r.app.open());

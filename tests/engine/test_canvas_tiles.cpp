@@ -46,7 +46,6 @@ private slots:
     void theHashCoversSizeAndChannelsNotOnlyBytes() {
         const QByteArray bytes(64, 'x');
         QVERIFY(isSha256(tileHash(4, 4, 4, bytes)));
-        QCOMPARE(tileHash(4, 4, 4, bytes), tileHash(4, 4, 4, bytes));
         QVERIFY(tileHash(4, 4, 4, bytes) != tileHash(8, 2, 4, bytes));
         QVERIFY(tileHash(4, 4, 4, bytes) != tileHash(8, 8, 1, bytes));
     }

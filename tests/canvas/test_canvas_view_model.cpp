@@ -111,17 +111,13 @@ private slots:
         QCOMPARE(view.pictureSource(), view.sourceB());
     }
 
-    void acceptAndDropGoThroughTheSameStoreFunctionsAndTheStripFollows() {
+    void aDroppedCandidateLeavesTheStrip() {
+        QVERIFY(store().drop(m_canvas, m_c2));
         CanvasViewModel view;
         view.setStoreRoot(m_dir.filePath("store"));
         view.setCanvasId(m_canvas);
-        view.show(m_c2);
-        QVERIFY(view.drop(m_c2));
-        QVERIFY(!ids(view.choices()).contains(m_c2)); // dropped ones leave the strip
-        view.show(m_c1);
-        QVERIFY(view.accept(m_c1));
-        QCOMPARE(view.revisionB(), m_c1); // the accepted one is the head and shown
-        QCOMPARE(view.choices().first().toMap().value("id").toString(), m_c1);
+        QVERIFY(ids(view.choices()).contains(m_c1));
+        QVERIFY(!ids(view.choices()).contains(m_c2));
     }
 
     void exportWritesTheShownPicture() {
@@ -336,14 +332,7 @@ private slots:
         QVERIFY(p.value("context").toMap().value("width").toInt() >= 130); // the node's own rule (may round up to its multiple)
         QCOMPARE(p.value("modelWidth").toInt() % 16, 0);
         QCOMPARE(p.value("modelHeight").toInt() % 16, 0);
-        // Snap puts the edges on multiples; keepSize moves only the top left.
-        const QVariantMap snapped = view.snapRegion({{"x", 21}, {"y", 37}, {"width", 100}, {"height", 45}});
-        QCOMPARE(snapped.value("x").toInt() % 16, 0);
-        QCOMPARE(snapped.value("y").toInt() % 16, 0);
-        const QVariantMap kept = view.snapRegion({{"x", 21}, {"y", 37}, {"width", 100}, {"height", 45}}, true);
-        QCOMPARE(kept.value("width").toInt(), 100);
-        QCOMPARE(kept.value("height").toInt(), 45);
-        // Previewing and snapping are not edits.
+        // Previewing is not an edit.
         QCOMPARE(app.model.undoStack()->count(), 0);
         // Writing: the four numbers, one undo step, a candidate shown or not.
         view.show(m_c1);
@@ -358,10 +347,6 @@ private slots:
         QCOMPARE(now.value("revision").toString(), QString("head")); // drawing on a candidate does not repin the node
         QVERIFY(!view.setRegion({{"x", 200}, {"y", 150}, {"width", 64}, {"height", 48}})); // the same: nothing
         QCOMPARE(app.model.undoStack()->count(), 1);
-        QVERIFY(view.setRegion({{"x", 201}, {"y", 150}, {"width", 64}, {"height", 48}}, true)); // snapped to 208
-        QCOMPARE(app.model.widgets()->regionState("region").value("x").toInt() % 16, 0);
-        app.model.undoStack()->undo();
-        QTRY_COMPARE(view.region().value("x").toInt(), 200);
         app.model.undoStack()->undo();
         QTRY_COMPARE(view.region().value("x").toInt(), 100);
     }

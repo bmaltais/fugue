@@ -79,14 +79,11 @@ class TestCompileForRun : public QObject {
     Q_OBJECT
 
 private slots:
-    // The same document compiles to the same graph whoever asks (the CLI, a run, the export).
-    void aNodeNeedingAProviderCompilesTheSameForEveryCaller() {
+    void aNodesPinIsResolvedInTheSetupsProviders() {
         const Document doc = document(pinned);
-        Registry cli = makeRegistry(), exported = makeRegistry();
-        const Compilation first = compileForRun(doc, cli, {}, fakeSetup({"Studio"}));
-        const Compilation second = compileForRun(doc, exported, {}, fakeSetup({"Studio"}));
+        Registry registry = makeRegistry();
+        const Compilation first = compileForRun(doc, registry, {}, fakeSetup({"Studio"}));
         QVERIFY2(first.ok(), qPrintable(codes(first.problems())));
-        QCOMPARE(first->toJson(), second->toJson());
         QCOMPARE(first->nodes.value("a").provider, QString("Studio"));
         // Without the instance the pin is unknown, as in a run.
         Registry bare = makeRegistry();

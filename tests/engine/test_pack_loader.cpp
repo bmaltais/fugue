@@ -393,6 +393,7 @@ private slots:
         const LoadedPack pack = loadPack(registry, folder);
         QVERIFY(!pack.enabled);
         QVERIFY2(hasCode(pack.errors, code), qPrintable(pack.errors.value(0).code + ": " + pack.errors.value(0).message));
+        QVERIFY(!pack.errors.value(0).message.startsWith("The folder is named")); // the pack.json itself is refused, not only its folder
         QVERIFY(registry.nodeTypes().isEmpty());
         QCOMPARE(registry.packVersion("io.github.alice.tools"), QString());
     }

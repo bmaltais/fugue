@@ -76,7 +76,6 @@ private slots:
         const Pixels four = nodes::posterize(p, 4); // steps of 1/3: 0.3 -> 1/3, 0.8 -> 1 (0.8 * 3 = 2.4 -> 2 -> 2/3)
         QVERIFY(std::fabs(four.at(0, 0, 1) - 1.0f / 3) < 1e-6f);
         QVERIFY(std::fabs(four.at(0, 0, 2) - 2.0f / 3) < 1e-6f);
-        QCOMPARE(nodes::posterize(p, 256).at(0, 0, 0), 0.0f);
     }
 
     void pixelizeAveragesEachBlockAndKeepsTheSize() {

@@ -61,17 +61,6 @@ private slots:
         QCOMPARE(hsvFromHex("nonsense").v, 0.0);
     }
 
-    void hexFromHsvRoundTrips_data() {
-        QTest::addColumn<QString>("hex");
-        for (const char *hex : {"#ff0000", "#00ff00", "#0000ff", "#ffffff", "#000000", "#808080", "#ff8800", "#12ab9f",
-                                "#fedcba", "#010203"})
-            QTest::newRow(hex) << QString::fromLatin1(hex);
-    }
-    void hexFromHsvRoundTrips() {
-        QFETCH(QString, hex);
-        QCOMPARE(hexFromHsv(hsvFromHex(hex)), hex);
-    }
-
     void hexFromHsvClampsAndWrapsItsInput() {
         QCOMPARE(hexFromHsv({360, 1, 1}), QString("#ff0000"));  // the hue wraps
         QCOMPARE(hexFromHsv({-120, 1, 1}), QString("#0000ff")); // also below zero

@@ -127,9 +127,8 @@ public:
     bool setBlend(int id, Blend blend);
     bool setCompositeOp(int id, const QString &compositeOp); // as read from a file; "svg:src-over" is stored as ""
     bool setOrigin(int id, const QString &producer, const QString &created);
-    // The layer mask: given (scaled to the canvas; false for a mask layer), dropped, turned on or off.
+    // The layer mask: given (scaled to the canvas; false for a mask layer), turned on or off.
     bool setLayerMask(int id, const MaskPaint &mask);
-    bool removeLayerMask(int id);
     bool setMaskEnabled(int id, bool enabled);
     // The layer's mask, nullptr when it has none.
     const MaskPaint *maskPixels(int id) const;

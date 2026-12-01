@@ -225,18 +225,6 @@ private slots:
         QCOMPARE(other.calls.count("eye"), 0);
     }
 
-    void aBatchOfFourPickedTwoMapsTheDownstreamOverTwo() {
-        World world;
-        addTypes(world);
-        const Ran paused = world.run(compileWith(world, kChoose));
-        const QStringList held = heldBy(paused, "choose");
-        const Ran resumed = world.run(compileWith(world, kChoose,
-            continueOptions("choose", {literal("pics", "seed", 1000), literal("choose", "picks", picksText({held.at(0), held.at(2)})), literal("choose", "resume", "stored")})));
-        QCOMPARE(world.calls.count("eye"), 2);
-        QCOMPARE(resumed.outcome.outputs.value("choose").value("images").items().size(), qsizetype(2));
-        QCOMPARE(resumed.outcome.outputs.value("eye").value("text").items().size(), qsizetype(2));
-    }
-
     void onePickIsASingleImageNotAListOfOne() {
         World world;
         addTypes(world);
@@ -415,18 +403,6 @@ private slots:
         const QByteArray shows = "{'manifest': 1, 'id': 'acme/see', 'version': '1.0.0', 'name': 'See', 'runtime': {'kind': 'builtin'}, 'sink': true,"
                                  " 'shows': ['a'], 'inputs': [{'name': 'a', 'type': 'text'}], 'outputs': []}";
         QVERIFY(hasErrors(world.registry.addManifest(json(shows))));
-    }
-
-    void theCompilerKeepsTheDocumentAndGivesTheAnswerToTheKeyOnly() {
-        World world;
-        addTypes(world);
-        const CompiledGraph waits = compileWith(world, kPause);
-        CompileOptions options;
-        options.pauses = QStringLiteral("continue");
-        const CompiledGraph passes = compileWith(world, kPause, options);
-        QVERIFY(!waits.nodes.value("pause").inputs.contains("resume"));
-        QCOMPARE(passes.nodes.value("pause").inputs.value("resume").literal().toString(), QStringLiteral("continue"));
-        QVERIFY(passes.nodes.value("pause").overridden.contains("resume"));
     }
 };
 

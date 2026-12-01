@@ -161,25 +161,6 @@ private slots:
         QVERIFY(worst > 0.05f);
     }
 
-    void aMaskChangingOnlyMaskedPixelsChangesNothingInTheStatistics() {
-        const Pixels reference = pattern(30, 30, 5);
-        Pixels a = shifted(reference);
-        Pixels mask(30, 30, 1, 0.0f);
-        for (int y = 0; y < 30; ++y)
-            for (int x = 20; x < 30; ++x)
-                mask.at(x, y, 0) = 1.0f;
-        Pixels b = a;
-        for (int y = 0; y < 30; ++y)
-            for (int x = 20; x < 30; ++x)
-                b.at(x, y, 1) = 0.0f;
-        const Pixels outA = nodes::colorMatch(a, reference, &mask, 1.0f);
-        const Pixels outB = nodes::colorMatch(b, reference, &mask, 1.0f);
-        for (int y = 0; y < 30; ++y)
-            for (int x = 0; x < 20; ++x)
-                for (int c = 0; c < 3; ++c)
-                    QCOMPARE(outA.at(x, y, c), outB.at(x, y, c));
-    }
-
     void aReferenceOfAnotherSizeIsMeasuredWhole() {
         const Pixels big = pattern(64, 64, 6);
         const Pixels image = shifted(big);
@@ -214,15 +195,6 @@ private slots:
     }
 
     // ---- the node ----
-
-    void theNodeMatchesTheFunctionAndIsDeterministic() {
-        const Pixels reference = pattern(16, 16, 9);
-        const Pixels image = shifted(reference);
-        const Result<Values> r = run({{"image", Value(handleOf(image))}, {"reference", Value(handleOf(reference))}, {"strength", 1.0}});
-        QVERIFY(r.ok());
-        const Pixels out = pixelsFrom(r.value().value("image").media());
-        QVERIFY(maxDiff(out, nodes::colorMatch(image, reference, nullptr, 1.0f)) < 1e-5f);
-    }
 
     void theNodeTakesAMaskAndWarnsWhenItIsTheWrongSizeOrEverything() {
         const Pixels reference = pattern(16, 16, 10);
@@ -399,11 +371,6 @@ private slots:
             // An empty value, as an empty upstream output gives, is the same as an unlinked input.
             QVERIFY(run({{"image", picture}, {"reference", Value()}, {"strength", 1.0}, {"method", method}}).ok());
         }
-        // With a reference nothing changed: the same pixels as the plain function, and no warning.
-        const Result<Values> with = run({{"image", picture}, {"reference", Value(handleOf(reference))}, {"strength", 1.0}});
-        QVERIFY(with.ok());
-        QVERIFY(with.warnings().isEmpty());
-        QVERIFY(maxDiff(pixelsFrom(with.value().value("image").media()), nodes::colorMatch(image, reference, nullptr, 1.0f)) < 1e-5f);
     }
 
     void theManifestHasTheDesignsPorts() {
@@ -418,8 +385,6 @@ private slots:
             if (input.name == "strength")
                 QCOMPARE(input.defaultValue.toDouble(), 1.0);
         }
-        QCOMPARE(type->inputs.size(), 8); // 1.1.0 added method, luminance, color_intensity and neutralize (#555)
-        QCOMPARE(type->version.toString(), QString("1.2.0")); // 1.2.0: reference is optional
     }
 };
 

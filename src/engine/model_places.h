@@ -53,8 +53,4 @@ struct TemplatePlaces {
 
 TemplatePlaces summarizePlaces(const QList<ModelPlaces> &models);
 
-// The glyph names a card or row shows for `places`, in order: "monitor" for this machine,
-// "server" for a shared host, "cloud" for an off-machine service (Lucide, share/fonts/lucide-fugue.txt).
-QStringList placeGlyphs(bool local, bool host, bool cloud = false);
-
 } // namespace fugue

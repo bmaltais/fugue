@@ -21,7 +21,6 @@
 #include "engine/canvas_copy.h"
 #include "workflow/image_inputs.h"
 #include "canvas/region_pick.h"
-#include "canvas/snap.h"
 
 namespace fugue {
 
@@ -424,16 +423,6 @@ crop::Rect rectOf(const QVariantMap &map) {
 QVariantMap mapOf(const crop::Rect &r) { return {{"x", r.x}, {"y", r.y}, {"width", r.width}, {"height", r.height}}; }
 } // namespace
 
-QVariantMap CanvasViewModel::snapRegion(const QVariantMap &rect, bool keepSize) const {
-    const QSize size = pictureSize();
-    if (!m_region.value("valid").toBool() || !size.isValid())
-        return rect;
-    // The same snap the Canvas view's frame uses (canvas/snap.h, GuidesModel::snapRect), with the node's Multiple of alone.
-    snap::Targets targets;
-    targets.multiple = m_region.value("multiple").toInt();
-    return mapOf(snap::snapRect(rectOf(rect), targets, {size.width(), size.height()}, keepSize));
-}
-
 QVariantMap CanvasViewModel::previewRegion(const QVariantMap &rect) const {
     const QSize size = pictureSize();
     if (!m_region.value("valid").toBool() || !size.isValid())
@@ -452,10 +441,10 @@ QVariantMap CanvasViewModel::previewRegion(const QVariantMap &rect) const {
     return out;
 }
 
-bool CanvasViewModel::setRegion(const QVariantMap &rect, bool snap) {
+bool CanvasViewModel::setRegion(const QVariantMap &rect) {
     if (!m_edits || m_follow.isEmpty() || !m_region.value("valid").toBool() || !m_region.value("editable").toBool())
         return false;
-    const crop::Rect r = rectOf(snap ? snapRegion(rect) : rect);
+    const crop::Rect r = rectOf(rect);
     const bool written = m_edits->setRegion(m_follow, r.x, r.y, r.width, r.height);
     if (written)
         updateRegion();

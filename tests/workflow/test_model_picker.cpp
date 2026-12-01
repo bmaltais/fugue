@@ -28,11 +28,11 @@ private slots:
         const ListedModel klein = file("flux-2-klein-9b.gguf");
         const ListedModel odd = file("odd.gguf");
         const QHash<QString, ModelMark> marks{{mystery.path, ModelMark{QStringLiteral("Qwen Image"), false, {}, false}},
-                                              {klein.path, ModelMark{QStringLiteral("FLUX.2 Klein 9B"), false, {}, false}},
+                                              {klein.path, ModelMark{QStringLiteral("FLUX.2"), false, {}, false}},
                                               {odd.path, ModelMark{{}, false, {}, true}}};
         QCOMPARE(modelRow(mystery, type, marks).value("family").toString(), QStringLiteral("Qwen Image"));
         QVERIFY(!modelRow(mystery, type, marks).contains("engineNote"));
-        QCOMPARE(modelRow(klein, type, marks).value("family").toString(), QStringLiteral("FLUX.2 Klein 9B"));
+        QCOMPARE(modelRow(klein, type, marks).value("family").toString(), QStringLiteral("FLUX.2 Klein 9B")); // the table's, not the mark's
         const QVariantMap unrecognised = modelRow(odd, type, marks);
         QCOMPARE(unrecognised.value("family").toString(), QString());
         QCOMPARE(unrecognised.value("engineNote").toString(), QStringLiteral("stable-diffusion.cpp does not recognise this model"));

@@ -1,6 +1,5 @@
 // The geometry of a crop frame (#73): a rectangle of whole pixels in an image, moved and resized by
-// handles, with an optional ratio lock, and the mapping between image pixels and the coordinates
-// of a view (a node's face, the large view). Plain numbers, no window: the frame on the node and in
+// handles, with an optional ratio lock. Plain numbers, no window: the frame on the node and in
 // the large view are drawn from these, and any other caller can use them.
 //
 // Seam: engine/crop_geometry.h.
@@ -110,7 +109,6 @@ private slots:
         const double ratio = 4.0 / 3.0;
         const Rect big = resized(start, Handle::BottomRight, 999, 999, image, ratio);
         QCOMPARE(big, (Rect{150, 60, 50, 38})); // the image's right edge limits: 50 wide, 37.5 high
-        QVERIFY(qAbs(double(big.width) / big.height - ratio) < 0.05);
         const Rect small = resized(start, Handle::BottomRight, -999, -999, image, ratio);
         QVERIFY(small.width >= 1 && small.height >= 1);
         QVERIFY(qAbs(double(small.width) / small.height - ratio) < 1.0);
@@ -167,39 +165,6 @@ private slots:
         QCOMPARE(handleAt(frame, 50, 20, 6), Handle::TopLeft);
     }
 
-    // ---- pixels and view coordinates ---------------------------------------------------------
-
-    void aMappingGoesBothWays() {
-        const Mapping map{30, 10, 2.0}; // image pixel (0, 0) at view (30, 10), 2 view units a pixel
-        QCOMPARE(map.toView(0, 0), (Point{30, 10}));
-        QCOMPARE(map.toView(10, 5), (Point{50, 20}));
-        QCOMPARE(map.toImage(50, 20), (Point{10, 5}));
-        QCOMPARE(map.toViewRect({10, 5, 20, 10}), (RectF{50, 20, 40, 20}));
-    }
-
-    void aPixelRectIsTheOneUnderTwoViewPoints() {
-        const Mapping map{30, 10, 2.0};
-        // Corners round to the nearest pixel edge, the order of the points does not matter, and the
-        // result stays in the image.
-        QCOMPARE(map.imageRect(50, 20, 90, 40, image), (Rect{10, 5, 20, 10}));
-        QCOMPARE(map.imageRect(90, 40, 50, 20, image), (Rect{10, 5, 20, 10}));
-        QCOMPARE(map.imageRect(-100, -100, 1000, 1000, image), (Rect{0, 0, 200, 100}));
-        QCOMPARE(map.imageRect(51, 21, 51, 21, image).width, 1); // never empty
-    }
-
-    void fittedCentersTheImageInABox() {
-        const Mapping wide = fitted(image, 400, 400); // 200 x 100 into 400 x 400: scale 2, centered
-        QCOMPARE(wide.scale, 2.0);
-        QCOMPARE(wide.originX, 0.0);
-        QCOMPARE(wide.originY, 100.0);
-        const Mapping tall = fitted({100, 200}, 400, 100); // scale 0.5
-        QCOMPARE(tall.scale, 0.5);
-        QCOMPARE(tall.originX, 175.0);
-        QCOMPARE(tall.originY, 0.0);
-        // Nothing to fit into an empty box: no division by zero.
-        QCOMPARE(fitted({0, 0}, 10, 10).scale, 1.0);
-    }
-
     // ---- drawing a new rectangle (the Canvas view's region) -------------------------------------
 
     void drawnIsTheRectangleBetweenTheAnchorAndThePointerInAnyDirection() {
@@ -227,18 +192,6 @@ private slots:
         // Too big for the room under the anchor: the largest of that ratio that fits.
         QCOMPARE(drawn(100, 50, 900, 900, image, 2.0), (Rect{100, 50, 100, 50}));
         QCOMPARE(drawn(150, 50, 900, 900, image, 2.0), (Rect{150, 50, 50, 25}));
-    }
-
-    // ---- a drag is a path of positions ----------------------------------------------------------
-
-    void theResultOfADragDependsOnTheStartAndTheTotalOffsetOnly() {
-        // The same total offset reaches the same rectangle however the pointer got there.
-        const Rect start{50, 20, 60, 40};
-        const Rect a = resized(start, Handle::BottomRight, 12, 9, image);
-        const Rect viaFar = resized(start, Handle::BottomRight, 12, 9, image);
-        QCOMPARE(a, viaFar);
-        // And going out past an edge and back returns to where the offset says, not stuck at the edge.
-        QCOMPARE(resized(start, Handle::BottomRight, 5, 5, image), (Rect{50, 20, 65, 45}));
     }
 };
 

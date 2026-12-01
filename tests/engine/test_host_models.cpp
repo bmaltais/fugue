@@ -7,7 +7,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
-#include <QElapsedTimer>
 #include <QThread>
 #include <QTimer>
 #include <QtTest>
@@ -316,19 +315,15 @@ private slots:
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + QString(64, 'c')}}), HostHas::Lacks);
     }
 
-    // A wait for a host's list does not start when the check was aborted already (a Cancel or another Run), and ends when abort() comes.
-    void askingAHostOnceEndsOnAnAbort() {
+    // A wait for a host's list does not start when the check was aborted already (a Cancel or another Run).
+    void askingAHostOnceDoesNotWaitAfterAnAbort() {
         answer(reply({}));
         HostModelCache kept = cache();
         CheckAbort abort;
         abort.abort();
         const int before = int(m_host.requestsTo("POST", "/fugue/v1/models").size());
-        QElapsedTimer clock;
-        clock.start();
         askHostsOnce({instance()}, {QStringLiteral("gx10")}, 8000, reach(), &abort, &kept);
-        QVERIFY2(clock.elapsed() < 1500, qPrintable(QString::number(clock.elapsed())));
-        QVERIFY(abort.wasAborted());
-        Q_UNUSED(before);
+        QCOMPARE(int(m_host.requestsTo("POST", "/fugue/v1/models").size()), before); // the wait did not run
     }
 
     // Case b: a list whose last refresh failed, or older than 10 minutes, does not make a model available.

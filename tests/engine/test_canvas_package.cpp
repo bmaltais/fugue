@@ -8,7 +8,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QElapsedTimer>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -421,12 +420,9 @@ private slots:
             QVERIFY(from.commit(id, doc, from.info(id)->head, "again")->move.moved);
         QVERIFY(!hasErrors(writeCanvasPackage(from, id, SharedPart::History, zipPath("many"))));
         CanvasStore to = storeAt("b");
-        QElapsedTimer timer;
-        timer.start();
         const Result<CanvasImported> got = importCanvasPackage(zipPath("many"), to);
         QVERIFY(got.ok());
         QCOMPARE(got->revisions, 301);
-        QVERIFY(timer.elapsed() < 20000);
         QCOMPARE(QDir(to.root() + "/trees").entryList(QDir::Files).size(), 1); // one tree file, however many revisions
     }
 
@@ -558,7 +554,6 @@ private slots:
         CanvasStore to = storeAt("b");
         QVERIFY(QDir().mkpath(to.root() + "/import-old/x"));
         QVERIFY(QDir().mkpath(to.root() + "/import-new"));
-        QVERIFY(QFile::setPermissions(to.root() + "/import-old", QFile::permissions(to.root() + "/import-old"))); // keeps it a plain folder
         // Two days old: its modification time is set through touch(1)'s equivalent.
         QProcess::execute("touch", {"-d", "2 days ago", to.root() + "/import-old"});
         QVERIFY(importCanvasPackage(zipPath("good"), to).ok());

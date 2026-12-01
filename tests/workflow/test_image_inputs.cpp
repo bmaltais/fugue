@@ -286,35 +286,7 @@ private slots:
         QCOMPARE(document.graph.nodes.value("paint").inputs.value("mask").literal().toString(), where + "/inputs/m.png");
     }
 
-    // A template's painted mask is taken into the inputs folder with its picture, so the opened workflow
-    // no longer leans on the template's folder.
-    void aTemplatesMaskIsTakenIn() {
-        Pictures p;
-        QTemporaryDir folder;
-        QVERIFY(QDir().mkpath(folder.filePath("inputs")));
-        const QString root = QDir(folder.path()).canonicalPath();
-        QImage gray(12, 8, QImage::Format_Grayscale8);
-        gray.fill(255);
-        const QByteArray maskPng = encoded(gray, "PNG");
-        QVERIFY(write(root + "/inputs/shot.png", encoded(picture(), "PNG")));
-        QVERIFY(write(root + "/inputs/shot-mask.png", maskPng));
-        Registry registry;
-        nodes::addBuiltinNodeTypes(registry);
-        Document document = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
-            "src": {"type": "fugue/load-image", "version": "1.1.0",
-                    "inputs": {"file": "%1/inputs/shot.png", "mask": "%1/inputs/shot-mask.png"}}}}})")
-                                               .arg(root).toUtf8()).value();
-        const Errors errors = takeInputsFrom(document, registry, folder.path());
-        QVERIFY2(!hasErrors(errors), qPrintable(errors.isEmpty() ? QString() : errors.first().message));
-        const QString mask = document.graph.nodes.value("src").inputs.value("mask").literal().toString();
-        QVERIFY2(mask.startsWith(p.inputs() + "/") && mask.endsWith(".png"), qPrintable(mask));
-        QCOMPARE(read(mask), maskPng);
-        QVERIFY(document.graph.nodes.value("src").inputs.value("file").literal().toString().startsWith(p.inputs() + "/"));
-    }
-
-    // The same for a `paint` input (#181): its .ora file is carried into `inputs/` on save, made
-    // absolute with the others, and taken in with a template; a file that is not a paint canvas is
-    // not stored as one.
+    // The same for a `paint` input (#181): its .ora file is carried into `inputs/` on save.
     void aPaintFileIsCarriedIntoTheInputsFolderOnSave() {
         Pictures p;
         QTemporaryDir place;
@@ -335,19 +307,6 @@ private slots:
         const QString name = QFileInfo(stored.value()).fileName();
         QCOMPARE(document.graph.nodes.value("p").inputs.value("paint").literal().toString(), "inputs/" + name);
         QCOMPARE(read(place.filePath("inputs/" + name)), ora);
-    }
-
-    void aRelativePaintPathBecomesFullWhenMadeAbsolute() {
-        QTemporaryDir place;
-        QVERIFY(QDir().mkpath(place.filePath("inputs")));
-        const QString where = QDir(place.path()).canonicalPath();
-        QVERIFY(write(where + "/inputs/p.ora", paintBytes()));
-        Registry registry;
-        nodes::addBuiltinNodeTypes(registry);
-        Document document = Document::load(QByteArray(R"({"fugue": 1, "graph": {"nodes": {
-            "p": {"type": "fugue/paint", "version": "1.0.0", "inputs": {"paint": "inputs/p.ora"}}}}})")).value();
-        makeInputsAbsolute(document, registry, where + "/flow.fugue");
-        QCOMPARE(document.graph.nodes.value("p").inputs.value("paint").literal().toString(), where + "/inputs/p.ora");
     }
 
     // #372: a picture given to a group instance's input is taken in like a Load Image's, through one

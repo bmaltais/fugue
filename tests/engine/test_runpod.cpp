@@ -267,7 +267,6 @@ private slots:
         QCOMPARE(first.value("gpu").toObject().value("id").toString(), QString("NVIDIA A100 80GB PCIe"));
         const QJsonObject body = QJsonDocument::fromJson(creates.at(1).body).object();
         QCOMPARE(body.value("gpu").toObject().value("id").toString(), QString("NVIDIA GeForce RTX 4090"));
-        QVERIFY(body.value("image").toString().startsWith("ghcr.io/bmaltais/fugue-helper:"));
         QCOMPARE(body.value("cloud").toString(), QString("SECURE"));
         QCOMPARE(body.value("ports").toArray().at(0).toString(), QString("8765/http"));
         QCOMPARE(body.value("disk").toInt(), 40);
@@ -774,8 +773,7 @@ private slots:
                 });
             }
         });
-        qputenv("FUGUE_RUNPOD_API", "http://127.0.0.1:" + QByteArray::number(cutter.serverPort()) + "/v2");
-        // the catalog also goes there: give the quote by hand through a fake that answers it
+        // The catalog answers; only the create goes to the cutter (Split, below).
         FakeHttpServer catalog;
         QVERIFY(catalog.listen());
         qputenv("FUGUE_RUNPOD_API", catalog.origin() + "/v2");
@@ -937,8 +935,8 @@ private slots:
     void aTestAddressThatIsNotLoopbackIsIgnored() {
         qputenv("FUGUE_RUNPOD_API", "https://api.example.com/v2");
         qputenv("FUGUE_RUNPOD_PROXY", "http://10.0.0.5:9");
-        qputenv("FUGUE_RUNPOD_API", "http://127.0.0.2:9/v2"); // loopback, but only 127.0.0.1, ::1 and localhost count
         QCOMPARE(RunPod::apiBase(), QString("https://api.runpod.io/v2"));
+        qputenv("FUGUE_RUNPOD_API", "http://127.0.0.2:9/v2"); // loopback, but only 127.0.0.1, ::1 and localhost count
         QCOMPARE(RunPod::apiBase(), QString("https://api.runpod.io/v2"));
         QCOMPARE(RunPod::proxyAddress("abc"), QString("https://abc-8765.proxy.runpod.net"));
         qputenv("FUGUE_RUNPOD_API", m_fake.server.origin() + "/v2");

@@ -18,7 +18,6 @@
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
-#include "engine/pack_loader.h"
 #include "engine/registry.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
@@ -147,20 +146,6 @@ private slots:
         QCOMPARE(at(out, 82, 32), 255); // the person of the result
         QCOMPARE(at(out, 14, 32), 200); // where picture 1's person stood: the result's setting fills it
         QVERIFY(at(out, 64, 32) > 100 && at(out, 64, 32) < 200); // the feathered band between
-    }
-
-    // The whole template, with the pack it carries loaded, compiles.
-    void theWholeTemplateCompilesWithItsCarriedPack() {
-        Registry registry;
-        nodes::addBuiltinNodeTypes(registry);
-        const LoadedPack pack = loadPack(registry, (fugueSourceDir() + QStringLiteral("/templates/pose-from-description-keep-background/packs/io.github.bmaltais.fugue-remove-background")));
-        QVERIFY2(pack.enabled && pack.disabled.isEmpty(), "the carried pack does not load");
-        QFile in((fugueSourceDir() + QStringLiteral("/templates/pose-from-description-keep-background/workflow.fugue")));
-        QVERIFY(in.open(QIODevice::ReadOnly));
-        const Result<Document> document = Document::fromJson(QJsonDocument::fromJson(in.readAll()).object());
-        QVERIFY(document.ok());
-        const Compilation compiled = compile(*document, registry);
-        QVERIFY2(compiled.ok(), qPrintable(compiled.errors().value(0).message));
     }
 
     void withTheSwitchOffTheResultComesBackUntouched() {

@@ -78,6 +78,9 @@ test's own temporary folder), because shards run at the same time.
    pass.
 4. Prune on sight. Delete a test that duplicates another, can never fail, covers removed behaviour, or is
    flaky and not worth fixing, in the same change, and say so in the PR body.
+   What can never fail (found by the review of 2026-12-01): a check that an item, command or menu row is absent when its
+   name is nowhere in `src/`; a value the test itself set; an edit to a `QTextDocument` with no `documentLayout()` (it
+   signals no change). Pair "this never happens" with a case where it does.
 5. A flaky test is fixed or deleted, never re-run until it is green.
 6. Never assert a CPU-time or wall-clock limit on a window: it measures the machine. Count the work (items made), or
    compare with a measurement of the same process. Click only on a laid-out window (`grabWindow()` runs the polish

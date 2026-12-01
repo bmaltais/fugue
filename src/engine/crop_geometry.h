@@ -1,8 +1,7 @@
 #pragma once
 
 // The geometry of a crop frame (#73): a rectangle of whole pixels inside an image, moved and resized
-// by its eight handles with an optional ratio lock, and the mapping between image pixels and a
-// view's coordinates (a node's face, the large view). Plain numbers: it knows nothing of Qt Quick,
+// by its eight handles with an optional ratio lock. Plain numbers: it knows nothing of Qt Quick,
 // nodes or the canvas, so the frame on a node, the frame in the large view and any other caller
 // (a mask editor, a region picker) draw and edit the same rectangle the same way. The Crop node's
 // kernel reads the rectangle by the same rule as `applied`.
@@ -86,25 +85,5 @@ double ratioOf(const std::string &name, const Size &image);
 // and is held to a third of a small frame's side so its inside stays to move it. Corners first,
 // then edges, then Inside.
 Handle handleAt(const Rect &frame, double px, double py, double grab);
-
-// Image pixels to a view and back: pixel (0, 0)'s corner sits at (originX, originY) and one pixel
-// is `scale` view units.
-struct Mapping {
-    double originX = 0;
-    double originY = 0;
-    double scale = 1;
-
-    Point toView(double px, double py) const { return {originX + px * scale, originY + py * scale}; }
-    Point toImage(double vx, double vy) const { return {(vx - originX) / scale, (vy - originY) / scale}; }
-    RectF toViewRect(const Rect &r) const {
-        return {originX + r.x * scale, originY + r.y * scale, r.width * scale, r.height * scale};
-    }
-    // The pixel rectangle between two view points (any order), each rounded to the nearest pixel
-    // edge, inside the image and at least one pixel.
-    Rect imageRect(double vx0, double vy0, double vx1, double vy1, const Size &image) const;
-};
-
-// The mapping that fits the whole image in a box of w x h view units, centered.
-Mapping fitted(const Size &image, double boxWidth, double boxHeight);
 
 } // namespace fugue::crop

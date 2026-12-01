@@ -263,28 +263,6 @@ private slots:
         QVERIFY(image->property("solid").toBool());
     }
 
-    void saveThePicturesToLookAt() {
-        if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the nodes' pictures");
-        QTemporaryDir files;
-        const QString picture = write(files.filePath("a.png"), 320, 200);
-        QImage gray(320, 200, QImage::Format_Grayscale8);
-        gray.fill(0);
-        for (int y = 40; y < 150; ++y)
-            for (int x = 90; x < 240; ++x)
-                gray.setPixel(x, y, qRgb(255, 255, 255));
-        const QString mask = files.filePath("a-mask.png");
-        QVERIFY(gray.save(mask, "PNG"));
-        MaskApp r(graphOf(picture, mask), Look{"catppuccin", 8});
-        QVERIFY(r.app.open());
-        r.app.window->resize(1280, 640);
-        r.run();
-        QVERIFY(r.app.model.setMaskPath("paint", mask).isEmpty());
-        QTRY_VERIFY(r.byName("maskOverlay"));
-        QTest::qWait(300);
-        r.shot("load-and-paint-mask");
-    }
-
     // mask-editor.png of masking.md: the editor open on the Inpaint template's own picture and mask.
     void saveTheEditorOnTheTemplatesPicture() {
         if (qgetenv("FUGUE_SHOT_DIR").isEmpty())

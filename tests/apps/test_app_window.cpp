@@ -21,8 +21,6 @@
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
 #include "engine/providers.h"
-#include "engine/host_models.h"
-#include "../engine/fake_http.h"
 #include "../test_shard.h"
 #include "../window_grab.h"
 #include "../idle_frames.h"
@@ -674,7 +672,6 @@ private slots:
         QTRY_VERIFY(find(app.window, "canvas"));
         QTRY_VERIFY(!find(app.window, "appPage"));
         QVERIFY(find(app.window, "appViewSwitch"));
-        QVERIFY(!find(app.window, "appShowApp")); // the strip under the canvas is gone
         app.commands.run("run.start"); // the graph's own run now
         QCOMPARE(started.size(), 2);
         tap(app.window, find(app.window, "appViewSwitchApp"));
@@ -859,143 +856,6 @@ private slots:
         }
         qDeleteAll(app.engine.rootObjects());
     }
-
-    // FUGUE_SHOT_DIR=<dir>: the page as the owner sees it at two window sizes, with a result, takes, a running run and the Apps
-    // dialog. Nothing is checked beyond the pieces being there; it is for looking at the pictures.
-    void theLookInTwoSizes() {
-        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
-        if (dir.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
-        // FUGUE_SHOT_THEME=<omarchy theme> (default tokyo-night): one theme per process, a second window in one process is not safe.
-        for (const QString &themeName : {qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"))}) {
-        // FUGUE_SHOT_LOOK="preset=flat;look_corners=1;frost=0": look settings applied before the pictures; FUGUE_SHOT_TAG names the folder.
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG");
-        const QString out = QString::fromLocal8Bit(dir) + "/" + themeName + (tag.isEmpty() ? QString() : "-" + tag);
-        QDir().mkpath(out);
-        App app(load(lookApp), {}, Look{themeName, 12});
-        Rig rig(app);
-        // The pointer leaves the window first, so no tooltip ("All apps (Ctrl+Shift+A)" over Run again) is in the picture (#696).
-        const auto shot = [&app](const QString &path) {
-            QTest::mouseMove(app.window, QPoint(-20, -20));
-            QTest::qWait(100);
-            test_support::grab(app.window).save(path);
-        };
-        app.workflows.setTemplateRoots({{(fugueSourceDir() + QStringLiteral("/tests/apps/templates")), false}});
-        QVERIFY(app.open());
-        for (const QString &part : qEnvironmentVariable("FUGUE_SHOT_LOOK").split(';', Qt::SkipEmptyParts)) {
-            const QStringList kv = part.split('=');
-            QVERIFY(kv.size() == 2);
-            QCOMPARE(kv[0] == "preset" ? app.settings.applyLookPreset(kv[1]) : app.settings.set(kv[0], kv[1].toDouble()), QString());
-        }
-        // The app as a file with a real template's preview and a sample picture beside it, as an app of the catalog is.
-        QTemporaryDir appFolder;
-        QDir(appFolder.path()).mkpath("inputs");
-        if (qEnvironmentVariableIsSet("FUGUE_SHOT_PALE")) { // FUGUE_SHOT_PALE=1: a pale preview, for the frosted buttons' dark ink
-            QImage pale(640, 400, QImage::Format_RGB32);
-            for (int y = 0; y < pale.height(); ++y)
-                for (int x = 0; x < pale.width(); ++x)
-                    pale.setPixelColor(x, y, QColor::fromHsv(40 + x * 40 / pale.width(), 25, 235 + 20 * y / pale.height()));
-            QVERIFY(pale.save(appFolder.filePath("preview.png")));
-        } else {
-            QVERIFY(QFile::copy((fugueSourceDir() + QStringLiteral("/templates/flux2-klein-9b-da-restore/preview.webp")), appFolder.filePath("preview.webp")));
-        }
-        QVERIFY(QImage((fugueSourceDir() + QStringLiteral("/templates/flux2-klein-9b-da-restore/inputs/reading-nook.jpg"))).save(appFolder.filePath("inputs/sample.png")));
-        QFile workflow(appFolder.filePath("workflow.fugue"));
-        QVERIFY(workflow.open(QIODevice::WriteOnly));
-        workflow.write(lookApp);
-        workflow.close();
-        QVERIFY(app.workflows.openPath(appFolder.filePath("workflow.fugue")));
-        QTRY_VERIFY(find(app.window, "appPage"));
-        // The Advanced inputs open, so a switch shows (FUGUE_SHOT_TOGGLE=0 for it off).
-        rig.view.setValue("tapered", qEnvironmentVariable("FUGUE_SHOT_TOGGLE", "1") != "0");
-        find(app.window, "appPage")->setProperty("advancedOpen", true);
-        QTemporaryDir files;
-        const auto made = [&files](const QString &name, int w, int h, int hue) {
-            QImage image(w, h, QImage::Format_RGB32);
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    image.setPixelColor(x, y, QColor::fromHsv((hue + x * 120 / w + y * 60 / h) % 360, 120, 90 + 120 * y / h));
-            image.save(files.filePath(name));
-            return files.filePath(name);
-        };
-        const QString result = made("restored.png", 1392, 752, 20);
-        const QString first = made("first.png", 1392, 752, 200);
-        const auto finish = [&](const QString &run, const QString &file) {
-            emit rig.service.event(run, {{"event", "run.started"}});
-            emit rig.service.event(run, {{"event", "node.done"}, {"node", "save"},
-                                         {"thumbnails", QJsonObject{{"image", QJsonObject{{"url", QUrl::fromLocalFile(file).toString()}, {"source", file},
-                                                                                          {"width", 1392}, {"height", 752}}}}}});
-            emit rig.service.event(run, {{"event", "run.done"}, {"status", "ok"}});
-        };
-        rig.view.run();
-        finish("r1", first);
-        rig.view.setValue("steps", 2);
-        rig.view.run();
-        finish("r2", result);
-        rig.view.setValue("steps", 4);
-        rig.view.run(); // running: r3
-        emit rig.service.event("r3", {{"event", "run.started"}});
-        emit rig.service.event("r3", {{"event", "node.progress"}, {"value", 0.4}});
-        for (const QSize size : {QSize(1888, 971), QSize(900, 700)}) {
-            app.window->resize(size);
-            QTest::qWait(400);
-            shot(QString("%1/app-running-%2x%3.png").arg(out).arg(size.width()).arg(size.height()));
-        }
-        finish("r3", made("third.png", 1392, 752, 120));
-        QTRY_COMPARE(find(app.window, "appTakes")->property("count").toInt(), 3);
-        for (const QSize size : {QSize(1888, 971), QSize(900, 700)}) {
-            app.window->resize(size);
-            QTest::qWait(400);
-            shot(QString("%1/app-result-%2x%3.png").arg(out).arg(size.width()).arg(size.height()));
-        }
-        // What the app still needs (#469): the quiet panel above the inputs.
-        rig.view.needs()->setPlan(needsPlan());
-        for (const QSize size : {QSize(1888, 971), QSize(900, 700)}) {
-            app.window->resize(size);
-            QTest::qWait(400);
-            shot(QString("%1/app-needs-%2x%3.png").arg(out).arg(size.width()).arg(size.height()));
-        }
-        rig.view.needs()->setPlan(ReadinessPlan());
-        // The inputs hidden: the slim strip with the way back and Run (appStripRun), on KitRaise.under.
-        for (const QSize size : {QSize(1888, 971), QSize(900, 700)}) {
-            app.window->resize(size);
-            QTest::qWait(400);
-            tap(app.window, find(app.window, "appHideInputs"));
-            QTRY_VERIFY(find(app.window, "appStripRun"));
-            QTest::qWait(400);
-            shot(QString("%1/app-strip-%2x%3.png").arg(out).arg(size.width()).arg(size.height()));
-            tap(app.window, find(app.window, "appShowInputs"));
-            QTRY_VERIFY(find(app.window, "appForm"));
-        }
-        // Zoomed into the picture, the stage's own controls shown.
-        QQuickItem *viewer = find(app.window, "appResultViewer");
-        QVERIFY(viewer);
-        QMetaObject::invokeMethod(viewer, "zoomAt", Q_ARG(QVariant, viewer->width() / 2), Q_ARG(QVariant, viewer->height() / 2), Q_ARG(QVariant, 3.0));
-        QTest::qWait(300);
-        shot(QString("%1/app-zoomed.png").arg(out));
-        // The Apps dialog from the rail.
-        app.window->resize(1888, 971);
-        tap(app.window, find(app.window, "appRailApps"));
-        QTRY_VERIFY(find(app.window, "appsDialog") || app.window->findChild<QObject *>("appsDialog"));
-        QTest::qWait(500);
-        shot(QString("%1/app-apps-dialog.png").arg(out));
-        // Right to left: the rows mirror (rail and stage to the end side, the panel to the start); the picture does not.
-        QTest::keyClick(app.window, Qt::Key_Escape);
-        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
-        app.window->resize(1200, 760);
-        QTest::qWait(500);
-        shot(QString("%1/app-rtl.png").arg(out));
-        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
-        // The graph, with Fugue's mark at the window bar's start.
-        app.window->resize(1888, 971);
-        QVERIFY(app.commands.run("view.toggle-app"));
-        QTRY_VERIFY(find(app.window, "canvas"));
-        QTest::qWait(400);
-        shot(QString("%1/app-graph-corner.png").arg(out));
-        qDeleteAll(app.engine.rootObjects());
-        }
-    }
-
 
     // The panel by keys alone (owner rule): focus the first input, Down opens the picture menu and Escape closes it, Tab goes through
     // the panel in reading order to Run, Ctrl+Enter runs from the first input, Enter on the focused Run runs, the takes strip takes
@@ -1341,12 +1201,9 @@ private:
     void idleAppViewDoesNotRedraw(const QString &preset) {
         App app(load(mediaApp));
         Rig rig(app);
-        QElapsedTimer opened;
-        opened.start();
         QVERIFY(app.open());
         QCOMPARE(app.settings.applyLookPreset(preset), QString());
         QTRY_VERIFY(find(app.window, "appInput-seed"));
-        qInfo() << "the App view's first frame after open," << preset << ":" << opened.elapsed() << "ms";
         // Wait on the condition, not a fixed time: the page settles when 300 ms pass with no frame (the preset's colour changes and
         // the frosted controls' measure, 150 ms later, animate once); from then on it must stay so for half a second.
         const int frames = test_support::framesOnceSettled(app.window);
@@ -1502,81 +1359,6 @@ private:
         QTRY_COMPARE(find(app.window, "appMaskState-mask")->property("text").toString(), QStringLiteral("Painted"));
     }
 
-private slots:
-    // #735 pictures, skipped unless FUGUE_SHOT_DIR is set: the App view's model menu with a paired helper's "On gx10" group, dark and light.
-    //   FUGUE_SHOT_DIR=<dir> QT_QUICK_BACKEND=software build/test_app_window modelMenuWithAPairedHostsModelsShot
-    void modelMenuWithAPairedHostsModelsShot_data() {
-        QTest::addColumn<QString>("theme");
-        QTest::newRow("dark") << QString();
-        QTest::newRow("light") << QStringLiteral("flexoki-light");
-    }
-    void modelMenuWithAPairedHostsModelsShot() {
-        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        if (out.isEmpty())
-            QSKIP("set FUGUE_SHOT_DIR to save the App view's model menu");
-        QFETCH(QString, theme);
-        if (!theme.isEmpty() && !QFile::exists("/usr/share/omarchy/themes/" + theme))
-            QSKIP("Omarchy's themes are not installed here");
-        QDir().mkpath(out);
-        QTemporaryDir scratch;
-        qputenv("XDG_DATA_HOME", scratch.filePath("data").toLocal8Bit());
-        qputenv("XDG_STATE_HOME", scratch.filePath("state").toLocal8Bit());
-        qputenv("XDG_CONFIG_HOME", scratch.filePath("config").toLocal8Bit());
-        QDir().mkpath(scratch.filePath("config/fugue"));
-        QFile providers(scratch.filePath("config/fugue/providers.json"));
-        QVERIFY(providers.open(QIODevice::WriteOnly));
-        providers.write(QByteArray("{\"providers\": [{\"name\": \"gx10\", \"type\": \"fugue-helper\", \"key\": \"k\", \"address\": \"http:") + "//gx10.example:8787\"}]}");
-        providers.close();
-        const QString models = scratch.filePath("data/fugue/models/diffusion_models");
-        QDir().mkpath(models);
-        for (const char *name : {"flux-2-klein-9b-Q8_0.gguf", "z-image-turbo-Q8_0.gguf"}) {
-            QFile file(models + "/" + name);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            file.resize(qint64(7.2e9));
-        }
-        const auto entry = [](const QString &name, double size, const QString &sha) {
-            return QJsonObject{{"name", name}, {"size", size}, {"sha256", sha.isEmpty() ? QJsonValue() : QJsonValue(sha)}, {"folder", "diffusion_models"}, {"family", QJsonValue()}};
-        };
-        fugue::test::FakeHttpServer host;
-        QVERIFY(host.listen());
-        const QJsonObject reply{{"models", QJsonArray{entry("diffusion_models/qwen-image-edit-2511-Q4_K_M.gguf", 13.1e9, QString(64, 'a')),
-                                                       entry("diffusion_models/wan2.2_t2v_high_noise_14B_Q4_K_S.gguf", 8.2e9, QString(64, 'b')),
-                                                       entry("diffusion_models/z-image-turbo-Q8_0.gguf", 7.2e9, "")}}, {"hashing", 0}};
-        host.on("POST", "/fugue/v1/models", [&reply](const fugue::test::HttpRequest &) {
-            return fugue::test::HttpResponse{200, QJsonDocument(reply).toJson(QJsonDocument::Compact)};
-        });
-        ProviderInstance gx10;
-        gx10.name = QStringLiteral("gx10");
-        gx10.type = QStringLiteral("fugue-helper");
-        gx10.address = QStringLiteral("http://gx10.example:8787");
-        bool fetched = false;
-        HostModelCache::shared().refresh(gx10, false, {}, [&fetched](const HostModelList &) { fetched = true; }, [&host](const ProviderInstance &paired) {
-            ProviderInstance atTheFake = paired;
-            atTheFake.address = QString::fromLatin1(host.origin());
-            return createProvider(atTheFake);
-        });
-        QTRY_VERIFY_WITH_TIMEOUT(fetched, 5000);
-
-        const QByteArray text = QByteArray(R"({
-          "fugue": 1,
-          "app": {"format": 1, "title": "Models", "defaultView": "app",
-                  "inputs": [{"role": "model", "targets": ["load.diffusion_model"], "label": "Model"}],
-                  "outputs": [{"node": "save"}]},
-          "graph": {"nodes": {
-            "load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {}},
-            "save": {"type": "fugue/save-image", "version": "1.1.0", "inputs": {"name": "out"}}}}
-        })");
-        App app(load(text.constData()), {}, Look{theme, -1});
-        Rig rig(app);
-        QVERIFY(app.open());
-        app.window->resize(760, 640);
-        QTRY_COMPARE(app.window->contentItem()->width(), 760.0);
-        QQuickItem *field = nullptr;
-        QTRY_VERIFY((field = find(app.window, "appInput-model")));
-        tap(app.window, field);
-        QTest::qWait(600);
-        QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/app-model-menu-%2.png").arg(out, theme.isEmpty() ? "dark" : "light")));
-    }
 };
 
 FUGUE_TEST_MAIN(TestAppWindow, QGuiApplication)

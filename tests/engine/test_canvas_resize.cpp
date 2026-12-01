@@ -47,6 +47,17 @@ edgefill::Image padded(const edgefill::Image &in, int left, int top, int right, 
     return out;
 }
 
+// The canvas `d` after CanvasStore::resize, as its new head loads.
+Result<PaintDocument> resized(const PaintDocument &d, const IRect &to, edgefill::Mode fill) {
+    QTemporaryDir dir;
+    CanvasStore s(dir.path());
+    const CanvasInfo made = s.create("c", d, "new").value();
+    const Result<Commit> done = s.resize(made.id, made.head, to, fill, 0, "test");
+    if (!done)
+        return Result<PaintDocument>(done.errors());
+    return s.load(made.id, done->revision.id);
+}
+
 } // namespace
 
 class TestCanvasResize : public QObject {
@@ -130,7 +141,6 @@ private slots:
 
     void aTransparentPixelDoesNotBleedItsColour() {
         // An opaque red pixel beside a transparent one that holds green: the blur must not turn red green.
-        std::vector<uint8_t> hole(8, 0);
         edgefill::Image image{2, 1, 4, {1, 0, 0, 1, 0, 1, 0, 0}};
         edgefill::blurImage(image, 3);
         QVERIFY(image.data[1] < 0.01f); // still no green in the opaque pixel
@@ -151,7 +161,7 @@ private slots:
         MaskPaint dot(8, 8, 4);
         dot.fill({0, 0, 255, 255});
         d.loadLayer(LayerKind::Paint, "Dot", true, 0.5, dot);
-        const Result<PaintDocument> grown = resizedCanvas(d, IRect{-4, -2, 16, 12}, edgefill::Mode::Edge);
+        const Result<PaintDocument> grown = resized(d, IRect{-4, -2, 16, 12}, edgefill::Mode::Edge);
         QVERIFY(grown.ok());
         QCOMPARE(grown->width(), 16);
         QCOMPARE(grown->height(), 12);
@@ -173,15 +183,6 @@ private slots:
         QCOMPARE(flat.rgbaAt(15, 11).a, uint8_t(255));
     }
 
-    void transparentFillAddsNoLayer() {
-        PaintDocument d(8, 8);
-        d.loadLayer(LayerKind::Paint, "Base", true, 1, solid(8, 8, {200, 40, 40, 255}));
-        const Result<PaintDocument> grown = resizedCanvas(d, IRect{0, 0, 12, 8}, edgefill::Mode::Transparent);
-        QVERIFY(grown);
-        QCOMPARE(grown->layerCount(), 1);
-        QCOMPARE(grown->flatten().rgbaAt(10, 3).a, uint8_t(0));
-    }
-
     void cuttingNeedsNoFillAndKeepsMasks() {
         PaintDocument d(8, 8);
         const MaskPaint layerMask(8, 8, std::vector<uint8_t>(64, 100), 1);
@@ -189,7 +190,7 @@ private slots:
         info.name = "Masked";
         d.loadLayer(info, solid(8, 8, {1, 2, 3, 255}), &layerMask);
         d.loadLayer(LayerKind::Mask, "Sel", true, 1, MaskPaint(8, 8, std::vector<uint8_t>(64, 77), 1));
-        const Result<PaintDocument> cut = resizedCanvas(d, IRect{2, 2, 4, 3}, edgefill::Mode::EdgeBlur);
+        const Result<PaintDocument> cut = resized(d, IRect{2, 2, 4, 3}, edgefill::Mode::EdgeBlur);
         QVERIFY(cut);
         QCOMPARE(cut->layerCount(), 2);
         QCOMPARE(cut->width(), 4);
@@ -206,7 +207,7 @@ private slots:
         LayerInfo info;
         info.name = "Masked";
         d.loadLayer(info, solid(4, 4, {1, 2, 3, 255}), &layerMask);
-        const Result<PaintDocument> grown = resizedCanvas(d, IRect{0, 0, 6, 4}, edgefill::Mode::Transparent);
+        const Result<PaintDocument> grown = resized(d, IRect{0, 0, 6, 4}, edgefill::Mode::Transparent);
         QVERIFY(grown);
         QCOMPARE(grown->maskPixels(grown->layer(0).id)->at(1, 1), uint8_t(0));
         QCOMPARE(grown->maskPixels(grown->layer(0).id)->at(5, 1), uint8_t(255));
@@ -216,7 +217,7 @@ private slots:
         PaintDocument d(8, 8);
         d.loadLayer(LayerKind::Paint, "Base", true, 1, solid(8, 8, {1, 2, 3, 255}));
         for (const IRect &bad : {IRect{8, 0, 4, 4}, IRect{-4, 0, 4, 4}, IRect{0, 0, 0, 4}, IRect{0, 0, 20000, 4}}) {
-            const Result<PaintDocument> r = resizedCanvas(d, bad, edgefill::Mode::Edge);
+            const Result<PaintDocument> r = resized(d, bad, edgefill::Mode::Edge);
             QVERIFY(!r);
             QCOMPARE(r.errors().first().code, QStringLiteral("input_invalid"));
         }

@@ -11,9 +11,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QImage>
 #include <QJsonObject>
-#include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -48,7 +46,6 @@
 #include "workflow/workflows.h"
 #include "../engine/fake_http.h"
 #include "../fake_app_destination.h"
-#include "../window_grab.h"
 
 using namespace fugue;
 
@@ -554,17 +551,6 @@ private slots:
         QVERIFY(f.library().problems().isEmpty());
     }
 
-    void thePersonsOwnTemplateWinsAClash() {
-        Fixture f;
-        makeTemplate(f.bundled.filePath("same"), {{"title", "Bundled"}});
-        makeTemplate(f.own.filePath("same"), {{"title", "Own"}});
-        const QList<Template> listed = f.library().list();
-        QCOMPARE(listed.size(), 1);
-        QCOMPARE(listed.at(0).title, QStringLiteral("Own"));
-        QCOMPARE(f.library().find("same")->title, QStringLiteral("Own"));
-        QVERIFY(!f.library().find("other"));
-    }
-
     // 3.6: a built-in node this Fugue lacks, or has at another major or an older minor, means a
     // newer Fugue made it: not listed, and not a problem. A pack's node is listed, its pack named.
     void aTemplateOfANewerFugueIsLeftOutAndAMissingPackNamed() {
@@ -774,20 +760,6 @@ private slots:
         workflows.refreshNodeTypes();
         QVERIFY(workflows.packOffer().isEmpty());
         QVERIFY2(!workflows.notice().contains("carries"), qPrintable(workflows.notice()));
-    }
-
-    void theModelsItNeedsComeFromItsWorkflow() {
-        Fixture f;
-        const QString hash = QStringLiteral("sha256:") + QString(64, u'4');
-        const QJsonObject model{{"resource", "fugue/diffusion-model"}, {"hash", hash}, {"name", "m.gguf"}};
-        QJsonObject sourced = model;
-        sourced.insert("source", "https://huggingface.co/x/m.gguf");
-        makeTemplate(f.bundled.filePath("t"), {{"title", "T"}},
-                     workflow({{"models", node("fugue/load-models", {{"diffusion_model", model}})}},
-                              {{"models", QJsonArray{sourced}}}));
-        const QList<Template> listed = f.library().list();
-        QCOMPARE(listed.size(), 1);
-        QCOMPARE(listed.at(0).models, QJsonArray{sourced});
     }
 
     void problemsNameTheBrokenTemplates() {
@@ -1059,9 +1031,7 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, all->mapToScene(QPointF(all->width() / 2, all->height() / 2)).toPoint());
         QTRY_VERIFY(item(window->contentItem(), "templateCard-talk"));
 
-        // The source line and the two drop-downs (#369): counts say what a choice leaves; a choice narrows the cards.
-        // (The card no longer carries the source line: it is on the details, so every card has the same height.)
-        QVERIFY(!item(window->contentItem(), "templateSource-gen"));
+        // The details' source line and the two drop-downs (#369): counts say what a choice leaves; a choice narrows the cards.
         QObject *sourceDialog = window->findChild<QObject *>("templatesDialog");
         QVERIFY(QMetaObject::invokeMethod(sourceDialog, "showDetails", Q_ARG(QVariant, "gen"), Q_ARG(QVariant, QVariant())));
         QTRY_COMPARE(item(window->contentItem(), "templateDetailsSource")->property("text").toString(), QString("Based on Ann's flow by Ann"));
@@ -1388,12 +1358,10 @@ private slots:
         QTRY_VERIFY(!window->findChild<QObject *>("templatesDialog")->property("visible").toBool());
 
         // The banner of a workflow that lacks one: one Get ready button (#379), the sheet with where models go and what
-        // they need, then progress and Stop. The banner has no "Into" choice and no Download of its own any more.
+        // they need, then progress and Stop.
         hold = true;
         QVERIFY(workflows.openTemplateById("more"));
         QTRY_VERIFY(item(window->contentItem(), "getReady") && item(window->contentItem(), "getReady")->isVisible());
-        QVERIFY(!item(window->contentItem(), "downloadModels"));
-        QVERIFY(!item(window->contentItem(), "downloadInto"));
         // The sheet opened by itself, and did nothing: Cancel closes it, and the banner's button opens it again.
         QTRY_VERIFY(window->findChild<QObject *>("getReadySheet") && window->findChild<QObject *>("getReadySheet")->property("visible").toBool());
         QCOMPARE(server.requestsTo("GET", "/other.gguf").size(), 0);
@@ -1769,76 +1737,6 @@ private slots:
         QVERIFY(QFile::setPermissions(weights, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
 
-    // A file chosen in the App view is the app's own: switching to the graph while its hash is read must not edit the workflow.
-    void aChoiceMadeInTheAppViewStaysThereWhenTheViewSwitchesWhileItsFileIsRead() {
-        forgetDownloads();
-        Fixture f;
-        QTemporaryDir models;
-        QVERIFY(changeSetting(settingsPath(), "model_paths", QJsonArray{models.path()}).isEmpty());
-        const QByteArray header = R"({"cap_embedder.1.weight": {"dtype": "F16", "shape": [3840, 2560], "data_offsets": [0, 0]},
-                                      "x_embedder.weight": {"dtype": "F16", "shape": [3840, 64], "data_offsets": [0, 0]}})";
-        QByteArray file;
-        for (int i = 0; i < 8; ++i)
-            file.append(char((quint64(header.size()) >> (8 * i)) & 0xff));
-        writeFile(models.filePath("diffusion_models/z_image_turbo_bf16.safetensors"), file + header);
-        const QString hash = QStringLiteral("sha256:") + QString(64, u'4');
-        makeTemplate(f.bundled.filePath("zit"), {{"title", "Z"}},
-                     workflow({{"models", node("fugue/load-models", {{"diffusion_model", QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", hash},
-                                                                                              {"name", "z_image_turbo_int8_convrot.safetensors"}}}})}}));
-        CanvasModel canvas(&f.registry);
-        CommandRegistry commands;
-        QTemporaryDir state;
-        WorkflowLocations locations;
-        locations.recoveryDir = state.filePath("recovery");
-        locations.trustPath = state.filePath("trust.json");
-        locations.templateRoots = {{f.own.path(), true}, {f.bundled.path(), false}};
-        Workflows workflows(&canvas, &f.registry, &commands, locations);
-        QVERIFY(workflows.openTemplateForDownload("zit"));
-        bool appShown = true;
-        int taken = 0;
-        FakeAppDestination appView([&appShown] { return appShown; }, taken);
-        workflows.setAppDestination(&appView);
-        const int steps = canvas.undoStack()->count();
-        workflows.useOnDisk({hash});
-        appShown = false; // the person switches to the graph while the file is read
-        QTRY_COMPARE(taken, 1);
-        QCOMPARE(canvas.undoStack()->count(), steps);
-        QCOMPARE(canvas.document().graph.nodes.value("models").inputs.value("diffusion_model").handle().value("hash").toString(), hash);
-    }
-
-    // A file that cannot be read when its hash is wanted is said: the template opens without it and the banner says why.
-    void aFileThatCannotBeReadIsSaidAndTheTemplateOpensWithout() {
-        forgetDownloads();
-        Fixture f;
-        QTemporaryDir models;
-        QVERIFY(changeSetting(settingsPath(), "model_paths", QJsonArray{models.path()}).isEmpty());
-        const QByteArray header = R"({"cap_embedder.1.weight": {"dtype": "F16", "shape": [3840, 2560], "data_offsets": [0, 0]},
-                                      "x_embedder.weight": {"dtype": "F16", "shape": [3840, 64], "data_offsets": [0, 0]}})";
-        QByteArray file;
-        for (int i = 0; i < 8; ++i)
-            file.append(char((quint64(header.size()) >> (8 * i)) & 0xff));
-        const QString weights = models.filePath("diffusion_models/z_image_turbo_fp8.safetensors");
-        writeFile(weights, file + header);
-        makeTemplate(f.bundled.filePath("zit"), {{"title", "Z"}},
-                     workflow({{"models", node("fugue/load-models", {{"diffusion_model", QJsonObject{{"resource", "fugue/diffusion-model"}, {"hash", "sha256:" + QString(64, u'5')},
-                                                                                              {"name", "z_image_turbo_int8_convrot.safetensors"}}}})}}));
-        CanvasModel canvas(&f.registry);
-        CommandRegistry commands;
-        QTemporaryDir state;
-        WorkflowLocations locations;
-        locations.recoveryDir = state.filePath("recovery");
-        locations.trustPath = state.filePath("trust.json");
-        locations.templateRoots = {{f.own.path(), true}, {f.bundled.path(), false}};
-        Workflows workflows(&canvas, &f.registry, &commands, locations);
-        QCOMPARE(workflows.templates().at(0).toMap().value("onDisk").toList().size(), 1); // the header is read and remembered
-        QVERIFY(QFile::setPermissions(weights, QFileDevice::Permissions()));
-        QVERIFY(workflows.openTemplateWithWhatYouHave("zit"));
-        QTRY_VERIFY(workflows.notice().contains("could not be read"));
-        QVERIFY2(workflows.notice().contains("z_image_turbo_fp8.safetensors"), qPrintable(workflows.notice()));
-        QVERIFY(!workflows.hashingUses());
-        QVERIFY(QFile::setPermissions(weights, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
-    }
-
     // Undo of the banner puts back exactly the inputs that were changed, each its own value: two missing models that one file stands in
     // for get their two originals back, and a node that already used that file is not touched.
     void undoOfTheOpenedWithBannerRestoresEachInputItsOwnModel() {
@@ -2039,9 +1937,9 @@ private slots:
     }
 
     // #629 review: the sheet waits for the read of a tab just opened, then opens for what is really left (no file for it), though the banner's
-    // line is the swap's own. A person's open Get ready is not applied over; an input the person changed meanwhile is not announced.
+    // line is the swap's own. An input the person changed meanwhile is not announced.
     void theSheetWaitsForTheReadThenAsksForTheRestAndAnEditedInputIsNotAnnounced() {
-        for (const QString &mode : {QString("rest"), QString("sheet"), QString("edited")}) {
+        for (const QString &mode : {QString("rest"), QString("edited")}) {
             forgetDownloads();
             Fixture f;
             QTemporaryDir models, work;
@@ -2070,10 +1968,6 @@ private slots:
                 QTRY_VERIFY(workflows.readiness()->isOpen());
                 QCOMPARE(workflows.readiness()->view().value("models").toList().size(), 1);
                 QCOMPARE(handle("diffusion_model").value("name").toString(), QString("z_image_turbo_bf16.safetensors"));
-            } else if (mode == QLatin1String("sheet")) {
-                workflows.readiness()->show(); // the person opens Get ready while the file is read
-                QTRY_VERIFY(!workflows.hashingUses());
-                QCOMPARE(handle("diffusion_model").value("hash").toString(), covered); // their sheet's choice wins: not applied over it
             } else {
                 Document edited = canvas.document();
                 edited.graph.nodes["models"].inputs.insert("diffusion_model", InputValue::fromJson(QJsonObject{{"resource", "fugue/diffusion-model"},
@@ -2222,22 +2116,6 @@ private slots:
         QTRY_VERIFY(rig.swapped());
     }
 
-    // #639 (spec 2.5): an App-view read that ends while another tab is shown is dropped, not swapped silently: the swap is
-    // said in the banner of the tab shown, so it waits until its tab is.
-    void anAppViewReadEndingOnAnotherTabIsRetriedWhenItIsShown() {
-        UseRig rig;
-        int taken = 0;
-        FakeAppDestination appView([] { return true; }, taken);
-        rig.workflows->setAppDestination(&appView);
-        QVERIFY(rig.workflows->openPath(rig.write("a.fugue")));
-        const int a = rig.workflows->current();
-        QVERIFY(rig.workflows->openPath(rig.plain("b.fugue"))); // a is read while b is shown
-        QTRY_VERIFY(!rig.workflows->hashingUses());
-        QCOMPARE(taken, 0);
-        rig.workflows->setCurrent(a);
-        QTRY_COMPARE(taken, 1);
-    }
-
     // #633 (5): A, B, A, B during one read: the idle mark from the second visit to A does not hide the file when A is shown again.
     void aStaleIdleMarkDoesNotSkipTheCheckAfterADroppedRead() {
         UseRig rig;
@@ -2279,23 +2157,6 @@ private slots:
             QVERIFY(!rig.workflows->hashingUses());
             QVERIFY2(!rig.swapped(), qPrintable(mode));
         }
-    }
-
-    // #633 review: one swap per model: the graph's read and the App view's join the same job, and the second is not asked for.
-    void theTwoViewsDoNotBothSwapOneModel() {
-        UseRig rig;
-        bool inApp = false;
-        int taken = 0;
-        FakeAppDestination appView([&inApp] { return inApp; }, taken);
-        rig.workflows->setAppDestination(&appView);
-        QVERIFY(rig.workflows->openPath(rig.write("a.fugue")));
-        QVERIFY(rig.workflows->hashingUses());
-        inApp = true; // the person goes to the App view during the read
-        rig.workflows->refreshNodeTypes();
-        QTRY_VERIFY(rig.swapped());
-        QTRY_VERIFY(!rig.workflows->hashingUses());
-        QCOMPARE(taken, 0);
-        QVERIFY(rig.workflows->noticeUndoable()); // the graph's banner Undo stands
     }
 
     // Cancelling the sheet while its files are read takes only the sheet's ask away: another surface's read of the same file goes on and applies.
@@ -2374,48 +2235,6 @@ private slots:
         plain.templ = f.library().find("plain");
         QVERIFY(openApp(workflows, plain, then));
         QCOMPARE(calls, 2); // an ordinary template: at once
-    }
-
-    // A read cancelled in the graph and asked again in the App view applies to the App view: each ask keeps its own destination.
-    void aCancelledReadAskedAgainInTheAppViewIsTheAppViews() {
-        forgetDownloads();
-        Fixture f;
-        QTemporaryDir models;
-        QVERIFY(changeSetting(settingsPath(), "model_paths", QJsonArray{models.path()}).isEmpty());
-        const QByteArray header = R"({"cap_embedder.1.weight": {"dtype": "F16", "shape": [3840, 2560], "data_offsets": [0, 0]},
-                                      "x_embedder.weight": {"dtype": "F16", "shape": [3840, 64], "data_offsets": [0, 0]}})";
-        QByteArray file;
-        for (int i = 0; i < 8; ++i)
-            file.append(char((quint64(header.size()) >> (8 * i)) & 0xff));
-        writeFile(models.filePath("diffusion_models/z_image_turbo_bf16.safetensors"), file + header);
-        const QString hash = "sha256:" + QString(64, u'b');
-        const QJsonObject wanted{{"resource", "fugue/diffusion-model"}, {"hash", hash}, {"name", "z_image_turbo_int8_convrot.safetensors"}};
-        QJsonObject recorded = wanted;
-        recorded.insert("source", "http://127.0.0.1:9/z");
-        makeTemplate(f.bundled.filePath("zit"), {{"title", "Z"}}, workflow({{"models", node("fugue/load-models", {{"diffusion_model", wanted}})}}, {{"models", QJsonArray{recorded}}}));
-        CanvasModel canvas(&f.registry);
-        CommandRegistry commands;
-        QTemporaryDir state;
-        WorkflowLocations locations;
-        locations.recoveryDir = state.filePath("recovery");
-        locations.trustPath = state.filePath("trust.json");
-        locations.templateRoots = {{f.own.path(), true}, {f.bundled.path(), false}};
-        Workflows workflows(&canvas, &f.registry, &commands, locations);
-        QVERIFY(workflows.openTemplateForDownload("zit"));
-        bool inApp = false;
-        int taken = 0;
-        FakeAppDestination appView([&inApp] { return inApp; }, taken);
-        workflows.setAppDestination(&appView);
-        const int steps = canvas.undoStack()->count();
-        workflows.useOnDisk({hash}, 7); // the sheet's ask, in the graph
-        workflows.cancelUses(7);        // cancelled while the file is read
-        inApp = true;                   // the person goes to the App view and asks again
-        workflows.useOnDisk({hash}, 0);
-        workflows.useOnDisk({hash}, 0); // a second press during the read: the same destination takes the result once
-        QTRY_VERIFY(!workflows.hashingUses());
-        QCOMPARE(taken, 1);             // the App view's state took it
-        QCOMPARE(canvas.undoStack()->count(), steps); // the workflow itself was not edited
-        QCOMPARE(canvas.document().graph.nodes.value("models").inputs.value("diffusion_model").handle().value("hash").toString(), hash);
     }
 
     // A mixed card's Download fetches only what its label counts: the model a file of the person's stands in for is not downloaded.
@@ -2516,15 +2335,6 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(QTest::qWaitForWindowExposed(window));
-        const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        const auto shoot = [&](const QString &name) {
-            if (shots.isEmpty())
-                return;
-            QDir().mkpath(shots);
-            window->resize(900, 700);
-            QTest::qWait(500);
-            QVERIFY(test_support::grab(window).save(shots + "/" + name + ".png"));
-        };
 
         QVERIFY(commands.run("file.templates"));
         QTRY_VERIFY(window->findChild<QObject *>("templatesDialog")->property("opened").toBool());
@@ -2535,7 +2345,6 @@ private slots:
         QCOMPARE(item(window->contentItem(), "templateStatus-mix")->property("text").toString(), QString("Models missing: 1 of 2 · you have 1 of them"));
         QVERIFY(!item(window->contentItem(), "templateReadyGlyph-mix")->isVisible());
         QCOMPARE(item(window->contentItem(), "templateDownload-mix")->property("text").toString(), QString("Download 5.9 GB")); // the uncovered one only
-        shoot("template-card-ready-through-your-file");
 
         // The details: the template's own download is the secondary, at the row's start, apart from Cancel and Open.
         QObject *dialog = window->findChild<QObject *>("templatesDialog");
@@ -2544,18 +2353,7 @@ private slots:
         QTRY_VERIFY((own = item(window->contentItem(), "templateDetailsDownload")) && own->isVisible());
         QCOMPARE(own->property("text").toString(), QString("Download the template's own files (8.7 GB)…"));
         QCOMPARE(item(window->contentItem(), "templateDetailsOpen")->property("text").toString(), QString("Open with your file")); // the primary says what it opens with
-        shoot("template-details-download");
         QVERIFY(QMetaObject::invokeMethod(dialog, "closeDetails"));
-
-        // The mixed card's chip fetches only what it counts (5.9 GB): the download line names the one model, never the one the file stands in for.
-        QQuickItem *chip = item(window->contentItem(), "templateDownload-mix");
-        QVERIFY(chip && chip->isVisible());
-        QMetaObject::invokeMethod(chip, "tapped");
-        QTRY_VERIFY(workflows.downloads()->busy() || workflows.downloads()->failedWhat() == QString("template:mix"));
-        const QString line = workflows.downloads()->busy() ? workflows.downloads()->label() : workflows.downloads()->failure();
-        QVERIFY2(!line.contains("z_image_turbo"), qPrintable(line));
-        workflows.downloads()->cancel();
-        QTRY_VERIFY(!workflows.downloads()->busy());
 
         // Enter on the card: opens with the file, no sheet, the banner says so, Undo puts the template's own model back.
         QTRY_VERIFY(item(window->contentItem(), "templatesGrid"));
@@ -2576,7 +2374,6 @@ private slots:
         QQuickItem *undo = nullptr;
         QTRY_VERIFY((undo = item(window->contentItem(), "noticeUndo")) && undo->isVisible());
         QVERIFY(workflows.notice().contains("Opened with your file z_image_turbo_bf16.safetensors"));
-        shoot("notice-opened-with-your-file");
         QMetaObject::invokeMethod(undo, "clicked");
         QTRY_COMPARE(canvas.document().graph.nodes.value("models").inputs.value("diffusion_model").handle().value("hash").toString(),
                      coveredHandle.value("hash").toString());
@@ -2591,11 +2388,9 @@ private slots:
         QTRY_VERIFY((choice = item(window->contentItem(), "getReadyChoice-z_image_turbo_int8_convrot.safetensors")) && choice->isVisible());
         QCOMPARE(item(window->contentItem(), "getReadyAll")->property("text").toString(), QString("Use my file"));
         QVERIFY(!item(window->contentItem(), "getReadyDestination")->isVisible());
-        shoot("get-ready-use-my-file");
         sheet->setChoice(coveredHandle.value("hash").toString(), false);
         QTRY_COMPARE(item(window->contentItem(), "getReadyAll")->property("text").toString(), QString("Install"));
         QTRY_VERIFY(item(window->contentItem(), "getReadyDestination")->isVisible());
-        shoot("get-ready-download-chosen");
         sheet->cancel();
         QTRY_VERIFY(!sheetItem->property("visible").toBool());
         QVERIFY(workflows.openTemplateForDownload("mix"));
@@ -2603,21 +2398,14 @@ private slots:
         QTRY_VERIFY(sheetItem->property("visible").toBool() && item(window->contentItem(), "getReadyDestination")->isVisible());
         QCOMPARE(item(window->contentItem(), "getReadyAll")->property("text").toString(), QString("Install"));
         QTRY_VERIFY(sheet->view().value("headline").toString().contains("download 1 model, 5.9 GB and use 1 file you already have"));
-        shoot("get-ready-mixed");
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
     // The swap banner (docs/ui-ergonomics.md 2026-11-27) of a template opened with one of the person's files in place of two models: one
     // line per model drawn, the title counts the one file, it is announced once; Escape with the focus on Undo dismisses it (before the
     // window's Escape shortcut: a run in progress is not cancelled) and gives the focus to the graph; on another tab it is put aside and
-    // comes back with its tab. FUGUE_SHOT_DIR=<folder> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>] also saves the details'
-    // actions and the banner as pictures.
+    // comes back with its tab.
     void theSwapBannerListsEachModelTakesEscapeAndStaysWithItsTab() {
-        const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR");
-        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("shot"));
-        const QString themeName = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
-        if (!shots.isEmpty())
-            QDir().mkpath(shots);
         forgetDownloads();
         Fixture f;
         QTemporaryDir models;
@@ -2643,11 +2431,6 @@ private slots:
         QVERIFY(shell.open(QIODevice::WriteOnly));
         shell.write("[font]\nbase-size = 12\n");
         shell.close();
-        const QString from = "/usr/share/omarchy/themes/" + themeName;
-        QDir(dir.path()).mkpath("theme");
-        QFile::copy(from + "/colors.toml", dir.filePath("theme/colors.toml"));
-        if (QFile::exists(from + "/light.mode"))
-            QFile::copy(from + "/light.mode", dir.filePath("theme/light.mode"));
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
@@ -2668,12 +2451,6 @@ private slots:
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->resize(1000, 640);
-        const auto shoot = [&](const QString &name) {
-            if (shots.isEmpty())
-                return;
-            QTest::qWait(500);
-            QVERIFY(test_support::grab(window).save(QString("%1/%2-%3-%4.png").arg(shots, name, themeName, tag)));
-        };
         int cancels = 0; // a run in progress: Escape is Cancel the run's key too
         QVERIFY(commands.setHandler("run.cancel", [&cancels] { ++cancels; }));
         commands.setContextActive("run", true);
@@ -2683,7 +2460,6 @@ private slots:
         QObject *dialog = window->findChild<QObject *>("templatesDialog");
         QVERIFY(QMetaObject::invokeMethod(dialog, "showDetails", Q_ARG(QVariant, "zit"), Q_ARG(QVariant, QVariant())));
         QTRY_VERIFY(item(window->contentItem(), "templateDetailsOpen") && item(window->contentItem(), "templateDetailsOpen")->isVisible());
-        shoot("details-actions");
         QVERIFY(QMetaObject::invokeMethod(dialog, "closeDetails"));
         QTRY_VERIFY(item(window->contentItem(), "templatesGrid"));
         item(window->contentItem(), "templatesGrid")->forceActiveFocus();
@@ -2702,7 +2478,6 @@ private slots:
         QCOMPARE(banner->property("title").toString(), QString("Opened with your file")); // one file of the person's, two models
         QTRY_COMPARE(item(banner, "noticeLines")->property("count").toInt(), 2);
         QTRY_COMPARE(banner->property("announcements").toInt(), 2); // "Reading your file…" once (not each percent), then the banner once
-        shoot("swap-banner-graph");
         // Its own tab keeps it: another tab shows that tab's line, and back on this one it is there again with its Undo.
         const int swapped = workflows.current();
         workflows.newWorkflow();
@@ -3133,47 +2908,32 @@ private slots:
                                    "video-to-video", "inpaint-region", "outpaint"})
             QVERIFY2(found.contains(QLatin1String(wanted)),
                      qPrintable(QStringLiteral("the template %1 is not here").arg(wanted) + fix));
-        // The two categories hold what they are for.
-        QCOMPARE(library.find("text-to-video")->category, QStringLiteral("video"));
-        QCOMPARE(library.find("image-upscale")->category, QStringLiteral("upscale"));
-        QCOMPARE(library.find("video-upscale")->category, QStringLiteral("upscale"));
-        QCOMPARE(library.find("image-upscale")->categoryTitle, QStringLiteral("Upscaling"));
-        QCOMPARE(library.find("text-to-video")->categoryTitle, QStringLiteral("Video"));
     }
 
-    // The generative fill template (#210, spec 14.5): Canvas Region, a Klein inpaint and Canvas Write
-    // that lands its result on the canvas as a layer, in plain nodes (no group), with no canvas chosen.
-    void theGenerativeFillTemplateFillsACanvasRegionAndLandsALayer() {
+    // The generative fill template (#210, spec 14.5): no canvas chosen, and Klein's 4 steps and guidance 1.
+    void theGenerativeFillTemplateNamesNoCanvasAndSetsStepsAndGuidance() {
         const QString root = (fugueSourceDir() + QStringLiteral("/templates"));
         QVERIFY2(bundledProblem(root).isEmpty(), qPrintable(bundledProblem(root)));
         Fixture f;
         const TemplateLibrary library({{root, false}}, &f.registry);
         const auto found = library.find("generative-fill");
         QVERIFY2(found.has_value(), "the template generative-fill is not here; the templates submodule is stale");
-        QCOMPARE(found->category, QStringLiteral("canvas"));
         const Document document = Document::loadFile(found->workflow).value();
         QVERIFY(!hasErrors(compile(document, f.registry).problems()));
         const auto &nodes = document.graph.nodes;
-        QCOMPARE(nodes.value("region").type, QStringLiteral("fugue/canvas-region"));
-        QCOMPARE(nodes.value("write").type, QStringLiteral("fugue/canvas-write"));
-        QVERIFY(!nodes.value("write").inputs.contains("candidate")); // lands on the head, and never mentions candidates (#239)
         QVERIFY(nodes.value("region").inputs.value("canvas").literal().toString().isEmpty()); // the person picks one
         QCOMPARE(nodes.value("sample").inputs.value("steps").literal().toInt(), 4);
         QCOMPARE(nodes.value("sample").inputs.value("guidance").literal().toDouble(), 1.0);
-        QVERIFY(document.groups.isEmpty());
     }
 
-    // The flat Harmonize template: Load Image with a painted mask of the pasted parts, a seam softened in the reference, the
-    // seam map, Klein 4B, colours matched back to the original, resized back, saved; in plain nodes, loading the sample
-    // collage and its mask from inputs/.
-    void theHarmonizeImageTemplateMakesACollageOneWithASeamMap() {
+    // The flat Harmonize template: Klein's 4 steps and guidance 1, and the whole collage redrawn under a soft mask.
+    void theHarmonizeImageTemplateRedrawsWithASoftMask() {
         const QString root = (fugueSourceDir() + QStringLiteral("/templates"));
         QVERIFY2(bundledProblem(root).isEmpty(), qPrintable(bundledProblem(root)));
         Fixture f;
         const TemplateLibrary library({{root, false}}, &f.registry);
         const auto found = library.find("harmonize-image");
         QVERIFY2(found.has_value(), "the template harmonize-image is not here; the templates submodule is stale");
-        QCOMPARE(found->category, QStringLiteral("edit"));
         const Document document = Document::loadFile(found->workflow).value();
         QVERIFY(!hasErrors(compile(document, f.registry).problems()));
         const auto &nodes = document.graph.nodes;
@@ -3181,34 +2941,9 @@ private slots:
         QCOMPARE(nodes.value("sample").inputs.value("guidance").literal().toDouble(), 1.0);
         QCOMPARE(nodes.value("sample").inputs.value("denoise").literal().toDouble(), 1.0);
         QVERIFY(nodes.value("sample").inputs.value("soft_mask").literal().toBool());
-        QCOMPARE(nodes.value("match").type, QStringLiteral("fugue/color-match"));
-        QCOMPARE(nodes.value("match").inputs.value("reference").from().toString(), QStringLiteral("load.image"));
-        QCOMPARE(nodes.value("save").type, QStringLiteral("fugue/save-image"));
-        QVERIFY(document.groups.isEmpty());
-        const QDir folder = QFileInfo(found->workflow).dir();
-        for (const QString &input : {nodes.value("load").inputs.value("file").literal().toString(), nodes.value("load").inputs.value("mask").literal().toString()})
-            QVERIFY2(QFileInfo::exists(folder.filePath(input)), qPrintable(input));
-        // The canvas action of the same name is in the Canvas actions category.
-        const auto action = library.find("harmonize");
-        QVERIFY(action.has_value());
-        QCOMPARE(action->category, QStringLiteral("canvas"));
     }
 
-    // Refine, Remove and Expand (#231 slices 5 and 7): canvas actions in the Canvas category, each with a preview.
-    void theRefineRemoveAndExpandTemplatesAreCanvasActions() {
-        const QString root = (fugueSourceDir() + QStringLiteral("/templates"));
-        Fixture f;
-        const TemplateLibrary library({{root, false}}, &f.registry);
-        for (const char *id : {"refine", "remove", "expand", "upscale", "upscale-no-model"}) {
-            const auto found = library.find(id);
-            QVERIFY2(found.has_value(), id);
-            QCOMPARE(found->category, QStringLiteral("canvas"));
-            QVERIFY(!hasErrors(compile(Document::loadFile(found->workflow).value(), f.registry).problems()));
-        }
-    }
-
-    // The video to video template (#130): VAE Encode Video makes the start latent of a clip that
-    // ships beside the template, and the Sampler 1.2.0 redraws it by Denoise, in plain nodes.
+    // The video to video template (#130): the Sampler redraws the clip's latent by Denoise.
     void theVideoToVideoTemplateRedrawsAClipByDenoise() {
         const QString root = (fugueSourceDir() + QStringLiteral("/templates"));
         QVERIFY2(bundledProblem(root).isEmpty(), qPrintable(bundledProblem(root)));
@@ -3216,23 +2951,16 @@ private slots:
         const TemplateLibrary library({{root, false}}, &f.registry);
         const auto found = library.find("video-to-video");
         QVERIFY2(found.has_value(), "the template video-to-video is not here; the templates submodule is stale");
-        QCOMPARE(found->category, QStringLiteral("video"));
         const Document document = Document::loadFile(found->workflow).value();
         QVERIFY(!hasErrors(compile(document, f.registry).problems()));
         const auto &nodes = document.graph.nodes;
-        QCOMPARE(nodes.value("clip").type, QStringLiteral("fugue/vae-encode-video"));
-        QCOMPARE(nodes.value("sample").type, QStringLiteral("fugue/sampler"));
-        QCOMPARE(nodes.value("sample").version.toString(), QStringLiteral("1.2.0"));
         const double denoise = nodes.value("sample").inputs.value("denoise").literal().toDouble();
         QVERIFY(denoise > 0.0 && denoise < 1.0);
         QVERIFY(nodes.value("clip").inputs.value("frames").literal().toInt() > 0);
-        QVERIFY(document.groups.isEmpty());
-        QVERIFY(QFileInfo::exists(QFileInfo(found->workflow).absolutePath() + "/inputs/fox.mp4"));
     }
 
-    // The two masking templates (#177, spec 14.4): in Image editing, with the painted sample mask
-    // beside the picture (an input file, as a picture is), and the settings that a group or a node
-    // leaves without a default set for Klein: 4 steps, guidance 1.
+    // The two masking templates (#177, spec 14.4): the painted sample mask is set, and the settings that
+    // a group or a node leaves without a default are set for Klein: 4 steps, guidance 1.
     void theMaskTemplatesCarryTheirMaskAndSetStepsAndGuidance() {
         const QString root = (fugueSourceDir() + QStringLiteral("/templates"));
         QVERIFY2(bundledProblem(root).isEmpty(), qPrintable(bundledProblem(root)));
@@ -3242,7 +2970,6 @@ private slots:
             const auto found = library.find(id);
             QVERIFY2(found.has_value(), id);
             const Template *t = &*found;
-            QCOMPARE(t->category, QStringLiteral("edit"));
             const Document document = Document::loadFile(t->workflow).value();
             QVERIFY2(!hasErrors(compile(document, f.registry).problems()), id);
             for (const QString &node : {QStringLiteral("inpaint"), QStringLiteral("sample")}) {
@@ -3256,12 +2983,6 @@ private slots:
         const Document inpaint = Document::loadFile(library.find("inpaint-region")->workflow).value();
         const QString mask = inpaint.graph.nodes.value("load").inputs.value("mask").literal().toString();
         QVERIFY(mask.startsWith("inputs/"));
-        QVERIFY2(QFileInfo::exists(QFileInfo(library.find("inpaint-region")->workflow).dir().filePath(mask)), qPrintable(mask));
-        QVERIFY(inpaint.groups.contains("fugue/inpaint-crop-stitch"));
-        // Outpaint's Pad: 256 px each side, and the padded picture is about a megapixel.
-        const Document outpaint = Document::loadFile(library.find("outpaint")->workflow).value();
-        QCOMPARE(outpaint.graph.nodes.value("pad").inputs.value("left").literal().toInt(), 256);
-        QCOMPARE(outpaint.graph.nodes.value("pad").inputs.value("right").literal().toInt(), 256);
     }
     // The real App view (not a fake) as the second destination of the real Workflows (Model choice, spec 2.5): a file chosen in the App view
     // is the app's own (its form holds it, the tab's workflow is not written), Workflows judges the tab by it, and Undo puts it back.

@@ -203,16 +203,18 @@ private slots:
         QVERIFY2(errors.first().message.contains("no pack declares"), qPrintable(errors.first().message));
     }
 
-    // A workflow with rows is an ordinary file: links and literals by the row's input name, kept byte for byte.
+    // A workflow with rows is an ordinary file: links and literals by the row's input name, kept as they are.
     void rowsRoundTripInTheFile() {
-        const QByteArray file = QJsonDocument(json(
+        const QJsonObject source = json(
             "{'fugue': 1, 'graph': {'nodes': {'apply': {'type': 'fugue/apply-loras', 'version': '1.0.0', 'inputs': {"
             "'model': {'from': 'models.model'}, 'lora_1': {'resource': 'fugue/lora', 'name': 'a.safetensors'},"
             " 'strength_1': 0.5, 'lora_3': {'from': 'pick.lora'}, 'enabled_3': false}}}},"
-            " 'layout': {'links': {'apply.lora_3': {'points': [[1, 2]]}}}}")).toJson();
-        const Result<Document> loaded = Document::load(file);
+            " 'layout': {'links': {'apply.lora_3': {'points': [[1, 2]]}}}}");
+        const Result<Document> loaded = Document::load(QJsonDocument(source).toJson());
         QVERIFY(loaded);
-        QCOMPARE(Document::load(loaded->save())->save(), loaded->save());
+        const QJsonObject saved = QJsonDocument::fromJson(loaded->save()).object();
+        QCOMPARE(saved.value("graph"), source.value("graph"));
+        QCOMPARE(saved.value("layout"), source.value("layout"));
         QCOMPARE(loaded->graph.nodes.value("apply").inputs.value("lora_3").from().toString(), QStringLiteral("pick.lora"));
     }
 

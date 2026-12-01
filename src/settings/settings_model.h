@@ -114,8 +114,6 @@ class SettingsModel : public QObject {
     Q_PROPERTY(QVariantMap providerTests READ providerTests NOTIFY providerTestsChanged)
     // Why providers.json cannot be read; the providers page is read-only while it is set.
     Q_PROPERTY(QString providersProblem READ providersProblem NOTIFY providersChanged)
-    // The provider types an instance can be added as.
-    Q_PROPERTY(QStringList providerTypes READ providerTypes CONSTANT)
     // The Packs page: install, trust and remove (#25).
     Q_PROPERTY(fugue::PacksModel *packs READ packs CONSTANT)
     // The Cache page: sizes, Clear and the automatic cleaning (#141).
@@ -196,7 +194,6 @@ public:
     QString providersPath() const { return m_providersPath; }
     QVariantList providers() const;
     QString providersProblem() const { return m_providersProblem; }
-    QStringList providerTypes() const;
     PacksModel *packs() { return &m_packs; }
     RunPodModel *runpod() { return &m_runpod; }
     CacheModel *cache() { return &m_cache; }
@@ -241,7 +238,6 @@ public:
     // (mode 0600), defaults included. `field` is name, address, enabled, key or one of the
     // module's settings; an empty key or secret clears it.
     Q_INVOKABLE QString setProviderField(int row, const QString &field, const QVariant &value);
-    Q_INVOKABLE QString addProvider(const QString &type);
     // The well-known services of "Add a service…" (provider_presets.h), translated now. addPreset() adds an instance from one:
     // its name (a second one is "fal.ai 2"), type and address; the key is the person's to type. Returns "" or why not.
     Q_INVOKABLE QVariantList providerPresets() const;

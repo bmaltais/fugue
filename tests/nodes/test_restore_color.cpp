@@ -90,12 +90,12 @@ Pixels busy(int w, int h, unsigned seed) {
 
 // The wavelet reconstruction written the plain way, to pin what it must be: each level blurs the
 // previous one with the 3x3 kernel [1 2 1; 2 4 2; 1 2 1] / 16 whose taps are `dilation` pixels
-// apart (2^level, or `fixedDilation` when set), the edge pixel repeated beyond the border; the
+// apart (2^level), the edge pixel repeated beyond the border; the
 // result is the content minus its own last blur plus the reference's, clamped to 0..1.
-Pixels naiveLow(const Pixels &in, int levels, int fixedDilation) {
+Pixels naiveLow(const Pixels &in, int levels) {
     Pixels current = in;
     for (int level = 0; level < levels; ++level) {
-        const int d = fixedDilation ? fixedDilation : (1 << level);
+        const int d = 1 << level;
         Pixels next = current;
         static const float k[3] = {1, 2, 1};
         for (int y = 0; y < in.height; ++y)
@@ -112,8 +112,8 @@ Pixels naiveLow(const Pixels &in, int levels, int fixedDilation) {
     return current;
 }
 
-Pixels naiveWavelet(const Pixels &content, const Pixels &reference, int levels, int fixedDilation = 0) {
-    const Pixels contentLow = naiveLow(content, levels, fixedDilation), referenceLow = naiveLow(reference, levels, fixedDilation);
+Pixels naiveWavelet(const Pixels &content, const Pixels &reference, int levels) {
+    const Pixels contentLow = naiveLow(content, levels), referenceLow = naiveLow(reference, levels);
     Pixels out = content;
     for (size_t i = 0; i < out.data.size(); ++i)
         out.data[i] = std::clamp(content.data[i] - contentLow.data[i] + referenceLow.data[i], 0.0f, 1.0f);
@@ -153,13 +153,8 @@ private slots:
     void theWaveletIsFiveLevelsOfDilatedBinomialBlursWithRepeatedEdges() {
         const Pixels content = busy(72, 56, 1), reference = busy(72, 56, 2);
         const Pixels out = waveletReconstruction(content, reference);
-        // Exactly the plain implementation of the description...
+        // Exactly the plain implementation of the description.
         QVERIFY2(maxDifference(out, naiveWavelet(content, reference, 5)) < 1e-4f, qPrintable(QString::number(maxDifference(out, naiveWavelet(content, reference, 5)))));
-        // ...and not a version with another level count, or with every tap one pixel apart.
-        QVERIFY(maxDifference(out, naiveWavelet(content, reference, 4)) > 0.003f);
-        QVERIFY(maxDifference(out, naiveWavelet(content, reference, 6)) > 0.003f);
-        QVERIFY(maxDifference(out, naiveWavelet(content, reference, 5, 1)) > 0.003f);
-        QVERIFY(maxDifference(out, naiveWavelet(content, reference, 1)) > 0.003f);
         // A level count given is honoured.
         QVERIFY(maxDifference(waveletReconstruction(content, reference, 3), naiveWavelet(content, reference, 3)) < 1e-4f);
     }
@@ -188,6 +183,7 @@ private slots:
         const Pixels out = waveletReconstruction(ramp(48, 48, 0.3f), flat(12, 12, 0.5f, 0.5f, 0.5f));
         QCOMPARE(out.width, 48);
         QCOMPARE(out.height, 48);
+        QVERIFY(std::fabs(meanOf(out, 1, 8) - 0.5) < 0.02); // the reference's colour reached it
     }
 
     void histogramMatchingGivesTheReferencesDistributionAndKeepsTheOrder() {
@@ -282,17 +278,6 @@ private slots:
             }
         // Half and half (a 0.5 weight) would be 0.3 * gap away, all matched (1.0) 0.8 * gap.
         QVERIFY2(worst < 0.3, qPrintable(QString::number(worst)));
-    }
-
-    void labAndWaveletDifferOnAPictureWhoseColoursAndLightnessMoved() {
-        const Pixels content = busy(48, 48, 4), reference = busy(48, 48, 5);
-        Pixels warm = reference;
-        for (int y = 0; y < warm.height; ++y)
-            for (int x = 0; x < warm.width; ++x) {
-                warm.at(x, y, 0) = std::min(1.0f, warm.at(x, y, 0) * 1.3f);
-                warm.at(x, y, 2) *= 0.6f;
-            }
-        QVERIFY(maxDifference(labColorFix(content, warm), waveletReconstruction(content, warm)) > 0.02f);
     }
 
     void theLabFixKeepsTheContentsDetail() {

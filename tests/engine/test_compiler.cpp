@@ -817,12 +817,7 @@ void TestCompiler::aSinkInsideAGroupStaysWhenANodeReadsItsOutput() {
     QVERIFY(!result->nodes.contains("g/cmp"));
     QVERIFY(!result->nodes.contains("g/shrink"));
     // A view sink nothing needed reads says nothing: only the node that is really unused is warned of.
-    const Document gen = document(withGroups(
-        "'g': {'type': 'local/cmp', 'version': '1.0.0', 'inputs': {}},"
-        "'save': {'type': 'fugue/save-image', 'version': '1.0.0', 'inputs': {'image': {'from': 'g.image'}}}",
-        QByteArray(groups).replace("%1", "'gen.image'").constData()));
-    const Compilation genResult = compile(gen, registry());
-    for (const Error &problem : genResult.problems())
+    for (const Error &problem : result.problems())
         QVERIFY2(problem.node != "g/cmp", qPrintable(dump(problem.node)));
 }
 
@@ -903,14 +898,15 @@ void TestCompiler::runToHereKeepsOnlyWhatTheTargetNeeds() {
 }
 
 void TestCompiler::runFromHereKeepsTheSinksAfterTheNode() {
-    // a feeds b, which feeds sink p1; a also feeds c, which feeds sink p2 (not after b); d feeds p3 alone.
+    // a feeds b, which feeds sink p1; a also feeds c, which feeds sink p2 (not after b); d feeds nothing.
     const Document doc = document(
         "{'fugue': 1, 'graph': {'nodes': {"
         "'a': {'type': 'fugue/text', 'version': '1.0.0', 'inputs': {'text': 'x'}},"
         "'b': {'type': 'fugue/generate-image', 'version': '1.0.0', 'inputs': {'prompt': {'from': 'a.text'}}},"
         "'p1': {'type': 'fugue/save-image', 'version': '1.0.0', 'inputs': {'image': {'from': 'b.image'}}},"
         "'c': {'type': 'fugue/generate-image', 'version': '1.0.0', 'inputs': {'prompt': {'from': 'a.text'}}},"
-        "'p2': {'type': 'fugue/save-image', 'version': '1.0.0', 'inputs': {'image': {'from': 'c.image'}}}}}}");
+        "'p2': {'type': 'fugue/save-image', 'version': '1.0.0', 'inputs': {'image': {'from': 'c.image'}}},"
+        "'d': {'type': 'fugue/generate-image', 'version': '1.0.0', 'inputs': {'prompt': {'from': 'a.text'}}}}}}");
     CompileOptions options;
     options.from = "b";
     const Compilation result = compile(doc, registry(), options);
@@ -924,10 +920,10 @@ void TestCompiler::runFromHereKeepsTheSinksAfterTheNode() {
     QCOMPARE(CompiledGraph::fromJson(result->toJson())->from, QString("b"));
 
     // No sink after the node: it is the end point, as Run to here.
-    options.from = "c";
+    options.from = "d";
     const Compilation node = compile(doc, registry(), options);
     QVERIFY2(node.ok(), qPrintable(dump(node.problems())));
-    QCOMPARE(node->nodes.keys(), (QStringList{"a", "c", "p2"}));
+    QCOMPARE(node->nodes.keys(), (QStringList{"a", "d"}));
     options.from = "gone";
     QCOMPARE(compile(doc, registry(), options).problems().first().code, QString("usage"));
 }

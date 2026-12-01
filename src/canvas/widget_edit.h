@@ -256,8 +256,6 @@ public:
     // the provider nodes that take the model (the ones linked to this input's node through model ports) are pinned to `host`, as one
     // undo step. A model the host has not hashed yet is asked to be: returns that, and the pick is made again once it is.
     Q_INVOKABLE QString setRemoteModel(const QString &node, const QString &input, const QVariantMap &handle, const QString &host);
-    // A model served by this name, as typed.
-    Q_INVOKABLE QString setModelName(const QString &node, const QString &input, const QString &name);
     // Picks the model file at `path`, which must be one of the input type's files in the model
     // folders: its handle now when its hash is remembered, else once hashed (see the top).
     // Returns why not, or empty.

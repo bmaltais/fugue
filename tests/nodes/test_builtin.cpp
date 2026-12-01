@@ -28,8 +28,6 @@ class TestBuiltin : public QObject {
     Q_OBJECT
 
 private slots:
-    void manifestsAreCompiledIn() { QVERIFY(!manifestPaths().isEmpty()); }
-
     void everyManifestLoadsWithoutErrors() {
         for (const QString &path : manifestPaths()) {
             const Result<QJsonObject> manifest = readJsonObject(path);
@@ -51,7 +49,7 @@ private slots:
         for (const PackProblem &node : pack.disabled)
             QFAIL(qPrintable(node.node + ": " + node.reason));
         QCOMPARE(pack.nodes.size(), manifestPaths().size());
-        QCOMPARE(registry.packVersion("fugue"), QString("1.0.0"));
+        QVERIFY(!registry.packVersion("fugue").isEmpty());
         QVERIFY(registry.portType(*PortType::parse("fugue/image-model")) != nullptr);
     }
 

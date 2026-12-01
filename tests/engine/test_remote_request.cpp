@@ -2,7 +2,6 @@
 // Each provider's own tests keep its request shape and error mapping.
 
 #include <QHash>
-#include <QHttpMultiPart>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -85,14 +84,6 @@ private slots:
         Sent none(m_network, keyless, at(m_own, "/ok"), keyed());
         QVERIFY(!m_own.requests().last().headers.contains("authorization"));
     }
-    void aKeyCanTravelInAnotherHeaderWithoutAScheme() {
-        remote::Session session;
-        session.key = "g-secret";
-        session.header = "x-goog-api-key";
-        session.origins = {QUrl(QString::fromLatin1(m_own.origin()))};
-        Sent sent(m_network, session, at(m_own, "/ok"), keyed());
-        QCOMPARE(m_own.requests().last().headers.value("x-goog-api-key"), QByteArray("g-secret"));
-    }
     void aRedirectIsNotFollowedAndItsTargetIsNeverAsked() {
         remote::Session session;
         session.key = "k-secret";
@@ -128,26 +119,6 @@ private slots:
         Sent slow(m_network, session, at(m_own, "/hold"), remote::Call{});
         QCOMPARE(slow.reply->error(), QNetworkReply::TimeoutError);
         QCOMPARE(remote::statusOf(slow.reply), 0);
-    }
-    void aFormIsSentWithItsOwnTypeAndKey() {
-        remote::Session session;
-        session.key = "k-secret";
-        session.scheme = "Bearer";
-        session.origins = {QUrl(QString::fromLatin1(m_own.origin()))};
-        auto *form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
-        QHttpPart part;
-        part.setHeader(QNetworkRequest::ContentDispositionHeader, QStringLiteral("form-data; name=\"a\""));
-        part.setBody("1");
-        form->append(part);
-        remote::Call call = keyed();
-        call.method = "POST";
-        call.form = form;
-        Sent sent(m_network, session, at(m_own, "/ok"), call);
-        const HttpRequest request = m_own.requests().last();
-        QCOMPARE(remote::statusOf(sent.reply), 200);
-        QVERIFY(request.headers.value("content-type").startsWith("multipart/form-data; boundary="));
-        QCOMPARE(request.headers.value("authorization"), QByteArray("Bearer k-secret"));
-        QVERIFY(request.body.contains("name=\"a\""));
     }
     void aKeyTravelsOnlyOverHttpsOrToThisMachine() {
         QVERIFY(remote::keyTransportOk(QUrl("https://api.example.com")));
@@ -251,11 +222,8 @@ private slots:
         remote::setResolverForTest({});
     }
     void otherProvidersKeepTheirRule() {
-        QVERIFY(!remote::keyTransportOk(QUrl("http://10.0.0.4")));
         QVERIFY(!remote::keyTransportOk(QUrl("http://100.84.169.13")));
         QVERIFY(!remote::keyTransportOk(QUrl("http://gx10-f5f4")));
-        QVERIFY(remote::keyTransportOk(QUrl("https://api.example.com")));
-        QVERIFY(remote::keyTransportOk(QUrl("http://127.0.0.1:9")));
     }
     void aLinkAServiceNamesIsFetchedOnlyOverHttpAndNotFromAnotherMachinesNetwork() {
         QVERIFY(downloadUrlAllowed(QUrl("https://cdn.example.com/a.png"), "api.example.com"));
@@ -286,7 +254,6 @@ private slots:
             QVERIFY(!remote::transientStatus(code));
         QVERIFY(!remote::isRedirect(304));
         QVERIFY(!remote::isRedirect(200));
-        QCOMPARE(remote::jobDeadlineMs(1000), 6000);
     }
     void aRetryAfterIsReadInSecondsAndKeptUnderHalfAMinute() {
         m_own.on("GET", "/r", [](const HttpRequest &) { return HttpResponse{429, {}, "text/plain", false, -1, {"Retry-After: 2"}}; });

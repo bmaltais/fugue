@@ -59,8 +59,6 @@ public:
     Q_INVOKABLE QString glyph(const QString &id) const;
     Q_INVOKABLE QUrl component(const QString &id) const; // empty for an unknown type
     Q_INVOKABLE QSizeF minimumSize(const QString &id) const; // kPlaceholderMinimum for an unknown type
-    // "many", "one-per-target" or "one-per-window"; "many" for an unknown type.
-    Q_INVOKABLE QString multiplicity(const QString &id) const;
     // The row of a type, or null for one no row registers.
     const ViewType *find(const QString &id) const;
 

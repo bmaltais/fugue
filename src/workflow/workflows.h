@@ -381,9 +381,6 @@ public:
     Q_INVOKABLE void undoNotice();
     // Opens the template as it is and the Get ready sheet with every model set to Download (the details' "Download <size>…").
     Q_INVOKABLE bool openTemplateForDownload(const QString &id);
-    // Opens the template with its missing models set to the files on disk (the template itself is unchanged); the files' hashes are
-    // read first. False when there is no such template or nothing to use.
-    Q_INVOKABLE bool openTemplateWithWhatYouHave(const QString &id);
     bool hashingUses() const { return m_choice->hashing(); }
     bool readingNotice() const { return m_choice->readingLine(); }
     // What the App view keeps changed: the banner, the Get ready list and the Needs panel look again.
@@ -580,7 +577,7 @@ private:
     mutable QList<OnDiskUse> m_onDisk; // onDiskNow()'s answer
     mutable QByteArray m_onDiskKey;
     mutable QElapsedTimer m_onDiskAge;
-    Uses m_openUses; // the files a template opens with (openTemplateWithWhatYouHave)
+    Uses m_openUses; // the files a template opens with (openWithUses)
     QList<std::function<void()>> m_afterSheet;
     ReadinessSheet *m_readiness;
     QString m_readyTabId; // the tab the Get ready sheet was opened for
