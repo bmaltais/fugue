@@ -3849,7 +3849,9 @@ kept within a limit (#141):
   that is had, so the last of several runs to end evicts and the others skip it (the store may stand over its limit meanwhile). A skipped
   eviction that finds the store above twice its limit leaves a file `evict.due` beside `store.lock`, which the next successful eviction
   removes (nothing reads it yet). Two runs that store the same file succeed alike: a blob that exists already, or that appears
-  while a file is moved into place, is the one wanted.
+  while a file is moved into place, is the one wanted. The kept uses of a host's unverified files (`<host_models>/<id>.unverified.json`,
+  [8.7](#87-shipped-providers)) are read, changed and written back under a lock file of their own (`.lock` beside it), so two
+  processes do not lose each other's use.
 - **By hand:** `fugue cache status|clear|frozen|release` ([13.1](#131-commands)) and Settings > Cache: the size of
   each kind with a Clear button that first says what is lost (results: the nodes run again, so
   what took minutes takes minutes; previews: pictures on the canvas show again after the next

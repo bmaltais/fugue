@@ -20,6 +20,7 @@
 #include "engine/paths.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/result_cache.h"
+#include "engine/rw_lock.h"
 
 namespace fugue {
 
@@ -313,6 +314,11 @@ QMutex &unverifiedMutex() { // one reader or writer of the kept uses at a time, 
     static QMutex mutex;
     return mutex;
 }
+// The kept uses are read, changed and written back by every Fugue process that runs (two runs at once each add theirs), so a
+// read-modify-write holds a lock file of its own beside the uses (the uses file itself is replaced by each write, which a lock on it
+// would not survive). It waits a few seconds at most: past that it goes on without, as it did before there was a lock.
+constexpr int kUsesLockWaitMs = 3000;
+QString usesLockPath(const QString &usesPath) { return usesPath + QStringLiteral(".lock"); }
 QList<UnverifiedUse> readUses(const QString &path) {
     QList<UnverifiedUse> uses;
     QFile file(path);
@@ -365,6 +371,8 @@ void HostModelCache::addUnverified(const ProviderInstance &instance, const Unver
     {
         QMutexLocker lock(&unverifiedMutex());
         const QString path = unverifiedPathOf(instance);
+        RwLock file(usesLockPath(path));
+        file.tryExclusive(kUsesLockWaitMs);
         uses = readUses(path);
         uses.removeIf([&](const UnverifiedUse &kept) { return kept.name == use.name && kept.size == use.size && sameHash(kept.expects, use.expects); });
         UnverifiedUse added = use;
@@ -404,6 +412,10 @@ void HostModelCache::settle(const ProviderInstance &instance, const HostModelLis
     {
         QMutexLocker lock(&unverifiedMutex());
         const QString path = unverifiedPathOf(instance);
+        if (!QFile::exists(path))
+            return; // nothing kept: no lock file made for every list that is kept
+        RwLock file(usesLockPath(path));
+        file.tryExclusive(kUsesLockWaitMs);
         const QList<UnverifiedUse> uses = readUses(path);
         if (uses.isEmpty())
             return;

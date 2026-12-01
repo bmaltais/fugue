@@ -12,6 +12,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <thread>
 
 #include "engine/host_downloads.h"
 #include "engine/host_fetch.h"
@@ -24,6 +25,7 @@
 #include "engine/remote_helper_provider.h"
 #include "engine/upload_speed.h"
 #include "engine/result_cache.h"
+#include "engine/rw_lock.h"
 #include "engine/run_targets.h"
 #include "fake_http.h"
 #include "../../helper/src/model_pick.h"
@@ -980,6 +982,37 @@ private slots:
         QCOMPARE(fugue_helper::exactListed(files, "checkpoints/x.safetensors", 2000, any)->root, 1);
         QVERIFY(!fugue_helper::exactListed(files, "x.safetensors", 2001, any)); // another size: the usual search
         QVERIFY(!fugue_helper::exactListed(files, "x.safetensors", std::nullopt, [](const File &f) { return f.root != 2; }));
+    }
+
+    // Two runs at once (two processes, or two lanes) each add their own use: the read, change and write back of the kept uses
+    // is one step, so one does not write over what the other added between. A lock file beside the uses, held by the test as the
+    // other process would, keeps the add from starting until it is let go.
+    void aUseIsAddedWhileNoOtherProcessIsChangingTheKeptUses() {
+        const QString folder = m_dir.filePath(QStringLiteral("kept-locked"));
+        HostModelCache kept(folder);
+        UnverifiedUse use;
+        use.name = QStringLiteral("diffusion_models/one.safetensors");
+        use.size = 20;
+        use.expects = "sha256:" + kHash;
+        kept.addUnverified(instance(), use);
+        const QStringList locks = QDir(folder).entryList({QStringLiteral("*.unverified.json.lock")}, QDir::Files);
+        QCOMPARE(locks.size(), 1);
+        const auto kept_uses = [&] { // the file as it is, with no lock of the cache's own
+            QFile file(folder + "/" + locks.first().chopped(5));
+            return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object().value("uses").toArray().size() : -1;
+        };
+        QCOMPARE(kept_uses(), 1);
+
+        RwLock other(folder + "/" + locks.first());
+        QVERIFY(other.tryExclusive());
+        UnverifiedUse second = use;
+        second.name = QStringLiteral("diffusion_models/two.safetensors");
+        std::thread adding([&] { kept.addUnverified(instance(), second); });
+        QTest::qWait(300);
+        QCOMPARE(kept_uses(), 1); // it waits for the other
+        other.release();
+        adding.join();
+        QCOMPARE(kept_uses(), 2);
     }
 
     // #814 review: a hash that differs arrives before the node stores its result (a small file): the mark stays dropped, so the record is not
