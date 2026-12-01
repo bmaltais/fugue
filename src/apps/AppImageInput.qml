@@ -82,9 +82,12 @@ ColumnLayout {
             root.appView.useImage(root.field.key, value)
     }
 
-    RowLayout {
+    // In a panel too narrow for both (large text, the window's narrowest) the folder goes under the chooser, so the file's name has room.
+    GridLayout {
         Layout.fillWidth: true
-        spacing: root.look.unit
+        columns: root.width < 40 * root.look.unit ? 1 : 2
+        columnSpacing: root.look.unit
+        rowSpacing: root.look.unit
         KitDropdown {
             id: drop
             objectName: "appImageChoose-" + root.field.key

@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QMimeData>
+#include <QQmlProperty>
 #include <QQuickStyle>
 #include <QScopeGuard>
 #include <QtTest>
@@ -1361,6 +1362,71 @@ private slots:
             for (const char *name : {"appSeedMode-seed", "appLiveMode"})
                 QTRY_COMPARE(fits(name, 3), QString());
             QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        }
+    }
+
+    // At the window's narrowest with large text the picture's file name is cut inside its chooser, and the whole of it is the tooltip.
+    void aLongFileNameIsCutInsideItsChooserWithATooltip() {
+        App app(load(lookApp));
+        Rig rig(app);
+        QVERIFY(app.open());
+        app.window->resize(640, 1100);
+        QVERIFY(setTextSize(app, 20));
+        QQuickItem *chooser = nullptr;
+        QTRY_VERIFY((chooser = find(app.window, "appImageChoose-image")));
+        const QString name = "a-photograph-of-the-harbour-in-the-evening-1962.png";
+        rig.view.setValue("image", "inputs/" + name);
+        emit rig.view.valueChanged("image");
+        QTRY_COMPARE(chooser->property("text").toString(), name);
+        const auto box = [](QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); };
+        app.window->grabWindow(); // laid out
+        const QList<QQuickItem *> words = textsIn(chooser);
+        QCOMPARE(words.first()->property("text").toString(), name);
+        QTRY_VERIFY(box(find(app.window, "appPanel")).contains(box(chooser)));
+        QVERIFY(box(chooser).contains(box(words.first())));
+        QVERIFY(words.first()->property("truncated").toBool());
+        QVERIFY(words.first()->width() > 60); // room for a start and an end of it
+        QTest::mouseMove(app.window, box(chooser).center().toPoint());
+        QTRY_VERIFY(QQmlProperty(chooser, "ToolTip.visible", qmlContext(chooser)).read().toBool());
+        QCOMPARE(QQmlProperty(chooser, "ToolTip.text", qmlContext(chooser)).read().toString(), name);
+        rig.view.setValue("image", "inputs/a.png");
+        emit rig.view.valueChanged("image");
+        QTRY_COMPARE(chooser->property("tip").toString(), QString());
+    }
+
+    // The form's card stands off the panel's edges the same on its start and on its end side, left to right and mirrored, from the start
+    // or picked while the window is open.
+    void theFormsCardIsInsetTheSameWhenMirrored() {
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        QPointF plain; // start, end gap left to right
+        for (const bool mirroredFromTheStart : {false, true}) {
+            App app(load(lookApp));
+            Rig rig(app);
+            if (mirroredFromTheStart)
+                QVERIFY(pickLanguage(app, "he", Qt::RightToLeft));
+            QVERIFY(app.open());
+            app.window->resize(1200, 1100);
+            QTRY_VERIFY(find(app.window, "appSeedMode-seed"));
+            const auto gaps = [&app]() -> QPointF {
+                QQuickItem *card = find(app.window, "appSeedMode-seed");
+                while (card && !QByteArray(card->metaObject()->className()).startsWith("KitGroup"))
+                    card = card->parentItem();
+                QQuickItem *panel = find(app.window, "appPanel");
+                if (!card || !panel)
+                    return {};
+                const QRectF in = card->mapRectToScene(card->boundingRect()), out = panel->mapRectToScene(panel->boundingRect());
+                const bool rtl = QGuiApplication::layoutDirection() == Qt::RightToLeft;
+                const qreal left = in.left() - out.left(), right = out.right() - in.right();
+                return rtl ? QPointF(right, left) : QPointF(left, right);
+            };
+            if (!mirroredFromTheStart) {
+                QTRY_VERIFY(gaps().x() >= 8 && gaps().y() >= 8);
+                plain = gaps();
+                QVERIFY(pickLanguage(app, "he", Qt::RightToLeft));
+            }
+            QTRY_VERIFY2(gaps() == plain, qPrintable(QString("%1 and %2, left to right %3 and %4").arg(gaps().x()).arg(gaps().y()).arg(plain.x()).arg(plain.y())));
+            QVERIFY(pickLanguage(app, "en", Qt::LeftToRight));
+            QTRY_COMPARE(gaps(), plain);
         }
     }
 
