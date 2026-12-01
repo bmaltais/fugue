@@ -101,9 +101,7 @@ QList<ListedModel> listHostModels(const QList<ProviderInstance> &instances, cons
             localHashes.insert(file.handle.value("hash").toString());
         localNames.insert(file.name + QLatin1Char('\n') + QString::number(file.size));
     }
-    QSet<QString> folders; // the type's folder names, as the host's roots have them (ComfyUI's layout)
-    for (const QString &folder : library.folders(type))
-        folders.insert(QFileInfo(folder).fileName());
+    const QStringList folders = library.hostFolderNames(type);
     QList<ListedModel> out;
     if (folders.isEmpty())
         return out;
@@ -114,7 +112,7 @@ QList<ListedModel> listHostModels(const QList<ProviderInstance> &instances, cons
         if (!list.supported)
             continue;
         for (const HostModel &model : list.models) {
-            if (!folders.contains(model.folder))
+            if (!folders.contains(model.folder) || !library.takesFile(type, model.name)) // as the files here are told
                 continue;
             if (!model.handleHash().isEmpty() && localHashes.contains(model.handleHash()))
                 continue; // the same weights are here: the local file wins

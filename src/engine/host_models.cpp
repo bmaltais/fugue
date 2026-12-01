@@ -55,6 +55,12 @@ QString plain(QString text, int most) {
         out += c.unicode() < 0x20 || c.unicode() == 0x7f ? QLatin1Char(' ') : c;
     return out;
 }
+// A size as a host says it, in [0, 2^53]: what a JSON number holds exactly, and no conversion that could overflow. 0: not known.
+qint64 sizeOf(const QJsonValue &value) {
+    constexpr double most = double(1LL << 53);
+    const double size = value.toDouble();
+    return size > 0 ? qint64(std::min(size, most)) : 0;
+}
 constexpr int kMostModels = 4000;
 constexpr qint64 kMostListBytes = 8 << 20;
 } // namespace
@@ -62,7 +68,7 @@ constexpr qint64 kMostListBytes = 8 << 20;
 HostModel HostModel::fromJson(const QJsonObject &object) {
     HostModel model;
     model.name = safeName(object.value("name").toString()) ? object.value("name").toString() : QString();
-    model.size = qint64(object.value("size").toDouble());
+    model.size = sizeOf(object.value("size"));
     const QString sha = object.value("sha256").toString().toLower();
     model.sha256 = isHex64(sha) ? sha : QString();
     model.folder = model.name.contains(QLatin1Char('/')) ? model.name.section(QLatin1Char('/'), 0, 0) : QString(); // from the name, not the host's say

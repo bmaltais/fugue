@@ -1029,6 +1029,18 @@ private slots:
         QVERIFY(!cache.contains("sha256:" + QString(64, '6')));
     }
 
+    // A size another machine says is kept in [0, 2^53]: no conversion overflows, and what is not a size is not known (0).
+    void aHostsSizesAreKeptInRange() {
+        const auto sizeOf = [](const QJsonValue &size) { return HostModel::fromJson(QJsonObject{{"name", "vae/a.gguf"}, {"size", size}}).size; };
+        QCOMPARE(sizeOf(42.0), qint64(42));
+        QCOMPARE(sizeOf(-5.0), qint64(0));
+        QCOMPARE(sizeOf(-1e300), qint64(0));
+        QCOMPARE(sizeOf(1e300), qint64(1) << 53);
+        QCOMPARE(sizeOf(QJsonValue()), qint64(0));
+        QCOMPARE(sizeOf(QStringLiteral("9")), qint64(0));
+        QCOMPARE(HostModel::fromJson(HostModel::fromJson(QJsonObject{{"name", "vae/a.gguf"}, {"size", 1e300}}).toJson()).size, qint64(1) << 53);
+    }
+
     // #848: a RunPod instance with no pod up has no address, and its list is kept under the address its last pod had; the panel lists
     // what it last reported, from the newest list of its name. Another instance's list, and a helper with no address, are never taken.
     void aPodThatIsNotUpKeepsItsLastReport() {
@@ -1066,8 +1078,7 @@ private slots:
         QVERIFY(last.known());
         QCOMPARE(last.host, QStringLiteral("pod"));
         QCOMPARE(last.models.size(), 1);
-        QVERIFY(last.models.first().name.endsWith(".gguf"));
-        QVERIFY(!last.models.first().name.contains("other"));
+        QCOMPARE(last.models.first().name, QStringLiteral("diffusion_models/new.gguf")); // the newest of its name
         // A pod that is up reads its own list, as cached does; a helper with no address and an instance never listed read nothing.
         QCOMPARE(kept.lastKept(first).models.first().name, QStringLiteral("diffusion_models/old.gguf"));
         ProviderInstance helper = down;

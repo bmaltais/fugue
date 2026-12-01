@@ -338,6 +338,16 @@ QString ModelLibrary::layoutFolderName(const PortType &type) const {
     return declared ? folderNames(*declared).value(0) : QString();
 }
 
+QStringList ModelLibrary::hostFolderNames(const PortType &type) const {
+    const DeclaredPortType *declared = resourceType(type);
+    QStringList names = declared ? folderNames(*declared) : QStringList();
+    for (const QString &folder : folders(type))
+        names << QFileInfo(folder).fileName();
+    names.removeAll(QString());
+    names.removeDuplicates();
+    return names;
+}
+
 QStringList ModelLibrary::downloadRoots(const QList<PortType> &types) const {
     QStringList out;
     for (const QString &root : m_roots) {

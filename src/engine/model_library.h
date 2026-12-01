@@ -149,6 +149,9 @@ public:
     // The folder name of `type` in ComfyUI's layout ("diffusion_models"), as a paired host's list and fetch name it; empty when `type` is not a
     // resource type here.
     QString layoutFolderName(const PortType &type) const;
+    // Every folder name a host's files of `type` are under (the model pickers' and the model library's one list): the layout's names for
+    // it, and those of the type's folders under the roots. Reads no folder of models.
+    QStringList hostFolderNames(const PortType &type) const;
     // The roots a download of all of `types` may go in, in order: those in the layout, and a
     // root of one kind when every type is that kind.
     QStringList downloadRoots(const QList<PortType> &types) const;
