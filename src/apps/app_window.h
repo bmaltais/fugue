@@ -29,6 +29,7 @@ class RunService;
 class SidePanels;
 class WindowView;
 class Workflows;
+class ModelSetup;
 
 // Call after CanvasRuns::registerCommands (the handlers of run.* are replaced). Everything must outlive the window.
 // `requirementOf` says what a node of a type asks a provider for (nothing for a type that is no provider node): with it the Needs panel names the
@@ -45,9 +46,24 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
 void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow = false);
 
-// Fugue starts with nothing open (call it once, after the files and tabs are in): its window opens the Apps window by itself, over the blank
-// graph. Not with a file or a restored tab, and not in an app's own window. The caller asks for it once, after the first frame.
-bool opensAppsAtStart(const Workflows &workflows, bool ownWindow);
+// Fugue starts with nothing open: the Apps window opens by itself, once, over the blank graph. Made after the files and tabs are in, only
+// in a full window (never an app's own); it decides then: a tab that is not pristine (a file, a restored tab) means never. `start()` is
+// called once, after the first frame. The window waits for the other questions a start can ask, which are modal: the recovery copies
+// of the last session (Discard: it opens; Recover: the tabs are there, so it never does) and the first-run model folder setup. It opens
+// when they have ended and the tab is still pristine, once, and never again for a tab opened or emptied later.
+class AppsAtStart : public QObject {
+public:
+    AppsAtStart(Workflows &workflows, ModelSetup *modelSetup, std::function<void()> open, QObject *parent = nullptr);
+    void start();
+
+private:
+    void check();
+    Workflows &m_workflows;
+    ModelSetup *m_modelSetup;
+    std::function<void()> m_open;
+    bool m_started = false;
+    bool m_done = false;
+};
 
 // An app's own window (`fugue --app`): the page's Apps choose another app, which opens in a tab of this window (the shelf's
 // choose) and is shown as the App view whatever its block's defaultView says; the launcher entry and Open in Fugue become that

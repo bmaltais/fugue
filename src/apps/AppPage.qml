@@ -132,7 +132,7 @@ Rectangle {
     }
     function showApps() {
         if (!appsDialog)
-            appsDialog = appsComponent.createObject(page)
+            appsDialog = appsComponent.createObject(page, {standalone: page.standalone})
         appsDialog.open()
     }
 

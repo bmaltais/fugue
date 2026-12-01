@@ -7,6 +7,7 @@
 
 #include <QJsonValue>
 #include <QPointer>
+#include <QTimer>
 
 #include "apps/app_launcher.h"
 #include "apps/app_shelf.h"
@@ -17,6 +18,7 @@
 #include "engine/providers.h"
 #include "engine/paired_placement.h"
 #include "run/canvas_runs.h"
+#include "settings/model_setup.h"
 #include "run/run_service.h"
 #include "panels/side_panels.h"
 #include "workflow/readiness_sheet.h"
@@ -298,7 +300,37 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
     tell();
 }
 
-bool opensAppsAtStart(const Workflows &workflows, bool ownWindow) { return !ownWindow && workflows.currentIsPristine(); }
+AppsAtStart::AppsAtStart(Workflows &workflows, ModelSetup *modelSetup, std::function<void()> open, QObject *parent)
+    : QObject(parent), m_workflows(workflows), m_modelSetup(modelSetup), m_open(std::move(open)) {
+    m_done = !workflows.currentIsPristine();
+    // Looked at after the event that changed it: Workflows::recover() says the copies are gone before it adds their tabs.
+    const auto later = [this] {
+        if (m_started && !m_done)
+            QTimer::singleShot(0, this, [this] { check(); });
+    };
+    connect(&workflows, &Workflows::recoverableChanged, this, later);
+    connect(&workflows, &Workflows::tabsChanged, this, later);
+    if (modelSetup)
+        connect(modelSetup, &ModelSetup::changed, this, later);
+}
+
+void AppsAtStart::start() {
+    m_started = true;
+    check();
+}
+
+void AppsAtStart::check() {
+    if (m_done)
+        return;
+    if (!m_workflows.currentIsPristine()) {
+        m_done = true; // recovered, or the person began something: not now, not later
+        return;
+    }
+    if (!m_workflows.recoverable().isEmpty() || (m_modelSetup && m_modelSetup->isOpen()))
+        return;
+    m_done = true;
+    m_open();
+}
 
 void bindOwnAppWindow(AppShelf &shelf, AppView &view, AppLauncher &launcher,
                       std::function<std::optional<AppRef>(const QString &id)> resolve, std::function<void(const AppRef &)> retitled) {

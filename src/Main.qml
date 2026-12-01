@@ -40,8 +40,8 @@ ApplicationWindow {
     readonly property real cardGap: App.theme.look.params.areaLayout === "panes" ? 0 : App.theme.look.params.areaGap * App.theme.look.unit
     readonly property real cardHalf: cardGap / 2
     // The cards' top and bottom in the main column: the Graph's header above the canvas is part of its card.
-    // The cards' span (the bar and panels use it): the App page's or No app yet's own while one shows. The canvas under it is not laid out then,
-    // so measuring the canvas left the strip short of the window's foot (owner, 2026-11-25).
+    // The cards' span (the bar and panels use it): the App page's or No app yet's own while one shows. The canvas under it is not laid
+    // out then, so measuring the canvas left the strip short of the window's foot (owner, 2026-11-25).
     readonly property Item cardItem: appPageItem ?? noAppItem ?? body
     readonly property real cardTop: graphHeader.active ? graphHeader.y : cardItem.y
     readonly property real cardBottom: cardItem.y + cardItem.height
@@ -51,7 +51,8 @@ ApplicationWindow {
     readonly property bool appIsApp: App.appView ? App.appView.isApp : false
     // Read here so that it is made with the window: made by the first focused control, it would not have seen the press that gave the focus.
     readonly property bool keyboardFocus: FocusInput.keyboard
-    // What the body is (apps/window_view.h): the graph, the App page, "No app yet", or the areas of a split, where an area whose view type is App shows it (apps/AppArea.qml, #450).
+    // What the body is (apps/window_view.h): the graph, the App page, "No app yet", or the areas of a split, where an area whose view
+    // type is App shows it (apps/AppArea.qml, #450).
     readonly property int bodyShown: App.windowView.body
     readonly property bool appShown: bodyShown === WindowView.App
     readonly property bool noAppShown: bodyShown === WindowView.NoApp
@@ -701,7 +702,7 @@ ApplicationWindow {
     }
     // The tab strip (#159) on the left edge under the bars: made while the registry shows it
     // (focus mode hides it), and not at all in a window without side panels.
-    // The bar is the same in the graph, the library and the App view; the App page (and No app yet) have no panels beside them: the bar's
+    // The bar is the same in the graph and the App view; the App page (and No app yet) have no panels beside them: the bar's
     // tools are Results there, and the open panel comes back with the graph (apps/window_view.h).
     readonly property bool sidePanelsVisible: sidePanelsWanted && !App.windowView.page
     onSidePanelsVisibleChanged: syncSidePanel()

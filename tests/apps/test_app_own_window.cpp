@@ -266,6 +266,15 @@ private slots:
         QTRY_VERIFY(app.window->findChild<QObject *>("appsDialog"));
         QTRY_VERIFY(app.window->findChild<QObject *>("appsDialog")->property("visible").toBool());
         QTRY_COMPARE(rig.shelf.apps().size(), 2);
+        // No Templates window and no blank graph here: neither chip is shown, and Tab goes round the search and the cards.
+        QQuickItem *search = nullptr;
+        QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
+        QVERIFY(!find(app.window, "appsDialogBrowse"));
+        QVERIFY(!find(app.window, "appsStartBlank"));
+        QTest::keyClick(app.window, Qt::Key_Backtab);
+        QTRY_VERIFY(find(app.window, "appShelfGrid")->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Tab);
+        QTRY_VERIFY(search->hasActiveFocus());
         QVERIFY(rig.shelf.choose("second"));
         QTRY_COMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("Second app"));
         QCOMPARE(app.window->title(), QStringLiteral("Second app"));

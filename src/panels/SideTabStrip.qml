@@ -10,8 +10,8 @@ import "../menu"
 // This graph, the tools (Nodes, Models, Workflows; Results while the App is on screen), Settings at the foot. It is the same bar
 // in the graph and the App view.
 //
-// A row is a `panel` (a click opens it, a second closes it), an `action` (launches a command: Apps and Templates open their windows and are never lit; Results, Settings) or a `view`
-// (This app, This graph: exactly one is lit, the rows say which). A lit or open row has a bar at the edge it opens from, a wash and
+// A row is a `panel` (a click opens it, a second closes it), an `action` (launches a command: Apps and Templates open their windows and
+// are never lit; Results, Settings) or a `view` (This app, This graph: exactly one is lit, the rows say which). A lit or open row has a bar at the edge it opens from, a wash and
 // its accent: three signs, so colour is not the only one; the word is bold too. A dimmed row still works (This app on a plain graph
 // opens "No app yet"), and its tooltip says why it is dimmed; a row that is `enabled: false` (This app on an empty tab) is disabled, and its
 // tooltip still says why.

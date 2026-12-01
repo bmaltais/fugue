@@ -1,6 +1,6 @@
 // What reaches the document while a body covers the graph (apps/window_view.h), in the real window (offscreen): a file dropped on
 // No app yet, undo and redo (the keys, the Edit menu and the Canvas view's own), the graph the app would run, the builder's
-// pick, and a split and its way back. The window and its cases' tabs: window_body_window.h.
+// pick, a split and its way back, and a node sent to a graph no area shows. The window and its cases' tabs: window_body_window.h.
 
 #include <QBuffer>
 #include <QClipboard>
@@ -540,6 +540,61 @@ private slots:
         QTRY_VERIFY(find("noAppView"));
         QVERIFY(app().commands.trigger("run.cancel"));
         QTRY_VERIFY(!rig().runs.busy());
+    }
+    // --- a node sent to a graph no area shows ---
+
+    // A split in which no area shows the Graph: it is alive and hidden, and what a panel sends to it asks for an area first.
+    void splitWithNoGraph() {
+        split();
+        for (const int id : {1, 2})
+            if (app().workspace.viewOf(id) == "graph")
+                QVERIFY(app().workspace.showView(id, "app"));
+        QTRY_COMPARE(app().workspace.graphArea(), 0);
+        QTRY_VERIFY(row("nodes")); // the panels stay beside a split
+    }
+    // A node asked for in one tab and another tab shown before the graph was laid out: it is never the other tab's.
+    void aNodeSentToAHiddenGraphIsNeverAddedToAnotherTab() {
+        start(plainJson());
+        const int at = app().workflows.current();
+        start(plainJson());
+        splitWithNoGraph();
+        press("sideTab-nodes");
+        QTRY_VERIFY(find("nodeLibrary"));
+        const int before = nodes();
+        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/save-image")));
+        app().workflows.setProperty("current", at);
+        QTest::qWait(250); // the canvas settles in 60 ms
+        QCOMPARE(nodes(), before);
+        app().commands.run("view.reset-layout");
+    }
+    // A graph whose view was made for another size (its tab opened in its App view): the node lands in the middle of the view shown.
+    void aNodeSentToAGraphNeverLaidOutLandsInTheMiddleOfItsView() {
+        start(plainJson());
+        app().window->resize(1200, 760);
+        QTRY_COMPARE(app().window->width(), 1200);
+        start(appJson);
+        QTRY_VERIFY(find("appPage"));
+        app().window->resize(1500, 900); // while the canvas is hidden
+        QTRY_COMPARE(app().window->width(), 1500);
+        splitWithNoGraph();
+        press("sideTab-nodes");
+        QTRY_VERIFY(find("nodeLibrary"));
+        const int before = nodes();
+        const QStringList were = app().model.document().graph.nodes.keys();
+        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/save-image")));
+        QTRY_COMPARE(nodes(), before + 1);
+        QTest::qWait(200); // a view placed late (FugueCanvas, 60 ms) would move it away
+        QString added;
+        for (const QString &id : app().model.document().graph.nodes.keys())
+            if (!were.contains(id))
+                added = id;
+        QTRY_VERIFY(app().canvas->isVisible());
+        const QPointF middle = (QPointF(app().canvas->width() / 2, app().canvas->height() / 2) - app().pan()) / app().zoom();
+        const QPointF at = app().model.nodeRect(added).topLeft();
+        QVERIFY2((at - middle).manhattanLength() < 4, qPrintable(QString("%1,%2 is not %3,%4").arg(at.x()).arg(at.y()).arg(middle.x()).arg(middle.y())));
+        app().commands.run("view.reset-layout");
+        app().window->resize(1200, 760);
+        QTRY_COMPARE(app().window->width(), 1200);
     }
 };
 

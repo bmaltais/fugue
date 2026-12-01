@@ -624,8 +624,8 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // Fugue starts with nothing open: main.cpp opens the Apps window by itself, once, over the blank graph; with a file or a restored tab
-    // (a tab that is not pristine), or in an app's own window, it does not. Escape leaves the blank graph.
+    // Fugue starts with nothing open: main.cpp opens the Apps window by itself, once, over the blank graph (when: test_apps_at_start). Escape
+    // leaves the blank graph.
     void startingWithNothingOpenOpensTheAppsWindowOverTheBlankGraphAndEscapeLeavesIt() {
         QTemporaryDir root;
         makeApp(root.path(), "alpha-app", "Alpha app", false);
@@ -634,8 +634,6 @@ private slots:
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
-        QVERIFY(opensAppsAtStart(app.workflows, false));
-        QVERIFY(!opensAppsAtStart(app.workflows, true));
         QVERIFY(!find(app.window, "appShelfView")); // nothing opens before main.cpp asks, after the first frame
         QVERIFY(app.commands.run("app.show-all"));
         QTRY_VERIFY(find(app.window, "appCard-alpha-app"));
@@ -647,12 +645,6 @@ private slots:
         QVERIFY(app.workflows.currentIsPristine());
         qDeleteAll(app.engine.rootObjects());
     }
-    void aWindowWithAFileOpenDoesNotOpenTheAppsWindowAtStart() {
-        App app(load(R"({"fugue": 1, "graph": {"nodes": {"a": {"type": "fugue/text-encode", "version": "1.0.0", "inputs": {}}}}})"));
-        QVERIFY(app.open());
-        QVERIFY(!opensAppsAtStart(app.workflows, false));
-    }
-
     // The pictures of the Apps window (FUGUE_SHOT_DIR=<dir>, skipped otherwise), dark and light: a start with nothing open, the window over a
     // graph with nodes, and the Templates window opened from it with nothing of Apps behind.
     void picturesOfTheAppsWindow() {

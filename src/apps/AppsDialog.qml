@@ -14,6 +14,8 @@ Popup {
     id: dialog
     objectName: "appsDialog"
 
+    // An app's own window (AppPage): it has no Templates window to browse and no blank graph.
+    property bool standalone: false
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit
 
@@ -64,6 +66,7 @@ Popup {
     contentItem: AppShelfView {
         id: shelf
         look: dialog.look
+        standalone: dialog.standalone
         onCloseRequested: dialog.close()
         onChosen: id => App.appShelf.choose(id)
     }
