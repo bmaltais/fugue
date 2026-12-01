@@ -337,6 +337,7 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
             }
         refreshMissing(false);
     });
+    connect(m_canvas->widgets(), &WidgetEdit::notice, this, &Workflows::notify);
     m_canvas->widgets()->setDownloads(m_downloads); // the model picker's catalog downloads share the line (#134)
     // The cached cards (cachedTemplates) are read again, in the background, when what they say may have changed, and when a
     // download ended (its model is here now).

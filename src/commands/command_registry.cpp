@@ -243,6 +243,14 @@ bool CommandRegistry::actsOnGraph(const QString &id) const {
     return true;
 }
 
+bool CommandRegistry::panelKeeps(int key, int modifiers) const {
+    if (key == Qt::Key_Escape || key == Qt::Key_Delete || key == Qt::Key_Backspace)
+        return true;
+    const QString owner = ownerOfPress(key, modifiers);
+    return (actsOnGraph(owner) && !owner.startsWith(QLatin1String("view."))) || owner.startsWith(QLatin1String("canvas-view."))
+           || owner.startsWith(QLatin1String("canvas-layers."));
+}
+
 void CommandRegistry::setContextActive(const QString &context, bool active) {
     if (!kContexts.contains(context) || context == kContexts.first() || m_activeContexts.contains(context) == active)
         return;

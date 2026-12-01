@@ -11,7 +11,9 @@
 #include "canvas/canvas_model.h"
 #include "engine/file_hashes.h"
 #include "nodes/builtin.h"
+#include "commands/command_registry.h"
 #include "workflow/model_browser.h"
+#include "workflow/workflows.h"
 
 using namespace fugue;
 
@@ -63,12 +65,20 @@ struct Fixture {
     QTemporaryDir models, state;
     Registry registry;
     CanvasModel canvas{&registry};
+    CommandRegistry commands;
+    std::unique_ptr<Workflows> workflows;
     std::unique_ptr<ModelBrowser> browser;
 
     Fixture() {
         nodes::addBuiltinNodeTypes(registry);
         const Result<Document> empty = Document::fromJson(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject()}}}});
         canvas.setDocument(empty.value());
+        registerDefaultCommands(commands);
+        WorkflowLocations locations;
+        locations.recoveryDir = state.filePath("recovery");
+        locations.trustPath = state.filePath("trust.json");
+        locations.tabColorsPath = state.filePath("tab-colors.json");
+        workflows = std::make_unique<Workflows>(&canvas, &registry, &commands, locations);
         browser = std::make_unique<ModelBrowser>(&registry, &canvas);
         browser->setLibrary(ModelLibrary({models.path()}, &registry));
     }
@@ -315,6 +325,79 @@ private slots:
         QCOMPARE(f.value(node, "vae").value("name").toString(), QString("b.safetensors"));
     }
 
+    // A file still being read when its tab is left is set when the tab is shown again, on that tab's node alone (two tabs of one
+    // template have the same node ids), for a new node (in its own step) and for a row's pick.
+    void aTabLeftWhileTheFileIsReadGetsItOnTheReturn() {
+        Fixture f;
+        const QByteArray big(6 * 1024 * 1024, 't'), other(6 * 1024 * 1024, 'u');
+        write(f.at("diffusion_models/big.gguf"), big);
+        write(f.at("vae/other.safetensors"), other);
+        QVERIFY(f.read());
+        const char *text = R"({"fugue": 1, "graph": {"nodes": {"load": {"type": "fugue/load-models", "version": "1.0.0"}}}})";
+        QVERIFY(f.workflows->openText(QString::fromUtf8(text)));
+        const int first = f.workflows->current();
+        const int before = f.steps();
+        QCOMPARE(f.browser->add(f.key(kDiffusion, "diffusion_models/big.gguf"), 900, 0), QString());
+        const QString node = f.canvas.selectedIds().value(0);
+        QCOMPARE(f.browser->set(f.key("fugue/vae", "vae/other.safetensors"), "load", "vae"), QString());
+        QVERIFY(f.workflows->openText(QString::fromUtf8(text)));
+        QVERIFY(f.workflows->current() != first);
+        QTRY_VERIFY(!FileHashes(FileHashes::defaultPath()).known(f.at("diffusion_models/big.gguf")).isEmpty());
+        QTRY_VERIFY(!FileHashes(FileHashes::defaultPath()).known(f.at("vae/other.safetensors")).isEmpty());
+        QTest::qWait(50);
+        QVERIFY(f.value("load", "vae").isEmpty()); // the other tab's own node
+        f.workflows->setCurrent(first);
+        QTRY_COMPARE(f.value(node, "diffusion_model").value("hash").toString(), sha256(big));
+        QTRY_COMPARE(f.value("load", "vae").value("hash").toString(), sha256(other));
+        QCOMPARE(f.steps(), before + 2); // the node with its file, and the row
+        f.canvas.undo();
+        f.canvas.undo();
+        QVERIFY(!f.canvas.document().graph.nodes.contains(node));
+        f.canvas.redo();
+        QCOMPARE(f.value(node, "diffusion_model").value("hash").toString(), sha256(big));
+    }
+
+    // The loader grouped, or left for a level inside, while its file is read.
+    void aLoaderGroupedWhileItsFileIsReadIsSetInTheGroup() {
+        Fixture f;
+        const QByteArray bytes(6 * 1024 * 1024, 'h');
+        write(f.at("diffusion_models/h.gguf"), bytes);
+        QVERIFY(f.read());
+        const QString text = f.canvas.addNode("fugue/text", 900, 0);
+        QCOMPARE(f.browser->add(f.key(kDiffusion, "diffusion_models/h.gguf"), 0, 0), QString());
+        const QString node = f.canvas.selectedIds().value(0);
+        f.canvas.select({text, node});
+        const QString group = f.canvas.groups()->makeGroup();
+        QVERIFY2(!group.isEmpty(), qPrintable(f.canvas.groups()->problem()));
+        const int steps = f.steps();
+        const auto inGroup = [&] {
+            for (const GroupDefinition &definition : f.canvas.document().groups)
+                if (definition.nodes.contains(node))
+                    return definition.nodes.value(node).inputs.value("diffusion_model").toJson().toObject().value("hash").toString();
+            return QString();
+        };
+        QTRY_COMPARE(inGroup(), sha256(bytes));
+        QCOMPARE(f.steps(), steps);
+        f.canvas.undo(); // the grouping
+        QCOMPARE(f.value(node, "diffusion_model").value("hash").toString(), sha256(bytes));
+        f.canvas.redo();
+        QCOMPARE(inGroup(), sha256(bytes));
+    }
+
+    void aLoaderDeletedWhileItsFileIsReadIsSaid() {
+        Fixture f;
+        write(f.at("diffusion_models/d.gguf"), QByteArray(6 * 1024 * 1024, 'd'));
+        QVERIFY(f.read());
+        QCOMPARE(f.browser->add(f.key(kDiffusion, "diffusion_models/d.gguf"), 0, 0), QString());
+        QSignalSpy said(f.canvas.widgets(), &WidgetEdit::notice);
+        f.canvas.deleteSelection();
+        QVERIFY(f.canvas.document().graph.nodes.isEmpty());
+        QTRY_COMPARE(said.size(), 1);
+        QCOMPARE(f.workflows->notice(), said.first().first().toString());
+        f.canvas.undo();
+        QVERIFY(!f.value(f.only(), "diffusion_model").isEmpty()); // brought back, it has its file
+    }
+
     // Inside a group the node and its value are the definition's.
     void aFileAddedInsideAGroupIsSetThere() {
         Fixture f;
@@ -388,6 +471,58 @@ private slots:
         f.canvas.connectPorts(from, "model", to, "model");
         const QString key = f.key("fugue/model", "checkpoints/sdxl.safetensors");
         QCOMPARE(f.browser->set(key, to, "model"), QString("Model is linked; take the link out to pick a model."));
+    }
+
+    // What the picker allows, the panel does too.
+    void aFileTheEngineCannotLoadIsTakenWithAWarningWhereverItIsPut() {
+        Fixture f;
+        // A Nunchaku (SVDQuant) file: stable-diffusion.cpp cannot load it.
+        const QByteArray header = R"({"blocks.0.attn.qweight": {"dtype": "F16", "shape": [16, 16], "data_offsets": [0, 0]},
+                                      "blocks.0.attn.proj_down": {"dtype": "F16", "shape": [16, 16], "data_offsets": [0, 0]}})";
+        QByteArray bytes;
+        for (int i = 0; i < 8; ++i)
+            bytes.append(char((quint64(header.size()) >> (8 * i)) & 0xff));
+        const QString path = write(f.at("diffusion_models/flux1-svdq.safetensors"), bytes + header);
+        const std::optional<ModelShape> shape = ModelShapes::shared().of(path); // as a picker read it before
+        QVERIFY(shape && !shape->unloadable.isEmpty());
+        QVERIFY(f.read());
+        const QString key = f.key(kDiffusion, "diffusion_models/flux1-svdq.safetensors");
+        QTRY_VERIFY(f.browser->details(key).value("note").toString().contains(shape->unloadable));
+        const QString node = f.canvas.addNode("fugue/load-models", 0, 0);
+        const QPointF row = f.canvas.inputRowRect(node, "diffusion_model").center();
+        QCOMPARE(f.browser->dropAt(key, row.x(), row.y()).value("does").toString(), QString("set"));
+        QVERIFY(f.browser->dropAt(key, row.x(), row.y()).value("text").toString().contains(shape->unloadable));
+        QVERIFY(f.browser->drop(key, row.x(), row.y()).contains(shape->unloadable)); // set, and said
+        QTRY_COMPARE(f.value(node, "diffusion_model").value("name").toString(), QString("flux1-svdq.safetensors"));
+        QVERIFY(f.browser->add(key, 900, 0).contains(shape->unloadable));
+        QCOMPARE(f.canvas.document().graph.nodes.size(), 2);
+        f.canvas.select({node});
+        QVERIFY(!f.browser->targets(key).isEmpty());
+    }
+
+    void aHeadingIsNotClosedBehindASearch() {
+        Fixture f;
+        write(f.at("vae/a.safetensors"));
+        QVERIFY(f.read());
+        f.browser->setQuery("a");
+        f.browser->toggle("kind:fugue/vae");
+        f.browser->setQuery("");
+        QCOMPARE(labels(f.browser->rows()->rows()), (QStringList{"# VAE", "a"}));
+    }
+
+    void aLoaderThatCannotBeMadeIsSaid() {
+        Fixture f;
+        write(f.at("vae/a.safetensors"));
+        QVERIFY(f.read());
+        Registry none; // the canvas's types went (a pack removed) since the row was made
+        CanvasModel canvas(&none);
+        ModelBrowser browser(&f.registry, &canvas);
+        browser.setLibrary(ModelLibrary({f.models.path()}, &f.registry));
+        browser.setActive(true);
+        QTRY_VERIFY(browser.known());
+        QVERIFY(!browser.add(f.key("fugue/vae", "vae/a.safetensors"), 0, 0).isEmpty());
+        QVERIFY(canvas.document().graph.nodes.isEmpty());
+        QCOMPARE(canvas.undoStack()->count(), 0);
     }
 
     void aFileGoneSinceTheReadIsSaidAndNothingIsMade() {

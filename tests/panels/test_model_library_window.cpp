@@ -189,6 +189,135 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // Escape is the drag's, then the panel's: never Leave group's or Cancel run's.
+    void escapeEndsTheDragAndNothingElse() {
+        Library library;
+        QVERIFY(library.open());
+        App &app = library.app;
+        int cancelled = 0;
+        app.commands.setHandler("run.cancel", [&cancelled] { ++cancelled; });
+        const QString klein = library.key("fugue/diffusion-model", "diffusion_models/flux-2-klein-9b-Q8_0.gguf");
+        const QPoint spot = app.canvas->mapToScene(QPointF(120, 300)).toPoint();
+        const auto dragAndEscape = [&] {
+            library.drag(library.rowPoint(klein), spot, false);
+            app.key(Qt::Key_Escape);
+            QTest::mouseRelease(app.window, Qt::LeftButton, {}, spot);
+        };
+        app.commands.setContextActive("run", true);
+        dragAndEscape();
+        QCOMPARE(cancelled, 0);
+        QVERIFY(app.model.document().graph.nodes.isEmpty());
+        app.commands.setContextActive("run", false);
+
+        const QString a = app.model.addNode("fugue/text", 0, 0), b = app.model.addNode("fugue/text", 400, 0);
+        app.model.select({a, b});
+        const QString group = app.model.groups()->makeGroup();
+        QVERIFY(app.model.groups()->enterGroup(group));
+        const QString scope = app.model.scopePath();
+        QVERIFY(!scope.isEmpty());
+        dragAndEscape();
+        QCOMPARE(app.model.scopePath(), scope);
+        QCOMPARE(app.model.scopeDocument().graph.nodes.size(), 2);
+        // In the list and in the field it closes the panel.
+        app.commands.setContextActive("run", true);
+        library.list()->forceActiveFocus();
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!library.named("modelLibrary"));
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_M);
+        QTRY_VERIFY(library.named("modelLibrarySearchInput") && library.named("modelLibrarySearchInput")->hasActiveFocus());
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!library.named("modelLibrary"));
+        QCOMPARE(app.model.scopePath(), scope);
+        QCOMPARE(cancelled, 0);
+    }
+
+    // A double click adds the row pressed, wherever it is: choosing it moves nothing under the pointer.
+    void aDoubleClickOnTheLowestRowAddsIt() {
+        Library library;
+        for (int i = 0; i < 40; ++i)
+            QVERIFY(write(library.models.filePath(QStringLiteral("vae/more-%1.safetensors").arg(i))));
+        QVERIFY(library.open());
+        App &app = library.app;
+        QList<QUrl> opened;
+        app.mediaLibrary.setOpenUrl([&opened](const QUrl &url) { opened << url; });
+        app.window->grabWindow();
+        QQuickItem *list = library.list();
+        // Every few px down the list, its last and partly hidden row too.
+        for (qreal y = list->height() - 3; y > list->height() - 120; y -= 20) {
+            library.named("modelLibrary")->setProperty("currentKey", QString());
+            list->setProperty("currentIndex", -1);
+            app.window->grabWindow();
+            const QPoint at = list->mapToScene(QPointF(80, y)).toPoint();
+            int index = -1;
+            const QPointF content = list->property("contentItem").value<QQuickItem *>()->mapFromScene(at);
+            QMetaObject::invokeMethod(list, "indexAt", Q_RETURN_ARG(int, index), Q_ARG(double, content.x()), Q_ARG(double, content.y()));
+            const QVariantMap row = app.modelBrowser.rowAt(index);
+            if (row.isEmpty() || row.value("group").toBool())
+                continue;
+            const qsizetype nodes = app.model.document().graph.nodes.size();
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, at);
+            app.window->grabWindow(); // the layout the first click asks for
+            QTest::mouseDClick(app.window, Qt::LeftButton, {}, at);
+            QCOMPARE(library.current(), row.value("key").toString());
+            QCOMPARE(app.model.document().graph.nodes.size(), nodes + 1);
+            QVERIFY(opened.isEmpty());
+        }
+    }
+
+    // The keys that edit the Graph's selection stay with the panel that has the focus.
+    void theGraphsEditingKeysStopAtThePanel() {
+        Library library;
+        QVERIFY(library.open());
+        App &app = library.app;
+        const QString node = app.model.addNode("fugue/text", 0, 0);
+        const auto press = [&](QQuickItem *focus) {
+            focus->forceActiveFocus();
+            QVERIFY(focus->hasActiveFocus());
+            app.model.select({node});
+            const int steps = app.model.undoStack()->count();
+            app.key(Qt::Key_Delete);
+            app.key(Qt::Key_Backspace);
+            app.key(Qt::Key_X, Qt::ControlModifier);
+            app.key(Qt::Key_D, Qt::ControlModifier);
+            app.key(Qt::Key_B, Qt::ControlModifier);
+            app.key(Qt::Key_M, Qt::ControlModifier);
+            app.key(Qt::Key_P);
+            QTest::keyClick(app.window, Qt::Key_Delete, Qt::KeypadModifier);
+            QCOMPARE(app.model.undoStack()->count(), steps);
+            QCOMPARE(app.model.document().graph.nodes.size(), 1);
+        };
+        press(library.list());
+        press(library.named("modelLibraryRefresh"));
+        // Undo is the document's, whatever has the focus.
+        library.list()->forceActiveFocus();
+        app.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(app.model.document().graph.nodes.isEmpty());
+        app.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(app.model.document().graph.nodes.size(), 1);
+        // Tab walks the panel: it does not open node search.
+        app.key(Qt::Key_Tab);
+        QVERIFY(!app.model.search()->active());
+        for (const char *panel : {"panel.nodes", "panel.workflows"}) {
+            app.commands.run(panel);
+            QTRY_VERIFY(library.named(panel == QByteArrayView("panel.nodes") ? "nodeLibraryList" : "workflowsList"));
+            press(library.named(panel == QByteArrayView("panel.nodes") ? "nodeLibraryList" : "workflowsList"));
+        }
+    }
+
+    void theButtonsStayInTheNarrowestPanel() {
+        Library library;
+        QVERIFY(library.open());
+        library.app.sidePanels.setWidth(fugue::SidePanels::kMinWidth);
+        QTest::mouseClick(library.app.window, Qt::LeftButton, {}, library.rowPoint(library.key("fugue/vae", "vae/ae.safetensors")));
+        library.app.window->grabWindow();
+        QQuickItem *panel = library.named("modelLibrary");
+        for (const char *name : {"modelLibraryAdd", "modelLibraryOpenFolder"}) {
+            const QRectF at = library.named(name)->mapRectToItem(panel, QRectF(0, 0, library.named(name)->width(), library.named(name)->height()));
+            QVERIFY2(at.left() >= 0 && at.right() <= panel->width() && at.bottom() <= panel->height(), name);
+        }
+    }
+
     void openFolderOpensTheFilesFolderAndANameIsNeverRichText() {
         Library library;
         QVERIFY(library.open());
@@ -256,6 +385,10 @@ private slots:
         QTest::mouseClick(app.window, Qt::RightButton, {}, library.rowPoint(library.key("fugue/vae", "vae/ae.safetensors")));
         QTest::qWait(300);
         test_support::grab(app.window).save(name + "-menu.png");
+        app.key(Qt::Key_Escape);
+        app.sidePanels.setWidth(fugue::SidePanels::kMinWidth);
+        QTest::qWait(200);
+        test_support::grab(app.window).save(name + "-narrow.png");
     }
 };
 

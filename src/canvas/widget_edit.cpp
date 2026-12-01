@@ -125,9 +125,12 @@ WidgetEdit::WidgetEdit(const Registry *registry, CanvasModel *canvas, QObject *p
     connect(canvas, &CanvasModel::documentReplaced, this, [this] {
         if (m_picks.isEmpty())
             return;
-        m_picks.clear();
+        // Those of the document that went. A tab left keeps its picks with its undo stack (Workflows), which is this one again once the
+        // tab is shown: they are stored then, when the document and its stack are both in place.
+        m_picks.removeIf([this](const Pick &pick) { return !pick.tab || pick.tab == m_canvas->undoStack(); });
         ++m_hashRevision;
         emit hashingChanged();
+        QMetaObject::invokeMethod(this, &WidgetEdit::storePicks, Qt::QueuedConnection);
     });
     connect(canvas, &CanvasModel::scopeChanged, this, [this] {
         storePicks();
@@ -1474,23 +1477,24 @@ QString WidgetEdit::setDiskModel(const QString &node, const QString &input, cons
     });
     if (file == files.end())
         return tr("%1 is not a model file of this kind in the model folders.").arg(QFileInfo(path).fileName());
-    return putFile(node, input, *file, false);
+    return putFile(node, input, *file);
 }
 
 // The file as the input's value: at once when its hash is remembered, else once it has been read.
-QString WidgetEdit::putFile(const QString &node, const QString &input, const Model &file, bool ofNewNode) {
+QString WidgetEdit::putFile(const QString &node, const QString &input, const Model &file, const QString &newNodeType) {
     const QString type = target(node, input).spec->type.type.toString();
     if (const QString known = hashes().known(file.path); !known.isEmpty())
         return setValue(node, input, diskHandle(type, file.name, known).toVariantMap());
     dropPick(node, input);
     Pick pick;
+    pick.tab = m_canvas->undoStack();
     pick.scope = m_canvas->scopePath();
     pick.node = node;
     pick.input = input;
     pick.path = file.path;
     pick.resource = type;
     pick.name = file.name;
-    pick.ofNewNode = ofNewNode;
+    pick.newNodeType = newNodeType;
     m_picks.append(pick);
     startHashing(file.path);
     ++m_hashRevision;
@@ -1503,7 +1507,7 @@ QString WidgetEdit::setListedFile(const QString &node, const QString &input, con
         return problem;
     if (!QFileInfo(file.path).isFile())
         return tr("%1 is not there any more.").arg(modelDisplayName(file.name));
-    return putFile(node, input, file, false);
+    return putFile(node, input, file);
 }
 
 QString WidgetEdit::fileRefusal(const QString &node, const QString &input, const QString &type, const Model &file) const {
@@ -1519,9 +1523,6 @@ QString WidgetEdit::fileRefusal(const QString &node, const QString &input, const
         return problem;
     if (m_canvas->m_document.graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link)
         return tr("%1 is linked; take the link out to pick a model.").arg(label(*t.spec));
-    std::optional<ModelShape> shape;
-    if (m_shapes->known(file.path, &shape) && shape && !shape->unloadable.isEmpty())
-        return tr("Can't load: %1").arg(shape->unloadable);
     return {};
 }
 
@@ -1541,7 +1542,7 @@ QString WidgetEdit::addFileNode(const QString &nodeType, const QString &input, c
     const QString id = m_canvas->addNode(nodeType, x, y);
     if (!id.isEmpty()) {
         if (target(id, input).widget == QLatin1String("model"))
-            putFile(id, input, file, true);
+            putFile(id, input, file, nodeType);
         m_canvas->select({id});
     }
     m_canvas->endEdit(QCoreApplication::translate("CanvasModel", "Add node"));
@@ -1550,22 +1551,28 @@ QString WidgetEdit::addFileNode(const QString &nodeType, const QString &input, c
 
 void WidgetEdit::storeInNewNode(const Pick &pick) {
     const InputValue value = InputValue::fromJson(diskHandle(pick.resource, pick.name, pick.hash));
-    const QString type = m_canvas->m_document.graph.nodes.value(pick.node).type;
-    const QString group = m_canvas->scopeGroup();
     m_canvas->finishGestures(); // an edit still open keeps the document it began from, which no rewrite reaches
-    m_canvas->rewriteDocuments([&](Document &document) {
-        const auto put = [&](Nodes &nodes) {
-            // The node may be another by now (an id is not used twice, its type can change), or given a value since.
-            if (const auto node = nodes.find(pick.node); node != nodes.end() && (type.isEmpty() || node->type == type)
-                                                         && node->inputs.value(pick.input).isEmpty())
-                node->inputs.insert(pick.input, value);
+    // Wherever the node is by now: grouped, on a level above the one shown, in the undo steps before that.
+    const auto nodesOf = [&pick](Document &document) {
+        QList<Node *> found;
+        const auto take = [&](Nodes &nodes) {
+            if (const auto node = nodes.find(pick.node); node != nodes.end() && node->type == pick.newNodeType)
+                found.append(&*node);
         };
-        if (pick.scope.isEmpty())
-            put(document.graph.nodes);
-        else if (document.groups.contains(group))
-            put(document.groups[group].nodes);
+        take(document.graph.nodes);
+        for (GroupDefinition &group : document.groups)
+            take(group.nodes);
+        return found;
+    };
+    m_canvas->rewriteDocuments([&](Document &document) {
+        for (Node *node : nodesOf(document))
+            if (node->inputs.value(pick.input).isEmpty()) // a value given since stays
+                node->inputs.insert(pick.input, value);
     });
     m_canvas->contentChanged();
+    Document now = m_canvas->document();
+    if (nodesOf(now).isEmpty() && !m_canvas->canRedo()) // gone, and not by an undo that a redo takes back
+        emit notice(tr("The node for %1 is gone, so it was not set. The file is read: add it again and it is set at once.").arg(modelDisplayName(pick.name)));
 }
 
 QVariantList WidgetEdit::onDiskOffers(const QString &node) {
@@ -1649,7 +1656,7 @@ QString WidgetEdit::downloadCatalogModel(const QString &node, const QString &inp
             targets.append(beside.value());
         }
     }
-    m_downloading.append(Download{m_canvas->scopePath(), node, input, planned->path, model->resource, model->file,
+    m_downloading.append(Download{m_canvas->undoStack(), m_canvas->scopePath(), node, input, planned->path, model->resource, model->file,
                                   QStringLiteral("sha256:") + model->sha256});
     m_downloads->add(targets, QStringLiteral("pick"));
     return {};
@@ -1662,6 +1669,7 @@ void WidgetEdit::downloadsFinished() {
         if (!QFileInfo::exists(download.path) || hashes().known(download.path) != download.hash)
             continue;
         Pick pick;
+        pick.tab = download.tab;
         pick.scope = download.scope;
         pick.node = download.node;
         pick.input = download.input;
@@ -1711,32 +1719,33 @@ void WidgetEdit::hashed(const QString &path, const QString &hash) {
     emit hashingChanged();
 }
 
+bool WidgetEdit::isHere(const Pick &pick) const {
+    return pick.tab && pick.tab == m_canvas->undoStack() && (!pick.newNodeType.isEmpty() || pick.scope == m_canvas->scopePath());
+}
+
 void WidgetEdit::storePicks() {
-    const QString scope = m_canvas->scopePath();
     QList<Pick> ready;
     for (qsizetype i = m_picks.size() - 1; i >= 0; --i)
-        if (m_picks.at(i).scope == scope && !m_picks.at(i).hash.isEmpty())
+        if (isHere(m_picks.at(i)) && !m_picks.at(i).hash.isEmpty())
             ready.prepend(m_picks.takeAt(i));
     // Written only while the node still has the input: it may be gone by now.
     for (const Pick &pick : std::as_const(ready))
-        if (pick.ofNewNode)
+        if (!pick.newNodeType.isEmpty())
             storeInNewNode(pick);
         else if (target(pick.node, pick.input).widget == QLatin1String("model"))
             setValue(pick.node, pick.input, diskHandle(pick.resource, pick.name, pick.hash).toVariantMap());
 }
 
 const WidgetEdit::Pick *WidgetEdit::pickFor(const QString &node, const QString &input) const {
-    const QString scope = m_canvas->scopePath();
     for (const Pick &pick : m_picks)
-        if (pick.scope == scope && pick.node == node && pick.input == input)
+        if (isHere(pick) && pick.node == node && pick.input == input)
             return &pick;
     return nullptr;
 }
 
 bool WidgetEdit::dropPick(const QString &node, const QString &input) {
-    const QString scope = m_canvas->scopePath();
     return m_picks.removeIf([&](const Pick &pick) {
-        return pick.scope == scope && pick.node == node && pick.input == input;
+        return isHere(pick) && pick.node == node && pick.input == input;
     }) > 0;
 }
 

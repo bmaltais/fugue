@@ -163,9 +163,10 @@ public:
     // .gguf); false when `type` is not a resource type here.
     bool takesFile(const PortType &type, const QString &fileName) const;
 
-    // Asked between the folders of a walk (list()): true ends it there with what was found, which is not kept. For a worker that must
+    // Asked at each entry of a walk (list(), each a stat): true ends it there with what was found, which is not kept. For a worker that must
     // not hold the quit on a slow disk.
     void setStop(std::function<bool()> stop) { m_stop = std::move(stop); }
+    bool stopped() const { return m_stop && m_stop(); }
 
     // The model files of `type`, in folder order, each folder's sorted by name. A file reached
     // twice (a link, two roots that overlap) is listed once, where it was first found.

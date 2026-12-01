@@ -63,7 +63,7 @@ struct BrowserFile {
     QString family;   // empty: none known, and it is filed under its kind
     bool recommended = false;
     QString why;      // why it is Recommended
-    QString note;     // the engine does not recognise it
+    QString note;     // the engine does not recognise it, or cannot load it: a warning, the file can be put anywhere its kind goes
     QStringList templates; // titles of the templates that name it
     QStringList standsIn;  // titles of those that would run with it in place of a missing file
     QString key() const { return type + QLatin1Char('\n') + model.path; }
@@ -178,7 +178,7 @@ public:
     Q_INVOKABLE void refresh();
     // The folders, the templates or the node types may have changed: read again soon when open, else as it opens.
     void changed();
-    Q_INVOKABLE void toggle(const QString &group); // opens or closes a group
+    Q_INVOKABLE void toggle(const QString &group); // opens or closes a group; a search has them all open
     Q_INVOKABLE int indexOf(const QString &key) const; // a row's, -1 when it is not shown
     // The row as a map {group, key, open}, empty past the ends.
     Q_INVOKABLE QVariantMap rowAt(int index) const;
@@ -187,11 +187,11 @@ public:
     // makes, or empty), templates, standsIn}. Empty for a group or an unknown key.
     Q_INVOKABLE QVariantMap details(const QString &key) const;
 
-    // A loader set to the file at the world point, one undo step; returns why not, or empty.
+    // add, drop and set return what to say: why nothing was done, a warning about what was (a file the engine cannot load), or empty.
+    // A loader set to the file at the world point, one undo step.
     Q_INVOKABLE QString add(const QString &key, qreal x, qreal y);
     // What letting go at the world point would do: {does: "add", "set" or "refuse", text}.
     Q_INVOKABLE QVariantMap dropAt(const QString &key, qreal x, qreal y) const;
-    // Does it; returns why not, or empty.
     Q_INVOKABLE QString drop(const QString &key, qreal x, qreal y);
     // The model rows of the selected node that take the file, {node, input, text} ("Set Diffusion model on Load Models"): the keys'
     // way to drop on a row.

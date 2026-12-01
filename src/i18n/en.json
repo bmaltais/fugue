@@ -2930,8 +2930,11 @@
   "Used by %1": "Used by %1",
   "No template uses it": "No template uses it",
   "Stands in for a missing file in %1": "Stands in for a missing file in %1",
-  "A node set to this file, in the middle of the view (Enter)": "A node set to this file, in the middle of the view (Enter)",
   "%1 takes %2 files, and %3 is not one (%4).": "%1 takes %2 files, and %3 is not one (%4).",
   "Model library": "Model library",
-  "Toggle the model library": "Toggle the model library"
+  "Toggle the model library": "Toggle the model library",
+  "Add %1, set to this file (Enter)": "Add %1, set to this file (Enter)",
+  "%1 could not be added here.": "%1 could not be added here.",
+  "The node for %1 is gone, so it was not set. The file is read: add it again and it is set at once.": "The node for %1 is gone, so it was not set. The file is read: add it again and it is set at once.",
+  "Choose a file to see its size, its folder and the templates that use it.": "Choose a file to see its size, its folder and the templates that use it."
 }

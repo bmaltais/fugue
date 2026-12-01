@@ -151,6 +151,8 @@ QJsonObject diskHandle(const QString &resource, const QString &name, const QStri
 QList<ListedModel> listDiskModels(const ModelLibrary &library, const PortType &type, FileHashes &hashes) {
     QList<ListedModel> out;
     for (const ModelFile &file : library.list(type)) {
+        if (library.stopped())
+            break;
         ListedModel entry;
         entry.name = file.name;
         entry.handle = diskHandle(type.toString(), file.name, hashes.known(file.path));

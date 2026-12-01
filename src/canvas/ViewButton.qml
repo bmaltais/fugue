@@ -118,6 +118,7 @@ Rectangle {
             visible: button.text !== ""
             anchors.verticalCenter: parent.verticalCenter
             text: button.text
+            textFormat: Text.PlainText // a label can carry a name that is not Fugue's
             color: button.ink
             font.pixelSize: button.dialogRow ? button.look.textSize : button.look.labelSize
             font.weight: button.dialogRow ? Font.Medium : Font.Normal

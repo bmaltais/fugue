@@ -646,8 +646,8 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   `text`, indented 3u a level and 4.5u past its category's chevron. Dragging a node shows a chip with its name
   (`popup`, 1 px `accent` edge, 92% opaque) at the pointer. The model library (#444): the same field and rows, a family's heading as a category (count and size in
   caption `label` at the right); a file is 9u, its name (cut in the middle) and size, under them **Recommended** in `accent` DemiBold, the kind, the template count and the format in
-  caption `label`; the current file is on `selected-row`, its details under a hairline in caption `label` (the whole name DemiBold in `text`, scrolled past two fifths of the
-  panel), then two `ViewButton`s; the drag's chip has a second line, what the drop does, with an `error` edge and ink when it is refused. The workflows panel: caption DemiBold headings "Open"
+  caption `label`; the current file is on `selected-row`, its details under a hairline in caption `label` (the whole name DemiBold in `text`, in a quarter of the panel's height,
+  scrolled past it, the same for every file), then two `ViewButton`s; the drag's chip has a second line, what the drop does, with an `error` edge and ink when it is refused. The workflows panel: caption DemiBold headings "Open"
   and "Recent" in `label`; an open workflow's row is 8u: a 2 px bar in its tab color, the name (bold while it is the
   shown tab, on `well`), a 1.5u `accent` dot when unsaved, and a 7u wide `x` button; a recent file's row is 8u: the
   name, and under it the folder in caption `label`.

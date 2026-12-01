@@ -4598,17 +4598,19 @@ and the window keeps its item budget.
   and the details), the size, **Recommended** on the file the rule picks (2.5), the kind, how many templates use it and the format. The search takes every word
   anywhere in the name, the family, the kind, the format or the titles of those templates. Under the list, **the current
   file**: its whole name, family, kind, size, why it is Recommended, the engine's note on one it does not recognise, the templates, the
-  folder, and *Add <loader>* and *Open folder* (the desktop's file manager).
+  folder, and *Add* and *Open folder* (the desktop's file manager).
   *Templates*: each model a template names is resolved as its readiness resolves it (`ModelLibrary::resolve`, remembered hashes only: the file of that
   hash, else the one of its name whose hash is not known), from the templates the catalog last read; a file that stands in for a missing one (`findOnDisk`) says so.
   *A drag onto the graph* (or a double click, Enter, Add: the middle of the view) adds the **loader** set to the file, one undo step: the installed node type that needs the
   fewest other inputs, one whose inputs are all models before another (Load Models, Apply LoRA, Load Upscale Model), and of its inputs of
   that kind the one the file's name says (`clip_l`, `high_noise`). A checkpoint makes Apply LoRAs, which hands it on as it is: Load Models
   needs a diffusion model beside one. A file not hashed yet is hashed as a pick is (the row shows the progress), and its handle joins the step that added
-  the node. *A drag onto a node's model row* sets it (one step); on the rest of the node, its row the file is for. It is **refused, with the
-  reason** at the pointer and on the notice line, on a row of another kind, a linked row, one set on the group, a node with no row for it, or
-  when the file's header, if it was read, says the engine cannot load it. A file of the right kind that does not fit the node's diffusion model is set, as in the picker;
-  the check says what is wrong. Escape ends the drag. *Keys*: Down from the field to the list; the arrows, Page Up and Down, Home and End; Left and Right close and open
+  the node, also when the tab was left and shown again or the node was grouped meanwhile; a node gone by then is said on the notice line. A row's pick waits for its tab the same way. *A drag onto a node's model row* sets it (one step); on the rest of the node, its row the file is for. It is **refused, with the
+  reason** at the pointer and on the notice line, on a row of another kind, a linked row, one set on the group or a node with no row for it. A file the engine
+  cannot load (its header was read) is taken with a warning, as the picker allows it; a file of the right kind that does not fit the node's diffusion model is set, as in the picker;
+  the check says what is wrong. Escape ends the drag, else closes the panel.
+  **A side panel keeps** Escape, Delete, Backspace and the keys that edit the Graph's selection, or the Canvas view's, from the window while it has the focus
+  (`CommandRegistry::panelKeeps`, every side panel; Tab walks the panel); undo, Run, the panels' and the view's keys stay the window's. *Keys*: Down from the field to the list; the arrows, Page Up and Down, Home and End; Left and Right close and open
   a family; Enter adds; the Menu key or Shift+F10 opens the menu, which also sets a row of the selected node (the drop's other way).
   The folders, the template match and the headers are read **on a worker thread**: the files come first, the marks and stand-ins as they are known, and what was read
   last shows meanwhile. It is read when the panel opens, on the refresh button, and while it is open after a download, a change of the model folders,

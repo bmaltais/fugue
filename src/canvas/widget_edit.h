@@ -57,6 +57,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
+#include <QPointer>
 #include <QString>
 #include <QVariant>
 #include <QVariantList>
@@ -264,7 +265,7 @@ public:
     // The same for a file already listed (listDiskModels: the model library panel), so no folder is walked here.
     QString setListedFile(const QString &node, const QString &input, const Model &file);
     // Why a listed file of resource type `type` cannot go in the input, in one sentence; empty when it can: the input takes another
-    // kind of file, is linked or set on the group, or the file is known to be one the engine cannot load. Reads no file.
+    // kind of file, is linked or set on the group. A file the engine cannot load is taken, as in the picker. Asks nothing of the disk.
     QString fileRefusal(const QString &node, const QString &input, const QString &type, const Model &file) const;
     // The model inputs a node's face shows, in row order.
     struct ModelInput {
@@ -356,6 +357,8 @@ signals:
     void canvasesChanged();
     void graphChanged();
     void modelsChanged();
+    // A line for the window's notice: a file that was read and has no node to go in any more.
+    void notice(const QString &text);
     void hashingChanged();
     // A session ended without finish() or cancel(): another edit began, or the document was
     // replaced. The field closes.
@@ -403,6 +406,7 @@ private:
 
     // The files being fetched for an input: stored once they have arrived (downloadsFinished).
     struct Download {
+        QPointer<QUndoStack> tab;
         QString scope, node, input, path, resource, name, hash;
     };
     void downloadsFinished();
@@ -443,15 +447,18 @@ private:
     QStringList providerNodesUsing(const QString &node) const;
     // A file picked for an input and being hashed.
     struct Pick {
+        QPointer<QUndoStack> tab; // the undo stack of the document it was picked in: a tab keeps its own (null: the tab was closed)
         QString scope; // CanvasModel::scopePath() when it was picked
         QString node, input;
         QString path, resource, name;
         QString hash;  // known, waiting for its level to be shown
         QString error; // it could not be read
         double progress = 0;
-        bool ofNewNode = false; // addFileNode's: the value belongs to the step that made the node
+        QString newNodeType; // addFileNode's: the value belongs to the step that made the node, of this type; empty for a pick in a row
     };
-    QString putFile(const QString &node, const QString &input, const Model &file, bool ofNewNode);
+    QString putFile(const QString &node, const QString &input, const Model &file, const QString &newNodeType = {});
+    // The pick is for what is shown now: its tab, and for a pick in a row its level.
+    bool isHere(const Pick &pick) const;
     // Puts the pick's handle where the undo steps made its node too, as no step of its own.
     void storeInNewNode(const Pick &pick);
     QList<Pick> m_picks;

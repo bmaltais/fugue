@@ -178,13 +178,8 @@ Item {
         Keys.onReturnPressed: root.addCurrent()
         Keys.onEnterPressed: root.addCurrent()
         Keys.onEscapePressed: root.closeRequested()
-        // Delete on a library group's row asks to delete it; the window's own Delete (the selected
-        // nodes) is not taken while the row is not a library group.
+        // Delete on a library group's row asks to delete it, on another it does nothing (SidePanel keeps it from the Graph).
         Keys.onDeletePressed: root.askDelete(root.rows[currentIndex])
-        Keys.onShortcutOverride: event => {
-            if (event.key === Qt.Key_Delete && root.rows[currentIndex]?.library)
-                event.accepted = true
-        }
         Keys.onRightPressed: {
             const row = root.rows[currentIndex]
             if (row && row.category && !row.open)

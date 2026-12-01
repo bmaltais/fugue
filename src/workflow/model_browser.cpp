@@ -63,6 +63,11 @@ void takeRow(BrowserFile &file, const QVariantMap &row) {
     file.note = row.value("engineNote").toString();
 }
 
+// What is said when a file that does not run is put somewhere: it is taken, as in the picker.
+QString warningOf(const BrowserFile &file) {
+    return file.note.isEmpty() ? QString() : QStringLiteral("%1: %2").arg(file.title, file.note);
+}
+
 } // namespace
 
 void markFiles(QList<BrowserFile> &files, const QHash<QString, ModelMark> &marks) {
@@ -101,7 +106,7 @@ QList<BrowserFile> scanModels(BrowserScan &scan, const QHash<QString, ModelMark>
             BrowserFile file;
             file.model = model;
             file.type = type->type.toString();
-            file.kind = resourceKindLabel(*scan.types, file.type);
+            file.kind = sandbox::printable(resourceKindLabel(*scan.types, file.type));
             ofType.append(file);
         }
         markFiles(ofType, marks);
@@ -279,7 +284,7 @@ std::optional<FileLoader> loaderFor(const Registry &registry, const PortType &ty
     }
     if (!best)
         return std::nullopt;
-    return FileLoader{best->id, best->name, inputForFile(bestInputs, type, fileName)};
+    return FileLoader{best->id, sandbox::printable(best->name), inputForFile(bestInputs, type, fileName)};
 }
 
 // --- the rows ---------------------------------------------------------------------
@@ -436,9 +441,15 @@ void ModelBrowser::startScan() {
 void ModelBrowser::scanned(const BrowserScan &scan, QList<BrowserFile> files, int generation) {
     if (generation != m_scan)
         return;
+    QHash<QString, QString> notes;
+    for (const BrowserFile &file : std::as_const(m_files))
+        notes.insert(file.key(), file.note);
     m_files = std::move(files);
-    for (BrowserFile &file : m_files)
-        file.standsIn = m_standsIn.value(file.key()); // as known before, until the read below says
+    for (BrowserFile &file : m_files) { // as known before, until the read below says
+        file.standsIn = m_standsIn.value(file.key());
+        if (file.note.isEmpty())
+            file.note = notes.value(file.key());
+    }
     m_scanning = false;
     m_known = true;
     rebuild();
@@ -467,6 +478,12 @@ void ModelBrowser::mark(const BrowserScan &scan, int generation) {
             if (stop())
                 return {};
             markFiles(files, marks);
+            for (BrowserFile &file : files) {
+                // What the engine cannot load, for the headers read above or by a picker; none is read for this.
+                std::optional<ModelShape> shape;
+                if (ModelShapes::shared().known(file.model.path, &shape) && shape && !shape->unloadable.isEmpty())
+                    file.note = tr("Can't load: %1").arg(shape->unloadable);
+            }
             return [this, files, marks, generation] {
                 if (generation != m_scan)
                     return;
@@ -533,6 +550,8 @@ QString ModelBrowser::emptyText() const {
 }
 
 void ModelBrowser::toggle(const QString &group) {
+    if (!m_query.trimmed().isEmpty())
+        return;
     if (!m_closed.remove(group))
         m_closed.insert(group);
     rebuild();
@@ -594,24 +613,26 @@ QString ModelBrowser::add(const QString &key, qreal x, qreal y) {
         return tr("No installed node takes %1 files.").arg(file.kind);
     if (!QFileInfo(file.model.path).isFile())
         return tr("%1 is not there any more.").arg(file.title);
-    m_canvas->widgets()->addFileNode(loader->nodeType, loader->input, file.model, x, y);
-    return {};
+    if (m_canvas->widgets()->addFileNode(loader->nodeType, loader->input, file.model, x, y).isEmpty())
+        return tr("%1 could not be added here.").arg(loader->name);
+    return warningOf(file);
 }
 
 ModelBrowser::Drop ModelBrowser::dropFor(const BrowserFile &file, qreal x, qreal y) const {
     const QString node = m_canvas->nodeAt(x, y);
+    const auto withNote = [&file](const QString &text) { return file.note.isEmpty() ? text : text + QStringLiteral(" · ") + file.note; };
     const std::optional<PortType> type = PortType::parse(file.type);
     if (node.isEmpty()) {
         const std::optional<FileLoader> loader = type ? loaderFor(*m_registry, *type, file.model.name) : std::nullopt;
         if (!loader)
             return {Drop::Refuse, {}, {}, tr("No installed node takes %1 files.").arg(file.kind)};
-        return {Drop::Add, {}, {}, tr("Add %1").arg(loader->name)};
+        return {Drop::Add, {}, {}, withNote(tr("Add %1").arg(loader->name))};
     }
     const QString name = m_canvas->nodeName(node);
     const QList<WidgetEdit::ModelInput> inputs = m_canvas->widgets()->modelInputs(node);
     const auto setOn = [&](const WidgetEdit::ModelInput &input) {
         const QString why = m_canvas->widgets()->fileRefusal(node, input.name, file.type, file.model);
-        return why.isEmpty() ? Drop{Drop::Set, node, input.name, tr("Set %1 on %2").arg(input.label, name)} : Drop{Drop::Refuse, node, input.name, why};
+        return why.isEmpty() ? Drop{Drop::Set, node, input.name, withNote(tr("Set %1 on %2").arg(input.label, name))} : Drop{Drop::Refuse, node, input.name, why};
     };
     // The row under the pointer when it is a model's; else the node's row that the file is for.
     const QString row = m_canvas->inputRowAt(x, y).value("input").toString();
@@ -674,8 +695,9 @@ QString ModelBrowser::set(const QString &key, const QString &node, const QString
     const BrowserFile *file = find(key);
     if (!file)
         return tr("This file is not in the model library any more.");
-    const ListedModel model = file->model;
-    return sandbox::printable(m_canvas->widgets()->setListedFile(node, input, model));
+    const BrowserFile chosen = *file; // a copy: what follows an edit may read the library again
+    const QString problem = m_canvas->widgets()->setListedFile(node, input, chosen.model);
+    return problem.isEmpty() ? warningOf(chosen) : sandbox::printable(problem);
 }
 
 } // namespace fugue

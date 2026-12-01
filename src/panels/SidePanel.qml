@@ -54,6 +54,9 @@ Item {
     }
 
     Keys.onEscapePressed: panel.closeRequested()
+    // The Graph's editing keys, and Escape, do not reach the window's shortcuts from a panel: Delete on a list of files or of nodes must
+    // never delete the nodes selected behind it, nor Escape cancel a run or leave a group. What the content does not take does nothing.
+    Keys.onShortcutOverride: event => event.accepted = App.commands.panelKeeps(event.key, event.modifiers)
 
     KitPanel {
         id: card

@@ -122,6 +122,9 @@ public:
     // A Canvas view with the focus keeps these keys from the Graph behind it (Blender's rule: the keys are the focused
     // editor's).
     Q_INVOKABLE bool actsOnGraph(const QString &id) const;
+    // A press a docked panel with the focus keeps from the window (SidePanel.qml): Escape, which closes it, Delete and Backspace, and
+    // the keys that edit the Graph's selection or the Canvas view's behind it. The document's undo, Run, the panels' own keys and the view's stay the window's.
+    Q_INVOKABLE bool panelKeeps(int key, int modifiers) const;
 
     // `app` is always active. A ticket that owns a context turns it on and off (QML too: the Canvas view's layers
     // panel turns `canvas-layers` on while the pointer is over it, #226).

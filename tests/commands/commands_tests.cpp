@@ -342,6 +342,16 @@ private slots:
             QVERIFY2(registry.actsOnGraph(id), id);
         for (const char *id : {"app.quit", "edit.undo", "edit.redo", "panel.nodes", "view.focus-mode", "run.cancel", "nothing.here"})
             QVERIFY2(!registry.actsOnGraph(id), id);
+        // A side panel with the focus keeps Escape, Delete and the Graph's edits from the window; undo, the panels' keys, Run and the
+        // view's stay the window's.
+        QVERIFY(registry.panelKeeps(Qt::Key_Escape, Qt::NoModifier));
+        QVERIFY(registry.panelKeeps(Qt::Key_Delete, Qt::KeypadModifier));
+        QVERIFY(registry.panelKeeps(Qt::Key_Backspace, Qt::NoModifier));
+        registry.setHandler("edit.clone", [] {});
+        QVERIFY(registry.panelKeeps(Qt::Key_D, Qt::ControlModifier));
+        QVERIFY(!registry.panelKeeps(Qt::Key_Z, Qt::ControlModifier));
+        QVERIFY(!registry.panelKeeps(Qt::Key_Plus, Qt::NoModifier));
+        QVERIFY(!registry.panelKeeps(Qt::Key_Q, Qt::NoModifier));
     }
 
     // The Canvas view's tools (#230): the `canvas-view` context owns their keys over the view (Q is Quick Mask, not

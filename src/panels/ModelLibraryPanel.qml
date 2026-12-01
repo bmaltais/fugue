@@ -46,13 +46,15 @@ Item {
     Component.onCompleted: browser.setActive(true)
     Component.onDestruction: browser.setActive(false)
 
-    function choose(index) {
+    // `scroll` false for a press: nothing moves under the pointer, so a double click ends on the row it began on.
+    function choose(index, scroll = true) {
         const row = browser.rowAt(index)
         if (row.key === undefined)
             return
         currentKey = row.key
         list.currentIndex = index
-        list.positionViewAtIndex(index, ListView.Contain)
+        if (scroll)
+            list.positionViewAtIndex(index, ListView.Contain)
     }
     function activate(index) {
         const row = browser.rowAt(index)
@@ -207,6 +209,7 @@ Item {
             event.accepted = true
         }
         // The list's own keys, which the window has for the graph (Home fits the view, the Menu key opens the graph's menu).
+        // SidePanel keeps Escape and the Graph's editing keys.
         Keys.onShortcutOverride: event => {
             if ([Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Menu].includes(event.key) && event.modifiers === Qt.NoModifier
                 || event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier)
@@ -238,7 +241,7 @@ Item {
                     if (pressed.key === undefined || pressed.group)
                         return
                     key = pressed.key
-                    root.choose(index)
+                    root.choose(index, false)
                     list.forceActiveFocus(Qt.MouseFocusReason)
                     ghost.name = root.current.title
                     ghost.follow(key, centroid.scenePosition)
@@ -348,7 +351,7 @@ Item {
                 gesturePolicy: TapHandler.DragThreshold
                 onTapped: {
                     list.forceActiveFocus(Qt.MouseFocusReason)
-                    root.choose(row.index)
+                    root.choose(row.index, false)
                     if (row.group)
                         root.browser.toggle(row.key)
                 }
@@ -359,7 +362,7 @@ Item {
                 acceptedButtons: Qt.RightButton
                 onTapped: eventPoint => {
                     list.forceActiveFocus(Qt.MouseFocusReason)
-                    root.choose(row.index)
+                    root.choose(row.index, false)
                     if (!row.group)
                         root.openMenu(eventPoint.position.x, row.y - list.contentY + eventPoint.position.y)
                 }
@@ -394,11 +397,12 @@ Item {
         }
     }
 
-    // What the current file is. It scrolls past two fifths of the panel, and its buttons stay in sight.
+    // What the current file is. Its height is the panel's alone, whatever file is current or none: the list above never moves under the
+    // pointer. Longer facts scroll, and the buttons stay in sight.
     Item {
         id: details
         objectName: "modelLibraryDetails"
-        visible: root.hasCurrent
+        visible: root.browser.summary !== ""
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: visible ? facts.height + buttons.height + 6 * root.u : 0
         KitSeparator { look: root.look; anchors.top: parent.top }
@@ -406,7 +410,7 @@ Item {
             id: facts
             objectName: "modelLibraryFacts"
             anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 2 * root.u; leftMargin: 3 * root.u; rightMargin: root.u }
-            height: Math.min(contentHeight, 0.4 * root.height)
+            height: Math.max(16 * root.u, Math.min(34 * root.u, 0.25 * root.height))
             contentHeight: lines.height
             clip: true
             interactive: false
@@ -425,6 +429,7 @@ Item {
                     color: root.look.label
                     font.pixelSize: root.look.captionSize
                 }
+                Fact { text: root.hasCurrent ? "" : qsTr("Choose a file to see its size, its folder and the templates that use it.") }
                 Fact {
                     objectName: "modelLibraryName"
                     text: root.current.fullName ?? ""
@@ -444,16 +449,15 @@ Item {
                 Fact { text: root.current.folder ?? "" }
             }
         }
-        Row {
+        Flow {
             id: buttons
-            anchors { left: parent.left; leftMargin: 3 * root.u; bottom: parent.bottom; bottomMargin: 2 * root.u }
+            anchors { left: parent.left; right: parent.right; leftMargin: 3 * root.u; rightMargin: root.u; bottom: parent.bottom; bottomMargin: 2 * root.u }
             spacing: 2 * root.u
             ViewButton {
                 objectName: "modelLibraryAdd"
                 look: root.look
-                text: root.hasCurrent && root.current.loader !== "" ? qsTr("Add %1").arg(root.current.loader) : qsTr("Add")
-                tip: root.hasCurrent && root.current.loader !== "" ? qsTr("A node set to this file, in the middle of the view (Enter)")
-                                                                  : qsTr("No installed node takes this file")
+                text: qsTr("Add") // not the loader's name: the buttons' place must not change with the file
+                tip: root.current.loader ? qsTr("Add %1, set to this file (Enter)").arg(root.current.loader).replace(/</g, "‹") : qsTr("No installed node takes this file")
                 enabled: root.hasCurrent && root.current.loader !== ""
                 onTapped: root.fileActivated(root.currentKey)
             }
@@ -462,6 +466,7 @@ Item {
                 look: root.look
                 glyph: "folder"
                 text: qsTr("Open folder")
+                enabled: root.hasCurrent
                 onTapped: root.folderRequested(root.current.path)
             }
         }

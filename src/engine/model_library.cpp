@@ -55,6 +55,8 @@ void walk(const QString &top, const QString &folder, const QString &prefix, cons
     const QFileInfoList entries =
         QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QFileInfo &entry : entries) {
+        if (stop && stop())
+            return;
         const QString name = prefix + entry.fileName();
         if (entry.isDir())
             walk(top, entry.filePath(), name + QLatin1Char('/'), extensions, walked, out, stop);
@@ -375,6 +377,8 @@ QList<ModelFile> ModelLibrary::list(const PortType &type) const {
         walk(folder, folder, {}, extensions, walked, found, m_stop);
         std::sort(found.begin(), found.end(), [](const ModelFile &a, const ModelFile &b) { return a.name < b.name; });
         for (const ModelFile &file : found) {
+            if (stopped())
+                return out;
             const QString canonical = QFileInfo(file.path).canonicalFilePath();
             if (seen.contains(canonical))
                 continue;
@@ -382,7 +386,7 @@ QList<ModelFile> ModelLibrary::list(const PortType &type) const {
             out.append(file);
         }
     }
-    if (!m_stop || !m_stop())
+    if (!stopped())
         m_listed.insert(key, out);
     return out;
 }
