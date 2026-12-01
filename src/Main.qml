@@ -32,7 +32,13 @@ ApplicationWindow {
     Material.background: App.theme.background
     Material.foreground: App.theme.foreground
     // The window manager's close (Super+W, the title bar's x) asks about unsaved work as Quit does (spec 11.3).
-    onClosing: close => close.accepted = App.commands.mayCloseWindow()
+    // Settings is a window of its own beside this one (#748): it goes with this one, and the program ends. A close that was refused (the
+    // quit question) leaves both.
+    onClosing: close => {
+        close.accepted = App.commands.mayCloseWindow()
+        if (close.accepted && win.settingsWindow)
+            win.settingsWindow.visible = false
+    }
 
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
     // Rounded spaces with gaps (docs/canvas-look.md 20.1, 20.21): the canvas or the areas, and a side panel, are cards a gap of window
@@ -479,7 +485,7 @@ ApplicationWindow {
         AreaHandle { look: App.theme.look }
     }
 
-    // The settings panel (#51), made the first time app.settings (Ctrl+,) asks for it.
+    // The Settings window (#51, #748), made the first time app.settings (Ctrl+,) asks for it.
     Connections {
         target: App.commands
         function onWindowRequested(id) {
@@ -507,25 +513,24 @@ ApplicationWindow {
             }
             if ((id !== "app.settings" && id !== "cache.clear-previews") || !win.appSettingsModel)
                 return
-            if (!win.settingsPanel)
-                win.settingsPanel = settingsComponent.createObject(win.contentItem)
             if (id === "cache.clear-previews") {
                 // Settings > Cache, asking about the previews: what is lost is said there (#141).
-                win.settingsPanel.page = "cache"
+                win.openSettings("cache")
                 win.appSettingsModel.cache.refresh()
                 win.appSettingsModel.cache.ask("thumbnails")
+            } else {
+                win.openSettings("")
             }
-            win.settingsPanel.open()
         }
     }
-    property var settingsPanel: null
-    function openSettings(page) {
+    // One window, kept: asked again it comes forward, at `page` ("" keeps the page it shows).
+    property var settingsWindow: null
+    function openSettings(page: string) {
         if (!win.appSettingsModel)
             return
-        if (!win.settingsPanel)
-            win.settingsPanel = settingsComponent.createObject(win.contentItem)
-        win.settingsPanel.page = page
-        win.settingsPanel.open()
+        if (!win.settingsWindow)
+            win.settingsWindow = settingsComponent.createObject(win.contentItem, {transientParent: win})
+        win.settingsWindow.present(page)
     }
     // The banner's Install for a workflow's missing pack (#91): Settings > Packs, which shows
     // what it is and asks before it installs and before it is trusted.
@@ -591,7 +596,7 @@ ApplicationWindow {
     }
     Component {
         id: settingsComponent
-        SettingsPanel { model: win.appSettingsModel }
+        SettingsWindow { model: win.appSettingsModel }
     }
 
     // The run toolbar (#60), floating over the canvas. It is made when it is shown and dropped when it

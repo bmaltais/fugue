@@ -164,7 +164,7 @@ ApplicationWindow {
     Connections {
         target: App.settings ? App.settings.modelSetup : null
         function onChanged() {
-            if (App.settings.modelSetup.open && !win.modelSetupSheet)
+            if (App.settings.modelSetup.open && App.settings.modelSetup.where === "" && !win.modelSetupSheet)
                 win.modelSetupSheet = modelSetupComponent.createObject(win.contentItem)
         }
     }

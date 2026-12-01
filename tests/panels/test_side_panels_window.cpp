@@ -275,8 +275,7 @@ private slots:
         QVERIFY(tabY + tab->height() <= strip->height());
         QVERIFY(tabY + tab->height() > strip->height() - 8); // at the foot
         QCOMPARE(tab->property("tip").toString(), QString("Settings (Ctrl+,)"));
-        const auto panel = [&app]() { return app.window->findChild<QObject *>("settingsPanel"); };
-        const auto isOpen = [&]() { return panel() && panel()->property("opened").toBool(); };
+        const auto isOpen = [&app]() { return app.settingsWindow() && app.settingsWindow()->isVisible(); }; // a window of its own (#748)
         click(app, button);
         QTRY_VERIFY(isOpen());
         QVERIFY(!tab->property("open").toBool());

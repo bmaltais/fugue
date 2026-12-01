@@ -37,6 +37,17 @@ Popup {
     width: Math.min((Overlay.overlay ? Overlay.overlay.width : 520) - 12 * App.theme.look.unit, 520)
     exit: null
     Overlay.modal: Rectangle { color: App.theme.look.scrim }
+    // A question is asked in its own window. When the person is in another of Fugue's windows (Settings beside the canvas, #748, and the
+    // quit asked from it), that window comes forward first, so the question is never behind one.
+    onAboutToShow: {
+        const window = parent ? parent.Window.window : null
+        // (`active` is true for the parent of the window that has the keyboard; the focus item is what says it is not this one.)
+        if (window && window.activeFocusItem === null && Qt.application.state === Qt.ApplicationActive) {
+            if (Qt.platform.pluginName === "xcb") // Wayland and the test platform have no raise: activating is what brings it forward there
+                window.raise()
+            window.requestActivate()
+        }
+    }
     // A popup has no header slot: the hero sits at the top of the background and the top padding makes room for it.
     topPadding: heroLoader.height > 0 ? heroLoader.height + 4 * App.theme.look.unit : 6 * App.theme.look.unit
     background: Item {

@@ -151,9 +151,10 @@ bool ModelSetup::maybeOffer() {
 // Read once when the sheet opens (settings.json is read from disk by currentSettings()); asked often while it is open.
 QString ModelSetup::ownRoot() const { return m_open ? m_ownRoot : ModelLibrary::roots(currentSettings()).value(0); }
 
-void ModelSetup::show(bool firstRun) {
+void ModelSetup::show(bool firstRun, const QString &where) {
     if (m_open)
         return;
+    m_where = where;
     m_generation++;
     *m_cancel = true;
     m_cancel = std::make_shared<std::atomic<bool>>(false);

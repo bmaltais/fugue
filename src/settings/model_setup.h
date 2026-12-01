@@ -33,6 +33,9 @@ class ModelSetup : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App.settings")
     Q_PROPERTY(bool open READ isOpen NOTIFY changed)
+    // The window that asked for it ("settings": Settings > Folders; "" is the main window, which also holds the first run's ask and Get
+    // ready's): a sheet shows only in the window it was asked from, never behind another (#748).
+    Q_PROPERTY(QString where READ where NOTIFY changed)
     Q_PROPERTY(bool firstRun READ firstRun NOTIFY changed)
     // "consent", "looking" (results coming in), "results" (done looking, or none was made).
     Q_PROPERTY(QString phase READ phase NOTIFY changed)
@@ -83,6 +86,7 @@ public:
     void setFreeSpace(std::function<qint64(const QString &)> free) { m_free = std::move(free); m_freeCache.clear(); }
 
     bool isOpen() const { return m_open; }
+    QString where() const { return m_where; }
     bool firstRun() const { return m_firstRun; }
     QString phase() const { return m_phase; }
     bool looking() const { return m_looking; }
@@ -105,8 +109,9 @@ public:
     Q_INVOKABLE bool shouldOffer() const;
     // Opens it when shouldOffer(); true when it did.
     Q_INVOKABLE bool maybeOffer();
-    // Opens the consent screen. `firstRun` makes Skip and Done write `models_setup`; a rerun (false) never does.
-    Q_INVOKABLE void show(bool firstRun);
+    // Opens the consent screen. `firstRun` makes Skip and Done write `models_setup`; a rerun (false) never does. `where` is the window
+    // that shows the sheet (where, above).
+    Q_INVOKABLE void show(bool firstRun, const QString &where = QString());
     Q_INVOKABLE void setLocationChecked(const QString &id, bool checked);
     // Starts the search of the ticked places. Nothing else is touched.
     Q_INVOKABLE void search();
@@ -173,6 +178,7 @@ private:
     mutable QHash<QString, qint64> m_freeCache;
     mutable QHash<QString, bool> m_choiceCache; // by row path: cleared when the policy is rebuilt
     bool m_open = false;
+    QString m_where;
     bool m_firstRun = false;
     QString m_phase = QStringLiteral("consent");
     bool m_looking = false;

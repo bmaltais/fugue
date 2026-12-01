@@ -7,14 +7,14 @@ import "../kit"
 import "../menu"
 import "../canvas"
 
-// The settings panel (#51), opened by app.settings (Ctrl+,): nine pages on the left, the
+// The settings pages (#51), shown by SettingsWindow.qml, a window of its own beside the canvas (#748): nine pages on the left, the
 // page on the right. Each change goes to the model (settings_model.h), which checks it and
 // writes the file at once; a refused change shows why under the page and writes nothing.
 // In the Drift kit (docs/canvas-look.md 20, #464): a Slate KitPanel with a KitHero header, the pages as tone-tinted rows on the left
 // (as the Templates categories), each page's settings as kit cards and rows on the right. Keys: opening focuses the current page, Tab
-// and Shift+Tab walk the page list, then the page's controls, Up and Down move in the list, Space flips a toggle, Escape closes and
-// gives the focus back to what opened it. Scrim, level 3 shadow.
-Popup {
+// and Shift+Tab walk the page list, then the page's controls, Up and Down move in the list, Space flips a toggle. The close
+// (the hero's, and the window's own keys) is `closeRequested`: the window closes.
+Item {
     id: panel
     objectName: "settingsPanel"
     required property SettingsModel model
@@ -27,40 +27,20 @@ Popup {
     onPageChanged: scroller.contentY = 0
     // Why the last change was refused, until the next change.
     property string error: ""
+    // The card's corner: the window gives the one it has (square where it has no rounded edge of its own).
+    property real cardRadius: 0
+    signal closeRequested()
+    // Ctrl+F: the page that has a search puts the keyboard in it.
+    signal findRequested()
 
-    parent: Overlay.overlay
-    anchors.centerIn: Overlay.overlay
-    modal: true
-    focus: true
-    padding: 0
-    width: Math.min(880, (parent ? parent.width : 880) - 12 * u)
-    height: Math.min(600, (parent ? parent.height : 600) - 12 * u)
-    Overlay.modal: Rectangle { color: panel.look.scrim }
-    background: Item {
-        Shadow { target: box; level: 3; look: panel.look }
-        Item { id: box; anchors.fill: parent }
-    }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.2, 0, 0, 1, 1, 1] }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 140; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.2, 0, 0, 1, 1, 1] }
-    }
-    exit: Transition {
-        NumberAnimation { property: "opacity"; to: 0; duration: 90; easing.type: Easing.OutCubic }
-    }
-    KitFocusKeep { id: keep; popup: panel }
-    // What had the focus before: Escape gives it back (the window's canvas, a menu's button).
-    property Item opener: null
-    onAboutToShow: {
+    // The window was shown: a refusal of last time is gone, the files are read again, and the current page's tab has the keyboard.
+    function begin() {
         error = ""
         model.reload()
-        opener = parent ? parent.Window.activeFocusItem : null
-    }
-    onOpened: {
         const tab = pageTabs.itemAt(Math.max(0, pages.findIndex(p => p.id === page)))
         if (tab)
             tab.forceActiveFocus()
     }
-    onClosed: if (opener && !keep.elsewhere) opener.forceActiveFocus()
 
     // Scrolls the page so `item` (a card whose title has 5u of room above it) starts with its title 3u under the top, as far as the
     // page allows: a service just added, below the fold, shows from its title and no sliver of the group before it.
@@ -121,14 +101,14 @@ Popup {
 
     // --- the panel ---------------------------------------------------------------------
 
-    contentItem: KitPanel {
+    KitPanel {
       id: card
       objectName: "settingsCard"
+      anchors.fill: parent
       look: panel.look
       tone: "slate"
+      radius: panel.cardRadius
       clip: true
-      // Tab walks the window's controls: it is also the window's "Add a node by search" key.
-      Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
       ColumnLayout {
         anchors { fill: parent; margins: 1 }
         spacing: 0
@@ -144,7 +124,7 @@ Popup {
             title: qsTr("Settings")
             subtitle: qsTr("How Fugue looks, where it keeps things and how it runs.")
             showClose: true
-            onClosed: panel.close()
+            onClosed: panel.closeRequested()
         }
 
         RowLayout {

@@ -222,6 +222,7 @@ Item {
     }
     Rectangle {
         id: close
+        objectName: "heroClose"
         visible: hero.showClose
         x: hero.width - width - hero.edge
         y: 3 * hero.look.unit

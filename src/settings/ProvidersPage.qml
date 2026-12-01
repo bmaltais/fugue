@@ -254,10 +254,9 @@ ColumnLayout {
         return modelData.placement === "cloud" && modelData.host !== "" ? qsTr("At %1").arg(modelData.host) : modelData.placementText
     }
 
-    Shortcut { // checked against the command registry: Ctrl+F is unused there
-        sequence: "Ctrl+F"
-        enabled: page.visible
-        onActivated: search.focusField()
+    Connections { // Ctrl+F, taken by the window (SettingsWindow.qml); unused in the command registry
+        target: page.host
+        function onFindRequested() { if (page.visible) search.focusField() }
     }
 
     Text {
@@ -389,7 +388,7 @@ ColumnLayout {
                 trailing: SettingsParts.Toggle {
                     objectName: "providerEnabled-" + row.index
                     enabled: !page.locked
-                    activeFocusOnTab: enabled && row.tabStop
+                    activeFocusOnTab: (enabled && row.tabStop) || activeFocus // Qt refuses to switch it off for the item that has the focus
                     text: qsTr("Use %1").arg(row.modelData.name)
                     on: row.modelData.enabled
                     onToggled: value => page.edit(() => page.model.setProviderField(row.index, "enabled", value))

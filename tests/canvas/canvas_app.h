@@ -247,6 +247,14 @@ struct App {
         return (canvas && world) || windowUrl != QUrl("qrc:/Main.qml");
     }
 
+    // The Settings window (#748): a window of its own that Main.qml makes the first time it is asked for; null before that.
+    QQuickWindow *settingsWindow() const {
+        for (QWindow *candidate : QGuiApplication::allWindows())
+            if (candidate->objectName() == QLatin1String("settingsWindow"))
+                return qobject_cast<QQuickWindow *>(candidate);
+        return nullptr;
+    }
+
     qreal zoom() const { return world->scale(); }
     // A point of the canvas (its own coordinates) in window coordinates: the menu bar is above it.
     QPoint at(qreal x, qreal y) const { return canvas->mapToScene(QPointF(x, y)).toPoint(); }

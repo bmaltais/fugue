@@ -51,6 +51,7 @@
 #include "menu/menu_layout_qml.h" // a QML singleton (MenuLayout): the module registers it from here
 #include "settings/project_model.h"
 #include "settings/settings_model.h"
+#include "settings/settings_window_size.h" // a QML type (SettingsWindowSize, what the Settings window remembers, #748): the module registers it from here
 #include "theme.h"
 #include "translator.h"
 #include "workflow/model_browser.h"
