@@ -113,6 +113,7 @@ Item {
     property bool objectHeld: false
     property bool objectTool: false
     property string chosenBefore: ""
+    property bool tookByHeld: false // the chosen action is Object select's because a click is held, not because the menu picked it
     // Held: the bar's Select was pressed. Chosen: the action menu picked an action that takes a click: the view picks the tool.
     signal heldSelectAsked()
     signal objectChosen()
@@ -290,19 +291,22 @@ Item {
         return ""
     }
     // The action that takes a click is the chosen one while its tool or a held click needs the bar (the chosen action before comes back after).
-    function takeObject(id) {
-        if (!takesClick)
+    function takeObject(id, held) {
+        const already = takesClick // the menu picked it: it stays until the person picks another
+        if (!already)
             chosenBefore = chosen
+        tookByHeld = held === true && !already
         chosen = id
         objectChosen()
     }
     function giveBack() {
+        tookByHeld = false
         if (takesClick && chosenBefore !== "") {
             chosen = chosenBefore
             chosenBefore = ""
         }
     }
-    onObjectHeldChanged: if (!objectHeld && !objectTool) giveBack()
+    onObjectHeldChanged: if (!objectHeld && (tookByHeld || !objectTool)) giveBack() // a held click that ran or was dropped gives the bar back
     onObjectToolChanged: if (!objectTool && !objectHeld) giveBack()
     // Escape while this bar's runs go ends them (the view asks; the prompt field too). True when it did.
     function cancelIfBusy() {

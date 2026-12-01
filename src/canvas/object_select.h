@@ -38,7 +38,8 @@
 // canvas (planAct), another run going when this tool has none ("Another run is going. Click again when it is done."), 8 clicks waiting.
 //
 // Markers (`markers`): per click {kind: "point" with x and y, or "box" with x1, y1, x2, y2 (canvas pixels, the box's edges), sign ("+" or "−"),
-// hollow}. Hollow: waiting, running or held. Filled: the result is the selection shown (the landing's `resultShown`), and only then.
+// hollow}. Hollow: waiting, running or held. Filled: the result is the selection shown (the landing's `resultShown`), and only then. A New or an
+// Intersect that landed starts the list again (what Intersect cut away is no longer marked); Add and Subtract add theirs.
 
 #include <QList>
 #include <QObject>
@@ -140,6 +141,8 @@ private:
 
     void submit(ClickedObject object);
     QString whyNot(const ClickedObject &object, bool queued) const;
+    bool takesClick() const;
+    bool knowsAction() const;
     bool somethingIsComing() const;
     Start startOne(const ClickedObject &object);
     void advanceLater();

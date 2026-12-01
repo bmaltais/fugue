@@ -743,7 +743,7 @@ Item {
         armed: root.tool === "object" && !root.compareOn && pictureView.visible
         onSaid: (words, refused) => root.selectionSays(words, refused)
         // A click that could not run is held: the bar says what is missing, offers it, and its Select runs the click.
-        onHeldChanged: if (held) taskBar.takeObject(action)
+        onHeldChanged: if (held) taskBar.takeObject(action, true)
     }
     // Delayed: following a node moves the view to its canvas, which changes the nodes that read the canvas shown.
     Binding {

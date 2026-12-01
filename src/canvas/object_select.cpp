@@ -175,7 +175,8 @@ void ObjectSelect::syncDone() {
     if (!m_landing || !m_landing->resultShown() || m_foreign) {
         m_done.clear();
     } else if (m_justLanded) {
-        if (m_justLanded->mode == QLatin1String("replace"))
+        // New starts the list. Intersect keeps only what is in both, so the clicks of what it cut away are no longer marks of the selection.
+        if (m_justLanded->mode == QLatin1String("replace") || m_justLanded->mode == QLatin1String("intersect"))
             m_done.clear();
         m_done << *m_justLanded;
     }
@@ -196,6 +197,21 @@ void ObjectSelect::drag(int x1, int y1, int x2, int y2, const QString &mode) {
     submit({mode, box});
 }
 
+// The action the tool asks for is in the library and takes a click or a box.
+bool ObjectSelect::takesClick() const {
+    for (const QVariant &row : m_actions->actions())
+        if (row.toMap().value(QStringLiteral("id")).toString() == m_action)
+            return row.toMap().value(QStringLiteral("needsPoints")).toBool();
+    return false;
+}
+
+bool ObjectSelect::knowsAction() const {
+    for (const QVariant &row : m_actions->actions())
+        if (row.toMap().value(QStringLiteral("id")).toString() == m_action)
+            return true;
+    return false;
+}
+
 bool ObjectSelect::somethingIsComing() const {
     const auto selects = [](const ClickedObject &object) { return object.mode == QLatin1String("replace") || object.mode == QLatin1String("add"); };
     return (m_running && !m_running->superseded && selects(m_running->object)) || std::any_of(m_waiting.begin(), m_waiting.end(), selects);
@@ -212,11 +228,7 @@ QString ObjectSelect::whyNot(const ClickedObject &object, bool queued) const {
         return tr("Select works on the latest version.");
     if (const QString why = m_actions->whyNotSelect(m_action, false); !why.isEmpty())
         return why;
-    bool takesClick = false;
-    for (const QVariant &row : m_actions->actions())
-        if (row.toMap().value(QStringLiteral("id")).toString() == m_action)
-            takesClick = row.toMap().value(QStringLiteral("needsPoints")).toBool();
-    if (!takesClick)
+    if (!takesClick())
         return tr("The action “%1” of your library takes no click, so it was not run. Give its template another name.").arg(m_action);
     const bool nothingSelected = m_selection->isEmpty() && m_selection->rectangle().isEmpty();
     if (nothingSelected && !somethingIsComing()) {
@@ -239,6 +251,8 @@ void ObjectSelect::submit(ClickedObject object) {
         emit said(tr("Pick Object select first."), true);
         return;
     }
+    if (m_actions && !knowsAction())
+        m_actions->refresh(); // a template added to the library since the actions were read, as the bar's menus look again
     if (const QString why = whyNot(object, false); !why.isEmpty()) {
         emit said(why, true);
         return;

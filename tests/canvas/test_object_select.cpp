@@ -203,6 +203,41 @@ private slots:
         QVERIFY(v.refused.isEmpty());
     }
 
+    // The markers are the clicks the selection shown is made of: an Intersect leaves only its own (what it cut away is not marked any more).
+    void anIntersectLeavesOnlyItsOwnMarker() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.click(10, 10, "replace");
+        v.os.click(50, 10, "add");
+        v.os.click(30, 10, "intersect");
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        answer(0, 0, 40);
+        QTRY_COMPARE(m_rig->jobs().size(), 2);
+        answer(1, 60, 100);
+        QTRY_COMPARE(m_rig->jobs().size(), 3);
+        QCOMPARE(v.markers(), QString("+ 10,10; + 50,10; + 30,10 hollow"));
+        answer(2, 30, 80); // what is in both the selection (0..40 and 60..100) and this (30..80)
+        QTRY_COMPARE(v.at(10), 0);
+        QTRY_COMPARE(v.markers(), QString("+ 30,10"));
+        QCOMPARE(v.at(35), 255);
+        QCOMPARE(v.at(65), 255);
+        QCOMPARE(v.at(90), 0);
+    }
+
+    // A template added to the library while the view is open is found at the first click, as the bar's menus find it.
+    void anActionAddedLaterIsFoundAtTheClick() {
+        QDir(m_rig->templatesDir + "/select-object").removeRecursively();
+        m_rig->actions->refresh();
+        View v(m_rig->actions.get(), m_canvas);
+        QVERIFY(m_rig->row("select-object").isEmpty());
+        QDir().mkpath(m_rig->templatesDir + "/select-object");
+        writeFile(m_rig->templatesDir + "/select-object/template.json", R"({"title": "x", "description": "d", "category": "x"})");
+        writeFile(m_rig->templatesDir + "/select-object/workflow.fugue", selectObjectByModel());
+        v.os.click(30, 40, "replace"); // no refresh by the test: the click does it
+        QVERIFY2(v.refused.isEmpty(), qPrintable(v.refused.join('\n')));
+        QCOMPARE(v.os.stateName(), QString("running"));
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+    }
+
     void atMostEightClicksWait() {
         View v(m_rig->actions.get(), m_canvas);
         v.os.click(5, 5, "replace");
