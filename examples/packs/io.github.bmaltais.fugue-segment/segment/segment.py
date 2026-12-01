@@ -197,14 +197,14 @@ class Runner:
         self.embedding_key = self.embedding = None
         self.encoder_runs = 0
 
-    def load(self, path: Path, device: str, say=lambda *a: None):
+    def load(self, path: Path, device: str):
         key = (str(path), path.stat().st_mtime_ns, device)
         if self.encoder is None or key != self.key:
             self.encoder = self.decoder = None  # free the old model before the new one is read
             self.embedding_key = self.embedding = None
             encoder, decoder = read_bundle(path)
-            self.encoder = gpu.Session(encoder, device, f"{path.name} (encoder)", say)
-            self.decoder = gpu.Session(decoder, device, f"{path.name} (decoder)", say)
+            self.encoder = gpu.Session(encoder, device, f"{path.name} (encoder)")
+            self.decoder = gpu.Session(decoder, device, f"{path.name} (decoder)")
             self.key = key
         return self.encoder, self.decoder
 
@@ -233,8 +233,9 @@ class Runner:
 
     def look(self, prompts: dict, size: tuple[int, int], embedding: dict) -> np.ndarray:
         """The logit map of one object. With points: the best-scored map. With a box alone: the best of score x weights();
-        when even that one lies along the box's rim, the box is asked again with its centre as a point, and the best of both
-        answers is taken (a loose box on a plain background gives the background in all three maps). Its unsure holes are filled."""
+        when even that one covers the box's rim more than its middle, the box is asked again with its centre as a point, and the
+        best of both answers is taken (a loose box on a plain background gives the background in all three maps). Its unsure
+        holes are filled."""
         masks, scores = self.decode(prompts, size, embedding)
         box = prompts["box"]
         if box is None or prompts["include"] or prompts["exclude"]:
@@ -254,7 +255,7 @@ class Runner:
         image.load()
         prompts = parse_prompts(inputs.get("positive", ""), inputs.get("negative", ""), inputs.get("box", ""), image.size)
         say(0.05, "loading the model")
-        self.load(model_path(inputs), inputs.get("device", "auto"), say)
+        gpu.begin(say, *self.load(model_path(inputs), inputs.get("device", "auto")))
         say(0.2, "looking at the picture")
         embedding = self.embed(Path(inputs["image"]["path"]), image)
         say(0.8, "finding the object")
@@ -275,7 +276,7 @@ def serve(stdin, stdout, persistent: bool) -> int:
 
 
 def main() -> int:
-    return serve(sys.stdin, sys.stdout, onnx_node.node_is_persistent())
+    return gpu.main(Runner())
 
 
 if __name__ == "__main__":

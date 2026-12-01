@@ -12,6 +12,6 @@
     {"id": "io.github.bmaltais.fugue-segment/grounding-dino-model", "version": 1, "kind": "resource",
      "name": "GroundingDINO model", "extensions": [".onnx"], "folders": ["grounding-dino"]}
   ],
-  "setup": {"command": ["uv", "sync", "--no-dev", "--extra", "cuda"], "size": 275000000,
+  "setup": {"command": ["uv", "sync", "--no-dev", "--extra", "cuda"], "size": {"x86_64": 275000000, "aarch64": 334000000},
             "description": "Create the pack's Python environment (ONNX Runtime for an NVIDIA GPU, which also runs on the CPU, NumPy, Pillow) in its folder; needs uv and the network."}
 }

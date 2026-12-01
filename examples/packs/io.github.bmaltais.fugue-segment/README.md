@@ -43,7 +43,9 @@ decoder (0.05 s) and not the encoder.
 **Which of the three.** Points take the best-scored map, also together with a box: the points say which part. A box alone takes the best of
 score x weight, where the weight is below 1 for a map that covers the box's rim more than its middle (`weights()` in `segment.py`): the
 score alone took a head's hair, a bowl's filling, or the clean background around an object. When even the best lies along the
-rim, the box is asked again with its centre as a point. Enclosed holes the model is unsure of
+rim (a weight under 1: more of the rim than of the middle), the box is asked again with its centre as a point; asking only under 0.9 was tried, and
+loses a cat in a loose box (0.99 to 0.02) and helps nothing. A ring (a frame, a wreath) has an empty middle, so a box
+may give its filling: use points on the ring. Enclosed holes the model is unsure of
 are filled (glasses in a face), gaps it is sure of are not. Measured 2026-12-01 with tiny on 506 boxes of 41 objects in 17 pictures, and 120 of 12
 objects not used while choosing: 44 better by more than 0.02 IoU, none worse (mean 0.838 to 0.876; under 0.5, 44 to 17), and 1 better and 1 worse in the
 second set. Tried and not kept: score x fit of the mask's extent to the box (it takes the background of a loose box: mean 0.705 to 0.597 there), always
@@ -74,7 +76,7 @@ a clean SAM mask; "tree" in a dense forest gives boxes that overlap into one big
 
 ```sh
 uv sync --extra cpu                 # with the dev group: onnx, pytest
-uv run --extra cpu pytest           # 77 tests, 2 KB stand-in models, no network
+uv run --extra cpu pytest           # 89 tests, 2 KB stand-in models, no network
 FUGUE_SAM_MODEL=$PWD/tests/fixtures/tiny-sam.zip fugue node test segment
 # the real model: any bundle, from the node's picker or the repository above
 FUGUE_SAM_REAL_MODEL=/path/to/sam2.1_hiera_tiny_20260221.zip uv run --extra cpu pytest -k real
@@ -89,17 +91,22 @@ input is empty. `tests/make_fixture.py` rebuilds the SAM stand-in (its decoder g
 
 ## GPU
 
-The setup installs `onnxruntime-gpu` (`--extra cuda`, 275 MB in all; the `cpu` extra, 52 MB, is for a machine that will never have one). Its
-wheel of Python 3.11 and later needs **CUDA 13 and cuDNN 9** from the system (Arch: `cuda`, `cudnn`); nothing of them is in the
-environment (that would be another 1 GB). Device `auto` runs on the GPU when they are there and it has memory left, else on the
-processor, and says which and why in the run's progress; when the memory runs out in the middle of a run, the run goes on on the processor.
-`cuda` is an error instead (`gpu_unavailable`, `out_of_memory`). Both nodes declare `needs.gpu` with no `vram_mb`: they take the GPU lane and
-the sandbox gives them the driver and `/opt/cuda`, but a selection never unloads the picture model to make room for itself.
+The setup installs `onnxruntime-gpu` (`--extra cuda`, 275 MB in all, 334 MB on aarch64; the `cpu` extra, 52 MB, is for a machine that will never
+have one), and needs Python 3.11 or later: there is no aarch64 wheel of it for 3.10, and 3.10's on x86_64 wants the older CUDA 12. The wheel needs
+**CUDA 13 and cuDNN 9** from the system (Arch: `cuda`, `cudnn`); nothing of them is in the environment (that would be another 1 GB).
+
+Device `auto` runs on the GPU when it can, else on the processor, and each run's progress says why. A GPU failure of any kind in the
+middle of a run goes on on the processor. **The node then stays on the processor until its program stops, 60 s after its last run**;
+the first run after that tries the GPU again. `cuda` is an error instead: `out_of_memory` when the GPU's memory is taken, `gpu_unavailable` for anything else.
+
+Both nodes declare `needs.gpu` with no `vram_mb`: they take the GPU lane and the sandbox gives them the driver and `/opt/cuda`. With Auto a
+selection never unloads the picture model; with Device `cuda`, `out_of_memory` makes Fugue drop resident models and try
+again (spec 9.3). The computer's own memory running out is `memory_full`, which drops nothing.
 
 Measured on an RTX 3090 in Fugue's sandbox flags: a new picture 0.08 to 0.11 s (processor 1.5 to 1.9), new prompts 0.03 s (0.04),
 Find by Text 0.8 to 1.1 s a phrase (4 to 6), the first run 2.6 s with the load. Memory: SAM 1.5 GB at its peak and 0.5 GB kept between runs, GroundingDINO
-1.4 GB and 0.7 GB. The masks are the processor's (IoU 0.9996 at the least on 41 boxes); a box whose score is at the threshold can differ.
-`segment/gpu.py` is this pack's own; it gives the memory back after each run.
+1.4 GB and 0.7 GB. The masks are the processor's but for the last bits (IoU 0.9996 at the least on 41 boxes; points too are byte-identical to 1.0.0 only on the processor); a box whose score is at the threshold can differ.
+`segment/gpu.py` is this pack's own: it gives the memory back after each run, and keeps stdout, the command protocol, from what a library prints.
 
 `segment/onnx_node.py` (the command protocol, execution providers, the picture as a tensor) is the same file as in
 `io.github.bmaltais.fugue-remove-background`; change both together (Find by Text imports this pack's copy). A third ONNX pack is the time to make it a library.

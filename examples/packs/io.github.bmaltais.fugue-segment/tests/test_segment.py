@@ -1,6 +1,9 @@
 import io
 import json
 import os
+import subprocess
+import sys
+import weakref
 import zipfile
 from pathlib import Path
 
@@ -181,6 +184,9 @@ def test_points_leave_the_holes_as_the_model_gave_them():
 
 # the GPU
 
+NO_DEVICE = "cuda_call.cc:146 CUDA failure 100: no CUDA-capable device is detected ; GPU=-1 ; expr=cudaSetDevice(info_.device_id);"
+
+
 class FakeSession:
     def __init__(self, fails=None, providers=(gpu.CUDA, "CPUExecutionProvider")):
         self.fails, self.providers = fails, list(providers)
@@ -194,8 +200,8 @@ class FakeSession:
         return ["answer"]
 
 
-def session(monkeypatch, device, cuda, available=True):
-    """A gpu.Session whose CUDA session is `cuda` (or the error it raises), and what it said."""
+def session(monkeypatch, device, cuda, available=True, cpu=None):
+    """A gpu.Session whose CUDA session is `cuda` (or the error it raises), and `cpu` the processor's, and what a run says."""
     import onnxruntime as ort
 
     def start(*args, **kwargs):
@@ -203,11 +209,18 @@ def session(monkeypatch, device, cuda, available=True):
             raise cuda
         return cuda
 
+    def on_cpu(model, device, name):
+        if isinstance(cpu, Exception):
+            raise cpu
+        return cpu or FakeSession(providers=["CPUExecutionProvider"])
+
     said = []
     monkeypatch.setattr(ort, "get_available_providers", lambda: ([gpu.CUDA] if available else []) + ["CPUExecutionProvider"])
     monkeypatch.setattr(ort, "InferenceSession", start)
-    monkeypatch.setattr(gpu.onnx_node, "open_session", lambda model, device, name: FakeSession(providers=["CPUExecutionProvider"]))
-    return gpu.Session(b"model", device, "a.zip", lambda value, words: said.append(words)), said
+    monkeypatch.setattr(gpu.onnx_node, "open_session", on_cpu)
+    s = gpu.Session(b"model", device, "a.zip")
+    gpu.begin(lambda value, words: said.append(words), s)
+    return s, said
 
 
 def test_auto_runs_on_cuda_and_says_nothing(monkeypatch):
@@ -218,6 +231,7 @@ def test_auto_runs_on_cuda_and_says_nothing(monkeypatch):
 @pytest.mark.parametrize("cuda, available, words", [
     (None, False, "needs the NVIDIA driver"),  # the CPU build of ONNX Runtime
     (FakeSession(providers=["CPUExecutionProvider"]), True, "needs the NVIDIA driver"),  # the GPU build without CUDA's libraries
+    (RuntimeError(NO_DEVICE), True, "no CUDA-capable device is detected"),
     (RuntimeError("Failed to allocate memory for requested buffer"), True, "no memory left")])
 def test_auto_without_a_usable_gpu_runs_on_the_processor_and_says_why(monkeypatch, cuda, available, words):
     s, said = session(monkeypatch, "auto", cuda, available)
@@ -225,36 +239,119 @@ def test_auto_without_a_usable_gpu_runs_on_the_processor_and_says_why(monkeypatc
     assert len(said) == 1 and words in said[0] and "on the processor" in said[0]
 
 
-def test_auto_goes_on_on_the_processor_when_the_gpu_runs_out_of_memory_in_a_run(monkeypatch):
-    s, said = session(monkeypatch, "auto", FakeSession("bfc_arena.cc: Failed to allocate memory for requested buffer of size 1"))
-    assert s.run(None, {}) == ["answer"] and "no memory left" in said[0]
+def test_every_run_says_why_it_is_on_the_processor_once(monkeypatch):
+    s, said = session(monkeypatch, "auto", RuntimeError(NO_DEVICE))
+    other, _ = session(monkeypatch, "auto", RuntimeError(NO_DEVICE))
+    second = []
+    gpu.begin(lambda value, words: second.append(words), s, other)  # a later run of the same worker: an encoder and a decoder
+    assert len(said) == 1 and second == said
+
+
+def test_a_worker_s_second_run_says_it_too(tmp_path, monkeypatch):
+    import onnxruntime as ort
+
+    monkeypatch.setattr(ort, "get_available_providers", lambda: ["CPUExecutionProvider"])
+    request, _ = run_request(tmp_path, FIXTURE, positive="50 40", device="auto")
+    runner, runs = sg.Runner(), []
+    for _ in range(2):
+        runs.append([])
+        runner.run(request, lambda value, words: runs[-1].append(words))
+    assert [sum("on the processor" in words for words in run) for run in runs] == [1, 1]
+
+
+@pytest.mark.parametrize("error, words", [
+    ("bfc_arena.cc: Failed to allocate memory for requested buffer of size 1", "no memory left"),
+    ("CUDA failure 2: out of memory ; GPU=0", "no memory left"),
+    ("CUDNN failure 5003: CUDNN_STATUS_INTERNAL_ERROR_DEVICE_ALLOCATION_FAILED", "no memory left"),
+    ("CUDNN failure 5000: CUDNN_STATUS_EXECUTION_FAILED", "CUDNN_STATUS_EXECUTION_FAILED")])
+def test_auto_goes_on_on_the_processor_when_the_gpu_fails_in_a_run(monkeypatch, error, words):
+    s, said = session(monkeypatch, "auto", FakeSession(error))
+    assert not said and s.run(None, {}) == ["answer"] and words in said[0]
     assert s.run(None, {}) == ["answer"] and len(said) == 1  # and stays there
 
 
-def test_another_error_of_a_run_is_not_hidden(monkeypatch):
-    s, _ = session(monkeypatch, "auto", FakeSession("Unexpected input data type"))
+def test_the_processor_s_own_error_of_a_run_is_not_hidden(monkeypatch):
+    s, _ = session(monkeypatch, "auto", FakeSession("Unexpected input data type"), cpu=FakeSession("Unexpected input data type", ["CPUExecutionProvider"]))
     with pytest.raises(RuntimeError):
         s.run(None, {})
 
 
-@pytest.mark.parametrize("cuda, available, code", [(None, False, "gpu_unavailable"), (FakeSession(providers=["CPUExecutionProvider"]), True, "gpu_unavailable"),
-                                                   (RuntimeError("out of memory"), True, "out_of_memory"), (RuntimeError("not a model"), True, "model_invalid")])
-def test_cuda_asked_for_and_not_there_is_an_error(monkeypatch, cuda, available, code):
+def test_the_gpu_s_session_is_gone_before_the_processor_s_is_made(monkeypatch):
+    cuda = FakeSession("CUDA failure 2: out of memory")
+    alive = weakref.ref(cuda)
+    s, _ = session(monkeypatch, "auto", cuda)
+    monkeypatch.undo()
+    held = []
+    monkeypatch.setattr(gpu.onnx_node, "open_session", lambda *a: held.append(alive()) or FakeSession(providers=["CPUExecutionProvider"]))
+    del cuda
+    s.run(None, {})
+    assert held == [None]
+
+
+@pytest.mark.parametrize("cuda, available, cpu, code", [
+    (None, False, None, "gpu_unavailable"), (FakeSession(providers=["CPUExecutionProvider"]), True, None, "gpu_unavailable"),
+    (RuntimeError(NO_DEVICE), True, None, "gpu_unavailable"), (RuntimeError("out of memory"), True, None, "out_of_memory"),
+    (RuntimeError("Protobuf parsing failed"), True, sg.NodeError("model_invalid", "a.zip could not be loaded"), "model_invalid")])
+def test_cuda_asked_for_and_not_there_is_an_error(monkeypatch, cuda, available, cpu, code):
     with pytest.raises(sg.NodeError) as error:
-        session(monkeypatch, "cuda", cuda, available)
-    assert error.value.code == code and "Set Device to Auto or CPU" in str(error.value)
+        session(monkeypatch, "cuda", cuda, available, cpu)
+    assert error.value.code == code and (code == "model_invalid" or "Set Device to Auto or CPU" in str(error.value))
 
 
-def test_cuda_asked_for_and_out_of_memory_in_a_run_is_an_error(monkeypatch):
-    s, _ = session(monkeypatch, "cuda", FakeSession("out of memory"))
+@pytest.mark.parametrize("fails, code", [("out of memory", "out_of_memory"), (NO_DEVICE, "gpu_unavailable")])
+def test_cuda_asked_for_and_failing_in_a_run_is_an_error(monkeypatch, fails, code):
+    s, _ = session(monkeypatch, "cuda", FakeSession(fails))
     with pytest.raises(sg.NodeError) as error:
         s.run(None, {})
-    assert error.value.code == "out_of_memory"
+    assert error.value.code == code
+    later = []
+    gpu.begin(lambda value, words: later.append(words), s)
+    assert later == []  # it is still on the GPU
 
 
 def test_the_processor_is_never_asked_for_a_gpu(monkeypatch):
     s, said = session(monkeypatch, "cpu", RuntimeError("asked"))
     assert s.run(None, {}) == ["answer"] and not said
+
+
+def test_a_provider_that_cannot_start_prints_nothing_of_onnx_runtime_s_on_stdout(monkeypatch, capfd):
+    """The real InferenceSession: with its own fallback on it prints "EP Error" on stdout, which is the command protocol."""
+    import onnxruntime as ort
+
+    real = ort.InferenceSession._create_inference_session
+
+    def start(self, providers, *rest, **kw):
+        if any((p[0] if isinstance(p, tuple) else p) == gpu.CUDA for p in providers or []):
+            self._fallback_providers = ["CPUExecutionProvider"]  # as the real one has set by then
+            raise RuntimeError(NO_DEVICE)
+        return real(self, providers, *rest, **kw)
+
+    monkeypatch.setattr(ort.InferenceSession, "_create_inference_session", start)
+    monkeypatch.setattr(ort, "get_available_providers", lambda: [gpu.CUDA, "CPUExecutionProvider"])
+    said = []
+    encoder, _ = sg.read_bundle(FIXTURE)
+    s = gpu.Session(encoder, "auto", "a.zip")
+    gpu.begin(lambda value, words: said.append(words), s)
+    assert s.session.get_providers() == ["CPUExecutionProvider"] and "no CUDA-capable device is detected" in said[0]
+    with pytest.raises(sg.NodeError) as error:
+        gpu.Session(encoder, "cuda", "a.zip")
+    assert error.value.code == "gpu_unavailable"
+    assert capfd.readouterr().out == ""
+
+
+@pytest.mark.parametrize("node", ["segment/segment.py", "find-by-text/find_by_text.py"])
+def test_what_a_library_prints_on_stdout_does_not_reach_the_protocol(tmp_path, node):
+    pack = Path(sg.__file__).parent.parent
+    (tmp_path / "node.json").write_text('{"runtime": {"mode": "persistent"}}')
+    script = (f"import sys, os; sys.path.insert(0, {str((pack / node).parent)!r}); import {Path(node).stem} as n\n"
+              "def run(self, request, say):\n    print('*** EP Error ***', flush=True); os.write(1, b'raw'); say(0.5, 'half')\n"
+              "    if request['id'] == 'b': raise MemoryError\n    return {'_stats': {}}\n"
+              "n.Runner.run = run; sys.exit(n.main())")
+    lines = "".join(json.dumps(m) + "\n" for m in ({"op": "run", "id": "a"}, {"op": "run", "id": "b"}, {"op": "shutdown"}))
+    done = subprocess.run([sys.executable, "-c", script], input=lines, capture_output=True, text=True, env={**os.environ, "FUGUE_NODE_DIR": str(tmp_path)})
+    messages = [json.loads(line) for line in done.stdout.splitlines()]  # fails on any line that is not JSON
+    assert [m["op"] for m in messages] == ["ready", "progress", "result", "progress", "error"] and "EP Error" in done.stderr
+    assert messages[-1]["code"] == "memory_full"  # not out_of_memory: that makes Fugue drop the picture model
 
 
 # the mask

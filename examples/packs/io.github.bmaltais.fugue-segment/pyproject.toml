@@ -3,15 +3,14 @@ name = "fugue-segment"
 version = "1.0.0"
 description = "Fugue pack: Segment by Points or Box (SAM 2.1 through ONNX Runtime)"
 license = "MIT"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "numpy>=1.26",
     "pillow>=10.0",
 ]
 
 [project.optional-dependencies]
-# One ONNX Runtime wheel: the setup installs `cpu`; for an NVIDIA GPU run
-# `uv sync --no-dev --extra cuda` in the pack folder instead.
+# One ONNX Runtime wheel: the setup installs `cuda` (it runs on the processor too); `cpu` is the small one.
 cpu = ["onnxruntime>=1.20"]
 cuda = ["onnxruntime-gpu>=1.20"]
 

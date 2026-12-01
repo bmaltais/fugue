@@ -218,7 +218,7 @@ moves points and a box given in the canvas's pixels into the picture Canvas Regi
 `select-object` template does it for `fugue canvas act <canvas> select-object --point x,y` (a click) or `--box x1,y1,x2,y2` (a drag).
 A click gives the part under it (a shirt, a skirt, a face): SAM keeps its best-scored mask for the point. A box around the object gives
 the whole object, and a rough one is enough: of SAM's three masks a box takes the one that covers its middle, not the background along its
-rim, and asks again with its centre when all three are background; `--box` can go with a `--point` to refine it. The box is the edges of a
+rim, and asks again with its centre when all three are background (for a ring, a frame or a wreath, use points on it: its middle is empty); `--box` can go with a `--point` to refine it. The box is the edges of a
 rectangle in canvas pixels (0 to the canvas's width and height), corners in any order; one that runs past the canvas is cut to it. The
 Canvas view's click and drag are the next slice.
 
@@ -253,7 +253,8 @@ Region's `Mask` (the rectangle or selection it was given) go in, `Boxes` goes on
 **Overlap** (0.5) of the smaller of the box and the white, so a rough area drawn inside a big object keeps that object, and a neighbour that only
 touches the area goes. Of the boxes that stay, one around everything gives way to the thing itself: a box at least five times the size of
 another and around it goes when the small one came first (the better match), or when the big one lies mostly outside the white or covers the
-whole picture; the only box always stays. **Most boxes** (advanced) keeps the first few. None kept is an empty list, which a select action reports as "Nothing
+whole picture; the only box always stays. The price: an area drawn inside a big object goes to a small weak match in it, if the finder gives one,
+instead of the object (raise the Threshold, or draw around the whole object). At most 1000 boxes are kept. **Most boxes** (advanced) keeps the first few. None kept is an empty list, which a select action reports as "Nothing
 matched". The `select-words` template has it.
 
 The model is not part of the pack. Open Find by Text's Model picker: under Download it lists **GroundingDINO tiny** (360 MB,

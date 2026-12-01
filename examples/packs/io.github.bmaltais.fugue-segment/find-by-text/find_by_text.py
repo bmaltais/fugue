@@ -208,11 +208,11 @@ class Runner:
         self.session = self.key = None
         self.tokenizer = None
 
-    def load(self, path: Path, device: str, say=lambda *a: None):
+    def load(self, path: Path, device: str):
         key = (str(path), path.stat().st_mtime_ns, device)
         if self.session is None or key != self.key:
             self.session = None  # free the old model before the new one is read
-            self.session = gpu.Session(str(path), device, path.name, say)
+            self.session = gpu.Session(str(path), device, path.name)
             self.key = key
         if self.tokenizer is None:
             self.tokenizer = WordPiece((NODE_DIR / "vocab.txt").read_text(encoding="utf-8").splitlines())
@@ -226,7 +226,8 @@ class Runner:
         image = Image.open(inputs["image"]["path"])
         image.load()
         say(0.05, "loading the model")
-        session = self.load(model_path(inputs), inputs.get("device", "auto"), say)
+        session = self.load(model_path(inputs), inputs.get("device", "auto"))
+        gpu.begin(say, session)
         meta = {i.name: i for i in session.get_inputs()}
         shape = meta["pixel_values"].shape[2:4]
         side = int(shape[0]) if all(isinstance(n, int) for n in shape) else DEFAULT_SIDE
@@ -255,7 +256,7 @@ def serve(stdin, stdout, persistent: bool) -> int:
 
 
 def main() -> int:
-    return serve(sys.stdin, sys.stdout, onnx_node.node_is_persistent())
+    return gpu.main(Runner())
 
 
 if __name__ == "__main__":
