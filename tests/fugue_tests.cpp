@@ -575,8 +575,8 @@ private slots:
         QVERIFY(!shot.isNull());
         // The menu bar along the top in the recessed fill, then the canvas: the theme's
         // background on a dark theme, a shade darker on a light one (docs/canvas-look.md 6.1).
-        // Each is read where nothing is drawn on it, in either direction: the bar's middle,
-        // past its titles, and the canvas's bottom-right corner (the zoom pill sits bottom
+        // Each is read where nothing is drawn on it, in either direction: the bar past its
+        // titles, the tab and New, and the canvas's bottom-right corner (the zoom pill sits bottom
         // left, the run pill top right). The text follows the desktop size.
         auto *bar = item(window->contentItem(), "menuBar");
         auto *canvas = item(window->contentItem(), "canvas");
@@ -584,7 +584,9 @@ private slots:
         auto *file = item(window->contentItem(), "menuTitle-0");
         auto *last = item(window->contentItem(), "menuTitle-4");
         QVERIFY(file && last);
-        const QPoint inBar = bar->mapToScene(QPointF(bar->width() / 2, bar->height() / 2)).toPoint();
+        auto *tabs = item(window->contentItem(), "workflowTabs");
+        QVERIFY(tabs && tabs->isVisible());
+        const QPoint inBar = tabs->mapToScene(QPointF(rtl ? 6 : tabs->width() - 6, tabs->height() / 2)).toPoint();
         const QRectF titles = file->mapRectToScene(file->boundingRect()).united(last->mapRectToScene(last->boundingRect()));
         QVERIFY2(!titles.contains(inBar), qPrintable(QStringLiteral("%1 %2").arg(inBar.x()).arg(titles.right())));
         QCOMPARE(QColor(shot.pixel(inBar)).name(), theme.look()->tokens().well.name());
