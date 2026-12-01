@@ -133,6 +133,37 @@ private slots:
         QVERIFY(got);
     }
 
+    // The lock file cannot be made (its folder is a file here, which fails for any user, root included): a run is not held back
+    // for ever by a store that cannot be locked. Shared counts as held and guards nothing; what removes from the store is refused.
+    void aFileThatCannotBeOpenedHoldsNoRunBack() {
+        QTemporaryDir dir;
+        QFile notAFolder(dir.filePath("state"));
+        QVERIFY(notAFolder.open(QIODevice::WriteOnly));
+        notAFolder.close();
+        const QString path = dir.filePath("state/store.lock");
+        RwLock run(path), other(path), sweeper(path);
+        QVERIFY(run.tryShared());
+        QVERIFY(run.sharedHeld());
+        QVERIFY(other.tryShared()); // as many as ask
+        QVERIFY(!sweeper.tryExclusive());
+        QVERIFY(!sweeper.tryExclusive(50));
+        QVERIFY(!run.tryExclusive()); // from shared, as ever
+        run.release();
+        QVERIFY(run.state() == RwLock::State::None);
+        QVERIFY(!sweeper.tryExclusive()); // nothing to hold it alone with, so it is never granted
+    }
+
+    // The other end: only a holder that has the lock makes a try refuse (EWOULDBLOCK), and the refusal holds nothing.
+    void aHolderThatHasItRefusesAShare() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("store.lock");
+        RwLock sweeper(path), run(path);
+        QVERIFY(sweeper.tryExclusive());
+        QVERIFY(!run.tryShared());
+        QVERIFY(!run.tryShared(30));
+        QVERIFY(run.state() == RwLock::State::None);
+    }
+
     void noPathIsNoLock() {
         RwLock none{QString()};
         RwLock other{QString()};

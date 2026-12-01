@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QThread>
 
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -28,18 +29,25 @@ QString RwLock::storePathFor(const QString &resultsRoot) {
     return resultsRoot.isEmpty() ? QString() : QFileInfo(resultsRoot).absoluteDir().filePath(QStringLiteral("store.lock"));
 }
 
-bool RwLock::attempt(int operation) {
-    return ::flock(m_fd, operation | LOCK_NB) == 0;
+RwLock::Got RwLock::attempt(int operation) {
+    for (;;) {
+        if (::flock(m_fd, operation | LOCK_NB) == 0)
+            return Got::Yes;
+        if (errno == EINTR)
+            continue;
+        // EWOULDBLOCK: another holder has it. Any other answer (ENOLCK, EINVAL, EOPNOTSUPP: a file system that cannot lock)
+        // says nobody can hold it against anyone.
+        return errno == EWOULDBLOCK ? Got::Held : Got::Cannot;
+    }
 }
 
-bool RwLock::wait(int operation, int waitMs) {
+RwLock::Got RwLock::wait(int operation, int waitMs) {
     QElapsedTimer timer;
     timer.start();
     for (;;) {
-        if (attempt(operation))
-            return true;
-        if (timer.elapsed() >= waitMs)
-            return false;
+        const Got got = attempt(operation);
+        if (got != Got::Held || timer.elapsed() >= waitMs)
+            return got;
         QThread::msleep(10);
     }
 }
@@ -49,11 +57,12 @@ bool RwLock::tryShared(int waitMs) {
         m_state = m_state == State::None ? State::Shared : m_state;
         return true;
     }
-    if (m_fd < 0)
-        return false;
     if (m_state != State::None)
         return true;
-    if (!wait(LOCK_SH, waitMs))
+    // Only another holder refuses a share. A file that cannot be opened, or a file system that cannot lock, must not hold a run
+    // back for ever: the share then counts as held and guards nothing (and what removes from the store is refused, below).
+    const Got got = m_fd < 0 ? Got::Cannot : wait(LOCK_SH, waitMs);
+    if (got == Got::Held)
         return false;
     m_state = State::Shared;
     return true;
@@ -70,7 +79,7 @@ bool RwLock::tryExclusive(int waitMs) {
         return false;
     if (m_state == State::Exclusive)
         return true;
-    if (!wait(LOCK_EX, waitMs))
+    if (wait(LOCK_EX, waitMs) != Got::Yes) // held by another, or a lock that cannot be had: nothing is removed
         return false;
     m_state = State::Exclusive;
     return true;

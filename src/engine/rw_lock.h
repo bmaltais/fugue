@@ -27,8 +27,9 @@ class RwLock {
 public:
     enum class State { None, Shared, Exclusive };
 
-    // `path` empty: no file, nothing to guard; every try succeeds. A file that cannot be opened
-    // refuses every try.
+    // `path` empty: no file, nothing to guard; every try succeeds. A file that cannot be opened, or a file system that cannot
+    // lock, is the same for a share (it counts as held and guards nothing, so no run waits for ever for a store that cannot be
+    // locked) and refuses what wants the store alone.
     explicit RwLock(const QString &path);
     ~RwLock();
     RwLock(const RwLock &) = delete;
@@ -38,7 +39,7 @@ public:
     // (~/.cache/fugue/store.lock). Empty for an empty root.
     static QString storePathFor(const QString &resultsRoot);
 
-    // Shared with any other holder; refused (false) while one holds it alone. Holding it already
+    // Shared with any other holder; refused (false) only while another holds it alone. Holding it already
     // (shared or alone) is true and changes nothing. `waitMs` bounds the polling; 0 tries once.
     bool tryShared(int waitMs = 0);
     // Alone. Refused while any other holder has it, shared or alone. Never from shared: flock converts a
@@ -53,8 +54,10 @@ public:
     bool exclusiveHeld() const { return m_state == State::Exclusive; }
 
 private:
-    bool attempt(int operation);
-    bool wait(int operation, int waitMs);
+    // Yes: the lock is held now. Held: another holder has it (EWOULDBLOCK). Cannot: the file system cannot lock (any other error).
+    enum class Got { Yes, Held, Cannot };
+    Got attempt(int operation);
+    Got wait(int operation, int waitMs);
 
     int m_fd = -1;
     bool m_noFile = false; // an empty path: nothing to guard
