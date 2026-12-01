@@ -8,16 +8,30 @@
 
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/file.h>
 #include <unistd.h>
 
 namespace fugue {
 
-RwLock::RwLock(const QString &path) : m_noFile(path.isEmpty()) {
-    if (m_noFile)
-        return;
-    QDir().mkpath(QFileInfo(path).path());
-    m_fd = ::open(QFile::encodeName(path).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+RwLock::RwLock(const QString &path) : m_path(path), m_noFile(path.isEmpty()) {
+    if (!m_noFile)
+        open();
+}
+
+void RwLock::open() {
+    if (m_fd >= 0)
+        ::close(m_fd);
+    QDir().mkpath(QFileInfo(m_path).path());
+    m_fd = ::open(QFile::encodeName(m_path).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+}
+
+// Whether the open file is still the one at the path: the folder may have been removed (a person's rm -rf of the cache) since it
+// was opened, and then a hold on it is a hold on a file nobody else will ever open.
+bool RwLock::atPath() const {
+    struct stat held {}, there {};
+    return ::fstat(m_fd, &held) == 0 && ::stat(QFile::encodeName(m_path).constData(), &there) == 0 && held.st_dev == there.st_dev &&
+           held.st_ino == there.st_ino;
 }
 
 RwLock::~RwLock() {
@@ -30,14 +44,24 @@ QString RwLock::storePathFor(const QString &resultsRoot) {
 }
 
 RwLock::Got RwLock::attempt(int operation) {
-    for (;;) {
-        if (::flock(m_fd, operation | LOCK_NB) == 0)
-            return Got::Yes;
-        if (errno == EINTR)
-            continue;
+    // A hold on a file that is no longer at the path (its folder was removed) is let go, the file opened again where it belongs and
+    // the lock asked for again, a few times at most: a process that came after the removal locks the new file, and the two must
+    // exclude each other.
+    for (int reopened = 0;; ++reopened) {
+        int locked;
+        do
+            locked = ::flock(m_fd, operation | LOCK_NB);
+        while (locked != 0 && errno == EINTR);
         // EWOULDBLOCK: another holder has it. Any other answer (ENOLCK, EINVAL, EOPNOTSUPP: a file system that cannot lock)
         // says nobody can hold it against anyone.
-        return errno == EWOULDBLOCK ? Got::Held : Got::Cannot;
+        if (locked != 0)
+            return errno == EWOULDBLOCK ? Got::Held : Got::Cannot;
+        if (atPath() || reopened >= 3)
+            return Got::Yes;
+        ::flock(m_fd, LOCK_UN);
+        open();
+        if (m_fd < 0)
+            return Got::Cannot;
     }
 }
 

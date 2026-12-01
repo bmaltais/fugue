@@ -153,6 +153,30 @@ private slots:
         QVERIFY(!sweeper.tryExclusive()); // nothing to hold it alone with, so it is never granted
     }
 
+    // A holder opens its file once, so a folder removed between its holds (a person's rm -rf of the cache) leaves it with a file
+    // nobody else will open: its next hold is taken on the file now at the path, and keeps a sweeper out.
+    void aHolderThatFindsItsFolderRemovedLocksTheNewFile() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("cache");
+        const QString path = folder + "/store.lock";
+        RwLock run(path);
+        QVERIFY(run.tryShared());
+        run.release();
+        QVERIFY(QDir(folder).removeRecursively());
+        QVERIFY(run.tryShared()); // the file it holds is gone: it opens the path again
+        RwLock sweeper(path);     // a process that came after the removal
+        QVERIFY(!sweeper.tryExclusive());
+        QVERIFY(QFile::exists(path));
+        run.release();
+        QVERIFY(sweeper.tryExclusive());
+        // The same for what takes the store alone.
+        sweeper.release();
+        QVERIFY(QDir(folder).removeRecursively());
+        QVERIFY(sweeper.tryExclusive());
+        RwLock another(path);
+        QVERIFY(!another.tryShared());
+    }
+
     // The other end: only a holder that has the lock makes a try refuse (EWOULDBLOCK), and the refusal holds nothing.
     void aHolderThatHasItRefusesAShare() {
         QTemporaryDir dir;

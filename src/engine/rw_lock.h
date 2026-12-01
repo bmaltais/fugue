@@ -9,6 +9,11 @@
 // beside its runs). Nothing ever waits for good: a try is made once, or for at most `waitMs`. The system lets
 // a lock go when its process dies, so a killed holder blocks nobody; the file stays and holds nothing.
 //
+// A holder keeps its file open for as long as it lives, so a folder removed (a person's `rm -rf ~/.cache/fugue`) would leave its
+// hold on a file nobody else can reach, and a process that came after would lock a new file. Each try therefore checks, once the
+// lock is had, that the open file is still the one at the path, and else opens the path again and asks again (a few times at most).
+// Not covered: the folder removed during a hold. That hold goes on guarding nothing, and the removal is the person's own.
+//
 // Not thread-safe: one RwLock belongs to one thread.
 //
 // The order of the locks of one run, for every process (nobody waits for a lock while holding another one, so
@@ -57,8 +62,11 @@ private:
     // Yes: the lock is held now. Held: another holder has it (EWOULDBLOCK). Cannot: the file system cannot lock (any other error).
     enum class Got { Yes, Held, Cannot };
     Got attempt(int operation);
+    void open();
+    bool atPath() const;
     Got wait(int operation, int waitMs);
 
+    QString m_path;
     int m_fd = -1;
     bool m_noFile = false; // an empty path: nothing to guard
     State m_state = State::None;
