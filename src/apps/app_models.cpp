@@ -105,6 +105,7 @@ QVariantList AppModels::entries(const QString &type, const QStringList &capabili
     QVariantList list;
     for (const ListedModel &model : entry.offered + entry.disk + entry.remote)
         list.append(modelRow(model, type, entry.marks));
+    keepCollidingExtensions(list);
     for (const CatalogModel &model : std::as_const(entry.missing))
         list.append(catalogRow(model));
     return list;

@@ -274,6 +274,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
 
     // The viewport is not part of an edit: keep the one on screen.
     m_document = doc;
+    const bool keptChanged = updateKeptExtensions();
 
     // Nodes that changed are made again; nodes that only moved, moved.
     for (int r = 0; r < int(m_rows.size()); ++r) {
@@ -335,6 +336,15 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     flush();
 
     relink(affected);
+    // A model name another now shares but for its extension (or no longer does): the rows that show one follow (#840).
+    if (keptChanged)
+        for (int r = 0; r < int(m_rows.size()); ++r) {
+            const NodeRow &row = m_rows[size_t(r)];
+            const bool shows = std::any_of(row.inputs.cbegin(), row.inputs.cend(),
+                                           [](const Port &port) { return port.widgetType == QLatin1String("model"); });
+            if (shows && !affected.contains(row.id))
+                relayOut(r, {NodeList::Inputs});
+        }
     // The row the keys act on names an item by its place: an edit of its node (an undo, a delete) may have put another item
     // there, so it goes. moveListItem sets it again after its own edit.
     if (const QString focused = m_itemFocus.value("node").toString(); !focused.isEmpty() && (affected.contains(focused) || rowOf(focused) < 0))
