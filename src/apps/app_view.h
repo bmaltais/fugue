@@ -191,6 +191,7 @@ public:
     // With one area, the tab's mode; in a split (setAreas), whether the active area shows the App view. The tab's own: the library may cover
     // it (apps/window_view.h says what is on screen).
     bool shown() const { return m_app && (m_split ? m_areaApp : !m_state[m_tab].graph); }
+    void setOwnWindow() { m_ownWindow = true; } // an app's own window (12.18)
     // The window's areas (#450): `split` when the window has several, `appActive` when the active one shows the App view. In a split
     // the area's view type decides what `shown` is, and the tab's own mode is kept for the one-area window.
     Q_INVOKABLE void setAreas(bool split, bool appActive);
@@ -258,7 +259,8 @@ public:
     bool pasteToApp();
     // A picture dropped anywhere on the page: the same target; returns why not, or empty.
     Q_INVOKABLE QString dropImageFiles(const QList<QUrl> &files);
-    // Every one of the files is a picture on disk, so a drop on the page is the form's.
+    // A drop on the page or on a picture field's well is the form's: it has a picture field, and every one of the files is a picture on
+    // disk. In an app's own window nothing lies under the page to take another file, so the form does and says why not.
     Q_INVOKABLE bool takesDrop(const QList<QUrl> &files) const;
     Q_INVOKABLE void setFocusedImage(const QString &key, bool focused);
     // A file already in the inputs folder, or one of the template's samples.
@@ -529,6 +531,7 @@ private:
     QString m_workflowRunOn; // graph.run_on of the shown tab's workflow, as the canvas has it now (setWorkflowRunOn)
     bool m_liveRun = false;  // run() is a live or repeat run (AppView::liveFire)
     QSet<QString> m_noAppTabs; // the tabs showing "No app yet"
+    bool m_ownWindow = false;
     bool m_split = false;   // the window has several areas (setAreas)
     bool m_areaApp = false; // and the active one shows the App view
     QString m_problem;

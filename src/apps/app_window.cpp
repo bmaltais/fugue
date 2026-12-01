@@ -328,6 +328,7 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
 
 void bindOwnAppWindow(AppShelf &shelf, AppView &view, AppLauncher &launcher,
                       std::function<std::optional<AppRef>(const QString &id)> resolve, std::function<void(const AppRef &)> retitled) {
+    view.setOwnWindow();
     QObject::connect(&shelf, &AppShelf::chosen, &view,
                      [&view, &launcher, resolve = std::move(resolve), retitled = std::move(retitled)](const QString &id) {
                          view.showApp(); // the chosen tab is shown now: a block that opens as the graph is the App view here

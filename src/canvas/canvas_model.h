@@ -778,7 +778,7 @@ public:
     // A gesture still in progress is finished first.
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
-    // The step undo (redo) would take changes the workflow's `app` block: the one kind of step a body that hides the graph lets through
+    // The step undo (redo) would take changes the workflow's `app` block and nothing else: the one kind of step a body that hides the graph lets through
     // (apps/app_window.cpp). False while an edit is open, which would be a step of its own first.
     bool undoChangesApp() const;
     bool redoChangesApp() const;

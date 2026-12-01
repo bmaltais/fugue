@@ -190,6 +190,8 @@ ColumnLayout {
         DropArea {
             id: dropArea
             anchors.fill: parent
+            keys: ["text/uri-list"]
+            onEntered: drag => drag.accepted = drag.hasUrls && root.appView.takesDrop(drag.urls) // else the window's, as on the page
             onDropped: event => {
                 if (!event.hasUrls)
                     return

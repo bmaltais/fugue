@@ -75,16 +75,23 @@ private slots:
         split.canvasArea = true;
         QVERIFY(stepsOnScreen(split));
     }
-    // Run > Cancel: the run that goes, whichever surface started it; with none going, the tab's own view's waiting run.
-    void cancelIsTheRunsThatGoes() {
-        const ViewFacts app = facts(false, true), graph = facts(false, false), library = facts(true, true);
-        for (const ViewFacts &at : {app, graph, library}) {
-            QVERIFY(!cancelIsTheApps(at, true, "waiting")); // the graph's goes
-            QVERIFY(cancelIsTheApps(at, false, "running"));
-            QVERIFY(!cancelIsTheApps(at, false, "done"));
-        }
-        QVERIFY(cancelIsTheApps(app, false, "waiting"));
-        QVERIFY(!cancelIsTheApps(graph, false, "waiting"));
+    // Run > Cancel: a surface that shows has its own run; the library and No app yet show neither, so there it is the run that goes.
+    void cancelIsTheShownSurfacesRunElseTheOneThatGoes() {
+        const QStringList statuses{"", "waiting", "running", "done"};
+        ViewFacts appArea = facts(false, true), graphArea = facts(false, false), canvasAreas = facts(false, false, false, false, true);
+        appArea.split = graphArea.split = canvasAreas.split = true;
+        for (const bool graphRuns : {false, true})
+            for (const QString &status : statuses) {
+                QVERIFY(cancelIsTheApps(facts(false, true), graphRuns, status));
+                QVERIFY(cancelIsTheApps(appArea, graphRuns, status));
+                for (const ViewFacts &graph : {facts(false, false), graphArea, canvasAreas})
+                    QVERIFY(!cancelIsTheApps(graph, graphRuns, status));
+            }
+        for (const ViewFacts &neither : {facts(true, true), facts(true, false), facts(false, false, true)})
+            for (const QString &status : statuses) {
+                QVERIFY(!cancelIsTheApps(neither, true, status)); // the graph's goes
+                QCOMPARE(cancelIsTheApps(neither, false, status), status == "running");
+            }
     }
     void namesRoundTrip() {
         for (const View view : {View::Library, View::App, View::Graph})

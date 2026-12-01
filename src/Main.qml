@@ -408,7 +408,9 @@ ApplicationWindow {
             return
         }
         App.windowView.bringGraph()
-        Qt.callLater(() => fugueCanvas.whenSettled(() => then(true)))
+        const shownTab = () => App.workflows.tabs[App.workflows.current]?.id
+        const tab = shownTab() // what was asked for in one tab is never done in another, shown before the canvas settled
+        Qt.callLater(() => fugueCanvas.whenSettled(() => { if (shownTab() === tab) then(true) }))
     }
     function syncAreas() {
         const wasApp = areaHost !== null && App.appView !== null && App.appView.shown
@@ -655,7 +657,7 @@ ApplicationWindow {
             onMemoryChosen: node => App.canvasModel.reveal(node)
             onMenuAboutToOpen: menuItems = App.commands.menu("run")
             onRunRequested: App.commands.trigger("run.start")
-            onCancelRequested: App.commands.trigger("run.cancel")
+            onCancelRequested: App.runs.cancel() // the graph's own, whatever run.cancel would end
             onBatchRequested: value => App.runs.batch = value
             onQueueToggled: App.commands.trigger("panel.queue")
             onPlaceRequested: place => App.runBar.place = place

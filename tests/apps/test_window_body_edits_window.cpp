@@ -20,11 +20,12 @@ using namespace window_body;
 
 namespace {
 
-// Two pictures: one with nothing in it, one with the workflow `appJson` (a Fugue output).
+// Two pictures: one with nothing in it, one with the workflow `appJson` (a Fugue output). And a workflow's file.
 struct Pictures {
     QTemporaryDir dir;
     QString plain = dir.filePath("plain.png");
     QString output = dir.filePath("output.png");
+    QString flow = dir.filePath("plain.fugue");
     Pictures() {
         QImage image(8, 8, QImage::Format_RGB32);
         image.fill(Qt::red);
@@ -36,6 +37,9 @@ struct Pictures {
         QFile file(output);
         if (file.open(QIODevice::WriteOnly))
             file.write(pngWithWorkflow(png, appJson).value());
+        QFile workflow(flow);
+        if (workflow.open(QIODevice::WriteOnly))
+            workflow.write(plainJson());
     }
 };
 
@@ -49,6 +53,10 @@ QByteArray pictureApp() {
     "other": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {}},
     "save": {"type": "fugue/save-image", "version": "1.1.0", "inputs": {"name": "out"}}}}})";
 }
+
+const char *const calcJson = R"({"fugue": 1, "graph": {"nodes": {
+    "calc": {"type": "fugue/expression", "version": "1.0.0", "inputs": {"formula": "1 + 1"}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "calc.number"}}}}}})";
 
 } // namespace
 
@@ -160,18 +168,76 @@ private slots:
         QCOMPARE(app().model.document().toJson().value("graph").toObject(), before);
     }
 
+    // An app with no picture input: nothing dropped on its page is the form's, so the window takes it as on the graph. A plain picture
+    // is a node of this graph, which is shown; an output and a workflow open in a tab of their own.
+    void aFileDroppedOnAnAppWithNoPictureFieldIsTheWindows_data() {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<bool>("opens");
+        QTest::newRow("picture") << m_pictures.plain << false;
+        QTest::newRow("output with a workflow") << m_pictures.output << true;
+        QTest::newRow("workflow") << m_pictures.flow << true;
+    }
+    void aFileDroppedOnAnAppWithNoPictureFieldIsTheWindows() {
+        QFETCH(QString, file);
+        QFETCH(bool, opens);
+        start(appJson);
+        QTRY_VERIFY(find("appPage"));
+        const QString tab = tabId();
+        const int before = nodes();
+        app().window->grabWindow(); // the page is laid out
+        QQuickItem *page = find("appPage");
+        drop({file}, page->mapToScene(QPointF(page->width() / 3, page->height() / 2)).toPoint());
+        if (opens) {
+            QTRY_VERIFY(tabId() != tab);
+        } else {
+            QTRY_VERIFY(app().canvas->isVisible());
+            QTRY_COMPARE(nodes(), before + 1);
+            QCOMPARE(tabId(), tab);
+        }
+    }
+    // A picture field's own well has the page's rule, for its own field: pictures are the field's (the first of several, an output as a
+    // picture), anything else is the window's, a picture beside it too.
+    void aDropOnAPictureFieldsWell_data() {
+        QTest::addColumn<QStringList>("files");
+        QTest::addColumn<bool>("taken");
+        QTest::newRow("picture") << QStringList{m_pictures.plain} << true;
+        QTest::newRow("output with a workflow") << QStringList{m_pictures.output} << true;
+        QTest::newRow("two pictures") << QStringList{m_pictures.plain, m_pictures.output} << true;
+        QTest::newRow("workflow") << QStringList{m_pictures.flow} << false;
+        QTest::newRow("picture and workflow") << QStringList{m_pictures.plain, m_pictures.flow} << false;
+    }
+    void aDropOnAPictureFieldsWell() {
+        QFETCH(QStringList, files);
+        QFETCH(bool, taken);
+        start(pictureApp());
+        QTRY_VERIFY(find("appInput-second"));
+        const QString tab = tabId();
+        const int at = app().workflows.current(), before = nodes();
+        app().window->grabWindow(); // the page is laid out
+        drop(files, centerOf(find("appInput-second")));
+        if (!taken) {
+            QTRY_VERIFY(tabId() != tab);
+            app().workflows.setProperty("current", at);
+            QCOMPARE(nodes(), before + int(files.size()) - 1);
+            QVERIFY(rig().view.valueOf("second").toString().isEmpty());
+            return;
+        }
+        QTRY_VERIFY(!rig().view.valueOf("second").toString().isEmpty());
+        QVERIFY(QFileInfo(rig().view.valueOf("second").toString()).fileName().startsWith(QFileInfo(files.first()).completeBaseName()));
+        QTest::qWait(150); // the page's drop and the window's, were they given this one too, act a moment later
+        QVERIFY(rig().view.valueOf("image").toString().isEmpty());
+        QCOMPARE(tabId(), tab);
+        QCOMPARE(nodes(), before);
+    }
+
     // A workflow file is not the form's: it opens as itself, in a tab of its own.
     void aWorkflowDroppedOnTheAppPageOpensAsItself() {
-        QFile flow(m_pictures.dir.filePath("plain.fugue"));
-        QVERIFY(flow.open(QIODevice::WriteOnly));
-        flow.write(plainJson());
-        flow.close();
         start(pictureApp());
         QTRY_VERIFY(find("appImageInput-second"));
         const QString tab = tabId();
         QQuickItem *page = find("appPage");
         app().window->grabWindow(); // the page is laid out
-        drop({flow.fileName()}, page->mapToScene(QPointF(page->width() / 3, page->height() / 2)).toPoint());
+        drop({m_pictures.flow}, page->mapToScene(QPointF(page->width() / 3, page->height() / 2)).toPoint());
         QTRY_VERIFY(tabId() != tab);
         QTRY_VERIFY(app().canvas->isVisible());
     }
@@ -252,6 +318,25 @@ private slots:
         QVERIFY(!app().commands.isEnabled("edit.redo")); // the next step is the graph's
     }
 
+    // "Use the files you have" may change a choice of the app block and the nodes in one step: not one to undo where the nodes are unseen.
+    void aStepOfTheAppBlockAndTheGraphIsNotUndoneOnTheAppPage() {
+        start(appJson);
+        QTRY_VERIFY(find("appPage"));
+        Document both = app().model.document();
+        QJsonObject block = both.extra.value("app").toObject();
+        block.insert("title", "Renamed");
+        both.extra.insert("app", block);
+        both.graph.nodes["encode"].inputs.insert("prompt", InputValue::literal("other words"));
+        app().model.commitWhole(both, "Use the files you have");
+        QCOMPARE(rig().view.title(), QString("Renamed"));
+        QVERIFY(!app().commands.isEnabled("edit.undo"));
+        app().model.undo();
+        QVERIFY(!app().commands.isEnabled("edit.redo"));
+        press("sideTab-graph");
+        QTRY_VERIFY(app().canvas->isVisible());
+        QVERIFY(app().commands.isEnabled("edit.redo"));
+    }
+
     // --- the graph the app runs ---
 
     // The App view runs the document as it is, however it changed while the form held a copy, and the form keeps what was typed.
@@ -283,17 +368,24 @@ private slots:
         app().model.undo();
         QCOMPARE(rig().view.valueOf("prompt").toString(), QString("old words"));
     }
-    // In a split the Graph is edited beside the form: the next run takes it, also one that starts with no press in the App's area (Live).
-    void aRunFromASplitTakesTheEditsMadeBesideIt() {
+    // In a split the Graph is edited beside the form: the next run takes it, one that starts with no press in the App's area (Live) too.
+    void aLiveRunFromASplitTakesTheEditsMadeBesideIt() {
         start(appJson);
         split();
         QVERIFY(app().workspace.showView(app().workspace.active(), "app"));
         QTRY_VERIFY(find("appPage"));
-        app().commands.run("area.focus-next");
+        const int appArea = app().workspace.active();
+        app().workspace.setActive(app().workspace.graphArea());
+        QTRY_VERIFY(!rig().view.shown()); // the Graph's area is the active one, so the form is not refreshed by the edit itself
         QCOMPARE(app().model.widgets()->setText("save", "name", "beside"), QString());
-        rig().view.run();
+        rig().view.setLiveMode("live");
+        rig().view.setValue("prompt", "typed words");
+        QTRY_COMPARE(rig().started.size(), 1); // by itself, once the form has been still
+        QVERIFY(rig().started.last().live);
+        rig().view.setLiveMode("off");
         QCOMPARE(rig().started.last().document.graph.nodes.value("save").inputs.value("name").literal().toString(), QString("beside"));
         // The Edit menu's undo in the App's area, with the Graph in sight.
+        app().workspace.setActive(appArea);
         QVERIFY(app().commands.trigger("edit.undo"));
         rig().view.run();
         QCOMPARE(rig().started.last().document.graph.nodes.value("save").inputs.value("name").literal().toString(), QString("out"));
@@ -422,12 +514,52 @@ private slots:
 
     // --- runs, the shelf, the middle of the view ---
 
-    // Run > Cancel is the run's that goes, whichever surface started it: the graph's run is cancelled with the library over an app's tab.
-    void cancelIsTheRunsThatGoes() {
-        start(R"({"fugue": 1, "graph": {"nodes": {
-            "calc": {"type": "fugue/expression", "version": "1.0.0", "inputs": {"formula": "1 + 1"}},
-            "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "calc.number"}}}}}})");
+    // Run > Cancel on a surface that is shown is that surface's own run: Escape on the App page leaves the graph's run alone.
+    void escapeOnTheAppPageCancelsTheAppsRunAndNotTheGraphs() {
+        start(calcJson);
         Lock held(rig().setup.lockPath); // another Fugue has the GPU: the run waits
+        QVERIFY(held.tryAcquire());
+        rig().runs.start(false);
+        QVERIFY(rig().runs.busy());
+        QVERIFY(app().workflows.openText(appJson));
+        QTRY_VERIFY(find("appPage"));
+        noTextField();
+        app().key(Qt::Key_Escape); // no run of the app's: nothing to cancel
+        QTest::qWait(150);
+        QVERIFY(rig().runs.busy());
+        rig().runId = "app-run";
+        rig().view.run();
+        app().key(Qt::Key_Escape);
+        QTRY_COMPARE(rig().cancelled, QStringList{"app-run"});
+        QVERIFY(rig().runs.busy());
+        rig().runs.cancel();
+        QTRY_VERIFY(!rig().runs.busy());
+    }
+    // ... and on the graph of an app whose own run goes, it is the graph's, and Live stays on.
+    void cancelOnTheGraphLeavesTheAppsRunAlone() {
+        start(appJson);
+        rig().runId = "app-run";
+        rig().view.setLiveMode("live");
+        rig().view.run();
+        rig().view.onEvent("app-run", {{"event", "run.started"}});
+        QCOMPARE(rig().view.status(), QString("running"));
+        press("sideTab-graph");
+        QTRY_VERIFY(app().canvas->isVisible());
+        app().commands.setContextActive("run", true); // a run of the graph waits
+        QVERIFY(app().commands.trigger("run.cancel"));
+        QCOMPARE(rig().cancelled, QStringList());
+        QCOMPARE(rig().view.liveMode(), QString("live"));
+        // With the library over it, the run that goes: the app's.
+        press("sideTab-apps");
+        QTRY_VERIFY(find("appsHome"));
+        QVERIFY(app().commands.trigger("run.cancel"));
+        QCOMPARE(rig().cancelled, QStringList{"app-run"});
+        app().commands.setContextActive("run", false);
+    }
+    // Under the library, where neither shows, it is the run that goes, whichever surface started it.
+    void cancelUnderTheLibraryIsTheRunsThatGoes() {
+        start(calcJson);
+        Lock held(rig().setup.lockPath);
         QVERIFY(held.tryAcquire());
         rig().runs.start(false);
         QVERIFY(rig().runs.busy());
@@ -449,6 +581,19 @@ private slots:
         QTRY_VERIFY(app().canvas->isVisible());
         QCOMPARE(nodes(), 0);
         QVERIFY(lit("graph"));
+    }
+    // A node asked for in one tab and another tab shown before the graph was laid out: it is never the other tab's.
+    void aNodeSentToAHiddenGraphIsNeverAddedToAnotherTab() {
+        start(plainJson());
+        const int at = app().workflows.current();
+        startInLibrary(plainJson());
+        press("sideTab-nodes");
+        QTRY_VERIFY(find("nodeLibrary"));
+        const int before = nodes();
+        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/save-image")));
+        app().workflows.setProperty("current", at);
+        QTest::qWait(250); // the canvas settles in 60 ms
+        QCOMPARE(nodes(), before);
     }
     // A graph whose view was made for another size (its tab opened in its App view): the node lands in the middle of the view shown.
     void aNodeSentToAGraphNeverLaidOutLandsInTheMiddleOfItsView() {

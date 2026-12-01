@@ -2836,6 +2836,7 @@ echo '{"outputs": {"text": "painted"}}'
         click(r, named(r, "runButton"));
         QTRY_COMPARE(r.jobs().size(), 1);
         QTRY_VERIFY(named(r, "runCancelButton")->isEnabled());
+        r.app.commands.setHandler("run.cancel", [] {}); // the command may be another surface's (the App's); the toolbar's is the graph's
         click(r, named(r, "runCancelButton"));
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.first().at(1).toString(), QStringLiteral("cancelled"));

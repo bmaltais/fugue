@@ -115,6 +115,18 @@ private slots:
         QCOMPARE(waiting.value("enabled").toBool(), true);
     }
 
+    // The workflow's app block went (its file was read again, a paste over it) and the view is told only as Continue asks for it.
+    void continueStartsNothingOnceTheWorkflowIsNoApp() {
+        pausedRun();
+        QJsonObject plain = workflow();
+        plain.remove("app");
+        connect(m_view.get(), &AppView::documentWanted, this, [this, plain] { m_view->show("a", load(plain), {}); });
+        m_view->markStale();
+        QVERIFY(m_view->continueWaiting().isEmpty());
+        QVERIFY(!m_view->isApp());
+        QCOMPARE(m_started.size(), 1);
+    }
+
     void repeatDoesNotRunAgainWhileTheRunWaitsForYou() {
         m_view->setLiveMode(QStringLiteral("repeat")); // starts its first run
         QTest::qWait(50);

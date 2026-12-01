@@ -177,8 +177,10 @@ void AppView::show(const QString &tab, const Document &document, const QString &
                         : tr("This workflow's app block cannot be used, so it opens as a graph: %1").arg(why.message));
     }
     buildFields();
-    if (refreshed && m_app && m_state[tab].storedFor == m_takesKey && look() == before)
+    if (refreshed && m_app && m_state[tab].storedFor == m_takesKey && look() == before) {
+        m_needs->refreshSoon(); // the form is the same; what the nodes behind it need may not be
         return;
+    }
     // A debounce waiting for another tab is that tab's: it is owed again when the tab comes back.
     m_liveTimer.stop();
     if (m_app) {
@@ -254,9 +256,10 @@ void AppView::buildFields() {
     if (!m_app)
         return;
     TabState &state = m_state[m_tab];
-    // A value kept for an input the app no longer has goes.
+    // A value kept for an input the block no longer has goes; one whose node is gone for now (pruned from m_app) stays, for an undo.
+    const Result<std::optional<app::App>> block = app::appOf(m_document);
     QStringList keys;
-    for (const InputBinding &input : m_app->inputs)
+    for (const InputBinding &input : block && *block ? (*block)->inputs : m_app->inputs)
         keys << input.key();
     for (auto it = state.values.begin(); it != state.values.end();)
         it = keys.contains(it.key()) ? std::next(it) : state.values.erase(it);
@@ -677,7 +680,9 @@ bool AppView::pasteToApp() {
 }
 
 bool AppView::takesDrop(const QList<QUrl> &files) const {
-    return !files.isEmpty() && std::all_of(files.cbegin(), files.cend(), [](const QUrl &url) {
+    if (files.isEmpty() || imageTarget().isEmpty())
+        return false;
+    return m_ownWindow || std::all_of(files.cbegin(), files.cend(), [](const QUrl &url) {
         QFile file(url.toLocalFile());
         return url.isLocalFile() && QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly) && sniffImage(file.read(16));
     });
@@ -1500,7 +1505,7 @@ QString AppView::continueWaiting() {
     refresh();
     TabState &state = m_state[m_tab];
     const TabState::Waiting waiting = state.waiting;
-    if (!waiting.valid() || busy() || waiting.held.isEmpty())
+    if (!m_app || !waiting.valid() || busy() || waiting.held.isEmpty())
         return {};
     QString answerInput, answer;
     if (waiting.kind == QLatin1String("pause")) {

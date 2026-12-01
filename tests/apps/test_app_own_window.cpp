@@ -5,6 +5,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMimeData>
 #include <QQuickStyle>
 #include <QtTest>
 
@@ -197,6 +198,52 @@ private slots:
         QVERIFY(QFileInfo::exists(bundle));
         QVERIFY(app.workflows.notice().contains("kept"));
         QDir(kept).removeRecursively();
+        qDeleteAll(app.engine.rootObjects());
+    }
+
+    // Nothing lies under the page here, so a file that is no picture is refused in words under the field, on its well and beside it.
+    void aFileThatIsNoPictureIsRefusedInWords() {
+        QTemporaryDir root;
+        makeApp(root.path(), "pictures", "Pictures");
+        QFile flow(root.path() + "/pictures/workflow.fugue");
+        QVERIFY(flow.open(QIODevice::ReadWrite));
+        QJsonObject json = QJsonDocument::fromJson(flow.readAll()).object();
+        QJsonObject block = json.value("app").toObject(), graph = json.value("graph").toObject(), nodes = graph.value("nodes").toObject();
+        nodes.insert("load", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.1.0"}, {"inputs", QJsonObject{}}});
+        nodes.insert("other", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.1.0"}, {"inputs", QJsonObject{}}});
+        graph.insert("nodes", nodes);
+        block.insert("inputs", QJsonArray{QJsonObject{{"role", "image"}, {"targets", QJsonArray{"load.file"}}, {"label", "Picture"}},
+                                          QJsonObject{{"role", "image"}, {"name", "second"}, {"targets", QJsonArray{"other.file"}}, {"label", "Second"}}});
+        json.insert("graph", graph);
+        json.insert("app", block);
+        QVERIFY(flow.resize(0));
+        flow.seek(0);
+        flow.write(QJsonDocument(json).toJson());
+        flow.close();
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        Rig rig(app, root.path());
+        QVERIFY(app.workflows.openTemplateById("pictures"));
+        rig.view.showApp();
+        QVERIFY(app.open());
+        QTRY_VERIFY(find(app.window, "appInput-second"));
+        app.window->grabWindow(); // the page is laid out
+        const auto drop = [&](QPoint at) {
+            QMimeData data;
+            data.setUrls({QUrl::fromLocalFile(flow.fileName())});
+            QDragEnterEvent enter(QPointF(at), Qt::CopyAction, &data, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(app.window, &enter);
+            QDragMoveEvent move(QPointF(at), Qt::CopyAction, &data, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(app.window, &move);
+            QDropEvent dropped(QPointF(at), Qt::CopyAction, &data, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(app.window, &dropped);
+        };
+        QQuickItem *well = find(app.window, "appInput-second");
+        drop(well->mapToScene(QPointF(well->width() / 2, well->height() / 2)).toPoint());
+        QTRY_VERIFY(find(app.window, "appImageNotice-second"));
+        QVERIFY(!find(app.window, "appImageNotice-image"));
+        QQuickItem *page = find(app.window, "appPage");
+        drop(page->mapToScene(QPointF(page->width() / 3, page->height() / 2)).toPoint());
+        QTRY_VERIFY(find(app.window, "appImageNotice-image"));
         qDeleteAll(app.engine.rootObjects());
     }
 

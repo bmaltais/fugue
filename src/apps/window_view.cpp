@@ -49,9 +49,10 @@ bool graphOnScreen(const ViewFacts &facts) {
 bool stepsOnScreen(const ViewFacts &facts) { return graphOnScreen(facts) || (bodyOf(facts) == Body::Split && facts.canvasArea); }
 
 bool cancelIsTheApps(const ViewFacts &facts, bool graphRuns, const QString &appStatus) {
-    if (graphRuns)
-        return false;
-    return appStatus == QLatin1String("running") || (appStatus == QLatin1String("waiting") && facts.appShown);
+    const Body body = bodyOf(facts);
+    if (body == Body::Library || body == Body::NoApp)
+        return !graphRuns && appStatus == QLatin1String("running");
+    return appOnScreen(facts);
 }
 
 bool appOnScreen(const ViewFacts &facts) {

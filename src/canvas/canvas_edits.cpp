@@ -138,9 +138,15 @@ public:
         change(m_after.document);
     }
 
-    bool changesApp() const {
+    // The `app` block, and nothing else of the workflow.
+    bool changesAppAlone() const {
         const QLatin1String app("app");
-        return m_before.document.extra.value(app) != m_after.document.extra.value(app);
+        if (m_before.document.extra.value(app) == m_after.document.extra.value(app))
+            return false;
+        QJsonObject before = m_before.document.toJson(), after = m_after.document.toJson();
+        before.remove(app);
+        after.remove(app);
+        return before == after;
     }
 
     void undo() override { apply(m_before); }
@@ -705,7 +711,7 @@ bool CanvasModel::stepChangesApp(int index) const {
     if (m_editDepth > 0 || m_widgets->editing() || index < 0 || index >= m_undo->count())
         return false;
     const auto *step = dynamic_cast<const EditCommand *>(m_undo->command(index));
-    return step && step->changesApp();
+    return step && step->changesAppAlone();
 }
 
 bool CanvasModel::undoChangesApp() const { return stepChangesApp(m_undo->index() - 1); }

@@ -468,6 +468,42 @@ private slots:
         QCOMPARE(wanted.size(), 1);
     }
 
+    // A bound node deleted and brought back (an undo) while the form follows the graph: what was typed for it is kept, and runs without it meanwhile.
+    void aTypedValueIsKeptWhileItsNodeIsGoneForAMoment() {
+        m_view->show("a", load(workflow()), {});
+        m_view->setValue("prompt", "typed words");
+        QJsonObject json = workflow(), graph = json.value("graph").toObject(), nodes = graph.value("nodes").toObject();
+        nodes.remove("encode");
+        nodes.insert("sample", QJsonObject{{"type", "fugue/sampler"}, {"version", "1.2.0"}, {"inputs", QJsonObject{{"steps", 4}}}});
+        graph.insert("nodes", nodes);
+        json.insert("graph", graph);
+        m_view->markStale();
+        m_view->show("a", load(json), {});
+        QCOMPARE(m_view->fields().size(), 3);
+        m_view->markStale();
+        m_view->show("a", load(workflow()), {});
+        QCOMPARE(m_view->valueOf("prompt").toString(), QStringLiteral("typed words"));
+        // An input the block itself no longer has takes its value with it.
+        QJsonObject block = json.value("app").toObject();
+        QJsonArray inputs = block.value("inputs").toArray();
+        inputs.removeFirst();
+        block.insert("inputs", inputs);
+        json.insert("app", block);
+        m_view->show("a", load(json), {});
+        m_view->show("a", load(workflow()), {});
+        QCOMPARE(m_view->valueOf("prompt").toString(), QStringLiteral("old words"));
+    }
+    // An edit of the graph that leaves the form the same may still change what the app needs: the Needs panel looks again.
+    void theNeedsPanelLooksAgainAfterAnEditThatLeavesTheFormTheSame() {
+        int asked = 0;
+        m_view->needs()->setPlanSource([&asked] { ++asked; return ReadinessPlan(); });
+        m_view->show("a", load(workflow()), {});
+        QTRY_COMPARE(asked, 1);
+        m_view->markStale();
+        m_view->show("a", load(workflow()), {});
+        QTRY_COMPARE(asked, 2);
+    }
+
     void anInputWhoseNodeWasDeletedIsLeftOutAndNothingIsMadeUp() {
         QJsonObject json = workflow();
         QJsonObject graph = json.value("graph").toObject();

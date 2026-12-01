@@ -56,8 +56,8 @@ bool pageShown(const ViewFacts &facts);
 bool graphOnScreen(const ViewFacts &facts);
 // A step of the document can be seen as it is taken back: the Graph is on screen, or a Canvas area with the region.
 bool stepsOnScreen(const ViewFacts &facts);
-// Run > Cancel is the App view's run's, not the graph's: the run that goes, whichever surface started it; with none going (both wait), the
-// tab's own view's.
+// Run > Cancel ends the App view's run, not the graph's: the run of the surface that shows (the App while it is the active view); the
+// library and No app yet show neither, so there it is the run that goes.
 bool cancelIsTheApps(const ViewFacts &facts, bool graphRuns, const QString &appStatus);
 // The App's form can be seen and is the active view, so Run, Paste and Results are its.
 bool appOnScreen(const ViewFacts &facts);
