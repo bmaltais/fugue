@@ -994,6 +994,14 @@ private:
             n.inputs.remove(counted);
             keyInputs.remove(counted);
         }
+        // The values the node means (its camera set for another photo does not apply): keyed and run with, as if they were written.
+        if (n.providerKernel && !unknown && !plan.mapped()) {
+            const Values meant = n.providerKernel->effectiveInputs(checkContext(n));
+            for (auto it = meant.cbegin(); it != meant.cend(); ++it)
+                if (const QJsonValue identity = it->identity(); identity != n.inputs.value(it.key()).identity())
+                    keyInputs.insert(it.key(), identity);
+            n.inputs = meant;
+        }
         const Values wholeInputs = n.inputs;
         if (plan.mapped())
             n.inputs = plan.calls.first().values;

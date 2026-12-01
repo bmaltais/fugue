@@ -4,6 +4,8 @@ namespace fugue {
 
 NodeKernel::~NodeKernel() = default;
 Errors NodeKernel::check(const NodeContext &) const { return {}; }
+Values ProviderKernel::effectiveInputs(const NodeContext &context) const { return context.inputs; }
+
 PictureSizes NodeKernel::outputSizes(const NodeContext &) const { return {}; }
 QStringList NodeKernel::lazyInputs(const NodeType &type, const Values &) const {
     QStringList all;

@@ -130,6 +130,17 @@ public:
     bool m_keeps = false;
 };
 
+// A node that means "plain" whatever its prompt says when the prompt starts with "old": the 3D View's camera of another photo.
+class MeaningKernel : public FakeGenerateKernel {
+public:
+    Values effectiveInputs(const NodeContext &context) const override {
+        Values inputs = context.inputs;
+        if (context.input("prompt").text().startsWith("old"))
+            inputs.insert("prompt", Value("plain"));
+        return inputs;
+    }
+};
+
 void addCounted(World &world) {
     world.type("fugue/counted",
                "'inputs': [{'name': 'prompt', 'type': 'text', 'default': 'p'},"
@@ -412,6 +423,26 @@ private slots:
         QCOMPARE(again.outcome.status, RunStatus::Ok);
         QCOMPARE(provider->jobs().size(), 1);
         QCOMPARE(trace(again.events), (QStringList{"run.started", "node.cached g", "node.cached s", "run.done ok"}));
+    }
+
+    // The inputs a provider node means are what it runs with and is keyed by: another way to say the same is a cache hit.
+    void aProviderNodeRunsAndIsKeyedByTheInputsItMeans() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        world.kernels.add("fugue/generate", std::make_shared<MeaningKernel>());
+        {
+            Run run(world.graph(generateGraph("old one")), world.folder(), world.environment());
+            run.start();
+            QTRY_COMPARE(provider->jobs().size(), 1);
+            QCOMPARE(provider->submitted(provider->jobs().first()).params.value("prompt").toString(), QStringLiteral("plain"));
+            provider->finish(provider->jobs().first(), picture);
+            QTRY_VERIFY(run.isFinished());
+        }
+        for (const char *same : {"plain", "old two"}) {
+            const Ran hit = world.run(world.graph(generateGraph(same)));
+            QCOMPARE(trace(hit.events), (QStringList{"run.started", "node.cached g", "node.cached s", "run.done ok"}));
+        }
+        QCOMPARE(provider->jobs().size(), 1);
     }
 
     void theKeyUsesTheEngineAndModelNotTheInstance() {
