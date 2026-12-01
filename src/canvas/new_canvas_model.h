@@ -95,7 +95,7 @@ public:
     Q_INVOKABLE QVariantList presets() const;
     // Takes a preset's size (Custom keeps the numbers as they are).
     Q_INVOKABLE void choosePreset(const QString &id);
-    // The clipboard read again (it is also read when it changes).
+    // The clipboard read again (the dialog asks for it when the clipboard changes while it is open).
     Q_INVOKABLE void refreshClipboard();
     // What opening the dialog does (see above).
     Q_INVOKABLE void reset();
@@ -113,6 +113,8 @@ public:
 signals:
     void changed();
     void created(const QString &id);
+    // The system clipboard's content changed; nothing is read yet.
+    void clipboardContentChanged();
 
 private:
     QString sizeOf(const QString &which) const;

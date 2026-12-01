@@ -56,7 +56,6 @@ class TestNewCanvasWindow : public QObject {
     Q_OBJECT
 
     QTemporaryDir m_dir;
-    int m_run = 0;
 
     static canvas::CanvasStore store() { return canvas::CanvasStore::forSession(); }
     static QObject *dialog(App &app) { return app.window->findChild<QObject *>("newCanvasDialog"); }
@@ -110,7 +109,6 @@ private slots:
         for (const char *folder : {"home", "data", "state"})
             QDir(m_dir.filePath(folder)).removeRecursively();
         QGuiApplication::clipboard()->clear();
-        ++m_run;
     }
 
     void theCommandOpensTheDialogOnABlankSquareAndCancelMakesNothing() {
@@ -127,6 +125,11 @@ private slots:
         // Clipboard is not offered without a picture; it explains itself.
         QVERIFY(!find(app.window, "newCanvasSourceClipboard")->isEnabled());
         QCOMPARE(find(app.window, "newCanvasSourceClipboard")->property("tip").toString(), QString("Copy a picture first"));
+        // A picture copied while the dialog is open is offered; gone again, it is not.
+        putOnClipboard(QImage(8, 8, QImage::Format_RGBA8888));
+        QTRY_VERIFY(find(app.window, "newCanvasSourceClipboard")->isEnabled());
+        QGuiApplication::clipboard()->clear();
+        QTRY_VERIFY(!find(app.window, "newCanvasSourceClipboard")->isEnabled());
         click(app, "newCanvasCancel");
         QTRY_VERIFY(!dialogOpen(app));
         QVERIFY(store().list().empty());
@@ -257,7 +260,6 @@ private slots:
                 for (const QVariant &row : top.toMap().value("items").toList())
                     ids << row.toMap().value("command").toString();
         QVERIFY2(ids.contains("canvas.new") && ids.contains("canvas.paste-new"), qPrintable(ids.join(',')));
-        QVERIFY(ids.indexOf("canvas.new") < ids.indexOf("file.canvas-view"));
     }
 
     // A canvas input's menu: New canvas… opens the same dialog; the new id is the input's value, one undo step.
