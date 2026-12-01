@@ -46,6 +46,8 @@ struct UploadHost {
     qint64 holdChunkAfter = -1;
     int chunks = 0;
     bool upload = true; // describe lists it
+    qint64 chunkMost = 33554432;
+    int dropCancels = 0; // the first n upload_cancel requests lose their connection unanswered
 
     UploadHost() {
         server.setRecordedBodyLimit(1 << 20);
@@ -55,7 +57,7 @@ struct UploadHost {
                                   {"capabilities", QJsonArray{"latent.sample"}},
                                   {"operations", upload ? QJsonArray{"models", "upload"} : QJsonArray{"models"}}};
             if (upload)
-                described.insert("upload", QJsonObject{{"chunk_most", 33554432}});
+                described.insert("upload", QJsonObject{{"chunk_most", double(chunkMost)}});
             return HttpResponse{200, json(described)};
         });
         keyed("upload_begin", [this](const QJsonObject &body) {
@@ -92,6 +94,11 @@ struct UploadHost {
                 return failure(400, "upload_hash_mismatch", "No.");
             blobs.append(sha);
             return HttpResponse{200, json({{"id", sha}, {"state", "done"}, {"blob", sha}, {"size", double(size)}})};
+        });
+        server.on("POST", "/fugue/v1/upload_cancel", [this](const HttpRequest &) {
+            HttpResponse answer{200, R"({"state":"cancelled"})"};
+            answer.drop = dropCancels-- > 0;
+            return answer;
         });
         keyed("submit", [](const QJsonObject &) { return HttpResponse{200, R"({"job":"7"})"}; });
         keyed("status", [](const QJsonObject &) { return HttpResponse{200, R"({"state":"running","progress":0.5,"stage":"sample"})"}; });
@@ -263,6 +270,77 @@ private slots:
         QCOMPARE(host.count("upload_end") + host.count("submit"), 0);
         QCOMPARE(host.count("upload_cancel"), 1); // the host drops the part: an abandoned upload holds no slot
         QCOMPARE(host.last("upload_cancel").value("id").toString(), shaOfFile(path));
+    }
+
+    // A cancel that is lost on the way (the aborted chunk's connection closes) is sent again, and the run's own cancel does not wait for it.
+    void aLostCancelIsSentAgain() {
+        RemoteHelperProvider::setTimingForTest(0, 20);
+        UploadHost host;
+        host.holdChunkAfter = qint64(32) << 20;
+        host.dropCancels = 1;
+        auto helper = provider(host);
+        const QString path = sparse(QStringLiteral("lost.bin"), qint64(64) << 20);
+        const Result<QString> job = await<QString>([&](Reply<QString> reply) { helper->submit(sample(path), reply); });
+        QVERIFY(job.ok());
+        QVERIFY(spin([&] { return host.chunks == 3; }));
+        const Result<QString> cancelled = await<QString>([&](Reply<QString> reply) { helper->cancel(job.value(), reply); });
+        QCOMPARE(cancelled.value(), QStringLiteral("cancelled"));
+        QVERIFY(spin([&] { return host.count("upload_cancel") == 2; }));
+        spin([] { return false; }, 150);
+        QCOMPARE(host.count("upload_cancel"), 2); // the second was answered: no third
+        RemoteHelperProvider::setTimingForTest(0, 0);
+    }
+
+    // A host that is gone gets the cancel a few times and no more; a provider destroyed in the middle takes the resends with it.
+    void aCancelToAGoneHostStopsAfterTheCap() {
+        RemoteHelperProvider::setTimingForTest(0, 20);
+        for (const bool destroyed : {false, true}) {
+            UploadHost host;
+            host.holdChunkAfter = qint64(32) << 20;
+            host.dropCancels = 1000;
+            auto helper = provider(host);
+            const QString path = sparse(QStringLiteral("gone.bin"), qint64(64) << 20);
+            const Result<QString> job = await<QString>([&](Reply<QString> reply) { helper->submit(sample(path), reply); });
+            QVERIFY(job.ok());
+            QVERIFY(spin([&] { return host.chunks == 3; }));
+            const Result<QString> cancelled = await<QString>([&](Reply<QString> reply) { helper->cancel(job.value(), reply); });
+            QCOMPARE(cancelled.value(), QStringLiteral("cancelled"));
+            if (destroyed) {
+                QVERIFY(spin([&] { return host.count("upload_cancel") >= 1; }));
+                helper.reset();
+                const int seen = host.count("upload_cancel");
+                spin([] { return false; }, 150);
+                QVERIFY(host.count("upload_cancel") <= seen + 1); // one may have been out; none after
+                continue;
+            }
+            QVERIFY(spin([&] { return host.count("upload_cancel") == 4; }));
+            spin([] { return false; }, 150);
+            QCOMPARE(host.count("upload_cancel"), 4);
+        }
+        RemoteHelperProvider::setTimingForTest(0, 0);
+    }
+
+    // The id is the content's hash: the file submitted again at once is not hit by the resend of the cancel before it. The new upload
+    // is held on a chunk, so it is going on when the resend is due.
+    void aResendDoesNotDropAnUploadBegunAgain() {
+        RemoteHelperProvider::setTimingForTest(0, 400);
+        UploadHost host;
+        host.chunkMost = qint64(4) << 20; // a small file, quick to hash: the new upload has begun well before the resend
+        host.holdChunkAfter = qint64(4) << 20;
+        host.dropCancels = 1000;
+        auto helper = provider(host);
+        const QString path = sparse(QStringLiteral("again.bin"), qint64(8) << 20);
+        const Result<QString> job = await<QString>([&](Reply<QString> reply) { helper->submit(sample(path), reply); });
+        QVERIFY(job.ok());
+        QVERIFY(spin([&] { return host.chunks == 2; }));
+        QVERIFY(await<QString>([&](Reply<QString> reply) { helper->cancel(job.value(), reply); }).ok());
+        QVERIFY(spin([&] { return host.count("upload_cancel") == 1; })); // dropped, to be sent again in 400 ms
+        const Result<QString> again = await<QString>([&](Reply<QString> reply) { helper->submit(sample(path), reply); });
+        QVERIFY(again.ok());
+        QVERIFY(spin([&] { return host.chunks > 2; })); // the new upload sent a chunk, which is held
+        spin([] { return false; }, 600);
+        QCOMPARE(host.count("upload_cancel"), 1);
+        RemoteHelperProvider::setTimingForTest(0, 0);
     }
 
     // A chunk the host lost: the provider asks where the host is and goes on from there.

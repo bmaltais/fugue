@@ -541,6 +541,11 @@ private:
         int chunks = 0;
         int loseChunk = 0;      // the n-th chunk (1-based) answers 502 once
         bool cancelled = false;
+        int cancels = 0;        // upload_cancel requests that came
+        int dropCancels = 0;    // the first n of them lose their connection unanswered
+        bool holdChunks = false; // a chunk is never answered
+        int held = 0;
+        std::function<void()> onCancel; // runs when an upload_cancel arrives, before it is answered
         QString endCode;        // an error code for upload_end
         int hashingBegins = 0;  // the first n begins answer "hashing": the host reads a kept part again (#826)
         int begins = 0;
@@ -562,6 +567,12 @@ private:
                                           {"received", script->received.size()}, {"size", script->beginBody.value("size")}})};
         });
         m_host.on("POST", "/fugue/v1/upload_chunk", [script](const HttpRequest &request) {
+            if (script->holdChunks) {
+                ++script->held;
+                HttpResponse hold;
+                hold.hold = true;
+                return hold;
+            }
             if (script->loseChunk > 0 && ++script->chunks == script->loseChunk)
                 return HttpResponse{502, json({{"error", QJsonObject{{"code", "x"}, {"message", "bad gateway"}}}})};
             if (request.query.contains("offset=" + QByteArray::number(script->received.size())))
@@ -576,6 +587,14 @@ private:
             return HttpResponse{200, json({{"state", "done"}, {"name", script->endBody.value("name")}, {"size", script->received.size()}})};
         });
         m_host.on("POST", "/fugue/v1/upload_cancel", [script](const HttpRequest &) {
+            ++script->cancels;
+            if (script->onCancel)
+                std::exchange(script->onCancel, {})();
+            if (script->dropCancels-- > 0) {
+                HttpResponse lost;
+                lost.drop = true;
+                return lost;
+            }
             script->cancelled = true;
             return HttpResponse{200, json({{"state", "cancelled"}})};
         });
@@ -681,6 +700,51 @@ private slots:
         QCOMPARE(errors.first().code, QStringLiteral("cancelled"));
         QTRY_VERIFY(script->cancelled);
         QVERIFY(script->received.size() < bytes.size());
+    }
+
+    // The aborted chunk's connection closes the cancel queued behind it: the cancel is sent again, and only until the cap.
+    void aLostCancelIsSentAgainUntilTheCap() {
+        for (const int dropped : {1, 1000}) {
+            const auto script = scriptUpload(true, 100);
+            script->dropCancels = dropped;
+            QByteArray bytes;
+            const HostUploadJob job = uploadJob(&bytes);
+            HostModelCache kept = cache();
+            const Errors errors = uploadOnHost(instance(), job, {}, [&] { return script->received.size() > 0; }, reach(), 20, &kept);
+            QCOMPARE(errors.size(), 1);
+            QCOMPARE(errors.first().code, QStringLiteral("cancelled")); // also when the host never answered
+            // A cancel can also be lost for real (the aborted chunk's connection), and that one never reaches the host: at most the cap came.
+            QVERIFY(script->cancels <= 4);
+            QCOMPARE(script->cancelled, dropped == 1);
+            if (dropped == 1)
+                QVERIFY(script->cancels >= 2);
+        }
+    }
+
+    // The upload's id is its content's hash: a stop and a start again at once must not have the resend of the first cancel drop the new part.
+    void aResendDoesNotDropAnUploadBegunAgain() {
+        const auto script = scriptUpload(true, 1000);
+        script->dropCancels = 1000;
+        QByteArray bytes;
+        const HostUploadJob job = uploadJob(&bytes);
+        auto provider = std::dynamic_pointer_cast<RemoteHelperProvider>(reach()(instance()).value());
+        QVERIFY(provider);
+        bool first = false;
+        std::function<void()> stop;
+        stop = provider->uploadModel(job.path, job.name, job.sha256, job.size, [&](qint64 sent) {
+            if (sent > 0 && stop)
+                std::exchange(stop, {})(); // stopped at the first chunk
+        }, [&](const Result<Nothing> &) { first = true; });
+        // The same file is sent again the moment the first cancel arrives (and is lost): the new upload is going on (held on a chunk) when the resend is due.
+        script->onCancel = [&] {
+            script->holdChunks = true;
+            provider->uploadModel(job.path, job.name, job.sha256, job.size, [](qint64) {}, [](const Result<Nothing> &) {});
+        };
+        QTRY_VERIFY(script->held > 0);
+        QTRY_VERIFY(first); // the first upload ended as cancelled without sending it again
+        QTest::qWait(200); // a resend would have come by now
+        QCOMPARE(script->cancels, 1);
+        QVERIFY(!script->cancelled);
     }
 
     void aHostWithoutUploadOrWithAMismatchSaysWhy() {
