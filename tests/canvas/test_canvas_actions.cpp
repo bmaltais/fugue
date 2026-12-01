@@ -13,7 +13,10 @@
 #include "../quick_try.h"
 
 #include "canvas/canvas_batch.h"
+#include "engine/file_hashes.h"
+#include "engine/hash.h"
 #include "engine/model_catalog.h"
+#include "engine/settings.h"
 #include "canvas_actions_rig.h"
 #include "canvas/mask_layer.h"
 #include "canvas/canvas_model.h"
@@ -70,6 +73,8 @@ private slots:
 
     void init() {
         QDir(m_dir.filePath("home")).removeRecursively();
+        for (const QString &left : {dataDir() + "/models", stateDir(), configDir()}) // a test's model files, their hashes and its settings
+            QDir(left).removeRecursively();
         PaintDocument d(256, 256);
         d.loadLayer(LayerKind::Paint, "Base", true, 1, solid(256, 256, {30, 60, 200, 255}));
         const auto made = store().create("Actions", d, "new");
@@ -799,6 +804,114 @@ private slots:
         const CatalogModel *krea = catalog.find("krea2-identity-edit-v2-r128");
         QVERIFY(krea);
         QCOMPARE(r.app.workflows.licensesToDownload({krea->handle()}), krea->license + ", not for commercial use");
+    }
+
+    // "Use my file" (spec 2.5): an action whose model is not here, with the same weights in another file, offers no download, says the file,
+    // and the run has it. The file's hash is read off the window's thread when Generate is pressed: the run waits for it, and Cancel ends it.
+    void anActionUsesTheFilesOnDiskByItself() {
+        Rig r;
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b.safetensors", 1);
+        writeModel(folder + "text_encoders/qwen_3_4b.safetensors", 2);
+        r.addTemplate("model-fill", kModelFill);
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 0);
+        QCOMPARE(r.row("model-fill").value("download").toString(), QString());
+        QCOMPARE(r.row("model-fill").value("onDisk").toString(),
+                 QStringLiteral("Using flux-2-klein-4b.safetensors (same model, full-precision), qwen_3_4b.safetensors (same model, full-precision) from your disk."));
+        QCOMPARE(r.actions->downloadLicense("model-fill"), QString());
+        const auto runModels = [&](const QString &run) {
+            QFile workflow(r.app.dir.path() + "/runs/" + run + "/workflow.json");
+            return workflow.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(workflow.readAll()).object().value("graph").toObject().value("nodes").toObject()
+                                                            .value("models").toObject().value("inputs").toObject() : QJsonObject();
+        };
+        const QVariantMap started = press(r, {{"action", "model-fill"}});
+        QVERIFY2(started.value("ok").toBool(), qPrintable(started.value("reason").toString()));
+        QVERIFY(r.actions->busy());
+        QVERIFY2(r.actions->reading().startsWith("Reading "), qPrintable(r.actions->reading()));
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QCOMPARE(r.actions->reading(), QString());
+        const QJsonObject models = runModels(started.value("run").toString());
+        QCOMPARE(models.value("diffusion_model").toObject().value("name").toString(), QStringLiteral("flux-2-klein-4b.safetensors"));
+        QCOMPARE(models.value("diffusion_model").toObject().value("hash").toString(), sha256File(folder + "diffusion_models/flux-2-klein-4b.safetensors"));
+        QCOMPARE(models.value("text_encoder").toObject().value("hash").toString(), sha256File(folder + "text_encoders/qwen_3_4b.safetensors"));
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", png(64, 64)}}); });
+        QTRY_VERIFY(!r.actions->busy());
+        QCOMPARE(layers(head()), 2);
+        // The hashes are remembered: the next run starts at once.
+        const QVariantMap again = press(r, {{"action", "model-fill"}, {"prompt", "a hat"}});
+        QCOMPARE(r.actions->reading(), QString());
+        QTRY_COMPARE(r.jobs().size(), 2);
+        QCOMPARE(runModels(again.value("run").toString()).value("diffusion_model").toObject().value("name").toString(), QStringLiteral("flux-2-klein-4b.safetensors"));
+        r.actions->cancel();
+        QTRY_VERIFY(!r.actions->busy());
+        // A folder of pictures has them too, and the action's file is never written.
+        const auto batch = r.actions->batchAction("model-fill");
+        QVERIFY2(batch, qPrintable(batch ? QString() : batch.error().message));
+        QCOMPARE(batch->document.graph.nodes.value("models").inputs.value("text_encoder").handle().value("name").toString(), QStringLiteral("qwen_3_4b.safetensors"));
+        // A file of the workflow's own name that was never read counts as here; it is read before the run, and it is another source of the model:
+        // the run has it, and the bar says so.
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors", 3);
+        r.actions->refresh();
+        QCOMPARE(r.row("model-fill").value("onDisk").toString(), QStringLiteral("Using qwen_3_4b.safetensors (same model, full-precision) from your disk."));
+        const QVariantMap named = press(r, {{"action", "model-fill"}, {"prompt", "a boat"}});
+        QVERIFY2(r.actions->reading().startsWith("Reading flux-2-klein-4b-fp8.safetensors"), qPrintable(r.actions->reading()));
+        QTRY_COMPARE(r.jobs().size(), 3);
+        QCOMPARE(runModels(named.value("run").toString()).value("diffusion_model").toObject().value("hash").toString(),
+                 sha256File(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors"));
+        QVERIFY(r.row("model-fill").value("onDisk").toString().startsWith("Using flux-2-klein-4b-fp8.safetensors (same model, fp8, from another source)"));
+        r.actions->cancel();
+        QTRY_VERIFY(!r.actions->busy());
+        // Cancelled while its file is read: nothing is queued, and the bar is free.
+        QFile::remove(FileHashes::defaultPath());
+        writeModel(folder + "diffusion_models/flux-2-klein-4b.safetensors", 7);
+        QSignalSpy finished(r.actions.get(), &CanvasActions::finished);
+        QVERIFY(press(r, {{"action", "model-fill"}, {"prompt", "a cat"}}).value("ok").toBool());
+        r.actions->cancel();
+        QTRY_VERIFY(!r.actions->busy());
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().at(1).toString(), QStringLiteral("cancelled"));
+        QTest::qWait(100); // the read ends: no run comes of it
+        QCOMPARE(r.jobs().size(), 3);
+        QCOMPARE(r.actions->error(), QString());
+    }
+
+    // What is not covered is still a download, and a fine-tune covers nothing: only its size, only its licence. With "Ask me" nothing is used.
+    void onlyWhatNoFileStandsInForIsADownload() {
+        Rig r;
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b.safetensors");
+        writeModel(folder + "diffusion_models/flux-2-klein-base-4b.safetensors");
+        writeModel(folder + "text_encoders/Huihui-Qwen3-4B-abliterated-v2.f16.safetensors");
+        writeModel(folder + "text_encoders/qwen3vl_4b_int8_convrot.safetensors");
+        r.addTemplate("model-fill", kModelFill);
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 1);
+        QCOMPARE(r.row("model-fill").value("size").toString(), QStringLiteral("4.3 GB"));
+        QCOMPARE(r.row("model-fill").value("download").toString(), QStringLiteral("Download 1 models, 4.3 GB"));
+        QCOMPARE(r.row("model-fill").value("onDisk").toString(), QStringLiteral("Using flux-2-klein-4b.safetensors (same model, full-precision) from your disk."));
+        QCOMPARE(r.actions->downloadLicense("model-fill").split("; ").size(), 1);
+        QVERIFY(!press(r, {{"action", "model-fill"}}).value("ok").toBool());
+        QCOMPARE(r.actions->errorCode(), QStringLiteral("model_missing"));
+        QVERIFY(changeSetting(settingsPath(), "use_on_disk", "ask").isEmpty());
+        r.app.workflows.settingsChanged(); // as the window does; the bar reads its models again
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 2);
+        QCOMPARE(r.row("model-fill").value("onDisk").toString(),
+                 QStringLiteral("You have the same model on disk: flux-2-klein-4b.safetensors (same model, full-precision). To use it, choose Use my file in Settings > General."));
+    }
+
+    // A file that cannot be read is said, and from then on its model is a download.
+    void aFileThatCannotBeReadIsSaidAndItsModelIsADownload() {
+        Rig r;
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b.safetensors");
+        writeModel(folder + "text_encoders/qwen_3_4b.safetensors");
+        r.addTemplate("model-fill", kModelFill);
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 0);
+        QVERIFY(QFile::setPermissions(folder + "text_encoders/qwen_3_4b.safetensors", {}));
+        QVERIFY(press(r, {{"action", "model-fill"}}).value("ok").toBool());
+        QTRY_VERIFY(!r.actions->busy());
+        QCOMPARE(r.actions->error(), QStringLiteral("Could not read qwen_3_4b.safetensors, so it is not used."));
+        QCOMPARE(r.jobs().size(), 0);
+        QCOMPARE(r.row("model-fill").value("missing").toInt(), 1);
     }
 
     void thePromptHistoryIsPerActionNewestFirstAndClearable() {

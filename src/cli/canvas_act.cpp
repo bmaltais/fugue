@@ -16,6 +16,7 @@
 #include "cli/canvas_run.h"
 #include "cli/commands.h"
 #include "cli/runs.h"
+#include "cli/use_on_disk.h"
 #include "engine/canvas_act.h"
 #include "engine/canvas_act_outcome.h"
 #include "engine/canvas_store.h"
@@ -24,6 +25,7 @@
 #include "engine/mask_paint.h"
 #include "engine/model_library.h"
 #include "engine/model_offers.h"
+#include "engine/model_use.h"
 #include "engine/queue.h"
 #include "engine/registry.h"
 #include "engine/templates.h"
@@ -59,6 +61,14 @@ const ActionEntry *find(const QList<ActionEntry> &entries, const QString &id) {
 QList<MissingModel> missingModels(const Document &document, Context &context) {
     FileHashes hashes(FileHashes::defaultPath());
     return ModelLibrary::current(&context.registry).missing(document.models(), hashes);
+}
+
+// Those no file on disk stands in for, and the files that do for the others (nothing is read but headers).
+StandIns lacking(const QList<MissingModel> &absent, Context &context) {
+    if (absent.isEmpty())
+        return {};
+    const ModelSpeeds speeds;
+    return standIns(absent, ModelLibrary::current(&context.registry), RecommendContext{localComputeDevice(), 0, &speeds}, ModelShapes::shared());
 }
 
 // The resource type a block input's targets take (the handle each holds in the action's workflow, else the port's declared type), or
@@ -147,17 +157,22 @@ QString download(const ActionEntry &e) {
 
 } // namespace
 
-Reply canvasActions(const Command &, Context &context) {
+Reply canvasActions(const Command &command, Context &context) {
+    const bool uses = usesOnDisk(command);
     const QList<ActionEntry> entries = allActions(context);
     QJsonArray listed;
     QStringList lines;
     for (const ActionEntry &e : entries) {
-        const QList<MissingModel> absent = missingModels(e.document, context);
-        const int total = int(e.document.models().size());
+        const QList<MissingModel> missing = missingModels(e.document, context);
+        const StandIns found = lacking(missing, context);
+        const QList<MissingModel> &absent = uses ? found.missing : missing;
+        const int total = int(e.document.models().size()), onDisk = uses ? int(found.uses.size()) : 0;
         const QString pack = e.needPacks.isEmpty() ? QString() : e.needPacks.first().toMap().value("name").toString();
         QStringList needs;
         if (total > 0)
             needs << (absent.isEmpty() ? QStringLiteral("%1 model(s), here").arg(total) : QStringLiteral("%1 of %2 model(s) missing").arg(absent.size()).arg(total));
+        if (onDisk > 0)
+            needs.last() += QStringLiteral(" (%1 in another file of the same model)").arg(onDisk);
         if (!pack.isEmpty())
             needs << QStringLiteral("the %1 pack (not installed)").arg(pack);
         const QString selection = e.action ? e.action->selection : QStringLiteral("required");
@@ -170,7 +185,7 @@ Reply canvasActions(const Command &, Context &context) {
                         {"has_layer", e.action && e.action->input(QStringLiteral("layer")) != nullptr},
                         {"makes_selection", e.graph.makesSelection()},
                         {"needs_points", e.graph.takesClick()},
-                        {"needs", QJsonObject{{"models", total}, {"models_missing", int(absent.size())}, {"pack", pack}}},
+                        {"needs", QJsonObject{{"models", total}, {"models_missing", int(absent.size())}, {"models_on_disk", onDisk}, {"pack", pack}}},
                         {"broken", !e.broken.isEmpty()},
                         {"inputs", inputsJson(e)}};
         if (!e.broken.isEmpty())
@@ -241,6 +256,8 @@ Reply canvasAct(const Command &command, Context &context) {
     }
     if (command.positionals.size() != 2)
         return Reply::failure(usageProblem(QStringLiteral("`fugue canvas act` takes a canvas and an action."), QStringLiteral("`fugue canvas act --list` shows the actions.")));
+    if (const Errors conflict = onDiskFlagConflict(command); !conflict.isEmpty())
+        return Reply::failure(conflict);
     const QString canvasId = command.positionals.at(0).section(QLatin1Char('@'), 0, 0);
     const QString revisionWord = command.positionals.at(0).contains(QLatin1Char('@')) ? command.positionals.at(0).section(QLatin1Char('@'), 1) : QStringLiteral("head");
     const QString actionId = command.positionals.at(1);
@@ -422,16 +439,37 @@ Reply canvasAct(const Command &command, Context &context) {
     }
 
     // The models it would run with must be here before anything is changed (Expand grows the canvas first).
-    request.beforeChange = [&]() -> std::optional<Error> {
-        const QList<MissingModel> absent = missingModels(canvas::withValues(*chosen, request.values), context);
-        if (absent.isEmpty())
-            return std::nullopt;
+    QList<OnDiskUse> used;
+    request.models = [&]() -> Result<Uses> {
+        const Document document = canvas::withValues(*chosen, request.values);
+        const bool uses = usesOnDisk(command);
+        QList<MissingModel> missing = missingModels(document, context);
+        if (uses && lacking(missing, context).missing.isEmpty()) {
+            readByName(document, context);
+            missing = missingModels(document, context);
+        }
+        if (missing.isEmpty())
+            return Uses();
+        // The files of the same weights on disk, read only when nothing else is missing (a run that cannot start reads no file).
+        const StandIns found = lacking(missing, context);
+        QList<MissingModel> absent = uses ? found.missing : missing;
+        if (absent.isEmpty()) {
+            const Uses swaps = onDiskSwaps(document, context, &used);
+            for (const MissingModel &model : missing) // a file that could not be read
+                if (!swaps.contains(model.handle.value(QStringLiteral("hash")).toString()))
+                    absent << model;
+            if (absent.isEmpty())
+                return swaps;
+        }
         QStringList names;
         for (const MissingModel &model : absent)
             names << model.handle.value(QStringLiteral("name")).toString();
         Error error = makeError(QStringLiteral("model_missing"),
                                 QStringLiteral("%1 needs %2 model(s) that are not on this machine: %3.").arg(action.name).arg(absent.size()).arg(names.join(QStringLiteral(", "))),
                                 download(*chosen) + QStringLiteral(" (or put the files in the models folder)."));
+        if (!uses)
+            for (const OnDiskUse &use : found.uses)
+                error.hint += QStringLiteral(" The same model as %1 is on disk as %2: pass --use-on-disk to use it.").arg(use.wanted.value(QStringLiteral("name")).toString(), use.match.path);
         return error;
     };
 
@@ -463,6 +501,12 @@ Reply canvasAct(const Command &command, Context &context) {
         runJson.append(row);
     }
     QJsonObject data{{"canvas", canvasId}, {"action", chosen->id}, {"previous", shown->revision}, {"runs", runJson}};
+    if (!used.isEmpty()) {
+        QJsonArray files;
+        for (const OnDiskUse &use : std::as_const(used))
+            files.append(QJsonObject{{"model", use.wanted.value(QStringLiteral("name"))}, {"file", use.match.path}, {"tier", use.match.tier}, {"other_source", use.match.otherSource}});
+        data.insert("on_disk", files);
+    }
     if (plan->grew) {
         data.insert("expanded", QJsonObject{{"revision", plan->growRevision}, {"width", plan->width}, {"height", plan->height}});
     }

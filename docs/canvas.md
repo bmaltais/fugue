@@ -250,7 +250,8 @@ model folders and hashed once like the picker's pick, or a whole resource handle
 `--wait` it blocks, prints progress on stderr (Ctrl+C cancels the runs), and says the new head and the new layers (or, for Upscale,
 the new canvas). An action that ends in Canvas Select makes a selection instead of a picture: `--wait` prints its hash (`selection` in
 `--json`), the canvas stays as it is, and the next `act` takes it with `--selection sha256:...`; Count above 1 and `canvas batch` are
-refused, and one that finds nothing says so ("Nothing matched “mug”. Try fewer words.", and with `--rect` or `--selection` "Nothing matched “mug” in the area. Try fewer words, or look in the whole picture."). A missing model or pack is refused before anything changes, saying what to fetch. `fugue canvas actions` lists the
+refused, and one that finds nothing says so ("Nothing matched “mug”. Try fewer words.", and with `--rect` or `--selection` "Nothing matched “mug” in the area. Try fewer words, or look in the whole picture."). A missing model or pack is refused before anything changes, saying what to fetch; a model whose same weights are in another file on disk runs with that file, said on stderr and
+as `on_disk` in `--json` (`--no-use-on-disk` opts out, `--use-on-disk` forces it when the setting is Ask me; `canvas batch` takes both). `fugue canvas actions` lists the
 actions and what each needs. This is the way for a script or an agent to run the whole bar path, headless, on the GPU or on a
 stand-in action with no model (tests/cli/test_cli_canvas_act.cpp).
 
@@ -537,7 +538,9 @@ version, named from the prompt, with the selection's soft edge as its layer mask
 the latest version only: on an older step the bar says so and offers **Back to latest**. When something goes wrong the
 bar says it in one line ("Not enough GPU memory. Try a smaller selection."). On first use it says which models are
 missing, how large they are and their licences ("Generative fill needs 3 models, 8.9 GB. License: Apache-2.0.") with **Download**, which goes through the
-window's download line; Generate stays off until they are here.
+window's download line; Generate stays off until they are here. A model whose same weights are on disk in another file (another quantization, or the
+same one from another publisher; never a fine-tune) needs no download: the bar says which file it uses ("Using flux-2-klein-4b-Q8_0.gguf (same model, Q8_0) from your disk.").
+The first time it reads the file ("Reading … 45%", once) and then runs. Settings > General > "When a model is missing but the same model is on disk" turns this off (Ask me).
 
 An action is an ordinary workflow with an `action` block (see the design): the bar copies it, puts in the canvas, the
 latest version it showed (by full hash), the selection (a rectangle, or the painted selection stored by content), the

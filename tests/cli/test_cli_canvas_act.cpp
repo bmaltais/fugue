@@ -5,6 +5,7 @@
 // itself is tests/engine/test_canvas_action.cpp's and the bar's tests/canvas/test_canvas_actions.cpp.
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -164,6 +165,89 @@ private slots:
     void cleanup() {
         QDir(path("home")).removeRecursively();
         QDir(path("work")).removeRecursively();
+    }
+
+    // "Use my file" (spec 2.5): the action's missing model has the same weights in another file, so the action runs with it and says so; what
+    // the flags and the setting do is `fugue run`'s. A fine-tune is not the same model.
+    void aMissingModelIsTheFileOnDiskOfTheSameWeights() {
+        const QByteArray header = R"({"x.weight":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})";
+        const QString models = path("home/.local/share/fugue/models/");
+        const auto put = [&](const QString &name) {
+            QDir().mkpath(QFileInfo(models + name).absolutePath());
+            QFile file(models + name);
+            if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray(1, char(header.size())) + QByteArray(7, '\0') + header + QByteArray(2, '\0')) < 0)
+                qFatal("cannot write a model");
+        };
+        QByteArray fill(kFill);
+        fill.replace("\"graph\": {\"nodes\": {", R"("graph": {"nodes": {
+   "models": {"type": "fugue/load-models", "version": "1.0.0", "inputs": {
+     "diffusion_model": {"resource": "fugue/diffusion-model", "name": "flux-2-klein-4b-fp8.safetensors",
+       "hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
+     "text_encoder": {"resource": "fugue/text-encoder", "name": "qwen3/Qwen3-4B-Q8_0.gguf",
+       "hash": "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+     "vae": {"resource": "fugue/vae", "name": "flux2-vae.safetensors", "hash": "sha256:3333333333333333333333333333333333333333333333333333333333333333"}}},)");
+        const QString action = write("fill.fugue", fill), id = canvas();
+        const QStringList act{"canvas", "act", id, action, "--rect", "16,16,32,32", "--seed", "1", "--json"};
+        put("diffusion_models/flux-2-klein-4b-fp8.safetensors"); // the workflow's own names: here
+        put("vae/flux2-vae.safetensors");
+        put("text_encoders/Huihui-Qwen3-4B-abliterated-v2.f16.safetensors");
+        QCOMPARE(fugue(act).errorCode(), QString("model_missing"));
+
+        put("text_encoders/qwen_3_4b.safetensors");
+        const Outcome run = fugue(act + QStringList{"--wait"});
+        QVERIFY2(run.exitCode == 0, run.out + run.err);
+        QVERIFY2(run.err.contains("qwen3/Qwen3-4B-Q8_0.gguf -> " + (models + "text_encoders/qwen_3_4b.safetensors").toUtf8()), run.err);
+        QCOMPARE(run.data().value("on_disk").toArray().size(), 2); // the Klein file of the workflow's own name, once read, is another source of it
+        QMap<QString, QJsonObject> used;
+        for (const QJsonValue &row : run.data().value("on_disk").toArray())
+            used.insert(row.toObject().value("model").toString(), row.toObject());
+        QCOMPARE(used["qwen3/Qwen3-4B-Q8_0.gguf"].value("file").toString(), models + "text_encoders/qwen_3_4b.safetensors");
+        QVERIFY(used["flux-2-klein-4b-fp8.safetensors"].value("other_source").toBool());
+        QDirIterator runs(path("home"), {"workflow.json"}, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        QVERIFY(runs.hasNext());
+        QFile workflow(runs.next());
+        QVERIFY(workflow.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(workflow.readAll()).object().value("graph").toObject().value("nodes").toObject().value("models").toObject()
+                     .value("inputs").toObject().value("text_encoder").toObject().value("name").toString(), QString("qwen_3_4b.safetensors"));
+
+        const Outcome none = fugue(act + QStringList{"--no-use-on-disk"});
+        QCOMPARE(none.errorCode(), QString("model_missing"));
+        QVERIFY2(none.error().value("hint").toString().contains("--use-on-disk"), none.out);
+        QCOMPARE(fugue(act + QStringList{"--use-on-disk", "--no-use-on-disk"}).errorCode(), QString("usage"));
+        QDir().mkpath(path("home/.config/fugue"));
+        QFile settings(path("home/.config/fugue/settings.json"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write("{\"use_on_disk\": \"ask\"}");
+        settings.close();
+        QCOMPARE(fugue(act).errorCode(), QString("model_missing"));
+        QCOMPARE(fugue(act + QStringList{"--use-on-disk"}).exitCode, 0);
+
+        // A folder of pictures too (the flag is the same one).
+        QDir().mkpath(path("work/in"));
+        fugue::mask::MaskPaint white(32, 32);
+        QFile picture(path("work/in/a.png"));
+        QVERIFY(picture.open(QIODevice::WriteOnly));
+        picture.write(white.toPng().value());
+        picture.close();
+        const Outcome batch = fugue({"canvas", "batch", action, "in", "out", "--use-on-disk"});
+        QVERIFY2(batch.exitCode == 0 && batch.err.contains("qwen_3_4b.safetensors"), batch.out + batch.err);
+    }
+
+    // The bundled actions: Klein 4B and Qwen3 4B from other files leave the VAE alone to fetch.
+    void theListCountsWhatNoFileStandsInFor() {
+        const QByteArray header = R"({"x.weight":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})";
+        for (const char *name : {"diffusion_models/flux-2-klein-4b.safetensors", "text_encoders/qwen_3_4b.safetensors"}) {
+            const QString file = path("home/.local/share/fugue/models/") + name;
+            QDir().mkpath(QFileInfo(file).absolutePath());
+            QFile out(file);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write(QByteArray(1, char(header.size())) + QByteArray(7, '\0') + header + QByteArray(2, '\0'));
+        }
+        for (const QJsonValue &row : fugue({"canvas", "actions", "--json"}).data().value("actions").toArray())
+            if (row.toObject().value("id").toString() == QLatin1String("generative-fill")) {
+                QCOMPARE(row.toObject().value("needs").toObject().value("models_missing").toInt(), 1);
+                QCOMPARE(row.toObject().value("needs").toObject().value("models_on_disk").toInt(), 2);
+            }
     }
 
     // The actions of the task bar, with what each needs: a person with nothing downloaded sees what to fetch first.

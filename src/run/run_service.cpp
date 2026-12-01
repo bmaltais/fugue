@@ -1420,7 +1420,7 @@ RunService::~RunService() {
 }
 
 QString RunService::start(const RunRequest &request) {
-    const QString id = newRunId();
+    const QString id = request.id.isEmpty() ? newRunId() : request.id;
     QMetaObject::invokeMethod(m_worker, [w = m_worker, id, request] { w->start(id, request); }, Qt::QueuedConnection);
     return id;
 }

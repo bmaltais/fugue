@@ -124,10 +124,17 @@ std::optional<OnDiskMatch> findOnDisk(const QJsonObject &handle, const ModelLibr
 }
 
 QList<OnDiskUse> onDiskUses(const QList<MissingModel> &missing, const ModelLibrary &library, const RecommendContext &context, ModelShapes &shapes) {
-    QList<OnDiskUse> out;
-    for (const MissingModel &model : missing)
+    return standIns(missing, library, context, shapes).uses;
+}
+
+StandIns standIns(const QList<MissingModel> &absent, const ModelLibrary &library, const RecommendContext &context, ModelShapes &shapes) {
+    StandIns out;
+    for (const MissingModel &model : absent) {
         if (const std::optional<OnDiskMatch> match = findOnDisk(model.handle, library, context, shapes))
-            out.append({model.handle, *match, model.size});
+            out.uses.append({model.handle, *match, model.size});
+        else
+            out.missing.append(model);
+    }
     return out;
 }
 
@@ -166,6 +173,34 @@ Uses resolveUses(const QList<OnDiskUse> &uses, FileHashes &hashes, const UseProg
         }) : hashes.hash(use.match.path);
         if (!hash.isEmpty())
             out.insert(use.wanted.value(QStringLiteral("hash")).toString(), useHandle(use, hash));
+    }
+    return out;
+}
+
+Uses knownUses(const QList<OnDiskUse> &uses, FileHashes &hashes, QList<OnDiskUse> *unread) {
+    Uses out;
+    for (const OnDiskUse &use : uses) {
+        if (const QString hash = hashes.known(use.match.path); !hash.isEmpty())
+            out.insert(use.wanted.value(QStringLiteral("hash")).toString(), useHandle(use, hash));
+        else if (unread)
+            unread->append(use);
+    }
+    return out;
+}
+
+QList<OnDiskUse> unreadByName(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes, const RecommendContext &context, ModelShapes &shapes) {
+    QList<OnDiskUse> out;
+    for (const QJsonValue entry : models) {
+        QJsonObject handle = entry.toObject();
+        handle.remove(QStringLiteral("source"));
+        handle.remove(QStringLiteral("size"));
+        const Result<QString> path = library.resolve(handle, hashes, ModelLibrary::Hashing::RememberedOnly);
+        if (!path || !hashes.known(*path).isEmpty())
+            continue;
+        if (std::optional<OnDiskMatch> match = findOnDisk(handle, library, context, shapes)) {
+            match->path = *path;
+            out.append({handle, *match, -1});
+        }
     }
     return out;
 }

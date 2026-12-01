@@ -78,6 +78,8 @@ namespace fugue {
 
 class Registry;
 class RunService;
+struct RunRequest;
+class StandInReads;
 class Workflows;
 
 class CanvasActions : public QObject {
@@ -86,12 +88,15 @@ class CanvasActions : public QObject {
     QML_UNCREATABLE("made in C++, read through App")
     // [{id, name, description, glyph, selection, needsPrompt, hasLayer (its block has a layer role: it works on the current layer),
     //   broken, reason, missing (models not here), total, download (the button's text, "" when nothing can be fetched), size,
+    //   onDisk (the files that stand in for missing models, in words: Workflows::missingModels),
     //   packMissing (a pack its nodes need is not installed), packName, packText ("Needs the Remove Background pack"),
     //   packInstallable (the template says where to get it), makesSelection (a select action, #238)}], the bundled first,
     //   in name order.
     Q_PROPERTY(QVariantList actions READ actions NOTIFY actionsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)       // runs of the last Generate waiting or active
     Q_PROPERTY(bool running READ running NOTIFY stateChanged) // one of them is active
+    // The file on disk that is being read before they start ("Reading flux-2-klein-4b-Q8_0.gguf… 45%"), once per file; "" when none is.
+    Q_PROPERTY(QString reading READ reading NOTIFY readingChanged)
     Q_PROPERTY(int count READ count NOTIFY stateChanged)      // how many are left
     Q_PROPERTY(QString canvas READ canvas NOTIFY stateChanged)
     Q_PROPERTY(QString action READ action NOTIFY stateChanged) // the action they run (its id)
@@ -153,6 +158,7 @@ public:
     QString errorAction() const { return m_errorAction; }
     QString notice() const { return m_notice; }
     QString lastRun() const { return m_lastRun; }
+    QString reading() const;
     CanvasModel *form() const { return m_form; }
     TaskBarPlace *barPlace() const { return m_barPlace; }
     int runNumber() const;
@@ -237,6 +243,7 @@ public:
 
 signals:
     void actionsChanged();
+    void readingChanged();
     void stateChanged();
     void progressChanged();
     void liveChanged();
@@ -280,6 +287,7 @@ private:
     TaskBarPlace *m_barPlace = nullptr;
     const Registry *m_registry;
     Workflows *m_workflows;
+    StandInReads *m_reads = nullptr; // with m_workflows
     QStringList m_roots;
     QString m_historyPath, m_settingsPath;
     CanvasModel *m_form = nullptr; // the popover's own, owned by this
@@ -309,6 +317,10 @@ private:
     // The live link's preview run.
     QVariantMap generateNow(const QVariantMap &request, bool live);
     QVariantMap startLive(const Entry &chosen, const canvas::ActPlan &plan, const QString &canvasId);
+    // Starts a run with the files on disk that stand in for its missing models (Workflows::withStandIns), at once or when those never read are
+    // read (it is this object's until then: stop() ends it either way). Its id.
+    QString launch(const RunRequest &request);
+    void stop(const QString &run);
     void onLiveEvent(const QJsonObject &event);
     void endLive(const QString &status, const Errors &errors);
     void liveStep();

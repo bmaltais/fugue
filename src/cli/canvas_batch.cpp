@@ -16,6 +16,7 @@
 #include "cli/canvas_run.h"
 #include "cli/compile_step.h"
 #include "cli/runs.h"
+#include "cli/use_on_disk.h"
 #include "engine/canvas_batch.h"
 #include "engine/json.h"
 #include "engine/pack_manager.h"
@@ -166,7 +167,12 @@ Reply canvasBatch(const Command &command, Context &context) {
         return Reply::failure(picture.errors());
     spec.picture = picture.value();
 
+    if (const Errors conflict = onDiskFlagConflict(command); !conflict.isEmpty())
+        return Reply::failure(conflict);
     installStopHandlers();
+    if (usesOnDisk(command))
+        readByName(spec.action.document, context);
+    const Uses uses = usesOnDisk(command) ? onDiskSwaps(spec.action.document, context) : Uses(); // once, for every picture
 
     bool streaming = false;
     canvas::BatchHooks hooks;
@@ -176,7 +182,7 @@ Reply canvasBatch(const Command &command, Context &context) {
         context.line(command.json ? compactJson(event) : humanLine(event).toUtf8());
     };
     const Result<canvas::BatchReport> report = canvas::runBatch(
-        spec, [&](const Document &bound, const QString &workflow) { return runOne(bound, workflow, context); }, hooks);
+        spec, [&](const Document &bound, const QString &workflow) { return runOne(withUses(bound, uses), workflow, context); }, hooks);
     if (!report)
         return Reply::failure(report.errors());
     Reply reply;

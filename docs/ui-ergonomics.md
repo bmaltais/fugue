@@ -2173,3 +2173,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Old: with the field focused, a click on a tool left the focus in it, so Ctrl+Z edited the words instead of undoing on the canvas.
 - New: the pointer's choice of a tool moves the focus to the canvas (as a press on the picture already did); the words stay in the field. Typing, Tab order, Enter, Escape, Up and Down history and the keys that choose a tool are as before.
 - Rules met: Keyboard (the focus follows the thing just used), Predictable undo.
+
+### 2026-12-01 Task bar: the file on disk an action uses (owner's report; details decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: none new. The task bar's one line (`canvasTaskStatus`), `CanvasTaskBar.qml`.
+- Old: Generative fill asked for an 8.3 GB download with the same models on disk in other files; Use my file was for templates and apps only.
+- New: "Using <file> (same model, <tier>) from your disk." when there is nothing else to say, and after the count, size and licence when something is still to download. While a file is read before the run: "Reading <file>… 45%", in the place of "Waiting for the GPU…", and Cancel ends it. With Ask me: "You have the same model on disk: <file> (...). To use it, choose Use my file in Settings > General."
+- Why: a swap is never silent, and it is known before Generate. No Undo: the run's copy has the file, nothing is edited.
+- Rules met: Words (the file and the tier), Primary (no control added), Stable layout (the line the bar has).
+- Not checked by a person: right to left, and a real read of several GB.

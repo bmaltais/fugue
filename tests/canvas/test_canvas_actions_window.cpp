@@ -338,6 +338,33 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // "Use my file": the line says the files that stand in, with nothing to download, and Generate is on.
+    void theFilesOnDiskAreSaidAndGenerateIsOn() {
+        Rig r;
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-Q8_0.safetensors");
+        writeModel(folder + "text_encoders/qwen_3_4b.safetensors", 2);
+        r.addTemplate("generative-fill", kModelFill);
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app);
+        QTRY_VERIFY(taskBar(r.app));
+        typePrompt(r.app, "a red umbrella");
+        QTRY_COMPARE(textOf(r.app.window, "canvasTaskStatus"),
+                     QStringLiteral("Using flux-2-klein-4b-Q8_0.safetensors (same model, Q8_0), qwen_3_4b.safetensors (same model, full-precision) from your disk."));
+        QVERIFY(!find(r.app.window, "canvasTaskDownload"));
+        QVERIFY(find(r.app.window, "canvasTaskGenerate")->isEnabled());
+        // While a file is read before the run, the line says so.
+        QStringList said;
+        connect(r.actions.get(), &CanvasActions::readingChanged, this, [&] { said << textOf(r.app.window, "canvasTaskStatus"); });
+        QTest::keyClick(r.app.window, Qt::Key_Return);
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QVERIFY2(!said.filter("Reading flux-2-klein-4b-Q8_0.safetensors").isEmpty(), qPrintable(said.join('|')));
+        r.actions->cancel();
+        QDir(dataDir() + "/models").removeRecursively();
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // Slice 6: an action on the current layer (a stand-in for Remove background, no pack) runs from the bar with one click, no prompt.
     void anActionOnTheCurrentLayerRunsInOneClick() {
         Rig r;
@@ -876,6 +903,20 @@ private slots:
             QTest::qWait(400);
             QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/canvas-taskbar-%2-%3.png").arg(QString::fromLocal8Bit(dir), name, what)));
         };
+        for (const char *what : {"use-my-file", "use-my-file-partly"}) {
+            const auto gone = qScopeGuard([] { QDir(dataDir() + "/models").removeRecursively(); });
+            writeModel(dataDir() + "/models/diffusion_models/flux-2-klein-4b-Q8_0.safetensors");
+            if (what == QByteArray("use-my-file"))
+                writeModel(dataDir() + "/models/text_encoders/qwen_3_4b.safetensors", 2);
+            Rig r(R"({"fugue": 1, "graph": {"nodes": {}}})", Look{theme, 8});
+            r.addTemplate("generative-fill", kModelFill);
+            QVERIFY(r.app.open());
+            openDialog(r.app);
+            drawRectangle(r.app, 140);
+            QTRY_VERIFY(taskBar(r.app));
+            typePrompt(r.app, "a red umbrella");
+            save(r.app, what);
+        }
         {
             Rig r(R"({"fugue": 1, "graph": {"nodes": {}}})", Look{theme, 8});
             QVERIFY(r.app.open());

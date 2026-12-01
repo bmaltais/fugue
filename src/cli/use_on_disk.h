@@ -8,6 +8,7 @@
 #include "cli/commands.h"
 #include "engine/document.h"
 #include "engine/error.h"
+#include "engine/model_use.h"
 
 namespace fugue::cli {
 
@@ -18,9 +19,17 @@ bool usesOnDisk(const Command &command);
 // The error of passing both flags, or none.
 Errors onDiskFlagConflict(const Command &command);
 
+// The files of the same weights that stand in for the missing models of `document`, each read once and each substitution printed
+// (`context.log`) when its file could be read. `used` gets those.
+Uses onDiskSwaps(const Document &document, Context &context, QList<OnDiskUse> *used = nullptr);
+
+// Reads the files of `document`'s models that count as here by their name alone (unreadByName): one that is another source of the model is
+// then a substitution onDiskSwaps() makes and prints, not a run that fails.
+void readByName(const Document &document, Context &context);
+
 // The document with each missing model that has a file of the same weights on disk replaced by it; each substitution is printed
-// (`context.log`). `said` gets one line per substitution.
-Document useOnDisk(const Document &document, Context &context, QStringList *said = nullptr);
+// (`context.log`).
+Document useOnDisk(const Document &document, Context &context);
 
 // A warning per missing model of `document` that has a match (code model_missing, the node and input, the hint above). A run that
 // is going to fail on it says so before it starts.

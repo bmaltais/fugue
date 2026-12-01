@@ -107,6 +107,7 @@ struct RunSetup {
 
 struct RunRequest {
     Document document;
+    QString id; // the run's id, when its caller already said it (newRunId()); empty: a new one
     QString workflow; // the file it came from, absolute, or empty for an unsaved one
     QString target;   // "run to here": the path id to stop at, or empty
     QString entered;  // the group instance the canvas shows, as a path id: its sinks work (5.5)

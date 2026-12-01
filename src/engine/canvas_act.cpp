@@ -305,9 +305,13 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         return refused(QCoreApplication::translate("CanvasActions", "%1 takes no points: nothing in it reads a click.").arg(action.name),
                        QStringLiteral("Leave --point and --box out."));
     }
-    if (request.beforeChange)
-        if (const std::optional<Error> why = request.beforeChange())
-            return *why;
+    Uses uses;
+    if (request.models) {
+        const Result<Uses> found = request.models();
+        if (!found)
+            return found.errors();
+        uses = found.value();
+    }
 
     for (const NodeSet &set : request.nodeSets)
         if (belongsToRun(entry.graph, entry.document, {set.node, set.input}))
@@ -409,6 +413,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
             takeBackGrowth(plan); // nothing was queued: the strip the canvas grew by would stay empty
             return bound.errors();
         }
+        *bound = withUses(*bound, uses); // after the binding, which writes a block's default over the node
         for (const NodeSet &set : request.nodeSets) {
             const auto node = bound->graph.nodes.find(set.node);
             if (node == bound->graph.nodes.end()) {

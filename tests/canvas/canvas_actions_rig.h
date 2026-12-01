@@ -103,6 +103,21 @@ inline QByteArray selectByModel(const QByteArray &name, bool words, const QByteA
         .replace(R"("prompt": "",)", words ? R"("prompt": "",)" : R"("prompt": "the subject",)");
 }
 
+// Test fill that loads Klein 4B (fp8) and its Qwen3 4B (Q8_0), as Generative fill names them: the fake serves the picture, the models are
+// what a run has to have.
+inline const QString kKlein = QStringLiteral("sha256:") + QString(64, u'1'), kQwen = QStringLiteral("sha256:") + QString(64, u'2');
+inline const QByteArray kModelFill = QByteArray(kTestFill)
+    .replace("Test fill", "Model fill")
+    .replace(R"("graph": {"nodes": {)",
+             QStringLiteral(R"("requires": {"models": [
+                {"resource": "fugue/diffusion-model", "hash": "%1", "name": "flux-2-klein-4b-fp8.safetensors", "source": "http:@@127.0.0.1:9/k", "size": 4070624520},
+                {"resource": "fugue/text-encoder", "hash": "%2", "name": "qwen3/Qwen3-4B-Q8_0.gguf", "source": "http:@@127.0.0.1:9/q", "size": 4280404704}]},
+  "graph": {"nodes": {
+    "models": {"type": "fugue/load-models", "version": "1.0.0", "inputs": {
+      "diffusion_model": {"resource": "fugue/diffusion-model", "name": "flux-2-klein-4b-fp8.safetensors", "hash": "%1"},
+      "text_encoder": {"resource": "fugue/text-encoder", "name": "qwen3/Qwen3-4B-Q8_0.gguf", "hash": "%2"}}},)").arg(kKlein, kQwen).toUtf8())
+    .replace("@@", "//"); // moc reads "//" in a raw string as a comment (docs/testing.md)
+
 // Its block names a node the graph lacks.
 inline const QByteArray kBroken = R"({
   "fugue": 1,
@@ -146,6 +161,16 @@ inline void writeFile(const QString &path, const QByteArray &bytes) {
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(bytes);
+}
+
+// A model file with a header the engine can load; what its name says decides which model it is (engine/model_weights.h). `padding` tells two
+// files apart.
+inline void writeModel(const QString &path, int padding = 0) {
+    const QByteArray json = R"({"x.weight":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})" + QByteArray(padding, ' ');
+    QByteArray bytes(8, '\0');
+    bytes[0] = char(json.size());
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    writeFile(path, bytes + json + QByteArray(2, '\0'));
 }
 
 // A folder and what is in it, copied (a template of the repository into the test's own library).

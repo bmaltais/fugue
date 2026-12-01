@@ -66,6 +66,13 @@ std::optional<OnDiskMatch> findOnDisk(const QJsonObject &handle, const ModelLibr
 // findOnDisk() for each of `missing` (ModelLibrary::missing), in order, those with a match.
 QList<OnDiskUse> onDiskUses(const QList<MissingModel> &missing, const ModelLibrary &library, const RecommendContext &context, ModelShapes &shapes);
 
+// What a list of missing models comes to once the files on disk stand in: those no file stands in for (what a download fetches), and the uses.
+struct StandIns {
+    QList<MissingModel> missing;
+    QList<OnDiskUse> uses;
+};
+StandIns standIns(const QList<MissingModel> &absent, const ModelLibrary &library, const RecommendContext &context, ModelShapes &shapes);
+
 // The handle a use stores: the file's name and `hash` (FileHashes::hash of its path).
 QJsonObject useHandle(const OnDiskUse &use, const QString &hash);
 
@@ -83,6 +90,13 @@ using Uses = QMap<QString, QJsonObject>;
 // line says that it is reading).
 using UseProgress = std::function<void(const QString &path, qint64 done, qint64 total)>;
 Uses resolveUses(const QList<OnDiskUse> &uses, FileHashes &hashes, const UseProgress &progress = {});
+
+// The same without reading any file: the uses whose file's hash is remembered, and in `unread` the others.
+Uses knownUses(const QList<OnDiskUse> &uses, FileHashes &hashes, QList<OnDiskUse> *unread);
+
+// The models that count as here by a file's name alone (a file never hashed), when that file could stand in for the model: read before a run,
+// it is the model or it is another source of it. Else the run finds out by itself, and fails.
+QList<OnDiskUse> unreadByName(const QJsonArray &models, const ModelLibrary &library, FileHashes &hashes, const RecommendContext &context, ModelShapes &shapes);
 
 // `value` with every handle whose hash is a key of `uses` replaced, wherever it is nested (a derived model's parts).
 QJsonValue withUses(const QJsonValue &value, const Uses &uses);

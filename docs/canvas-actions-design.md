@@ -259,7 +259,8 @@ sentences:
   folder choice and licence (#89, #134);
 - Generate stays disabled, with the tip "Download the models first";
 - progress shows in the bar ("Downloading 2 of 3, 4.2 of 10.2 GB") and in the window's banner;
-- a template's `Download` (`Workflows::downloadTemplate`) is the function to call.
+- a template's `Download` (`Workflows::downloadTemplate`) is the function to call;
+- a model that a file of the same weights stands in for is not missing (spec 2.5, "Canvas actions"): nothing is downloaded for it, and the bar says the file.
 
 A missing **pack** (Remove background) shows "Needs the Remove Background pack" with **Install…**, which goes to
 Settings > Packs through the install and trust questions (6.6, 6.7). Nothing is fetched without asking.

@@ -63,24 +63,10 @@ QList<OnDiskUse> usesFor(const Document &document, Context &context) {
     return onDiskUses(missing, library, RecommendContext{localComputeDevice(), 0, &speeds}, ModelShapes::shared());
 }
 
-} // namespace
-
-bool usesOnDisk(const Command &command) {
-    if (command.has("no-use-on-disk"))
-        return false;
-    return command.has("use-on-disk") || currentSettings().useOnDisk == QLatin1String("use");
-}
-
-Errors onDiskFlagConflict(const Command &command) {
-    if (command.has("use-on-disk") && command.has("no-use-on-disk"))
-        return {makeError("usage", QStringLiteral("--use-on-disk and --no-use-on-disk cannot be used together."), QStringLiteral("Pass one of them."))};
-    return {};
-}
-
-Document useOnDisk(const Document &document, Context &context, QStringList *said) {
-    const QList<OnDiskUse> uses = usesFor(document, context);
+// The files' hashes, each read once and remembered.
+Uses readUses(const QList<OnDiskUse> &uses, Context &context) {
     if (uses.isEmpty())
-        return document;
+        return {};
     FileHashes hashes(FileHashes::defaultPath());
     // A file never hashed is read whole (gigabytes): said once it has taken a second.
     QElapsedTimer reading;
@@ -112,6 +98,26 @@ Document useOnDisk(const Document &document, Context &context, QStringList *said
         context.log(QStringLiteral("warning: the model hashes were not saved: another Fugue%1 held the hash cache for 10 seconds. The check went on without saving; the next run reads them again.")
                         .arg(holder > 0 ? QStringLiteral(" (pid %1)").arg(holder) : QString()));
     }
+    return resolved;
+}
+
+} // namespace
+
+bool usesOnDisk(const Command &command) {
+    if (command.has("no-use-on-disk"))
+        return false;
+    return command.has("use-on-disk") || currentSettings().useOnDisk == QLatin1String("use");
+}
+
+Errors onDiskFlagConflict(const Command &command) {
+    if (command.has("use-on-disk") && command.has("no-use-on-disk"))
+        return {makeError("usage", QStringLiteral("--use-on-disk and --no-use-on-disk cannot be used together."), QStringLiteral("Pass one of them."))};
+    return {};
+}
+
+Uses onDiskSwaps(const Document &document, Context &context, QList<OnDiskUse> *used) {
+    const QList<OnDiskUse> uses = usesFor(document, context);
+    const Uses resolved = readUses(uses, context);
     for (const OnDiskUse &use : uses) {
         if (!resolved.contains(use.wanted.value(QStringLiteral("hash")).toString()))
             continue;
@@ -119,13 +125,23 @@ Document useOnDisk(const Document &document, Context &context, QStringList *said
                            .arg(use.wanted.value(QStringLiteral("name")).toString(), use.match.path, use.match.tier.isEmpty() ? QStringLiteral("same quantization") : use.match.tier);
         if (use.match.otherSource)
             line += QStringLiteral("; another source than the one the workflow names, not verified to be identical");
-        if (said)
-            *said << line;
+        if (used)
+            *used << use;
         if (context.log)
             context.log(line);
     }
-    return withUses(document, resolved);
+    return resolved;
 }
+
+void readByName(const Document &document, Context &context) {
+    FileHashes hashes(FileHashes::defaultPath());
+    const ModelSpeeds speeds;
+    readUses(unreadByName(modelsToHave(document, context.registry), ModelLibrary::current(&context.registry), hashes,
+                          RecommendContext{localComputeDevice(), 0, &speeds}, ModelShapes::shared()),
+             context);
+}
+
+Document useOnDisk(const Document &document, Context &context) { return withUses(document, onDiskSwaps(document, context)); }
 
 Errors onDiskNotes(const Document &document, Context &context) {
     Errors notes;

@@ -281,6 +281,16 @@ private slots:
         QVERIFY(!originalOf({{"resource", "fugue/diffusion-model"}, {"hash", "sha256:5"}, {"name", "flux-2-klein-9b.safetensors"}}, recorded));
     }
 
+    // What the owner's folders hold beside them is other models: a base, a distillation, a fine-tune, a vision model of the same size.
+    void theOwnersOtherFilesAreNotThoseModels() {
+        for (const char *name : {"flux-2-klein-base-4b.safetensors", "flux-2-klein-base-4b-Q8_0.gguf", "flux.2-klein-turbo-24steps-FP8.safetensors",
+                                 "flux-2-klein-9b-Q8_0.gguf", "flux-2-klein-9b-kv-Q8_0.gguf"})
+            QVERIFY2(modelStem(name) != modelStem("flux-2-klein-4b-fp8.safetensors"), name);
+        for (const char *name : {"Huihui-Qwen3-4B-abliterated-v2.f16.gguf", "Huihui-Qwen3-4B-abliterated-v2.Q8_0.gguf", "qwen3vl_4b_int8_convrot.safetensors", "qwen_3_8b_fp8mixed.safetensors"})
+            QVERIFY2(modelStem(name) != modelStem("qwen3/Qwen3-4B-Q8_0.gguf"), name);
+        QCOMPARE(modelStem("qwen_3_4b.safetensors"), modelStem("qwen3/Qwen3-4B-Q8_0.gguf")); // ComfyUI's name for it
+    }
+
     // The template's own handles with the owner's two files swapped in, as the open flow does (withUses).
     static Document swappedTemplate() {
         QFile file(fugue_test::sourceDir() + QStringLiteral("/templates/flux2-klein-4b/workflow.fugue"));

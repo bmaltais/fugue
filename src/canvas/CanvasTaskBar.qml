@@ -82,6 +82,7 @@ Item {
         return actionRows.find(row => row.id === id) ?? ({})
     }
     readonly property bool missingModels: (current.missing ?? 0) > 0
+    readonly property string onDisk: current.onDisk ?? "" // the files that stand in for missing models, in words
     // A pack the action's nodes need is not installed: the bar offers Install… (the window asks before anything installs).
     readonly property bool missingPack: current.packMissing === true
     // An action whose selection is optional (Remove background: the layer whole) shows the bar with nothing selected, while it is the chosen one.
@@ -720,6 +721,7 @@ Item {
                 readonly property string of: bar.busy && bar.actions.runTotal > 1 ? qsTr("%1 of %2").arg(bar.actions.runNumber).arg(bar.actions.runTotal) : ""
                 readonly property string word: bar.busy && bar.actions.selecting && bar.actions.running
                                                   ? (bar.actions.progress >= 0 ? qsTr("Selecting… %1%").arg(Math.round(bar.actions.progress * 100)) : qsTr("Selecting…"))
+                                              : bar.mine && bar.actions.reading !== "" && !bar.actions.running ? bar.actions.reading
                                               : bar.busy ? (bar.actions.running ? (bar.actions.progress >= 0 ? (of !== "" ? qsTr("Generating %1… %2%").arg(of).arg(Math.round(bar.actions.progress * 100))
                                                                                                                        : qsTr("Generating… %1%").arg(Math.round(bar.actions.progress * 100)))
                                                                                                              : of !== "" ? qsTr("Generating %1…").arg(of) : qsTr("Generating…"))
@@ -732,7 +734,8 @@ Item {
                                               : bar.missingPack ? bar.current.packText
                                               : bar.missingModels ? qsTr("%1 needs %n models, %2.", "", bar.current.missing).arg(bar.current.name).arg(bar.current.size)
                                                                     + (bar.license !== "" ? " " + qsTr("License: %1.").arg(bar.license) : "")
-                                              : ""
+                                                                    + (bar.onDisk !== "" ? " " + bar.onDisk : "")
+                                              : bar.onDisk
                 readonly property bool isError: !bar.busy && bar.hasWord && bar.actions.error !== ""
                 visible: word !== ""
                 Text {

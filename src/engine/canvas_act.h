@@ -36,6 +36,7 @@
 
 #include "engine/canvas_action.h"
 #include "engine/document.h"
+#include "engine/model_use.h"
 #include "engine/result.h"
 #include "engine/templates.h"
 
@@ -135,8 +136,9 @@ struct ActRequest {
     std::optional<qint64> seed;           // fixed (s, s+1, ...); none: random each
     int count = 1;                        // 1 to maxVariations; 1 for an action with no seed role
     // Called after every check that needs no change and before the canvas is grown: the caller's own refusal (the models are not
-    // on this machine). Nothing when it passes.
-    std::function<std::optional<Error>()> beforeChange;
+    // on this machine), or the files on disk that stand in for the missing ones (engine/model_use.h, "Use my file"), which every run
+    // gets in place of them.
+    std::function<Result<Uses>()> models;
 };
 
 // What a select action was told to look for: its words, a click's points, or a drag's box (a box with points is a box).

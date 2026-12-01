@@ -348,15 +348,24 @@ public:
     // Downloads the missing models of the template with this id; one that needs packs is opened instead, and the
     // Get ready sheet plans the packs and the models (true: opened, the dialog should close).
     Q_INVOKABLE bool downloadTemplate(const QString &id);
-    // A workflow's models (its `requires.models`) that are not on this machine, as a template card counts them (a canvas
-    // action's, #231): {count (missing), total, download (the button's text, empty when none has a source), size}.
+    // What `models` (a canvas action's, #231) lack here: those to get, and the files of the same weights that stand in for the others, which a
+    // run uses in place of them ("Use my file", spec 2.5). With "Ask me" nothing stands in; `offered` gets the files there are either way. A
+    // file that could not be read (readModel) stands in for nothing more.
+    StandIns lacking(const QJsonArray &models, QList<OnDiskUse> *offered = nullptr) const;
+    // `document` with those files in place; what is in `unread` has to be read first (and this asked again).
+    Document withStandIns(const Document &document, QList<OnDiskUse> *unread);
+    // Reads a file's hash off the window's thread and remembers it: progress(percent), then done(hash), "" when it cannot be read.
+    void readModel(QObject *owner, const QString &path, std::function<void(int)> progress, std::function<void(const QString &)> done);
+    // The same as a template card counts it: {count (missing), total, download (the button's text, empty when none has a source), size,
+    // onDisk (the files used, or with "Ask me" the files there are, in words; "" for none)}.
     QVariantMap missingModels(const QJsonArray &models) const;
     // The licences of those that are missing, as the catalogs state them by the model's hash, each once ("Apache-2.0, credit the author;
     // license not stated": the second is a model no catalog lists), at most four; reads the catalogs, so it is asked when the offer shows,
     // not for every row.
     QString licensesToDownload(const QJsonArray &models) const;
-    // Downloads those of them that have a source, as a template's Download does; `what` names who asked ("action:<id>").
-    void downloadModels(const QJsonArray &models, const QString &what) { startDownloads(models, what); }
+    // Downloads those that have a source and no file standing in for them, as a template's Download does; `what` names who asked
+    // ("action:<id>").
+    void downloadModels(const QJsonArray &models, const QString &what);
     // --- use what you have (#605, spec 2.5, 8.9) ---
     // When the shown workflow names a model that is not on disk but the same weights are, in another file, every place that offers a
     // download offers that file too. engine/model_use.h decides (findOnDisk); this applies it, so they never disagree.
@@ -586,6 +595,7 @@ private:
     mutable QByteArray m_onDiskKey;
     mutable QElapsedTimer m_onDiskAge;
     Uses m_openUses; // the files a template opens with (openWithUses)
+    QSet<QString> m_unreadable; // files readModel could not read: they stand in for nothing
     QList<std::function<void()>> m_afterSheet;
     ReadinessSheet *m_readiness;
     QString m_readyTabId; // the tab the Get ready sheet was opened for
