@@ -156,6 +156,43 @@ private slots:
         QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), (QList<int>{255, 255, 0}));
     }
 
+    // `pending` is true from expect() until the request lands, is refused, is forgotten or ends with nothing: Object select (#238) starts its next
+    // click only when it is false, because expect() forgets the request before it, and a run's `finished` comes before the queued landing.
+    void aRequestIsPendingUntilItLandsOrEnds() {
+        View v(m_rig->actions.get(), m_canvas);
+        QSignalSpy spy(&v.landing, &SelectionLanding::pendingChanged);
+        QVERIFY(!v.landing.pending());
+        v.landing.expect("run", "replace");
+        QVERIFY(v.landing.pending());
+        QCOMPARE(spy.size(), 1);
+        // The run's events: finished is over and the result is not in yet.
+        emit m_rig->actions->selectionMade("run", m_canvas, columns(20, 60));
+        emit m_rig->actions->finished("run", "ok");
+        QVERIFY(v.landing.pending());
+        QCOMPARE(v.landed, 0);
+        QCoreApplication::processEvents();
+        QVERIFY(!v.landing.pending());
+        QCOMPARE(v.landed, 1);
+        // Forgotten, ended with nothing, refused: not pending either.
+        v.landing.expect("run", "replace");
+        v.landing.forget();
+        QVERIFY(!v.landing.pending());
+        v.landing.expect("run", "replace");
+        emit m_rig->actions->finished("run", "failed");
+        QVERIFY(!v.landing.pending());
+        v.landing.expect("run", "subtract"); // nothing is selected to subtract from, after the Deselect
+        v.selection.clear();
+        made(columns(20, 60));
+        QCOMPARE(v.refused.size(), 1);
+        QVERIFY(!v.landing.pending());
+        // Another run's result is not ours: it stays open.
+        v.landing.expect("run", "replace");
+        emit m_rig->actions->selectionMade("other", m_canvas, columns(20, 60));
+        emit m_rig->actions->finished("other", "ok");
+        QCoreApplication::processEvents();
+        QVERIFY(v.landing.pending());
+    }
+
     // A selection that is a rectangle is what the step goes back to, and what the other modes work on.
     void aRectangleIsTheSelectionBefore() {
         View v(m_rig->actions.get(), m_canvas);

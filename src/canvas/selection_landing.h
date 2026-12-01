@@ -61,6 +61,9 @@ class SelectionLanding : public QObject {
     Q_PROPERTY(bool busy READ busy WRITE setBusy NOTIFY stateChanged FINAL)
     // A result is here and waits for `busy` to end.
     Q_PROPERTY(bool waiting READ waiting NOTIFY stateChanged FINAL)
+    // A request is open: asked for with expect() and not yet landed, refused, forgotten or ended without a result. The next click of Object select
+    // (canvas/object_select.h) starts only when it is false: expect() forgets the one before, which would lose a result that is made and not yet in.
+    Q_PROPERTY(bool pending READ pending NOTIFY pendingChanged FINAL)
     // The selection shown is a select action's result (not the person's own), and the area it was made in: {x, y, width, height[, selection]}
     // in canvas pixels, empty for the whole picture.
     Q_PROPERTY(bool resultShown READ resultShown NOTIFY resultChanged FINAL)
@@ -80,6 +83,7 @@ public:
     bool busy() const { return m_busy; }
     void setBusy(bool on);
     bool waiting() const { return m_waiting; }
+    bool pending() const { return m_request.has_value(); }
     bool resultShown() const { return m_shown.has_value(); }
     QVariantMap resultArea() const { return m_shown.value_or(QVariantMap()); }
 
@@ -93,6 +97,7 @@ public:
 signals:
     void partsChanged();
     void stateChanged();
+    void pendingChanged();
     void resultChanged();
     // A result was put into the selection (`changed` false: it is what was selected already, nothing was done).
     void landed(bool changed);

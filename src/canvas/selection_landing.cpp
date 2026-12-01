@@ -145,11 +145,15 @@ void SelectionLanding::expect(const QString &run, const QString &mode, const QVa
     request.edits = m_edits;
     request.rectangle = m_selection->rectangle();
     m_request = request;
+    emit pendingChanged();
 }
 
 void SelectionLanding::forget() {
+    const bool had = m_request.has_value();
     m_request.reset();
     setWaiting(false);
+    if (had)
+        emit pendingChanged();
 }
 
 void SelectionLanding::onMade(const QString &run, const QString &canvas, const QString &hash) {
