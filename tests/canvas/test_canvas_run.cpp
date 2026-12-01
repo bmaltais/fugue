@@ -3515,6 +3515,49 @@ echo '{"outputs": {"text": "painted"}}'
         QVERIFY(viewing());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
+
+    // A new photo is not seen through the old one's camera (owner, 2026-12-01, spec 14.6): the cloud of another photo brings the
+    // photo's own view, on the node and in its viewport, as one undo step; a stale node (its photo changed) has no photo yet.
+    void theCloudOfANewPhotoResetsTheViewport() {
+        QTemporaryDir files;
+        QImage image(32, 16, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        const QString photo = files.filePath("photo.png");
+        QVERIFY(image.save(photo, "PNG"));
+        RunApp r(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "%1"}},
+            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {"image": {"from": "a.image"},
+                "model": {"resource": "fugue/vggt-model", "name": "vggt_fp16.onnx", "hash": "sha256:11cd925f23b9796a863e02dbfb17f5fc037a89430ad94f5a6fc19d6512b1c599"},
+                "azimuth": 13.6, "elevation": 40.5, "target_x": 0.2}},
+            "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": "a cat"}},
+            "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "gen.image"}}}
+          }}, "layout": {"nodes": {"a": {"pos": [0, 0]}, "view": {"pos": [400, 0]}, "gen": {"pos": [0, 400]}, "show": {"pos": [300, 400]}}, "view": {"center": [300, 200], "zoom": 1}}})").arg(photo).toUtf8());
+        QVERIFY(r.app.open());
+        // A run to `show` only (view's model is not here): gen waits on the fake provider, so the run goes on and the others' events are this test's.
+        r.app.model.select({"show"});
+        QVERIFY(r.app.commands.trigger("run.to-here"));
+        QTRY_COMPARE(r.jobs().size(), 1);
+        const QString run = r.runs->runs().first();
+        emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "a"}});
+        const auto made = [&](const QString &seen) {
+            emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "view"}, {"outputs", QJsonObject{{"points",
+                QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points.ply")}, {"meta", QJsonObject{{"photo", seen}}}}}}},
+                {"thumbnails", QJsonObject{{"view", QJsonObject{{"url", QUrl::fromLocalFile(photo).toString()}, {"width", 32}, {"height", 16}, {"source", photo}, {"type", "image"}}}}}});
+        };
+        const auto azimuth = [&] { return r.app.model.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(); };
+        made("aaa");
+        QCoreApplication::processEvents();
+        QCOMPARE(azimuth(), 13.6);
+        QQuickItem *cloud = nullptr;
+        QTRY_VERIFY((cloud = item(r.app.window->contentItem(), "pointCloud")));
+        QTRY_COMPARE(cloud->property("camera").toMap().value("azimuth").toDouble(), 13.6);
+        made("bbb");
+        QTRY_COMPARE(azimuth(), 0.0);
+        QCOMPARE(r.app.model.undoText(), QStringLiteral("Reset view"));
+        QTRY_COMPARE(cloud->property("camera").toMap().value("azimuth").toDouble(), 0.0);
+        QTRY_COMPARE(cloud->property("camera").toMap().value("target_x").toDouble(), 0.0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
 };
 
 FUGUE_TEST_MAIN(TestCanvasRun, QGuiApplication)

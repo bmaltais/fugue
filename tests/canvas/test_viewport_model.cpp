@@ -15,6 +15,7 @@
 #include "canvas/canvas_model.h"
 #include "canvas/point_cloud_item.h"
 #include "canvas/view_orbit.h"
+#include "canvas/widget_edit.h"
 #include "engine/document.h"
 #include "engine/points_file.h"
 #include "engine/registry.h"
@@ -54,6 +55,17 @@ Document graph(const QString &azimuth = QStringLiteral("10")) {
                                 .arg(azimuth)
                                 .toUtf8();
     const Result<Document> loaded = Document::load(json);
+    if (!loaded)
+        qFatal("test graph: %s", qPrintable(loaded.error().message));
+    return loaded.value();
+}
+
+// The built-in node with a moved camera.
+Document photoGraph() {
+    const Result<Document> loaded = Document::load(R"({"fugue": 1, "graph": {"nodes": {
+        "num": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 1}},
+        "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {"azimuth": 13.6, "elevation": 40.5, "target_x": 0.2, "lens": 1.5}}
+    }}, "layout": {"nodes": {"num": {"pos": [0, 0]}, "view": {"pos": [300, 0]}}}})");
     if (!loaded)
         qFatal("test graph: %s", qPrintable(loaded.error().message));
     return loaded.value();
@@ -276,6 +288,92 @@ private slots:
         m.model->setDocument(graph(QStringLiteral(R"({"from": "num.value"})")));
         QVERIFY(!m.model->viewCamera("view").value("editable").toBool());
         QVERIFY(!m.model->setViewCamera("view", {{"elevation", 5}}));
+    }
+
+    // ---- a new photo (owner, 2026-12-01: a new photo is not seen through the old one's camera) ----
+
+    void aNewPhotoResetsTheCamera() {
+        Model m;
+        m.model->setDocument(photoGraph());
+        CanvasModel &canvas = *m.model;
+        const auto number = [&](const char *name) { return canvas.viewCamera("view").value("camera").toMap().value(name).toDouble(); };
+        const auto source = [&] { return canvas.document().graph.nodes.value("view").inputs.value("source").literal().toString(); };
+        const auto neutral = [&] {
+            return number("azimuth") == 0 && number("elevation") == 0 && number("roll") == 0 && number("distance") == 1 && number("target_x") == 0
+                   && number("target_y") == 0 && number("target_z") == 0 && number("lens") == 1;
+        };
+        // The photo of the cloud a run just made, as the run layer tells it; the reset comes on the next pass of the event loop.
+        int run = 0;
+        const auto made = [&](const QString &photo) { canvas.setRunState("view", {{"state", "done"}, {"viewPhoto", photo}, {"viewRun", ++run}}); };
+        const auto see = [&](const QString &photo) {
+            made(photo);
+            QCoreApplication::processEvents();
+        };
+        // The first photo: the starting camera is kept and is that photo's from now on, with no undo step.
+        see("aaa");
+        QCOMPARE(number("azimuth"), 13.6);
+        QCOMPARE(source(), QStringLiteral("aaa"));
+        QVERIFY(!canvas.canUndo());
+        // The same photo again (a rerun, a cache hit): kept.
+        see("aaa");
+        QCOMPARE(number("azimuth"), 13.6);
+        // A live preview, a check: no cloud's photo, nothing.
+        canvas.setRunState("view", {{"state", "running"}});
+        QCoreApplication::processEvents();
+        QCOMPARE(number("azimuth"), 13.6);
+        // Another photo: every number neutral, one step, never inside the run event.
+        made("bbb");
+        QCOMPARE(number("azimuth"), 13.6);
+        QVERIFY(!canvas.canUndo());
+        QCoreApplication::processEvents();
+        QVERIFY(neutral());
+        QCOMPARE(source(), QStringLiteral("bbb"));
+        QCOMPARE(canvas.undoStack()->count(), 1);
+        QCOMPARE(canvas.undoText(), QStringLiteral("Reset view"));
+        // Undo: the old camera, now this photo's (so the next run renders it too), and no reset until another photo comes.
+        canvas.undo();
+        QCOMPARE(number("azimuth"), 13.6);
+        QCOMPARE(number("target_x"), 0.2);
+        QCOMPARE(source(), QStringLiteral("bbb"));
+        see("bbb");
+        QCOMPARE(number("azimuth"), 13.6);
+        see("ccc");
+        QVERIFY(neutral());
+        // A camera already at the photo's own view has nothing to reset: no step.
+        const int steps = canvas.undoStack()->count();
+        see("ddd");
+        QCOMPARE(canvas.undoStack()->count(), steps);
+        // A drag and a typed number write the photo in their own step.
+        QVERIFY(canvas.setViewCamera("view", {{"azimuth", 25.0}}));
+        QCOMPARE(source(), QStringLiteral("ddd"));
+        QCOMPARE(canvas.undoStack()->count(), steps + 1);
+        see("eee");
+        QVERIFY(neutral());
+        QCOMPARE(canvas.widgets()->setValue("view", "elevation", 12), QString());
+        QCOMPARE(source(), QStringLiteral("eee"));
+        QCOMPARE(canvas.undoStack()->count(), steps + 3);
+        see("eee");
+        QCOMPARE(number("elevation"), 12.0);
+        // Set while the photo is not known (another one just picked, not run): for the photo that comes.
+        canvas.setRunState("view", {{"state", "stale"}});
+        QCOMPARE(canvas.widgets()->setValue("view", "azimuth", 30), QString());
+        QCOMPARE(source(), QString());
+        see("fff");
+        QCOMPARE(number("azimuth"), 30.0);
+        QCOMPARE(source(), QStringLiteral("fff"));
+        // A linked number: nothing is reset, also after the link is made.
+        QVERIFY(canvas.connectPorts("num", "value", "view", "lens"));
+        QCOMPARE(source(), QString());
+        see("ggg");
+        QCOMPARE(number("azimuth"), 30.0);
+        // A reset still to come is dropped when another document replaces this one first.
+        QVERIFY(canvas.disconnectInput("view", "lens"));
+        see("ggg");
+        made("hhh");
+        canvas.setDocument(photoGraph());
+        QCoreApplication::processEvents();
+        QCOMPARE(number("azimuth"), 13.6);
+        QVERIFY(!canvas.canUndo());
     }
 
     // ---- the cloud ---------------------------------------------------------------------------
