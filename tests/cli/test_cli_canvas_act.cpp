@@ -685,10 +685,11 @@ private slots:
         int takes = 0;
         for (const QJsonValue &row : list.data().value("actions").toArray()) {
             const QJsonObject action = row.toObject();
-            const bool click = action.value("id").toString() == "stand-in-click";
-            QVERIFY2(action.contains("needs_points") && action.value("needs_points").toBool() == click, qPrintable(action.value("id").toString())); // none of the bundled ones
-            takes += click;
-            if (click) // the click's roles are --point and --box, not rows of the inputs
+            const QString id = action.value("id").toString();
+            const bool standIn = id == "stand-in-click", click = standIn || id == "select-object"; // the one bundled action that takes a click
+            QVERIFY2(action.contains("needs_points") && action.value("needs_points").toBool() == click, qPrintable(id));
+            takes += standIn;
+            if (standIn) // the click's roles are --point and --box, not rows of the inputs
                 QVERIFY2(action.value("inputs").toArray().isEmpty(), qPrintable(QJsonDocument(action).toJson()));
         }
         QCOMPARE(takes, 1);
