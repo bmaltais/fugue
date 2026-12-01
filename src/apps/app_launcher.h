@@ -59,6 +59,8 @@ public:
     Q_INVOKABLE void remove();
     // The full window, with the app's workflow in a tab (`fugue --edit <ref>`).
     Q_INVOKABLE void openInFugue();
+    // The app's own window, in a process of its own (`fugue --app <ref>`): This app's corner list in the left bar.
+    Q_INVOKABLE void openOwnWindow();
 
 signals:
     void changed();

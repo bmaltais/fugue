@@ -16,6 +16,8 @@
 //    Rename show their result at once on the list they have (the copy, the new title); the next refresh() brings the source's.
 //  - Landing: the window tells whether it has nothing open (setLanding). `atHome` is true while it has nothing open and the
 //    person has not said "Start blank" (dismiss) in this session: the shelf takes the canvas's place until then.
+//  - Apps in the left bar shows the same shelf over a tab that has something in it (openLibrary): the tab is kept, and This app and
+//    This graph (closeLibrary) go back to it. `libraryShown` is either way of seeing the shelf.
 //  - Choosing an app opens it as its template is opened anywhere (Workflows::openTemplateById): an app that is ready lands
 //    in the App view; one that is not opens the same tab and the one Get ready sheet (#379), and on its yes the same tab is
 //    shown ready to Run. The shelf holds no readiness logic of its own: it only says what the sheet will ask for.
@@ -43,6 +45,8 @@ class AppShelf : public QObject {
     Q_PROPERTY(bool atHome READ atHome NOTIFY homeChanged)
     // The shown tab is pristine (empty, untitled): the shelf's tab, whether it shows the shelf or, after Start blank, the empty graph.
     Q_PROPERTY(bool landing READ landing NOTIFY homeChanged)
+    // The library is the window's body: `atHome`, or the person pressed Apps in the left bar (openLibrary), over any tab, which it keeps.
+    Q_PROPERTY(bool libraryShown READ libraryShown NOTIFY homeChanged)
 
 public:
     using Source = std::function<QVariantList()>; // Workflows::templates(): every template as a map
@@ -77,6 +81,10 @@ public:
     // Gives one of the person's own apps a new title; false for any other, or a blank title.
     Q_INVOKABLE bool rename(const QString &id, const QString &title);
     bool atHome() const { return m_landing && !m_dismissed; }
+    bool libraryShown() const { return m_libraryOpen || atHome(); }
+    // Apps in the left bar (app.show-all): the library over the shown tab; any other view, or another tab, closes it (closeLibrary).
+    Q_INVOKABLE void openLibrary();
+    Q_INVOKABLE void closeLibrary();
     bool landing() const { return m_landing; }
 
     // Reads the catalog again (models arrive, folders change outside Fugue).
@@ -116,6 +124,7 @@ private:
     QString m_bookmarksFile;
     bool m_landing = false;
     bool m_dismissed = false;
+    bool m_libraryOpen = false;
 };
 
 } // namespace fugue

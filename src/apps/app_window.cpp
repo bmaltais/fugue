@@ -11,11 +11,13 @@
 #include "apps/app_shelf.h"
 #include "canvas/canvas_model.h"
 #include "apps/app_view_destination.h"
+#include "apps/window_view.h"
 #include "commands/command_registry.h"
 #include "engine/providers.h"
 #include "engine/paired_placement.h"
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
+#include "panels/side_panels.h"
 #include "workflow/readiness_sheet.h"
 #include "workflow/workflows.h"
 
@@ -153,8 +155,8 @@ void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunSe
             view.openInGraph();
     });
 
-    // The App | Graph switch is always there (#397): the App view's other view for an app; for a plain graph, the App segment is the
-    // builder (Make app), and bindViewSwitch adds the shelf's two states.
+    // The key (Ctrl+Alt+A): the App view's other view for an app; bindLeftBar replaces it with the left bar's rule, which knows the
+    // library and No app yet. A window without the bar keeps this one.
     commands.setHandler(QStringLiteral("view.toggle-app"), [&view, &commands] {
         if (view.isApp())
             view.toggle();
@@ -193,20 +195,97 @@ void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunSe
     give(true);
 }
 
-void bindViewSwitch(AppShelf &shelf, AppView &view, CommandRegistry &commands) {
-    const QString id = QStringLiteral("view.toggle-app");
-    commands.setHandler(id, [&shelf, &view, graphOrBuilder = commands.handlerOf(id)] {
-        if (view.isApp() || (!shelf.atHome() && !shelf.landing()))
-            graphOrBuilder();
-        else if (shelf.atHome())
-            shelf.dismiss(); // the shelf's Graph: Start blank
+void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
+                 bool ownWindow) {
+    // What the window shows now (apps/window_view.h): the one place the lit view and the key's target come from.
+    const auto facts = [&shelf, &view] {
+        ViewFacts now;
+        now.split = view.split();
+        now.library = shelf.libraryShown() && !now.split; // a split window's Apps is the dialog
+        now.appShown = view.shown();
+        now.noApp = view.noApp();
+        now.isApp = view.isApp();
+        now.landing = shelf.landing();
+        return now;
+    };
+    const auto graphHidden = [bar] { return bar && bar->graphHidden(); };
+    // Going to a view. Each switches and nothing else: no builder, no dialog opens by itself (Make an app is a button on No app yet).
+    const auto go = [&shelf, &view, &commands, facts, graphHidden](View target) {
+        switch (target) {
+        case View::Library:
+            if (view.split())
+                emit commands.windowRequested(QStringLiteral("app.show-all")); // the dialog: the areas are the body
+            else
+                shelf.openLibrary();
+            break;
+        case View::App:
+            shelf.closeLibrary();
+            if (view.isApp())
+                view.showApp();
+            else if (view.split())
+                commands.trigger(QStringLiteral("app.make")); // the areas show views, not No app yet
+            else if (!facts().landing)
+                view.showNoApp();
+            break;
+        case View::Graph:
+            shelf.closeLibrary();
+            if (shelf.atHome())
+                shelf.dismiss(); // Start blank
+            if (graphHidden())
+                commands.trigger(QStringLiteral("area.view-graph")); // the Graph comes into the active area
+            else
+                view.openInGraph();
+            break;
+        case View::None:
+            break;
+        }
+    };
+    commands.setHandler(QStringLiteral("view.show-app"), [go] { go(View::App); });
+    commands.setHandler(QStringLiteral("view.show-graph"), [go] { go(View::Graph); });
+    commands.setEnabledWhen(QStringLiteral("view.show-app"), [facts] { return !facts().landing; });
+    // Ctrl+Alt+A does exactly what the other of the two would. In a split window the areas trade their views (Workspace::toggleApp).
+    commands.setHandler(QStringLiteral("view.toggle-app"), [&view, &commands, go, facts] {
+        if (!view.split())
+            go(toggleTarget(facts()));
+        else if (view.isApp())
+            view.toggle();
         else
-            shelf.showAgain(); // the empty graph's App: back to the shelf
+            commands.trigger(QStringLiteral("app.make"));
     });
-    commands.setCheckedWhen(id, [&shelf, &view] { return view.shown() || shelf.atHome(); });
-    QObject::connect(&shelf, &AppShelf::homeChanged, &commands, &CommandRegistry::changed);
-    // App inputs (the App view's panel) only while the App view itself is shown: view.toggle-app is also checked on the shelf now.
-    commands.setEnabledWhen(QStringLiteral("view.toggle-app-inputs"), [&view] { return view.shown(); });
+    commands.setCheckedWhen(QStringLiteral("view.toggle-app"), [facts] {
+        const ViewFacts now = facts();
+        return now.appShown && litView(now) == View::App;
+    });
+    // App inputs (the App view's panel) only while the App view itself is shown: view.toggle-app is checked there only.
+    commands.setEnabledWhen(QStringLiteral("view.toggle-app-inputs"), [facts] {
+        const ViewFacts now = facts();
+        return now.appShown && !now.library;
+    });
+    commands.setEnabledWhen(QStringLiteral("app.results"), [facts] {
+        const ViewFacts now = facts();
+        return now.appShown && !now.library;
+    });
+    if (launcher) {
+        commands.setHandler(QStringLiteral("app.open-own-window"), [launcher] { launcher->openOwnWindow(); });
+        commands.setEnabledWhen(QStringLiteral("app.open-own-window"), [launcher, &view] { return view.isApp() && launcher->available(); });
+        QObject::connect(launcher, &AppLauncher::changed, &commands, &CommandRegistry::changed);
+    }
+    if (ownWindow) // its page opens the Apps dialog itself, and there is no bar
+        return;
+    commands.setHandler(QStringLiteral("app.show-all"), [go] { go(View::Library); });
+    // Another tab shown (the tab bar, File > New, a template opened): the library gives way to it.
+    QObject::connect(&workflows, &Workflows::currentChanged, &shelf, [&shelf] { shelf.closeLibrary(); });
+    if (!bar)
+        return;
+    const auto update = [bar, facts, &commands] {
+        bar->setFacts(facts());
+        emit commands.changed(); // the checked and enabled rows of the menus
+    };
+    QObject::connect(&shelf, &AppShelf::homeChanged, bar, update);
+    QObject::connect(&view, &AppView::appChanged, bar, update);
+    QObject::connect(&view, &AppView::shownChanged, bar, update);
+    QObject::connect(&workflows, &Workflows::tabsChanged, bar, update);
+    update();
 }
 
 void bindOwnAppWindow(AppShelf &shelf, AppView &view, AppLauncher &launcher,

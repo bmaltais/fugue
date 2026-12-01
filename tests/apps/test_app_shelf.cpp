@@ -131,6 +131,35 @@ private slots:
         QCOMPARE(home.size(), 7);
     }
 
+    // Apps in the left bar shows the shelf over a tab that has something in it, and keeps the tab: closing it is going back.
+    void theLibraryCoversATabAndAnyOtherViewOrAppClosesIt() {
+        AppShelf shelf([] { return QVariantList(); }, [](const QString &) { return true; });
+        QSignalSpy home(&shelf, &AppShelf::homeChanged);
+        shelf.setLanding(false); // a tab with work in it
+        QVERIFY(!shelf.libraryShown());
+        shelf.openLibrary();
+        QVERIFY(shelf.libraryShown());
+        QVERIFY(!shelf.atHome()); // not the empty tab's shelf: its own flag
+        shelf.openLibrary();
+        QCOMPARE(home.size(), 1);
+        shelf.closeLibrary();
+        QVERIFY(!shelf.libraryShown());
+        shelf.closeLibrary();
+        QCOMPARE(home.size(), 2);
+        shelf.openLibrary();
+        QVERIFY(shelf.choose("any")); // an app was opened: its tab is the body
+        QVERIFY(!shelf.libraryShown());
+    }
+    void anEmptyTabShowsTheLibraryUntilStartBlankAndTheAppsItemBringsItBack() {
+        AppShelf shelf([] { return QVariantList(); }, [](const QString &) { return true; });
+        shelf.setLanding(true);
+        QVERIFY(shelf.libraryShown());
+        shelf.dismiss();
+        QVERIFY(!shelf.libraryShown());
+        shelf.openLibrary();
+        QVERIFY(shelf.libraryShown());
+    }
+
     // The search (#470): every word must be in the title, the summary or the kind, any case; `shown` follows live and says so only
     // when it changes.
     void theSearchNarrowsTheShelfByEveryWord() {

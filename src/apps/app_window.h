@@ -26,6 +26,7 @@ class AppShelf;
 class CanvasRuns;
 class CommandRegistry;
 class RunService;
+class SidePanels;
 class Workflows;
 
 // Call after CanvasRuns::registerCommands (the handlers of run.* are replaced). Everything must outlive the window.
@@ -35,9 +36,12 @@ class Workflows;
 void bindAppView(AppView &view, Workflows &workflows, CanvasModel &canvas, RunService &service, CommandRegistry &commands,
                  CanvasRuns &runs, PairedRequirementOf requirementOf = {}, PairedProbe probe = {});
 
-// The App | Graph switch's shelf states (call after bindAppView): on the shelf the Graph segment is Start blank and the App segment is
-// chosen; on the empty graph Start blank gave, the App segment brings the shelf back. view.toggle-app does the same as the other segment.
-void bindViewSwitch(AppShelf &shelf, AppView &view, CommandRegistry &commands);
+// The left bar's views (call after bindAppView, and after the chrome commands: it sets App inputs' rule): the commands view.show-app,
+// view.show-graph and app.show-all (Apps), the key view.toggle-app (Ctrl+Alt+A: what the other of This app and This graph would do),
+// app.results and app.open-own-window, and the bar's facts (`bar`, may be null: SidePanels::setFacts) kept as the shelf, the view and the
+// tabs change. The library closes when another tab is shown. `ownWindow` is an app's own window: no bar, and its page opens the Apps dialog.
+void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
+                 bool ownWindow = false);
 
 // An app's own window (`fugue --app`): the page's Apps choose another app, which opens in a tab of this window (the shelf's
 // choose) and is shown as the App view whatever its block's defaultView says; the launcher entry and Open in Fugue become that

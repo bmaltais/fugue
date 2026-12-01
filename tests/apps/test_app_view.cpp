@@ -269,6 +269,43 @@ private slots:
         QCOMPARE(m_view->values().value("format"), QJsonValue("png"));
     }
 
+    // This app on a plain graph is a view of its own, per tab: "No app yet". Nothing leaves it by itself; the graph or an app made does.
+    void noAppYetIsAViewOfAPlainGraphKeptPerTab() {
+        QJsonObject plain = workflow();
+        plain.remove("app");
+        m_view->show("a", load(plain), {});
+        QVERIFY(!m_view->isApp());
+        QVERIFY(!m_view->noApp());
+        QSignalSpy changed(m_view.get(), &AppView::appChanged);
+        m_view->showNoApp();
+        QVERIFY(m_view->noApp());
+        QVERIFY(!m_view->shown()); // it is not the App page
+        QCOMPARE(changed.size(), 1);
+        m_view->showNoApp();
+        QCOMPARE(changed.size(), 1);
+        m_view->show("b", load(plain), {});
+        QVERIFY(!m_view->noApp()); // another tab: its own state
+        m_view->show("a", load(plain), {});
+        QVERIFY(m_view->noApp());
+        m_view->openInGraph(); // This graph
+        QVERIFY(!m_view->noApp());
+        m_view->showNoApp();
+        m_view->show("a", load(workflow()), {}); // an app was made in the tab
+        QVERIFY(!m_view->noApp());
+        QVERIFY(m_view->isApp());
+    }
+    void anAppHasNoNoAppYetAndASplitWindowNeverShowsIt() {
+        m_view->show("a", load(workflow()), {});
+        m_view->showNoApp();
+        QVERIFY(!m_view->noApp());
+        QJsonObject plain = workflow();
+        plain.remove("app");
+        m_view->show("b", load(plain), {});
+        m_view->setAreas(true, false);
+        m_view->showNoApp();
+        QVERIFY(!m_view->noApp());
+    }
+
     void aTabOpensInTheViewTheBlockNamesAndTheChoiceIsKeptPerTab() {
         m_view->show("a", load(workflow("graph")), {});
         QVERIFY(m_view->isApp());

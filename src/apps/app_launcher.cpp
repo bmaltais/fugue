@@ -146,4 +146,9 @@ void AppLauncher::openInFugue() {
         emit notice(tr("Could not start Fugue."));
 }
 
+void AppLauncher::openOwnWindow() {
+    if (m_app && !m_spawn({QStringLiteral("--app"), refOf()}))
+        emit notice(tr("Could not start Fugue."));
+}
+
 } // namespace fugue

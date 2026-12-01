@@ -168,9 +168,18 @@ QList<Row> menuRows() {
         {"frame.rename", QT_TRANSLATE_NOOP("Command", "Rename the Frame"), QT_TRANSLATE_NOOP("Command", "Rename Frame…"), {}, "canvas", "same"},
         {"frame.delete", QT_TRANSLATE_NOOP("Command", "Delete the Frame (its nodes stay)"),
          QT_TRANSLATE_NOOP("Command", "Delete Frame"), {}, "canvas", "same"},
-        // The App | Graph switch of a tab whose workflow has an app block (#397); AppView handles it (apps/app_window.cpp).
+        // The left bar's views (docs/ui-ergonomics.md, 2026-12-01); apps/app_window.cpp (bindLeftBar) does the switching. The key does what
+        // the other of This app and This graph would.
         {"view.toggle-app", QT_TRANSLATE_NOOP("Command", "Switch this workflow between its App view and the graph"),
          QT_TRANSLATE_NOOP("Command", "App view"), {"Ctrl+Alt+A"}, "app", "added"},
+        {"view.show-app", QT_TRANSLATE_NOOP("Command", "Show this workflow as an app (on a plain graph: No app yet, with a button to make one)"),
+         QT_TRANSLATE_NOOP("Command", "This app"), {}, "app", "added"},
+        {"view.show-graph", QT_TRANSLATE_NOOP("Command", "Show this workflow as a graph"),
+         QT_TRANSLATE_NOOP("Command", "This graph"), {}, "app", "added"},
+        {"app.results", QT_TRANSLATE_NOOP("Command", "Results and pictures of the shown app"),
+         QT_TRANSLATE_NOOP("Command", "Results"), {}, "app", "added"},
+        {"app.open-own-window", QT_TRANSLATE_NOOP("Command", "Open this app in its own window"),
+         QT_TRANSLATE_NOOP("Command", "Open in its own window"), {}, "app", "added"},
         {"app.menu-bar", QT_TRANSLATE_NOOP("Command", "Open the menu bar"), nullptr, {"F10"}, "app", "added"},
         {"app.context-menu", QT_TRANSLATE_NOOP("Command", "Open the context menu"), nullptr, {"Shift+F10", "Menu"}, "canvas", "added"},
     };
@@ -220,7 +229,7 @@ void registerMenuCommands(CommandRegistry &registry) {
     }
     for (const auto &[id, label] : menuLabels())
         registry.setLabel(QString::fromLatin1(id), QString::fromUtf8(label));
-    for (const char *id : {"app.menu-bar", "app.context-menu", "help.about", "app.show-all", "file.canvas-view", "canvas.new", "canvas.paste-new"})
+    for (const char *id : {"app.menu-bar", "app.context-menu", "help.about", "app.show-all", "app.results", "file.canvas-view", "canvas.new", "canvas.paste-new"})
         registry.setHandler(QString::fromLatin1(id), [&registry, id] { emit registry.windowRequested(QString::fromLatin1(id)); });
     // Only a picture itself makes a canvas (a copied file's path is not one): the same test the dialog's Clipboard choice uses.
     registry.setEnabledWhen("canvas.paste-new", [] {

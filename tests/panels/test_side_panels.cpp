@@ -18,6 +18,25 @@ class TestSidePanels : public QObject {
         return commands.entry(id).value("checked").toBool();
     }
 
+    static QStringList tabsOf(const QVariantList &rows) {
+        QStringList tabs;
+        for (const QVariant &row : rows)
+            tabs << row.toMap().value("tab").toString();
+        return tabs;
+    }
+    static QVariantMap rowOf(const QVariantList &rows, const QString &tab) {
+        for (const QVariant &row : rows)
+            if (row.toMap().value("tab").toString() == tab)
+                return row.toMap();
+        return {};
+    }
+    static QStringList litTabs(const QVariantList &rows) {
+        QStringList lit;
+        for (const QVariant &row : rows)
+            if (row.toMap().value("kind") == "view" && row.toMap().value("open").toBool())
+                lit << row.toMap().value("tab").toString();
+        return lit;
+    }
 private slots:
     void oneIsOpenAtATimeAndTheSameKeyCloses() {
         SidePanels panels({});
@@ -95,18 +114,18 @@ private slots:
     }
     // #192: an action row is a tab, not a panel: it has no chrome id, toggle and setTab ignore it,
     // and it is never open.
-    void anActionRowIsATabButNeverAPanel() {
+    void anActionOrAViewRowIsATabButNeverAPanel() {
         ChromeVisibility chrome({});
         SidePanels panels({}, &chrome);
-        for (const QString &action : {QString("templates"), QString("settings")}) {
-            panels.toggle(action);
+        for (const QString &row : {QString("templates"), QString("settings"), QString("results"), QString("apps"), QString("app"), QString("graph")}) {
+            panels.toggle(row);
             QCOMPARE(panels.tab(), QString());
-            panels.setTab(action);
+            panels.setTab(row);
             QCOMPARE(panels.tab(), QString());
-            QVERIFY(!chrome.isVisible(action));
+            QVERIFY(!chrome.isVisible(row));
         }
         for (const QVariant &row : panels.panels())
-            QVERIFY(!row.toMap().value("open").toBool());
+            QVERIFY(row.toMap().value("kind") == "view" || !row.toMap().value("open").toBool()); // only a view is lit with nothing open
     }
     void aDamagedFileGivesTheDefaults() {
         QTemporaryDir dir;
@@ -119,49 +138,140 @@ private slots:
         QCOMPARE(panels.dock(), QString("left"));
         QCOMPARE(panels.width(), int(SidePanels::kMaxWidth));
     }
-    void thereIsATabPerRegisteredPanelWithItsKeyAndItsOpenMark() {
+    void thereIsARowPerRegisteredPanelAndActionInGroupsWithItsKeyAndItsOpenMark() {
         CommandRegistry commands;
         registerDefaultCommands(commands);
         registerMenuCommands(commands);
         SidePanels panels({});
         panels.registerCommands(commands);
         QVariantList list = panels.panels();
-        QCOMPARE(list.size(), 5); // three panels, then the Templates action (#192) at the top, the Settings action at the bottom
-        QCOMPARE(list[0].toMap().value("tab").toString(), QString("nodes"));
-        QCOMPARE(list[0].toMap().value("keys").toStringList(), QStringList{"N"});
-        QCOMPARE(list[1].toMap().value("tab").toString(), QString("models"));
-        QCOMPARE(list[1].toMap().value("keys").toStringList(), QStringList{"M"});
-        QCOMPARE(list[2].toMap().value("tab").toString(), QString("workflows"));
-        QCOMPARE(list[2].toMap().value("keys").toStringList(), QStringList{"W"});
-        QCOMPARE(list[3].toMap().value("tab").toString(), QString("templates"));
-        QCOMPARE(list[3].toMap().value("kind").toString(), QString("action"));
-        QCOMPARE(list[3].toMap().value("command").toString(), QString("file.templates"));
-        QCOMPARE(list[4].toMap().value("tab").toString(), QString("settings"));
-        QCOMPARE(list[4].toMap().value("kind").toString(), QString("action"));
-        QCOMPARE(list[4].toMap().value("command").toString(), QString("app.settings"));
-        QCOMPARE(list[4].toMap().value("keys").toStringList(), QStringList{"Ctrl+,"});
-        // The registry says where each sits: the panels and Templates at the top, Settings at the bottom.
-        for (int i = 0; i < 4; ++i)
-            QCOMPARE(list[i].toMap().value("edge").toString(), QString("top"));
-        QCOMPARE(list[4].toMap().value("edge").toString(), QString("bottom"));
+        // Apps and Templates, This app and This graph, then the tools (Results is the App page's), Settings at the foot.
+        QCOMPARE(tabsOf(list), (QStringList{"apps", "templates", "app", "graph", "nodes", "models", "workflows", "settings"}));
+        const QList<int> groups = {0, 0, 1, 1, 2, 2, 2, 3};
+        for (int i = 0; i < list.size(); ++i)
+            QCOMPARE(list[i].toMap().value("group").toInt(), groups[i]);
+        QCOMPARE(rowOf(list, "nodes").value("keys").toStringList(), QStringList{"N"});
+        QCOMPARE(rowOf(list, "models").value("keys").toStringList(), QStringList{"M"});
+        QCOMPARE(rowOf(list, "workflows").value("keys").toStringList(), QStringList{"W"});
+        QCOMPARE(rowOf(list, "apps").value("keys").toStringList(), QStringList{"Ctrl+Shift+A"});
+        // This app and This graph both name the switch's key.
+        QCOMPARE(rowOf(list, "app").value("keys").toStringList(), QStringList{"Ctrl+Alt+A"});
+        QCOMPARE(rowOf(list, "graph").value("keys").toStringList(), QStringList{"Ctrl+Alt+A"});
+        QCOMPARE(rowOf(list, "settings").value("keys").toStringList(), QStringList{"Ctrl+,"});
+        QCOMPARE(rowOf(list, "templates").value("kind").toString(), QString("action"));
+        QCOMPARE(rowOf(list, "templates").value("command").toString(), QString("file.templates"));
+        QCOMPARE(rowOf(list, "app").value("command").toString(), QString("view.show-app"));
+        QCOMPARE(rowOf(list, "settings").value("edge").toString(), QString("bottom"));
         for (const QVariant &row : list) {
             QVERIFY(!row.toMap().value("name").toString().isEmpty());
+            QVERIFY(!row.toMap().value("word").toString().isEmpty());
             QVERIFY(!row.toMap().value("glyph").toString().isEmpty());
-            QVERIFY(!row.toMap().value("open").toBool());
-            // An action's command is the window's (file.templates asks it for the dialog): no handler here.
+            QVERIFY(row.toMap().value("command").toString().isEmpty() == false);
+            // Every row's command exists; a panel's has its handler here, the others are the window's.
+            QVERIFY(commands.contains(row.toMap().value("command").toString()));
             if (row.toMap().value("kind").toString() == "panel")
                 QVERIFY(commands.entry(row.toMap().value("command").toString()).value("available").toBool());
         }
         QSignalSpy changed(&panels, &SidePanels::tabChanged);
+        QSignalSpy rows(&panels, &SidePanels::rowsChanged);
         commands.run("panel.workflows");
         list = panels.panels();
-        QVERIFY(!list[0].toMap().value("open").toBool());
-        QVERIFY(list[2].toMap().value("open").toBool());
-        QCOMPARE(changed.count(), 1); // the strip's `panels` binding follows tabChanged
-        QVERIFY(!list[3].toMap().value("open").toBool());
-        QVERIFY(!list[4].toMap().value("open").toBool());
+        QVERIFY(!rowOf(list, "nodes").value("open").toBool());
+        QVERIFY(rowOf(list, "workflows").value("open").toBool());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(rows.count(), 1); // the strip's `panels` binding follows rowsChanged
+        QVERIFY(!rowOf(list, "templates").value("open").toBool());
+        QVERIFY(!rowOf(list, "settings").value("open").toBool());
         QVERIFY(!commands.entry("app.settings").value("checked").toBool());
         QVERIFY(!commands.entry("file.templates").value("checked").toBool()); // an action is never checked
+    }
+    void theToolsAreTheAppPagesResultsWhileItIsTheBodyAndOtherwiseThePanels() {
+        SidePanels panels({});
+        ViewFacts page;
+        page.appShown = true;
+        page.isApp = true;
+        panels.setFacts(page);
+        QVERIFY(panels.page());
+        QCOMPARE(tabsOf(panels.panels()), (QStringList{"apps", "templates", "app", "graph", "results", "settings"}));
+        QVERIFY(rowOf(panels.panels(), "results").value("enabled").toBool());
+        // No app yet is the same body: Results is there and dimmed, since there is nothing to show.
+        ViewFacts noApp;
+        noApp.noApp = true;
+        panels.setFacts(noApp);
+        QVERIFY(panels.page());
+        QVERIFY(rowOf(panels.panels(), "results").value("dim").toBool());
+        QVERIFY(!rowOf(panels.panels(), "results").value("enabled").toBool());
+        // The library over an app tab shows the panels again (the page is covered); so does a split window.
+        ViewFacts library = page;
+        library.library = true;
+        panels.setFacts(library);
+        QVERIFY(!panels.page());
+        QVERIFY(tabsOf(panels.panels()).contains("nodes"));
+        ViewFacts split = page;
+        split.split = true;
+        panels.setFacts(split);
+        QVERIFY(tabsOf(panels.panels()).contains("workflows"));
+    }
+    void exactlyOneViewIsLitAndTheFactsDecideWhich() {
+        SidePanels panels({});
+        QCOMPARE(litTabs(panels.panels()), QStringList{"graph"}); // nothing known: a graph
+        QCOMPARE(panels.view(), QString("graph"));
+        ViewFacts app;
+        app.appShown = true;
+        app.isApp = true;
+        panels.setFacts(app);
+        QCOMPARE(litTabs(panels.panels()), QStringList{"app"});
+        QCOMPARE(panels.view(), QString("app"));
+        ViewFacts library = app;
+        library.library = true; // it covers the tab and keeps it
+        panels.setFacts(library);
+        QCOMPARE(litTabs(panels.panels()), QStringList{"apps"});
+        ViewFacts noApp;
+        noApp.noApp = true;
+        panels.setFacts(noApp);
+        QCOMPARE(litTabs(panels.panels()), QStringList{"app"});
+        panels.setFacts({});
+        panels.setGraphHidden(true); // no area shows the Graph: none is lit
+        QCOMPARE(litTabs(panels.panels()), QStringList());
+        QCOMPARE(panels.view(), QString());
+        QVERIFY(panels.graphHidden());
+        panels.setFacts(app); // the facts of the window do not undo what the areas said
+        QVERIFY(panels.graphHidden());
+        QCOMPARE(panels.view(), QString("app"));
+    }
+    void thisAppIsDimmedOnAPlainGraphAndNotOfferedOnAnEmptyTab() {
+        SidePanels panels({});
+        ViewFacts plain; // a graph with nodes
+        panels.setFacts(plain);
+        QVERIFY(rowOf(panels.panels(), "app").value("dim").toBool());
+        QVERIFY(rowOf(panels.panels(), "app").value("enabled").toBool()); // dimmed but it works
+        ViewFacts app;
+        app.isApp = true;
+        app.appShown = true;
+        panels.setFacts(app);
+        QVERIFY(!rowOf(panels.panels(), "app").value("dim").toBool());
+        ViewFacts empty;
+        empty.landing = true;
+        empty.library = true;
+        panels.setFacts(empty);
+        QVERIFY(!rowOf(panels.panels(), "app").value("enabled").toBool());
+        QVERIFY(rowOf(panels.panels(), "graph").value("enabled").toBool()); // Start blank
+    }
+    void theCornerListOfThisAppMakesOrEditsAndAlwaysExportsAndOpensItsOwnWindow() {
+        SidePanels panels({});
+        const auto commandsOf = [&panels] {
+            QStringList ids;
+            for (const QVariant &row : panels.corner())
+                ids << row.toMap().value("command").toString();
+            return ids;
+        };
+        QCOMPARE(commandsOf(), (QStringList{"app.make", "file.export-share", "app.open-own-window"}));
+        ViewFacts app;
+        app.isApp = true;
+        panels.setFacts(app);
+        QCOMPARE(commandsOf(), (QStringList{"app.edit", "file.export-share", "app.open-own-window"}));
+        QVERIFY(rowOf(panels.panels(), "app").value("corner").toBool());
+        QVERIFY(!rowOf(panels.panels(), "graph").value("corner").toBool());
     }
     void theStripIsShownButFocusModeHidesIt() {
         ChromeVisibility chrome({});

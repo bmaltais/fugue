@@ -83,6 +83,9 @@ class AppView : public QObject {
     Q_PROPERTY(bool isApp READ isApp NOTIFY appChanged)
     // The window shows the App view: isApp and not opened in the graph.
     Q_PROPERTY(bool shown READ shown NOTIFY shownChanged)
+    // "No app yet" is shown: the tab is a plain graph and This app was pressed in the left bar (showNoApp). It stays until the person
+    // goes to another view of the tab; nothing opens by itself. Never in a split window (its areas show the views).
+    Q_PROPERTY(bool noApp READ noApp NOTIFY appChanged)
     Q_PROPERTY(QString title READ title NOTIFY appChanged)
     // The workflow file the form was made from (a template's own workflow.fugue, else the saved file), empty for an unsaved one.
     Q_PROPERTY(QString file READ file NOTIFY appChanged)
@@ -184,6 +187,8 @@ public:
 
     bool isApp() const { return m_app.has_value(); }
     // With one area, the tab's mode; in a split (setAreas), whether the active area shows the App view.
+    bool noApp() const { return !m_app && !m_split && m_noAppTabs.contains(m_tab); }
+    bool split() const { return m_split; }
     bool shown() const { return m_app && (m_split ? m_areaApp : !m_state[m_tab].graph); }
     // The window's areas (#450): `split` when the window has several, `appActive` when the active one shows the App view. In a split
     // the area's view type decides what `shown` is, and the tab's own mode is kept for the one-area window.
@@ -353,6 +358,9 @@ public:
     // The other view of this tab (view.toggle-app, the window bar's App | Graph): the graph from the App view, the App view from the graph.
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void showApp();
+    // This app on a plain graph: the view "No app yet" with its one button. hideNoApp() is the way back to the graph.
+    Q_INVOKABLE void showNoApp();
+    Q_INVOKABLE void hideNoApp();
 
     // The window's events of every run (RunService::event); the ones of runs this did not start are ignored.
     void onEvent(const QString &run, const QJsonObject &event);
@@ -506,6 +514,7 @@ private:
     std::optional<app::App> m_app;
     QString m_workflowRunOn; // graph.run_on of the shown tab's workflow, as the canvas has it now (setWorkflowRunOn)
     bool m_liveRun = false;  // run() is a live or repeat run (AppView::liveFire)
+    QSet<QString> m_noAppTabs; // the tabs showing "No app yet"
     bool m_split = false;   // the window has several areas (setAreas)
     bool m_areaApp = false; // and the active one shows the App view
     QString m_problem;

@@ -238,7 +238,7 @@ int main(int argc, char *argv[]) {
     sidePanels.registerCommands(commands);
     fugue::registerChromeCommands(commands, chrome);
     // After the chrome commands: it sets App inputs' rule, which the chrome rows would otherwise set again.
-    fugue::bindViewSwitch(appShelf, appView, commands);
+    fugue::bindLeftBar(&sidePanels, appShelf, appView, workflows, &appLauncher, commands, appArgument.has_value());
     fugue::NodeLibrary nodeLibrary(&registry);
     fugue::ModelBrowser modelBrowser(&registry, &canvasModel); // the model library panel (#444)
     modelBrowser.follow(&workflows);

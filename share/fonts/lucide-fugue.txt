@@ -77,6 +77,7 @@ chevrons-up-down e211
 cloud e08c
 copy e0a2
 app-window e42b
+layout-grid e105
 list-ordered e1d1
 arrow-right-to-line e45e
 arrow-right-from-line e45d
