@@ -166,6 +166,7 @@ void CanvasActions::readRows() {
                         {"hasSeed", e.action ? e.action->input(QStringLiteral("seed")) != nullptr : false},
                         {"hasPrompt", e.action ? e.action->input(QStringLiteral("prompt")) != nullptr : false},
                         {"makesSelection", e.graph.makesSelection()},
+                        {"needsPoints", e.graph.takesClick()},
                         {"broken", !e.broken.isEmpty()},
                         {"reason", e.broken},
                         {"packMissing", !e.needPacks.isEmpty()},
@@ -335,6 +336,10 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
     act.layer = request.value("layer").toString();
     act.currentLayer = request.value("currentLayer").toString();
     act.expand = request.value("expand").toMap();
+    for (const QVariant &point : request.value("include").toList())
+        act.include.append(QPoint(point.toMap().value("x").toInt(), point.toMap().value("y").toInt()));
+    if (const QVariantMap box = request.value("box").toMap(); !box.isEmpty())
+        act.box = canvas::BoxCorners{QPoint(box.value("x1").toInt(), box.value("y1").toInt()), QPoint(box.value("x2").toInt(), box.value("y2").toInt())};
     act.values = remembered;
     const QVariant fixedSeed = request.value("seed");
     if (fixedSeed.isValid() && !fixedSeed.isNull())

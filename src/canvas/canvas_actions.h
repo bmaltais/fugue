@@ -91,7 +91,8 @@ class CanvasActions : public QObject {
     //   broken, reason, missing (models not here), total, download (the button's text, "" when nothing can be fetched), size,
     //   onDisk (the files that stand in for missing models, in words: Workflows::missingModels),
     //   packMissing (a pack its nodes need is not installed), packName, packText ("Needs the Remove Background pack"),
-    //   packInstallable (the template says where to get it), makesSelection (a select action, #238)}], the bundled first,
+    //   packInstallable (the template says where to get it), makesSelection (a select action, #238), needsPoints (it takes a click or a
+    //   drag's box: Object select, ObjectSelect makes the request)}], the bundled first,
     //   in name order.
     Q_PROPERTY(QVariantList actions READ actions NOTIFY actionsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)       // runs of the last Generate waiting or active
@@ -177,7 +178,9 @@ public:
 
     // Generate. `request`: {action ("auto" or an id), canvas, revision (the full hash shown), prompt, rect {x, y, width,
     // height} (canvas pixels; with `selection` the selection's bounds), selection (a stored selection's hash), seed (a
-    // number: fixed; none: random), layer (the name of one layer Canvas Region reads instead of the whole picture, #226)}. {ok, run, action, reason}: `reason` (also `error`) says in words why nothing started.
+    // number: fixed; none: random), layer (the name of one layer Canvas Region reads instead of the whole picture, #226), include (a click's
+    // point, [{x, y}] in canvas pixels), box (a drag's two corners {x1, y1, x2, y2}: edges, canvas pixels; #238, only for a row with
+    // `needsPoints`, which refuses a request with neither in words)}. {ok, run, action, reason}: `reason` (also `error`) says in words why nothing started.
     Q_INVOKABLE QVariantMap generate(const QVariantMap &request);
     // The live link (design 16). setLive(true) picks the seed every preview and the Generate that keeps it use (so the preview is the
     // picture that lands; liveReroll() picks another). The bar calls liveNote() on every change of what a run reads: `key` names it
