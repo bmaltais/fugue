@@ -139,8 +139,9 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
                     catalog.m_problems << QStringLiteral("%1 lists %2, which is one of Fugue's own models: left out.").arg(path, model.id);
                     return true;
                 }
+                // Two packs of one layer: a project's own packs win over the inherited ones by id (below).
                 const QString holder = packOf.value(model.id);
-                const CatalogModel *held = std::as_const(catalog).find(model.id);
+                const CatalogModel *held = packOf.contains(model.id) ? std::as_const(catalog).find(model.id) : nullptr;
                 if (held && holder != pack) {
                     const auto isOf = [](const CatalogModel &each, const QString &id) { return each.resource.startsWith(id + QLatin1Char('/')); };
                     const bool takes = isOf(model, pack) && !isOf(*held, holder);
@@ -162,6 +163,7 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
     // A project that inherits `packs` (1.4.2) reads the Default's packs' catalogs first, so its own packs'
     // and its own catalog entries win by id.
     const auto addPackCatalogs = [&](const QStringList &roots) {
+        packOf.clear();
         for (const QString &root : roots)
             for (const QString &pack : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
                 const QDir folder(root + QLatin1Char('/') + pack + QStringLiteral("/catalog"));
