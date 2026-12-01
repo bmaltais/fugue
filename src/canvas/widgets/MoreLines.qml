@@ -1,5 +1,4 @@
 import QtQuick
-import ".."
 
 // "+N lines" at the right of a multiline well's caption line while the well cuts its text (#715, canvas-look 4.4): what decides
 // whether to open the editor. The lines are counted by a hidden copy of the text with no line limit (the well's own text stops at its
