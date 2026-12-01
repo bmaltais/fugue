@@ -486,9 +486,10 @@ private slots:
             const char *tag;
             const char *theme;
             bool rtl;
+            int text = 0;
         };
         for (const Variant &variant : {Variant{"dark", "tokyo-night", false}, Variant{"light", "catppuccin-latte", false},
-                                       Variant{"dark-rtl", "tokyo-night", true}}) {
+                                       Variant{"dark-rtl", "tokyo-night", true}, Variant{"dark-text20", "tokyo-night", false, 20}}) {
             QTemporaryDir root;
             QDir().mkpath(root.path() + "/restyle");
             {
@@ -499,7 +500,7 @@ private slots:
                 QVERIFY(info.open(QIODevice::WriteOnly));
                 info.write(R"({"title": "Restyle", "description": "Paints.", "app": {"title": "Restyle", "summary": "Paints a picture in a style."}})");
             }
-            App app(load(appJson), {}, Look{variant.theme, 12});
+            App app(load(appJson), {}, Look{variant.theme, 12, "flat", variant.text});
             Rig rig(app);
             app.workflows.setTemplateRoots({{root.path(), false}});
             if (variant.rtl)
@@ -544,6 +545,29 @@ private slots:
             QTRY_VERIFY(find(app.window, "noAppView"));
             QTest::mouseMove(app.window, QPoint(700, 700));
             shot("no-app-yet");
+            app.workflows.notify("A notice at the foot");
+            app.window->setMinimumHeight(300);
+            app.window->resize(1100, 400);
+            QTRY_COMPARE(app.window->height(), 400);
+            click(app, row(app, "graph"));
+            QTRY_VERIFY(app.canvas->isVisible());
+            QTest::mouseMove(app.window, QPoint(700, 300));
+            shot("short-400-graph");
+            app.workflows.dismissNotice();
+            app.window->resize(1300, 720);
+            QTRY_COMPARE(app.window->height(), 720);
+            app.workflows.setCurrent(0);
+            QVERIFY(app.workspace.splitArea(app.workspace.active(), "row") > 0);
+            QVERIFY(app.workspace.showView(app.workspace.active(), "app"));
+            QTRY_VERIFY(find(app.window, "appPage"));
+            QTRY_VERIFY(row(app, "results"));
+            shot("split-app-active");
+            app.workflows.newWorkflow();
+            QVERIFY(!app.model.addNode("fugue/text-encode", 60, 80).isEmpty());
+            QTRY_VERIFY(find(app.window, "noAppView"));
+            shot("split-no-app");
+            app.commands.run("view.reset-layout");
+            QTRY_VERIFY(!find(app.window, "areaHost"));
             app.window->resize(640, 460);
             QTRY_COMPARE(app.window->width(), 640);
             click(app, row(app, "graph"));

@@ -67,6 +67,7 @@ struct Look {
     // The node card's face (settings.json's node_style). The window tests measure the Flat face (docs/canvas-look.md 4 to 9: row
     // heights, port places, pixels), so it is Flat unless a test asks for the Compact one (test_canvas_node_style).
     QString nodeStyle = QStringLiteral("flat");
+    int textSize = 0; // the desktop's base text size (0: the default, 12)
 };
 
 // Writes the theme's folder into `dir`; the fake hyprctl that reports the rounding, or empty.
@@ -77,6 +78,11 @@ inline QString prepareLook(const QTemporaryDir &dir, const Look &look) {
         QFile::copy(from + "/colors.toml", dir.filePath("theme/colors.toml"));
         if (QFile::exists(from + "/light.mode"))
             QFile::copy(from + "/light.mode", dir.filePath("theme/light.mode"));
+    }
+    if (look.textSize > 0) {
+        QFile size(dir.filePath("shell.toml"));
+        if (size.open(QIODevice::WriteOnly))
+            size.write("[font]\nbase-size = " + QByteArray::number(look.textSize) + "\n");
     }
     // Under FUGUE_HOME (a project's own settings) the file is the project's, not this one.
     if (!qEnvironmentVariableIsSet("FUGUE_HOME")) {

@@ -49,6 +49,8 @@ ApplicationWindow {
     readonly property SettingsModel appSettingsModel: App.settings
     // The shown workflow has an app block (#385), and the window shows it as the App view.
     readonly property bool appIsApp: App.appView ? App.appView.isApp : false
+    // Read here so that it is made with the window: made by the first focused control, it would not have seen the press that gave the focus.
+    readonly property bool keyboardFocus: FocusInput.keyboard
     // What the body is (apps/window_view.h): the graph, the App page, the apps shelf (nothing is open, #388, or Apps in the left bar),
     // "No app yet", or the areas of a split, where an area whose view type is App shows it (apps/AppArea.qml, #450).
     readonly property int bodyShown: App.windowView.body

@@ -246,6 +246,7 @@ private slots:
     void noAppYetHasTheKeyboardAndTabReachesItsButton() {
         startOnNoApp();
         QTRY_VERIFY(find("noAppMake")->hasActiveFocus());
+        QVERIFY(!find("noAppMake")->property("ring").toBool()); // a press brought it, so no ring
         row("graph")->forceActiveFocus(Qt::TabFocusReason);
         for (int i = 0; i < 12 && !find("noAppMake")->hasActiveFocus(); ++i)
             app().key(Qt::Key_Tab);

@@ -289,7 +289,7 @@ Rectangle {
         Accessible.onPressAction: strip.openCorner(true)
         Accessible.name: qsTr("List for %1").arg(strip.cornerIndex >= 0 ? strip.topRows[strip.cornerIndex].word : "")
         Rectangle {
-            width: corner.size * 0.9 * Math.SQRT2
+            width: Math.min(corner.size * 0.9, 5 * strip.u) * Math.SQRT2
             height: width
             rotation: 45
             x: (strip.rightToLeft ? 0 : corner.width) - width / 2
