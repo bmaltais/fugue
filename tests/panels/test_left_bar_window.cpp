@@ -165,6 +165,13 @@ private slots:
         QVERIFY(nodes);
         click(app, row(app, "models")); // opens the panel; the pointer made the focus: no ring
         QTRY_VERIFY(app.sidePanels.tab() == "models");
+        // A lit view and an open panel each wear the bar: two of them, one beside This graph and one beside Models.
+        QQuickItem *strip = find(app.window, "sideTabStrip");
+        int bars = 0;
+        for (QQuickItem *child : strip->childItems())
+            if (child->objectName() == "sideTabBar")
+                ++bars;
+        QTRY_COMPARE(bars, 2);
         QCOMPARE(row(app, "models")->property("border").value<QObject *>()->property("width").toInt(), 0);
         row(app, "templates")->forceActiveFocus(Qt::TabFocusReason);
         app.key(Qt::Key_Down); // a key: the ring is drawn on the row it reached

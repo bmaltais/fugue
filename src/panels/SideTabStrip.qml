@@ -244,16 +244,19 @@ Rectangle {
             color: strip.look.text
         }
     }
-    // The mark of the lit or open row: a bar on the edge it opens from, over its wash.
-    readonly property int litIndex: topRows.findIndex(p => p.open === true)
-    Rectangle {
-        objectName: "sideTabBar"
-        visible: strip.litIndex >= 0
-        x: strip.rightToLeft ? strip.stripWidth - width : 0
-        y: strip.litIndex >= 0 ? (strip.topLayout.ys[strip.litIndex] ?? 0) : 0
-        width: 3
-        height: strip.tabSize
-        color: strip.look.accent
+    // The mark of each lit or open row (a lit view and an open panel can both be): a bar on the edge it opens from, over its wash.
+    readonly property var openRows: topRows.map((p, i) => p.open === true ? i : -1).filter(i => i >= 0)
+    Repeater {
+        model: strip.openRows
+        delegate: Rectangle {
+            required property int modelData
+            objectName: "sideTabBar"
+            x: strip.rightToLeft ? strip.stripWidth - width : 0
+            y: strip.topLayout.ys[modelData] ?? 0
+            width: 3
+            height: strip.tabSize
+            color: strip.look.accent
+        }
     }
     // The corner arrow of the row that has a list (This app): a triangle in its end corner with a target of its own, so a press there
     // opens the list and does not switch.
