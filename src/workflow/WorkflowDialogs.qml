@@ -147,7 +147,10 @@ Item {
         returnFocus: root.canvasView
         announceChanges: !App.workflows.readingNotice // "Reading your file… 42%" is said once, not at every percent
         onDismissed: App.workflows.dismissNotice()
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 2 * root.look.unit; leftMargin: root.noticeInset + 2 * root.look.unit }
+        // By x, not anchors: the rail stays at the window's left when the layout is mirrored.
+        x: root.noticeInset + 2 * root.look.unit
+        width: root.width - root.noticeInset - 4 * root.look.unit
+        anchors { bottom: parent.bottom; bottomMargin: 2 * root.look.unit }
         actions: Component {
             RowLayout {
                 spacing: 2 * root.look.unit

@@ -12,7 +12,6 @@
 #include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 #include <QTimeZone>
 
@@ -437,7 +436,12 @@ bool ResultCache::isKey(const QString &key) {
 
 namespace {
 
+// A holder's file that cannot be read is named by itself, so it can still be let go.
+const QLatin1Char unreadable('?');
+
 QString holderFile(const QString &dir, const QString &id) {
+    if (id.startsWith(unreadable))
+        return dir + QLatin1Char('/') + QString(id.mid(1)).remove(QLatin1Char('/'));
     return dir + QLatin1Char('/') + QString::fromLatin1(QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
@@ -462,8 +466,8 @@ bool ResultCache::hold(const QString &key, const Holder &holder) {
     bool held = contentOf(path) == text;
     // The last holder before this one can take the folder away between the two steps: again.
     for (int tries = 0; !held && tries < 3; ++tries) {
-        QSaveFile file(path);
-        held = QDir().mkpath(dir) && file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit();
+        QFile file(path); // no sync to disk: an edit does not wait for it
+        held = QDir().mkpath(dir) && file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
     }
     // An eviction that looked before the file was there may have removed the record since.
     if (held && !contains(key)) {
@@ -489,7 +493,8 @@ QList<Holder> ResultCache::holders(const QString &key) const {
     const QString dir = frozenDir(key);
     for (const QString &name : holderFiles(dir)) {
         const QJsonObject json = QJsonDocument::fromJson(contentOf(dir + QLatin1Char('/') + name)).object();
-        list.append(Holder{json.value("holder").toString(), json.value("note").toString()});
+        const QString id = json.value("holder").toString();
+        list.append(Holder{id.isEmpty() ? unreadable + name : id, json.value("note").toString()});
     }
     return list;
 }

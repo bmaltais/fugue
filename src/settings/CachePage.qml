@@ -81,6 +81,9 @@ ColumnLayout {
         objectName: "cacheQuestion"
         visible: page.cache.question.kind !== undefined
         readonly property var q: page.cache.question
+        // It opens below what was clicked, past the fold of a short window: the page scrolls to the whole question, its answers too.
+        onVisibleChanged: if (visible) page.host.showAll(ask)
+        onHeightChanged: if (visible) page.host.showAll(ask)
         Layout.fillWidth: true
         implicitHeight: askColumn.implicitHeight + 6 * page.u
         radius: page.look.smallCorner

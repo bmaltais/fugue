@@ -344,6 +344,10 @@ private slots:
         QCOMPARE(state(), QString("file_gone free"));
         QVERIFY(world.cache->hold(key, Holder{untitledHolder("tab").id, "1"})); // another process, which lives
         QCOMPARE(state(), QString("unknown"));
+        QVERIFY(QDir(world.dir.filePath("results/frozen/" + key.mid(7))).removeRecursively());
+        QFile torn(world.dir.filePath("results/frozen/" + key.mid(7) + "/" + QString(64, 'b')));
+        QVERIFY(QDir().mkpath(QFileInfo(torn).path()) && torn.open(QIODevice::WriteOnly)); // a holder cut short by a power loss
+        QCOMPARE(state(), QString("unknown"));
         // Released by the person: exactly the holders that were looked at.
         releaseFrozen(*world.cache, frozenResults(*world.cache, {}, recovery).first());
         QVERIFY(!world.cache->isFrozen(key));

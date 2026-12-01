@@ -146,7 +146,7 @@ public:
     bool hold(const QString &key, const Holder &holder);
     // A result made with a host's file that turned out wrong (dropMadeWith) goes when its last holder does.
     void letGo(const QString &key, const QString &holderId);
-    QList<Holder> holders(const QString &key) const; // by file name; an unreadable one has an empty id
+    QList<Holder> holders(const QString &key) const; // by file name; an unreadable one is "?" and its file's name
     bool isFrozen(const QString &key) const;
     QStringList frozen() const; // keys somebody holds, sorted; includes those whose record is gone
     // The record under `key` as entries() lists it; none when there is no record.

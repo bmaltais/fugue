@@ -14,6 +14,7 @@ import "widgets"
 Item {
     id: root
 
+    property real noticeInset: 0 // the rail at the window's left edge, which the notice keeps clear of
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
     readonly property CanvasLook look: App.theme.look
     readonly property CanvasModel model: App.canvasModel
@@ -66,7 +67,9 @@ Item {
     Rectangle {
         objectName: "groupNotice"
         visible: (root.model.groups.problem !== "" && !editor.visible) || root.model.groups.notice !== ""
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        x: root.noticeInset
+        width: root.width - root.noticeInset
+        anchors.bottom: parent.bottom
         height: visible ? noticeRow.implicitHeight + 4 * root.look.unit : 0
         color: root.look.popup
         border.color: root.look.hairline
