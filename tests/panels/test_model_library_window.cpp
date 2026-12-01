@@ -265,6 +265,86 @@ private slots:
         }
     }
 
+    // The same in a list scrolled down and not focused yet: the focus a press gives it must not go to its first row.
+    void aDoubleClickInAScrolledListAddsTheRowPressed() {
+        Library library;
+        for (int i = 0; i < 40; ++i)
+            QVERIFY(write(library.models.filePath(QStringLiteral("vae/more-%1.safetensors").arg(i))));
+        QVERIFY(library.open());
+        App &app = library.app;
+        QQuickItem *list = library.list();
+        for (const Qt::MouseButton button : {Qt::LeftButton, Qt::RightButton}) {
+            library.named("modelLibrarySearchInput")->forceActiveFocus();
+            library.named("modelLibrary")->setProperty("currentKey", QString());
+            list->setProperty("currentIndex", -1);
+            list->setProperty("contentY", 700);
+            app.window->grabWindow();
+            const QPoint at = list->mapToScene(QPointF(80, list->height() / 2)).toPoint();
+            const QPointF content = list->property("contentItem").value<QQuickItem *>()->mapFromScene(at);
+            int index = -1;
+            QMetaObject::invokeMethod(list, "indexAt", Q_RETURN_ARG(int, index), Q_ARG(double, content.x()), Q_ARG(double, content.y()));
+            const QString key = app.modelBrowser.rowAt(index).value("key").toString();
+            QVERIFY(key.contains("more-"));
+            QTest::mouseClick(app.window, button, {}, at);
+            app.window->grabWindow();
+            QCOMPARE(library.current(), key);
+            QCOMPARE(list->property("contentY").toReal(), 700.0);
+            QVERIFY(button == Qt::RightButton || list->hasActiveFocus());
+            if (button == Qt::RightButton) {
+                app.key(Qt::Key_Escape); // its menu
+                continue;
+            }
+            QTest::mouseDClick(app.window, button, {}, at);
+            QCOMPARE(library.current(), key);
+            QCOMPARE(list->property("contentY").toReal(), 700.0);
+            QCOMPARE(app.model.document().graph.nodes.size(), 1);
+            const QString node = app.model.document().graph.nodes.firstKey();
+            QTRY_VERIFY(!library.value(node, "vae").isEmpty());
+            QVERIFY(key.endsWith(library.value(node, "vae").value("name").toString()));
+        }
+        // Given the focus by the keys with no current row, it starts at the first.
+        library.named("modelLibrarySearchInput")->forceActiveFocus();
+        library.named("modelLibrary")->setProperty("currentKey", QString());
+        list->setProperty("currentIndex", -1);
+        list->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+    }
+
+    // After a drop the keys are the Graph's, and act on the node dropped or dropped on; a refused drop leaves them with the list.
+    void aDropGivesTheGraphTheKeysAndSelectsItsNode() {
+        Library library;
+        QVERIFY(library.open());
+        App &app = library.app;
+        const QString vae = library.key("fugue/vae", "vae/ae.safetensors"), klein = library.key("fugue/diffusion-model", "diffusion_models/flux-2-klein-9b-Q8_0.gguf");
+        const QString note = app.model.addNode("fugue/text", 0, 900);
+        app.model.select({note});
+        library.drag(library.rowPoint(klein), app.canvas->mapToScene(QPointF(120, 80)).toPoint());
+        QCOMPARE(app.model.document().graph.nodes.size(), 2);
+        QVERIFY(app.canvas->hasActiveFocus());
+        const QString node = app.model.selectedIds().value(0);
+        QTRY_VERIFY(!library.value(node, "diffusion_model").isEmpty());
+        app.key(Qt::Key_D, Qt::ControlModifier);
+        QCOMPARE(app.model.document().graph.nodes.size(), 3);
+        app.key(Qt::Key_Delete); // the copy, selected
+        QCOMPARE(app.model.document().graph.nodes.size(), 2);
+
+        app.model.select({note});
+        const QPointF row = app.model.inputRowRect(node, "vae").center();
+        const QPoint at = app.screen(row.x(), row.y());
+        library.drag(library.rowPoint(vae), at);
+        QTRY_VERIFY(!library.value(node, "vae").isEmpty());
+        QVERIFY(app.canvas->hasActiveFocus());
+        QCOMPARE(app.model.selectedIds(), QStringList{node});
+
+        app.model.select({note});
+        library.drag(library.rowPoint(klein), at); // a row of another kind
+        QVERIFY(library.list()->hasActiveFocus());
+        QCOMPARE(app.model.selectedIds(), QStringList{note});
+        library.list()->forceActiveFocus();
+        app.key(Qt::Key_Delete);
+        QCOMPARE(app.model.document().graph.nodes.size(), 2);
+    }
+
     // The keys that edit the Graph's selection stay with the panel that has the focus.
     void theGraphsEditingKeysStopAtThePanel() {
         Library library;

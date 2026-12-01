@@ -192,6 +192,7 @@ public:
     Q_INVOKABLE QString add(const QString &key, qreal x, qreal y);
     // What letting go at the world point would do: {does: "add", "set" or "refuse", text}.
     Q_INVOKABLE QVariantMap dropAt(const QString &key, qreal x, qreal y) const;
+    // Selects the node made or set, and says placed().
     Q_INVOKABLE QString drop(const QString &key, qreal x, qreal y);
     // The model rows of the selected node that take the file, {node, input, text} ("Set Diffusion model on Load Models"): the keys'
     // way to drop on a row.
@@ -202,6 +203,8 @@ signals:
     void queryChanged();
     void scanningChanged();
     void filesChanged();
+    // A drop made a node or set a row: the keys go to the Graph (Main.qml).
+    void placed();
 
 private:
     struct Drop {
@@ -209,6 +212,9 @@ private:
         QString node, input, text;
     };
     const BrowserFile *find(const QString &key) const;
+    // `done` says whether it was: the text may be a warning about what was done.
+    QString add(const QString &key, qreal x, qreal y, bool *done);
+    QString set(const QString &key, const QString &node, const QString &input, bool *done);
     Drop dropFor(const BrowserFile &file, qreal x, qreal y) const;
     void startScan();
     void scanned(const BrowserScan &scan, QList<BrowserFile> files, int generation);

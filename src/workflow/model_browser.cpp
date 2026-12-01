@@ -603,6 +603,11 @@ QVariantMap ModelBrowser::details(const QString &key) const {
 }
 
 QString ModelBrowser::add(const QString &key, qreal x, qreal y) {
+    bool done = false;
+    return add(key, x, y, &done);
+}
+
+QString ModelBrowser::add(const QString &key, qreal x, qreal y, bool *done) {
     const BrowserFile *found = find(key);
     if (!found)
         return tr("This file is not in the model library any more.");
@@ -615,6 +620,7 @@ QString ModelBrowser::add(const QString &key, qreal x, qreal y) {
         return tr("%1 is not there any more.").arg(file.title);
     if (m_canvas->widgets()->addFileNode(loader->nodeType, loader->input, file.model, x, y).isEmpty())
         return tr("%1 could not be added here.").arg(loader->name);
+    *done = true;
     return warningOf(file);
 }
 
@@ -666,15 +672,16 @@ QString ModelBrowser::drop(const QString &key, qreal x, qreal y) {
     if (!file)
         return tr("This file is not in the model library any more.");
     const Drop drop = dropFor(*file, x, y);
-    switch (drop.does) {
-    case Drop::Add:
-        return add(key, x, y);
-    case Drop::Set:
-        return set(key, drop.node, drop.input);
-    case Drop::Refuse:
-        break;
+    if (drop.does == Drop::Refuse)
+        return sandbox::printable(drop.text);
+    bool done = false;
+    const QString say = drop.does == Drop::Add ? add(key, x, y, &done) : set(key, drop.node, drop.input, &done);
+    if (done) {
+        if (drop.does == Drop::Set)
+            m_canvas->select({drop.node}); // an add selects its own
+        emit placed();
     }
-    return sandbox::printable(drop.text);
+    return say;
 }
 
 QVariantList ModelBrowser::targets(const QString &key) const {
@@ -692,12 +699,18 @@ QVariantList ModelBrowser::targets(const QString &key) const {
 }
 
 QString ModelBrowser::set(const QString &key, const QString &node, const QString &input) {
+    bool done = false;
+    return set(key, node, input, &done);
+}
+
+QString ModelBrowser::set(const QString &key, const QString &node, const QString &input, bool *done) {
     const BrowserFile *file = find(key);
     if (!file)
         return tr("This file is not in the model library any more.");
     const BrowserFile chosen = *file; // a copy: what follows an edit may read the library again
     const QString problem = m_canvas->widgets()->setListedFile(node, input, chosen.model);
-    return problem.isEmpty() ? warningOf(chosen) : sandbox::printable(problem);
+    *done = problem.isEmpty();
+    return *done ? warningOf(chosen) : sandbox::printable(problem);
 }
 
 } // namespace fugue

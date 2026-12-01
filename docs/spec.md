@@ -4610,7 +4610,7 @@ and the window keeps its item budget.
   the node, also when the tab was left and shown again or the node was grouped meanwhile; a node gone by then is said on the notice line. A row's pick waits for its tab the same way. *A drag onto a node's model row* sets it (one step); on the rest of the node, its row the file is for. It is **refused, with the
   reason** at the pointer and on the notice line, on a row of another kind, a linked row, one set on the group or a node with no row for it. A file the engine
   cannot load (its header was read) is taken with a warning, as the picker allows it; a file of the right kind that does not fit the node's diffusion model is set, as in the picker;
-  the check says what is wrong. Escape ends the drag, else closes the panel.
+  the check says what is wrong. The node dropped or dropped on is selected and the graph takes the keys (a refused drop leaves them with the list). Escape ends the drag, else closes the panel.
   **A side panel keeps** Escape, Delete, Backspace and the keys that edit the Graph's selection, or the Canvas view's, from the window while it has the focus
   (`CommandRegistry::panelKeeps`, every side panel; Tab walks the panel); undo, Run, the panels' and the view's keys stay the window's. *Keys*: Down from the field to the list; the arrows, Page Up and Down, Home and End; Left and Right close and open
   a family; Enter adds; the Menu key or Shift+F10 opens the menu, which also sets a row of the selected node (the drop's other way).

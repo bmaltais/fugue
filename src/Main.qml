@@ -838,6 +838,11 @@ ApplicationWindow {
                 if (p)
                     say(App.modelBrowser.drop(key, p.x, p.y))
             }
+            // After a drop the keys act on the node dropped or dropped on.
+            Connections {
+                target: App.modelBrowser
+                function onPlaced() { fugueCanvas.forceActiveFocus() }
+            }
             onFolderRequested: path => App.mediaLibrary.openFolder(path)
             onFoldersRequested: win.openSettings("folders")
             onCloseRequested: App.sidePanels.tab = ""

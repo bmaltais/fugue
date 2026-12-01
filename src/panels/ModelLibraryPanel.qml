@@ -350,8 +350,8 @@ Item {
             TapHandler {
                 gesturePolicy: TapHandler.DragThreshold
                 onTapped: {
+                    root.choose(row.index, false) // before the focus, which would go to the first row
                     list.forceActiveFocus(Qt.MouseFocusReason)
-                    root.choose(row.index, false)
                     if (row.group)
                         root.browser.toggle(row.key)
                 }
@@ -361,8 +361,8 @@ Item {
                 gesturePolicy: TapHandler.WithinBounds
                 acceptedButtons: Qt.RightButton
                 onTapped: eventPoint => {
+                    root.choose(row.index, false) // before the focus, which would go to the first row
                     list.forceActiveFocus(Qt.MouseFocusReason)
-                    root.choose(row.index, false)
                     if (!row.group)
                         root.openMenu(eventPoint.position.x, row.y - list.contentY + eventPoint.position.y)
                 }
