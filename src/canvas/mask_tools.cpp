@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QStringList>
+
 namespace fugue {
 
 namespace {
@@ -20,6 +22,7 @@ constexpr Tool kTools[] = {
     {"move", "canvas-view.tool-move", "move", 1},
     {"region", "canvas-view.tool-region", "square-dashed", 2},
     {"lasso", "canvas-view.tool-lasso", "lasso-select", 3},
+    {"object", "canvas-view.tool-object", "square-dashed-mouse-pointer", 3},
     {"selbrush", "canvas-view.tool-selection-brush", "paintbrush", 3},
     {"brush", "canvas-view.tool-brush", "brush", 3},
     {"eraser", "canvas-view.tool-eraser", "eraser", 3},
@@ -66,6 +69,21 @@ void MaskTools::setTool(const QString &tool) {
 bool MaskTools::brushing() const { return m_tool == QLatin1String("brush") || m_tool == QLatin1String("eraser") || m_tool == QLatin1String("selbrush"); }
 
 bool MaskTools::shaping() const { return m_tool == QLatin1String("lasso") || m_tool == QLatin1String("region"); }
+
+bool MaskTools::joining() const { return m_tool == QLatin1String("lasso") || m_tool == QLatin1String("object"); }
+
+void MaskTools::setSelectMode(const QString &mode) {
+    static const QStringList modes{QStringLiteral("replace"), QStringLiteral("add"), QStringLiteral("subtract"), QStringLiteral("intersect")};
+    if (mode == m_selectMode || !modes.contains(mode))
+        return;
+    m_selectMode = mode;
+    emit selectModeChanged();
+}
+
+QString MaskTools::modeFor(int modifiers) const {
+    const bool shift = modifiers & Qt::ShiftModifier, alt = modifiers & Qt::AltModifier;
+    return shift && alt ? QStringLiteral("intersect") : alt ? QStringLiteral("subtract") : shift ? QStringLiteral("add") : m_selectMode;
+}
 
 void MaskTools::setImageSize(const QSize &size) {
     if (size == m_imageSize)

@@ -8,7 +8,8 @@ import "widgets"
 // over the picture that wraps when narrow (Photoshop's options bar, Blender's tool settings), only what the current tool
 // needs: the tool's name; Zoom in or out; what the brush paints (`target`, or `noTarget` when it has nothing to paint); Size,
 // Hardness and Opacity; the mask's Overlay and Mask alone toggles and the menu of what is done to the whole mask
-// (`operations`). What only one surface has (the region's Snap, Free transform's numbers, Use selection) is declared in it and
+// (`operations`); for a tool that joins its result to the selection (the lasso, Object select, #238) the four modes New, Add, Subtract and Intersect,
+// the one state MaskTools.selectMode that the task bar's row of a select action shows too. What only one surface has (the region's Snap, Free transform's numbers, Use selection) is declared in it and
 // comes after. The tool and the brush are `model` (MaskTools); it knows nothing of the mask: `overlayToggled`, `aloneToggled`
 // and `operated(value)` say what was asked.
 Flow {
@@ -36,6 +37,7 @@ Flow {
     property var operations: [] // WidgetMenu entries; none: no menu (a mask window has them as buttons in its frame's bar)
     property string operationsTip
     property bool altSizes: true // Alt+drag on the picture sizes the brush
+    property bool selectModes: false // the surface's lasso and Object select make a selection: the row of modes shows for them
     signal overlayToggled
     signal aloneToggled
     signal operated(var value)
@@ -96,6 +98,30 @@ Flow {
             checkable: true
             current: bar.model.zoomOut
             onTapped: bar.model.zoomOut = true
+        }
+    }
+    // How a lasso's or a click's result joins the selection: the click's own modifiers (Shift adds, Alt subtracts, both intersect) override it.
+    BarChunk {
+        objectName: bar.prefix + "SelectModes"
+        look: bar.look
+        lead: false
+        visible: bar.toolOptions && bar.selectModes && bar.model.joining
+        Repeater {
+            model: [{mode: "replace", text: qsTr("New"), tip: qsTr("The result is the selection")},
+                    {mode: "add", text: qsTr("Add"), tip: qsTr("The result is added to the selection (Shift)")},
+                    {mode: "subtract", text: qsTr("Subtract"), tip: qsTr("The result is taken from the selection (Alt)")},
+                    {mode: "intersect", text: qsTr("Intersect"), tip: qsTr("Only what is in the selection and in the result stays selected (Shift+Alt)")}]
+            delegate: ViewButton {
+                required property var modelData
+                objectName: bar.prefix + "SelectMode-" + modelData.mode
+                look: bar.look
+                text: modelData.text
+                tip: modelData.tip
+                accented: false
+                checkable: true
+                current: bar.model.selectMode === modelData.mode
+                onTapped: bar.model.selectMode = modelData.mode
+            }
         }
     }
     // What the brush paints.

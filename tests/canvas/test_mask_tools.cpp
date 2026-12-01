@@ -20,7 +20,7 @@ class TestMaskTools : public QObject {
 private slots:
     void oneOrderWhateverTheSurfaceHas() {
         MaskTools tools;
-        tools.setWords(words({"brush", "eraser", "lasso", "region", "zoom", "hand"}));
+        tools.setWords(words({"brush", "eraser", "object", "lasso", "region", "zoom", "hand"}));
         QStringList order, gaps;
         for (const QVariant &value : tools.strip()) {
             const QVariantMap entry = value.toMap();
@@ -31,7 +31,7 @@ private slots:
             QCOMPARE(entry["tip"].toString(), entry["tool"].toString() + " tip");
             QCOMPARE(tools.toolOf(entry["command"].toString()), entry["tool"].toString());
         }
-        QCOMPARE(order, (QStringList{"hand", "zoom", "region", "lasso", "brush", "eraser"}));
+        QCOMPARE(order, (QStringList{"hand", "zoom", "region", "lasso", "object", "brush", "eraser"})); // Object select (#238) after the lasso, in its chunk
         QCOMPARE(gaps, (QStringList{"region", "lasso"}));
         QCOMPARE(tools.toolName(), QString("BRUSH"));
         // A tool the surface lacks is neither a command of it nor settable.
@@ -42,6 +42,47 @@ private slots:
         QCOMPARE(tools.tool(), QString("lasso"));
         QVERIFY(tools.shaping() && !tools.brushing());
         QVERIFY(!tools.run("canvas-view.undo")); // the surface's own
+    }
+
+    // The mask windows have no Object select: it is no tool of theirs and no command (#238).
+    void aSurfaceWithoutObjectSelectHasNoSuchTool() {
+        MaskTools tools;
+        tools.setWords(words({"brush", "lasso"}));
+        QVERIFY(!tools.run("canvas-view.tool-object"));
+        QCOMPARE(tools.toolOf("canvas-view.tool-object"), QString());
+        tools.setWords(words({"brush", "lasso", "object"}));
+        QVERIFY(tools.run("canvas-view.tool-object"));
+        QCOMPARE(tools.tool(), QString("object"));
+    }
+
+    // One state for the options bar's row, the task bar's row, the lasso and Object select (#238); a click's own keys win over it.
+    void oneSelectModeForTheLassoObjectSelectAndTheBar() {
+        MaskTools tools;
+        tools.setWords(words({"brush", "lasso", "object", "region", "selbrush"}));
+        QSignalSpy spy(&tools, &MaskTools::selectModeChanged);
+        QCOMPARE(tools.selectMode(), QString("replace"));
+        tools.setSelectMode("sideways"); // not a mode
+        QCOMPARE(tools.selectMode(), QString("replace"));
+        QCOMPARE(spy.size(), 0);
+        tools.setSelectMode("add");
+        tools.setSelectMode("add");
+        QCOMPARE(spy.size(), 1);
+        QCOMPARE(tools.modeFor(Qt::NoModifier), QString("add")); // no key: the row
+        QCOMPARE(tools.modeFor(Qt::ShiftModifier), QString("add"));
+        QCOMPARE(tools.modeFor(Qt::AltModifier), QString("subtract")); // Alt is always Subtract
+        QCOMPARE(tools.modeFor(Qt::ShiftModifier | Qt::AltModifier), QString("intersect"));
+        QCOMPARE(tools.modeFor(Qt::ControlModifier), QString("add")); // Ctrl is no mode's
+        tools.setSelectMode("replace");
+        QCOMPARE(tools.modeFor(Qt::NoModifier), QString("replace"));
+        QCOMPARE(tools.modeFor(Qt::ShiftModifier), QString("add")); // the row's mode is only for no key
+        // The row shows for the tools that join a result, not for the rectangle (its Shift and Alt are the frame's) or the Selection brush.
+        QStringList joining;
+        for (const char *tool : {"brush", "lasso", "object", "region", "selbrush"}) {
+            tools.setTool(tool);
+            if (tools.joining())
+                joining << tool;
+        }
+        QCOMPARE(joining, (QStringList{"lasso", "object"}));
     }
 
     void xSwapsTheBrushAndEraserOnly() {
