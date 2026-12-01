@@ -250,7 +250,9 @@ matches, Boxes is empty and Segment says it has nothing to segment (a select act
 To look only in a part of the picture, put **Keep Boxes in Mask** (Image > Mask, built in) between them: Find by Text's `Boxes` and Canvas
 Region's `Mask` (the rectangle or selection it was given) go in, `Boxes` goes on to Segment. A box stays when the white inside it covers
 **Overlap** (0.5) of the smaller of the box and the white, so a rough area drawn inside a big object keeps that object, and a neighbour that only
-touches the area goes. **Most boxes** (advanced) keeps the first few. None kept is an empty list, which a select action reports as "Nothing
+touches the area goes. Of the boxes that stay, one around everything gives way to the thing itself: a box at least five times the size of
+another and around it goes when the small one came first (the better match), or when the big one lies mostly outside the white or covers the
+whole picture; the only box always stays. **Most boxes** (advanced) keeps the first few. None kept is an empty list, which a select action reports as "Nothing
 matched". The `select-words` template has it.
 
 The model is not part of the pack. Open Find by Text's Model picker: under Download it lists **GroundingDINO tiny** (360 MB,

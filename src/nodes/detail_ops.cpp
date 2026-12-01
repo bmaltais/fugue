@@ -68,16 +68,38 @@ std::optional<KeptBoxes> keepBoxes(const std::string &text, const Pixels &mask, 
     const double whole = sums.back();
     const std::vector<std::string> lines = boxLines(text);
     const auto cut = [](double v, int limit) { return int(std::clamp<long long>(std::llround(held(v)), 0, limit)); };
+    struct Passed {
+        size_t line;
+        int left, top, right, bottom;
+        double area, inside; // of the box, and of the white in it
+    };
+    std::vector<Passed> passed;
     for (size_t i = 0; i < boxes->size() && whole > 0; ++i) {
         const Corners &box = (*boxes)[i];
         const int left = cut(std::min(box.x1, box.x2), mask.width), right = cut(std::max(box.x1, box.x2), mask.width);
         const int top = cut(std::min(box.y1, box.y2), mask.height), bottom = cut(std::max(box.y1, box.y2), mask.height);
         const auto at = [&](int x, int y) { return double(sums[size_t(y) * stride + size_t(x)]); };
         const double inside = at(right, bottom) - at(left, bottom) - at(right, top) + at(left, top);
-        const double smaller = std::min(double(right - left) * double(bottom - top), whole);
-        if (inside <= 0 || inside + 1e-9 < overlap * smaller)
+        const double area = double(right - left) * double(bottom - top);
+        if (inside > 0 && inside + 1e-9 >= overlap * std::min(area, whole))
+            passed.push_back({i, left, top, right, bottom, area, inside});
+    }
+    // A box around everything gives way to the thing inside it. A small box has none five times smaller in it, so one always stays.
+    const double picture = double(mask.width) * double(mask.height);
+    const auto givesWay = [&](const Passed &big) {
+        const bool around = big.inside * 2 < big.area || big.area >= 0.95 * picture;
+        return std::any_of(passed.begin(), passed.end(), [&](const Passed &small) {
+            if (small.area * 5 > big.area || (!around && small.line > big.line))
+                return false;
+            const double w = std::min(small.right, big.right) - std::max(small.left, big.left);
+            const double h = std::min(small.bottom, big.bottom) - std::max(small.top, big.top);
+            return w > 0 && h > 0 && w * h >= 0.9 * small.area;
+        });
+    };
+    for (const Passed &box : passed) {
+        if (givesWay(box))
             continue;
-        kept.text += (kept.count ? "\n" : "") + lines[i];
+        kept.text += (kept.count ? "\n" : "") + lines[box.line];
         if (++kept.count == most)
             break;
     }

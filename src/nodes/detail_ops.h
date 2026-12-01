@@ -37,8 +37,12 @@ std::vector<std::string> boxLines(const std::string &text);
 // when the white inside it covers at least `overlap` (0 to 1) of the smaller of the box (cut at the
 // mask's picture) and the mask's whole white area: a rough area drawn inside a big object keeps that
 // object, a neighbour that only touches the area is dropped. A box with no white inside is never
-// kept, whatever `overlap`. `most` above 0 keeps only the first that many. No white in the mask, or
-// no boxes: nothing, which is no error. Nothing and `problem` set for a line that is not four numbers.
+// kept, whatever `overlap`. Of the boxes that pass, one gives way to a box no bigger than a fifth of it that
+// lies inside it (nine tenths of the small one), when the small one was given first (a finder gives its
+// best match first), or when the big one is mostly outside the white or covers the whole mask: the box
+// a finder puts around everything, beside the thing itself. The only box that passes always stays, so an
+// area inside one big object keeps it. `most` above 0 keeps only the first that many. No white in the
+// mask, or no boxes: nothing, which is no error. Nothing and `problem` set for a line that is not four numbers.
 struct KeptBoxes {
     std::string text;
     int count = 0;

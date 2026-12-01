@@ -200,6 +200,38 @@ private slots:
         QCOMPARE(keptLines(keepBoxes("0 0 200 100", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList{"0 0 200 100"});
     }
 
+    void aBoxAroundEverythingGivesWayToTheThingInTheArea() {
+        // The owner's button (#238), as Find by Text gave it on a 299 x 186 crop of a screenshot: the button and, worse, the whole crop.
+        // The area is drawn around the button; the crop's box was kept because the whole area lies in it, and everything was selected.
+        const Pixels area = areaMask(10, 64, 235, 122, 299, 186);
+        QCOMPARE(keptLines(keepBoxes("26 78 168 104\n0 0 299 186", area, 0.5, 0, nullptr)), QStringList{"26 78 168 104"});
+        // "buttons" gave the crop first, as the better match: it is mostly outside the area, so it gives way all the same.
+        QCOMPARE(keptLines(keepBoxes("0 0 299 186\n26 78 168 104", area, 0.5, 0, nullptr)), QStringList{"26 78 168 104"});
+        // Nothing drawn (the mask is white all over): a box over the whole picture still gives way.
+        QCOMPARE(keptLines(keepBoxes("0 0 299 186\n26 78 168 104", areaMask(0, 0, 299, 186, 299, 186), 0.5, 0, nullptr)), QStringList{"26 78 168 104"});
+    }
+
+    void aBoxAroundSeveralBetterMatchesGivesWay() {
+        // "a wheel" on a side view of a car: two wheels, then the car.
+        const Pixels all = areaMask(0, 0, 200, 100);
+        const std::string wheels = "20 60 50 90\n140 60 170 90\n10 20 190 95";
+        QCOMPARE(keptLines(keepBoxes(wheels, all, 0.5, 0, nullptr)), (QStringList{"20 60 50 90", "140 60 170 90"}));
+        // A big match that is the better one, in an area of its own, stays with the small one in it (a person in front of a far one).
+        QCOMPARE(keptLines(keepBoxes("10 10 110 95\n20 20 40 40", all, 0.5, 0, nullptr)), (QStringList{"10 10 110 95", "20 20 40 40"}));
+        // Not inside it, or not much smaller (a child before its mother): both stay.
+        QCOMPARE(keptLines(keepBoxes("60 20 120 60\n10 10 100 95", all, 0.5, 0, nullptr)).size(), 2);
+        QCOMPARE(keptLines(keepBoxes("20 40 60 90\n10 10 110 95", all, 0.5, 0, nullptr)).size(), 2);
+    }
+
+    void theBoxThatGaveWayIsNotOneOfTheMost() {
+        QCOMPARE(keptLines(keepBoxes("0 0 200 100\n20 60 50 90\n140 60 170 90", areaMask(0, 0, 200, 100), 0.5, 1, nullptr)), QStringList{"20 60 50 90"});
+    }
+
+    void anAreaInsideOneBigObjectKeepsItWhenAnotherMatchIsElsewhere() {
+        // The small match lies in the big box but not in the area, so it did not pass and the big one, all outside the area as it is, stays.
+        QCOMPARE(keptLines(keepBoxes("150 70 180 95\n0 0 200 100", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList{"0 0 200 100"});
+    }
+
     void overlapIsTheShareOfTheSmallerOfTheBoxAndTheWhite() {
         // The white is 20 x 40 (800 pixels); the box is 40 x 40 and holds the right half of it: 400 pixels, half of the smaller (the white).
         const Pixels area = areaMask(20, 0, 40, 40);

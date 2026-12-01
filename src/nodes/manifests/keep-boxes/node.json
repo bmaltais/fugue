@@ -1,9 +1,9 @@
 {
   "manifest": 1,
   "id": "fugue/keep-boxes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Keep Boxes in Mask",
-  "description": "Keeps the boxes that lie in a mask's white and drops the others, so a finder looks only where you pointed: Canvas Region's Mask is the rectangle or the selection, and Find by Text's Boxes are what it found. A box is kept when the white inside it covers at least Overlap of the smaller of the box and the mask's whole white area, so a rough area drawn inside a big object keeps that object, and a neighbour that only touches the area is dropped. A box with no white inside is never kept. No box kept is no error: the Boxes output is empty.",
+  "description": "Keeps the boxes that lie in a mask's white and drops the others, so a finder looks only where you pointed: Canvas Region's Mask is the rectangle or the selection, and Find by Text's Boxes are what it found. A box is kept when the white inside it covers at least Overlap of the smaller of the box and the mask's whole white area, so a rough area drawn inside a big object keeps that object, and a neighbour that only touches the area is dropped. A box with no white inside is never kept. A box around everything gives way to the thing itself: of two boxes kept, one at least five times the size of the other and around it is dropped when the small one came first (the better match), or when the big one is mostly outside the white or covers the whole picture. No box kept is no error: the Boxes output is empty.",
   "category": "Image/Mask",
   "keywords": ["boxes", "filter", "area", "inside", "overlap", "select by words", "find by text", "region"],
   "runtime": {"kind": "builtin"},
