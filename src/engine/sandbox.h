@@ -124,6 +124,9 @@ QProcessEnvironment bwrapEnvironment();
 QString bwrapPath();
 // uv's folder of Python installs as uv finds it (UV_PYTHON_INSTALL_DIR, XDG_DATA_HOME/uv/python, ~/.local/share/uv/python).
 QString uvPythonDir(const QString &home = {});
+// Where a run's venv may link its python: that folder, and in a project (or under FUGUE_HOME) the ordinary session's too, since an inherited
+// pack was set up there.
+QStringList uvPythonDirs(const QString &home = {});
 // A fresh uv cache for one setup of a pack: Fugue's own, `<cache>/uv/<pack id>+<128 random bits>`, never the user's ~/.cache/uv
 // (uv links its files into venvs) nor one another setup (another source or version of the same id) could have filled. The
 // caller makes it and removes it when the setup ends; `pack remove` sweeps what a crash left.

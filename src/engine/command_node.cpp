@@ -518,6 +518,10 @@ Result<QJsonObject> await(Process &process, const NodeContext &context, const QS
                     }
                     if (!result && !reported)
                         reported = reportedError(line);
+                } else if (op == QLatin1String("error") && expect == Expect::Ready) {
+                    // A persistent program that cannot start (no environment of its own) says why and ends: the words are what the person sees.
+                    if (!reported)
+                        reported = reportedError(line);
                 }
                 // Anything else (an unknown op, a line for another run) is ignored.
             }

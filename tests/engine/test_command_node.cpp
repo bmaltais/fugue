@@ -626,6 +626,17 @@ wait
         QCOMPARE(pidsIn(node.dir + "/pids.txt").size(), 1);
     }
 
+    // A program that cannot start says why before it is ready, and those words are the error, not its exit code.
+    void aPersistentProgramThatCannotStartIsHeard() {
+        const Node node = makeNode(m_root.path(), "persnoenv",
+                                   "printf '{\"op\":\"error\",\"code\":\"setup_missing\",\"message\":\"The pack has no Python environment.\"}\\n'\nexit 1\n",
+                                   {{"mode", "persistent"}});
+        CommandKernel kernel(kGraceMs);
+        const Result<Values> ran = kernel.run(contextFor(node));
+        QVERIFY(!ran.ok());
+        QVERIFY2(ran.error().message.contains("The pack has no Python environment."), qPrintable(ran.error().message));
+    }
+
     // The pack was updated and loaded again (#70): its node runs the new files, so the program
     // still running from the old ones is stopped and a new one started.
     void aPersistentNodeLoadedAgainWithNewFilesStartsANewProgram() {

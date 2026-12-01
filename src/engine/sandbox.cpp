@@ -115,6 +115,15 @@ QString uvPythonDir(const QString &homeFolder) {
     return (data.startsWith(QLatin1Char('/')) ? data : homeOf(homeFolder) + QStringLiteral("/.local/share")) + QStringLiteral("/uv/python");
 }
 
+QStringList uvPythonDirs(const QString &homeFolder) {
+    QStringList dirs{uvPythonDir(homeFolder)};
+    const QString base = qEnvironmentVariable("FUGUE_BASE_XDG_DATA_HOME");
+    if (base.startsWith(QLatin1Char('/')) && !qEnvironmentVariable("UV_PYTHON_INSTALL_DIR").startsWith(QLatin1Char('/')))
+        dirs << QDir::cleanPath(base) + QStringLiteral("/uv/python");
+    dirs.removeDuplicates();
+    return dirs;
+}
+
 QString uvCacheFor(const QString &packId) {
     quint64 bits[2];
     QRandomGenerator::system()->fillRange(bits);
@@ -381,10 +390,12 @@ Command build(const Profile &profile) {
                              "/etc/ca-certificates", "/etc/pki", "/etc/alternatives", "/etc/mime.types"})
         a << "--ro-bind-try" << QLatin1String(file) << QLatin1String(file);
     // A venv's python is a link into uv's Python installs, which must be there at the same path: bound by descriptor, and never
-    // when UV_PYTHON_INSTALL_DIR (Fugue's environment) names a denied area.
-    if (const QString python = uvPythonDir(home); deniedReason(canonical(python), home).isEmpty())
-        if (beneath::Fd fd = beneath::openNoLinks(canonical(python), O_PATH | O_DIRECTORY); fd)
-            binder.bindFd("--ro-bind-fd", std::move(fd), QDir::cleanPath(python));
+    // when UV_PYTHON_INSTALL_DIR (Fugue's environment) names a denied area. A setup installs into the first one alone.
+    const QStringList pythons = uvPythonDirs(home);
+    for (const QString &python : setup ? pythons.mid(0, 1) : pythons)
+        if (deniedReason(canonical(python), home).isEmpty())
+            if (beneath::Fd fd = beneath::openNoLinks(canonical(python), O_PATH | O_DIRECTORY); fd)
+                binder.bindFd("--ro-bind-fd", std::move(fd), QDir::cleanPath(python));
 
     // A program that is not under /usr (uv in ~/.local/bin) is bound by itself.
     QString program = profile.program;

@@ -421,6 +421,42 @@ private slots:
         QCOMPARE(sandbox::uvPythonDir(), QString("/own/python"));
     }
 
+    // A project's data folder is its own, and an inherited pack's venv links to the ordinary session's python: both are there for a run.
+    void inAProjectTheOrdinarySessionsPythonIsThereToo() {
+        const QByteArray dataHome = qgetenv("XDG_DATA_HOME"), baseHome = qgetenv("FUGUE_BASE_XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            dataHome.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", dataHome);
+            baseHome.isNull() ? qunsetenv("FUGUE_BASE_XDG_DATA_HOME") : qputenv("FUGUE_BASE_XDG_DATA_HOME", baseHome);
+            qunsetenv("UV_PYTHON_INSTALL_DIR");
+        });
+        qputenv("XDG_DATA_HOME", "/project/data");
+        qputenv("FUGUE_BASE_XDG_DATA_HOME", "/ordinary/share");
+        QCOMPARE(sandbox::uvPythonDirs(), QStringList({"/project/data/uv/python", "/ordinary/share/uv/python"}));
+        QCOMPARE(sandbox::uvPythonDir(), QString("/project/data/uv/python")); // where a setup installs
+        qputenv("FUGUE_BASE_XDG_DATA_HOME", "/project/data");
+        QCOMPARE(sandbox::uvPythonDirs(), QStringList("/project/data/uv/python"));
+        qputenv("FUGUE_BASE_XDG_DATA_HOME", "/ordinary/share");
+        qputenv("UV_PYTHON_INSTALL_DIR", "/own/python"); // the person's own folder is the one
+        QCOMPARE(sandbox::uvPythonDirs(), QStringList("/own/python"));
+        qunsetenv("UV_PYTHON_INSTALL_DIR");
+
+        // And the run's sandbox has both, read-only; a setup only the first.
+        const QString project = m_root.path() + "/proj-data", ordinary = m_root.path() + "/ord-data";
+        QVERIFY(QDir().mkpath(project + "/uv/python") && QDir().mkpath(ordinary + "/uv/python"));
+        qputenv("XDG_DATA_HOME", project.toUtf8());
+        qputenv("FUGUE_BASE_XDG_DATA_HOME", ordinary.toUtf8());
+        QDir().mkpath(m_root.path() + "/proj-pack/pack");
+        sandbox::Profile profile;
+        profile.packDir = m_root.path() + "/proj-pack/pack";
+        profile.program = "/usr/bin/true";
+        const auto bound = [](const sandbox::Command &command, const QString &at) {
+            const int where = int(command.arguments.indexOf(at));
+            return where >= 2 && command.arguments.at(where - 2) == QLatin1String("--ro-bind-fd");
+        };
+        const sandbox::Command run = sandbox::build(profile);
+        QVERIFY2(bound(run, project + "/uv/python") && bound(run, ordinary + "/uv/python"), qPrintable(run.arguments.join(' ')));
+    }
+
     void aNodeWithADeniedPathOrAWriteGrantDoesNotLoad() {
         QJsonObject manifest{{"manifest", 1}, {"id", "io.example.tools/bad"}, {"version", "1.0.0"}, {"name", "Bad"},
                              {"runtime", QJsonObject{{"kind", "command"}, {"entry", "./run.sh"}}},
