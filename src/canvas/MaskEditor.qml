@@ -112,15 +112,23 @@ LargeViewDialog {
             overlay = true
     }
     // The keys of those commands, as the Canvas view's dialog carries them (a modal window's keys are its own): one shortcut per
-    // key, made while the window is open, so the same press means the same thing on every keyboard layout.
+    // distinct key, made while the window is open, so the same press means the same thing on every keyboard layout. A key on two
+    // commands is the person's own binding, else the first one's (two shortcuts with one key would be ambiguous: neither runs).
+    readonly property var shortcutCommands: Object.keys(commands).concat(brushCommands, maskTools.strip.map(t => t.command))
+    function shortcutKeys() {
+        const keys = new Set()
+        for (const id of shortcutCommands)
+            for (const key of App.commands.entry(id).keys ?? [])
+                keys.add(key)
+        return Array.from(keys)
+    }
     Instantiator {
-        model: root.visible ? Object.keys(root.commands).concat(root.brushCommands, maskTools.strip.map(t => t.command))
-                                    .reduce((keys, id) => keys.concat((App.commands.entry(id).keys ?? []).map(key => ({id: id, key: key}))), []) : []
+        model: root.visible ? root.shortcutKeys() : []
         delegate: Shortcut {
-            required property var modelData
-            sequence: modelData.key
-            enabled: !(App.commands.textFieldFocus && App.commands.belongsToTextField(modelData.key))
-            onActivated: root.runCommand(modelData.id)
+            required property string modelData
+            sequence: modelData
+            enabled: !(App.commands.textFieldFocus && App.commands.belongsToTextField(modelData))
+            onActivated: root.runCommand(App.commands.commandOf(modelData, root.shortcutCommands))
         }
     }
     // Escape while a shape is drawn drops the shape, wherever the focus is; else it is the dialog's, Cancel.

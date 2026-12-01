@@ -225,6 +225,20 @@ QString CommandRegistry::ownerOfPress(int key, int modifiers) const {
     return exact.isEmpty() && (mods & Qt::ShiftModifier) ? owner(mods & ~Qt::ShiftModifier) : exact;
 }
 
+QString CommandRegistry::commandOf(const QString &key, const QStringList &ids) const {
+    const QString canonical = canonicalKey(key);
+    QString first;
+    for (const Entry &entry : m_entries) {
+        if (canonical.isEmpty() || !ids.contains(entry.spec.id) || !entry.keys.contains(canonical))
+            continue;
+        if (entry.userKeys.contains(canonical))
+            return entry.spec.id;
+        if (first.isEmpty())
+            first = entry.spec.id;
+    }
+    return first;
+}
+
 bool CommandRegistry::actsOnGraph(const QString &id) const {
     const auto it = m_index.constFind(id);
     if (it == m_index.constEnd())

@@ -435,6 +435,23 @@ private slots:
         QCOMPARE(e.tool(), QString("eraser"));
     }
 
+    // A key on two commands goes to the person's own binding (E is the eraser's default), else to the first of them in the
+    // registry (the Canvas view's rule, CommandRegistry::ownerOf); it is never an ambiguous shortcut that does nothing.
+    void aKeyOnTwoCommandsIsThePersonsThenTheFirsts() {
+        Editor e;
+        e.app.commands.applyKeymap(R"({"add": [{"command": "canvas-view.tool-brush", "key": "E"},
+                                               {"command": "canvas-view.tool-eraser", "key": "P"},
+                                               {"command": "canvas-view.tool-lasso", "key": "P"}]})");
+        QVERIFY(e.start());
+        for (int press = 0; press < 2; ++press) {
+            e.editor->setProperty("tool", "zoom");
+            e.key(Qt::Key_E);
+            QCOMPARE(e.tool(), QString("brush"));
+            e.key(Qt::Key_P);
+            QCOMPARE(e.tool(), QString("lasso")); // before the eraser in the registry
+        }
+    }
+
     // A tool without the pen (Hand, Zoom) picked while a shape is drawn drops the shape; it is not filled unfinished.
     void aViewToolMidShapeDropsTheShape() {
         Editor e;

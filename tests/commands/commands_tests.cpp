@@ -245,6 +245,24 @@ private slots:
         QVERIFY(registry.menu("canvas").isEmpty());
     }
 
+    // Which of a surface's own commands a key runs, whatever contexts are on: the person's binding, else the first registered.
+    void aKeyAmongSomeCommandsIsThePersonsThenTheFirstRegistereds() {
+        CommandRegistry registry;
+        for (const char *id : {"one.a", "one.b", "one.c"}) {
+            fugue::CommandSpec s = spec(id);
+            s.context = "canvas-view"; // off
+            s.keys = QStringList{"P"};
+            QVERIFY(registry.add(s).isEmpty());
+        }
+        QCOMPARE(registry.commandOf("P", {"one.c", "one.b", "one.a"}), QString("one.a"));
+        QCOMPARE(registry.commandOf("P", {"one.c", "one.b"}), QString("one.b")); // only among those given
+        QCOMPARE(registry.commandOf("Q", {"one.a"}), QString());
+        registry.applyKeymap(R"({"add": [{"command": "one.c", "key": "q"}, {"command": "one.c", "key": "P"}]})");
+        QCOMPARE(registry.commandOf("Q", {"one.a", "one.c"}), QString("one.c"));
+        registry.applyKeymap(R"({"unset": [{"command": "one.a", "key": "P"}]})");
+        QCOMPARE(registry.commandOf("P", {"one.a", "one.b"}), QString("one.b"));
+    }
+
     void aContextMenuCommandSeesWhatItWasOpenedOn() {
         CommandRegistry registry;
         QVERIFY(registry.add(spec("node.color.red")).isEmpty());
