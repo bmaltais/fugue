@@ -718,6 +718,56 @@ private slots:
         QVERIFY(!r.actions->busy());
     }
 
+    // Select by words looks in the area it is given and in the whole picture when it is given none (#238 slice 2): the Region gets the
+    // rectangle and the stored selection, nothing of the router's, and keeps the workflow's own padding and scale.
+    void aSelectActionWithAnOptionalAreaLooksOnlyThereAndKeepsItsOwnPadding() {
+        Rig r;
+        r.addTemplate("select-words", QByteArray(selectByModel("Select by words", true, "optional")).replace(R"("padding": 0, "scale": 1)", R"("padding": 40, "scale": 1)"));
+        QCOMPARE(r.row("select-words").value("selection").toString(), QStringLiteral("optional"));
+        MaskPaint paint(256, 256);
+        paint.fillRect(100, 110, 40, 30);
+        const QString hash = store().storeSelection(paint).value();
+        const auto regionOf = [&](const QVariantMap &area) {
+            QVariantMap request{{"action", "select-words"}, {"canvas", m_canvas}, {"revision", head()}, {"prompt", "mug"}};
+            for (auto it = area.begin(); it != area.end(); ++it)
+                request.insert(it.key(), it.value());
+            const QVariantMap started = r.actions->generate(request);
+            if (!started.value("ok").toBool())
+                qWarning("%s", qPrintable(started.value("reason").toString()));
+            QFile workflow(r.app.dir.path() + "/runs/" + started.value("run").toString() + "/workflow.json");
+            QTest::qWaitFor([&] { return workflow.exists(); }, 5000);
+            if (!workflow.open(QIODevice::ReadOnly))
+                return QJsonObject();
+            const QJsonObject inputs = QJsonDocument::fromJson(workflow.readAll()).object().value("graph").toObject()
+                                           .value("nodes").toObject().value("region").toObject().value("inputs").toObject();
+            r.actions->cancel();
+            QTest::qWaitFor([&] { return !r.actions->busy(); }, 5000);
+            return inputs;
+        };
+        // A rectangle: its place, the workflow's padding and scale (the router would have said 64 and more).
+        const QJsonObject inRect = regionOf({{"rect", rect(96, 96, 64, 64)}});
+        QCOMPARE(inRect.value("x").toInt(), 96);
+        QCOMPARE(inRect.value("width").toInt(), 64);
+        QCOMPARE(inRect.value("padding").toInt(), 40);
+        QCOMPARE(inRect.value("scale").toDouble(), 1.0);
+        QVERIFY(!inRect.contains("selection"));
+        // A painted selection: its hash and bounds.
+        const QJsonObject inSelection = regionOf({{"rect", rect(100, 110, 40, 30)}, {"selection", hash}});
+        QCOMPARE(inSelection.value("selection").toString(), hash);
+        QCOMPARE(inSelection.value("y").toInt(), 110);
+        QCOMPARE(inSelection.value("padding").toInt(), 40);
+        // Neither: the whole picture, the Region as the workflow has it.
+        const QJsonObject whole = regionOf({});
+        QCOMPARE(whole.value("width").toInt(), 0);
+        QCOMPARE(whole.value("height").toInt(), 0);
+        QVERIFY(!whole.contains("selection"));
+        QCOMPARE(whole.value("padding").toInt(), 40);
+        QVERIFY(!r.actions->busy());
+        // An area outside the picture is nothing, as for a picture.
+        QCOMPARE(r.actions->generate({{"action", "select-words"}, {"canvas", m_canvas}, {"revision", head()}, {"prompt", "mug"}, {"rect", rect(1000, 1000, 10, 10)}})
+                     .value("reason").toString(), QStringLiteral("The selection is empty. Draw one, then Generate."));
+    }
+
     // The Select menu runs only an action that makes a selection, whatever a library puts under the id, and says why not.
     void theSelectMenuTakesOnlyAnActionThatMakesASelection() {
         Rig r;

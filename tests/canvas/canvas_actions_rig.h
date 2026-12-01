@@ -85,11 +85,12 @@ inline const QByteArray kSelectAction = R"({
 })";
 
 // The same by a model the fake serves, so a test holds the run and answers it: the red of what it answers is the selection. `words`: what
-// to look for goes in (the action's prompt).
-inline QByteArray selectByModel(const QByteArray &name, bool words) {
+// to look for goes in (the action's prompt). `selection`: the block's own (`optional`: Select by words, which looks in the area when there is
+// one).
+inline QByteArray selectByModel(const QByteArray &name, bool words, const QByteArray &selection = "none") {
     return QByteArray(R"({
   "fugue": 1,
-  "action": {"format": 1, "name": "@name", "glyph": "circle-dashed", "selection": "none", "region": "region", "inputs": [@inputs]},
+  "action": {"format": 1, "name": "@name", "glyph": "circle-dashed", "selection": "@selection", "region": "region", "inputs": [@inputs]},
   "graph": {"nodes": {
     "region": {"type": "fugue/canvas-region", "version": "1.4.0",
                "inputs": {"canvas": "", "revision": "head", "padding": 0, "scale": 1, "max_megapixels": 0, "multiple": 1}},
@@ -98,7 +99,7 @@ inline QByteArray selectByModel(const QByteArray &name, bool words) {
     "select": {"type": "fugue/canvas-select", "version": "1.0.0",
                "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "find.mask"}, "stitch": {"from": "region.stitch"}}}
   }}
-})").replace("@name", name).replace("@inputs", words ? R"({"role": "prompt", "targets": ["gen.prompt"]})" : "")
+})").replace("@name", name).replace("@selection", selection).replace("@inputs", words ? R"({"role": "prompt", "targets": ["gen.prompt"]})" : "")
         .replace(R"("prompt": "",)", words ? R"("prompt": "",)" : R"("prompt": "the subject",)");
 }
 

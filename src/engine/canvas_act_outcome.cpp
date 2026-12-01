@@ -31,7 +31,7 @@ QString quotable(const QString &words) {
 
 } // namespace
 
-std::optional<Error> nothingSelected(const Errors &errors, const ActionGraph &graph, const QString &words) {
+std::optional<Error> nothingSelected(const Errors &errors, const ActionGraph &graph, const QString &words, bool inArea) {
     if (!graph.makesSelection())
         return std::nullopt;
     for (const Error &error : errors) {
@@ -43,10 +43,10 @@ std::optional<Error> nothingSelected(const Errors &errors, const ActionGraph &gr
         const bool noBox = !words.isEmpty() && afterWords && reported(error, QLatin1String("prompt_missing"));
         if (!noBox && error.code != QLatin1String("selection_nothing"))
             return std::nullopt; // the first error is what went wrong
-        return makeError(QStringLiteral("selection_nothing"),
-                         words.isEmpty() ? QCoreApplication::translate("CanvasActions", "No clear subject found.")
-                                         : QCoreApplication::translate("CanvasActions", "Nothing matched “%1”. Try fewer words.").arg(quotable(words)),
-                         error.message);
+        const QString said = words.isEmpty() ? QCoreApplication::translate("CanvasActions", "No clear subject found.")
+                           : inArea          ? QCoreApplication::translate("CanvasActions", "Nothing matched “%1” in the area. Try fewer words, or look in the whole picture.").arg(quotable(words))
+                                             : QCoreApplication::translate("CanvasActions", "Nothing matched “%1”. Try fewer words.").arg(quotable(words));
+        return makeError(QStringLiteral("selection_nothing"), said, error.message);
     }
     return std::nullopt;
 }
@@ -61,7 +61,7 @@ Error failureOf(const Errors &errors, const QString &actionName) {
 }
 
 ActOutcome::ActOutcome(const ActionGraph &graph, const ActPlan &plan, const QString &actionName)
-    : m_graph(graph), m_canvas(plan.canvas), m_revision(plan.revision), m_width(plan.width), m_height(plan.height), m_words(plan.words), m_actionName(actionName) {
+    : m_graph(graph), m_canvas(plan.canvas), m_revision(plan.revision), m_width(plan.width), m_height(plan.height), m_words(plan.words), m_inArea(plan.inArea), m_actionName(actionName) {
     m_growth.canvas = plan.canvas;
     m_growth.grew = plan.grew;
     m_growth.growRevision = plan.growRevision;
@@ -136,7 +136,7 @@ ActOutcome::RunEnd ActOutcome::endRun(const QString &run, const QString &status,
         if (m_firstNotOk.isEmpty())
             m_firstNotOk = status;
         if (status != QLatin1String("cancelled"))
-            end.error = nothingSelected(seen, m_graph, m_words).value_or(failureOf(seen, m_actionName));
+            end.error = nothingSelected(seen, m_graph, m_words, m_inArea).value_or(failureOf(seen, m_actionName));
         return end;
     }
     if ((end.error = elsewhere(run, writes, made)))

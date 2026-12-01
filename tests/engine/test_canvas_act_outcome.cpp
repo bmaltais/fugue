@@ -72,7 +72,7 @@ QJsonObject selected(const QString &canvas, const QString &hash, int size = 64, 
 }
 
 // A select action on `canvas` whose words go to `find` (which may be a group) and are read by `segment`.
-ActOutcome selects(const QString &words, const QString &canvas = {}) {
+ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea = false) {
     ActionGraph graph;
     graph.region = "region";
     graph.sources << "region";
@@ -84,6 +84,7 @@ ActOutcome selects(const QString &words, const QString &canvas = {}) {
     plan.revision = canvas.isEmpty() ? QString() : head(canvas);
     plan.width = plan.height = 64;
     plan.words = words;
+    plan.inArea = inArea;
     return ActOutcome(graph, plan, "Select");
 }
 
@@ -232,6 +233,36 @@ private slots:
         QCOMPARE(end.error->message, said);
         QCOMPARE(end.error->code, said == message ? code : QString("selection_nothing"));
         QCOMPARE(end.error->hint, said == message ? QString() : message);
+    }
+
+    // A run that looked only in an area says so, and that the whole picture is another try (#238 slice 2); the words alone stay as they were.
+    void nothingMatchedInAnAreaSaysSoAndOnlyWithWords_data() {
+        QTest::addColumn<QString>("words");
+        QTest::addColumn<bool>("inArea");
+        QTest::addColumn<QString>("node");
+        QTest::addColumn<QString>("said");
+        const QString inArea = "Nothing matched “mug” in the area. Try fewer words, or look in the whole picture.";
+        QTest::newRow("no box, in an area") << "mug" << true << "segment" << inArea;
+        QTest::newRow("an empty mask, in an area") << "mug" << true << "select" << inArea;
+        QTest::newRow("no box, whole picture") << "mug" << false << "segment" << "Nothing matched “mug”. Try fewer words.";
+        QTest::newRow("no words, in an area") << "" << true << "select" << "No clear subject found.";
+        QTest::newRow("long words, in an area") << QString(5000, 'a') << true << "segment"
+                                                << QString("Nothing matched “%1…” in the area. Try fewer words, or look in the whole picture.").arg(QString(59, 'a'));
+    }
+    void nothingMatchedInAnAreaSaysSoAndOnlyWithWords() {
+        QFETCH(QString, words);
+        QFETCH(bool, inArea);
+        QFETCH(QString, node);
+        QFETCH(QString, said);
+        ActOutcome outcome = selects(words, {}, inArea);
+        Error error = makeError(node == "select" ? "selection_nothing" : "node_failed", node == "select" ? "The mask selects nothing." : "Nothing to segment. (prompt_missing)");
+        error.node = node;
+        outcome.note("r", {{"event", "node.error"}, {"node", node}, {"error", error.toJson()}});
+        const ActOutcome::RunEnd end = outcome.endRun("r", "failed");
+        QVERIFY(end.error);
+        QCOMPARE(end.error->code, QString("selection_nothing"));
+        QCOMPARE(end.error->message, said);
+        QCOMPARE(end.error->hint, error.message); // the node's own sentence stays as the hint
     }
 
     // The same error in an action that makes a picture keeps its own sentence.

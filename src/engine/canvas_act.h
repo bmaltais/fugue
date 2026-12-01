@@ -12,7 +12,9 @@
 //   - planAct(): everything Generate does before it queues: the rectangle held in the canvas, Expand's growth of the canvas
 //     (one revision, with the new area pre-filled), the router's padding and scale, the layer role's layer, the prompt, the
 //     seeds of Count N (variations 2 to N hidden, "(n of N)" after the layer's name), and the bound copy of the workflow of
-//     each run.
+//     each run. A select action that is `optional` takes the rectangle and the stored selection it is given and looks only there (the
+//     Region keeps the workflow's own padding and scale, the router does not decide for it), and the whole picture without them;
+//     `ActPlan::inArea` says which, so "Nothing matched" can name the area (canvas_act_outcome.h).
 // An Expand that ends cancelled or failed has its growth taken back (takeBackGrowth).
 // Errors are coded: `mask_empty`, `canvas_head_moved`, `action_invalid`, `pack_missing`, `model_missing` (from the caller's
 // check) and `act_refused` for the rest (a word the person fixes: select an area, type a prompt, pick a side).
@@ -135,6 +137,7 @@ struct ActPlan {
     QString revision;                     // the head the runs read (an Expand's grown canvas)
     int width = 0, height = 0;            // that canvas's size
     std::optional<RouteRect> rect;        // the selection the Region got
+    bool inArea = false;                  // the Region got a rectangle or a stored selection: the run looks only there, not in the whole picture
     bool grew = false;                    // Expand made a revision first
     QString growRevision;
     QList<Document> runs;                 // one bound copy per run, in order
