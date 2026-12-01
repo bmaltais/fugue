@@ -1,13 +1,13 @@
 #pragma once
 
 // What the side panels (#56, ComfyUI's sidebar tabs) remember and answer to: which one is open
-// (none, the node library or the workflows panel), on which side of the canvas it docks, and how
+// (none, the node library, the workflows panel or the model library), on which side of the canvas it docks, and how
 // wide it is. One panel is open at a time, as ComfyUI's sidebar shows one tab at a time; opening
-// the other replaces it. The dock container (src/panels/SidePanel.qml) and the two panels'
-// contents (NodeLibraryPanel.qml, WorkflowsPanel.qml) are QML that know nothing of this;
+// the other replaces it. The dock container (src/panels/SidePanel.qml) and the panels'
+// contents (NodeLibraryPanel.qml, WorkflowsPanel.qml, ModelLibraryPanel.qml) are QML that know nothing of this;
 // Main.qml binds them to App.sidePanels.
 //
-// Which panel is open is the visibility registry's (ids "node-library" and "workflows-panel", one of
+// Which panel is open is the visibility registry's (ids "node-library", "workflows-panel" and "model-library", one of
 // them at a time; panels/chrome_visibility.h), so focus mode hides the panel and brings it back and
 // the registry's file remembers it: a window starts with the panel it closed with. A "tab" in this
 // file from before is read once, when the registry has nothing for the panels.
@@ -22,7 +22,7 @@
 // sits at (`Edge::Top` or `Edge::Bottom`, in table order within the end), and the tab strip (src/panels/SideTabStrip.qml, #159) shows `panels` as one
 // icon each, so the strip, the keys and the View menu all read the same list.
 //
-// Commands: panel.nodes (N) and panel.workflows (W), each toggling its panel and checked in the
+// Commands: panel.nodes (N), panel.workflows (W) and panel.models (M), each toggling its panel and checked in the
 // View menu while it is the open one.
 
 #include <QObject>
@@ -39,7 +39,7 @@ class SidePanels : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App")
-    // "", "nodes" or "workflows".
+    // "", "nodes", "workflows" or "models".
     Q_PROPERTY(QString tab READ tab WRITE setTab NOTIFY tabChanged)
     // "left" or "right": the side of the window it sits on (the canvas never mirrors, so neither does this).
     Q_PROPERTY(QString dock READ dock WRITE setDock NOTIFY dockChanged)
@@ -71,7 +71,7 @@ public:
     int maxWidth() const { return kMaxWidth; }
     int appWidth() const { return m_appWidth; }
     QVariantList panels() const;
-    void setTab(const QString &tab); // anything but "nodes" and "workflows" is none
+    void setTab(const QString &tab); // anything but a panel's tab is none
     void setDock(const QString &dock); // anything but "right" is "left"
     void setWidth(int width);          // kept between kMinWidth and kMaxWidth
     void setAppWidth(int width);       // under 0 is 0 (automatic), at most kMaxAppWidth

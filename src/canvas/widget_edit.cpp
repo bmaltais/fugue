@@ -1474,21 +1474,98 @@ QString WidgetEdit::setDiskModel(const QString &node, const QString &input, cons
     });
     if (file == files.end())
         return tr("%1 is not a model file of this kind in the model folders.").arg(QFileInfo(path).fileName());
-    if (const QString known = hashes().known(file->path); !known.isEmpty())
-        return setValue(node, input, diskHandle(type.toString(), file->name, known).toVariantMap());
+    return putFile(node, input, *file, false);
+}
+
+// The file as the input's value: at once when its hash is remembered, else once it has been read.
+QString WidgetEdit::putFile(const QString &node, const QString &input, const Model &file, bool ofNewNode) {
+    const QString type = target(node, input).spec->type.type.toString();
+    if (const QString known = hashes().known(file.path); !known.isEmpty())
+        return setValue(node, input, diskHandle(type, file.name, known).toVariantMap());
     dropPick(node, input);
     Pick pick;
     pick.scope = m_canvas->scopePath();
     pick.node = node;
     pick.input = input;
-    pick.path = file->path;
-    pick.resource = type.toString();
-    pick.name = file->name;
+    pick.path = file.path;
+    pick.resource = type;
+    pick.name = file.name;
+    pick.ofNewNode = ofNewNode;
     m_picks.append(pick);
-    startHashing(file->path);
+    startHashing(file.path);
     ++m_hashRevision;
     emit hashingChanged();
     return {};
+}
+
+QString WidgetEdit::setListedFile(const QString &node, const QString &input, const Model &file) {
+    if (const QString problem = fileRefusal(node, input, file.handle.value(QStringLiteral("resource")).toString(), file); !problem.isEmpty())
+        return problem;
+    if (!QFileInfo(file.path).isFile())
+        return tr("%1 is not there any more.").arg(modelDisplayName(file.name));
+    return putFile(node, input, file, false);
+}
+
+QString WidgetEdit::fileRefusal(const QString &node, const QString &input, const QString &type, const Model &file) const {
+    const Target t = target(node, input);
+    if (t.widget != QLatin1String("model"))
+        return tr("%1 cannot be edited here.").arg(input);
+    const QString wanted = t.spec->type.type.toString();
+    if (wanted != type) {
+        return tr("%1 takes %2 files, and %3 is not one (%4).")
+            .arg(label(*t.spec), resourceKindLabel(*m_registry, wanted), modelDisplayName(file.name), resourceKindLabel(*m_registry, type));
+    }
+    if (const QString problem = setOnGroup(node, input); !problem.isEmpty())
+        return problem;
+    if (m_canvas->m_document.graph.nodes.value(node).inputs.value(input).kind() == InputValue::Kind::Link)
+        return tr("%1 is linked; take the link out to pick a model.").arg(label(*t.spec));
+    std::optional<ModelShape> shape;
+    if (m_shapes->known(file.path, &shape) && shape && !shape->unloadable.isEmpty())
+        return tr("Can't load: %1").arg(shape->unloadable);
+    return {};
+}
+
+QList<WidgetEdit::ModelInput> WidgetEdit::modelInputs(const QString &node) const {
+    QList<ModelInput> found;
+    const int row = m_canvas->rowOf(node);
+    if (row < 0)
+        return found;
+    for (const CanvasModel::Port &port : m_canvas->m_rows[size_t(row)].inputs)
+        if (const Target t = target(node, port.name); !port.hidden && !port.notUsed && t.widget == QLatin1String("model"))
+            found.append({port.name, label(*t.spec), t.spec->type.type.toString()});
+    return found;
+}
+
+QString WidgetEdit::addFileNode(const QString &nodeType, const QString &input, const Model &file, qreal x, qreal y) {
+    m_canvas->beginEdit();
+    const QString id = m_canvas->addNode(nodeType, x, y);
+    if (!id.isEmpty()) {
+        if (target(id, input).widget == QLatin1String("model"))
+            putFile(id, input, file, true);
+        m_canvas->select({id});
+    }
+    m_canvas->endEdit(QCoreApplication::translate("CanvasModel", "Add node"));
+    return id;
+}
+
+void WidgetEdit::storeInNewNode(const Pick &pick) {
+    const InputValue value = InputValue::fromJson(diskHandle(pick.resource, pick.name, pick.hash));
+    const QString type = m_canvas->m_document.graph.nodes.value(pick.node).type;
+    const QString group = m_canvas->scopeGroup();
+    m_canvas->finishGestures(); // an edit still open keeps the document it began from, which no rewrite reaches
+    m_canvas->rewriteDocuments([&](Document &document) {
+        const auto put = [&](Nodes &nodes) {
+            // The node may be another by now (an id is not used twice, its type can change), or given a value since.
+            if (const auto node = nodes.find(pick.node); node != nodes.end() && (type.isEmpty() || node->type == type)
+                                                         && node->inputs.value(pick.input).isEmpty())
+                node->inputs.insert(pick.input, value);
+        };
+        if (pick.scope.isEmpty())
+            put(document.graph.nodes);
+        else if (document.groups.contains(group))
+            put(document.groups[group].nodes);
+    });
+    m_canvas->contentChanged();
 }
 
 QVariantList WidgetEdit::onDiskOffers(const QString &node) {
@@ -1642,7 +1719,9 @@ void WidgetEdit::storePicks() {
             ready.prepend(m_picks.takeAt(i));
     // Written only while the node still has the input: it may be gone by now.
     for (const Pick &pick : std::as_const(ready))
-        if (target(pick.node, pick.input).widget == QLatin1String("model"))
+        if (pick.ofNewNode)
+            storeInNewNode(pick);
+        else if (target(pick.node, pick.input).widget == QLatin1String("model"))
             setValue(pick.node, pick.input, diskHandle(pick.resource, pick.name, pick.hash).toVariantMap());
 }
 

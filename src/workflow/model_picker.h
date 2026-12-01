@@ -33,6 +33,8 @@ class QObject;
 
 namespace fugue {
 
+class Registry;
+
 // The line a picker shows under a diffusion model or checkpoint the engine does not recognise (#703); also what Load Models' check says.
 QString notRecognisedNote();
 // One listed model as a picker row: {title, name, note, status, provider, host, hostOffline, handle}, and for a file on disk
@@ -47,6 +49,8 @@ void keepCollidingExtensions(QVariantList &rows);
 QVariantMap catalogRow(const CatalogModel &model);
 // What the question before a download shows of `model`: license, source, size and the folder it will be saved in.
 QVariantMap catalogDetails(const CatalogModel &model, const ModelLibrary &library, const PortType &type);
+// What a resource type's files are called: the type's name, a checkpoint's "Checkpoint" ("Model" says nothing beside the others).
+QString resourceKindLabel(const Registry &registry, const QString &type);
 // Why a list is empty, in words that say what to do.
 QString modelsEmptyText(const QStringList &capabilities, const PortType *type, const ModelLibrary &library);
 // Where the catalog `model` would be saved and how to fetch it (the folder fitted to the type); an error says why not.

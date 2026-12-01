@@ -239,6 +239,8 @@ int main(int argc, char *argv[]) {
     // After the chrome commands: it sets App inputs' rule, which the chrome rows would otherwise set again.
     fugue::bindViewSwitch(appShelf, appView, commands);
     fugue::NodeLibrary nodeLibrary(&registry);
+    fugue::ModelBrowser modelBrowser(&registry, &canvasModel); // the model library panel (#444)
+    modelBrowser.follow(&workflows);
     fugue::RecentFiles recentFiles(fugue::stateDir() + "/recent-files.json");
     recentFiles.follow(&workflows);
     fugue::MediaLibrary mediaLibrary;
@@ -264,7 +266,7 @@ int main(int argc, char *argv[]) {
     const fugue::AppObjects objects{&translator, &theme,   &commands, &canvasModel,  &workflows,
                                     &appSettings, &runs, &imageActions, &colorHistory, &layoutColors,
                                     &runBar,      &runQueue,    &sidePanels,   &nodeLibrary,  &recentFiles,  &chrome,
-                                    &mediaLibrary, &projects, &workspace, &canvasActions, &activeCanvas, &canvasBatch, &appView, &appLauncher, &appShelf, &runOn};
+                                    &mediaLibrary, &projects, &workspace, &canvasActions, &activeCanvas, &canvasBatch, &appView, &appLauncher, &appShelf, &runOn, &modelBrowser};
     // The registry is filled again when the packs or the trust change, so what is installed is
     // usable with no restart (#70). Made after what it refreshes, so it goes first.
     fugue::RegistryReloader reloader(&registry, addNodeTypes);

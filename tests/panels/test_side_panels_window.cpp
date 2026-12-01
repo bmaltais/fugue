@@ -226,15 +226,15 @@ private slots:
         QVERIFY(templatesTop + tab->height() <= named(app, "sideTabActionsRule")->mapToItem(strip, QPointF(0, 0)).y());
         // The panel registry still gives one panel tab per panel, and the action is not one.
         const QVariantList list = app.sidePanels.panels();
-        QCOMPARE(list.size(), 4);
-        QCOMPARE(list.at(2).toMap().value("kind").toString(), QString("action"));
-        QCOMPARE(list.at(2).toMap().value("command").toString(), QString("file.templates"));
+        QCOMPARE(list.size(), 5);
+        QCOMPARE(list.at(3).toMap().value("kind").toString(), QString("action"));
+        QCOMPARE(list.at(3).toMap().value("command").toString(), QString("file.templates"));
         QCOMPARE(list.at(0).toMap().value("kind").toString(), QString("panel"));
         QVERIFY(!tab->property("open").toBool());
         QVERIFY(tab->property("isAction").toBool());
         // The tooltip names the command's key, when it has one, as the other tabs do.
         const QStringList keys = app.commands.entry("file.templates").value("keys").toStringList();
-        const QString name = list.at(2).toMap().value("name").toString();
+        const QString name = list.at(3).toMap().value("name").toString();
         QCOMPARE(tab->property("tip").toString(), keys.isEmpty() ? name : QString("%1 (%2)").arg(name, keys.first()));
         QCOMPARE(name, QString("Templates"));
 
@@ -978,11 +978,12 @@ private slots:
     static int SidePanelsMin() { return fugue::SidePanels::kMinWidth; }
 
     void theCanvasGivesUpTheSideItDocksOnRightToLeftToo() {
-        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         {
             App app(load(small));
             app.sidePanels.setTab("nodes");
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after the translator, which sets its language's
             QVERIFY(app.open());
+            QVERIFY(app.window->property("rightToLeft").toBool());
             const qreal panel = app.sidePanels.width();
             QVERIFY(named(app, "sidePanel"));
             // The panel is on the left, so the canvas starts at its edge: the canvas never mirrors.

@@ -163,6 +163,10 @@ public:
     // .gguf); false when `type` is not a resource type here.
     bool takesFile(const PortType &type, const QString &fileName) const;
 
+    // Asked between the folders of a walk (list()): true ends it there with what was found, which is not kept. For a worker that must
+    // not hold the quit on a slow disk.
+    void setStop(std::function<bool()> stop) { m_stop = std::move(stop); }
+
     // The model files of `type`, in folder order, each folder's sorted by name. A file reached
     // twice (a link, two roots that overlap) is listed once, where it was first found.
     QList<ModelFile> list(const PortType &type) const;
@@ -206,6 +210,7 @@ private:
     QHash<QString, QString> m_kinds; // set in the settings, by root
     QString m_downloadRoot;          // empty: the first root
     HostHaving m_hostHaving;
+    std::function<bool()> m_stop;
     mutable QHash<QString, QList<ModelFile>> m_listed; // by PortType::toString()
 };
 

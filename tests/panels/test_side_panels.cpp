@@ -39,7 +39,7 @@ private slots:
     void anUnknownTabIsNone() {
         SidePanels panels({});
         panels.setTab("nodes");
-        panels.setTab("models");
+        panels.setTab("assets");
         QCOMPARE(panels.tab(), QString());
     }
     void widthStaysInsideItsBounds() {
@@ -105,13 +105,13 @@ private slots:
         ChromeVisibility chrome({});
         SidePanels panels({}, &chrome);
         const QVariantList list = panels.panels();
-        QCOMPARE(list.size(), 4);
+        QCOMPARE(list.size(), 5);
         int panelRows = 0, actionRows = 0;
         for (const QVariant &row : list) {
             const QVariantMap map = row.toMap();
             (map.value("kind").toString() == "action" ? actionRows : panelRows)++;
         }
-        QCOMPARE(panelRows, 2);
+        QCOMPARE(panelRows, 3);
         QCOMPARE(actionRows, 2);
         QCOMPARE(list.last().toMap().value("tab").toString(), QString("settings"));
         for (const QString &action : {QString("templates"), QString("settings")}) {
@@ -142,24 +142,26 @@ private slots:
         SidePanels panels({});
         panels.registerCommands(commands);
         QVariantList list = panels.panels();
-        QCOMPARE(list.size(), 4); // two panels, then the Templates action (#192) at the top, the Settings action at the bottom
+        QCOMPARE(list.size(), 5); // three panels, then the Templates action (#192) at the top, the Settings action at the bottom
         QCOMPARE(list[0].toMap().value("tab").toString(), QString("nodes"));
         QCOMPARE(list[0].toMap().value("keys").toStringList(), QStringList{"N"});
-        QCOMPARE(list[1].toMap().value("tab").toString(), QString("workflows"));
-        QCOMPARE(list[1].toMap().value("keys").toStringList(), QStringList{"W"});
-        QCOMPARE(list[2].toMap().value("tab").toString(), QString("templates"));
-        QCOMPARE(list[2].toMap().value("kind").toString(), QString("action"));
-        QCOMPARE(list[2].toMap().value("command").toString(), QString("file.templates"));
-        QCOMPARE(list[2].toMap().value("glyph").toString(), QString("layout-template"));
-        QCOMPARE(list[3].toMap().value("tab").toString(), QString("settings"));
+        QCOMPARE(list[1].toMap().value("tab").toString(), QString("models"));
+        QCOMPARE(list[1].toMap().value("keys").toStringList(), QStringList{"M"});
+        QCOMPARE(list[2].toMap().value("tab").toString(), QString("workflows"));
+        QCOMPARE(list[2].toMap().value("keys").toStringList(), QStringList{"W"});
+        QCOMPARE(list[3].toMap().value("tab").toString(), QString("templates"));
         QCOMPARE(list[3].toMap().value("kind").toString(), QString("action"));
-        QCOMPARE(list[3].toMap().value("command").toString(), QString("app.settings"));
-        QCOMPARE(list[3].toMap().value("glyph").toString(), QString("settings"));
-        QCOMPARE(list[3].toMap().value("keys").toStringList(), QStringList{"Ctrl+,"});
+        QCOMPARE(list[3].toMap().value("command").toString(), QString("file.templates"));
+        QCOMPARE(list[3].toMap().value("glyph").toString(), QString("layout-template"));
+        QCOMPARE(list[4].toMap().value("tab").toString(), QString("settings"));
+        QCOMPARE(list[4].toMap().value("kind").toString(), QString("action"));
+        QCOMPARE(list[4].toMap().value("command").toString(), QString("app.settings"));
+        QCOMPARE(list[4].toMap().value("glyph").toString(), QString("settings"));
+        QCOMPARE(list[4].toMap().value("keys").toStringList(), QStringList{"Ctrl+,"});
         // The registry says where each sits: the panels and Templates at the top, Settings at the bottom.
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < 4; ++i)
             QCOMPARE(list[i].toMap().value("edge").toString(), QString("top"));
-        QCOMPARE(list[3].toMap().value("edge").toString(), QString("bottom"));
+        QCOMPARE(list[4].toMap().value("edge").toString(), QString("bottom"));
         for (const QVariant &row : list) {
             QVERIFY(!row.toMap().value("name").toString().isEmpty());
             QVERIFY(!row.toMap().value("glyph").toString().isEmpty());
@@ -172,10 +174,10 @@ private slots:
         commands.run("panel.workflows");
         list = panels.panels();
         QVERIFY(!list[0].toMap().value("open").toBool());
-        QVERIFY(list[1].toMap().value("open").toBool());
+        QVERIFY(list[2].toMap().value("open").toBool());
         QCOMPARE(changed.count(), 1); // the strip's `panels` binding follows tabChanged
-        QVERIFY(!list[2].toMap().value("open").toBool());
         QVERIFY(!list[3].toMap().value("open").toBool());
+        QVERIFY(!list[4].toMap().value("open").toBool());
         QVERIFY(!commands.entry("app.settings").value("checked").toBool());
         QVERIFY(!commands.entry("file.templates").value("checked").toBool()); // an action is never checked
     }

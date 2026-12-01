@@ -185,8 +185,8 @@ ApplicationWindow {
                 objectName: "graphHeaderHost"
                 Layout.fillWidth: true
                 Layout.preferredHeight: item ? 7 * App.theme.look.unit : 0
-                Layout.leftMargin: win.stripWidth + win.sidePanelMargin("left") + win.cardHalf
-                Layout.rightMargin: win.sidePanelMargin("right") + win.cardHalf
+                Layout.leftMargin: win.bodyMargin("left") + win.cardHalf
+                Layout.rightMargin: win.bodyMargin("right") + win.cardHalf
                 Layout.topMargin: active ? win.cardHalf : 0
                 active: !win.areaHost && !win.focusMode && !win.appShown && !win.homeShown && App.workspace !== null
                 sourceComponent: AreaHeader {
@@ -202,8 +202,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 // The side panel (#56) takes its width from the canvas, on the side it docks.
-                Layout.leftMargin: win.stripWidth + win.sidePanelMargin("left") + win.cardHalf
-                Layout.rightMargin: win.sidePanelMargin("right") + win.cardHalf
+                Layout.leftMargin: win.bodyMargin("left") + win.cardHalf
+                Layout.rightMargin: win.bodyMargin("right") + win.cardHalf
                 Layout.topMargin: graphHeader.active ? 0 : win.cardHalf
                 Layout.bottomMargin: win.cardHalf
                 model: App.canvasModel
@@ -299,8 +299,8 @@ ApplicationWindow {
         AppsHome {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.leftMargin: win.stripWidth + win.sidePanelMargin("left")
-            Layout.rightMargin: win.sidePanelMargin("right")
+            Layout.leftMargin: win.bodyMargin("left")
+            Layout.rightMargin: win.bodyMargin("right")
         }
     }
     Component {
@@ -308,8 +308,8 @@ ApplicationWindow {
         AppPage {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.leftMargin: win.stripWidth + win.sidePanelMargin("left")
-            Layout.rightMargin: win.sidePanelMargin("right")
+            Layout.leftMargin: win.bodyMargin("left")
+            Layout.rightMargin: win.bodyMargin("right")
         }
     }
     function syncApp() {
@@ -444,8 +444,8 @@ ApplicationWindow {
             objectName: "areaHost"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.leftMargin: win.stripWidth + win.sidePanelMargin("left") + win.cardHalf
-            Layout.rightMargin: win.sidePanelMargin("right") + win.cardHalf
+            Layout.leftMargin: win.bodyMargin("left") + win.cardHalf
+            Layout.rightMargin: win.bodyMargin("right") + win.cardHalf
             Layout.topMargin: win.cardHalf
             Layout.bottomMargin: win.cardHalf
             onPressed: point => win.activateAreaAt(point)
@@ -504,6 +504,14 @@ ApplicationWindow {
         }
     }
     property var settingsPanel: null
+    function openSettings(page) {
+        if (!win.appSettingsModel)
+            return
+        if (!win.settingsPanel)
+            win.settingsPanel = settingsComponent.createObject(win.contentItem)
+        win.settingsPanel.page = page
+        win.settingsPanel.open()
+    }
     // The banner's Install for a workflow's missing pack (#91): Settings > Packs, which shows
     // what it is and asks before it installs and before it is trusted.
     Connections {
@@ -511,10 +519,7 @@ ApplicationWindow {
         function onPackInstallRequested(source, ref) {
             if (!win.appSettingsModel)
                 return
-            if (!win.settingsPanel)
-                win.settingsPanel = settingsComponent.createObject(win.contentItem)
-            win.settingsPanel.page = "packs"
-            win.settingsPanel.open()
+            win.openSettings("packs")
             win.appSettingsModel.packs.add(source, ref)
         }
     }
@@ -681,13 +686,12 @@ ApplicationWindow {
     readonly property real sidePanelWidth: Math.max(0, Math.min(App.sidePanels ? App.sidePanels.width : 0, windowRoot.width - stripWidth - 160))
     property Item sidePanelContent: null
     property string sidePanelShown: ""
-    readonly property bool sidePanelsWanted: App.sidePanels !== null && App.nodeLibrary !== null && App.recentFiles !== null
-    // The width the canvas gives up on `side` ("left" or "right"). The layout mirrors with the
-    // window, and so does its margin, so a margin is asked for on the side it will be drawn on.
-    function sidePanelMargin(side) {
-        if (!sidePanelItem || App.sidePanels.dock !== side)
-            return 0
-        return sidePanelWidth
+    readonly property bool sidePanelsWanted: App.sidePanels !== null && App.nodeLibrary !== null && App.recentFiles !== null && App.modelBrowser !== null
+    // The width the body gives up on `side` ("left" or "right") to the strip and the panel, which keep the window's sides. The layout
+    // mirrors its margins in a right-to-left window, so each is asked for on the side it will be drawn on.
+    function bodyMargin(side) {
+        const drawn = !rightToLeft ? side : side === "left" ? "right" : "left"
+        return (drawn === "left" ? stripWidth : 0) + (sidePanelItem && App.sidePanels.dock === drawn ? sidePanelWidth : 0)
     }
     function syncSidePanel() {
         const tab = sidePanelsVisible ? App.sidePanels.tab : ""
@@ -713,8 +717,9 @@ ApplicationWindow {
         }
         if (!sidePanelContent) {
             const area = (sidePanelItem as SidePanel).contentArea
-            sidePanelContent = (tab === "nodes" ? nodeLibraryComponent : workflowsPanelComponent).createObject(area) as Item
+            sidePanelContent = (tab === "nodes" ? nodeLibraryComponent : tab === "models" ? modelLibraryComponent : workflowsPanelComponent).createObject(area) as Item
             ;(sidePanelItem as SidePanel).focusTarget = tab === "nodes" ? (sidePanelContent as NodeLibraryPanel).focusTarget
+                                                      : tab === "models" ? (sidePanelContent as ModelLibraryPanel).focusTarget
                                                                          : (sidePanelContent as WorkflowsPanel).focusTarget
         }
         sidePanelShown = tab
@@ -745,7 +750,7 @@ ApplicationWindow {
         id: sidePanelComponent
         SidePanel {
                 look: App.theme.look
-            title: App.sidePanels.tab === "nodes" ? qsTr("Node library") : qsTr("Workflows")
+            title: App.sidePanels.tab === "nodes" ? qsTr("Node library") : App.sidePanels.tab === "models" ? qsTr("Model library") : qsTr("Workflows")
             // The window's tone; the results browser is ember (docs/canvas-look.md 20.1, 4).
             tone: App.sidePanels.tab === "workflows" && (win.sidePanelContent as WorkflowsPanel)?.view === "results" ? "ember" : "dusk"
             dock: App.sidePanels.dock
@@ -784,27 +789,58 @@ ApplicationWindow {
             }
             // A click adds the node in the middle of the view; a drop, where it was let go.
             // With no area showing the Graph, a click brings it into the active area first.
-            onNodeActivated: typeId => {
-                const hidden = win.graphHidden
-                win.showGraph()
-                const add = () => {
-                    const p = fugueCanvas.toWorld(fugueCanvas.width / 2, fugueCanvas.height / 2)
-                    App.canvasModel.addNode(typeId, p.x, p.y)
-                }
-                if (hidden)
-                    Qt.callLater(add) // once the Graph is placed in its area
-                else
-                    add()
-            }
+            onNodeActivated: typeId => win.atGraphCentre(p => App.canvasModel.addNode(typeId, p.x, p.y))
             onNodeDropped: (typeId, sceneX, sceneY) => {
-                if (win.graphHidden)
-                    return
-                const at = fugueCanvas.mapFromItem(null, sceneX, sceneY)
-                if (at.x < 0 || at.y < 0 || at.x > fugueCanvas.width || at.y > fugueCanvas.height)
-                    return
-                const p = fugueCanvas.toWorld(at.x, at.y)
-                App.canvasModel.addNode(typeId, p.x, p.y)
+                const p = win.graphPoint(sceneX, sceneY)
+                if (p)
+                    App.canvasModel.addNode(typeId, p.x, p.y)
             }
+        }
+    }
+    // Where a panel's row lands: the middle of the view, the Graph brought into the active area when none shows it...
+    function atGraphCentre(add) {
+        const hidden = win.graphHidden
+        win.showGraph()
+        const now = () => add(fugueCanvas.toWorld(fugueCanvas.width / 2, fugueCanvas.height / 2))
+        if (hidden)
+            Qt.callLater(now) // once the Graph is placed in its area
+        else
+            now()
+    }
+    // ... or the Graph's world point under a window point, null where the Graph is not.
+    function graphPoint(sceneX, sceneY) {
+        if (win.graphHidden)
+            return null
+        const at = fugueCanvas.mapFromItem(null, sceneX, sceneY)
+        if (at.x < 0 || at.y < 0 || at.x > fugueCanvas.width || at.y > fugueCanvas.height)
+            return null
+        return fugueCanvas.toWorld(at.x, at.y)
+    }
+    // The model library (#444): what a person does with a file, and the notice line when it cannot be done.
+    Component {
+        id: modelLibraryComponent
+        ModelLibraryPanel {
+            anchors.fill: parent
+            look: App.theme.look
+            browser: App.modelBrowser
+            function say(problem) {
+                if (problem !== "")
+                    App.workflows.notify(problem)
+            }
+            dropHint: (key, sceneX, sceneY) => {
+                const p = win.graphPoint(sceneX, sceneY)
+                return p ? App.modelBrowser.dropAt(key, p.x, p.y) : null
+            }
+            onFileActivated: key => win.atGraphCentre(p => say(App.modelBrowser.add(key, p.x, p.y)))
+            onFileSet: (key, node, input) => say(App.modelBrowser.set(key, node, input))
+            onFileDropped: (key, sceneX, sceneY) => {
+                const p = win.graphPoint(sceneX, sceneY)
+                if (p)
+                    say(App.modelBrowser.drop(key, p.x, p.y))
+            }
+            onFolderRequested: path => App.mediaLibrary.openFolder(path)
+            onFoldersRequested: win.openSettings("folders")
+            onCloseRequested: App.sidePanels.tab = ""
         }
     }
     Component {

@@ -31,6 +31,7 @@ struct Panel {
 };
 constexpr Panel panelTable[] = {
     {Kind::Panel, Edge::Top, "nodes", "node-library", "panel.nodes", "boxes", QT_TRANSLATE_NOOP("Panel", "Node library")},
+    {Kind::Panel, Edge::Top, "models", "model-library", "panel.models", "hard-drive", QT_TRANSLATE_NOOP("Panel", "Model library")},
     {Kind::Panel, Edge::Top, "workflows", "workflows-panel", "panel.workflows", "workflow", QT_TRANSLATE_NOOP("Panel", "Workflows")},
     {Kind::Action, Edge::Top, "templates", "", "file.templates", "layout-template", QT_TRANSLATE_NOOP("Panel", "Templates")},
     {Kind::Action, Edge::Bottom, "settings", "", "app.settings", "settings", QT_TRANSLATE_NOOP("Panel", "Settings")},

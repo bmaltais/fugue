@@ -24,8 +24,7 @@ FocusScope {
     KitWell { look: field.look; focused: input.activeFocus }
     Glyph {
         id: lens
-        x: 2.5 * field.look.unit
-        anchors.verticalCenter: parent.verticalCenter
+        anchors { left: parent.left; leftMargin: 2.5 * field.look.unit; verticalCenter: parent.verticalCenter }
         look: field.look
         name: "search"
         color: field.look.label
@@ -38,6 +37,7 @@ FocusScope {
         focus: true
         clip: true
         selectByMouse: true
+        horizontalAlignment: TextInput.AlignLeft
         color: field.look.text
         selectionColor: field.look.accent
         selectedTextColor: field.look.accentForeground
@@ -46,7 +46,8 @@ FocusScope {
         Accessible.name: field.placeholder
         Text {
             visible: input.text === "" && !input.inputMethodComposing
-            anchors.verticalCenter: parent.verticalCenter
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+            horizontalAlignment: Text.AlignLeft // mirrored in a right-to-left window
             text: field.placeholder
             color: field.look.label
             font: input.font

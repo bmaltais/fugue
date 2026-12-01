@@ -222,6 +222,8 @@ public:
     // Every template this Fugue can open (TemplateLibrary::list()), for what lists them in its own way (the Canvas task
     // bar's actions, #231), and the roots they come from (a test, or a project switch, may change them).
     QList<Template> templateList() const;
+    // The templates cachedTemplates() was last read from, at once and with no disk read; empty until templatesKnown().
+    const QList<Template> &cachedTemplateList() const { return m_templateList; }
     QList<TemplateRoot> templateRoots() const { return m_templateRoots; }
     void setTemplateRoots(const QList<TemplateRoot> &roots) {
         m_templateRoots = roots;
@@ -587,6 +589,7 @@ private:
     QTimer m_templateRestart; // the changes of 100 ms are one read again (templatesChanged may come in bursts)
     QByteArray m_folderSettings, m_useSetting; // what settingsChanged() saw last
     QVariantList m_templateCards;
+    QList<Template> m_templateList; // what m_templateCards were read from
     bool m_templatesKnown = false;
     void restartTemplateRead(); // what the cards say may have changed: read again, within 100 ms
     void requestTemplateRead(); // a read now, or after the one under way

@@ -94,7 +94,7 @@ private slots:
                                "edit.delete", "edit.select-all", "edit.rename", "node.bypass", "node.mute",
                                "node.collapse", "node.pin", "node.search", "frame.make", "group.make", "group.ungroup",
                                "group.enter", "group.leave", "view.fit", "view.zoom-in", "view.zoom-out",
-                               "view.toggle-links", "panel.nodes", "panel.workflows"})
+                               "view.toggle-links", "panel.nodes", "panel.workflows", "panel.models"})
             QVERIFY2(registry.contains(id), id);
         // The overlay lists them in the keymap table's order, Run before Cancel the run.
         const QVariantList listed = registry.list();

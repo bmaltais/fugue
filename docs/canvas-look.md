@@ -625,10 +625,10 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   `image`, `folder`). `menu-row` under the pointer; a 2px accent bar along the lower edge of the row going.
 - **Side tab strip** (#159, `SideTabStrip.qml`): the left window edge under the bars, 11u (44 px) wide, `popup` fill, one `hairline`
   on the canvas-facing edge, no shadow and no corner. One tab per side panel, 11u square (a 44 px target), a 24 px glyph
-  centered (`boxes`, `workflow`) in `label`; hovered: `menu-row` wash and `text` glyph; the open tab: `selected-row` wash, the
+  centered (`boxes`, `hard-drive`, `workflow`) in `label`; hovered: `menu-row` wash and `text` glyph; the open tab: `selected-row` wash, the
   glyph in `accent` and a 3 px `accent` bar on its left edge; a focused tab a 2 px `accent` ring inside it. The first tab is 1u
   from the top. Tooltip after 600 ms: "Node library (N)". Hidden in focus mode. An **action tab** (#192) is drawn like a panel tab but never marked
-  open (no wash, bar or accent glyph: it launches, it does not toggle a panel). Templates (`layout-template`) is the third tab
+  open (no wash, bar or accent glyph: it launches, it does not toggle a panel). Templates (`layout-template`) is the last tab
   of the top group, directly under Workflows; Settings (`settings`, the gear) sits alone at the lower end, past a `hairline` rule inset
   1u and a half-unit gap, 1u from the bottom. Tooltips "Templates (<key>)" and "Settings (Ctrl+,)". Which end a tab sits at is a field
   of its registry row (`edge`), not a place in the QML. The strip works in both themes through those
@@ -644,7 +644,10 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   current one while the list has the focus: a category is a `chevron-right` or `chevron-down` (14 px, `label`),
   its name in `label` DemiBold and its count in caption `label` at the right; a node is its name at label size in
   `text`, indented 3u a level and 4.5u past its category's chevron. Dragging a node shows a chip with its name
-  (`popup`, 1 px `accent` edge, 92% opaque) at the pointer. The workflows panel: caption DemiBold headings "Open"
+  (`popup`, 1 px `accent` edge, 92% opaque) at the pointer. The model library (#444): the same field and rows, a family's heading as a category (count and size in
+  caption `label` at the right); a file is 9u, its name (cut in the middle) and size, under them **Recommended** in `accent` DemiBold, the kind, the template count and the format in
+  caption `label`; the current file is on `selected-row`, its details under a hairline in caption `label` (the whole name DemiBold in `text`, scrolled past two fifths of the
+  panel), then two `ViewButton`s; the drag's chip has a second line, what the drop does, with an `error` edge and ink when it is refused. The workflows panel: caption DemiBold headings "Open"
   and "Recent" in `label`; an open workflow's row is 8u: a 2 px bar in its tab color, the name (bold while it is the
   shown tab, on `well`), a 1.5u `accent` dot when unsaved, and a 7u wide `x` button; a recent file's row is 8u: the
   name, and under it the folder in caption `label`.

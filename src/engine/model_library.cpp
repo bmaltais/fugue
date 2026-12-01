@@ -45,7 +45,9 @@ bool hasExtension(const QString &fileName, const QStringList &extensions) {
 // Names starting with "." are left out (QDir lists no hidden entries); a folder already walked,
 // through a link or another root, is not walked again.
 void walk(const QString &top, const QString &folder, const QString &prefix, const QStringList &extensions,
-          QSet<QString> &walked, QList<ModelFile> &out) {
+          QSet<QString> &walked, QList<ModelFile> &out, const std::function<bool()> &stop) {
+    if (stop && stop())
+        return;
     const QString canonical = QFileInfo(folder).canonicalFilePath();
     if (canonical.isEmpty() || walked.contains(canonical))
         return;
@@ -55,7 +57,7 @@ void walk(const QString &top, const QString &folder, const QString &prefix, cons
     for (const QFileInfo &entry : entries) {
         const QString name = prefix + entry.fileName();
         if (entry.isDir())
-            walk(top, entry.filePath(), name + QLatin1Char('/'), extensions, walked, out);
+            walk(top, entry.filePath(), name + QLatin1Char('/'), extensions, walked, out, stop);
         else if (hasExtension(entry.fileName(), extensions))
             out.append(ModelFile{QDir::cleanPath(entry.absoluteFilePath()), name, top, entry.size()});
     }
@@ -370,7 +372,7 @@ QList<ModelFile> ModelLibrary::list(const PortType &type) const {
     QList<ModelFile> out;
     for (const QString &folder : folders(type)) {
         QList<ModelFile> found;
-        walk(folder, folder, {}, extensions, walked, found);
+        walk(folder, folder, {}, extensions, walked, found, m_stop);
         std::sort(found.begin(), found.end(), [](const ModelFile &a, const ModelFile &b) { return a.name < b.name; });
         for (const ModelFile &file : found) {
             const QString canonical = QFileInfo(file.path).canonicalFilePath();
@@ -380,7 +382,8 @@ QList<ModelFile> ModelLibrary::list(const PortType &type) const {
             out.append(file);
         }
     }
-    m_listed.insert(key, out);
+    if (!m_stop || !m_stop())
+        m_listed.insert(key, out);
     return out;
 }
 

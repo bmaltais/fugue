@@ -81,7 +81,7 @@ QVariantList windowItems() {
     return {command("view.toggle-menu-bar"), command("view.toggle-tabs"), command("view.toggle-run-toolbar"),
             command("view.toggle-selection-toolbar"), command("view.toggle-breadcrumb"), command("view.toggle-run-status"),
             command("view.toggle-zoom-readout"), separator(),
-            command("panel.nodes"), command("panel.workflows"), command("panel.queue"), separator(),
+            command("panel.nodes"), command("panel.workflows"), command("panel.models"), command("panel.queue"), separator(),
             command("view.focus-mode"), command("view.reset-bars")};
 }
 

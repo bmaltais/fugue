@@ -49,6 +49,7 @@
 #include "settings/settings_model.h"
 #include "theme.h"
 #include "translator.h"
+#include "workflow/model_browser.h"
 #include "workflow/recent_files.h"
 #include "workflow/workflows.h"
 #include "workspace/area_layout_qml.h" // a QML singleton (AreaLayout): the module registers it from here
@@ -87,6 +88,7 @@ struct AppObjects {
     AppLauncher *appLauncher = nullptr;     // optional, with appView: the launcher entry and Open in Fugue of the shown app (#398)
     AppShelf *appShelf = nullptr;           // optional: the apps shelf, at home and File > Apps… (#388); QML reads null
     RunOnModel *runOn = nullptr;            // optional: where the workflow and its nodes run (#405); QML reads null
+    ModelBrowser *modelBrowser = nullptr;   // optional, with sidePanels: the model library panel (#444); QML reads null
 };
 
 class QmlApp : public QObject {
@@ -120,6 +122,7 @@ class QmlApp : public QObject {
     Q_PROPERTY(fugue::AppLauncher *appLauncher READ appLauncher CONSTANT)
     Q_PROPERTY(fugue::AppShelf *appShelf READ appShelf CONSTANT)
     Q_PROPERTY(fugue::RunOnModel *runOn READ runOn CONSTANT)
+    Q_PROPERTY(fugue::ModelBrowser *modelBrowser READ modelBrowser CONSTANT)
 
 public:
     explicit QmlApp(const AppObjects &objects, QObject *parent = nullptr) : QObject(parent), m_objects(objects) {}
@@ -150,6 +153,7 @@ public:
     AppLauncher *appLauncher() const { return m_objects.appLauncher; }
     AppShelf *appShelf() const { return m_objects.appShelf; }
     RunOnModel *runOn() const { return m_objects.runOn; }
+    ModelBrowser *modelBrowser() const { return m_objects.modelBrowser; }
 
     // Puts `text` on the system clipboard as plain text (KitCopyButton: an error message a person pastes into a bug report).
     Q_INVOKABLE void copyText(const QString &text) const;

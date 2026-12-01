@@ -7,6 +7,7 @@
 #include "engine/model_family.h"
 #include "engine/model_name.h"
 #include "engine/model_speed.h"
+#include "engine/registry.h"
 #include "workflow/model_downloads.h"
 
 namespace fugue {
@@ -101,6 +102,14 @@ QVariantMap catalogDetails(const CatalogModel &model, const ModelLibrary &librar
                        {"sizeText", ModelDownloads::sizeText(model.size)},
                        {"folder", library.downloadFolder(type)},
                        {"file", model.file}};
+}
+
+QString resourceKindLabel(const Registry &registry, const QString &type) {
+    const std::optional<PortType> parsed = PortType::parse(type);
+    const DeclaredPortType *declared = parsed ? registry.portType(*parsed) : nullptr;
+    if (!declared || declared->name.isEmpty())
+        return type;
+    return declared->files == QLatin1String("checkpoint") ? QObject::tr("Checkpoint") : declared->name;
 }
 
 QString modelsEmptyText(const QStringList &capabilities, const PortType *type, const ModelLibrary &library) {

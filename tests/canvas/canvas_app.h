@@ -146,6 +146,7 @@ struct App {
     fugue::ChromeVisibility chrome{dir.path() + "/chrome.json"};
     fugue::SidePanels sidePanels{dir.path() + "/side-panels.json", &chrome};
     fugue::NodeLibrary nodeLibrary{&registry};
+    fugue::ModelBrowser modelBrowser{&registry, &model}; // the model library panel (#444)
     fugue::RecentFiles recentFiles{dir.path() + "/recent-files.json"};
     // The media browser's results (#133): the run folders and thumbnails are the test's own.
     fugue::MediaLibrary mediaLibrary{dir.path() + "/runs", dir.path() + "/thumbs", dir.path() + "/media.json"};
@@ -217,7 +218,7 @@ struct App {
     bool open() {
         // As main() does: the English catalog gives counted strings their plural forms.
         QCoreApplication::installTranslator(&translator);
-        const fugue::AppObjects objects{&translator, &theme, &commands, &model, &workflows, &settings, runs, imageActions, &colorHistory, &layoutColors, runBar, runQueue, &sidePanels, &nodeLibrary, &recentFiles, &chrome, &mediaLibrary, projects, &workspace, canvasActions, &activeCanvas, canvasBatch, appView, appLauncher, appShelf, runOn};
+        const fugue::AppObjects objects{&translator, &theme, &commands, &model, &workflows, &settings, runs, imageActions, &colorHistory, &layoutColors, runBar, runQueue, &sidePanels, &nodeLibrary, &recentFiles, &chrome, &mediaLibrary, projects, &workspace, canvasActions, &activeCanvas, canvasBatch, appView, appLauncher, appShelf, runOn, &modelBrowser};
         fugue::followNodeTypeReloads(*reloader, objects);
         fugue::exposeToQml(engine, objects);
         // The window tests measure the layout of the canvas and the areas, not the gaps of the Calm look (docs/canvas-look.md 20.21): they run

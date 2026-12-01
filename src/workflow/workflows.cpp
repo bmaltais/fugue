@@ -1293,6 +1293,7 @@ void Workflows::readTemplateSlice() {
         return;
     }
     QVariantList cards = std::move(m_templateRead->cards);
+    m_templateList = m_templateRead->list;
     m_templateRead.reset();
     if (m_templateReadAgain) {
         m_templateReadAgain = false;

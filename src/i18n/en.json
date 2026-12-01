@@ -2888,5 +2888,34 @@
   "running": "running",
   "done": "done",
   "failed": "failed",
-  "waiting for a pick": "waiting for a pick"
+  "waiting for a pick": "waiting for a pick",
+  "%n templates": {
+    "one": "%n template",
+    "other": "%n templates"
+  },
+  "%n files": {
+    "one": "%n file",
+    "other": "%n files"
+  },
+  "Reading the model folders…": "Reading the model folders…",
+  "No model files found in the model folders.": "No model files found in the model folders.",
+  "No model matches “%1”.": "No model matches “%1”.",
+  "This file is not in the model library any more.": "This file is not in the model library any more.",
+  "No installed node takes %1 files.": "No installed node takes %1 files.",
+  "%1 is not there any more.": "%1 is not there any more.",
+  "Set %1 on %2": "Set %1 on %2",
+  "%1 has no row for %2 files.": "%1 has no row for %2 files.",
+  "Checkpoint": "Checkpoint",
+  "No installed node takes this file": "No installed node takes this file",
+  "Open folder": "Open folder",
+  "Search models": "Search models",
+  "Read the model folders again": "Read the model folders again",
+  "Model folders…": "Model folders…",
+  "Used by %1": "Used by %1",
+  "No template uses it": "No template uses it",
+  "Stands in for a missing file in %1": "Stands in for a missing file in %1",
+  "A node set to this file, in the middle of the view (Enter)": "A node set to this file, in the middle of the view (Enter)",
+  "%1 takes %2 files, and %3 is not one (%4).": "%1 takes %2 files, and %3 is not one (%4).",
+  "Model library": "Model library",
+  "Toggle the model library": "Toggle the model library"
 }

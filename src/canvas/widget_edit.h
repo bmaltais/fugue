@@ -261,6 +261,20 @@ public:
     // folders: its handle now when its hash is remembered, else once hashed (see the top).
     // Returns why not, or empty.
     Q_INVOKABLE QString setDiskModel(const QString &node, const QString &input, const QString &path);
+    // The same for a file already listed (listDiskModels: the model library panel), so no folder is walked here.
+    QString setListedFile(const QString &node, const QString &input, const Model &file);
+    // Why a listed file of resource type `type` cannot go in the input, in one sentence; empty when it can: the input takes another
+    // kind of file, is linked or set on the group, or the file is known to be one the engine cannot load. Reads no file.
+    QString fileRefusal(const QString &node, const QString &input, const QString &type, const Model &file) const;
+    // The model inputs a node's face shows, in row order.
+    struct ModelInput {
+        QString name, label, type;
+    };
+    QList<ModelInput> modelInputs(const QString &node) const;
+    // A new node of `nodeType` with its `input` set to a listed file, as one undo step: a file whose hash is not known yet is set once
+    // it has been read (the input shows the progress, as for a pick), in that same step. Returns the node's id, empty when it
+    // could not be made.
+    QString addFileNode(const QString &nodeType, const QString &input, const Model &file, qreal x, qreal y);
     // For a node whose model inputs name a file that is not on disk (its yellow warning, #600): per such input, the file of the
     // same weights that is (engine/model_use.h), as [{input, file, path, tier, text, otherSource}]. `text` is "Use what you have: ..."
     // as the other surfaces say it; the node's card offers "Use it", which is setDiskModel(node, input, path): one undo step.
@@ -435,7 +449,11 @@ private:
         QString hash;  // known, waiting for its level to be shown
         QString error; // it could not be read
         double progress = 0;
+        bool ofNewNode = false; // addFileNode's: the value belongs to the step that made the node
     };
+    QString putFile(const QString &node, const QString &input, const Model &file, bool ofNewNode);
+    // Puts the pick's handle where the undo steps made its node too, as no step of its own.
+    void storeInNewNode(const Pick &pick);
     QList<Pick> m_picks;
     QSet<QString> m_hashing; // paths on the worker thread
     int m_hashRevision = 0;

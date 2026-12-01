@@ -14,6 +14,8 @@ void followNodeTypeReloads(RegistryReloader &reloader, const AppObjects &objects
             objects.settings->packs()->refresh();
         if (objects.nodeLibrary)
             objects.nodeLibrary->refresh();
+        if (objects.modelBrowser)
+            objects.modelBrowser->changed();
         if (objects.canvasActions) // an action's nodes may be installed, or gone, now
             objects.canvasActions->refresh();
     });
