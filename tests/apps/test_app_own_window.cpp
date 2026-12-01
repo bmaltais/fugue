@@ -124,9 +124,8 @@ private slots:
 
         // The page, and none of the editing chrome.
         QTRY_VERIFY(find(app.window, "appPage"));
-        for (const char *chrome : {"menuBar", "canvas", "areas", "areaHost", "appViewSwitch"})
+        for (const char *chrome : {"menuBar", "canvas", "areas", "areaHost", "sideTabStrip"})
             QVERIFY2(!item(app.window->contentItem(), chrome), chrome);
-        QVERIFY(!find(app.window, "appOpenInGraph")); // no graph to open
         QCOMPARE(app.window->title(), QStringLiteral("Block title")); // the app's own
         QVERIFY(find(app.window, "appInput-prompt"));
         QVERIFY(find(app.window, "appRun"));
@@ -202,7 +201,7 @@ private slots:
     }
 
     // The rail's Apps: the shelf over the page; choosing another app switches this window to it in place (its tab, its title, its
-    // launcher entry and icon), and there is no Graph item in this window.
+    // launcher entry and icon), and there is no left bar (no Graph) in this window.
     void theRailsAppsSwitchesTheWindowToAnotherAppInPlace() {
         QTemporaryDir root;
         makeApp(root.path(), "first", "First app");

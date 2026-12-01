@@ -196,6 +196,7 @@ struct Rig {
         runs.registerCommands(app.commands);
         app.runs = &runs;
         bindAppView(view, app.workflows, app.model, service, app.commands, runs, std::move(requirementOf), std::move(probe));
+        bindLeftBar(&app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
         app.appView = &view;
     }
 };
@@ -296,23 +297,26 @@ private slots:
         }
     }
 
-    // The rail: Apps opens the shelf over the page and choosing an app opens it as a new tab; Results opens the library; Graph is
-    // Open in Graph. A new tab with nothing in it, made over an app, is "landing" (the shelf shows there, #388).
-    void theRailOpensTheShelfAndTheLibraryAndANewTabOverAnAppLandsOnTheShelf() {
+    // The left bar in the App view: Apps shows the library over the page and choosing an app opens it as a new tab; Results opens the results
+    // library. A new tab with nothing in it, made over an app, is "landing" (the shelf shows there, #388).
+    void theBarOpensTheLibraryAndTheResultsAndANewTabOverAnAppLandsOnTheShelf() {
         App app(load(appWorkflow));
         Rig rig(app);
         app.workflows.setTemplateRoots({{(fugueSourceDir() + QStringLiteral("/tests/apps/templates")), false}});
         QVERIFY(app.open());
-        QTRY_VERIFY(find(app.window, "appRail"));
+        QTRY_VERIFY(find(app.window, "sideTab-results"));
+        QVERIFY(!find(app.window, "appRail")); // the page has no rail of its own: the left bar has its Results
         QCOMPARE(app.workflows.count(), 1);
 
-        tap(app.window, find(app.window, "appRailResults"));
+        tap(app.window, find(app.window, "sideTab-results"));
         QTRY_VERIFY(app.window->findChild<QObject *>("appLibrary")->property("visible").toBool());
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!app.window->findChild<QObject *>("appLibrary")->property("visible").toBool());
 
-        tap(app.window, find(app.window, "appRailApps"));
-        QTRY_VERIFY(app.window->findChild<QObject *>("appsDialog") && app.window->findChild<QObject *>("appsDialog")->property("visible").toBool());
+        tap(app.window, find(app.window, "sideTab-apps"));
+        QTRY_VERIFY(find(app.window, "appsHome")); // the library, in the body: not a dialog
+        QTRY_VERIFY(!find(app.window, "appPage")); // it covers the tab and keeps it
+        QVERIFY(!app.window->findChild<QObject *>("appsDialog"));
         QTRY_VERIFY(!rig.shelf.apps().isEmpty());
         QVERIFY(rig.shelf.choose("test-app"));
         QTRY_COMPARE(app.workflows.count(), 2); // a new tab, the first one kept
@@ -627,8 +631,9 @@ private slots:
         QVERIFY(!find(app.window, "areaHeader-1")); // no graph menus over the form
         QCOMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("Restyle"));
         QVERIFY(!find(app.window, "appCancel"));
-        QVERIFY(find(app.window, "appViewSwitch")); // the way to the graph, in the window bar
-        QVERIFY(!find(app.window, "sideTabStrip")); // the page's rail is the only rail: no side strip beside it
+        QVERIFY(find(app.window, "sideTab-graph")); // the way to the graph, in the left bar
+        QVERIFY(find(app.window, "sideTab-results")); // the App view's tools; the graph's panels are not offered beside the form
+        QVERIFY(!find(app.window, "sideTab-nodes"));
 
         // Typing in the form is the value a run binds; Run, the key and the button, reaches the app, not the graph.
         QQuickItem *prompt = find(app.window, "appInput-prompt-edit"); // a prompt is several lines
@@ -689,34 +694,35 @@ private slots:
         QCOMPARE(started.size(), 2);
         emit service.event("r2", {{"event", "run.done"}, {"status", "cancelled"}});
 
-        // The rail's Graph item is view.toggle-app: the graph (and the side strip with it), and the switch back.
-        tap(app.window, find(app.window, "appOpenInGraph"));
+        // This graph in the left bar: the graph (and the panels' tools with it), and This app is the way back.
+        tap(app.window, find(app.window, "sideTab-graph"));
         QTRY_VERIFY(find(app.window, "canvas"));
-        QTRY_VERIFY(find(app.window, "sideTabStrip"));
-        tap(app.window, find(app.window, "appViewSwitchApp"));
+        QTRY_VERIFY(find(app.window, "sideTab-nodes"));
+        QVERIFY(!find(app.window, "sideTab-results"));
+        tap(app.window, find(app.window, "sideTab-app"));
         QTRY_VERIFY(find(app.window, "appPage"));
-        QVERIFY(!find(app.window, "sideTabStrip"));
-        // Open in Graph: this tab shows the graph; the window bar's App | Graph switch (also view.toggle-app) goes back and forth.
-        tap(app.window, find(app.window, "appOpenInGraph"));
+        QVERIFY(find(app.window, "sideTab-results"));
+        QVERIFY(!find(app.window, "sideTab-nodes"));
+        // This tab shows the graph; the bar (and Ctrl+Alt+A, the same command) goes back and forth.
+        tap(app.window, find(app.window, "sideTab-graph"));
         QTRY_VERIFY(find(app.window, "canvas"));
         QTRY_VERIFY(!find(app.window, "appPage"));
-        QVERIFY(find(app.window, "appViewSwitch"));
         app.commands.run("run.start"); // the graph's own run now
         QCOMPARE(started.size(), 2);
-        tap(app.window, find(app.window, "appViewSwitchApp"));
+        tap(app.window, find(app.window, "sideTab-app"));
         QTRY_VERIFY(find(app.window, "appPage"));
         QVERIFY(!find(app.window, "canvas"));
-        tap(app.window, find(app.window, "appViewSwitchGraph"));
+        tap(app.window, find(app.window, "sideTab-graph"));
         QTRY_VERIFY(find(app.window, "canvas"));
         QVERIFY(app.commands.run("view.toggle-app"));
         QTRY_VERIFY(find(app.window, "appPage"));
 
-        // A workflow with no block is the window it was: no page; the switch stays (Graph chosen, App opens the builder).
+        // A workflow with no block is the window it was: no page, and the bar's This app opens "No app yet", never the builder.
         app.workflows.newWorkflow();
         QTRY_VERIFY(find(app.window, "canvas"));
         QTRY_VERIFY(!find(app.window, "appPage"));
-        QVERIFY(find(app.window, "appViewSwitch"));
-        QVERIFY(app.commands.isEnabled("view.toggle-app")); // its App segment is Make app
+        QVERIFY(find(app.window, "sideTab-app"));
+        QVERIFY(app.commands.isEnabled("view.toggle-app"));
         qDeleteAll(app.engine.rootObjects());
     }
 
@@ -959,17 +965,18 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Left);
         QTRY_COMPARE(takes->property("currentIndex").toInt(), 0);
 
-        // All apps: the key opens the shelf with the focus on the search; Escape closes it; Down goes to the cards and Enter opens
-        // the focused card.
+        // All apps: the key shows the library in the body with the focus on the search; Escape goes back to the tab; Down goes to the
+        // cards and Enter opens the focused card.
         QVERIFY(app.commands.run("app.show-all"));
-        QObject *dialog = nullptr;
-        QTRY_VERIFY((dialog = app.window->findChild<QObject *>("appsDialog")) && dialog->property("visible").toBool());
+        QTRY_VERIFY(find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appPage"));
         QQuickItem *search = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(find(app.window, "appPage"));
         QVERIFY(app.commands.run("app.show-all"));
-        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTRY_VERIFY(find(app.window, "appsHome"));
         QQuickItem *grid = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Down);

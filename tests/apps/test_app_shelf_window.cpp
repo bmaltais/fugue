@@ -190,7 +190,7 @@ private slots:
         rig.shelf.setLanding(app.workflows.nothingOpen()); // main.cpp does it once the files are in
         QTRY_VERIFY(find(app.window, "appsHome"));
         QVERIFY(!find(app.window, "canvas"));
-        QVERIFY(find(app.window, "appViewSwitch")); // always shown: on the shelf App is chosen (apps below)
+        QVERIFY(find(app.window, "sideTab-apps")->property("open").toBool()); // the left bar is there and the library is lit
         // The side strip runs to the shelf's foot, as it does beside the graph (owner, 2026-11-25: it stopped short).
         QQuickItem *strip = nullptr;
         QTRY_VERIFY((strip = find(app.window, "sideTabStrip")) != nullptr);
@@ -277,19 +277,22 @@ private slots:
         QTRY_VERIFY(!find(app.window, "appsHome"));
         QTRY_VERIFY(find(app.window, "canvas"));
 
-        // Fugue's mark at the start of the window bar is the same command, in the graph too: it opens the shelf, Escape closes it.
+        // Fugue's mark at the start of the window bar is the same command, in the graph too: it shows the library (Apps in the left bar
+        // does), and Escape goes back to the graph.
         QVERIFY(find(app.window, "canvas"));
         tap(app.window, "fugueMark");
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
+        QVERIFY(find(app.window, "sideTab-apps")->property("open").toBool());
+        QVERIFY(!app.window->findChild<QObject *>("appsDialog")); // the body, not a dialog
         QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(!app.window->findChild<QObject *>("appsDialog")->property("visible").toBool());
+        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(find(app.window, "canvas"));
 
         QVERIFY(app.commands.run("app.show-all"));
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
-        QVERIFY(app.window->findChild<QObject *>("appsDialog")->property("visible").toBool());
         tap(app.window, "appCard-ready-app");
         QTRY_VERIFY(find(app.window, "appPage"));
-        QTRY_VERIFY(!app.window->findChild<QObject *>("appsDialog")->property("visible").toBool());
+        QTRY_VERIFY(!find(app.window, "appsHome"));
         qDeleteAll(app.engine.rootObjects());
     }
 
@@ -314,7 +317,7 @@ private slots:
         QTRY_VERIFY(!find(app.window, "appPage"));
         QVERIFY(!find(app.window, "appsHome"));
         QTRY_VERIFY(find(app.window, "menuBar"));
-        QVERIFY(find(app.window, "appViewSwitch")); // the way back to the App view
+        QVERIFY(find(app.window, "sideTab-app")); // the way back to the App view
         QVERIFY(find(app.window, "areaHeader-1")); // the graph's own menus
         QQuickItem *canvas = find(app.window, "canvas");
         QTRY_VERIFY(canvas->width() > 1300); // laid out at the resized window's width
@@ -690,9 +693,9 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // The App | Graph switch in its four states (owner 2026-11-25): which segment is chosen, what pressing the other does, and that
-    // Ctrl+Alt+A (view.toggle-app) does the same.
-    void theSwitchIsAlwaysThereAndTheOtherSegmentDoesWhatTheStateNeeds() {
+    // The left bar's three views in their states (2026-12-01): which one is lit, what pressing the others does, that nothing opens by
+    // itself, and that Ctrl+Alt+A (view.toggle-app) does what the other of This app and This graph would.
+    void theBarLightsOneViewAndTheKeyDoesWhatTheOtherWouldInEveryState() {
         QTemporaryDir root;
         makeApp(root.path(), "ready-app", "Ready app", false);
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
@@ -700,63 +703,109 @@ private slots:
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.currentIsPristine());
-        const auto chosen = [&] { return find(app.window, "appViewSwitchApp")->property("chosen").toBool(); };
+        const auto lit = [&]() -> QStringList {
+            QStringList tabs;
+            for (const char *tab : {"apps", "app", "graph"})
+                if (find(app.window, QString("sideTab-") + tab)->property("open").toBool())
+                    tabs << tab;
+            return tabs;
+        };
+        const auto press = [&](const char *tab) { tap(app.window, QString("sideTab-") + tab); };
 
-        // 1. The shelf: App chosen; pressing App does nothing; Graph is Start blank; the Window menu row is checked.
+        // 1. An empty tab: the library is lit. This app does nothing (no app to show); This graph is Start blank.
         QTRY_VERIFY(find(app.window, "appsHome"));
-        QTRY_VERIFY(find(app.window, "appViewSwitch"));
-        QVERIFY(chosen());
-        QCOMPARE(find(app.window, "appViewSwitchApp")->property("modelData").toString(), QString("App"));
-        QVERIFY(app.commands.entry("view.toggle-app").value("checked").toBool());
+        QTRY_COMPARE(lit(), QStringList{"apps"});
+        QVERIFY(!app.commands.entry("view.toggle-app").value("checked").toBool());
         QVERIFY(!app.commands.isEnabled("view.toggle-app-inputs")); // the App view's panel: nothing to show on the shelf
-        tap(app.window, "appViewSwitchApp");
+        press("app");
         QVERIFY(rig.shelf.atHome());
-        tap(app.window, "appViewSwitchGraph");
+        QVERIFY(!find(app.window, "noAppView"));
+        press("graph");
         QTRY_VERIFY(!find(app.window, "appsHome"));
         QTRY_VERIFY(find(app.window, "canvas"));
-
-        // 4. The empty graph Start blank gave: Graph chosen; Graph does nothing; App brings the shelf back, for this tab.
-        QVERIFY(!chosen());
-        QVERIFY(!app.commands.entry("view.toggle-app").value("checked").toBool());
-        tap(app.window, "appViewSwitchGraph");
-        QVERIFY(find(app.window, "canvas"));
-        tap(app.window, "appViewSwitchApp");
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QTRY_VERIFY(chosen());
-        QVERIFY(app.commands.trigger("view.toggle-app")); // the key does what the other segment does: Start blank
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_COMPARE(lit(), QStringList{"graph"});
+        // The key flips an empty tab between its blank graph and the library, as Start blank did.
         QVERIFY(app.commands.trigger("view.toggle-app"));
         QTRY_VERIFY(find(app.window, "appsHome"));
+        QCOMPARE(lit(), QStringList{"apps"});
+        QVERIFY(app.commands.trigger("view.toggle-app"));
+        QTRY_VERIFY(!find(app.window, "appsHome"));
 
-        // 3. A plain graph with a node: Graph chosen; App opens the builder; cancelling leaves Graph chosen.
-        tap(app.window, "appViewSwitchGraph");
-        QTRY_VERIFY(find(app.window, "canvas"));
+        // 2. A plain graph with a node: This graph is lit, This app is dimmed and still works: it shows "No app yet" and opens nothing.
         app.workflows.newWorkflow();
         QVERIFY(!app.model.addNode("fugue/text-encode", 0, 0).isEmpty());
         QTRY_VERIFY(!rig.shelf.landing());
-        QVERIFY(!chosen());
-        // It says so before the click: "Make app…", not "App", which reads as a view to switch to (owner, 2026-11-26).
-        QTRY_COMPARE(find(app.window, "appViewSwitchApp")->property("modelData").toString(), QString("Make app…"));
-        tap(app.window, "appViewSwitchGraph");
-        QVERIFY(!app.model.appBuilder()->isOpen());
-        tap(app.window, "appViewSwitchApp");
+        QTRY_COMPARE(lit(), QStringList{"graph"});
+        QVERIFY(find(app.window, "sideTab-app")->property("dim").toBool());
+        press("app");
+        QTRY_VERIFY(find(app.window, "noAppView"));
+        QTRY_VERIFY(!app.canvas->isVisible());
+        QCOMPARE(lit(), QStringList{"app"});
+        QVERIFY(!app.model.appBuilder()->isOpen()); // a switch only switches
+        // Its one button is the builder, as File > Make app… is; cancelling leaves No app yet where it was.
+        tap(app.window, "noAppMake");
         QTRY_VERIFY(app.model.appBuilder()->isOpen());
         app.model.appBuilder()->cancel();
         QTRY_VERIFY(!app.model.appBuilder()->isOpen());
-        QVERIFY(!chosen());
-        QVERIFY(app.commands.trigger("view.toggle-app")); // Ctrl+Alt+A: the builder too
-        QTRY_VERIFY(app.model.appBuilder()->isOpen());
-        app.model.appBuilder()->cancel();
+        QVERIFY(find(app.window, "noAppView"));
+        QCOMPARE(lit(), QStringList{"app"});
+        // The key does what This graph does, then what This app does.
+        QVERIFY(app.commands.trigger("view.toggle-app"));
+        QTRY_VERIFY(!find(app.window, "noAppView"));
+        QTRY_VERIFY(app.canvas->isVisible());
+        QCOMPARE(lit(), QStringList{"graph"});
+        QVERIFY(app.commands.trigger("view.toggle-app"));
+        QTRY_VERIFY(find(app.window, "noAppView"));
+        QVERIFY(!app.model.appBuilder()->isOpen());
+        press("graph");
+        QTRY_VERIFY(!find(app.window, "noAppView"));
 
-        // 2. An app workflow: as before; App is chosen in the App view.
+        // 3. The library over that tab keeps it: This graph and the key come back to the graph with its node; another tab closes the library.
+        press("apps");
+        QTRY_VERIFY(find(app.window, "appsHome"));
+        QCOMPARE(lit(), QStringList{"apps"});
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        QCOMPARE(app.workflows.count(), 2);
+        press("graph");
+        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        QCOMPARE(lit(), QStringList{"graph"});
+        QVERIFY(app.commands.trigger("app.show-all")); // the key and File > All apps… are Apps
+        QTRY_VERIFY(find(app.window, "appsHome"));
+        QVERIFY(app.commands.trigger("view.toggle-app")); // from the library the key goes back to the tab
+        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QCOMPARE(lit(), QStringList{"graph"});
+        press("apps");
+        QTRY_VERIFY(find(app.window, "appsHome"));
+        app.workflows.setCurrent(0); // the tab bar: another tab is shown, and the library gives way to it
+        QTRY_VERIFY(!find(app.window, "appsHome"));
+        app.workflows.setCurrent(1);
+
+        // 4. An app workflow: This app is lit in the App view, with Results among the tools; This graph and the key flip it.
         QVERIFY(rig.shelf.choose("ready-app"));
         QTRY_VERIFY(find(app.window, "appPage"));
-        QTRY_VERIFY(chosen());
-        tap(app.window, "appViewSwitchGraph");
-        QTRY_VERIFY(find(app.window, "canvas"));
-        QVERIFY(!chosen());
+        QTRY_COMPARE(lit(), QStringList{"app"});
+        QVERIFY(find(app.window, "sideTab-results"));
+        QVERIFY(!find(app.window, "sideTab-nodes"));
+        QVERIFY(!find(app.window, "sideTab-app")->property("dim").toBool());
+        QVERIFY(app.commands.entry("view.toggle-app").value("checked").toBool());
+        press("graph");
+        QTRY_VERIFY(app.canvas->isVisible());
+        QTRY_VERIFY(!find(app.window, "appPage"));
+        QCOMPARE(lit(), QStringList{"graph"});
+        QVERIFY(find(app.window, "sideTab-nodes"));
         QVERIFY(app.commands.trigger("view.toggle-app"));
         QTRY_VERIFY(find(app.window, "appPage"));
+        // The library over the App view hides the page and shows the panels' tools again; This app brings the page back.
+        press("apps");
+        QTRY_VERIFY(find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appPage"));
+        QCOMPARE(lit(), QStringList{"apps"});
+        QVERIFY(find(app.window, "sideTab-nodes"));
+        press("app");
+        QTRY_VERIFY(find(app.window, "appPage"));
+        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QCOMPARE(lit(), QStringList{"app"});
         qDeleteAll(app.engine.rootObjects());
     }
 

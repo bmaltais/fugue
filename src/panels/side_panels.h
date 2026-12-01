@@ -48,15 +48,13 @@ class SidePanels : public QObject {
     // "left" or "right": the side of the window it sits on (the canvas never mirrors, so neither does this).
     Q_PROPERTY(QString dock READ dock WRITE setDock NOTIFY dockChanged)
     // One map per row of the bar that shows now, in table order: tab, kind ("panel", "action" #192 or "view"), group (0 to 3), edge
-    // ("top" or "bottom": Settings alone is at the foot), name (the tooltip's head, translated), word (the short label under the icon,
+    // ("top" or "bottom": Settings alone is at the foot), name (translated), tip (the tooltip's head: the name, or why a dimmed row is), word (the short label under the icon,
     // also its accessible name), glyph, command, keys (the command's, as bound now), open (the open panel, or the lit view; false for an
     // action), enabled, dim (shown faded: This app on a plain graph still works) and corner (This app: it has the corner list).
     Q_PROPERTY(QVariantList panels READ panels NOTIFY rowsChanged)
     // The lit view: "library", "app", "graph", or "" (no area shows the Graph). `page`: the App page is the body, so the tools are Results.
     Q_PROPERTY(QString view READ view NOTIFY rowsChanged)
     Q_PROPERTY(bool page READ page NOTIFY rowsChanged)
-    // The corner list of This app (a CommandMenu's rows): Make an app… or Edit app…, Export for sharing…, Open in its own window.
-    Q_PROPERTY(QVariantList corner READ corner NOTIFY rowsChanged)
     // No area shows the Graph (Main.qml tells: the areas are the window's): neither This graph nor This app is lit then.
     Q_PROPERTY(bool graphHidden READ graphHidden WRITE setGraphHidden NOTIFY rowsChanged)
     // The strip's own place in the registry (id "side-tabs"): shown, but focus mode hides it.
@@ -85,7 +83,8 @@ public:
     QVariantList panels() const;
     QString view() const { return viewName(litView(m_facts)); }
     bool page() const { return pageShown(m_facts); }
-    QVariantList corner() const;
+    // The corner list of This app, as a CommandMenu's rows now: Make app… or Edit app…, Export for sharing…, Open in its own window.
+    Q_INVOKABLE QVariantList corner() const;
     bool graphHidden() const { return m_facts.graphHidden; }
     void setGraphHidden(bool hidden);
     // What the window shows now (bindLeftBar keeps it); the rows follow.

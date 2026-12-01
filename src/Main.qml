@@ -50,9 +50,12 @@ ApplicationWindow {
     // The shown workflow has an app block (#385), and the window shows it as the App view.
     readonly property bool appIsApp: App.appView ? App.appView.isApp : false
     // One area only: with several, the areas are the window's body and an area whose view type is App shows it (apps/AppArea.qml, #450).
-    readonly property bool appShown: (App.appView ? App.appView.shown : false) && !areaHost
-    // Nothing is open and the person has not asked for a blank graph: the apps shelf is the body (#388).
-    readonly property bool homeShown: (App.appShelf ? App.appShelf.atHome : false) && !appShown && !areaHost
+    // The library covers the tab it keeps, so the App page is not the body then.
+    readonly property bool appShown: (App.appView ? App.appView.shown : false) && !areaHost && !homeShown
+    // The apps shelf is the body (#388): nothing is open and the person has not asked for a blank graph, or Apps in the left bar was pressed.
+    readonly property bool homeShown: (App.appShelf ? App.appShelf.libraryShown : false) && !areaHost
+    // This app was pressed on a plain graph: "No app yet", with one button, is the body.
+    readonly property bool noAppShown: (App.appView ? App.appView.noApp : false) && !homeShown && !areaHost
 
     HelperNotice { id: helperNotice }
     // The width, place and delay of every tooltip in the window (canvas/ToolTipStyle.qml).
@@ -188,7 +191,7 @@ ApplicationWindow {
                 Layout.leftMargin: win.bodyMargin("left") + win.cardHalf
                 Layout.rightMargin: win.bodyMargin("right") + win.cardHalf
                 Layout.topMargin: active ? win.cardHalf : 0
-                active: !win.areaHost && !win.focusMode && !win.appShown && !win.homeShown && App.workspace !== null
+                active: !win.areaHost && !win.focusMode && !win.appShown && !win.homeShown && !win.noAppShown && App.workspace !== null
                 sourceComponent: AreaHeader {
                     areaId: App.workspace.graphArea
                     viewType: "graph"
@@ -198,7 +201,7 @@ ApplicationWindow {
             FugueCanvas {
                 id: fugueCanvas
                 objectName: "canvas"
-                visible: !win.appShown && !win.homeShown && !win.graphHidden
+                visible: !win.appShown && !win.homeShown && !win.noAppShown && !win.graphHidden
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 // The side panel (#56) takes its width from the canvas, on the side it docks.
@@ -248,7 +251,7 @@ ApplicationWindow {
             y: mainLayout.y + win.cardTop
             width: fugueCanvas.width
             height: win.cardBottom - win.cardTop
-            shown: !win.areaHost && !win.appShown && !win.homeShown
+            shown: !win.areaHost && !win.appShown && !win.homeShown && !win.noAppShown
         }
 
         // The file pickers, the save and trust and recovery questions, the drop area.
@@ -312,6 +315,26 @@ ApplicationWindow {
             Layout.rightMargin: win.bodyMargin("right")
         }
     }
+    // "No app yet" in the same place (apps/NoAppView.qml), for the same reason.
+    property Item noAppItem: null
+    Component {
+        id: noAppComponent
+        NoAppView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.leftMargin: win.bodyMargin("left")
+            Layout.rightMargin: win.bodyMargin("right")
+        }
+    }
+    function syncNoApp() {
+        if (noAppShown && !noAppItem) {
+            noAppItem = noAppComponent.createObject(mainLayout) as Item
+        } else if (!noAppShown && noAppItem) {
+            noAppItem.destroy()
+            noAppItem = null
+        }
+    }
+    onNoAppShownChanged: syncNoApp()
     function syncApp() {
         const page = appShown
         if (page && !appPageItem) {
@@ -589,6 +612,7 @@ ApplicationWindow {
         syncGraphContext()
         syncApp()
         syncHome()
+        syncNoApp()
     }
     Connections {
         target: App.runBar
@@ -677,10 +701,11 @@ ApplicationWindow {
     }
     // The tab strip (#159) on the left edge under the bars: made while the registry shows it
     // (focus mode hides it), and not at all in a window without side panels.
-    // The App view has its own rail, so the strip and its panels are not shown there (they come back in the graph).
-    readonly property bool sidePanelsVisible: sidePanelsWanted && !appShown
+    // The bar is the same in the graph, the library and the App view; the App page (and No app yet) have no panels beside them: the bar's
+    // tools are Results there, and the open panel comes back with the graph (App.sidePanels.page, apps/window_view.h).
+    readonly property bool sidePanelsVisible: sidePanelsWanted && !App.sidePanels.page
     onSidePanelsVisibleChanged: syncSidePanel()
-    readonly property bool stripWanted: sidePanelsVisible && win.chromeIsShown("side-tabs")
+    readonly property bool stripWanted: sidePanelsWanted && win.chromeIsShown("side-tabs")
     readonly property real stripWidth: stripWanted && stripLoader.item ? (stripLoader.item as Item).width : 0
     // The most of the window the panel may take: the canvas keeps at least 160px.
     readonly property real sidePanelWidth: Math.max(0, Math.min(App.sidePanels ? App.sidePanels.width : 0, windowRoot.width - stripWidth - 160))
@@ -689,9 +714,11 @@ ApplicationWindow {
     readonly property bool sidePanelsWanted: App.sidePanels !== null && App.nodeLibrary !== null && App.recentFiles !== null && App.modelBrowser !== null
     // The width the body gives up on `side` ("left" or "right") to the strip and the panel, which keep the window's sides. The layout
     // mirrors its margins in a right-to-left window, so each is asked for on the side it will be drawn on.
+    // The bar is at the start edge: the left, the right in a right-to-left window (the left bar mirrors; the canvas and the panels' docks do not).
     function bodyMargin(side) {
         const drawn = !rightToLeft ? side : side === "left" ? "right" : "left"
-        return (drawn === "left" ? stripWidth : 0) + (sidePanelItem && App.sidePanels.dock === drawn ? sidePanelWidth : 0)
+        const stripSide = rightToLeft ? "right" : "left"
+        return (drawn === stripSide ? stripWidth : 0) + (sidePanelItem && App.sidePanels.dock === drawn ? sidePanelWidth : 0)
     }
     function syncSidePanel() {
         const tab = sidePanelsVisible ? App.sidePanels.tab : ""
@@ -728,6 +755,7 @@ ApplicationWindow {
         id: stripLoader
         parent: windowRoot
         active: win.stripWanted
+        x: win.rightToLeft ? windowRoot.width - width : 0
         y: mainLayout.y + win.cardTop
         height: win.cardBottom - win.cardTop
         sourceComponent: SideTabStrip {
@@ -737,6 +765,13 @@ ApplicationWindow {
             onActionRequested: command => App.commands.trigger(command)
         }
         onLoaded: (item as Item).height = Qt.binding(() => stripLoader.height)
+    }
+    // No area shows the Graph: neither This graph nor This app is lit then (the areas are the window's; the bar's rows follow).
+    Binding {
+        when: App.sidePanels !== null
+        target: App.sidePanels
+        property: "graphHidden"
+        value: win.graphHidden
     }
     Connections {
         target: App.sidePanels
@@ -757,7 +792,7 @@ ApplicationWindow {
             width: win.sidePanelWidth
             minWidth: App.sidePanels.minWidth
             maxWidth: App.sidePanels.maxWidth
-            x: dock === "right" ? windowRoot.width - width : win.stripWidth
+            x: dock === "right" ? windowRoot.width - width - (win.rightToLeft ? win.stripWidth : 0) : (win.rightToLeft ? 0 : win.stripWidth)
             y: mainLayout.y + win.cardTop
             height: win.cardBottom - win.cardTop
             gap: win.cardHalf

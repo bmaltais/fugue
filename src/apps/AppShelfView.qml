@@ -64,7 +64,7 @@ KitPanel {
                 glyph: "workflow"
                 text: qsTr("Start blank")
                 tip: qsTr("An empty graph, to build a workflow from nothing")
-                onTapped: App.appShelf.dismiss()
+                onTapped: App.commands.trigger("view.show-graph")
             }
         }
 

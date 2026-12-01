@@ -28,6 +28,13 @@ Item {
         function onTemplateCardsChanged() { App.appShelf.refresh() }
     }
 
+    // Escape goes back to the tab the library covers; the shelf a window starts with has nothing to go back to (Start blank is its button).
+    Keys.onEscapePressed: event => {
+        if (App.appShelf.atHome)
+            event.accepted = false
+        else
+            App.commands.trigger("view.toggle-app")
+    }
     AppShelfView {
         id: view
         anchors { fill: parent; margins: home.gap }

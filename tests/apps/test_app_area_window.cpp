@@ -108,6 +108,7 @@ struct Rig {
         runs.registerCommands(app.commands);
         app.runs = &runs;
         bindAppView(view, app.workflows, app.model, service, app.commands, runs);
+        bindLeftBar(&app.sidePanels, shelf, view, app.workflows, nullptr, app.commands);
         app.appView = &view;
     }
 };
@@ -158,7 +159,7 @@ private slots:
         QTRY_VERIFY(find(app.window, "appPage"));
         QVERIFY(!find(app.window, "appArea")); // no area made it: the window's one area is the tab mode
         QVERIFY(rig.view.shown());
-        QVERIFY(find(app.window, "appViewSwitch"));
+        QVERIFY(find(app.window, "sideTab-app")->property("open").toBool());
         QVERIFY(app.warnings.isEmpty());
         qDeleteAll(app.engine.rootObjects());
     }
@@ -180,7 +181,7 @@ private slots:
         QTest::qWait(80);
         QVERIFY(sceneRect(find(app.window, "appArea")).left() >= sceneRect(find(app.window, "canvas")).right() - 1);
         QCOMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("Restyle"));
-        QVERIFY(find(app.window, "appViewSwitch"));
+        QVERIFY(find(app.window, "sideTab-nodes")); // a split window keeps the panels' tools: the page is not its whole body
 
         // A press in the graph's area makes it active: the App view is not what the keys and the run act on there.
         app.workspace.setActive(1);
@@ -198,10 +199,10 @@ private slots:
         QTRY_COMPARE(app.workspace.viewOf(2), QString("app"));
         QCOMPARE(app.workspace.viewOf(1), QString("graph"));
 
-        // The App|Graph switch is the same command.
-        tapSwitch(app, "appViewSwitchGraph");
+        // This graph and This app in the left bar do the same trade.
+        tapSwitch(app, "sideTab-graph");
         QTRY_COMPARE(app.workspace.viewOf(2), QString("graph"));
-        tapSwitch(app, "appViewSwitchApp");
+        tapSwitch(app, "sideTab-app");
         QTRY_COMPARE(app.workspace.viewOf(2), QString("app"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         qDeleteAll(app.engine.rootObjects());
@@ -289,12 +290,10 @@ private slots:
         QVERIFY(app.commands.trigger("view.toggle-app"));
         QTRY_COMPARE(app.workspace.viewOf(2), QString("app"));
         QTRY_VERIFY(find(app.window, "appPage"));
-        // The rail's Graph item is the same toggle, from the App's area.
+        // The bar's This graph is the same trade, from the App's area.
         app.workspace.setActive(2);
         QTest::qWait(100);
-        QQuickItem *rail = find(app.window, "appOpenInGraph");
-        QVERIFY(rail);
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(rail));
+        tapSwitch(app, "sideTab-graph");
         QTRY_COMPARE(app.workspace.viewOf(2), QString("graph"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         qDeleteAll(app.engine.rootObjects());
@@ -310,7 +309,7 @@ private slots:
         QTRY_VERIFY(find(app.window, "appAreaNote"));
         QTRY_VERIFY(!find(app.window, "appPage"));
         QVERIFY(!rig.view.shown());
-        QVERIFY(find(app.window, "appViewSwitch")); // always shown (App | Graph, owner 2026-11-25)
+        QVERIFY(find(app.window, "sideTab-app")); // always in the bar
         app.workflows.setCurrent(0);
         QTRY_VERIFY(find(app.window, "appPage"));
         QVERIFY(!find(app.window, "appAreaNote"));

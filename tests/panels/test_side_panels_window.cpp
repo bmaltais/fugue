@@ -123,23 +123,24 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // The tab strip (#159): an icon per registered panel on the left edge, always there.
-    void theStripHasATabPerPanelAndIsThereWithNothingOpen() {
+    // The left bar (#159, 2026-12-01): a row per registered panel, action and view at the start edge, always there, 66px wide.
+    void theStripHasARowPerPanelAndIsThereWithNothingOpen() {
         App app(load(small));
         QVERIFY(app.open());
         QQuickItem *strip = named(app, "sideTabStrip");
         QVERIFY(strip);
         QCOMPARE(strip->x(), 0.0);
+        QCOMPARE(strip->width(), 66.0);
         QCOMPARE(app.canvas->x(), strip->width()); // the canvas starts at the strip's edge
         const QVariantList panels = app.sidePanels.panels();
-        QVERIFY(!panels.isEmpty());
+        QCOMPARE(panels.size(), 8);
         for (const QVariant &panel : panels) {
             QQuickItem *tab = named(app, "sideTab-" + panel.toMap().value("tab").toString());
+            QQuickItem *button = tab;
             QVERIFY(tab);
-            // The floors: a 36px hit area, a 28px glyph box.
-            QVERIFY(tab->width() >= 36);
-            QVERIFY(tab->height() >= 36);
-            QVERIFY(tab->activeFocusOnTab());
+            QVERIFY(button->width() >= 36); // the floors: a hit area of 36px or more
+            QVERIFY(button->height() >= 36);
+            QVERIFY(button->activeFocusOnTab());
             QVERIFY(tab->mapToItem(strip, QPointF(0, 0)).x() >= 0);
         }
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
@@ -186,41 +187,50 @@ private slots:
         App app(load(small));
         QVERIFY(app.open());
         QQuickItem *tab = named(app, "sideTab-workflows");
-        tab->forceActiveFocus(Qt::TabFocusReason);
-        QVERIFY(tab->hasActiveFocus());
+        QQuickItem *button = tab;
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(button->hasActiveFocus());
         app.key(Qt::Key_Return);
         QTRY_VERIFY(named(app, "workflowsPanel"));
-        tab->forceActiveFocus(Qt::TabFocusReason);
+        button->forceActiveFocus(Qt::TabFocusReason);
         app.key(Qt::Key_Space);
         QTRY_VERIFY(!named(app, "sidePanel"));
-        // It carries its name for the screen reader, and its tooltip names the key.
+        // Its tooltip names the key.
         QCOMPARE(tab->property("tip").toString(), QString("Workflows (W)"));
     }
 
-    // The Templates action tab (#192): directly under the Workflows tab, it runs its command and
-    // is never a checked panel; a click, Enter and Space all open the dialog.
+    // The Templates action tab (#192): second of the first group, under Apps and above the line; it runs its command and is never a
+    // checked panel; a click, Enter and Space all open the dialog.
     void theTemplatesActionTabOpensTheDialogAndIsNeverChecked() {
         App app(load(small));
         QVERIFY(app.open());
         QQuickItem *strip = named(app, "sideTabStrip");
         QQuickItem *tab = named(app, "sideTab-templates");
-        QVERIFY(strip && tab);
-        QVERIFY(tab->isVisible());
-        QVERIFY(tab->width() >= 36 && tab->height() >= 36);
-        QVERIFY(tab->activeFocusOnTab());
-        // Directly under the Workflows tab (touching, as the panel tabs do), above the strip's rule.
-        const qreal templatesTop = tab->mapToItem(strip, QPointF(0, 0)).y();
-        const QQuickItem *workflows = named(app, "sideTab-workflows");
-        QCOMPARE(templatesTop, workflows->mapToItem(strip, QPointF(0, 0)).y() + workflows->height());
-        QVERIFY(templatesTop + tab->height() <= named(app, "sideTabActionsRule")->mapToItem(strip, QPointF(0, 0)).y());
+        QQuickItem *button = tab;
+        QVERIFY(strip && tab && button);
+        QVERIFY(button->isVisible());
+        QVERIFY(button->width() >= 36 && button->height() >= 36);
+        QVERIFY(button->activeFocusOnTab());
+        // Directly under Apps (touching), with the line between its group and This app's after it.
+        const QQuickItem *apps = named(app, "sideTab-apps");
+        QCOMPARE(tab->mapToItem(strip, QPointF(0, 0)).y(), apps->mapToItem(strip, QPointF(0, 0)).y() + apps->height());
+        // A line between its group and This app's, and one between This graph's and the tools'.
+        QVector<qreal> lines;
+        for (QQuickItem *line : strip->childItems())
+            if (line->objectName() == "sideTabDivider")
+                lines << line->mapToItem(strip, QPointF(0, 0)).y();
+        std::sort(lines.begin(), lines.end());
+        QCOMPARE(lines.size(), 2);
+        QVERIFY(lines[0] >= tab->mapToItem(strip, QPointF(0, 0)).y() + tab->height());
+        QVERIFY(lines[0] < named(app, "sideTab-app")->mapToItem(strip, QPointF(0, 0)).y());
         const QVariantList list = app.sidePanels.panels();
         QVERIFY(!tab->property("open").toBool());
-        QVERIFY(tab->property("isAction").toBool());
         // The tooltip names the command's key, when it has one, as the other tabs do.
         const QStringList keys = app.commands.entry("file.templates").value("keys").toStringList();
-        const QString name = list.at(3).toMap().value("name").toString();
+        const QString name = list.at(1).toMap().value("name").toString();
+        QCOMPARE(list.at(1).toMap().value("kind").toString(), QString("action"));
         QCOMPARE(tab->property("tip").toString(), keys.isEmpty() ? name : QString("%1 (%2)").arg(name, keys.first()));
-        QCOMPARE(name, QString("Templates"));
+        QCOMPARE(name, QString("Templates: start from one"));
 
         const auto dialog = [&app]() { return app.window->findChild<QObject *>("templatesDialog"); };
         const auto isOpen = [&]() { return dialog() && dialog()->property("opened").toBool(); };
@@ -228,17 +238,17 @@ private slots:
             QMetaObject::invokeMethod(dialog(), "close");
             QTRY_VERIFY(!isOpen());
         };
-        click(app, tab);
+        click(app, button);
         QTRY_VERIFY(isOpen());
         QVERIFY(!tab->property("open").toBool());
         QCOMPARE(app.sidePanels.tab(), QString()); // no panel opened
         close();
-        tab->forceActiveFocus(Qt::TabFocusReason);
-        QVERIFY(tab->hasActiveFocus());
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(button->hasActiveFocus());
         app.key(Qt::Key_Return);
         QTRY_VERIFY(isOpen());
         close();
-        tab->forceActiveFocus(Qt::TabFocusReason);
+        button->forceActiveFocus(Qt::TabFocusReason);
         app.key(Qt::Key_Space);
         QTRY_VERIFY(isOpen());
         close();
@@ -248,31 +258,26 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // The Settings action tab: the lower end of the strip past the hairline, running app.settings
-    // (Ctrl+,); never open or checked; the tooltip shows the key.
+    // The Settings action tab: the foot of the strip, alone, running app.settings (Ctrl+,); never open or checked; the tooltip shows the key.
     void theSettingsActionTabOpensSettingsAtTheLowerEnd() {
         App app(load(small));
         QVERIFY(app.open());
         QQuickItem *strip = named(app, "sideTabStrip");
         QQuickItem *tab = named(app, "sideTab-settings");
-        QQuickItem *rule = named(app, "sideTabActionsRule");
-        QVERIFY(strip && tab && rule);
-        QVERIFY(tab->width() >= 36 && tab->height() >= 36);
-        QVERIFY(tab->activeFocusOnTab());
-        QVERIFY(tab->property("isAction").toBool());
+        QQuickItem *button = tab;
+        QVERIFY(strip && tab && button);
+        QVERIFY(button->width() >= 36 && button->height() >= 36);
+        QVERIFY(button->activeFocusOnTab());
         QVERIFY(!tab->property("open").toBool());
-        // The rule is only there for the bottom group: past the top tabs, above Settings, which ends the strip.
-        QVERIFY(rule->isVisible());
-        const QQuickItem *templates = named(app, "sideTab-templates");
-        const qreal ruleY = rule->mapToItem(strip, QPointF(0, 0)).y();
+        const QQuickItem *workflows = named(app, "sideTab-workflows");
         const qreal tabY = tab->mapToItem(strip, QPointF(0, 0)).y();
-        QVERIFY(ruleY >= templates->mapToItem(strip, QPointF(0, 0)).y() + templates->height());
-        QVERIFY(tabY > ruleY);
+        QVERIFY(tabY >= workflows->mapToItem(strip, QPointF(0, 0)).y() + workflows->height());
         QVERIFY(tabY + tab->height() <= strip->height());
+        QVERIFY(tabY + tab->height() > strip->height() - 8); // at the foot
         QCOMPARE(tab->property("tip").toString(), QString("Settings (Ctrl+,)"));
         const auto panel = [&app]() { return app.window->findChild<QObject *>("settingsPanel"); };
         const auto isOpen = [&]() { return panel() && panel()->property("opened").toBool(); };
-        click(app, tab);
+        click(app, button);
         QTRY_VERIFY(isOpen());
         QVERIFY(!tab->property("open").toBool());
         QCOMPARE(app.sidePanels.tab(), QString());
@@ -284,22 +289,21 @@ private slots:
         app.sidePanels.setTab("nodes");
         app.sidePanels.setWidth(600);
         QVERIFY(app.open());
-        app.window->resize(420, 500);
-        QTRY_COMPARE(app.window->width(), 420);
+        app.window->resize(640, 460); // the window's least size
+        QTRY_COMPARE(app.window->width(), 640);
         QQuickItem *strip = named(app, "sideTabStrip");
         QVERIFY(strip);
         QTRY_VERIFY(app.canvas->width() >= 160 - 1); // the canvas is never squeezed out by the panel
-        QVERIFY(named(app, "sideTab-nodes")->height() >= 36);
-        // The action tabs stay inside a short strip: Templates under Workflows, Settings at the bottom.
-        app.window->resize(420, 300);
-        QTRY_COMPARE(app.window->height(), 300);
-        QQuickItem *templates = named(app, "sideTab-templates");
-        QVERIFY(templates->height() >= 36);
-        QTRY_VERIFY(templates->mapToItem(strip, QPointF(0, 0)).y() + templates->height() <= strip->height());
-        QTRY_VERIFY(templates->mapToItem(strip, QPointF(0, 0)).y() >= named(app, "sideTab-workflows")->mapToItem(strip, QPointF(0, 0)).y() + 36);
-        QQuickItem *settings = named(app, "sideTab-settings");
-        QTRY_VERIFY(settings->mapToItem(strip, QPointF(0, 0)).y() + settings->height() <= strip->height());
-        QTRY_VERIFY(settings->mapToItem(strip, QPointF(0, 0)).y() >= templates->mapToItem(strip, QPointF(0, 0)).y() + 36);
+        // Every row stays inside the strip, 44px or more tall, in order, with Settings at the foot.
+        QQuickItem *previous = nullptr;
+        for (const QVariant &row : app.sidePanels.panels()) {
+            QQuickItem *tab = named(app, "sideTab-" + row.toMap().value("tab").toString());
+            QTRY_VERIFY(tab->mapToItem(strip, QPointF(0, 0)).y() + tab->height() <= strip->height());
+            QVERIFY(tab->height() >= 43.9);
+            if (previous)
+                QVERIFY(tab->mapToItem(strip, QPointF(0, 0)).y() >= previous->mapToItem(strip, QPointF(0, 0)).y() + previous->height() - 0.5);
+            previous = tab;
+        }
         app.commands.run("view.focus-mode");
         QTRY_VERIFY(!named(app, "sideTabStrip"));
         QTRY_COMPARE(app.canvas->x(), 0.0);
@@ -884,7 +888,8 @@ private slots:
 
     static int SidePanelsMin() { return fugue::SidePanels::kMinWidth; }
 
-    void theCanvasGivesUpTheSideItDocksOnRightToLeftToo() {
+    // Right to left: the bar mirrors to the right edge (it is the start edge); a panel docks where it was told, the canvas never mirrors.
+    void theBarMirrorsAndTheCanvasGivesUpTheSideItDocksOnRightToLeftToo() {
         {
             App app(load(small));
             app.sidePanels.setTab("nodes");
@@ -892,15 +897,17 @@ private slots:
             QVERIFY(app.open());
             QVERIFY(app.window->property("rightToLeft").toBool());
             const qreal panel = app.sidePanels.width();
+            const qreal strip = stripWidth(app);
             QVERIFY(named(app, "sidePanel"));
-            // The panel is on the left, so the canvas starts at its edge: the canvas never mirrors.
-            QCOMPARE(named(app, "sidePanel")->x(), stripWidth(app));
-            QCOMPARE(app.canvas->x(), stripWidth(app) + panel);
-            QCOMPARE(app.canvas->width(), app.window->width() - stripWidth(app) - panel);
+            QTRY_COMPARE(named(app, "sideTabStrip")->mapToItem(app.window->contentItem(), QPointF(0, 0)).x(), app.window->width() - strip);
+            // The panel is docked on the left, so the canvas starts at its edge and ends at the bar.
+            QCOMPARE(named(app, "sidePanel")->x(), 0.0);
+            QCOMPARE(app.canvas->x(), panel);
+            QCOMPARE(app.canvas->width(), app.window->width() - strip - panel);
             app.sidePanels.setDock("right");
-            QTRY_COMPARE(app.canvas->x(), stripWidth(app));
-            QCOMPARE(app.canvas->width(), app.window->width() - stripWidth(app) - panel);
-            QCOMPARE(named(app, "sidePanel")->x(), app.window->width() - panel);
+            QTRY_COMPARE(app.canvas->x(), 0.0);
+            QCOMPARE(app.canvas->width(), app.window->width() - strip - panel);
+            QCOMPARE(named(app, "sidePanel")->x(), app.window->width() - strip - panel);
         }
         QGuiApplication::setLayoutDirection(Qt::LeftToRight);
     }

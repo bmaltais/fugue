@@ -12,9 +12,9 @@ import "../workspace"
 // and behaviour only, from its docs and screenshots) and the look of the Drift kit (docs/canvas-look.md, epic #456). AppView
 // (apps/app_view.h) holds all the logic; this draws it. Three rounded cards sit on the window's background, 2u apart:
 //
-//   rail    at the start edge (AppRail): Apps (all apps, to pick another: first, the way back to the list), Results and Graph
-//           (Open in Graph, the one way out to the nodes; not in an app's own window, `standalone`, whose quiet way out is
-//           Open in Fugue in the panel's header)
+//   rail    only in an app's own window (`standalone`, AppRail): Apps, to pick another app, and Results; its quiet way out to the nodes is
+//           Open in Fugue in the panel's header. In the full window the left bar (panels/SideTabStrip.qml) has Results, This app and
+//           This graph (the way out to the nodes) and Apps
 //   stage   wide, next to the rail (AppStage): the result with zoom and pan, its toolbar, the size line and the takes
 //   panel   at the end, about a quarter of the window (80u to 40%) until a person drags its border (then that width, kept between
 //           runs: App.sidePanels.appWidth); dragged under half its least width, or its hero's hide button, or Window > App inputs, it
@@ -123,8 +123,12 @@ Rectangle {
     // Main.qml, so the page opens it here.
     Connections {
         target: App.commands
-        enabled: page.standalone
-        function onWindowRequested(id) { if (id === "app.show-all") page.showApps() }
+        function onWindowRequested(id) {
+            if (id === "app.results")
+                library.open() // Results in the left bar
+            else if (id === "app.show-all" && page.standalone)
+                page.showApps()
+        }
     }
     function showApps() {
         if (!appsDialog)
@@ -146,13 +150,16 @@ Rectangle {
         anchors { fill: parent; margins: page.gap }
         spacing: page.gap
 
-        AppRail {
+        // The app's own window has no left bar, so its page keeps a slim rail (Apps, to pick another app, and Results). In the full window the
+        // left bar has Results and Apps, and this rail is not made.
+        Loader {
+            active: page.standalone
             Layout.fillHeight: true
-            look: page.look
-            standalone: page.standalone
-            onAppsRequested: page.standalone ? page.showApps() : App.commands.trigger("app.show-all")
-            onResultsRequested: library.open()
-            onGraphRequested: App.commands.trigger("view.toggle-app")
+            sourceComponent: AppRail {
+                look: page.look
+                onAppsRequested: page.showApps()
+                onResultsRequested: library.open()
+            }
         }
 
         // The stage card: the result well and its controls inside.

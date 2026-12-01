@@ -258,7 +258,13 @@ private slots:
         QVERIFY(rowOf(panels.panels(), "graph").value("enabled").toBool()); // Start blank
     }
     void theCornerListOfThisAppMakesOrEditsAndAlwaysExportsAndOpensItsOwnWindow() {
+        CommandRegistry commands;
+        registerDefaultCommands(commands);
+        registerMenuCommands(commands);
+        for (const char *id : {"app.make", "app.edit", "file.export-share", "app.open-own-window"})
+            commands.setHandler(id, [] {}); // the window's and the launcher's, here only built
         SidePanels panels({});
+        panels.registerCommands(commands);
         const auto commandsOf = [&panels] {
             QStringList ids;
             for (const QVariant &row : panels.corner())

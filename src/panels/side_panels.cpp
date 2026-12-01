@@ -34,6 +34,7 @@ struct Panel {
     const char *name;       // the tooltip's head
     const char *word;       // under the icon, and the accessible name
     View view;              // a `view` row's
+    const char *dimName = nullptr; // the tooltip's head while the row is dimmed (it says why)
 };
 constexpr Panel panelTable[] = {
     {Kind::View, Group::Start, Where::Always, "apps", "", "app.show-all", nullptr, "layout-grid",
@@ -41,7 +42,8 @@ constexpr Panel panelTable[] = {
     {Kind::Action, Group::Start, Where::Always, "templates", "", "file.templates", nullptr, "layout-template",
      QT_TRANSLATE_NOOP("Panel", "Templates: start from one"), QT_TRANSLATE_NOOP("Panel", "Templates"), View::None},
     {Kind::View, Group::This, Where::Always, "app", "", "view.show-app", "view.toggle-app", "app-window",
-     QT_TRANSLATE_NOOP("Panel", "This app: this workflow as a form"), QT_TRANSLATE_NOOP("Panel", "This app"), View::App},
+     QT_TRANSLATE_NOOP("Panel", "This app: this workflow as a form"), QT_TRANSLATE_NOOP("Panel", "This app"), View::App,
+     QT_TRANSLATE_NOOP("Panel", "This app: none yet. Press to make one")},
     {Kind::View, Group::This, Where::Always, "graph", "", "view.show-graph", "view.toggle-app", "waypoints",
      QT_TRANSLATE_NOOP("Panel", "This graph: this workflow's nodes"), QT_TRANSLATE_NOOP("Panel", "This graph"), View::Graph},
     {Kind::Panel, Group::Tools, Where::Body, "nodes", "node-library", "panel.nodes", nullptr, "boxes",
@@ -51,7 +53,7 @@ constexpr Panel panelTable[] = {
     {Kind::Panel, Group::Tools, Where::Body, "workflows", "workflows-panel", "panel.workflows", nullptr, "workflow",
      QT_TRANSLATE_NOOP("Panel", "Workflows"), QT_TRANSLATE_NOOP("Panel", "Workflows"), View::None},
     {Kind::Action, Group::Tools, Where::Page, "results", "", "app.results", nullptr, "history",
-     QT_TRANSLATE_NOOP("Panel", "Results and pictures"), QT_TRANSLATE_NOOP("Panel", "Results"), View::None},
+     QT_TRANSLATE_NOOP("Panel", "Results and pictures"), QT_TRANSLATE_NOOP("Panel", "Results"), View::None, QT_TRANSLATE_NOOP("Panel", "Results: no app yet")},
     {Kind::Action, Group::Foot, Where::Always, "settings", "", "app.settings", nullptr, "settings",
      QT_TRANSLATE_NOOP("Panel", "Settings"), QT_TRANSLATE_NOOP("Panel", "Settings"), View::None},
 };
@@ -134,6 +136,7 @@ QVariantList SidePanels::panels() const {
             {"group", int(panel.group)},
             {"edge", QString::fromLatin1(panel.group == Group::Foot ? "bottom" : "top")},
             {"name", QCoreApplication::translate("Panel", panel.name)},
+            {"tip", QCoreApplication::translate("Panel", (dim && panel.dimName) ? panel.dimName : panel.name)},
             {"word", QCoreApplication::translate("Panel", panel.word)},
             {"glyph", QString::fromLatin1(panel.glyph)},
             {"command", command},
@@ -148,8 +151,7 @@ QVariantList SidePanels::panels() const {
 }
 
 QVariantList SidePanels::corner() const {
-    const auto row = [](const char *command) { return QVariantMap{{"command", QString::fromLatin1(command)}}; };
-    return {row(m_facts.isApp ? "app.edit" : "app.make"), row("file.export-share"), row("app.open-own-window")};
+    return m_commands ? m_commands->menu(m_facts.isApp ? QStringLiteral("app-corner-edit") : QStringLiteral("app-corner")) : QVariantList();
 }
 
 void SidePanels::setFacts(ViewFacts facts) {

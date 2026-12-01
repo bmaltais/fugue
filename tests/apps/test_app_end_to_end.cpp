@@ -119,7 +119,7 @@ private slots:
         QCOMPARE(started.first().document.graph.nodes.value("up").inputs.value("scale").toJson().toDouble(), 3.0); // the run's copy
 
         // Open in Graph: the same workflow as a graph. The form's value belongs to the run's copy (spec 4.9): the file keeps its own 2.
-        tap(app.window, find(app.window, "appOpenInGraph"));
+        view.openInGraph();
         QTRY_VERIFY(find(app.window, "canvas"));
         QTRY_VERIFY(!find(app.window, "appPage"));
         QCOMPARE(app.model.document().graph.nodes.value("up").inputs.value("scale").toJson().toDouble(), 2.0);

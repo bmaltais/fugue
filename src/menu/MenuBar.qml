@@ -4,7 +4,6 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 import "../kit"
-import "../apps"
 import "../workflow"
 
 // The window bar (#50, #262; Blender's top bar): the window's own menus, File, Edit, Run, Window and Help, built from
@@ -25,8 +24,6 @@ Rectangle {
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
     // Off while View > Bars and panels has the workflow tabs hidden (#129).
     property bool tabsAllowed: true
-    // False while the window has several areas: the App view is not shown then, so the App | Graph switch has nothing to switch.
-    property bool appSwitchAllowed: true
 
     // The top menus; read again when the language changes.
     property var tree: App.commands.menu("bar")
@@ -279,38 +276,9 @@ Rectangle {
         allowed: bar.tabsAllowed
         anchors.left: bar.narrow ? hamburger.right : titles.right
         anchors.leftMargin: 2 * bar.u
-        anchors.right: bar.appSwitch ? bar.appSwitch.left : chipLoader.left
+        anchors.right: chipLoader.left
         anchors.rightMargin: 2 * bar.u
         height: parent.height - 1
-    }
-
-    // The App | Graph switch (#397): always shown, in every state (only focus mode or a hidden bar removes it), 2u from the project chip,
-    // and the tabs end 2u before it. Made once the bar is (the window keeps few items: test_area_window).
-    property Item appSwitch: null
-    // A bar narrower than 56u has no room for it beside the menu button and the close button (it would cover them): then it waits.
-    readonly property bool appSwitchWanted: appSwitchAllowed && width >= 56 * u
-    function syncAppSwitch() {
-        if (appSwitchWanted && !appSwitch) {
-            appSwitch = appSwitchComponent.createObject(bar) as Item
-        } else if (!appSwitchWanted && appSwitch) {
-            appSwitch.destroy()
-            appSwitch = null
-        }
-    }
-    onAppSwitchWantedChanged: syncAppSwitch()
-    Component.onCompleted: syncAppSwitch()
-    Component {
-        id: appSwitchComponent
-        AppViewSwitch {
-            look: bar.look
-            appShown: App.appView !== null && App.appView.shown
-            atHome: App.appShelf !== null && App.appShelf.atHome
-            graphHidden: App.workspace !== null && App.workspace.count > 0 && App.workspace.graphArea === 0
-            plainGraph: App.appView !== null && !App.appView.isApp && !(App.appShelf !== null && App.appShelf.landing)
-            anchors.right: chipLoader.left
-            anchors.rightMargin: 2 * bar.u
-            anchors.verticalCenter: parent.verticalCenter
-        }
     }
 
     // The project chip (spec 1.4.2): which project this window is in, at the bar's far end; a press opens the

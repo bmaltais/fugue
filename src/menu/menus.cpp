@@ -239,6 +239,11 @@ QVariantList node() {
             command("edit.delete")};
 }
 
+// The corner list of This app in the left bar: make the app a plain graph has, or edit the one an app has, share it, open it alone.
+QVariantList appCorner(bool hasApp) {
+    return {command(hasApp ? "app.edit" : "app.make"), command("file.export-share"), command("app.open-own-window")};
+}
+
 // Right-click on a Frame (spec 5.1); its colors apply to that Frame.
 QVariantList frame() {
     return {command("frame.rename"), colors(), command("frame.delete"), separator(), command("node.search"),
@@ -249,7 +254,8 @@ QVariantList frame() {
 
 QStringList names() {
     return {QStringLiteral("bar"), QStringLiteral("graph"), QStringLiteral("canvas"), QStringLiteral("node"), QStringLiteral("frame"),
-            QStringLiteral("tab"), QStringLiteral("colors"), QStringLiteral("run"), QStringLiteral("canvas-view")};
+            QStringLiteral("tab"), QStringLiteral("colors"), QStringLiteral("run"), QStringLiteral("canvas-view"),
+            QStringLiteral("app-corner"), QStringLiteral("app-corner-edit")};
 }
 
 QVariantList tree(const QString &name) {
@@ -269,6 +275,8 @@ QVariantList tree(const QString &name) {
         return canvasView();
     if (name == QLatin1String("run")) // the run toolbar's split button (#60)
         return runItems();
+    if (name == QLatin1String("app-corner") || name == QLatin1String("app-corner-edit")) // This app's corner list in the left bar
+        return appCorner(name == QLatin1String("app-corner-edit"));
     if (name == QLatin1String("colors")) // the selection toolbar's color button (#74)
         return colors().value("items").toList();
     return {};

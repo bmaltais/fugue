@@ -6,19 +6,17 @@ import Fugue
 import "../canvas"
 import "../kit"
 
-// The App view's slim rail at the start edge (the layout of ComfyUI App Mode's icon rail): Apps (the shelf of apps, to pick
-// another: the first item and the way back to the list), Results (this app's runs and the pictures to try) and, in the full
-// window, Graph (the workflow behind the app). Each is an icon over a short word (ComfyUI's rail is icons only and the owner did
-// not find the way back to the list), reached with Tab, worked with Enter or Space, a tooltip with the key where there is one,
-// and mirrored at the end edge in right-to-left like any row. `standalone` is the app's own window, which has no graph to open.
+// The slim rail of an app's own window (`fugue --app`, the layout of ComfyUI App Mode's icon rail): Apps (the shelf of apps, to pick
+// another app) and Results (this app's runs and the pictures to try). Each is an icon over a short word (ComfyUI's rail is icons only and
+// the owner did not find the way back to the list), reached with Tab, worked with Enter or Space, a tooltip with the key where there is
+// one, and mirrored at the end edge in right-to-left like any row. The full window has no such rail: its left bar (SideTabStrip.qml)
+// has Apps and Results, and This app and This graph in place of the old Graph item.
 KitPanel {
     id: rail
     objectName: "appRail"
     calm: true
-    property bool standalone: false
     signal appsRequested
     signal resultsRequested
-    signal graphRequested
 
     implicitWidth: 14 * look.unit
     component RailItem: Item {
@@ -75,7 +73,7 @@ KitPanel {
         spacing: rail.look.unit
         RailItem {
             objectName: "appRailApps"
-            glyph: "layout-template"
+            glyph: "layout-grid"
             label: qsTr("Apps")
             tip: qsTr("All apps (%1)").arg((App.commands.entry("app.show-all").keys ?? [])[0] ?? "")
             onTapped: rail.appsRequested()
@@ -86,15 +84,6 @@ KitPanel {
             label: qsTr("Results")
             tip: qsTr("Results and pictures")
             onTapped: rail.resultsRequested()
-        }
-        Item { Layout.fillHeight: true }
-        RailItem {
-            objectName: "appOpenInGraph"
-            visible: !rail.standalone
-            glyph: "workflow"
-            label: qsTr("Graph")
-            tip: qsTr("Open in Graph: the workflow behind this app")
-            onTapped: rail.graphRequested()
         }
     }
 }

@@ -220,21 +220,29 @@ void bindLeftBar(SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &wor
             break;
         case View::App:
             shelf.closeLibrary();
-            if (view.isApp())
-                view.showApp();
-            else if (view.split())
+            if (view.isApp()) {
+                if (!view.split())
+                    view.showApp();
+                else if (!view.shown())
+                    view.toggle(); // the areas trade their views
+            } else if (view.split()) {
                 commands.trigger(QStringLiteral("app.make")); // the areas show views, not No app yet
-            else if (!facts().landing)
+            } else if (!facts().landing) {
                 view.showNoApp();
+            }
             break;
         case View::Graph:
             shelf.closeLibrary();
             if (shelf.atHome())
                 shelf.dismiss(); // Start blank
-            if (graphHidden())
+            if (graphHidden() && !view.shown())
                 commands.trigger(QStringLiteral("area.view-graph")); // the Graph comes into the active area
-            else
+            else if (view.split()) {
+                if (view.shown())
+                    view.toggle(); // the areas trade their views
+            } else {
                 view.openInGraph();
+            }
             break;
         case View::None:
             break;

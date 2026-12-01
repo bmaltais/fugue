@@ -20,12 +20,10 @@
 # 2026-11-27, group editor: the group notice's dismiss is the kit's ViewButton in place of a stock ToolButton with a Glyph, as #509 did for the other notices: three items more.
 # 2026-11-28 (themed tooltips): the shared tooltip wears the warning card: its Text contentItem is made in place of Material's Label, an item more (the card is made too, outside the scene walk).
 # 2026-11-30 (model library, #444): the side strip has one tab more (four items).
-items 267
+# 2026-12-01 (the left bar, docs/ui-ergonomics.md): the App | Graph switch leaves the window bar (13 items fewer) and the side strip has a row per view, action and panel (Apps, Templates, This app, This graph, Nodes, Models, Workflows, Settings: three items a row), one lit bar, one corner arrow and two lines between groups, in place of four tabs and a rule: net 7 items fewer.
+items 260
 ApplicationWindow 1
 ApplicationWindowContentControl 1
-appViewSwitch 1
-appViewSwitchApp 1
-appViewSwitchGraph 1
 areaClose-1 1
 areaHeader-1 1
 areaMenus-1 1
@@ -58,7 +56,6 @@ graphMenuTitle-Select 1
 graphMenuTitle-View 1
 groupNotice 1
 keymapNotice 1
-kitSegmentedThumb 1
 lens 1
 lensWorld 1
 linkProblem 1
@@ -75,12 +72,17 @@ projectChipLoader 1
 runPill 1
 runningDots 1
 shadows 1
+sideTab-app 1
+sideTab-apps 1
+sideTab-graph 1
 sideTab-models 1
 sideTab-nodes 1
 sideTab-settings 1
 sideTab-templates 1
 sideTab-workflows 1
-sideTabActionsRule 1
+sideTabBar 1
+sideTabCorner 1
+sideTabDivider 2
 sideTabStrip 1
 tab-0 1
 tabColorBar 1
