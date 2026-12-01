@@ -529,7 +529,7 @@ Glyphs are [Lucide](https://lucide.dev) icons (ISC license), bundled as a subset
 | Selected | 2 px `accent` ring outside a 2 px gap, its outer corner `r + 4` (0 when `r` is 0) | | | | 1 | shadow level 2 (level 4 while dragged); attached wires highlight |
 | Stale (would run) | `hairline` | | `refresh-cw`, `label` | Will run, then the expected time, size and GPU memory | 1 | |
 | Running | `accent`, its opacity pulsing 1 to 0.45 | progress bar | `loader-circle`, rotating | percent, then the expected time | 1 | dots travel the incoming wires |
-| Frozen | `hairline` | | `snowflake`, `text` | "Frozen" | 1 | |
+| Frozen | `hairline` | | `snowflake`, `text` | "Frozen" | 1 | set by Freeze in the node menu (spec 10.4); a bypassed or muted node shows that word instead, and cannot be frozen |
 | Error | 1 px `error` | `error-header` | `triangle-alert`, `error` | Failed | 1 | error chip under the node (4.7) |
 | Bypassed | dashed `bypass-edge` | `bypass-header` | `corner-down-right` | "Bypassed" | 1 (body `bypass-body`) | the node tinted magenta; a dashed line in the type color from the input to the output it feeds (spec 3.5) |
 | Muted | `hairline` | | `ban` | "Muted" | 0.4 | the whole node faded, untinted; its outgoing wires 0.4 |
