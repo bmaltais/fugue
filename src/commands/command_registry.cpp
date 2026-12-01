@@ -22,7 +22,7 @@ namespace {
 // Least to most specific (12.4: the more specific context owns the key).
 const QStringList kContexts = {QStringLiteral("app"), QStringLiteral("canvas"), QStringLiteral("group-selected"),
                                QStringLiteral("compare"), QStringLiteral("group"), QStringLiteral("run"),
-                               // The library or No app yet is over the tab (apps/window_view.h): Escape is the way back, never the run's
+                               // No app yet is over the tab (apps/window_view.h): Escape is the way back, never the run's
                                QStringLiteral("cover"),
                                // #230: the pointer is over a Canvas view (or it has the focus): its tools' keys
                                QStringLiteral("canvas-view"),

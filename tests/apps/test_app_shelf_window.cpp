@@ -1,7 +1,7 @@
-// The apps shelf in the real window (#388, Main.qml, offscreen, QTest events only): a window with nothing open shows the shelf in
-// the canvas's place, a ready app opens in the App view, a not-ready one opens the one Get ready sheet over its App view, Start
-// blank gives the graph, File > Apps… is the same shelf over open tabs, and a window with a file open has no shelf at all. The
-// cards' logic is test_app_shelf; this is only what QML wiring shows.
+// The apps shelf in the real window (#388, Main.qml, offscreen, QTest events only): Apps is always a window over the body (the left bar,
+// the keys, File > All apps…, Fugue's mark), a ready app opens in the App view, a not-ready one opens the one Get ready sheet over its
+// App view, Start blank closes it over an empty tab, and a window that never opens it never makes it. The cards' logic is
+// test_app_shelf; this is only what QML wiring shows.
 
 #include <QFile>
 #include <QJsonArray>
@@ -46,6 +46,12 @@ void saveGrab(QQuickWindow *window, const QString &name) {
 }
 
 QQuickItem *find(QQuickWindow *window, const QString &name) { return shown(window->contentItem(), name); }
+
+// Opens the Apps window as the key does, and waits for its shelf.
+void showApps(App &app) {
+    QVERIFY(app.commands.run("app.show-all"));
+    QTRY_VERIFY(find(app.window, "appShelfView"));
+}
 
 // Taps the item of this name once it is where it will stay: a control made just now is placed over the next frames (the grid
 // learns its width). Found again each time, as the window may make it again meanwhile.
@@ -164,7 +170,10 @@ class TestAppShelfWindow : public QObject {
         QVERIFY(app.open());
         QCOMPARE(app.settings.applyLookPreset(preset), QString());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QTRY_VERIFY(find(app.window, "appShelfGrid"));
+        QTRY_VERIFY(app.window->findChild<QObject *>("appsDialog")->property("opened").toBool());
+        QTRY_VERIFY(app.workflows.templatesKnown()); // the read the window starts when it opens ends with a change of cards, a frame
         find(app.window, "appShelfGrid")->forceActiveFocus(); // the search field's blinking cursor is a frame of its own
         const int frames = test_support::framesOnceSettled(app.window);
         QVERIFY2(frames >= 0, "the shelf never stopped drawing");
@@ -175,8 +184,8 @@ class TestAppShelfWindow : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
 
-    // Nothing open: the shelf lists the apps (not the plain templates), ready first. A ready one opens in the App view; the
-    // shelf goes. A not-ready one opens its App view and the one Get ready sheet over it.
+    // The Apps window lists the apps (not the plain templates), ready first. A ready one opens in the App view; the
+    // window goes. A not-ready one opens its App view and the one Get ready sheet over it.
     void theShelfOpensAReadyAppAndAsksOnceForANotReadyOne() {
         QTemporaryDir root;
         makeApp(root.path(), "ready-app", "Ready app", false);
@@ -188,14 +197,10 @@ private slots:
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen()); // main.cpp does it once the files are in
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QVERIFY(!find(app.window, "canvas"));
-        QVERIFY(find(app.window, "sideTab-apps")->property("open").toBool()); // the left bar is there and the library is lit
-        // The side strip runs to the shelf's foot, as it does beside the graph (owner, 2026-11-25: it stopped short).
-        QQuickItem *strip = nullptr;
-        QTRY_VERIFY((strip = find(app.window, "sideTabStrip")) != nullptr);
-        QQuickItem *home = find(app.window, "appsHome");
-        QTRY_COMPARE(qRound(strip->mapToScene(QPointF(0, strip->height())).y()), qRound(home->mapToScene(QPointF(0, home->height())).y()));
+        showApps(app);
+        QTRY_VERIFY(find(app.window, "appShelfView"));
+        QVERIFY(find(app.window, "canvas")); // the body is the graph under the window
+        QVERIFY(!find(app.window, "sideTab-apps")->property("open").toBool()); // Apps opens its window and is never lit
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
         QTRY_VERIFY(find(app.window, "appCard-needs-app"));
         QVERIFY(!find(app.window, "appCard-plain"));
@@ -207,7 +212,7 @@ private slots:
 
         tap(app.window, "appCard-needs-app");
         QTRY_VERIFY(find(app.window, "appPage"));
-        QVERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         QVERIFY(app.workflows.readiness()->isOpen()); // the one sheet, over the app's own screen
         QCOMPARE(app.workflows.count(), 1);
         app.workflows.readiness()->cancel();
@@ -236,6 +241,7 @@ private slots:
         app.workflows.loadHostModels();
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QTRY_VERIFY(find(app.window, "appCard-cloud-app"));
         QTRY_VERIFY(shown(app.window->contentItem(), "appPlaceCloud-cloud-app"));
         QQuickItem *badge = find(app.window, "appPlaceCloud-cloud-app");
@@ -254,17 +260,19 @@ private slots:
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
         tap(app.window, "appCard-ready-app");
         QTRY_VERIFY(find(app.window, "appPage"));
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         QCOMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("Ready app"));
         QVERIFY(!app.workflows.readiness()->isOpen());
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // Start blank is the graph, and it stays so for the session; File > Apps… is the same shelf over what is open.
-    void startBlankGivesTheGraphAndFileAppsIsTheSameShelf() {
+    // Start blank closes the Apps window over an empty tab and leaves the blank graph; Fugue's mark and File > All apps… open it again over
+    // the graph, Escape closes it, and a card opens the app.
+    void startBlankLeavesTheGraphAndTheMarkAndFileAppsOpenTheSameWindow() {
         QTemporaryDir root;
         makeApp(root.path(), "ready-app", "Ready app", false);
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
@@ -272,32 +280,29 @@ private slots:
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QTRY_VERIFY(find(app.window, "appsStartBlank"));
         tap(app.window, "appsStartBlank");
-        QTRY_VERIFY(!find(app.window, "appsHome"));
-        QTRY_VERIFY(find(app.window, "canvas"));
-
-        // Fugue's mark at the start of the window bar is the same command, in the graph too: it shows the library (Apps in the left bar
-        // does), and Escape goes back to the graph.
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         QVERIFY(find(app.window, "canvas"));
+
         tap(app.window, "fugueMark");
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
-        QVERIFY(find(app.window, "sideTab-apps")->property("open").toBool());
-        QVERIFY(!app.window->findChild<QObject *>("appsDialog")); // the body, not a dialog
+        QVERIFY(!find(app.window, "sideTab-apps")->property("open").toBool());
+        QVERIFY(app.window->findChild<QObject *>("appsDialog")->property("modal").toBool());
         QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(!find(app.window, "appsHome"));
-        QTRY_VERIFY(find(app.window, "canvas"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
+        QVERIFY(find(app.window, "canvas"));
 
-        QVERIFY(app.commands.run("app.show-all"));
-        QTRY_VERIFY(find(app.window, "appCard-ready-app"));
+        showApps(app);
         tap(app.window, "appCard-ready-app");
         QTRY_VERIFY(find(app.window, "appPage"));
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // Open in Graph from the shelf's app gives the whole window back (the owner's report on #397): the canvas fitted to the
-    // workflow's nodes, the window bar with its menus and tabs, no App page and no shelf.
+    // Open in Graph from the Apps window's app gives the whole window back (the owner's report on #397): the canvas fitted to the
+    // workflow's nodes, the window bar with its menus and tabs, no App page and no Apps window.
     void openInGraphFromTheShelfShowsTheWholeWindow() {
         QTemporaryDir root;
         makeApp(root.path(), "ready-app", "Ready app", false);
@@ -306,16 +311,17 @@ private slots:
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
-        app.window->resize(1500, 900); // the window is tiled to its place while the shelf hides the canvas, as on Hyprland
-        QTRY_COMPARE(app.window->width(), 1500);
         tap(app.window, "appCard-ready-app");
         QTRY_VERIFY(find(app.window, "appPage"));
+        app.window->resize(1500, 900); // the window is tiled to its place while the App page hides the canvas, as on Hyprland
+        QTRY_COMPARE(app.window->width(), 1500);
         saveGrab(app.window, "app-from-shelf");
         rig.view.openInGraph();
         QTRY_VERIFY(find(app.window, "canvas"));
         QTRY_VERIFY(!find(app.window, "appPage"));
-        QVERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         QTRY_VERIFY(find(app.window, "menuBar"));
         QVERIFY(find(app.window, "sideTab-app")); // the way back to the App view
         QVERIFY(find(app.window, "areaHeader-1")); // the graph's own menus
@@ -358,6 +364,7 @@ private slots:
         app.workflows.setTemplateRoots({{mine.path(), true}, {root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QQuickItem *search = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
         QQuickItem *grid = nullptr;
@@ -418,7 +425,7 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_D, Qt::ControlModifier);
         QTRY_VERIFY(find(app.window, "appPage"));
         QVERIFY(QFileInfo(mine.path() + "/own-app-copy/workflow.fugue").isFile());
-        QVERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         qDeleteAll(app.engine.rootObjects());
     }
 
@@ -562,13 +569,14 @@ private slots:
         QVERIFY(app.open());
         QCOMPARE(app.settings.applyLookPreset("calm"), QString());
         rig.shelf.setLanding(app.workflows.nothingOpen());
+        showApps(app);
         QQuickItem *search = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Backtab);
         QTRY_VERIFY2(app.window->activeFocusItem() && app.window->activeFocusItem()->objectName() == "appsStartBlank",
                      qPrintable(app.window->activeFocusItem() ? app.window->activeFocusItem()->objectName() : "none"));
         QTest::keyClick(app.window, Qt::Key_Backtab);
-        QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QString("appsBrowseTemplates"));
+        QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QString("appsDialogBrowse"));
         QTest::keyClick(app.window, Qt::Key_Tab);
         QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QString("appsStartBlank"));
         QTest::keyClick(app.window, Qt::Key_Tab); // round: the search, the cards, the header again
@@ -576,12 +584,12 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Tab);
         QTRY_VERIFY(find(app.window, "appShelfGrid")->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Tab);
-        QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QString("appsBrowseTemplates"));
+        QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QString("appsDialogBrowse"));
         QTest::keyClick(app.window, Qt::Key_Tab);
         QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QString("appsStartBlank"));
         QTest::keyClick(app.window, Qt::Key_Return);
         QTRY_VERIFY(find(app.window, "canvas"));
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         qDeleteAll(app.engine.rootObjects());
     }
 
@@ -592,7 +600,7 @@ private slots:
     void anIdleShelfDoesNotRedrawFlat() { idleShelfDoesNotRedraw("flat"); }
 
     // The Templates window by keys alone (the epic's keyboard rule, #467): it opens with the search focused, Down enters the grid, Enter
-    // opens the card's template, Escape closes it and gives the focus back to what opened it.
+    // opens the card's template, Escape closes it.
     void theTemplatesWindowIsKeyboardOnly() {
         QTemporaryDir root;
         makeApp(root.path(), "alpha-app", "Alpha app", false);
@@ -600,9 +608,6 @@ private slots:
         Rig rig(app);
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
-        rig.shelf.setLanding(app.workflows.nothingOpen());
-        QQuickItem *shelfSearch = nullptr;
-        QTRY_VERIFY((shelfSearch = find(app.window, "appsSearch")) && shelfSearch->hasActiveFocus());
         QVERIFY(app.commands.run("file.templates"));
         QTRY_VERIFY(app.window->findChild<QObject *>("templatesDialog")->property("opened").toBool());
         QQuickItem *search = nullptr;
@@ -616,85 +621,120 @@ private slots:
         QTRY_VERIFY(app.window->activeFocusItem() && app.window->activeFocusItem() != grid);
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!app.window->findChild<QObject *>("templatesDialog")->property("visible").toBool());
-        QTRY_VERIFY(shelfSearch->hasActiveFocus());
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // A click in the Templates window acts there and nothing else (owner, 2026-11-26: "it also opens the app that happens to be
-    // behind the template tile"). A window just started, on the shelf; the side strip's Templates tab opens the window over it, as
-    // a person does. A category tab, then a card, each over another app's card on the shelf under it, is clicked: the tab only
-    // filters, the card opens its own template, and the shelf's card under them never opens. Each app has a category of its own,
-    // so the tabs reach down over the shelf's first row.
-    void aClickInTheTemplatesWindowOpensNothingOnTheShelfUnderIt() {
+    // Fugue starts with nothing open: main.cpp opens the Apps window by itself, once, over the blank graph; with a file or a restored tab
+    // (a tab that is not pristine), or in an app's own window, it does not. Escape leaves the blank graph.
+    void startingWithNothingOpenOpensTheAppsWindowOverTheBlankGraphAndEscapeLeavesIt() {
         QTemporaryDir root;
-        for (int i = 0; i < 6; ++i) {
-            makeApp(root.path(), QString("app-%1").arg(i), QString("App %1").arg(i), false);
-            write(root.path() + QString("/app-%1/template.json").arg(i),
-                  QJsonObject{{"title", QString("App %1").arg(i)}, {"category", QString("kind-%1").arg(i)},
-                              {"app", QJsonObject{{"title", QString("App %1").arg(i)}, {"summary", "Does it"}}}});
-        }
+        makeApp(root.path(), "alpha-app", "Alpha app", false);
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         Rig rig(app);
         app.workflows.setTemplateRoots({{root.path(), false}});
         QVERIFY(app.open());
         rig.shelf.setLanding(app.workflows.nothingOpen());
-        QTRY_VERIFY(find(app.window, "appCard-app-5"));
-        test_support::grab(app.window); // laid out
-        QList<QRectF> shelf;
-        for (int i = 0; i < 6; ++i) {
-            QQuickItem *card = find(app.window, QString("appCard-app-%1").arg(i));
-            QVERIFY(card);
-            shelf << card->mapRectToScene(QRectF(QPointF(), card->size()));
-        }
-        // The middle of the first of these items that lies over a shelf card other than `own`'s, or a null point.
-        const auto overTheShelf = [&](const QString &pattern, int *index) {
-            for (int i = 0; i < 6; ++i) {
-                QQuickItem *item = find(app.window, pattern.arg(i));
-                if (!item)
-                    continue;
-                const QPointF middle = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
-                for (int j = 0; j < shelf.size(); ++j)
-                    if (j != i && shelf[j].contains(middle)) {
-                        *index = i;
-                        return middle.toPoint();
-                    }
+        QVERIFY(opensAppsAtStart(app.workflows, false));
+        QVERIFY(!opensAppsAtStart(app.workflows, true));
+        QVERIFY(!find(app.window, "appShelfView")); // nothing opens before main.cpp asks, after the first frame
+        QVERIFY(app.commands.run("app.show-all"));
+        QTRY_VERIFY(find(app.window, "appCard-alpha-app"));
+        QVERIFY(find(app.window, "canvas")); // the blank graph under it
+        QVERIFY(find(app.window, "appsStartBlank"));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
+        QVERIFY(find(app.window, "canvas"));
+        QVERIFY(app.workflows.currentIsPristine());
+        qDeleteAll(app.engine.rootObjects());
+    }
+    void aWindowWithAFileOpenDoesNotOpenTheAppsWindowAtStart() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {"a": {"type": "fugue/text-encode", "version": "1.0.0", "inputs": {}}}}})"));
+        QVERIFY(app.open());
+        QVERIFY(!opensAppsAtStart(app.workflows, false));
+    }
+
+    // The pictures of the Apps window (FUGUE_SHOT_DIR=<dir>, skipped otherwise), dark and light: a start with nothing open, the window over a
+    // graph with nodes, and the Templates window opened from it with nothing of Apps behind.
+    void picturesOfTheAppsWindow() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("FUGUE_SHOT_DIR names the folder for the pictures");
+        QDir().mkpath(out);
+        const QString bundled = fugueSourceDir() + QStringLiteral("/templates");
+        for (const auto &[tag, theme] : {std::pair{"dark", "tokyo-night"}, std::pair{"light", "catppuccin-latte"}}) {
+            const auto shot = [&](App &app, const char *name) {
+                QTest::mouseMove(app.window, QPoint(2, 2));
+                QTest::qWait(500);
+                test_support::grab(app.window).save(QString("%1/%2-%3.png").arg(out, name, tag));
+            };
+            for (const bool withNodes : {false, true}) {
+                App app(load(withNodes ? QByteArray(R"({"fugue": 1, "graph": {"nodes": {
+                    "encode": {"type": "fugue/text-encode", "version": "1.0.0", "inputs": {"prompt": "a lake"}},
+                    "save": {"type": "fugue/save-image", "version": "1.1.0", "inputs": {"name": "out"}}}},
+                    "layout": {"nodes": {"encode": {"pos": [60, 80]}, "save": {"pos": [360, 80]}}}})")
+                                           : QByteArray("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}")),
+                        {}, Look{theme, 12, "compact"});
+                Rig rig(app);
+                app.workflows.setTemplateRoots({{bundled, false}});
+                QVERIFY(app.open());
+                app.window->resize(1760, 1040); // wider than the window, so the body shows round it
+                QTRY_COMPARE(app.window->width(), 1760);
+                rig.shelf.setLanding(app.workflows.nothingOpen());
+                QVERIFY(app.commands.run("app.show-all")); // what main.cpp asks after the first frame
+                QTRY_VERIFY(find(app.window, "appShelfView"));
+                QTRY_VERIFY(!rig.shelf.apps().isEmpty());
+                QTRY_VERIFY(find(app.window, "appShelfGrid"));
+                shot(app, withNodes ? "apps-over-graph" : "start-nothing-open");
+                if (withNodes) {
+                    tap(app.window, "appsDialogBrowse");
+                    QTRY_VERIFY(app.window->findChild<QObject *>("templatesDialog")->property("opened").toBool());
+                    QTRY_VERIFY(!find(app.window, "appShelfView"));
+                    QTRY_VERIFY(find(app.window, "templatesGrid"));
+                    shot(app, "templates-from-apps");
+                }
+                qDeleteAll(app.engine.rootObjects());
             }
-            return QPoint();
-        };
+        }
+    }
 
-        tap(app.window, "sideTab-templates");
-        QObject *dialog = nullptr;
-        QTRY_VERIFY((dialog = app.window->findChild<QObject *>("templatesDialog")) && dialog->property("opened").toBool());
-        QTRY_VERIFY(find(app.window, "templateCard-app-0"));
-        QTRY_VERIFY(find(app.window, "templatesCategory-kind-5"));
-        test_support::grab(app.window);
-
-        int kind = -1;
-        const QPoint tabAt = overTheShelf(QStringLiteral("templatesCategory-kind-%1"), &kind);
-        QVERIFY2(!tabAt.isNull(), "a category tab lies over an app's card");
-        QTest::mouseMove(app.window, tabAt);
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, tabAt);
-        QTRY_COMPARE(dialog->property("category").toString(), QString("kind-%1").arg(kind));
-        QTest::qWait(50); // a stray tap opens at once (Workflows::openTemplateWithFiles)
-        QVERIFY(app.workflows.nothingOpen());
-        QVERIFY(dialog->property("opened").toBool());
-        dialog->setProperty("category", QString()); // every card again
-        test_support::grab(app.window);
-
-        int chosen = -1;
-        const QPoint cardAt = overTheShelf(QStringLiteral("templateCard-app-%1"), &chosen);
-        QVERIFY2(!cardAt.isNull(), "a template card lies over another app's card");
-        QTest::mouseMove(app.window, cardAt);
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, cardAt);
-        QTRY_VERIFY(!dialog->property("visible").toBool()); // the fade has ended
-        QTest::qWait(50);
-        QCOMPARE(app.workflows.count(), 1);
-        QCOMPARE(app.workflows.tabs().first().toMap().value("title").toString(), QString("App %1").arg(chosen));
+    // Apps and Templates are one window at a time, in one frame, by any route: opening one closes the other, and nothing of Apps is
+    // behind Templates (owner, 2026-12-01: "opening templates shows apps behind instead of just templates").
+    void appsAndTemplatesAreOneWindowAtATime() {
+        QTemporaryDir root;
+        makeApp(root.path(), "alpha-app", "Alpha app", false);
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        Rig rig(app);
+        app.workflows.setTemplateRoots({{root.path(), false}});
+        QVERIFY(app.open());
+        showApps(app);
+        QObject *apps = app.window->findChild<QObject *>("appsDialog");
+        QVERIFY(apps);
+        QTRY_VERIFY(apps->property("opened").toBool());
+        // The Browse templates chip, as a person presses it.
+        tap(app.window, "appsDialogBrowse");
+        QObject *templates = nullptr;
+        QTRY_VERIFY((templates = app.window->findChild<QObject *>("templatesDialog")) && templates->property("opened").toBool());
+        QVERIFY(!apps->property("visible").toBool()); // gone at once, not fading behind
+        QVERIFY(!find(app.window, "appShelfView"));
+        // And back: the left bar's Apps (any route is the same command).
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!templates->property("visible").toBool());
+        showApps(app);
+        QVERIFY(app.commands.run("file.templates"));
+        QTRY_VERIFY(templates->property("opened").toBool());
+        QVERIFY(!apps->property("visible").toBool());
+        QVERIFY(app.commands.run("app.show-all"));
+        QTRY_VERIFY(apps->property("opened").toBool());
+        QVERIFY(!templates->property("visible").toBool());
+        // The same frame.
+        QCOMPARE(apps->property("width").toReal(), templates->property("width").toReal());
+        QCOMPARE(apps->property("height").toReal(), templates->property("height").toReal());
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // The left bar's three views in their states (2026-12-01): which one is lit, what pressing the others does, that nothing opens by
-    // itself, and that Ctrl+Alt+A (view.toggle-app) does what the other of This app and This graph would.
+    // The left bar's views in their states (2026-12-01): Apps and Templates open their windows and are never lit; exactly one of This app and
+    // This graph is lit; what pressing them does, that nothing opens by itself, and that Ctrl+Alt+A (view.toggle-app) does what the
+    // other of the two would. The Apps window is over the body and leaves it as it was.
     void theBarLightsOneViewAndTheKeyDoesWhatTheOtherWouldInEveryState() {
         QTemporaryDir root;
         makeApp(root.path(), "ready-app", "Ready app", false);
@@ -705,31 +745,36 @@ private slots:
         rig.shelf.setLanding(app.workflows.currentIsPristine());
         const auto lit = [&]() -> QStringList {
             QStringList tabs;
-            for (const char *tab : {"apps", "app", "graph"})
+            for (const char *tab : {"apps", "templates", "app", "graph"})
                 if (find(app.window, QString("sideTab-") + tab)->property("open").toBool())
                     tabs << tab;
             return tabs;
         };
         const auto press = [&](const char *tab) { tap(app.window, QString("sideTab-") + tab); };
+        const auto closeApps = [&] {
+            QTest::keyClick(app.window, Qt::Key_Escape);
+            QTRY_VERIFY(!find(app.window, "appShelfView"));
+        };
 
-        // 1. An empty tab: the library is lit. This app does nothing (no app to show); This graph is Start blank.
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QTRY_COMPARE(lit(), QStringList{"apps"});
+        // 1. An empty tab: the blank graph, This graph lit, no Apps window by itself. This app and Ctrl+Alt+A do nothing (no app to show).
+        QVERIFY(find(app.window, "canvas"));
+        QVERIFY(!find(app.window, "appShelfView"));
+        QCOMPARE(lit(), QStringList{"graph"});
         QVERIFY(!app.commands.entry("view.toggle-app").value("checked").toBool());
-        QVERIFY(!app.commands.isEnabled("view.toggle-app-inputs")); // the App view's panel: nothing to show on the shelf
+        QVERIFY(!app.commands.isEnabled("view.toggle-app-inputs")); // the App view's panel: nothing to show
         press("app");
-        QVERIFY(rig.shelf.atHome());
         QVERIFY(!find(app.window, "noAppView"));
-        press("graph");
-        QTRY_VERIFY(!find(app.window, "appsHome"));
-        QTRY_VERIFY(find(app.window, "canvas"));
-        QTRY_COMPARE(lit(), QStringList{"graph"});
-        // The key flips an empty tab between its blank graph and the library, as Start blank did.
-        QVERIFY(app.commands.trigger("view.toggle-app"));
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QCOMPARE(lit(), QStringList{"apps"});
-        QVERIFY(app.commands.trigger("view.toggle-app"));
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        app.commands.trigger("view.toggle-app");
+        QVERIFY(!find(app.window, "noAppView"));
+        QVERIFY(!find(app.window, "appShelfView"));
+        QCOMPARE(lit(), QStringList{"graph"});
+        // Apps opens its window over the blank graph, with Start blank, and leaves the bar as it was.
+        press("apps");
+        QTRY_VERIFY(find(app.window, "appShelfView"));
+        QVERIFY(find(app.window, "appsStartBlank"));
+        QCOMPARE(lit(), QStringList{"graph"});
+        closeApps();
+        QVERIFY(find(app.window, "canvas"));
 
         // 2. A plain graph with a node: This graph is lit, This app is dimmed and still works: it shows "No app yet" and opens nothing.
         app.workflows.newWorkflow();
@@ -762,27 +807,20 @@ private slots:
         press("graph");
         QTRY_VERIFY(!find(app.window, "noAppView"));
 
-        // 3. The library over that tab keeps it: This graph and the key come back to the graph with its node; another tab closes the library.
+        // 3. The Apps window over that tab keeps it as it was, and offers no Start blank: This graph is the way back.
         press("apps");
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QCOMPARE(lit(), QStringList{"apps"});
-        QVERIFY(!find(app.window, "appsStartBlank")); // over a tab with work in it, This graph is the way back
+        QTRY_VERIFY(find(app.window, "appShelfView"));
+        QCOMPARE(lit(), QStringList{"graph"});
+        QVERIFY(!find(app.window, "appsStartBlank"));
+        QVERIFY(app.canvas->isVisible());
         QCOMPARE(app.model.nodes()->rowCount(), 1);
         QCOMPARE(app.workflows.count(), 2);
-        press("graph");
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        closeApps();
+        QVERIFY(app.commands.trigger("app.show-all")); // the key and File > All apps… are Apps
+        QTRY_VERIFY(find(app.window, "appShelfView"));
+        closeApps();
         QCOMPARE(app.model.nodes()->rowCount(), 1);
         QCOMPARE(lit(), QStringList{"graph"});
-        QVERIFY(app.commands.trigger("app.show-all")); // the key and File > All apps… are Apps
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QVERIFY(app.commands.trigger("view.toggle-app")); // from the library the key goes back to the tab
-        QTRY_VERIFY(!find(app.window, "appsHome"));
-        QCOMPARE(lit(), QStringList{"graph"});
-        press("apps");
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        app.workflows.setCurrent(0); // the tab bar: another tab is shown, and the library gives way to it
-        QTRY_VERIFY(!find(app.window, "appsHome"));
-        app.workflows.setCurrent(1);
 
         // 4. An app workflow: This app is lit in the App view, with Results among the tools; This graph and the key flip it.
         QVERIFY(rig.shelf.choose("ready-app"));
@@ -799,15 +837,14 @@ private slots:
         QVERIFY(find(app.window, "sideTab-nodes"));
         QVERIFY(app.commands.trigger("view.toggle-app"));
         QTRY_VERIFY(find(app.window, "appPage"));
-        // The library over the App view hides the page and shows the panels' tools again; This app brings the page back.
+        // The Apps window over the App view leaves the page and the bar as they are.
         press("apps");
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QTRY_VERIFY(!find(app.window, "appPage"));
-        QCOMPARE(lit(), QStringList{"apps"});
-        QVERIFY(find(app.window, "sideTab-nodes"));
-        press("app");
-        QTRY_VERIFY(find(app.window, "appPage"));
-        QTRY_VERIFY(!find(app.window, "appsHome"));
+        QTRY_VERIFY(find(app.window, "appShelfView"));
+        QVERIFY(find(app.window, "appPage"));
+        QCOMPARE(lit(), QStringList{"app"});
+        QVERIFY(find(app.window, "sideTab-results"));
+        closeApps();
+        QVERIFY(find(app.window, "appPage"));
         QCOMPARE(lit(), QStringList{"app"});
         qDeleteAll(app.engine.rootObjects());
     }
@@ -821,9 +858,8 @@ private slots:
         app.appShelf = &shelf;
         QVERIFY(app.open());
         shelf.setLanding(app.workflows.nothingOpen());
-        QVERIFY(!shelf.atHome());
         QVERIFY(find(app.window, "canvas"));
-        QVERIFY(!find(app.window, "appsHome"));
+        QVERIFY(!find(app.window, "appShelfView"));
         QCOMPARE(reads, 0);
         qDeleteAll(app.engine.rootObjects());
     }
@@ -838,7 +874,8 @@ private slots:
         QVERIFY(app.open());
         QVERIFY(!app.workflows.templatesKnown());
         rig.shelf.setLanding(app.workflows.nothingOpen());
-        QVERIFY(find(app.window, "appsHome"));
+        showApps(app);
+        QVERIFY(find(app.window, "appShelfView"));
         QVERIFY(!find(app.window, "appShelfEmpty"));
         QTRY_VERIFY(find(app.window, "appShelfEmpty"));
         QVERIFY(app.workflows.templatesKnown());

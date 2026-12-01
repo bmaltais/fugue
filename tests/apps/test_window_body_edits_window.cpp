@@ -1,6 +1,6 @@
-// What reaches the document while a body covers the graph (apps/window_view.h), in the real window (offscreen): a file dropped on the
-// library or No app yet, undo and redo (the keys, the Edit menu and the Canvas view's own), the graph the app would run, the builder's
-// pick, a split and its way back, and a node added to a graph that was never laid out. The window and its cases' tabs: window_body_window.h.
+// What reaches the document while a body covers the graph (apps/window_view.h), in the real window (offscreen): a file dropped on
+// No app yet, undo and redo (the keys, the Edit menu and the Canvas view's own), the graph the app would run, the builder's
+// pick, and a split and its way back. The window and its cases' tabs: window_body_window.h.
 
 #include <QBuffer>
 #include <QClipboard>
@@ -81,14 +81,10 @@ class TestWindowBodyEditsWindow : public Test {
         QVERIFY(!load->isEmpty());
         QCOMPARE(app().model.nodeAt(world.x(), world.y()), *load);
     }
-    void cover(const char *body) {
-        press(qstrcmp(body, "library") == 0 ? "sideTab-apps" : "sideTab-app");
-        QTRY_VERIFY(find(qstrcmp(body, "library") == 0 ? "appsHome" : "noAppView"));
-    }
-    void bodies() {
-        QTest::addColumn<QByteArray>("body");
-        QTest::newRow("library") << QByteArray("library");
-        QTest::newRow("no app yet") << QByteArray("noApp");
+    // No app yet over the tab: the graph is under it, out of sight.
+    void coverWithNoApp() {
+        press("sideTab-app");
+        QTRY_VERIFY(find("noAppView"));
     }
 
 private slots:
@@ -98,15 +94,13 @@ private slots:
     // --- drops ---
 
     // A Fugue output opens as itself, never as the picture of a Load Image that happens to lie under the pointer, out of sight.
-    void aDroppedOutputOpensAsItselfWhateverLiesUnderThePointer_data() { bodies(); }
     void aDroppedOutputOpensAsItselfWhateverLiesUnderThePointer() {
-        QFETCH(QByteArray, body);
         QString load;
         startOverALoadImage(&load);
         const QString covered = tabId();
         const int at = app().workflows.current();
         const QPoint middle = centerOf(app().canvas);
-        cover(body);
+        coverWithNoApp();
         drop({m_pictures.output}, middle);
         QTRY_VERIFY(find("appPage")); // the output's own view, in a tab of its own
         QVERIFY(tabId() != covered);
@@ -114,14 +108,12 @@ private slots:
         QCOMPARE(node(load).value("inputs").toObject(), QJsonObject());
     }
     // A picture brings the graph and becomes a node of its own: nobody aimed at the Load Image in the middle of the view.
-    void aDroppedPictureIsANodeOfItsOwnWhenTheGraphWasBrought_data() { bodies(); }
     void aDroppedPictureIsANodeOfItsOwnWhenTheGraphWasBrought() {
-        QFETCH(QByteArray, body);
         QString load;
         startOverALoadImage(&load);
         const int before = nodes(), at = app().workflows.current();
         const QPoint middle = centerOf(app().canvas);
-        cover(body);
+        coverWithNoApp();
         drop({m_pictures.plain, m_pictures.output}, middle); // and the output beside it opens as itself
         QTRY_VERIFY(find("appPage"));
         app().workflows.setProperty("current", at);
@@ -266,22 +258,19 @@ private slots:
     // A step of the graph is not taken back, nor brought again, on a body that does not show the graph: by key, by menu, by trigger.
     void aGraphStepIsNotUndoneWhereTheGraphIsNotShown_data() {
         QTest::addColumn<QByteArray>("json");
-        QTest::addColumn<QByteArray>("body");
-        QTest::newRow("app page") << QByteArray(appJson) << QByteArray("app");
-        QTest::newRow("no app yet") << plainJson() << QByteArray("app");
-        QTest::newRow("library") << plainJson() << QByteArray("library");
+        QTest::newRow("app page") << QByteArray(appJson);
+        QTest::newRow("no app yet") << plainJson();
     }
     void aGraphStepIsNotUndoneWhereTheGraphIsNotShown() {
         QFETCH(QByteArray, json);
-        QFETCH(QByteArray, body);
         start(json);
         press("sideTab-graph");
         QTRY_VERIFY(app().canvas->isVisible());
         edit("one");
         edit("two");
         app().model.undo(); // one step to undo, one to redo
-        press(body == "library" ? "sideTab-apps" : "sideTab-app");
-        QTRY_VERIFY(find("appPage") || find("noAppView") || find("appsHome"));
+        press("sideTab-app");
+        QTRY_VERIFY(find("appPage") || find("noAppView"));
         noTextField();
         const QByteArray before = app().model.document().save();
         app().key(Qt::Key_Z, Qt::ControlModifier);
@@ -404,21 +393,15 @@ private slots:
 
     // --- the Canvas view's undo ---
 
-    // File > Canvas… over the library: its region is on screen, so its own undo and redo work, by its menu's command and by its key.
-    void theCanvasViewsOwnUndoWorksOverEveryBody_data() {
-        QTest::addColumn<QByteArray>("body");
-        QTest::newRow("library") << QByteArray("library");
-        QTest::newRow("no app yet") << QByteArray("noApp");
-    }
-    void theCanvasViewsOwnUndoWorksOverEveryBody() {
-        QFETCH(QByteArray, body);
+    // File > Canvas… over No app yet: its region is on screen, so its own undo and redo work, by its menu's command and by its key.
+    void theCanvasViewsOwnUndoWorksOverNoAppYet() {
         mask::PaintDocument picture(256, 256);
         picture.addLayer(mask::LayerKind::Paint, "Base");
         const auto made = canvas::CanvasStore::forSession().create("Sketch", picture, "new");
         QVERIFY(made);
         start(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {"region": {"type": "fugue/canvas-region", "version": "1.0.0",
                  "inputs": {"canvas": "%1", "x": 10, "y": 10, "width": 64, "height": 64}}}}})").arg(made->id).toUtf8());
-        cover(body);
+        coverWithNoApp();
         QVERIFY(app().commands.trigger("file.canvas-view"));
         QObject *dialog = nullptr;
         QTRY_VERIFY((dialog = app().window->findChild<QObject *>("canvasViewDialog")) && dialog->property("opened").toBool());
@@ -444,19 +427,15 @@ private slots:
 
     // --- the builder's pick ---
 
-    // Click-to-expose was left for another body (Apps, This app): Done opens the builder over the view it came from, and Cancel leaves the
+    // Click-to-expose was left for another body (This app): Done opens the builder over the view it came from, and Cancel leaves the
     // person there.
     void theBuilderComesBackOverTheViewItCameFrom_data() {
         QTest::addColumn<QByteArray>("json");
-        QTest::addColumn<QByteArray>("left");
-        QTest::newRow("plain graph, Apps") << plainJson() << QByteArray("sideTab-apps");
-        QTest::newRow("plain graph, This app") << plainJson() << QByteArray("sideTab-app");
-        QTest::newRow("app, Apps") << QByteArray(appJson) << QByteArray("sideTab-apps");
-        QTest::newRow("app, This app") << QByteArray(appJson) << QByteArray("sideTab-app");
+        QTest::newRow("plain graph") << plainJson();
+        QTest::newRow("app") << QByteArray(appJson);
     }
     void theBuilderComesBackOverTheViewItCameFrom() {
         QFETCH(QByteArray, json);
-        QFETCH(QByteArray, left);
         const bool plain = json == plainJson();
         start(json);
         QVERIFY(app().commands.trigger(plain ? "app.make" : "app.edit"));
@@ -465,12 +444,11 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(app().window->findChild<QQuickItem *>("builderPick"), "tapped"));
         QTRY_VERIFY(find("appPickLayer"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
-        press(left.constData());
-        QTRY_VERIFY(find("appsHome") || find("noAppView") || find("appPage"));
+        press("sideTab-app");
+        QTRY_VERIFY(find("noAppView") || find("appPage"));
         press("appPickDone");
         QTRY_VERIFY(dialog->property("opened").toBool());
         QTRY_VERIFY(plain ? app().canvas->isVisible() : find("appPage") != nullptr);
-        QVERIFY(!find("appsHome"));
         QVERIFY(!find("noAppView"));
         app().model.appBuilder()->cancel();
         QTRY_VERIFY(!dialog->property("visible").toBool());
@@ -512,7 +490,7 @@ private slots:
         app().commands.run("view.reset-layout");
     }
 
-    // --- runs, the shelf, the middle of the view ---
+    // --- runs ---
 
     // Run > Cancel on a surface that is shown is that surface's own run: Escape on the App page leaves the graph's run alone.
     void escapeOnTheAppPageCancelsTheAppsRunAndNotTheGraphs() {
@@ -549,79 +527,19 @@ private slots:
         QVERIFY(app().commands.trigger("run.cancel"));
         QCOMPARE(rig().cancelled, QStringList());
         QCOMPARE(rig().view.liveMode(), QString("live"));
-        // With the library over it, the run that goes: the app's.
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        QVERIFY(app().commands.trigger("run.cancel"));
-        QCOMPARE(rig().cancelled, QStringList{"app-run"});
         app().commands.setContextActive("run", false);
     }
-    // Under the library, where neither shows, it is the run that goes, whichever surface started it.
-    void cancelUnderTheLibraryIsTheRunsThatGoes() {
+    // Under No app yet, where neither shows, it is the run that goes, whichever surface started it.
+    void cancelUnderNoAppYetIsTheRunsThatGoes() {
         start(calcJson);
         Lock held(rig().setup.lockPath);
         QVERIFY(held.tryAcquire());
         rig().runs.start(false);
         QVERIFY(rig().runs.busy());
-        QVERIFY(app().workflows.openText(appJson));
-        QTRY_VERIFY(find("appPage"));
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
+        press("sideTab-app");
+        QTRY_VERIFY(find("noAppView"));
         QVERIFY(app().commands.trigger("run.cancel"));
         QTRY_VERIFY(!rig().runs.busy());
-    }
-    // A node sent from a panel on the shelf a window starts with: the graph is shown, also when the node could not be added.
-    void theShelfGoesForANodeThatCouldNotBeAddedToo() {
-        start(plainJson());
-        app().workflows.newWorkflow();
-        QTRY_VERIFY(find("appsHome"));
-        press("sideTab-nodes");
-        QTRY_VERIFY(find("nodeLibrary"));
-        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/no-such-node")));
-        QTRY_VERIFY(app().canvas->isVisible());
-        QCOMPARE(nodes(), 0);
-        QVERIFY(lit("graph"));
-    }
-    // A node asked for in one tab and another tab shown before the graph was laid out: it is never the other tab's.
-    void aNodeSentToAHiddenGraphIsNeverAddedToAnotherTab() {
-        start(plainJson());
-        const int at = app().workflows.current();
-        startInLibrary(plainJson());
-        press("sideTab-nodes");
-        QTRY_VERIFY(find("nodeLibrary"));
-        const int before = nodes();
-        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/save-image")));
-        app().workflows.setProperty("current", at);
-        QTest::qWait(250); // the canvas settles in 60 ms
-        QCOMPARE(nodes(), before);
-    }
-    // A graph whose view was made for another size (its tab opened in its App view): the node lands in the middle of the view shown.
-    void aNodeSentToAGraphNeverLaidOutLandsInTheMiddleOfItsView() {
-        start(plainJson());
-        app().window->resize(1200, 760);
-        QTRY_COMPARE(app().window->width(), 1200);
-        start(appJson);
-        QTRY_VERIFY(find("appPage"));
-        app().window->resize(1500, 900); // while the canvas is hidden
-        QTRY_COMPARE(app().window->width(), 1500);
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        press("sideTab-nodes");
-        QTRY_VERIFY(find("nodeLibrary"));
-        const int before = nodes();
-        const QStringList were = app().model.document().graph.nodes.keys();
-        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/save-image")));
-        QTRY_COMPARE(nodes(), before + 1);
-        QTest::qWait(200); // a view placed late (FugueCanvas, 60 ms) would move it away
-        QString added;
-        for (const QString &id : app().model.document().graph.nodes.keys())
-            if (!were.contains(id))
-                added = id;
-        const QPointF middle = (QPointF(app().canvas->width() / 2, app().canvas->height() / 2) - app().pan()) / app().zoom();
-        const QPointF at = app().model.nodeRect(added).topLeft();
-        QVERIFY2((at - middle).manhattanLength() < 4, qPrintable(QString("%1,%2 is not %3,%4").arg(at.x()).arg(at.y()).arg(middle.x()).arg(middle.y())));
-        app().window->resize(1200, 760);
-        QTRY_COMPARE(app().window->width(), 1200);
     }
 };
 

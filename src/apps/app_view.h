@@ -188,8 +188,8 @@ public:
     // view of the tab; in a split, the active area is the App's and the workflow has none. Nothing opens by itself.
     bool noApp() const { return !m_app && (m_split ? m_areaApp : m_noAppTabs.contains(m_tab)); }
     bool split() const { return m_split; }
-    // With one area, the tab's mode; in a split (setAreas), whether the active area shows the App view. The tab's own: the library may cover
-    // it (apps/window_view.h says what is on screen).
+    // With one area, the tab's mode; in a split (setAreas), whether the active area shows the App view. The tab's own: No app yet or a split may
+    // hide it (apps/window_view.h says what is on screen).
     bool shown() const { return m_app && (m_split ? m_areaApp : !m_state[m_tab].graph); }
     void setOwnWindow() { m_ownWindow = true; } // an app's own window (12.18)
     // The window's areas (#450): `split` when the window has several, `appActive` when the active one shows the App view. In a split
@@ -383,8 +383,6 @@ signals:
     void documentWanted();
     void appChanged();
     void shownChanged();
-    // The graph, the App view or No app yet was asked for (openInGraph, showApp, showNoApp), whether or not it was the tab's view already.
-    void viewAsked();
     // A split window: the App view (true) or the graph (false) is wanted in the active area; the window's areas do it (Workspace).
     void areaViewRequested(bool app);
     // view.toggle-app in a split window: the active area shows the other view.

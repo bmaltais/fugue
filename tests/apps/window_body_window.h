@@ -104,24 +104,18 @@ protected:
         QTest::mouseClick(app().window, Qt::LeftButton, {}, centerOf(item));
     }
     int nodes() { return int(app().model.document().graph.nodes.size()); }
-    // A tab of the case's own with this document: one area, no panel, no library, the keyboard on nothing.
+    // A tab of the case's own with this document: one area, no panel, no Apps window, the keyboard on nothing.
     void start(const QByteArray &json) {
         app().model.appBuilder()->cancel();
         app().commands.run("view.reset-layout");
         app().sidePanels.setTab({});
         QVERIFY(app().workflows.openText(QString::fromUtf8(json)));
-        rig().shelf.closeLibrary();
         rig().started.clear();
         rig().cancelled.clear();
         rig().runId.clear();
         app().workflows.dismissNotice();
     }
-    // The library over a tab of the case's own; No app yet over a plain one.
-    void startInLibrary(const QByteArray &json) {
-        start(json);
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-    }
+    // No app yet over a plain tab.
     void startOnNoApp() {
         start(plainJson());
         press("sideTab-app");

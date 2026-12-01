@@ -800,7 +800,6 @@ void Workflows::setTabColor(int index, int color) {
 void Workflows::setCurrent(int index) {
     if (index < 0 || index >= count())
         return;
-    emit tabAsked();
     if (index == m_current)
         return;
     const int from = m_current;

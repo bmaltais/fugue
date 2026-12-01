@@ -5,15 +5,14 @@ import Fugue
 import "../kit"
 
 // The apps shelf as one kit panel (#463, #470): the Dusk header ("Apps" and what to do, the buttons frosted over it), the search
-// field, and the grid of cards. One component for the home page and the File > Apps… dialog, so they cannot differ: the dialog adds
-// the header's close button. Everything reads the look parameters, so the Flat preset gives the flat version from the same code.
+// field, and the grid of cards: the content of the Apps window (AppsDialog), with the header's close button. Everything reads the look
+// parameters, so the Flat preset gives the flat version from the same code.
 // The search narrows the shelf live (AppShelf.query); Down, or Enter on the first match, goes to the cards; Up from the first row
 // comes back. `focusSearch()` is where the keyboard goes when it opens.
 KitPanel {
     id: view
     objectName: "appShelfView"
 
-    property bool asDialog: false // a dialog: the header has a close button
     readonly property real u: look.unit
     signal closeRequested
     signal chosen(string id)
@@ -39,32 +38,28 @@ KitPanel {
             title: qsTr("Apps")
             subtitle: qsTr("Pick one, give it a picture or a few words, press Run.")
             tone: view.tone
-            showClose: view.asDialog
+            showClose: true
             onClosed: view.closeRequested()
             HeroChip {
                 id: browse
-                objectName: view.asDialog ? "appsDialogBrowse" : "appsBrowseTemplates"
+                objectName: "appsDialogBrowse"
                 KeyNavigation.tab: blank.visible ? blank : search
                 KeyNavigation.backtab: grid.cardsItem
                 glyph: "layout-template"
                 text: qsTr("Browse templates")
                 tip: qsTr("All the templates, apps and workflows")
-                onTapped: {
-                    if (view.asDialog)
-                        view.closeRequested()
-                    App.commands.trigger("file.templates")
-                }
+                onTapped: App.commands.trigger("file.templates") // Main.qml closes this window as that one opens
             }
             HeroChip {
                 id: blank
                 objectName: "appsStartBlank"
                 KeyNavigation.tab: search
                 KeyNavigation.backtab: browse
-                visible: !view.asDialog && App.appShelf.landing // over a tab with work in it, This graph is the way back, not a blank one
+                visible: App.appShelf.landing // over a tab with work in it, This graph is the way back, not a blank one
                 glyph: "waypoints"
                 text: qsTr("Start blank")
                 tip: qsTr("An empty graph, to build a workflow from nothing")
-                onTapped: App.commands.trigger("view.show-graph")
+                onTapped: view.closeRequested() // the blank graph is under this window
             }
         }
 

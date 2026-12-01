@@ -176,7 +176,7 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "This app"), {}, "app", "added"},
         {"view.show-graph", QT_TRANSLATE_NOOP("Command", "Show this workflow as a graph"),
          QT_TRANSLATE_NOOP("Command", "This graph"), {}, "app", "added"},
-        {"view.back", QT_TRANSLATE_NOOP("Command", "Back to the workflow, from the library or No app yet"),
+        {"view.back", QT_TRANSLATE_NOOP("Command", "Back to the workflow, from No app yet"),
          QT_TRANSLATE_NOOP("Command", "Back to the workflow"), {"Escape"}, "cover", "added"},
         {"app.results", QT_TRANSLATE_NOOP("Command", "Results and pictures of the shown app"),
          QT_TRANSLATE_NOOP("Command", "Results"), {"Ctrl+Alt+R"}, "app", "added"},

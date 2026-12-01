@@ -1293,7 +1293,7 @@ counter without the owner's session), and Settings on the real GPU at rest (the 
   the colour duration. Muted (no audio output), looping. The frosted controls over it blur and measure the still behind them as
   before (`PictureLuma` reads the poster, no per-frame work); the blur copy follows the frames, a small texture.
 - **The shelf** (`AppShelfView`: a Dusk `KitPanel`, a `KitHero` with the frosted Browse templates and Start blank, the search, the
-  grid of `AppCard`s; one component for the page, with a 2u gap of window background round it, and the dialog, with the level 3
+  grid of `AppCard`s; the content of the Apps window, 1200 x 800 at most like the Templates window, with the level 3
   shadow): the card has a picture (10:16) that plays only while hovered or focused (one clip at a time), the pin and the menu frosted over its corner (shown while the
   card is hovered or focused; the pin stays when pinned), the title, three lines, the readiness line. **The Templates window**: a
   Sea panel, the hero with a close button, the categories as rows (the chosen one in the Sea tone), the search, two drop-downs, the

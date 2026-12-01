@@ -450,7 +450,6 @@ signals:
     void templateCardsChanged();
     void tabsChanged();
     void currentChanged(int from, int to);
-    void tabAsked(); // a tab was asked for (setCurrent, a file opened again), the shown one too
     void tabClosed(const QString &id);
     void tabSaved(int index); // its document is its file's now
     void holderRenamed(const fugue::Holder &was, const fugue::Holder &now); // Fugue renamed the tab's file (renameTab)

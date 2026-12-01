@@ -5,9 +5,11 @@ import Fugue
 import "../canvas"
 import "../kit"
 
-// File > Apps… (#388, #463): the same shelf as the home page (AppShelfView), as a dialog over whatever is open, for the person who
-// has tabs and wants an app. A kit panel with a level 3 shadow; the focus opens on the search field, Escape clears it and then
-// closes, and the header's close button does too. Made by Main.qml the first time app.show-all asks for it.
+// The Apps window (#388, #463, docs/ui-ergonomics.md 2026-12-01): the shelf (AppShelfView) as a dialog over whatever the body is, opened
+// as Templates is (the left bar, Ctrl+Shift+A, File > All apps…, Fugue's mark, and by itself once when Fugue starts with nothing open).
+// The same frame as the Templates window (1200 x 800 at most), so going from one to the other keeps it in place. A kit panel with a
+// level 3 shadow; the focus opens on the search field, Escape clears it and then closes, and the header's close button does too. Made by
+// Main.qml the first time app.show-all asks for it.
 Popup {
     id: dialog
     objectName: "appsDialog"
@@ -20,8 +22,8 @@ Popup {
     modal: true
     focus: true
     padding: 0
-    width: Math.min(1000, (parent ? parent.width : 960) - 12 * u)
-    height: Math.min(700, (parent ? parent.height : 640) - 12 * u)
+    width: Math.min(1200, (parent ? parent.width : 960) - 12 * u)
+    height: Math.min(800, (parent ? parent.height : 640) - 12 * u)
     Overlay.modal: Rectangle { color: dialog.look.scrim }
     background: Item {
         Shadow { target: box; level: 3; look: dialog.look }
@@ -62,7 +64,6 @@ Popup {
     contentItem: AppShelfView {
         id: shelf
         look: dialog.look
-        asDialog: true
         onCloseRequested: dialog.close()
         onChosen: id => App.appShelf.choose(id)
     }

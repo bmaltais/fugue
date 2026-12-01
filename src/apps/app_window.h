@@ -38,12 +38,16 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
                  CanvasRuns &runs, PairedRequirementOf requirementOf = {}, PairedProbe probe = {});
 
 // The left bar's views (call after bindAppView, and after the chrome commands and the panels': it sets App inputs' rule and gates the
-// panels' keys): the commands view.show-app, view.show-graph, view.back (Escape on the library and No app yet) and app.show-all (Apps),
+// panels' keys): the commands view.show-app, view.show-graph, view.back (Escape on No app yet),
 // the key view.toggle-app (Ctrl+Alt+A: what the other of This app and This graph would do), app.results and app.open-own-window, and the
-// bar's facts (`bar`, may be null) kept as the body changes. The library closes when a tab is asked for, the covered one too. `ownWindow`
-// is an app's own window: no bar and no library, and its page opens the Apps dialog.
+// bar's facts (`bar`, may be null) kept as the body changes. Apps (app.show-all) is the Apps window, which the window opens over the body. `ownWindow`
+// is an app's own window: no bar, and its page opens the Apps window.
 void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow = false);
+
+// Fugue starts with nothing open (call it once, after the files and tabs are in): its window opens the Apps window by itself, over the blank
+// graph. Not with a file or a restored tab, and not in an app's own window. The caller asks for it once, after the first frame.
+bool opensAppsAtStart(const Workflows &workflows, bool ownWindow);
 
 // An app's own window (`fugue --app`): the page's Apps choose another app, which opens in a tab of this window (the shelf's
 // choose) and is shown as the App view whatever its block's defaultView says; the launcher entry and Open in Fugue become that

@@ -4,7 +4,7 @@
 // along it, the corner list of This app (the arrow, a right click, the keys), the ring for keys only, the names and the checked state for
 // assistive tools, the divider's colour, the mirror in right-to-left, a hidden bar and focus mode. What the rows hold and which is lit is
 // test_side_panels and test_window_view; what each view switch does is test_app_shelf_window, what the body decides test_window_body_window. Pictures of the bar (dark, light, right to
-// left; the graph, the library, the App view, No app yet, the corner list, a narrow window): FUGUE_SHOT_DIR=<folder>, skipped otherwise.
+// left; the graph, the Apps window, the App view, No app yet, the corner list, a narrow window): FUGUE_SHOT_DIR=<folder>, skipped otherwise.
 
 #include <QAccessible>
 #include <QJsonDocument>
@@ -527,14 +527,15 @@ private slots:
             shot("corner-list-app");
             app.key(Qt::Key_Escape);
             click(app, row(app, "apps"));
-            QTRY_VERIFY(find(app.window, "appsHome"));
+            QTRY_VERIFY(find(app.window, "appShelfView"));
             QTest::mouseMove(app.window, QPoint(700, 700));
-            shot("library");
+            shot("apps-window");
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!find(app.window, "appShelfView"));
             click(app, row(app, "graph"));
             app.workflows.newWorkflow();
             QVERIFY(!app.model.addNode("fugue/text-encode", 60, 80).isEmpty());
             QVERIFY(!app.model.addNode("fugue/save-image", 360, 80).isEmpty());
-            QTRY_VERIFY(!find(app.window, "appsHome"));
             QTest::mouseMove(app.window, QPoint(700, 600));
             shot("plain-graph");
             click(app, find(app.window, "sideTabCorner"));

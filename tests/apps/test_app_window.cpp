@@ -298,9 +298,9 @@ private slots:
         }
     }
 
-    // The left bar in the App view: Apps shows the library over the page and choosing an app opens it as a new tab; Results opens the results
-    // library. A new tab with nothing in it, made over an app, is "landing" (the shelf shows there, #388).
-    void theBarOpensTheLibraryAndTheResultsAndANewTabOverAnAppLandsOnTheShelf() {
+    // The left bar in the App view: Apps opens its window over the page, which stays, and choosing an app opens it as a new tab; Results
+    // opens the results library. A new tab with nothing in it, made over an app, is "landing" (Start blank is offered then).
+    void theBarOpensTheAppsWindowAndTheResultsAndANewTabOverAnAppLands() {
         App app(load(appWorkflow));
         Rig rig(app);
         app.workflows.setTemplateRoots({{(fugueSourceDir() + QStringLiteral("/tests/apps/templates")), false}});
@@ -315,12 +315,13 @@ private slots:
         QTRY_VERIFY(!app.window->findChild<QObject *>("appLibrary")->property("visible").toBool());
 
         tap(app.window, find(app.window, "sideTab-apps"));
-        QTRY_VERIFY(find(app.window, "appsHome")); // the library, in the body: not a dialog
-        QTRY_VERIFY(!find(app.window, "appPage")); // it covers the tab and keeps it
-        QVERIFY(!app.window->findChild<QObject *>("appsDialog"));
+        QTRY_VERIFY(find(app.window, "appShelfView")); // a window over the page
+        QVERIFY(find(app.window, "appPage")); // which it leaves as it was
+        QVERIFY(app.window->findChild<QObject *>("appsDialog"));
         QTRY_VERIFY(!rig.shelf.apps().isEmpty());
         QVERIFY(rig.shelf.choose("test-app"));
         QTRY_COMPARE(app.workflows.count(), 2); // a new tab, the first one kept
+        QTRY_VERIFY(!find(app.window, "appShelfView")); // the window goes with the choice
         QTRY_COMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("Block title"));
 
         app.workflows.newWorkflow();
@@ -966,18 +967,17 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Left);
         QTRY_COMPARE(takes->property("currentIndex").toInt(), 0);
 
-        // All apps: the key shows the library in the body with the focus on the search; Escape goes back to the tab; Down goes to the
+        // All apps: the key opens the window over the page with the focus on the search; Escape closes it; Down goes to the
         // cards and Enter opens the focused card.
         QVERIFY(app.commands.run("app.show-all"));
-        QTRY_VERIFY(find(app.window, "appsHome"));
-        QTRY_VERIFY(!find(app.window, "appPage"));
+        QTRY_VERIFY(find(app.window, "appShelfView"));
         QQuickItem *search = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Escape);
-        QTRY_VERIFY(!find(app.window, "appsHome"));
-        QTRY_VERIFY(find(app.window, "appPage"));
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
+        QVERIFY(find(app.window, "appPage"));
         QVERIFY(app.commands.run("app.show-all"));
-        QTRY_VERIFY(find(app.window, "appsHome"));
+        QTRY_VERIFY(find(app.window, "appShelfView"));
         QQuickItem *grid = nullptr;
         QTRY_VERIFY((search = find(app.window, "appsSearch")) && search->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Down);

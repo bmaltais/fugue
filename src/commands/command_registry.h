@@ -27,7 +27,7 @@ struct CommandSpec {
     QStringList keys;    // default key bindings, as QKeySequence portable text ("Ctrl+S")
     QStringList gestures; // bindings that are not keys, shown but not rebindable ("Alt+drag")
     // Where the keys apply: app (everywhere), canvas, group-selected, compare, group (inside one),
-    // run (a run is in progress), cover (the library or No app yet is the body), canvas-view (over a Canvas view or while it has the focus: its tools, #230) or
+    // run (a run is in progress), cover (No app yet is the body), canvas-view (over a Canvas view or while it has the focus: its tools, #230) or
     // canvas-layers (over a Canvas view's layers panel, #226). The
     // more specific context owns a key (12.4).
     QString context = QStringLiteral("app");

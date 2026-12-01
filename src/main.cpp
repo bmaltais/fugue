@@ -351,19 +351,27 @@ int main(int argc, char *argv[]) {
     } else {
         workflows.openStartup(parser.positionalArguments());
     }
-    appShelf.setLanding(workflows.currentIsPristine()); // after the files and tabs are in: a window with something open never shows it
+    appShelf.setLanding(workflows.currentIsPristine()); // after the files and tabs are in: a window with something open never offers Start blank
+    // Fugue started with nothing open (no file, no restored tab, not an app's own window): the Apps window opens by itself, once, over the
+    // blank graph, after the first frame. Closing it leaves the blank graph, and a tab emptied or opened later never brings it back.
+    const bool opensApps = fugue::opensAppsAtStart(workflows, appArgument.has_value());
 
     // The Templates dialog's and the apps shelf's cards are read once the window has drawn its first frame and the start has
     // settled, in the background (Workflows::refreshTemplates), so the first click on Templates shows them at once.
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
         // frameSwapped comes from the render thread, queued here: a second frame may be queued before the first is seen.
         auto warm = std::make_shared<QMetaObject::Connection>();
-        *warm = QObject::connect(window, &QQuickWindow::frameSwapped, &workflows, [warm, &workflows] {
+        *warm = QObject::connect(window, &QQuickWindow::frameSwapped, &workflows, [warm, &workflows, &commands, opensApps] {
             if (!*warm)
                 return;
             QObject::disconnect(*warm);
             *warm = {};
             QTimer::singleShot(1000, &workflows, [&workflows] { workflows.refreshTemplates(); });
+            if (opensApps)
+                QTimer::singleShot(0, &workflows, [&workflows, &commands] {
+                    if (workflows.currentIsPristine())
+                        commands.trigger(QStringLiteral("app.show-all"));
+                });
         });
         // Once the cards are in, the Templates dialog itself is made ahead, between frames (Main.qml), so the first click does
         // not make it.

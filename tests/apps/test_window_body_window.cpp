@@ -1,7 +1,7 @@
 // What the window's body is now (apps/window_view.h) and what that decides, in the real window (offscreen, QTest events only): the
-// library and No app yet are views over a tab, not dialogs, so the keys, the run, the paste, a panel's row, a dropped file, the app
-// builder and the bar must all read the body that is shown, never the one under it. One window for the whole file: each case starts on
-// a tab of its own, in one area, with the library shut (`start`). The rules with no window are test_window_view and test_side_panels.
+// No app yet is a view over a tab, not a dialog, so the keys, the run, the paste, a panel's row, a dropped file, the app
+// builder and the bar must all read the body that is shown, never the one under it; the Apps window is a dialog over any body and
+// leaves it as it was. One window for the whole file: each case starts on a tab of its own, in one area, with the Apps window shut (`start`). The rules with no window are test_window_view and test_side_panels.
 
 #include <QAccessible>
 #include <QClipboard>
@@ -23,22 +23,19 @@ private slots:
     void initTestCase() { openWindow(); }
     void cleanupTestCase() { shutWindow(); }
 
-    // B1: Escape is the library's, not the run's it covers, wherever the keyboard is.
-    void escapeInTheLibraryGoesBackAndNeverCancelsTheRunUnderIt() {
-        startInLibrary(plainJson());
+    // B1: Escape closes the Apps window and is never the run's; on No app yet it is the way back; on the graph it cancels, as always.
+    void escapeOnTheAppsWindowClosesItAndNeverCancelsTheRun() {
+        start(plainJson());
         int cancelled = 0;
         app().commands.setHandler("run.cancel", [&cancelled] { ++cancelled; });
         app().commands.setContextActive("run", true);
-        app().key(Qt::Key_Escape); // the focus is the search field
-        QTRY_VERIFY(!find("appsHome"));
-        QCOMPARE(cancelled, 0);
         press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        row("apps")->forceActiveFocus(Qt::TabFocusReason); // the focus is on the bar
+        QTRY_VERIFY(find("appShelfView"));
+        QTRY_VERIFY(find("appsSearch")->hasActiveFocus());
         app().key(Qt::Key_Escape);
-        QTRY_VERIFY(!find("appsHome"));
+        QTRY_VERIFY(!find("appShelfView"));
+        QVERIFY(app().canvas->isVisible()); // the blank graph, as it was
         QCOMPARE(cancelled, 0);
-        // On No app yet it is the way back too; on the graph it cancels, as always.
         press("sideTab-app");
         QTRY_VERIFY(find("noAppView"));
         app().key(Qt::Key_Escape);
@@ -50,19 +47,13 @@ private slots:
         app().commands.setContextActive("run", false);
     }
 
-    // B2: the graph's keys, the run and the paste do nothing to what a body covers.
-    void theGraphsKeysActOnNothingUnderTheLibraryAndNoAppYet_data() {
-        QTest::addColumn<bool>("library");
-        QTest::newRow("library") << true;
-        QTest::newRow("no app yet") << false;
-    }
-    void theGraphsKeysActOnNothingUnderTheLibraryAndNoAppYet() {
-        QFETCH(bool, library);
+    // B2: the graph's keys, the run and the paste do nothing to the graph No app yet covers.
+    void theGraphsKeysActOnNothingUnderNoAppYet() {
         start(plainJson());
         QCOMPARE(app().model.widgets()->setText("encode", "prompt", "new words"), QString()); // a step Ctrl+Z would take back
         app().model.select({"encode"});
-        press(library ? "sideTab-apps" : "sideTab-app");
-        QTRY_VERIFY(find(library ? "appsHome" : "noAppView"));
+        press("sideTab-app");
+        QTRY_VERIFY(find("noAppView"));
         row("graph")->forceActiveFocus(Qt::TabFocusReason); // the keyboard is on no text field
         const QByteArray before = app().model.document().save();
         QGuiApplication::clipboard()->setText(QString::fromUtf8(plainJson()));
@@ -91,24 +82,6 @@ private slots:
         app().key(Qt::Key_Delete);
         QTRY_COMPARE(nodes(), 1);
     }
-    void runFromTheSearchFieldDoesNotRunTheAppUnderTheLibrary() {
-        startInLibrary(appJson);
-        QTRY_VERIFY(find("appsSearch") && find("appsSearch")->hasActiveFocus());
-        app().key(Qt::Key_Return, Qt::ControlModifier);
-        QVERIFY(rig().started.isEmpty());
-        QVERIFY(!rig().runs.busy());
-        // ... nor pastes a picture into its form.
-        auto *picture = new QMimeData;
-        QImage image(8, 8, QImage::Format_RGB32);
-        image.fill(Qt::red);
-        picture->setImageData(image);
-        QGuiApplication::clipboard()->setMimeData(picture);
-        QVERIFY(!app().commands.isEnabled("edit.paste"));
-        press("sideTab-app");
-        QTRY_VERIFY(find("appPage"));
-        app().key(Qt::Key_Return, Qt::ControlModifier);
-        QCOMPARE(rig().started.size(), 1);
-    }
     void noAppYetHasTheKeyboardAndTabReachesItsButton() {
         startOnNoApp();
         QTRY_VERIFY(find("noAppMake")->hasActiveFocus());
@@ -120,31 +93,7 @@ private slots:
         QVERIFY(!app().model.search()->active());
     }
 
-    // B3: a panel beside the library, a file dropped on it, the lit Apps.
-    void aNodeFromThePanelClosesTheLibraryAndIsAddedInTheGraph_data() {
-        QTest::addColumn<QByteArray>("json");
-        QTest::newRow("plain graph") << plainJson();
-        QTest::newRow("app") << QByteArray(appJson);
-    }
-    void aNodeFromThePanelClosesTheLibraryAndIsAddedInTheGraph() {
-        QFETCH(QByteArray, json);
-        startInLibrary(json);
-        press("sideTab-nodes");
-        QTRY_VERIFY(find("nodeLibrary"));
-        const int before = nodes();
-        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeActivated", Q_ARG(QString, "fugue/save-image")));
-        QTRY_COMPARE(nodes(), before + 1);
-        QTRY_VERIFY(app().canvas->isVisible());
-        QTRY_VERIFY(!find("appsHome"));
-        QVERIFY(lit("graph"));
-        // Dropped on the library, a node goes the same way; nothing is added out of sight.
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        const QPoint at = centerOf(find("appsHome"));
-        QVERIFY(QMetaObject::invokeMethod(find("nodeLibrary"), "nodeDropped", Q_ARG(QString, "fugue/save-image"), Q_ARG(double, at.x()), Q_ARG(double, at.y())));
-        QTRY_COMPARE(nodes(), before + 2);
-        QTRY_VERIFY(app().canvas->isVisible());
-    }
+    // B3: a file dropped on the App page that its form cannot take is the window's: a picture brings the graph, a workflow opens as itself.
     void aDroppedPictureBringsTheGraphAndADroppedWorkflowOpensAsItself() {
         QTemporaryDir files;
         QImage image(8, 8, QImage::Format_RGB32);
@@ -154,35 +103,21 @@ private slots:
         QVERIFY(flow.open(QIODevice::WriteOnly));
         flow.write(appJson);
         flow.close();
-        startInLibrary(appJson);
+        start(appJson);
+        QTRY_VERIFY(find("appPage"));
         const int before = nodes();
-        drop({files.path() + "/a.png"}, centerOf(find("appsHome")));
+        drop({files.path() + "/a.png"}, centerOf(find("appPage")));
         QTRY_COMPARE(nodes(), before + 1);
         QTRY_VERIFY(app().canvas->isVisible());
-        QTRY_VERIFY(!find("appsHome"));
         press("sideTab-app");
         QTRY_VERIFY(find("appPage"));
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        const QString covered = app().workflows.tabs().at(app().workflows.current()).toMap().value("id").toString();
-        drop({files.path() + "/app.fugue"}, centerOf(find("appsHome")));
+        const QString shown = app().workflows.tabs().at(app().workflows.current()).toMap().value("id").toString();
+        drop({files.path() + "/app.fugue"}, centerOf(find("appPage")));
         QTRY_VERIFY(find("appPage")); // the file's own view, in a tab of its own
-        QTRY_VERIFY(!find("appsHome"));
-        QVERIFY(app().workflows.tabs().at(app().workflows.current()).toMap().value("id").toString() != covered);
-    }
-    void theLitAppsOnAnEmptyTabDoesNothing() {
-        start(plainJson());
-        app().workflows.newWorkflow();
-        QTRY_VERIFY(find("appsHome"));
-        press("sideTab-apps"); // lit already
-        press("sideTab-graph"); // Start blank
-        QTRY_VERIFY(app().canvas->isVisible());
-        QTRY_VERIFY(!find("appsHome"));
-        QVERIFY(!app().model.addNode("fugue/save-image", 60, 80).isEmpty());
-        QTRY_VERIFY(!find("appsHome"));
+        QVERIFY(app().workflows.tabs().at(app().workflows.current()).toMap().value("id").toString() != shown);
     }
 
-    // B4: the builder and its pick, Apply, and Show node leave the library and No app yet first.
+    // B4: the builder and its pick leave No app yet first.
     void makeAnAppOnNoAppYetPicksOnTheGraph() {
         startOnNoApp();
         press("noAppMake");
@@ -205,30 +140,6 @@ private slots:
         QVERIFY(lit("app"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
-    void theBuilderFromTheLibraryLeavesItAndApplyAndOpenShowsTheApp() {
-        startInLibrary(plainJson());
-        app().key(Qt::Key_M, Qt::ControlModifier | Qt::AltModifier);
-        QObject *dialog = app().window->findChild<QObject *>("appBuilderDialog");
-        QTRY_VERIFY(dialog->property("opened").toBool());
-        QTRY_VERIFY(!find("appsHome"));
-        QTRY_VERIFY(app().canvas->isVisible());
-        app().model.appBuilder()->exposeInput("encode", "prompt");
-        QVERIFY(app().model.appBuilder()->addOutput("save"));
-        app().model.appBuilder()->setTitle("Made");
-        rig().shelf.openLibrary(); // however it came back: what was applied is shown
-        QVERIFY(app().model.appBuilder()->apply(true));
-        QTRY_VERIFY(find("appPage"));
-        QTRY_VERIFY(!find("appsHome"));
-        QTRY_VERIFY(!dialog->property("visible").toBool());
-    }
-    void showNodeLeavesTheLibrary() {
-        startInLibrary(appJson);
-        emit rig().view.needs()->showNodeRequested("encode");
-        QTRY_VERIFY(app().canvas->isVisible());
-        QTRY_VERIFY(!find("appsHome"));
-        QCOMPARE(app().model.selectedIds(), QStringList{"encode"});
-    }
-
     // B5 and B6: a split window.
     void theBarFollowsASplitAndItsResultsAreThere() {
         start(appJson);
@@ -270,16 +181,6 @@ private slots:
         press("sideTab-app");
         QTRY_VERIFY(find("appPage"));
         QTRY_VERIFY(!row("nodes"));
-    }
-    void theLibraryClosesWhenTheWindowIsSplit() {
-        startInLibrary(plainJson());
-        split();
-        QTRY_VERIFY(!find("appsHome"));
-        QVERIFY(lit("graph"));
-        app().commands.run("view.reset-layout");
-        QTRY_VERIFY(!find("areaHost"));
-        QTRY_VERIFY(!find("appsHome")); // and stays closed
-        QVERIFY(app().canvas->isVisible());
     }
     void thePanelsKeysNeverOpenNothing() {
         startOnNoApp();
@@ -340,29 +241,6 @@ private slots:
         app().key(Qt::Key_Y, Qt::ControlModifier); // the app is there: This app is what is shown
         QTRY_VERIFY(find("appPage"));
         QVERIFY(lit("app"));
-    }
-
-    // The tab a person asks for is shown, also when it is the one the library covers.
-    void askingForTheOpenTabClosesTheLibraryAndClosingAnotherDoesNot() {
-        QTemporaryDir files;
-        QFile flow(files.path() + "/mine.fugue");
-        QVERIFY(flow.open(QIODevice::WriteOnly));
-        flow.write(plainJson());
-        flow.close();
-        start(plainJson());
-        QVERIFY(app().workflows.openPath(flow.fileName()));
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        QVERIFY(app().workflows.openPath(flow.fileName())); // its file again
-        QTRY_VERIFY(!find("appsHome"));
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        app().workflows.setProperty("current", app().workflows.current()); // its tab, or its row in Workflows
-        QTRY_VERIFY(!find("appsHome"));
-        press("sideTab-apps");
-        QTRY_VERIFY(find("appsHome"));
-        app().workflows.closeTab(0); // another tab, before this one
-        QVERIFY(find("appsHome"));
     }
 
     void anEmptyTabsThisAppSaysWhyAndIsOff() {

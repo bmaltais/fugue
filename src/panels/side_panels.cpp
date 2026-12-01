@@ -38,8 +38,8 @@ struct Panel {
     const char *offName = nullptr; // ... and while a press does nothing
 };
 constexpr Panel panelTable[] = {
-    {Kind::View, Group::Start, Where::Always, "apps", "", "app.show-all", nullptr, "layout-grid",
-     QT_TRANSLATE_NOOP("Panel", "Apps: the library, to open or start one"), QT_TRANSLATE_NOOP("Panel", "Apps"), View::Library},
+    {Kind::Action, Group::Start, Where::Always, "apps", "", "app.show-all", nullptr, "layout-grid",
+     QT_TRANSLATE_NOOP("Panel", "Apps: the library, to open or start one"), QT_TRANSLATE_NOOP("Panel", "Apps"), View::None},
     {Kind::Action, Group::Start, Where::Always, "templates", "", "file.templates", nullptr, "layout-template",
      QT_TRANSLATE_NOOP("Panel", "Templates: start from one"), QT_TRANSLATE_NOOP("Panel", "Templates"), View::None},
     {Kind::View, Group::This, Where::Always, "app", "", "view.show-app", "view.toggle-app", "app-window",

@@ -52,7 +52,7 @@ class SidePanels : public QObject {
     // also its accessible name), glyph, command, keys (the command's, as bound now), open (the open panel, or the lit view; false for an
     // action), enabled, dim (shown faded: This app on a plain graph still works) and corner (This app: it has the corner list).
     Q_PROPERTY(QVariantList panels READ panels NOTIFY rowsChanged)
-    // The lit view: "library", "app", "graph", or "" (no area shows the Graph). `page`: the App page is the body, so the tools are Results.
+    // The lit view: "app", "graph", or "" (no area shows the Graph). `page`: the App page is the body, so the tools are Results.
     Q_PROPERTY(QString view READ view NOTIFY rowsChanged)
     Q_PROPERTY(bool page READ page NOTIFY rowsChanged)
     // The strip's own place in the registry (id "side-tabs"): shown, but focus mode hides it.

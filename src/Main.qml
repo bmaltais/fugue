@@ -40,9 +40,9 @@ ApplicationWindow {
     readonly property real cardGap: App.theme.look.params.areaLayout === "panes" ? 0 : App.theme.look.params.areaGap * App.theme.look.unit
     readonly property real cardHalf: cardGap / 2
     // The cards' top and bottom in the main column: the Graph's header above the canvas is part of its card.
-    // The cards' span (the bar and panels use it): the shelf's, the App page's or No app yet's own while one shows. The canvas under it is not laid out then,
+    // The cards' span (the bar and panels use it): the App page's or No app yet's own while one shows. The canvas under it is not laid out then,
     // so measuring the canvas left the strip short of the window's foot (owner, 2026-11-25).
-    readonly property Item cardItem: homeItem ?? appPageItem ?? noAppItem ?? body
+    readonly property Item cardItem: appPageItem ?? noAppItem ?? body
     readonly property real cardTop: graphHeader.active ? graphHeader.y : cardItem.y
     readonly property real cardBottom: cardItem.y + cardItem.height
     // The settings (settings/settings_model.h); a test window may run without them.
@@ -51,11 +51,9 @@ ApplicationWindow {
     readonly property bool appIsApp: App.appView ? App.appView.isApp : false
     // Read here so that it is made with the window: made by the first focused control, it would not have seen the press that gave the focus.
     readonly property bool keyboardFocus: FocusInput.keyboard
-    // What the body is (apps/window_view.h): the graph, the App page, the apps shelf (nothing is open, #388, or Apps in the left bar),
-    // "No app yet", or the areas of a split, where an area whose view type is App shows it (apps/AppArea.qml, #450).
+    // What the body is (apps/window_view.h): the graph, the App page, "No app yet", or the areas of a split, where an area whose view type is App shows it (apps/AppArea.qml, #450).
     readonly property int bodyShown: App.windowView.body
     readonly property bool appShown: bodyShown === WindowView.App
-    readonly property bool homeShown: bodyShown === WindowView.Library
     readonly property bool noAppShown: bodyShown === WindowView.NoApp
 
     HelperNotice { id: helperNotice }
@@ -296,17 +294,6 @@ ApplicationWindow {
     // the areas' host is, so any other window has none of these items (test_area_window). The way back to it from the graph is
     // This app in the left bar (panels/SideTabStrip.qml).
     property Item appPageItem: null
-    // The apps shelf in the same place while nothing is open (#388), made only then, for the same reason.
-    property Item homeItem: null
-    Component {
-        id: homeComponent
-        AppsHome {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.leftMargin: win.bodyMargin("left")
-            Layout.rightMargin: win.bodyMargin("right")
-        }
-    }
     Component {
         id: appPageComponent
         AppPage {
@@ -362,15 +349,6 @@ ApplicationWindow {
         function onAreaToggleRequested() { App.workspace?.toggleApp() }
         function onAreaViewRequested(app) { App.workspace?.requestApp(app) }
     }
-    function syncHome() {
-        if (homeShown && !homeItem) {
-            homeItem = homeComponent.createObject(mainLayout) as Item
-        } else if (!homeShown && homeItem) {
-            homeItem.destroy()
-            homeItem = null
-        }
-    }
-    onHomeShownChanged: syncHome()
     onAppShownChanged: syncApp()
     onAppIsAppChanged: syncApp()
     onFocusModeChanged: syncApp()
@@ -400,8 +378,8 @@ ApplicationWindow {
         target: App.windowView
         function onGraphAreaWanted() { win.showGraph() }
     }
-    // What edits the Graph from outside it (a panel's row, a dropped picture, the builder's pick) needs it on screen first: the library or
-    // No app yet goes, an area shows it. `then(brought)` runs once the canvas has its size and its view.
+    // What edits the Graph from outside it (a panel's row, a dropped picture, the builder's pick) needs it on screen first: No app yet
+    // goes, an area shows it. `then(brought)` runs once the canvas has its size and its view.
     function bringGraph(then) {
         if (graphOnScreen) {
             then(false)
@@ -509,13 +487,13 @@ ApplicationWindow {
                     win.templatesIncubator.forceCompletion() // made ahead, not done yet: done now
                 if (!win.templatesDialog)
                     win.templatesDialog = templatesComponent.createObject(win.contentItem)
-                win.templatesDialog.open()
+                win.openInstead(win.templatesDialog, win.appsDialog)
                 return
             }
             if (id === "app.show-all") {
                 if (!win.appsDialog)
                     win.appsDialog = appsComponent.createObject(win.contentItem)
-                win.appsDialog.open()
+                win.openInstead(win.appsDialog, win.templatesDialog)
                 return
             }
             if (id === "file.projects") {
@@ -559,7 +537,18 @@ ApplicationWindow {
             win.appSettingsModel.packs.add(source, ref)
         }
     }
-    // The Apps dialog (#388), made the first time app.show-all asks for it.
+    // Apps and Templates are one window at a time, in the same frame: opening one closes the other, whatever asked (the keys, the bar, the
+    // menus, the Browse templates chip). The one that goes does so at once, so two scrims never fade over each other.
+    function openInstead(dialog, other) {
+        if (other && other.visible) {
+            const fade = other.exit
+            other.exit = null
+            other.close()
+            other.exit = fade
+        }
+        dialog.open()
+    }
+    // The Apps dialog (#388), made the first time app.show-all asks for it, or at the start of a window with nothing open (main.cpp).
     property var appsDialog: null
     Component {
         id: appsComponent
@@ -623,7 +612,6 @@ ApplicationWindow {
         syncSidePanel()
         syncAreas()
         syncApp()
-        syncHome()
         syncNoApp()
     }
     Connections {
@@ -828,7 +816,7 @@ ApplicationWindow {
                                  : qsTr("%1 could not be deleted from the library.").arg(name)))
             }
             // A click adds the node in the middle of the view; a drop, where it was let go.
-            // With the Graph not on screen (an area, the library), a click brings it first; so does a drop on the library.
+            // With the Graph not on screen (an area, No app yet), a click brings it first; a drop there does nothing.
             onNodeActivated: typeId => win.atGraphCentre(p => App.canvasModel.addNode(typeId, p.x, p.y))
             onNodeDropped: (typeId, sceneX, sceneY) => win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNode(typeId, p.x, p.y))
         }
@@ -837,15 +825,11 @@ ApplicationWindow {
     function atGraphCentre(add) {
         win.bringGraph(() => add(fugueCanvas.toWorld(fugueCanvas.width / 2, fugueCanvas.height / 2)))
     }
-    // ... or where it is let go: the Graph's world point there, nothing over another area or a panel, and the middle of the view over the
-    // library, whose place the Graph then takes.
+    // ... or where it is let go: the Graph's world point there, nothing over another area or a panel.
     function atGraphPoint(sceneX, sceneY, add) {
         const p = win.graphPoint(sceneX, sceneY)
-        const overLibrary = win.homeItem !== null && win.homeItem.contains(win.homeItem.mapFromItem(null, sceneX, sceneY))
         if (p)
             add(p)
-        else if (overLibrary)
-            win.atGraphCentre(add)
     }
     function graphPoint(sceneX, sceneY) {
         if (!win.graphOnScreen)
@@ -872,12 +856,7 @@ ApplicationWindow {
             }
             onFileActivated: key => win.atGraphCentre(p => say(App.modelBrowser.add(key, p.x, p.y)))
             onFileSet: (key, node, input) => win.bringGraph(() => say(App.modelBrowser.set(key, node, input)))
-            onFileDropped: (key, sceneX, sceneY) => {
-                if (win.graphOnScreen)
-                    win.atGraphPoint(sceneX, sceneY, p => say(App.modelBrowser.drop(key, p.x, p.y)))
-                else
-                    win.atGraphPoint(sceneX, sceneY, p => say(App.modelBrowser.add(key, p.x, p.y))) // over the library: a loader, never a node nobody aimed at
-            }
+            onFileDropped: (key, sceneX, sceneY) => win.atGraphPoint(sceneX, sceneY, p => say(App.modelBrowser.drop(key, p.x, p.y)))
             // After a drop the keys act on the node dropped or dropped on.
             Connections {
                 target: App.modelBrowser

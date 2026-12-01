@@ -7,7 +7,7 @@ import "../canvas"
 import "../canvas/widgets"
 import "../kit"
 
-// The apps as a grid of kit cards (#388, #463, #470), one component for the home shelf and the File > Apps… dialog. It reads
+// The apps as a grid of kit cards (#388, #463, #470), the content of the Apps window. It reads
 // AppShelf.shown (the apps the search leaves, pinned ones first) and says `chosen(id)`; the owner decides what a choice closes.
 // Keys: the arrows move over the cards (Up from the first row goes back to the search), Enter or Space opens the focused one,
 // F2 renames it (one of the person's own), Ctrl+D duplicates it, Ctrl+B pins it, and Menu or Shift+F10 opens its menu. With no

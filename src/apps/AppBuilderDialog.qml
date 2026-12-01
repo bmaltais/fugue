@@ -39,7 +39,7 @@ Item {
         function onStateChanged() {
             if (root.builder.open && !root.builder.picking && root.pickingAside) {
                 root.pickingAside = false
-                // Back over the view it came from, whatever body the person went to meanwhile (the library, No app yet).
+                // Back over the view it came from, whatever body the person went to meanwhile (No app yet).
                 if (root.leftAppView && App.appView)
                     App.appView.showApp()
                 else

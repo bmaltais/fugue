@@ -201,12 +201,7 @@ private slots:
         QVERIFY(panels.page());
         QVERIFY(rowOf(panels.panels(), "results").value("dim").toBool());
         QVERIFY(!rowOf(panels.panels(), "results").value("enabled").toBool());
-        // The library over an app tab shows the panels again (the page is covered); so does a split window.
-        ViewFacts library = page;
-        library.library = true;
-        panels.setFacts(library);
-        QVERIFY(!panels.page());
-        QVERIFY(tabsOf(panels.panels()).contains("nodes"));
+        // A split window shows the panels again.
         ViewFacts split = page;
         split.split = true;
         panels.setFacts(split);
@@ -227,10 +222,6 @@ private slots:
         panels.setFacts(app);
         QCOMPARE(litTabs(panels.panels()), QStringList{"app"});
         QCOMPARE(panels.view(), QString("app"));
-        ViewFacts library = app;
-        library.library = true; // it covers the tab and keeps it
-        panels.setFacts(library);
-        QCOMPARE(litTabs(panels.panels()), QStringList{"apps"});
         ViewFacts noApp;
         noApp.noApp = true;
         panels.setFacts(noApp);
@@ -265,11 +256,10 @@ private slots:
         QVERIFY(!rowOf(panels.panels(), "app").value("dim").toBool());
         ViewFacts empty;
         empty.landing = true;
-        empty.library = true;
         panels.setFacts(empty);
         QVERIFY(!rowOf(panels.panels(), "app").value("enabled").toBool());
         QVERIFY(rowOf(panels.panels(), "app").value("tip").toString().contains("nothing to make one of yet")); // not "Press to make one"
-        QVERIFY(rowOf(panels.panels(), "graph").value("enabled").toBool()); // Start blank
+        QVERIFY(rowOf(panels.panels(), "graph").value("enabled").toBool()); // the blank graph
     }
     void theCornerListOfThisAppMakesOrEditsAndAlwaysExportsAndOpensItsOwnWindow() {
         CommandRegistry commands;

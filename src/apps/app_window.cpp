@@ -174,8 +174,8 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
             view.openInGraph();
     });
 
-    // The key (Ctrl+Alt+A): the App view's other view for an app; bindLeftBar replaces it with the left bar's rule, which knows the
-    // library and No app yet. A window without the bar keeps this one.
+    // The key (Ctrl+Alt+A): the App view's other view for an app; bindLeftBar replaces it with the left bar's rule, which knows
+    // No app yet and the empty tab. A window without the bar keeps this one.
     commands.setHandler(QStringLiteral("view.toggle-app"), [&view, &commands] {
         if (view.isApp())
             view.toggle();
@@ -185,7 +185,7 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
     commands.setEnabledWhen(QStringLiteral("view.toggle-app"), [] { return true; });
     commands.setCheckedWhen(QStringLiteral("view.toggle-app"), [&view] { return view.shown(); });
 
-    // Run and Paste go to what is on screen (apps/window_view.h): the App's form, else the graph, and nothing while the library or No app
+    // Run and Paste go to what is on screen (apps/window_view.h): the App's form, else the graph, and nothing while No app
     // yet covers them. The graph's own commands are the `canvas` context's (exposeToQml keeps it), the rest are gated here.
     const auto run = [&window, &view, &runs](bool first) {
         if (window.appOnScreen())
@@ -195,16 +195,16 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
     };
     commands.setHandler(QStringLiteral("run.start"), [run] { run(false); });
     commands.setHandler(QStringLiteral("run.start-first"), [run] { run(true); });
-    const auto uncovered = [&window] { return window.body() != WindowView::Library && window.body() != WindowView::NoApp; };
+    const auto uncovered = [&window] { return window.body() != WindowView::NoApp; };
     for (const char *id : {"run.start", "run.start-first"})
         commands.gate(QString::fromLatin1(id), uncovered);
     for (const char *id : {"run.to-here", "run.from-here"}) // the Graph's selection
         commands.gate(QString::fromLatin1(id), [&window] { return window.graphOnScreen(); });
     // Nothing undoes a step nobody sees: where neither the Graph nor a Canvas area shows, undo and redo are on only when the step they would
-    // take is the app's own (Make app, Edit app, Remove app), which the App page and No app yet show. The library shows nothing of the tab.
+    // take is the app's own (Make app, Edit app, Remove app), which the App page and No app yet show.
     const auto gateStep = [&window, &canvas, &commands](const char *id, bool (CanvasModel::*changesApp)() const) {
         commands.gate(QString::fromLatin1(id), [&window, &canvas, changesApp] {
-            return stepsOnScreen(window.facts()) || (window.body() != WindowView::Library && (canvas.*changesApp)());
+            return stepsOnScreen(window.facts()) || (canvas.*changesApp)();
         });
     };
     gateStep("edit.undo", &CanvasModel::undoChangesApp);
@@ -233,15 +233,9 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
 void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow) {
     // Going to a view. Each switches and nothing else: no builder, no dialog opens by itself (Make an app is a button on No app yet).
-    const auto go = [&window, &shelf, &view, &commands](View target) {
+    const auto go = [&window, &view, &commands](View target) {
         const bool split = window.facts().split;
         switch (target) {
-        case View::Library:
-            if (split)
-                emit commands.windowRequested(QStringLiteral("app.show-all")); // the dialog: the areas are the body
-            else
-                shelf.openLibrary();
-            break;
         case View::App:
             if (split) {
                 if (litView(window.facts()) != View::App)
@@ -253,8 +247,6 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
             }
             break;
         case View::Graph:
-            if (shelf.atHome())
-                shelf.dismiss(); // Start blank
             if (!split)
                 view.openInGraph();
             else if (litView(window.facts()) == View::App)
@@ -272,15 +264,9 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
     // Ctrl+Alt+A does exactly what the other of the two would.
     commands.setHandler(QStringLiteral("view.toggle-app"), [&window, go] { go(toggleTarget(window.facts())); });
     commands.setCheckedWhen(QStringLiteral("view.toggle-app"), [&window] { return window.appOnScreen(); });
-    // Escape on the library and on No app yet. The shelf a window starts with has nothing to go back to (Start blank is its button): there
-    // the key does nothing, and never reaches a run that another tab has going.
-    commands.setHandler(QStringLiteral("view.back"), [&window, &shelf, go] {
-        if (!shelf.atHome())
-            go(toggleTarget(window.facts()));
-    });
-    const auto cover = [&window, &commands] {
-        commands.setContextActive(QStringLiteral("cover"), window.body() == WindowView::Library || window.body() == WindowView::NoApp);
-    };
+    // Escape on No app yet: back to the graph, and never the run's key.
+    commands.setHandler(QStringLiteral("view.back"), [go] { go(View::Graph); });
+    const auto cover = [&window, &commands] { commands.setContextActive(QStringLiteral("cover"), window.body() == WindowView::NoApp); };
     QObject::connect(&window, &WindowView::changed, &commands, cover);
     // App inputs (the App view's panel) and Results are the App's, while it is on screen.
     commands.setEnabledWhen(QStringLiteral("view.toggle-app-inputs"), [&window] { return window.appOnScreen(); });
@@ -295,28 +281,14 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
         return;
     window.follow(&shelf);
     cover();
-    commands.setHandler(QStringLiteral("app.show-all"), [go] { go(View::Library); });
     // The builder works on the tab's workflow: it opens over the tab's own view, the graph for a plain one, never over a body that hides it.
     for (const char *id : {"app.make", "app.edit"})
         commands.setHandler(QString::fromLatin1(id), [&window, &shelf, &view, open = commands.handlerOf(QString::fromLatin1(id))] {
-            shelf.closeLibrary();
             if (window.body() == WindowView::NoApp)
                 view.openInGraph();
             if (open)
                 open();
         });
-    // A tab asked for is shown: another one (the tab bar, File > New, a template opened), or the covered one again (its tab, its row in
-    // Workflows, its file). Another tab closing behind the library changes nothing here.
-    QObject::connect(&workflows, &Workflows::tabAsked, &shelf, &AppShelf::closeLibrary);
-    const auto idOf = [&workflows] {
-        const QVariantList tabs = workflows.tabs();
-        const int at = workflows.current();
-        return at >= 0 && at < tabs.size() ? tabs.at(at).toMap().value(QStringLiteral("id")).toString() : QString();
-    };
-    QObject::connect(&workflows, &Workflows::currentChanged, &shelf, [&shelf, idOf, last = idOf()]() mutable {
-        if (const QString now = idOf(); now != std::exchange(last, now))
-            shelf.closeLibrary();
-    });
     if (!bar)
         return;
     for (const char *id : {"panel.nodes", "panel.models", "panel.workflows"}) // no panel beside the App page or No app yet
@@ -325,6 +297,8 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
     QObject::connect(&window, &WindowView::changed, bar, tell);
     tell();
 }
+
+bool opensAppsAtStart(const Workflows &workflows, bool ownWindow) { return !ownWindow && workflows.currentIsPristine(); }
 
 void bindOwnAppWindow(AppShelf &shelf, AppView &view, AppLauncher &launcher,
                       std::function<std::optional<AppRef>(const QString &id)> resolve, std::function<void(const AppRef &)> retitled) {

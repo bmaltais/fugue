@@ -199,46 +199,20 @@ void AppShelf::refresh() {
 bool AppShelf::choose(const QString &id) {
     if (m_openThen)
         return m_openThen(id, [this, id](bool ok) {
-            if (ok) {
-                closeLibrary(); // the app's tab is the body now
+            if (ok)
                 emit chosen(id);
-            }
         });
     if (!m_open || !m_open(id))
         return false;
-    closeLibrary();
     emit chosen(id);
     return true;
-}
-
-void AppShelf::openLibrary() {
-    if (m_libraryOpen || atHome()) // the shelf is there already, and Start blank is its way out
-        return;
-    m_libraryOpen = true;
-    emit homeChanged();
-}
-
-void AppShelf::closeLibrary() {
-    if (!m_libraryOpen)
-        return;
-    m_libraryOpen = false;
-    emit homeChanged();
-}
-
-void AppShelf::dismiss() {
-    if (m_dismissed)
-        return;
-    const bool was = atHome();
-    m_dismissed = true;
-    if (was)
-        emit homeChanged();
 }
 
 void AppShelf::setLanding(bool landing) {
     if (landing == m_landing)
         return;
     m_landing = landing;
-    emit homeChanged(); // atHome and landing both read it
+    emit landingChanged();
 }
 
 } // namespace fugue

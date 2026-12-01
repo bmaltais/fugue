@@ -1092,7 +1092,6 @@ void AppView::setAreas(bool split, bool appActive) {
 }
 
 void AppView::showNoApp() {
-    emit viewAsked();
     if (m_app || m_split || m_tab.isEmpty() || m_noAppTabs.contains(m_tab))
         return;
     m_noAppTabs.insert(m_tab);
@@ -1105,7 +1104,6 @@ void AppView::hideNoApp() {
 }
 
 void AppView::openInGraph() {
-    emit viewAsked();
     hideNoApp();
     if (m_app && m_split) { // the graph is on screen already: bring it to the area that shows the App view
         emit areaViewRequested(false);
@@ -1127,7 +1125,6 @@ void AppView::toggle() {
 }
 
 void AppView::showApp() {
-    emit viewAsked();
     hideNoApp();
     if (m_app && m_split) { // an area shows it, in the active one or the next
         emit areaViewRequested(true);

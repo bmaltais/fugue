@@ -3102,7 +3102,7 @@
   "This app: nothing to make one of yet. Build or open a workflow first": "This app: nothing to make one of yet. Build or open a workflow first",
   "Views and panels": "Views and panels",
   "Back to the workflow": "Back to the workflow",
-  "Back to the workflow, from the library or No app yet": "Back to the workflow, from the library or No app yet",
+  "Back to the workflow, from No app yet": "Back to the workflow, from No app yet",
   "Open this app's saved file in its own window": "Open this app's saved file in its own window",
   "%1 is already open in its own window.": "%1 is already open in its own window.",
   "The window opens the saved %1: your unsaved changes are not in it.": "The window opens the saved %1: your unsaved changes are not in it.",

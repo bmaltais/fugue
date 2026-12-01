@@ -74,7 +74,6 @@ private slots:
         int reads = 0;
         AppShelf shelf([&] { ++reads; return QVariantList{templ("one", true)}; }, [](const QString &) { return true; });
         shelf.setLanding(true);
-        shelf.dismiss();
         QCOMPARE(reads, 0);
         QVERIFY(shelf.apps().isEmpty());
         QSignalSpy changed(&shelf, &AppShelf::appsChanged);
@@ -102,56 +101,18 @@ private slots:
         QCOMPARE(chosen.size(), 1);
     }
 
-    // Home is: nothing open, and no "Start blank" yet. Start blank holds for the session, whatever opens or closes after.
-    void homeIsNothingOpenUntilStartBlank() {
+    // Landing is: the shown tab is pristine. It says so only when it changes.
+    void landingIsTheShownTabBeingPristine() {
         AppShelf shelf([] { return QVariantList(); }, [](const QString &) { return true; });
-        QSignalSpy home(&shelf, &AppShelf::homeChanged);
-        QVERIFY(!shelf.atHome());
+        QSignalSpy landing(&shelf, &AppShelf::landingChanged);
+        QVERIFY(!shelf.landing());
         shelf.setLanding(true);
-        QVERIFY(shelf.atHome());
+        QVERIFY(shelf.landing());
         shelf.setLanding(true);
-        QCOMPARE(home.size(), 1); // no change, no signal
+        QCOMPARE(landing.size(), 1); // no change, no signal
         shelf.setLanding(false); // a workflow was opened
-        QVERIFY(!shelf.atHome());
-        shelf.setLanding(true); // closed again
-        QVERIFY(shelf.atHome());
-        shelf.dismiss();
-        QVERIFY(!shelf.atHome());
-        QCOMPARE(home.size(), 4);
-        shelf.setLanding(false); // landing and atHome share the signal: each change of either
-
-        shelf.setLanding(true);
-        QVERIFY(!shelf.atHome());
-        QCOMPARE(home.size(), 6);
-    }
-
-    // Apps in the left bar shows the shelf over a tab that has something in it, and keeps the tab: closing it is going back.
-    void theLibraryCoversATabAndAnyOtherViewOrAppClosesIt() {
-        AppShelf shelf([] { return QVariantList(); }, [](const QString &) { return true; });
-        QSignalSpy home(&shelf, &AppShelf::homeChanged);
-        shelf.setLanding(false); // a tab with work in it
-        QVERIFY(!shelf.libraryShown());
-        shelf.openLibrary();
-        QVERIFY(shelf.libraryShown());
-        QVERIFY(!shelf.atHome()); // not the empty tab's shelf: its own flag
-        shelf.openLibrary();
-        QCOMPARE(home.size(), 1);
-        shelf.closeLibrary();
-        QVERIFY(!shelf.libraryShown());
-        shelf.closeLibrary();
-        QCOMPARE(home.size(), 2);
-        shelf.openLibrary();
-        QVERIFY(shelf.choose("any")); // an app was opened: its tab is the body
-        QVERIFY(!shelf.libraryShown());
-    }
-    void anEmptyTabShowsTheLibraryUntilStartBlankAndTheAppsItemBringsItBack() {
-        AppShelf shelf([] { return QVariantList(); }, [](const QString &) { return true; });
-        shelf.setLanding(true);
-        QVERIFY(shelf.libraryShown());
-        shelf.dismiss();
-        QVERIFY(!shelf.libraryShown());
-        shelf.openLibrary();
-        QVERIFY(shelf.libraryShown());
+        QVERIFY(!shelf.landing());
+        QCOMPARE(landing.size(), 2);
     }
 
     // The search (#470): every word must be in the title, the summary or the kind, any case; `shown` follows live and says so only
