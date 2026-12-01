@@ -339,10 +339,15 @@ pointer is over the view; over the Layers panel the panel's own keys win). The t
   zoom out. The wheel zooms and the middle button pans with every tool.
 - **Rectangle region** (M or R), the tool you start with: the region rectangle described above.
 - **Lasso** (L): drag freehand around the area; letting go closes the outline and it becomes the selection (a soft, anti-aliased edge).
-  A new lasso replaces the selection, **Shift** adds to it, **Alt** subtracts; Escape drops a drag; Ctrl+Z takes the step back. It is
+  A new lasso replaces the selection (or does what the options bar's **New, Add, Subtract, Intersect** says), **Shift** adds to it, **Alt**
+  subtracts, **Shift+Alt** intersects; Escape drops a drag; Ctrl+Z takes the step back. It is
   the same selection Quick Mask paints (below), shown as marching ants, and the task bar's Generate uses it (the Region gets it as its
   `selection` input and the live frame follows its bounds). Select > Inverse, Deselect and Modify work on it. A rectangle drawn after
   it replaces it.
+- **Object select** (W): click an object to select the part under the pointer, drag a box around it to select the whole object, with a
+  model (the `select-object` action; [masking](masking.md)). Shift adds, Alt subtracts, Shift+Alt intersects; the options bar's row of modes
+  is the same as the lasso's. A marker shows each click. Escape drops the clicks that wait and cancels the run. Over a canvas W picks this tool; elsewhere
+  it is still the workflows panel's key.
 - **Mask brush** (B) and **eraser** (E; X swaps them): paint a layer mask, or the Quick Mask selection. `[` and `]`
   make the brush smaller and larger; Alt+drag on the picture sizes it (left and right) and sets its hardness (up and
   down). Size, Hardness and Opacity are in the bar over the picture.

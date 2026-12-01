@@ -220,7 +220,7 @@ A click gives the part under it (a shirt, a skirt, a face): SAM keeps its best-s
 the whole object, and a rough one is enough: of SAM's three masks a box takes the one that covers its middle, not the background along its
 rim, and asks again with its centre when all three are background (for a ring, a frame or a wreath, use points on it: its middle is empty); `--box` can go with a `--point` to refine it. The box is the edges of a
 rectangle in canvas pixels (0 to the canvas's width and height), corners in any order; one that runs past the canvas is cut to it. The
-Canvas view's click and drag are the next slice.
+Canvas view's tool **Object select** (W) makes the same request from a click or a drag on the picture (below).
 
 The model is not part of the pack. Open the node's Model picker: under Download it lists **SAM 2.1 tiny** (117 MB) and **SAM 2.1
 base+** (272 MB, finer edges). Picking one asks first, naming the licence (Apache-2.0, credit to Meta and the exporter,
@@ -303,7 +303,7 @@ finished first. If things changed while the run went:
 | The canvas changed size, or you look at an older version or Compare | It is not put in, and a notice says why |
 | You closed the view or look at another canvas | Nothing |
 
-Cancel, or a run that finds nothing, leaves the selection as it was. Click to select and the GPU are later slices (#238).
+Cancel, or a run that finds nothing, leaves the selection as it was. The GPU is a later slice (#238).
 
 **A rough area to look in.** Select by words looks only in the area you selected when there is one: draw a rectangle (or any selection), choose
 Select by words, type "the mug" and press Enter, and the right one of several mugs is picked. The row under the field has **In the area**,
@@ -320,6 +320,30 @@ the whole picture."). With **In the area** off the drawn area is kept, so you ca
 Changing the selection yourself (a stroke, a new rectangle, Deselect, Undo, Redo, another canvas) forgets the area, and what is selected then
 is your selection, a result that Undo or Redo brought back too. To look inside a result, use **Intersect**.
 
+### In the Canvas view: Object select (click or drag)
+
+Pick **Object select** (W, the tool column, or Select > Object select) and **click** an object: the part of the picture under the pointer is
+selected (a click on a shirt gives the shirt, not the person). **Drag a box** around an object, a rough one is enough: the whole object is
+selected. A drag shorter than the system's drag distance is a click. Each is one run of the `select-object` template (SAM 2.1; the same
+pack, trust and model download as Select by words, offered by the task bar the first time, the click kept until you press **Select**), and the
+result is the selection, one Ctrl+Z step, as for Select subject.
+
+| You do | The result |
+| --- | --- |
+| click, or drag a box | **New**: it is the selection |
+| Shift+click or Shift+drag | **Add** |
+| Alt+click or Alt+drag | **Subtract**: Alt is always Subtract, also on a part of an object that came along |
+| Shift+Alt | **Intersect** |
+| the options bar's **New, Add, Subtract, Intersect** | the mode of a click with no key; the lasso and the task bar's row of a select action use the same one |
+
+A **marker** shows each click, a 12 px circle (+ for New and Add, a minus for Subtract) and each box as an outline, hollow while the
+click waits, runs or is held, filled while its result is the selection shown; they go when anything else changes the selection, or the
+canvas, the version or the tool. Clicks do not wait for each other to be cancelled: a new New drops what waits and what runs, Add, Subtract
+and Intersect queue (eight at most, "Wait for the clicks before."), Escape drops them all and cancels the run, and the selection stays as it
+was. Subtract or Intersect with nothing selected, an older version shown, Compare and another run going are said at once and nothing runs.
+A click is about 0.4 s after the first, which takes about 5 s (the worker starts and looks at the picture). Not done: a hover preview, handles
+on the box, and a second click that refines the object of the first (a click gives the part under it, so Shift+click adds another).
+
 ## From the command line
 
 `fugue workflow new my.fugue --template inpaint-region` writes the template with its picture and
@@ -329,5 +353,5 @@ mask beside it; `fugue run my.fugue --wait` runs it. Change the prompt with
 
 ## Not yet
 
-Clicking and dragging on the Canvas view's picture to place the points and the box is the next slice (#238). Color matching for outpaints is a later issue. The
+Color matching for outpaints is a later issue. The
 layered paint canvas is the Canvas view ([canvases](canvas.md)).
