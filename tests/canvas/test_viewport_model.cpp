@@ -13,6 +13,7 @@
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
+#include "canvas/group_edit.h"
 #include "canvas/point_cloud_item.h"
 #include "canvas/view_orbit.h"
 #include "canvas/widget_edit.h"
@@ -167,12 +168,19 @@ private slots:
         QCOMPARE(orbit.cameraValue(), view3d::Camera{});
         QVERIFY(!orbit.release());
         QCOMPARE(committed.count(), 0);
-        // The node's value coming back while a drag runs is the drag's own echo: ignored.
+        // The node's numbers read anew while a drag runs (an unrelated edit) are the ones it started from: the drag goes on.
         orbit.press(Qt::LeftButton, Qt::NoModifier, 0, 0);
         orbit.move(10, 0, Qt::NoModifier);
-        orbit.setCamera({{"azimuth", 77}});
+        orbit.setCamera({{"azimuth", 0}});
+        QVERIFY(orbit.dragging());
         QCOMPARE(orbit.cameraValue().azimuth, -4.0);
-        orbit.release();
+        // Other numbers (a reset for a new photo, an undo) end it, and it is not committed.
+        orbit.setCamera({{"azimuth", 77}});
+        QVERIFY(!orbit.dragging());
+        orbit.move(50, 0, Qt::NoModifier);
+        QCOMPARE(orbit.cameraValue().azimuth, 77.0);
+        QVERIFY(!orbit.release());
+        QCOMPARE(committed.count(), 0);
     }
 
     // ---- the wheel and the keys ------------------------------------------------------------
@@ -354,26 +362,75 @@ private slots:
         QCOMPARE(canvas.undoStack()->count(), steps + 3);
         see("eee");
         QCOMPARE(number("elevation"), 12.0);
-        // Set while the photo is not known (another one just picked, not run): for the photo that comes.
+        // Typed while the photo is not known (a file reopened, another one just picked): the camera stays the recorded photo's, so it is
+        // kept on that one and another one resets it (never seen through the old camera, owner).
         canvas.setRunState("view", {{"state", "stale"}});
         QCOMPARE(canvas.widgets()->setValue("view", "azimuth", 30), QString());
-        QCOMPARE(source(), QString());
-        see("fff");
+        QCOMPARE(source(), QStringLiteral("eee"));
+        see("eee");
         QCOMPARE(number("azimuth"), 30.0);
-        QCOMPARE(source(), QStringLiteral("fff"));
+        see("fff");
+        QVERIFY(neutral());
+        QCOMPARE(canvas.widgets()->setValue("view", "azimuth", 30), QString());
         // A linked number: nothing is reset, also after the link is made.
         QVERIFY(canvas.connectPorts("num", "value", "view", "lens"));
-        QCOMPARE(source(), QString());
         see("ggg");
         QCOMPARE(number("azimuth"), 30.0);
         // A reset still to come is dropped when another document replaces this one first.
         QVERIFY(canvas.disconnectInput("view", "lens"));
-        see("ggg");
+        QCOMPARE(source(), QStringLiteral("ggg"));
         made("hhh");
         canvas.setDocument(photoGraph());
         QCoreApplication::processEvents();
         QCOMPARE(number("azimuth"), 13.6);
         QVERIFY(!canvas.canUndo());
+    }
+
+    // A step still open (a slider being dragged) ends as a step of its own before the first photo is recorded.
+    void recordingTheFirstPhotoEndsAnOpenStep() {
+        Model m;
+        m.model->setDocument(photoGraph());
+        CanvasModel &canvas = *m.model;
+        canvas.setRunState("view", {{"viewPhoto", "aaa"}, {"viewRun", 1}});
+        canvas.widgets()->begin("view", "azimuth");
+        QVERIFY(canvas.widgets()->editing());
+        QCOMPARE(canvas.widgets()->previewValue(21), QString());
+        QCoreApplication::processEvents();
+        QVERIFY(!canvas.widgets()->editing());
+        QCOMPARE(canvas.undoStack()->count(), 1);
+        QCOMPARE(canvas.document().graph.nodes.value("view").inputs.value("source").literal().toString(), QStringLiteral("aaa"));
+        canvas.undo();
+        QCOMPARE(canvas.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 13.6);
+    }
+
+    // Inside a group nothing is bound to a photo: one definition is every instance's.
+    void insideAGroupNothingIsBoundToAPhoto() {
+        Model m;
+        const Result<Document> loaded = Document::load(R"({"fugue": 1,
+            "groups": {"local/g": {"name": "G", "version": "1.0.0", "inputs": [], "outputs": [{"name": "view", "from": "view.view"}], "nodes": {
+                "view": {"type": "fugue/view-3d", "version": "1.2.0", "inputs": {"azimuth": 13.6, "source": "old"}},
+                "crop": {"type": "fugue/crop", "version": "1.1.0", "inputs": {"image": {"from": "view.view"}, "x": 20, "width": 40}}}}},
+            "graph": {"nodes": {"one": {"type": "local/g", "version": "1.0.0"}, "two": {"type": "local/g", "version": "1.0.0"}}}})");
+        QVERIFY(loaded.ok());
+        CanvasModel &canvas = *m.model;
+        canvas.setDocument(*loaded);
+        QVERIFY(canvas.groups()->enterGroup("one"));
+        const QByteArray before = QJsonDocument(canvas.document().toJson()).toJson();
+        canvas.setRunState("view", {{"viewPhoto", "new"}, {"viewRun", 1}});
+        canvas.setRunState("crop", {{"thumbnail", "t"}, {"thumbnailId", "p1"}, {"thumbnailSize", QSizeF(64, 48)}});
+        canvas.setRunState("crop", {{"thumbnail", "t"}, {"thumbnailId", "p2"}, {"thumbnailSize", QSizeF(64, 48)}});
+        QCoreApplication::processEvents();
+        QCOMPARE(QJsonDocument(canvas.document().toJson()).toJson(), before);
+        QVERIFY(!canvas.canUndo());
+        QVERIFY(canvas.setViewCamera("view", {{"azimuth", 5.0}}));
+        QVERIFY(canvas.setCropRect("crop", {{"x", 1}}));
+        const QMap<QString, Node> nodes = canvas.document().groups.value("local/g").nodes;
+        QCOMPARE(nodes.value("view").inputs.value("source").literal().toString(), QStringLiteral("old"));
+        QVERIFY(!nodes.value("crop").inputs.contains("source"));
+        // With no source either: not recorded.
+        canvas.setRunState("view", {{"viewPhoto", "newer"}, {"viewRun", 2}});
+        QCoreApplication::processEvents();
+        QCOMPARE(canvas.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 5.0);
     }
 
     // ---- the frame's shape (owner, 2026-12-01) ----

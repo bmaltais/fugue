@@ -3536,6 +3536,7 @@ echo '{"outputs": {"text": "painted"}}'
                 "model": {"resource": "fugue/vggt-model", "name": "vggt_fp16.onnx", "hash": "sha256:11cd925f23b9796a863e02dbfb17f5fc037a89430ad94f5a6fc19d6512b1c599"},
                 "azimuth": 13.6, "elevation": 40.5, "target_x": 0.2}},
             "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": "a cat"}},
+            "num": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 300}},
             "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "gen.image"}}}
           }}, "layout": {"nodes": {"a": {"pos": [0, 0]}, "view": {"pos": [400, 0]}, "gen": {"pos": [0, 400]}, "show": {"pos": [300, 400]}}, "view": {"center": [300, 200], "zoom": 1}}})").arg(photo).toUtf8());
         QVERIFY(r.app.open());
@@ -3545,10 +3546,10 @@ echo '{"outputs": {"text": "painted"}}'
         QTRY_COMPARE(r.jobs().size(), 1);
         const QString run = r.runs->runs().first();
         emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "a"}});
-        const auto made = [&](const QString &seen) {
+        const auto made = [&](const QString &seen, const QSize &size = {32, 16}) {
             emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "view"}, {"outputs", QJsonObject{{"points",
                 QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points.ply")}, {"meta", QJsonObject{{"photo", seen}}}}}}},
-                {"thumbnails", QJsonObject{{"view", QJsonObject{{"url", QUrl::fromLocalFile(photo).toString()}, {"width", 32}, {"height", 16}, {"source", photo}, {"type", "image"}}}}}});
+                {"thumbnails", QJsonObject{{"view", QJsonObject{{"url", QUrl::fromLocalFile(photo).toString()}, {"width", size.width()}, {"height", size.height()}, {"source", photo}, {"type", "image"}}}}}});
         };
         const auto azimuth = [&] { return r.app.model.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(); };
         made("aaa");
@@ -3568,7 +3569,50 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.app.model.widgets()->setValue("view", "aspect", "1:1"), QString());
         QTRY_COMPARE(cloud->width(), cloud->height());
         QCOMPARE(r.app.model.undoText(), QStringLiteral("Edit Aspect"));
+        // A linked side is known from the last view: the frame follows when a run makes one of another size.
+        QCOMPARE(r.app.model.widgets()->setValue("view", "aspect", "custom"), QString());
+        QVERIFY(r.app.model.connectPorts("num", "value", "view", "width"));
+        QTRY_COMPARE(cloud->width(), 2 * cloud->height());
+        made("bbb", {16, 32});
+        QTRY_COMPARE(cloud->height(), 2 * cloud->width());
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // An old run shown again (a click in the Queue, History) is not a new photo: the camera, the crop and the saved file stay.
+    void showingAnOldRunResetsNoCameraAndNoCrop() {
+        QTemporaryDir files;
+        const auto picture = [&](const char *name, const QColor &color) {
+            QImage image(32, 16, QImage::Format_RGB32);
+            image.fill(color);
+            const QString path = files.filePath(name);
+            image.save(path, "PNG");
+            return path;
+        };
+        const QString old = picture("old.png", Qt::red);
+        RunApp r(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "%1"}},
+            "shown": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "a.image"}}},
+            "crop": {"type": "fugue/crop", "version": "1.1.0", "inputs": {"image": {"from": "a.image"}, "x": 2, "y": 2, "width": 5, "height": 5, "source": "now"}},
+            "view": {"type": "fugue/view-3d", "version": "1.2.0", "inputs": {"azimuth": 35, "source": "now"}}
+          }}, "layout": {"nodes": {"a": {"pos": [0, 0]}, "shown": {"pos": [0, 300]}, "crop": {"pos": [300, 300]}, "view": {"pos": [600, 0]}}}})").arg(old).toUtf8());
+        QVERIFY(r.app.open());
+        const QString file = r.app.dir.filePath("flow.fugue");
+        QVERIFY(r.app.workflows.saveAs(file));
+        // A run of the window's photo, as another Fugue wrote it.
+        fugue::RunFolder folder = fugue::RunFolder::create(r.app.dir.path() + "/runs").value();
+        const auto image = fugue::MediaHandle::probe(fugue::MediaType::Image, old, *std::make_unique<fugue::FileHashes>(files.filePath("hashes.json"))).value().toJson();
+        folder.appendEvent(QJsonObject{{"event", "node.done"}, {"node", "a"}, {"outputs", QJsonObject{{"image", image}}}});
+        folder.appendEvent(QJsonObject{{"event", "node.done"}, {"node", "view"}, {"outputs", QJsonObject{{"points",
+            QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("p.ply")}, {"meta", QJsonObject{{"photo", "then"}}}}}}}});
+        folder.appendEvent(QJsonObject{{"event", "run.done"}, {"status", "ok"}});
+        const QByteArray before = QJsonDocument(r.app.model.document().toJson()).toJson();
+        QSignalSpy events(r.service.get(), &RunService::event);
+        QVERIFY(r.runs->showResults(folder.id(), file));
+        QTRY_VERIFY(!events.isEmpty() && events.last().at(1).toJsonObject().value("event").toString() == QLatin1String("run.done"));
+        QCoreApplication::processEvents();
+        QCOMPARE(QJsonDocument(r.app.model.document().toJson()).toJson(), before);
+        QVERIFY(!r.app.model.canUndo());
+        QVERIFY(!r.app.workflows.tabs().first().toMap().value("unsaved").toBool());
     }
 };
 

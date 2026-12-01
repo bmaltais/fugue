@@ -288,12 +288,15 @@ private slots:
                   fixture.path().toUtf8() + "\"}},"
                   "\"view\": {\"type\": \"fugue/view-3d\", \"version\": \"1.2.0\", \"inputs\": {\"image\": {\"from\": \"load.image\"}, \"aspect\": \"16:9\","
                   " \"model\": {\"resource\": \"fugue/vggt-model\", \"name\": \"vggt_fp16.onnx\"}}},"
-                  "\"look\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"view.view\"}}}}}}");
+                  "\"look\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"view.view\"}}},"
+                  "\"latent\": {\"type\": \"fugue/empty-latent\", \"version\": \"1.0.0\", \"inputs\": {\"width\": 64, \"height\": 64}},"
+                  "\"look2\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"latent.latent\"}}}}}}");
         const Outcome checked = fugue({"validate", path("sizes.fugue"), "--json"});
         const QJsonObject nodes = checked.lines().last().value("data").toObject().value("nodes").toObject();
         QVERIFY2(nodes.contains("view"), checked.out.constData());
         QCOMPARE(nodes.value("view").toObject().value("sizes").toObject().value("view").toArray(), (QJsonArray{736, 416}));
         QCOMPARE(nodes.value("load").toObject().value("sizes").toObject().value("image").toArray(), (QJsonArray{640, 480}));
+        QVERIFY(nodes.contains("latent") && !nodes.value("latent").toObject().contains("sizes")); // a latent is no picture
         QVERIFY(fugue({"validate", path("sizes.fugue")}).out.contains("makes: mask 736 x 416, view 736 x 416"));
     }
 

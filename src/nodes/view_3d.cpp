@@ -156,7 +156,8 @@ public:
     // A camera set for another photo (`source`) does not apply: the photo is seen from its own view (spec 14.6; the canvas resets
     // the numbers to match). Nothing changes with a camera number linked, with no `source`, or with a photo of no identity.
     // `source` itself never decides the picture, so it is left out of the key.
-    Values effectiveInputs(const NodeContext &context) const override {
+    Values effectiveInputs(const NodeContext &context, Errors *warnings) const override {
+        Q_UNUSED(warnings);
         Values inputs = context.inputs;
         const QString source = context.input(QStringLiteral("source")).text();
         if (source.isEmpty())

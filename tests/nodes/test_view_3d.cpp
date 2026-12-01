@@ -8,7 +8,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "engine/app_binding.h"
+#include "engine/compiler.h"
+#include "engine/document.h"
+#include "engine/fake_provider.h"
 #include "engine/file_hashes.h"
+#include "engine/groups.h"
 #include "engine/input_binding.h"
 #include "engine/media.h"
 #include "engine/model_library.h"
@@ -17,6 +22,10 @@
 #include "engine/picture_identity.h"
 #include "engine/points_file.h"
 #include "engine/registry.h"
+#include "engine/result_cache.h"
+#include "engine/run_folder.h"
+#include "engine/scheduler.h"
+#include "engine/share_copy.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
 #include "nodes/kernels.h"
@@ -41,6 +50,7 @@ class TestView3d : public QObject {
     Kernels m_kernels;
     FileHashes m_hashes{m_dir.filePath("hashes.json")};
     int m_runs = 0;
+    QStringList m_finished; // the fake provider's jobs answered
 
     NodeContext context(Values inputs) {
         const NodeType *type = m_registry.nodeType("fugue/view-3d");
@@ -215,7 +225,7 @@ private slots:
         const auto meant = [&](const QString &source, const QSet<QString> &linked = {}) {
             NodeContext c = context({{"image", Value(image)}, {"model", Value(model())}, {"azimuth", Value(25.0)}, {"lens", Value(2.0)}, {"source", Value(source)}});
             c.linkedInputs = linked;
-            return kernel().effectiveInputs(c);
+            return kernel().effectiveInputs(c, nullptr);
         };
         for (const QString &kept : {QString(), identity}) { // not set for any photo yet, or for this one
             QCOMPARE(meant(kept).value("azimuth").number(), 25.0);
@@ -282,6 +292,163 @@ private slots:
         QCOMPARE(wrong.errors().value(0).input, QString("aspect"));
         QVERIFY(predicted.isEmpty());
         QVERIFY(kernel().outputSizes(context({})).isEmpty());
+    }
+
+    // An app's form is the camera the person sees: also a field left as the workflow has it (35), on another photo than `source`'s.
+    void anAppsUntouchedCameraIsDrawnOnAnotherPhoto() {
+        const MediaHandle image = photo("png", 101);
+        const QByteArray text = R"({"fugue": 1,
+            "app": {"format": 1, "title": "Turn", "defaultView": "app",
+                    "inputs": [{"role": "image", "targets": ["load.file"]}, {"name": "azimuth", "targets": ["view.azimuth"]}],
+                    "outputs": [{"node": "show"}]},
+            "graph": {"nodes": {
+              "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "a.png"}},
+              "view": {"type": "fugue/view-3d", "version": "1.2.0", "inputs": {"image": {"from": "load.image"}, "azimuth": 35, "source": "another"}},
+              "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "view.view"}}}}}})";
+        const Result<Document> document = Document::load(text);
+        QVERIFY(document.ok());
+        const auto app = app::appOf(*document);
+        QVERIFY(app.ok() && app->has_value());
+        const Result<Document> bound = app::bindApp(*document, **app, {});
+        QVERIFY(bound.ok());
+        const Node view = bound->graph.nodes.value("view");
+        NodeContext c = context({{"image", Value(image)}, {"model", Value(model())}, {"azimuth", Value(view.inputs.value("azimuth").literal())},
+                                 {"source", Value(view.inputs.value("source").literal().toString())}});
+        QCOMPARE(kernel().effectiveInputs(c, nullptr).value("azimuth").number(), 35.0);
+    }
+
+    // The photo binding is the top level's: a group's definition is every instance's, so `source` in it is another instance's photo.
+    void aGroupHasNoPhotoBinding() {
+        const Result<Document> document = Document::load(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "a.png"}},
+            "b": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "b.png"}},
+            "view": {"type": "fugue/view-3d", "version": "1.2.0", "inputs": {"image": {"from": "a.image"}, "azimuth": 35, "source": "aaa",
+                     "model": {"resource": "fugue/vggt-model", "name": "x", "hash": "sha256:11cd925f23b9796a863e02dbfb17f5fc037a89430ad94f5a6fc19d6512b1c599"}}},
+            "crop": {"type": "fugue/crop", "version": "1.1.0", "inputs": {"image": {"from": "view.view"}, "x": 3, "source": "bbb"}},
+            "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "crop.image"}}}}}})");
+        QVERIFY(document.ok());
+        // Make group takes it away, and says nothing (no thawed node).
+        const Result<GroupMade> made = makeGroup(*document, {"view", "crop"}, m_registry);
+        QVERIFY(made.ok());
+        QVERIFY(made->thawed.isEmpty());
+        Document grouped = made->document;
+        QCOMPARE(grouped.groups.size(), 1);
+        for (const Node &node : std::as_const(grouped.groups.first().nodes))
+            QVERIFY(!node.inputs.contains("source"));
+        // One a file still has is dropped by the compile, in every instance; the top level's stays.
+        const QString group = grouped.groups.firstKey();
+        for (Node &node : grouped.groups[group].nodes)
+            node.inputs.insert("source", InputValue::literal("another instance's"));
+        grouped.graph.nodes.insert("top", document->graph.nodes.value("view"));
+        grouped.graph.nodes.insert("look", [] { Node n; n.type = "fugue/preview"; n.version = Version{1, 0, 0}; n.inputs.insert("value", InputValue::link({"top", "view"})); return n; }());
+        const Compilation compiled = compile(grouped, m_registry);
+        QVERIFY2(compiled.ok(), qPrintable(compiled.errors().value(0).message));
+        int inside = 0;
+        for (auto it = compiled->nodes.cbegin(); it != compiled->nodes.cend(); ++it)
+            if (it->type == QLatin1String("fugue/view-3d") || it->type == QLatin1String("fugue/crop")) {
+                inside += it.key().contains('/');
+                QCOMPARE(it->inputs.contains("source"), !it.key().contains('/'));
+            }
+        QCOMPARE(inside, 2);
+    }
+
+    // What leaves the machine says nothing of a picture that stays: the share copy and a saved own template have no `source`.
+    void aShareCopyHasNoPhotoBinding() {
+        const QByteArray text = R"({"fugue": 1, "graph": {"nodes": {
+            "view": {"type": "fugue/view-3d", "version": "1.2.0", "inputs": {"azimuth": 35, "source": "aaa"}},
+            "crop": {"type": "fugue/crop", "version": "1.1.0", "inputs": {"x": 3, "source": "bbb"}},
+            "other": {"type": "fugue/stitch", "version": "1.0.0", "inputs": {"source": "mine"}}}}})";
+        const QJsonObject nodes = shareCopy(QJsonDocument::fromJson(text).object(), m_registry).value("graph").toObject().value("nodes").toObject();
+        const auto inputs = [&](const char *node) { return nodes.value(node).toObject().value("inputs").toObject(); };
+        QVERIFY(!inputs("view").contains("source") && !inputs("crop").contains("source"));
+        QCOMPARE(inputs("view").value("azimuth").toDouble(), 35.0);
+        QCOMPARE(inputs("other").value("source").toString(), QString("mine"));
+    }
+
+    // End to end through the scheduler: the run that brings another photo, and the workflow as the canvas resets it after, are one key;
+    // so is a starting camera before and after its first photo is recorded. The run says that it drew another camera.
+    void theResetWorkflowIsACacheHitOfTheRunThatBroughtThePhoto() {
+        const MediaHandle image = photo("png", 102);
+        const QString identity = pictureIdentity(image.hash());
+        const QJsonObject vggt = model();
+        auto provider = std::make_shared<FakeProvider>([] {
+            Description d;
+            d.engine = QStringLiteral("fake");
+            CapabilityOffer offer;
+            offer.capability = QStringLiteral("image.reconstruct");
+            OfferedModel m;
+            m.handle = QJsonObject{{"resource", "fugue/vggt-model"}, {"name", "vggt_fp16.onnx"}, {"hash", kGraphHash}};
+            m.status = ModelStatus::Ready;
+            offer.models << m;
+            d.capabilities << offer;
+            return d;
+        }());
+        ProviderInstance instance;
+        instance.name = QStringLiteral("here");
+        instance.type = QStringLiteral("omarchy");
+        QVERIFY(!hasErrors(m_registry.setProviders({ProviderEntry{instance, provider}})));
+        ResultCache cache(m_dir.filePath("results"));
+        ResidentModels models;
+        RunEnvironment env;
+        env.registry = &m_registry;
+        env.kernels = &m_kernels;
+        env.cache = &cache;
+        env.hashes = &m_hashes;
+        env.models = &models;
+        const auto graph = [&](const QJsonObject &camera) {
+            QJsonObject view{{"image", QJsonObject{{"from", "load.image"}}}, {"model", vggt}};
+            for (auto it = camera.begin(); it != camera.end(); ++it)
+                view.insert(it.key(), it.value());
+            const Result<Document> document = Document::fromJson({{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{
+                {"load", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.1.0"}, {"inputs", QJsonObject{{"file", image.path()}}}}},
+                {"view", QJsonObject{{"type", "fugue/view-3d"}, {"version", "1.2.0"}, {"inputs", view}}},
+                {"show", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "view.view"}}}}}}}}}}}});
+            return compile(*document, m_registry);
+        };
+        const auto run = [&](const QJsonObject &camera) {
+            const Compilation compiled = graph(camera);
+            if (!compiled.ok())
+                qFatal("%s", qPrintable(compiled.errors().value(0).message));
+            const RunFolder folder = RunFolder::create(m_dir.filePath("runs")).value();
+            Run run(*compiled, folder, env);
+            run.start();
+            const bool ended = QTest::qWaitFor([&] {
+                for (const QString &job : provider->jobs())
+                    if (!m_finished.contains(job)) {
+                        m_finished << job;
+                        NodeContext at;
+                        at.workDir = provider->submitted(job).outputDir;
+                        QFile cloud(helperResult(at).outputs.value("points").toObject().value("path").toString());
+                        if (cloud.open(QIODevice::ReadOnly))
+                            provider->finish(job, {{"points.ply", cloud.readAll()}});
+                    }
+                return run.isFinished();
+            });
+            if (!ended || run.outcome().status != RunStatus::Ok)
+                qWarning("%s", qPrintable(run.outcome().errors.value(0).message));
+            QStringList viewEvents, warned;
+            for (const QJsonObject &event : folder.events())
+                if (event.value("node") == QLatin1String("view") && event.value("event").toString().startsWith("node."))
+                    viewEvents << event.value("event").toString();
+            for (const Error &error : run.outcome().errors)
+                warned << error.node + ':' + error.code;
+            return std::pair{viewEvents.value(viewEvents.size() - 1), warned};
+        };
+        const QJsonObject moved{{"azimuth", 13.6}, {"elevation", 40.5}, {"source", "another photo"}};
+        const auto brought = run(moved);
+        QCOMPARE(brought.first, QString("node.done"));
+        QCOMPARE(brought.second, QStringList{"view:camera_of_another_photo"});
+        const QJsonObject reset{{"azimuth", 0}, {"elevation", 0}, {"roll", 0}, {"distance", 1}, {"target_x", 0}, {"target_y", 0}, {"target_z", 0}, {"lens", 1}, {"source", identity}};
+        const auto after = run(reset);
+        QCOMPARE(after.first, QString("node.cached"));
+        QCOMPARE(after.second, QStringList{});
+        // A cached run of another photo's camera says it too.
+        QCOMPARE(run(moved), (std::pair{QString("node.cached"), QStringList{"view:camera_of_another_photo"}}));
+        // The first photo of a starting camera, recorded after the run.
+        QCOMPARE(run({{"azimuth", 20}}).first, QString("node.done"));
+        QCOMPARE(run({{"azimuth", 20}, {"source", identity}}).first, QString("node.cached"));
+        const GraphCheck check = checkGraph(*graph({{"azimuth", 20}, {"source", identity}}), env);
+        QCOMPARE(check.states.value("view"), NodeState::Cached);
     }
 
     void smoothFillsTheBlankAreasButTheMaskIsTheSame() {

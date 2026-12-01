@@ -200,7 +200,7 @@ public:
     // spec 14.6): what comes back is in the cache key and reaches request() and outputs() in place of the written values. `inputs` and
     // `linkedInputs` are the ones to read; every input is known, and it is one value (a mapped node keeps what is written). The default
     // changes nothing. Called on the scheduler's thread, so it must be quick.
-    virtual Values effectiveInputs(const NodeContext &context) const;
+    virtual Values effectiveInputs(const NodeContext &context, Errors *warnings) const;
 
     // The job to submit to the provider chosen. `outputDir` is set by the
     // scheduler (the node's workDir). Called on a worker thread, so it may

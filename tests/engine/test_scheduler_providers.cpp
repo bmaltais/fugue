@@ -133,7 +133,7 @@ public:
 // A node that means "plain" whatever its prompt says when the prompt starts with "old": the 3D View's camera of another photo.
 class MeaningKernel : public FakeGenerateKernel {
 public:
-    Values effectiveInputs(const NodeContext &context) const override {
+    Values effectiveInputs(const NodeContext &context, Errors *) const override {
         Values inputs = context.inputs;
         if (context.input("prompt").text().startsWith("old"))
             inputs.insert("prompt", Value("plain"));
