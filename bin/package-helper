@@ -301,6 +301,22 @@ EOF
   check_links "$dir/fugue-helper-$backend"
   if find "$dir" -name 'libcuda.so*' -o -name 'libnvidia*' | grep -q .; then die "a driver library is in the tarball: it must come from the host"; fi
   (cd "$dir" && env -u LD_LIBRARY_PATH ldd "fugue-helper-$backend")
+else
+  # CMake pads a build's RUNPATH with empty entries, and the loader reads an empty one as the current folder: without them.
+  command -v patchelf >/dev/null || die "patchelf is needed to clean the helper's library path"
+  runpath="$(patchelf --print-rpath "$dir/fugue-helper-$backend" | tr ':' '\n' | sed '/^$/d' | paste -sd: -)"
+  patchelf --set-rpath "$runpath" "$dir/fugue-helper-$backend"
+fi
+# What the loader searches, in words: an empty entry or a relative one is the folder the helper is started from.
+runpath="$(readelf -d "$dir/fugue-helper-$backend" | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\]$/\2/p')"
+echo "package-helper: library path: $runpath"
+if [[ -n $runpath ]]; then
+  case ":$runpath:" in *::*) die "the library path \"$runpath\" has an empty entry" ;; esac
+  IFS=: read -ra entries <<<"$runpath"
+  for entry in "${entries[@]}"; do
+    # shellcheck disable=SC2016 # $ORIGIN is the loader's
+    [[ $entry == /* || $entry == '$ORIGIN' || $entry == '$ORIGIN/'* ]] || die "the library path \"$runpath\" has the entry \"$entry\", which is not a full path"
+  done
 fi
 check_openssl "$dir/fugue-helper-$backend" "$FUGUE_HELPER_BUILD_DIR"
 # OpenSSL 3 is Apache-2.0 (section 4: a copy of the licence goes with the object form); the distribution's copyright file and the licence.
