@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import Fugue
 import "KitTone.js" as KitTone
 
@@ -8,7 +9,8 @@ import "KitTone.js" as KitTone
 // texts, `currentIndex` the chosen one; the control never sets it: a press or a key asks with `moved(index)` and the model decides.
 // Keys, one tab stop: Left and Right (mirrored right to left) move to the next option and choose it, Home and End the ends; Space and
 // Enter keep the choice (Enter goes up to the host when `keepsEnter` is false). Each option is at least 7u wide to press and the widest text sets every option's width; a wider `width` is
-// shared out equally. With Frost at 0 the track and thumb are opaque. Assistive tools hear a radio group named by `text`.
+// shared out equally. A narrower one shares what there is, and once a word would be cut the options stand one under another (`stacked`,
+// Up and Down then move too); a word longer than the whole width is cut and its tooltip has it. With Frost at 0 the track and thumb are opaque. Assistive tools hear a radio group named by `text`.
 Item {
     id: seg
     property CanvasLook look: App.theme.look // App.theme.look unless a host gives another
@@ -22,25 +24,28 @@ Item {
     property bool focusOnPress: true
     // Enter keeps the choice and stops there. A sheet whose Enter runs its primary sets this false, so the key goes up to it.
     property bool keepsEnter: true
+    property real room: Infinity // the widest it makes itself (KitRow sets it); a host that sets `width` or lays it out has its own say
     signal moved(int index)
 
     readonly property color toneColor: tone === "" || look.params.controlColour === "accent" ? look.accent : look.tone(tone).glass
     readonly property bool glass: look.frost > 0.001
     readonly property var pm: look.params
     readonly property real pad: 0.75 * look.unit
-    readonly property real optionHeight: 5.5 * look.unit
+    readonly property real optionHeight: (stacked ? 6 : 5.5) * look.unit // 6u: the 24px floor, with an option right above and below
     readonly property int count: options.length
     // The widest option text sets every option's width; a wider item shares the rest out.
     readonly property real naturalOption: Math.max(7 * look.unit, widest.implicitWidth + 6 * look.unit)
-    readonly property real optionWidth: count > 0 ? Math.max(naturalOption, (width - 2 * pad) / count) : naturalOption
+    // At least 0.5u beside the widest word; less, and the options stand one under another.
+    readonly property bool stacked: count > 1 && width > 0 && (width - 2 * pad) / count < Math.max(7 * look.unit, widest.implicitWidth + look.unit)
+    readonly property real optionWidth: Math.max(0, (width - 2 * pad) / (stacked ? 1 : Math.max(1, count)))
     readonly property bool mirrored: LayoutMirroring.enabled
     // The focus ring is for the keyboard, as a browser's :focus-visible (owner, 2026-11-25: the App | Graph switch kept an accent
     // outline after a click): FocusInput says whether the last input was a key.
     readonly property bool ring: activeFocus && FocusInput.keyboard
 
     implicitWidth: count * naturalOption + 2 * pad
-    implicitHeight: 7 * look.unit
-    width: implicitWidth
+    implicitHeight: stacked ? count * optionHeight + 2 * pad : 7 * look.unit
+    width: Math.min(implicitWidth, room)
     height: implicitHeight
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
@@ -57,7 +62,8 @@ Item {
     Text { // measures the widest option; never seen
         id: widest
         visible: false
-        text: seg.options.reduce((a, b) => String(b).length > a.length ? String(b) : a, "")
+        text: seg.options.join("\n") // one line each, so the text is as wide as the widest
+        textFormat: Text.PlainText
         font.pixelSize: seg.look.labelSize + 1
         font.weight: Font.Medium
     }
@@ -80,12 +86,12 @@ Item {
             id: thumb
             objectName: "kitSegmentedThumb"
             readonly property int slot: seg.currentIndex
-            // The slot it stands on, as a number that slides when the choice changes. Only the slot is animated, not x and width:
+            // The slot it stands on, as a number that slides when the choice changes. Only the slot is animated, not its place and size:
             // those follow a resize (a dragged panel) at once instead of trailing it and stretching over the next option.
-            property real place: seg.mirrored ? seg.count - 1 - slot : slot
+            property real place: slot
             Behavior on place { NumberAnimation { duration: seg.pm.durThumb; easing.type: Easing.InOutQuad } }
-            x: seg.pad + place * seg.optionWidth
-            y: (parent.height - height) / 2
+            x: seg.pad + (seg.stacked ? 0 : seg.mirrored ? seg.count - 1 - place : place) * seg.optionWidth
+            y: seg.stacked ? seg.pad + place * height : (parent.height - height) / 2
             width: seg.optionWidth
             height: seg.optionHeight
             radius: Math.min(seg.pm.cornerSegment * seg.look.unit, 0.5 * height)
@@ -105,9 +111,10 @@ Item {
                 color: Qt.rgba(1, 1, 1, seg.pm.thumbShine)
             }
         }
-        Row { // a mirrored window mirrors it: a layoutDirection of its own would turn it back
+        Grid { // a mirrored window mirrors it: a layoutDirection of its own would turn it back
             x: seg.pad
-            y: (parent.height - seg.optionHeight) / 2
+            y: (parent.height - (seg.stacked ? seg.count : 1) * seg.optionHeight) / 2
+            columns: seg.stacked ? 1 : seg.count
             Repeater {
                 model: seg.options
                 delegate: Item {
@@ -122,7 +129,10 @@ Item {
                     Accessible.name: String(modelData)
                     Accessible.checked: chosen
                     Text {
+                        id: word
                         anchors.centerIn: parent
+                        width: Math.min(implicitWidth, parent.width)
+                        elide: Text.ElideRight
                         text: String(option.modelData)
                         textFormat: Text.PlainText
                         // Light theme: the labels sit on a mid-grey track and a pale tone, so they are a step darker than the theme's text (4.5:1, #467).
@@ -133,6 +143,10 @@ Item {
                         font.pixelSize: seg.look.labelSize + 1
                         font.weight: Font.Medium
                     }
+                    HoverHandler { id: hover }
+                    ToolTip.visible: hover.hovered && word.truncated
+                    ToolTip.delay: seg.look.tooltipDelay
+                    ToolTip.text: word.text.replace(/</g, "‹") // the shared tooltip reads a tag as rich text
                     TapHandler {
                         gesturePolicy: TapHandler.WithinBounds
                         onTapped: { if (seg.focusOnPress) seg.forceActiveFocus(Qt.MouseFocusReason); seg.choose(option.index) }
@@ -147,6 +161,11 @@ Item {
         switch (event.key) {
         case Qt.Key_Right: seg.choose(seg.currentIndex + dir); break
         case Qt.Key_Left: seg.choose(seg.currentIndex - dir); break
+        case Qt.Key_Down: case Qt.Key_Up: // the next one down or up, where they stand so
+            if (!seg.stacked)
+                return
+            seg.choose(seg.currentIndex + (event.key === Qt.Key_Down ? 1 : -1))
+            break
         case Qt.Key_Home: seg.choose(0); break
         case Qt.Key_End: seg.choose(seg.count - 1); break
         case Qt.Key_Space: break // the choice stays

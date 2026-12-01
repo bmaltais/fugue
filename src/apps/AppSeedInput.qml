@@ -4,7 +4,7 @@ import Fugue
 import "../kit"
 
 // A seed as a node has it: the number in a recessed well (no Material outline, no floating label: the mode is said by the mode
-// control alone) with a dice KitChip for a new number, and under them the mode as a KitSegmented: Fixed (the run uses the number), Random (a new one every run, the field then shows "New each run") or Increment
+// control alone) with a dice KitChip for a new number (under it when narrow), and under them the mode as a KitSegmented: Fixed (the run uses the number), Random (a new one every run, the field then shows "New each run") or Increment
 // (the number, then the next after each run). The mode and the number live in AppView (setSeedMode, rollSeed, stepSeed, setValue);
 // this only shows them. On Fixed, a − and a + after the number take 1 away or add 1 (held at the ends of the range, no wrap).
 ColumnLayout {
@@ -18,6 +18,9 @@ ColumnLayout {
     // The − and + (AppView::seedSteps): {shown, down, up}, read again after each change of the number or the mode.
     property var steps: appView.seedSteps(field.key)
     spacing: look.unit
+    // Not room for the number (16u), − and + (7u each), the dice (14u) and the gaps on one line (a large text size in a narrow window): the
+    // buttons go under the number, the dice round. The same on every mode, so a change of it moves nothing.
+    readonly property bool narrow: width > 0 && width < 47 * look.unit
     readonly property var modes: ["fixed", "random", "increment"]
 
     Connections {
@@ -34,9 +37,11 @@ ColumnLayout {
                 row.steps = row.appView.seedSteps(key)
         }
     }
-    RowLayout {
+    GridLayout {
         Layout.fillWidth: true
-        spacing: row.look.unit
+        columns: row.narrow ? 1 : 2
+        rowSpacing: row.look.unit
+        columnSpacing: row.look.unit
     Rectangle {
         id: well
         Layout.fillWidth: true
@@ -80,6 +85,8 @@ ColumnLayout {
             elide: Text.ElideRight
         }
     }
+    RowLayout {
+        spacing: row.look.unit
     KitChip {
         objectName: "appSeedLess-" + row.field.key
         look: row.look
@@ -103,11 +110,13 @@ ColumnLayout {
     KitChip {
         objectName: "appSeedRoll-" + row.field.key
         look: row.look
-        pill: true
+        pill: !row.narrow
+        round: row.narrow
         glyph: "dices"
         tip: qsTr("A new random number")
         enabled: !row.random
         onTapped: row.appView.rollSeed(row.field.key)
+    }
     }
     }
     KitSegmented {

@@ -1020,7 +1020,8 @@ For a few exclusive options (the seed's Fixed, Random, Increment; the window's A
 | Part | Recipe |
 | --- | --- |
 | Track | recessed glass as the toggle's off track (`kit-glass-track`, inner shadow, blur 10px), 7u tall, fully round, 0.75u (3px) padding |
-| Option | height 5.5u (22px), padding 0 3u, 12px weight 500, white at 72% (the chosen option white); an option is at least 7u wide to press; labels elide never, the widest label sets every option's width |
+| Option | height 5.5u (22px), padding 0 3u, 12px weight 500, white at 72% (the chosen option white); an option is at least 7u wide to press; the widest label sets every option's width; with less room the padding shrinks to 0.5u a side, then the options stand one under another (below), each label whole; only a label wider than the whole chooser is cut, with a tooltip |
+| Narrow | one option a line when a row would cut a label: each the chooser's width and 6u tall (the 24px floor), the thumb slides up and down, Up and Down move too. In a `KitRow` a chooser is never wider than the row |
 | Thumb | raised translucent piece in the tone: gradient `tone` at alpha 0.55 to 0.34, blur 8px, 1px white 28%, inset top white 35%, drop 0 1px 3px black 35%; slides in `left` and `width` over 180 ms ease |
 | Frost 0 | opaque track (`kit-track`), thumb the tone mixed 70% into the track, no blur |
 | Keys | one tab stop; Left and Right (mirrored in right-to-left) move and choose, Home and End jump; Space and Enter keep the choice; accessible role radio group with the checked option |

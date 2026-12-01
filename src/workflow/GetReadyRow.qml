@@ -183,6 +183,9 @@ Rectangle {
             objectName: "getReadyChoice-" + row.title
             visible: row.choice !== "" && !row.running
             Layout.leftMargin: 6 * row.u
+            Layout.rightMargin: 5 * row.u
+            Layout.fillWidth: true // no wider than the sheet
+            Layout.maximumWidth: implicitWidth
             Layout.topMargin: 0.5 * row.u
             look: row.look
             options: [row.firstText, row.downloadText]
@@ -210,6 +213,9 @@ Rectangle {
             objectName: "getReadyHost-" + row.title
             visible: row.hostNames.length > 0 && row.choice !== "disk" && !row.running && !row.hostRequired
             Layout.leftMargin: 6 * row.u
+            Layout.rightMargin: 5 * row.u
+            Layout.fillWidth: true // no wider than the sheet
+            Layout.maximumWidth: implicitWidth
             Layout.topMargin: 0.5 * row.u
             look: row.look
             options: [qsTr("Download here")].concat(row.hostNames.map(name => qsTr("Get it on %1").arg(name)))

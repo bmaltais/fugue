@@ -557,6 +557,40 @@ private slots:
         delete window;
     }
 
+    // A chooser with less room than it asks for never leaves its card: its options share the width, then stand one under another, every word
+    // whole; a press, the keys and the thumb follow them. Where not even one word fits, it is cut (a tooltip has it, as its accessible name).
+    void aChooserFitsTheWidthItHas() {
+        Shell shell(dir.path(), {});
+        QQuickWindow *window = showChooser(shell, false);
+        QVERIFY(window);
+        Chooser c(window);
+        const qreal word = c.label(c.options.at(2))->implicitWidth(); // Increment, the widest
+        const auto check = [&](qreal room, bool stacked) {
+            window->setProperty("room", room);
+            QTRY_VERIFY2(c.inside() && c.whole(), qPrintable(QString("at %1 the chooser is %2 wide").arg(room).arg(c.seg->width())));
+            QCOMPARE(c.box(c.options.at(1)).y() - c.box(c.options.at(0)).y() > 1, stacked);
+            checkChooser(c, stacked ? Qt::Key_Down : Qt::Key_Right, stacked ? Qt::Key_Up : Qt::Key_Left);
+        };
+        check(600, false);
+        if (QTest::currentTestFailed())
+            return;
+        QCOMPARE(c.seg->width(), c.seg->implicitWidth());
+        check(3 * word + 60, false); // 60: the row's and the track's padding and 2u an option
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(c.seg->width() < c.seg->implicitWidth());
+        check(2 * word + 60, true);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(c.options.at(0)->height() >= 24);
+        check(600, false); // and back
+        window->setProperty("room", word);
+        QTRY_VERIFY(c.label(c.options.at(2))->property("truncated").toBool());
+        QTRY_VERIFY(c.inside());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aLongHeroTitleWrapsWhereTheHostAllowsIt() {
         Shell shell(dir.filePath("heroTitle"), "tokyo-night");
         QQuickWindow *window = show(shell, R"(import QtQuick

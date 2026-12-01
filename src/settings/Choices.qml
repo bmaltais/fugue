@@ -22,6 +22,7 @@ Item {
     KitSegmented {
         id: segment
         visible: choices.segmented
+        width: Math.min(implicitWidth, choices.width) // a narrow sheet
         text: choices.name
         options: choices.options.map(o => o.text)
         optionNames: choices.options.map(o => choices.name + "-" + o.value)

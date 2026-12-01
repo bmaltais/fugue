@@ -128,10 +128,38 @@ QQuickItem *shown(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+// The texts shown in an item, in order.
+QList<QQuickItem *> textsIn(QQuickItem *from) {
+    QList<QQuickItem *> out;
+    for (QQuickItem *child : from->childItems()) {
+        if (!child->isVisible())
+            continue;
+        if (child->property("truncated").isValid() && child->property("text").isValid())
+            out << child;
+        out << textsIn(child);
+    }
+    return out;
+}
+
 QQuickItem *find(QQuickWindow *window, const QString &name) { return shown(window->contentItem(), name); }
 
 void tap(QQuickWindow *window, QQuickItem *item) {
     QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
+bool writeFile(const QString &path, const QByteArray &text) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
+}
+
+// The desktop's text size and language as Omarchy sets them: its files, which the theme and the translator watch.
+bool setTextSize(App &app, int size) {
+    return writeFile(app.dir.filePath("shell.toml"), QStringLiteral("[font]\nbase-size = %1\n").arg(size).toUtf8())
+        && QTest::qWaitFor([&] { return app.theme.textSize() == size; });
+}
+bool pickLanguage(App &app, const char *code, Qt::LayoutDirection direction) {
+    return writeFile(app.dir.filePath("language"), QByteArray(code) + '\n')
+        && QTest::qWaitFor([&] { return QGuiApplication::layoutDirection() == direction; });
 }
 
 // The runs and the view tied to a window as main.cpp ties them; the run is a fake that only records the request (never started).
@@ -1281,7 +1309,56 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // FUGUE_SHOT_DIR=<folder> (FUGUE_SHOT_THEME, FUGUE_SHOT_TAG, FUGUE_SHOT_RTL=1, FUGUE_SHOT_WIDTH): the form's seed row on Fixed with its
+    // At the window's narrowest (640 px), at the default text size and at 20, every option of the seed's mode and of Run again is whole and
+    // inside its card; in a right-to-left language, from the start or picked while the window is open, the highlight is on the chosen one.
+    void theFormsChoosersStayInTheirCardsAtTheNarrowestAndRightToLeft() {
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        for (const bool mirroredFromTheStart : {false, true}) {
+            App app(load(lookApp));
+            Rig rig(app);
+            if (mirroredFromTheStart)
+                QVERIFY(pickLanguage(app, "he", Qt::RightToLeft));
+            QVERIFY(app.open());
+            app.window->resize(640, 1700);
+            const auto box = [](QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); };
+            const auto fits = [&](const char *name, int options) -> QString {
+                QQuickItem *seg = find(app.window, name);
+                if (!seg)
+                    return QStringLiteral("no %1").arg(name);
+                QQuickItem *card = seg;
+                while (card && !QByteArray(card->metaObject()->className()).startsWith("KitGroup"))
+                    card = card->parentItem();
+                if (!card)
+                    return QStringLiteral("%1 has no card").arg(name);
+                const QRectF in = box(card).intersected(box(find(app.window, "appPanel")));
+                const QList<QQuickItem *> words = textsIn(seg);
+                if (words.size() != options)
+                    return QStringLiteral("%1 has %2 words").arg(name).arg(words.size());
+                for (QQuickItem *word : words)
+                    if (word->property("truncated").toBool() || !in.contains(box(word)))
+                        return QStringLiteral("%1: %2 is cut or outside, %3 to %4 in a card %5 to %6").arg(name, word->property("text").toString())
+                            .arg(box(word).x()).arg(box(word).right()).arg(in.x()).arg(in.right());
+                QQuickItem *thumb = seg->findChild<QQuickItem *>("kitSegmentedThumb");
+                if (!box(thumb).contains(box(words.at(seg->property("currentIndex").toInt()))))
+                    return QStringLiteral("%1: the highlight is not on the chosen option").arg(name);
+                return {};
+            };
+            for (const int text : {12, 20}) {
+                QVERIFY(setTextSize(app, text));
+                for (const char *name : {"appSeedMode-seed", "appLiveMode"})
+                    QTRY_COMPARE(fits(name, 3), QString());
+            }
+            QVERIFY(setTextSize(app, 12));
+            const bool rtl = !mirroredFromTheStart;
+            QVERIFY(pickLanguage(app, rtl ? "he" : "en", rtl ? Qt::RightToLeft : Qt::LeftToRight));
+            for (const char *name : {"appSeedMode-seed", "appLiveMode"})
+                QTRY_COMPARE(fits(name, 3), QString());
+            QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        }
+    }
+
+    // FUGUE_SHOT_DIR=<folder> (FUGUE_SHOT_THEME, FUGUE_SHOT_TAG, FUGUE_SHOT_TEXT=20, FUGUE_SHOT_RTL=load|live: Hebrew from the start, or
+    // picked in Omarchy while the window is open): the form's seed row on Fixed with its
     // − and +, on Random, and with a 16-digit number, at the window's narrowest (640 px) and at 1000 px. Pictures only.
     void theSeedRowsMinusAndPlusLook() {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
@@ -1291,13 +1368,18 @@ private slots:
         const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", "dark");
         App app(load(lookApp), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("catppuccin")), 12});
         Rig rig(app);
-        QVERIFY(app.open());
         const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
-        if (qEnvironmentVariable("FUGUE_SHOT_RTL") == "1") // the app takes the direction of its language at the start: flip it after
-            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        if (const int text = qEnvironmentVariableIntValue("FUGUE_SHOT_TEXT"))
+            QVERIFY(setTextSize(app, text));
+        const QString rtl = qEnvironmentVariable("FUGUE_SHOT_RTL");
+        if (rtl == "load")
+            QVERIFY(pickLanguage(app, "he", Qt::RightToLeft));
+        QVERIFY(app.open());
+        if (rtl == "live")
+            QVERIFY(pickLanguage(app, "he", Qt::RightToLeft));
         QTRY_VERIFY(find(app.window, "appSeedMore-seed"));
         for (const int width : {640, 1000}) {
-            app.window->resize(width, 1100);
+            app.window->resize(width, app.theme.textSize() > 12 ? 1700 : 1100); // the whole form, the seed with it
             QTest::qWait(300);
             rig.view.setSeedMode("seed", "fixed");
             rig.view.setValue("seed", 3.0);

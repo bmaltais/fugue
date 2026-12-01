@@ -7,6 +7,7 @@ import Fugue
 // or several in a row). It is at least 10u tall, taller by the hint. Above itself it draws the hairline, unless it is
 // the group's first visible row. When the label and the controls do not fit side by side (a narrow panel), the row stacks: the
 // label above, the controls under it at the start (`stacked`), so neither is squeezed and the margins stay even (owner, 2026-11-25).
+// A KitSegmented is never wider than the row: it fits its options in what there is.
 //
 // `target` is a control of the row with a `toggle()` function (a KitToggle): a click anywhere on the row, not only on
 // the control, calls it, as in the settings of iOS and Drift. A click on the trailing controls belongs to them, never
@@ -88,6 +89,13 @@ Item {
             id: slot
             Layout.alignment: row.stacked ? Qt.AlignLeft | Qt.AlignVCenter : Qt.AlignVCenter
             spacing: 2 * row.look.unit
+            onChildrenChanged: {
+                for (const child of children) {
+                    const chooser = child as KitSegmented
+                    if (chooser)
+                        chooser.room = Qt.binding(() => Math.max(0, row.innerWidth))
+                }
+            }
         }
     }
 }

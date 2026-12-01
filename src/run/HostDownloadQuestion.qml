@@ -141,6 +141,8 @@ Question {
                     objectName: "hostDownloadVersion"
                     visible: !ask.downloading && line.versions.length > 1
                     Layout.topMargin: ask.look.unit
+                    Layout.fillWidth: true // no wider than the question
+                    Layout.maximumWidth: implicitWidth
                     look: ask.look
                     options: line.versions.map(v => v.size > 0 ? qsTr("%1  %2").arg(v.label).arg(ask.sizeText(v.size)) : v.label)
                     optionNames: line.versions.map((v, i) => "hostDownloadVersion-" + i)
