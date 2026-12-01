@@ -142,6 +142,7 @@ private slots:
         const OfferedModel flash = described->offer("image.generate")->models.at(1);
         QCOMPARE(flash.status, ModelStatus::Ready);
         QVERIFY(flash.title.contains("($")); // its price
+        QVERIFY(flash.price && !flash.price->terms.first().tiers.isEmpty());
         QCOMPARE(flash.handle, (QJsonObject{{"resource", "fugue/image-model"}, {"name", "gemini-3.1-flash-image"}}));
 
         // Without a key nothing can run, and nothing is sent.

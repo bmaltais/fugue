@@ -195,6 +195,7 @@ private slots:
         QCOMPARE(fill->handle, (QJsonObject{{"resource", "fugue/image-model"}, {"name", "fal-ai/flux-pro/v1/fill"}}));
         QCOMPARE(fill->status, ModelStatus::Ready);
         QVERIFY(fill->title.contains("$0.05/MP"));
+        QVERIFY(fill->price && fill->price->terms.first().per == PriceTerm::Per::OutputMp); // the offer carries the price the title is made from
         QCOMPARE(described->offer("image.generate")->models.first().defaults.value("steps").toInt(), 4);
 
         // Without a key nothing can run: the models say so, and a job is refused before anything is sent.

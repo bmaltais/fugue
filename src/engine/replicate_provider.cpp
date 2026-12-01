@@ -170,7 +170,7 @@ QList<ReplicateModel> replicateShippedModels() {
         if (model.id.isEmpty())
             continue;
         model.title = row.value("title").toString(model.id);
-        model.price = row.value("price").toString();
+        model.price = priceOfRow(row, QStringLiteral("Replicate ") + model.id);
         const QString kind = row.value("capability").toString();
         model.kind = kind == QLatin1String("edit") ? ReplicateModel::Kind::Edit
                      : kind == QLatin1String("inpaint") ? ReplicateModel::Kind::Inpaint : ReplicateModel::Kind::Generate;
@@ -382,7 +382,9 @@ Result<Description> ReplicateProvider::description() const {
     for (const ReplicateModel &model : models()) {
         OfferedModel offered;
         offered.handle = QJsonObject{{"resource", kImageResource}, {"name", model.id}};
-        offered.title = model.price.isEmpty() ? model.title : QStringLiteral("%1 (%2)").arg(model.title, model.price);
+        offered.title = model.price.price ? QStringLiteral("%1 (%2)").arg(model.title, model.price.price->text()) : model.title;
+        offered.price = model.price.price;
+        offered.priceRefused = model.price.refused;
         offered.status = keyed ? ModelStatus::Ready : ModelStatus::Unavailable;
         if (!keyed) {
             offered.reason = QStringLiteral("%1 has no key.").arg(m_instance.name);

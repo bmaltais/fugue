@@ -150,6 +150,7 @@ private slots:
         QCOMPARE(first.handle, (QJsonObject{{"resource", "fugue/image-model"}, {"name", kSchnell}}));
         QCOMPARE(first.status, ModelStatus::Ready);
         QVERIFY(first.title.contains("$0.0006"));
+        QVERIFY(first.price && first.price->approximate);
         QCOMPARE(first.defaults.value("steps").toInt(), 4);
 
         // Without a token or an account id nothing can run: the models say what is missing, and a job is refused before anything is sent.

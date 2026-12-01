@@ -229,6 +229,9 @@ private slots:
         QCOMPARE(offer->models.at(0).defaults.value("steps").toInt(), 2); // from the capability
         QCOMPARE(offer->models.at(0).limits.value("max_width").toInt(), 64);
         QCOMPARE(offer->models.at(0).properties.value("edit").toBool(true), false);
+        QVERIFY(offer->models.at(0).price); // the module's own price, read once
+        QCOMPARE(offer->models.at(0).price->terms.first().amount, NanoUsd(20000000));
+        QVERIFY(!offer->models.at(1).price); // none said: unknown
         QCOMPARE(offer->models.at(1).status, ModelStatus::Loading);
         QCOMPARE(offer->models.at(1).reason, QStringLiteral("It is warming up."));
 

@@ -37,7 +37,7 @@ QString geminiAddress(const ProviderInstance &instance);
 struct GeminiModel {
     QString id; // the served name of the handle, such as gemini-3.1-flash-image
     QString title;
-    QString price; // Google's published price, for the title
+    PriceField price; // what it costs (engine/price.h): the title and the cost estimate are made from it
     int maxImages = 14;
     QStringList aspects; // aspectRatio values; empty: not sent
     QStringList sizes;   // imageSize values; empty: not sent

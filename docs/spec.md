@@ -2098,6 +2098,27 @@ program is found by Fugue ([8.10](#810-gpu-memory-and-the-helper)), and `http` n
 is not given (below). `comfyui` is not built yet: a module folder for ComfyUI's own API, written
 against 8.8 when its milestone comes, with no change to Fugue.
 
+**Prices of the paid services (#403, 2026-12-01).** Each model of the `fal`, `gemini`, `replicate` and `cloudflare` tables has a structured
+`price` (`engine/price.h`), read once where the table is read; the title text ("FLUX.1 [dev] ($0.025/MP)") is made from it and kept nowhere
+else. A price is `{"terms": [...], "approximate", "input_unpriced", "checked", "source"}`: each term is one charge, `per` an `image` (one
+output picture), `output_mp` (each megapixel of the output), `input_mp` (each megapixel of each input picture) or `step_mp` (each output
+megapixel for each step), with `amount_usd` and, where one number cannot say it, `first` (the first megapixel costs this, Cloudflare's
+klein 9B), `tiers` (one amount per output size, `512`, `1K`, `2K`, `4K`, picked by the longer side as the request picks its `imageSize`:
+Gemini) and `round` (`up`: billed a whole megapixel at a time per picture; `none`; `unknown`: the vendor does not say, taken as up). A
+megapixel is 1024 x 1024 pixels. `approximate` is a price not confirmed on a vendor page (Replicate's, but flux-schnell's; Cloudflare's
+that are worked out from tiles and neurons; fal's with an unstated rounding): the title starts with `~` and an estimate made from it says
+"about". `input_unpriced`: the vendor bills input pictures and the terms do not say how much, so a node that sends one costs "at least"
+what they add up to. `checked` is the day the terms were read and `source` the page they were read on, both kept in the table. Money is whole **nano-dollars** (1e-9 USD) in a 64-bit integer: amounts go down to fractions of a
+thousandth of a dollar (Cloudflare's $0.000236 per input megapixel), a nano-dollar is below what any vendor bills, a $1000 unit price still
+leaves nine digits of room, and integers add without the drift of doubles; a JSON amount with more than nine decimals, a negative one, one
+over $1000, an unknown field, a tier on anything but `image`, or a `first` on anything but a megapixel term is refused. A provider module's
+`describe` may give any model a `price` of the same shape ([8.8](#88-provider-modules)); a refused price is kept as words
+(`OfferedModel::priceRefused`) and the model has no price. **No price is unknown, never zero** (the estimate says "at least"). Where the
+shipped price was wrong or incomplete the title changed: Cloudflare klein 9B said "$0.015/MP" (it is $0.015 for the first megapixel,
+$0.002 for each further one and for each input megapixel: now "~$0.015 first MP, $0.002/MP after, $0.002/input MP"), the Gemini models
+named only 1K (and the Pro 1K or 2K): now every tier ("$0.0336/1K, $0.0504/2K, $0.113/4K image"), and a title of a price not confirmed on
+a vendor page gains `~`, and Cloudflare schnell's "~$0.0006/picture" says "/image" (a price at 1024 x 1024 and 4 steps). The fake provider (`FakeProvider`) and the fake module provider report prices as any provider does.
+
 **The `http` provider** (#401) is a generic endpoint: an instance of type `http` with an `address`
 (the service's API root, such as `https://api.openai.com/v1` or `http://localhost:1234/v1`), a `key`
 and a few settings (`providers.json`, [8.2](#82-provider-instances)). It serves `image.generate`,
@@ -2817,7 +2838,10 @@ object by id:
 
 A model is its name (a string) or an object with `name`, `hash`, `resource` (its resource handle,
 [2.5](#25-resource-handles)) and its own `title`, `status` (`ready`, `loading`; anything else is
-unavailable), `reason`, `hint`, `properties`, `limits`, `defaults`. What the capability gives for
+unavailable), `reason`, `hint`, `properties`, `limits`, `defaults` and an optional `price`
+(`{"terms": [{"per": "image", "amount_usd": 0.02}], "checked": "2026-12-01"}`, the form of
+[8.7](#87-shipped-providers), a model's own: the capability gives none). A model with no `price` has an unknown cost, never a free one; a
+`price` that is not well formed is refused in words (`price_invalid`) and the model has none. What the capability gives for
 `status`, `reason`, `hint`, `properties`, `limits` and `defaults` holds for each model that does
 not say its own. A capability without `models` is one model that is not named, with the
 capability's status (a module that takes model files in the job).
