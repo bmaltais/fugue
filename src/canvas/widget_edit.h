@@ -184,6 +184,13 @@ public:
     Q_INVOKABLE QString seedMode(const QString &node, const QString &input) const;
     // One undo step. From random to fixed or increment, a new number is drawn.
     Q_INVOKABLE void setSeedMode(const QString &node, const QString &input, const QString &mode);
+    // The − and + of a Fixed seed (spec 6.2): {shown, down, up}. `shown` is for a seed on Fixed that stands on its own (not linked,
+    // not set on a group's card) and holds a whole number, its own or its default; `down` and `up` say whether a step that way
+    // changes it (the range's ends are the input's min and max inside 0 to 2^53 - 1). Read again whenever the node's row is.
+    Q_INVOKABLE QVariantMap seedSteps(const QString &node, const QString &input) const;
+    // The seed moved by `steps` (a press of − or +) as one undo step; false when it could not move (not shown, or at that end of its
+    // range: no wrap). Whole numbers all the way, so a seed up to 2^53 - 1 is exact.
+    Q_INVOKABLE bool stepSeed(const QString &node, const QString &input, int steps);
     // Every incrementing seed gains one (back to its minimum past the maximum), one undo step.
     Q_INVOKABLE void advanceSeeds();
     // "Run from here" (spec 3.4): the whole workflow as a run takes it, with every random or increment seed of the nodes
@@ -388,6 +395,11 @@ private:
     QString modelsKey(const QString &node, const QString &input) const;
     // The seed the node's last result was made with, when a run showed one.
     std::optional<double> lastSeed(const QString &node, const QString &input) const;
+    // The whole number a Fixed seed shows and the range it moves in, for seedSteps and stepSeed; empty when the buttons do not apply.
+    struct SeedAt {
+        qint64 value = 0, low = 0, high = 0;
+    };
+    std::optional<SeedAt> seedAt(const QString &node, const QString &input) const;
     // The model folders in effect now (the settings' roots, or setModelRoots()).
     fugue::ModelLibrary library() const;
     fugue::FileHashes &hashes();

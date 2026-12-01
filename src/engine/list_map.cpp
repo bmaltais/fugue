@@ -1,5 +1,8 @@
 #include "engine/list_map.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace fugue {
 
 namespace {
@@ -18,6 +21,22 @@ qint64 wrapSeed(qint64 base, int i, qint64 min, qint64 max) {
     const quint64 offset = quint64(base) - quint64(min);
     const quint64 moved = span == 0 ? offset + quint64(i) : (offset % span + quint64(i)) % span;
     return qint64(quint64(min) + moved);
+}
+
+SeedRange seedRange(std::optional<double> min, std::optional<double> max) {
+    SeedRange range;
+    if (min)
+        range.low = std::clamp(qint64(std::ceil(std::clamp(*min, 0.0, double(kMaxSeed)))), qint64(0), kMaxSeed);
+    if (max)
+        range.high = std::clamp(qint64(std::floor(std::clamp(*max, 0.0, double(kMaxSeed)))), qint64(0), kMaxSeed);
+    range.high = std::max(range.high, range.low);
+    return range;
+}
+
+qint64 steppedSeed(qint64 seed, qint64 steps, SeedRange range) {
+    // Both are inside 0 to 2^53 - 1 and `steps` is small, so the sum cannot overflow; a huge step is held first.
+    const qint64 held = std::clamp(steps, -kMaxSeed, kMaxSeed);
+    return std::clamp(std::clamp(seed, range.low, range.high) + held, range.low, range.high);
 }
 
 Result<MapPlan> planMapping(const MapRequest &request) {

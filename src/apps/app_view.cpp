@@ -14,6 +14,7 @@
 #include <QRandomGenerator>
 
 #include <algorithm>
+#include <cmath>
 
 #include "apps/app_models.h"
 #include "apps/app_takes.h"
@@ -486,6 +487,40 @@ void AppView::rollSeed(const QString &key) {
     m_state[m_tab].values.insert(key, newSeed(*inputOf(key)));
     emit valueChanged(key);
     inputEdited();
+}
+
+std::optional<AppView::SeedAt> AppView::seedAt(const QString &key) const {
+    if (kindOfField(key) != QLatin1String("seed") || seedMode(key) != QLatin1String("fixed"))
+        return std::nullopt;
+    const QJsonValue held = QJsonValue::fromVariant(valueOf(key));
+    if (!app::isNumber(held))
+        return std::nullopt;
+    const double number = held.isString() ? held.toString().toDouble() : held.toDouble();
+    if (!std::isfinite(number) || number != std::floor(number) || number < 0 || number > double(kMaxSeed))
+        return std::nullopt;
+    const InputBinding *input = inputOf(key);
+    const SeedRange range = seedRange(input ? input->min : std::nullopt, input ? input->max : std::nullopt);
+    return SeedAt{qint64(number), range.low, range.high};
+}
+
+QVariantMap AppView::seedSteps(const QString &key) const {
+    const auto at = seedAt(key);
+    if (!at)
+        return {{"shown", false}, {"down", false}, {"up", false}};
+    return {{"shown", true}, {"down", at->value > at->low}, {"up", at->value < at->high}};
+}
+
+bool AppView::stepSeed(const QString &key, int steps) {
+    const auto at = seedAt(key);
+    if (!at || steps == 0)
+        return false;
+    const qint64 next = steppedSeed(at->value, steps, {at->low, at->high});
+    if (next == at->value)
+        return false;
+    m_state[m_tab].values.insert(key, double(next));
+    emit valueChanged(key);
+    inputEdited();
+    return true;
 }
 
 // --- images --------------------------------------------------------------------

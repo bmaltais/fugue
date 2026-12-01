@@ -1301,7 +1301,7 @@ Widgets come from a fixed set. No pack ships UI code in v0.1, so every node look
 | `mask` | text | A painted mask: the value is the path of an 8-bit gray PNG in the inputs folder, empty for none. The face shows it over the picture of the input named in `over` and opens the mask editor ([14.4](#144-masking-and-inpainting-167)). |
 | `paint` | text | A painted canvas (#181): the value is the path of an OpenRaster `.ora` file in the inputs folder, empty for none; `over` names the picture input it is painted over. The mask widget's twin: it holds an input file, so a save copies it, a package carries it and its bytes key the cache ([14.4](#144-masking-and-inpainting-167)). Its row opens the paint window (the mask editor's frame with a layers panel and a color swatch: [14.4](#144-masking-and-inpainting-167)); the row reads "Painted" or "None" and the node's picture slot shows the result. |
 | `canvas` | text | A canvas of this root (#211): the value is its id, as for a `line`, so a workflow stays portable. The input is a drop-down of **Active canvas** (first; the empty value, #246) and the root's canvases (name, size, time of the last change; [14.5](#145-the-canvas-revision-store-206-208)) followed by **New canvas…** (the New canvas dialog, [14.5](#145-the-canvas-revision-store-206-208)) **Import picture…** and, on a node that also has a rectangle (Canvas Region), **Pick region…**, which opens the region picker ([14.5](#145-the-canvas-revision-store-206-208)); an id this root has none of is shown as missing, with the list still there. A canvas belongs to the store it was made in (the Default's, or a project's own). It holds no input file, so a package carries the id only. |
-| `seed` | number | Fixed, randomize or increment. Randomize is stored as `{"auto": "random"}`. Increment is a canvas action that rewrites the stored number after each run it starts; in the file it is a fixed number. |
+| `seed` | number | Fixed, randomize or increment. Randomize is stored as `{"auto": "random"}`. Increment is a canvas action that rewrites the stored number after each run it starts; in the file it is a fixed number. On Fixed, a − and a + beside the dice add or take away 1 (one undo step a press, held at the ends of the range, no wrap, exact up to 2^53 − 1); a node too narrow to keep six digits of the number beside them has none, and neither has a Random, Increment, linked, group-set or non-numeric seed. |
 
 Resource inputs always show the model picker ([2.5](#25-resource-handles)). Output previews
 follow the port type (image, video, audio, text, number).
@@ -5082,7 +5082,8 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   becomes a space. Tab leaves it, Ctrl+Enter runs; *number*, a drag field with
   its range (`min` and `max`) as a slider with the value in a small editable field at its end (`AppSlider.qml`: a press or drag sets
   it, arrows step, a double click puts back the default), else a typed field (empty means the workflow's own); *toggle*, a switch (Space or Enter);
-  *choice*, a drop-down; *seed*, one row of the height of the other fields: the number, a small dice for a new
+  *choice*, a drop-down; *seed*, one row of the height of the other fields: the number, on Fixed a − and a + that take 1 away or add 1
+  (held at the ends of the range, no wrap), a small dice for a new
   one and its mode as a small drop-down as a node's seed has it: Fixed, Random (the engine's own `{"auto": "random"}`; the
   field then reads "New each run"), Increment (the run uses the number shown, the next the next one, wrapping at `max`); a
   number typed makes it Fixed. Fixed and Increment always show a number (the workflow's, else a new one) and every run uses

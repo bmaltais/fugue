@@ -232,6 +232,12 @@ public:
     Q_INVOKABLE QString seedMode(const QString &key) const;
     // A fresh number in the seed's range, as the value of a fixed or incrementing seed (the dice).
     Q_INVOKABLE void rollSeed(const QString &key);
+    // The − and + of a Fixed seed: {shown, down, up} (WidgetEdit::seedSteps' words). `shown` is for a seed on Fixed that holds a whole number
+    // from 0 to 2^53 - 1; `down` and `up` say whether a step that way changes it (the range's ends are the input's min and max).
+    Q_INVOKABLE QVariantMap seedSteps(const QString &key) const;
+    // The seed moved by `steps` and held inside its range (no wrap), as the number the form keeps; false when it could not move. Whole
+    // numbers all the way, so a seed up to 2^53 - 1 is exact. The form has no undo, so a press is no step to keep.
+    Q_INVOKABLE bool stepSeed(const QString &key, int steps);
 
     // Images (#386). Pictures are taken into the inputs folder as Load Image takes them (workflow/image_inputs.h): the same bytes
     // are one file. Each returns why not, or empty. The value becomes the stored file's path.
@@ -466,6 +472,11 @@ private:
     // The key's input, in this form; null when none.
     const InputBinding *inputOf(const QString &key) const;
     QString kindOfField(const QString &key) const;
+    // The Fixed seed's number as a whole number in 0 to 2^53 - 1, and the range it moves in; empty when the buttons do not apply.
+    struct SeedAt {
+        qint64 value, low, high;
+    };
+    std::optional<SeedAt> seedAt(const QString &key) const;
     QString imageTarget() const; // the focused picture input, else the form's first; empty for none
     QString storeImages(const QStringList &paths, const QString &key);
     QVariantList samplesOf() const;

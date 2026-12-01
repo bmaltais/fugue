@@ -490,6 +490,70 @@ private slots:
         QVERIFY(m_view->valueOf("seed").toInt() >= 0 && m_view->valueOf("seed").toInt() <= 10);
     }
 
+    // The − and + of a Fixed seed (docs/ui-ergonomics.md 2026-12-01): 1 at a time inside the form's range, never wrapping, told to the control, and
+    // the number the run binds; none in Random or Increment.
+    void aFixedSeedStepsByOneInsideItsRangeAndTheRunBindsIt() {
+        m_view->show("a", load(mediaWorkflow()), {}); // seed 3, range 0 to 10
+        QSignalSpy told(m_view.get(), &AppView::valueChanged);
+        QVERIFY(m_view->seedSteps("seed").value("shown").toBool());
+        QVERIFY(m_view->seedSteps("seed").value("down").toBool() && m_view->seedSteps("seed").value("up").toBool());
+        QVERIFY(m_view->stepSeed("seed", 1));
+        QCOMPARE(m_view->valueOf("seed").toInt(), 4);
+        QCOMPARE(told.count(), 1);
+        QVERIFY(m_view->stepSeed("seed", -1));
+        QVERIFY(m_view->stepSeed("seed", -1));
+        QCOMPARE(m_view->valueOf("seed").toInt(), 2);
+        // The ends hold: no wrap, no signal, the buttons say so.
+        m_view->setValue("seed", 10);
+        QVERIFY(!m_view->seedSteps("seed").value("up").toBool());
+        told.clear();
+        QVERIFY(!m_view->stepSeed("seed", 1));
+        QCOMPARE(m_view->valueOf("seed").toInt(), 10);
+        QCOMPARE(told.count(), 0);
+        m_view->setValue("seed", 0);
+        QVERIFY(!m_view->seedSteps("seed").value("down").toBool());
+        QVERIFY(!m_view->stepSeed("seed", -1));
+        QCOMPARE(m_view->valueOf("seed").toInt(), 0);
+        QVERIFY(m_view->stepSeed("seed", 1));
+        m_view->run();
+        QCOMPARE(inputOf(m_started.last().document, "sample", "seed"), QJsonValue(1));
+        m_view->onEvent("run1", evt("run.done", {{"status", "ok"}}));
+        // Random and Increment have none: the number is not the seed's to step.
+        for (const char *mode : {"random", "increment"}) {
+            m_view->setSeedMode("seed", mode);
+            QVERIFY2(!m_view->seedSteps("seed").value("shown").toBool(), mode);
+            QVERIFY2(!m_view->stepSeed("seed", 1), mode);
+        }
+        m_view->setSeedMode("seed", "fixed");
+        QVERIFY(m_view->seedSteps("seed").value("shown").toBool());
+        // Not a seed.
+        QVERIFY(!m_view->seedSteps("steps").value("shown").toBool());
+    }
+
+    // Whole numbers all the way to 2^53 - 1: a float would round the last digit, a 32-bit number would wrap before 2^31.
+    void aSeedBeyondTwoToTheThirtyFirstStepsExactlyUpToTheLargestOne() {
+        m_view->show("a", load(workflow()), {}); // a seed with no range given: the largest a number holds exactly
+        m_view->setSeedMode("seed", "fixed");
+        for (const double start : {2147483647.0, 4294967295.0, 9007199254740989.0}) {
+            m_view->setValue("seed", start);
+            QVERIFY(m_view->stepSeed("seed", 1));
+            QCOMPARE(m_view->valueOf("seed").toDouble(), start + 1);
+            QVERIFY(m_view->stepSeed("seed", -1));
+            QCOMPARE(m_view->valueOf("seed").toDouble(), start);
+        }
+        m_view->setValue("seed", 9007199254740990.0);
+        QVERIFY(m_view->stepSeed("seed", 1));
+        QCOMPARE(m_view->valueOf("seed").toDouble(), 9007199254740991.0);
+        QVERIFY(!m_view->seedSteps("seed").value("up").toBool());
+        QVERIFY(!m_view->stepSeed("seed", 1));
+        m_view->run();
+        QCOMPARE(inputOf(m_started.last().document, "sample", "seed"), QJsonValue(qint64(9007199254740991)));
+        // A number typed past it is no seed to step (the run refuses it).
+        m_view->setValue("seed", 9999999999999999.0);
+        QVERIFY(!m_view->seedSteps("seed").value("shown").toBool());
+        QVERIFY(!m_view->stepSeed("seed", -1));
+    }
+
     // The run made Count items from the seed shown (2.7): Increment moves the form's seed past all of them, wrapping in the form's range.
     void anIncrementingSeedStepsByTheSamplersCount() {
         QJsonObject json = mediaWorkflow();

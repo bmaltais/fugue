@@ -1110,6 +1110,171 @@ private slots:
         QCOMPARE(app.steps(), 4);
     }
 
+    // The − and + of a Fixed seed (docs/ui-ergonomics.md 2026-12-01): a press adds or takes away 1, one undo step each, with a 24 px press area on
+    // a 20 px well, stopped at the ends of the range (the button dims and a press does nothing, it never falls through to the editor), exact
+    // to 2^53 - 1.
+    void aFixedSeedsMinusAndPlusStepItByOneAndStopAtItsEnds() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        QQuickItem *seed = app.widget("all", "seed");
+        const auto button = [&](const char *name) { return canvas_test::item(seed, name); };
+        QQuickItem *less = nullptr, *more = nullptr; // made when the seed first shows them
+        QTRY_VERIFY((less = button("seedLess")) && (more = button("seedMore")) && less->isVisible() && more->isVisible());
+        const auto at = [](QQuickItem *b, qreal dy = 0) {
+            return b->mapToScene(QPointF(b->width() / 2, b->height() / 2 + dy)).toPoint();
+        };
+        const auto shown = [&] { return canvas_test::item(seed, "widgetValue")->property("text").toString(); };
+
+        app.click(at(more)); // the default, 0, goes to 1
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(1));
+        QTRY_COMPARE(shown(), QString("1"));
+        QVERIFY(!app.typing()); // the press is the button's, not the well's
+        app.click(at(more));
+        app.click(at(less));
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(1));
+        QCOMPARE(app.steps(), 3); // one undo step a press
+        app.model.undoStack()->undo();
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(2));
+        // The well is 20 px high and the press area 24: a press 11 px above or below the middle still lands on the button.
+        QVERIFY(seed->height() < 24 && less->height() >= 24 && more->width() >= 24);
+        app.click(at(more, -11));
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(3));
+        app.click(at(less, 11));
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(2));
+
+        // The bottom: − is dimmed and does nothing, and does not open the editor either.
+        QCOMPARE(app.model.widgets()->setText("all", "seed", "0"), QString());
+        QTRY_VERIFY(!less->property("usable").toBool());
+        QVERIFY(more->property("usable").toBool());
+        const int before = app.steps();
+        app.click(at(less));
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(0));
+        QCOMPARE(app.steps(), before);
+        QVERIFY(!app.typing());
+
+        // The top, past 2^31 and with no rounding: the last + lands on 2^53 - 1 exactly, the next does nothing.
+        QCOMPARE(app.model.widgets()->setText("all", "seed", "9007199254740989"), QString());
+        QTRY_VERIFY(more->property("usable").toBool());
+        app.click(at(more));
+        app.click(at(more));
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(qint64(9007199254740991)));
+        QTRY_COMPARE(shown(), QString("9007199254740991"));
+        QTRY_VERIFY(!more->property("usable").toBool());
+        const int top = app.steps();
+        app.click(at(more));
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(qint64(9007199254740991)));
+        QCOMPARE(app.steps(), top);
+        QVERIFY(!app.typing());
+        app.click(at(less)); // and back down by exactly one
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(qint64(9007199254740990)));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // Only a Fixed seed has them: not in Random or Increment (the dice menu changes the mode, the buttons never do), and they come back
+    // on Fixed. A press on a button changes nothing else: the mode and the dice stay.
+    void theButtonsShowOnFixedOnlyAndNeverChangeTheMode() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        QQuickItem *seed = app.widget("all", "seed");
+        QQuickItem *more = nullptr, *less = nullptr;
+        QTRY_VERIFY((more = canvas_test::item(seed, "seedMore")) && (less = canvas_test::item(seed, "seedLess")) && more->isVisible());
+        app.click(more->mapToScene(QPointF(12, 12)).toPoint());
+        QCOMPARE(app.model.widgets()->seedMode("all", "seed"), QString("fixed"));
+        for (const char *mode : {"random", "increment", "fixed"}) {
+            app.model.widgets()->setSeedMode("all", "seed", mode);
+            const bool fixed = QString(mode) == "fixed";
+            QTRY_COMPARE_WITH_TIMEOUT(more->isVisible() && less->isVisible(), fixed, 2000);
+        }
+        // Random keeps its caption.
+        app.model.widgets()->setSeedMode("all", "seed", "random");
+        QTRY_COMPARE(canvas_test::item(seed, "widgetValue")->property("text").toString(), QString("random"));
+        QVERIFY(!more->isVisible());
+        QCOMPARE(app.stored("all", "seed"), QJsonValue(QJsonObject{{"auto", "random"}}));
+    }
+
+    // A seed with a wire has none, and gets them when the wire is taken out; a node too narrow to keep six digits of the number beside them
+    // has none either, and its field still opens the editor as before.
+    void aLinkedOrNarrowSeedHasNoButtons() {
+        const char *linked = R"({"fugue": 1, "graph": {"nodes": {
+            "prompt": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}},
+            "all": {"type": "io.example.widgets/all", "version": "1.0.0", "inputs": {"seed": {"from": "prompt.text"}}}}},
+          "layout": {"nodes": {"all": {"pos": [20, 20]}, "prompt": {"pos": [420, 20]}}, "view": {"center": [480, 340], "zoom": 1}}})";
+        {
+            WidgetApp app(linked);
+            QVERIFY(app.open());
+            QQuickItem *seed = app.widget("all", "seed");
+            QVERIFY(seed);
+            QVERIFY(!canvas_test::item(seed, "seedMore"));
+            app.model.disconnectInput("all", "seed");
+            QTRY_VERIFY(canvas_test::item(seed, "seedMore") && canvas_test::item(seed, "seedMore")->isVisible());
+        }
+        for (const char *style : {"flat", "compact"}) {
+            const QByteArray narrow = QByteArray(R"({"fugue": 1, "graph": {"nodes": {
+                "all": {"type": "io.example.widgets/all", "version": "1.0.0", "inputs": {"seed": 123456}}}},
+              "layout": {"nodes": {"all": {"pos": [20, 20], "size": [160, 0]}}, "view": {"center": [480, 340], "zoom": 1}}})");
+            WidgetApp app(narrow.constData(), canvas_test::Look{"catppuccin", 8, style});
+            QVERIFY(app.open());
+            QQuickItem *seed = app.widget("all", "seed");
+            QVERIFY(seed);
+            QVERIFY2(!canvas_test::item(seed, "seedMore") || !canvas_test::item(seed, "seedMore")->isVisible(), style);
+            // The whole number is there to read.
+            QCOMPARE(canvas_test::item(seed, "widgetValue")->property("text").toString(), QString("123456"));
+            app.click(app.in("all", "seed"));
+            QTRY_VERIFY2(app.typing(), style);
+            app.key(Qt::Key_Escape);
+        }
+    }
+
+    // Both node styles: the buttons show at the default width and step; the press area is at least 24 px in each.
+    void theButtonsWorkInBothNodeStyles() {
+        for (const char *style : {"flat", "compact"}) {
+            WidgetApp app(fixture, canvas_test::Look{"catppuccin", 8, style});
+            QVERIFY(app.open());
+            QQuickItem *more = nullptr;
+            QTRY_VERIFY2((more = canvas_test::item(app.widget("all", "seed"), "seedMore")) && more->isVisible(), style);
+            QVERIFY2(more->width() >= 24 && more->height() >= 24, style);
+            app.click(more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint());
+            QCOMPARE(app.stored("all", "seed"), QJsonValue(1));
+        }
+    }
+
+    // FUGUE_SHOT_DIR=<folder> (FUGUE_SHOT_THEME, FUGUE_SHOT_STYLE, FUGUE_SHOT_TAG, FUGUE_SHOT_RTL=1): a seed on Fixed with its − and + at the
+    // default width (a 16-digit seed, at 100%, 50% and 40% zoom, where a node shows no widgets), on Random, on Increment, on a Fixed node at the narrowest width, and with
+    // the pointer over the +. Pictures only; nothing is asserted.
+    void aFixedSeedsButtonsLook() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        QDir().mkpath(out);
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", "dark");
+        for (const char *zoom : {"1", "0.5", "0.4"}) {
+            const QByteArray graph = QByteArray(R"({"fugue": 1, "graph": {"nodes": {
+              "fixed": {"type": "fugue/sampler", "version": "1.2.0", "inputs": {"seed": 4503599627370497}},
+              "small": {"type": "fugue/sampler", "version": "1.2.0", "inputs": {"seed": 42}},
+              "random": {"type": "fugue/sampler", "version": "1.2.0", "inputs": {"seed": {"auto": "random"}}},
+              "increment": {"type": "fugue/sampler", "version": "1.2.0", "inputs": {"seed": 1234}},
+              "narrow": {"type": "fugue/sampler", "version": "1.2.0", "inputs": {"seed": 4503599627370497}}}},
+              "layout": {"nodes": {"fixed": {"pos": [20, 20]}, "small": {"pos": [20, 400]}, "random": {"pos": [330, 20]},
+                                   "increment": {"pos": [330, 400], "increment": ["seed"]},
+                                   "narrow": {"pos": [640, 20], "size": [160, 0]}},
+                         "view": {"center": [420, 330], "zoom": )") + zoom + "}}}";
+            WidgetApp app(graph.constData(), canvas_test::Look{qEnvironmentVariable("FUGUE_SHOT_THEME", "catppuccin"), 8,
+                                                              qEnvironmentVariable("FUGUE_SHOT_STYLE", "compact")});
+            QVERIFY(app.open());
+            const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+            if (qEnvironmentVariable("FUGUE_SHOT_RTL") == "1")
+                QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+            app.window->resize(1000, 760);
+            app.workflows.dismissNotice();
+            QTest::qWait(300);
+            QQuickItem *more = canvas_test::item(app.widget("fixed", "seed"), "seedMore");
+            if (QString(zoom) == "1" && more)
+                QTest::mouseMove(app.window, more->mapToScene(QPointF(12, 12)).toPoint());
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/seed-steps-%2-zoom%3.png").arg(out, tag, zoom)));
+        }
+    }
+
     void theModelPickerListsModelsAndTakesAName() {
         WidgetApp app;
         const QJsonObject zimage{{"resource", "fugue/image-model"}, {"name", "z-image-turbo"}};

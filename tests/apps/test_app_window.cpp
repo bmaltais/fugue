@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 #include <QMimeData>
 #include <QQuickStyle>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include "../test_paths.h"
@@ -1218,6 +1219,101 @@ private:
     }
 
 private slots:
+
+    // The − and + of a Fixed seed in the form (docs/ui-ergonomics.md 2026-12-01): 24 px or more, they step the number the field shows by 1,
+    // dim at the ends of the range (a press then does nothing), follow a number typed, and go away with Random and Increment.
+    void aFixedSeedsMinusAndPlusStepTheNumberInTheFormAndGoInRandomAndIncrement() {
+        App app(load(mediaApp));
+        Rig rig(app);
+        QVERIFY(app.open());
+        app.window->resize(960, 1000); // the whole form in view: a press on a chip below the scroll's end would land on the bar
+        QQuickItem *less = nullptr, *more = nullptr, *mode = nullptr;
+        QTRY_VERIFY((less = find(app.window, "appSeedLess-seed")) && (more = find(app.window, "appSeedMore-seed"))
+                    && (mode = find(app.window, "appSeedMode-seed")));
+        QQuickItem *field = find(app.window, "appInput-seed");
+        QVERIFY(field);
+        QVERIFY(less->width() >= 24 && less->height() >= 24 && more->width() >= 24 && more->height() >= 24);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("3"));
+        QTRY_VERIFY(find(app.window, "appForm")->height() >= 575); // laid out at the new size, the whole form in view
+        app.window->grabWindow();
+        tap(app.window, more);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("4"));
+        tap(app.window, less);
+        tap(app.window, less);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("2"));
+        QCOMPARE(rig.view.valueOf("seed").toInt(), 2);
+        QCOMPARE(rig.view.seedMode("seed"), QStringLiteral("fixed")); // a press never changes the mode
+        // A number typed in the field is the one stepped.
+        const auto typeSeed = [&](const QString &digits) {
+            field->forceActiveFocus();
+            QTest::keyClick(app.window, Qt::Key_A, Qt::ControlModifier);
+            for (const QChar digit : digits)
+                QTest::keyClick(app.window, digit.toLatin1());
+        };
+        typeSeed("41");
+        QTRY_COMPARE(rig.view.valueOf("seed").toInt(), 41);
+        tap(app.window, more);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("42"));
+
+        // The ends: 0 has no − and 2^53 - 1 no +; a press there changes nothing and the number is exact.
+        typeSeed("0");
+        QTRY_VERIFY(!less->isEnabled());
+        tap(app.window, less);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("0"));
+        typeSeed("9007199254740990");
+        QTRY_VERIFY(less->isEnabled() && more->isEnabled());
+        tap(app.window, more);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("9007199254740991"));
+        QTRY_VERIFY(!more->isEnabled());
+        tap(app.window, more);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("9007199254740991"));
+        QVERIFY(less->isEnabled());
+
+        // Random and Increment: no buttons (the dice stays); Fixed brings them back.
+        QMetaObject::invokeMethod(mode, "moved", Q_ARG(int, 1));
+        QTRY_VERIFY(!find(app.window, "appSeedMore-seed") && !find(app.window, "appSeedLess-seed"));
+        QVERIFY(find(app.window, "appSeedRoll-seed"));
+        QMetaObject::invokeMethod(mode, "moved", Q_ARG(int, 2));
+        QTRY_COMPARE(rig.view.seedMode("seed"), QStringLiteral("increment"));
+        QVERIFY(!find(app.window, "appSeedMore-seed") && !find(app.window, "appSeedLess-seed"));
+        QMetaObject::invokeMethod(mode, "moved", Q_ARG(int, 0));
+        QTRY_VERIFY(find(app.window, "appSeedMore-seed") && find(app.window, "appSeedLess-seed"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR=<folder> (FUGUE_SHOT_THEME, FUGUE_SHOT_TAG, FUGUE_SHOT_RTL=1, FUGUE_SHOT_WIDTH): the form's seed row on Fixed with its
+    // − and +, on Random, and with a 16-digit number, at the window's narrowest (640 px) and at 1000 px. Pictures only.
+    void theSeedRowsMinusAndPlusLook() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        QDir().mkpath(out);
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", "dark");
+        App app(load(lookApp), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("catppuccin")), 12});
+        Rig rig(app);
+        QVERIFY(app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (qEnvironmentVariable("FUGUE_SHOT_RTL") == "1") // the app takes the direction of its language at the start: flip it after
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        QTRY_VERIFY(find(app.window, "appSeedMore-seed"));
+        for (const int width : {640, 1000}) {
+            app.window->resize(width, 1100);
+            QTest::qWait(300);
+            rig.view.setSeedMode("seed", "fixed");
+            rig.view.setValue("seed", 3.0);
+            rig.view.setSeedMode("seed", "fixed");
+            QTest::qWait(200);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/app-seed-%2-%3-fixed.png").arg(out, tag).arg(width)));
+            rig.view.setValue("seed", 4503599627370497.0);
+            rig.view.setSeedMode("seed", "fixed"); // says the field to show it
+            QTest::qWait(200);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/app-seed-%2-%3-long.png").arg(out, tag).arg(width)));
+            rig.view.setSeedMode("seed", "random");
+            QTest::qWait(200);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/app-seed-%2-%3-random.png").arg(out, tag).arg(width)));
+        }
+        qDeleteAll(app.engine.rootObjects());
+    }
 
     // The seed row: Random and back to Fixed through the control keeps a number in the field; Clear empties a result.
     void theSeedModeControlReachesTheStoreAndClearEmptiesTheResult() {

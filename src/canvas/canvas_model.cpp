@@ -1151,6 +1151,9 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
         map.insert("placeholder", isDefault && port.defaultValue.isUndefined() && !map.value("value").toString().isEmpty());
         // The stored value as it is, for the widget (undefined when unset).
         map.insert("literal", value.toJson().toVariant());
+        // A Fixed seed's − and + (WidgetEdit::seedSteps): in the row, so a change of mode or value reaches the face with it.
+        if (port.widgetType == QLatin1String("seed") && !port.output)
+            map.insert("seedSteps", m_widgets->seedSteps(row.id, port.name));
         // A slider fills its value's share of its range.
         const QJsonValue number = value.isEmpty() ? port.defaultValue
                                   : value.kind() == InputValue::Kind::Literal ? value.literal() : QJsonValue();

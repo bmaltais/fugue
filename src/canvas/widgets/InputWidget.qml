@@ -64,6 +64,15 @@ Rectangle {
     readonly property int pasteWidth: Math.round(look.textSize * 3.6)
     readonly property int decorWidth: !editable ? 0 : kind === "toggle" ? (compact ? 0 : 26) : kind === "color" ? glyphZone
                                       : pasteable ? pasteWidth + pad : 0
+    // A Fixed seed's − and + (SeedSteps.qml): what the model says of them (WidgetEdit::seedSteps, in the port, so a change of mode or
+    // value comes with the row), kept off a seed that is linked, set on a group, random, incrementing or no whole number, and off a
+    // node too narrow to keep six digits of the number beside them.
+    readonly property var seedSteps: port.seedSteps !== undefined ? port.seedSteps : ({ shown: false, down: false, up: false })
+    readonly property int stepSize: 24 // each button's press area, the floor (docs/ui-ergonomics.md)
+    readonly property real valueX: tall || compact ? pad : width * 0.45
+    readonly property bool stepsFit: width - valueX - pad - decorWidth - glyphMark.width - look.unit - 2 * stepSize >= 6 * 0.62 * labelPx
+    readonly property bool steppable: kind === "seed" && editable && seedSteps.shown && stepsFit
+    readonly property int stepsWidth: steppable ? 2 * stepSize : 0
     // A toggle's state, the default when unset.
     readonly property bool on: kind === "toggle"
         && (literal !== undefined ? literal === true : edits.spec(nodeId, name)["default"] === true)
@@ -168,10 +177,10 @@ Rectangle {
         id: valueLabel
         objectName: "widgetValue"
         visible: !root.editingText && !(root.compact && root.kind === "toggle" && root.editable)
-        x: root.tall || root.compact ? root.pad : root.width * 0.45
+        x: root.valueX
         y: root.tall ? Math.round(1.5 * root.look.unit) + 16 : 0 // under the caption line (#74)
         z: 1
-        width: root.width - x - root.pad - root.decorWidth - (glyphMark.visible ? glyphMark.width + root.look.unit : 0)
+        width: root.width - x - root.pad - root.decorWidth - (glyphMark.visible ? glyphMark.width + root.look.unit : 0) - root.stepsWidth
         // Under the caption line, 1.5u above the bottom (as above the caption).
         height: root.tall ? root.height - y - Math.round(1.5 * root.look.unit) : root.height
         verticalAlignment: root.tall ? Text.AlignTop : Text.AlignVCenter
@@ -183,8 +192,9 @@ Rectangle {
         lineHeight: root.tall ? 16 : 1
         // A path or a model's file name keeps its end (the file, Q4_K_M, fp8, .gguf) on a narrow node; the row's tooltip
         // shows the whole text (`valueCut`).
+        // A seed keeps its end, where one seed differs from the next (a step of 1 changes only that); the tooltip has the whole number.
         elide: root.kind === "file" || root.kind === "folder" || root.kind === "model" && root.literal !== undefined
-               ? Text.ElideMiddle : Text.ElideRight
+               ? Text.ElideMiddle : root.kind === "seed" && /^[0-9]+$/.test(root.valueText) ? Text.ElideLeft : Text.ElideRight
         textFormat: Text.PlainText
         color: root.hashing.error !== undefined || root.canvasMissing ? root.look.error
                : root.linked || root.onGroup || root.isDefault || root.kind === "model" && root.literal === undefined
@@ -263,6 +273,16 @@ Rectangle {
         else if (kind === "color")
             make("ColorSwatch.qml")
         makeMore()
+        makeSteps()
+    }
+    // A Fixed seed's − and +, made the first time they show (SeedSteps.qml).
+    property bool stepsMade: false
+    onSteppableChanged: makeSteps()
+    function makeSteps() {
+        if (steppable && !stepsMade) {
+            stepsMade = true
+            make("SeedSteps.qml")
+        }
     }
     // The room at the caption line's end the expand button takes (#715): "+N lines" stays clear of it, hovered or not, so it does not jump.
     readonly property real expandRoom: tall && editable && canvasView && canvasView.openText !== undefined ? 24 + 2 : 0

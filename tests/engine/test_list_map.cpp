@@ -183,6 +183,40 @@ private slots:
         QCOMPARE(wrapSeed(INT64_MAX, 2, 0, INT64_MAX), qint64(1));
     }
 
+    // The − and + of a seed: whole numbers all the way up to 2^53 - 1, held at the ends, never wrapped (docs/ui-ergonomics.md 2026-12-01).
+    void aSeedStepsByWholeNumbersAndStopsAtItsEnds() {
+        const SeedRange whole = seedRange(0, 9007199254740991.0);
+        QCOMPARE(whole.low, qint64(0));
+        QCOMPARE(whole.high, qint64(9007199254740991));
+        QCOMPARE(steppedSeed(41, 1, whole), qint64(42));
+        QCOMPARE(steppedSeed(41, -1, whole), qint64(40));
+        // Beyond 2^31 and beyond 2^32: no 32-bit wrap, no float rounding.
+        QCOMPARE(steppedSeed(2147483647, 1, whole), qint64(2147483648));
+        QCOMPARE(steppedSeed(4294967295, 1, whole), qint64(4294967296));
+        QCOMPARE(steppedSeed(4294967296, -1, whole), qint64(4294967295));
+        // Near the top, where a double has just enough bits: each step moves by exactly 1.
+        QCOMPARE(steppedSeed(9007199254740989, 1, whole), qint64(9007199254740990));
+        QCOMPARE(steppedSeed(9007199254740990, 1, whole), qint64(9007199254740991));
+        QCOMPARE(steppedSeed(9007199254740991, -1, whole), qint64(9007199254740990));
+        QCOMPARE(steppedSeed(9007199254740991, -10, whole), qint64(9007199254740981));
+        // The ends hold: no wrap to the other end.
+        QCOMPARE(steppedSeed(9007199254740991, 1, whole), qint64(9007199254740991));
+        QCOMPARE(steppedSeed(0, -1, whole), qint64(0));
+        QCOMPARE(steppedSeed(5, -10, whole), qint64(0));
+        // The input's own bounds, and a seed already outside them.
+        const SeedRange narrow = seedRange(10, 20);
+        QCOMPARE(steppedSeed(20, 1, narrow), qint64(20));
+        QCOMPARE(steppedSeed(10, -1, narrow), qint64(10));
+        QCOMPARE(steppedSeed(3, 1, narrow), qint64(11));
+        QCOMPARE(steppedSeed(500, -1, narrow), qint64(19));
+        // A manifest with no bounds, a negative minimum or a maximum past 2^53 - 1 still gets what a number holds exactly; a range that
+        // runs backwards is its minimum.
+        QCOMPARE(seedRange(std::nullopt, std::nullopt).high, qint64(9007199254740991));
+        QCOMPARE(seedRange(-5, 1e300).low, qint64(0));
+        QCOMPARE(seedRange(-5, 1e300).high, qint64(9007199254740991));
+        QCOMPARE(seedRange(30, 20).high, qint64(30));
+    }
+
     void theItemLimit() {
         MapRequest request = sampler();
         request.count = MapCount{"count", "seed", 0, 1000};

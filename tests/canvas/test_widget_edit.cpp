@@ -351,6 +351,95 @@ private slots:
         QCOMPARE(f.stored("all", "count"), QJsonValue(7));
     }
 
+    // The − and + of a Fixed seed (docs/ui-ergonomics.md 2026-12-01): 1 at a time, one undo step a press, held at the ends of the range
+    // with no wrap, and whole numbers up to 2^53 - 1 where a float would round.
+    void aFixedSeedStepsByOneAndStopsAtItsEnds() {
+        Fixture f;
+        const auto steps = [&] { return f.edits.seedSteps("all", "seed"); };
+        const auto onTheFace = [&] { // the row's port carries the same answer, for the widget
+            for (const QVariant &p : f.canvas.nodes()->data(f.canvas.nodes()->index(0, 0), NodeList::Inputs).toList())
+                if (p.toMap().value("name") == "seed")
+                    return p.toMap().value("seedSteps").toMap();
+            return QVariantMap();
+        };
+        // Unset, it shows its default, 0: nothing below it.
+        QVERIFY(steps().value("shown").toBool());
+        QVERIFY(!steps().value("down").toBool());
+        QVERIFY(steps().value("up").toBool());
+        QVERIFY(!f.edits.stepSeed("all", "seed", -1));
+        QCOMPARE(f.steps(), 0);
+        QVERIFY(f.edits.stepSeed("all", "seed", 1));
+        QCOMPARE(f.stored("all", "seed"), QJsonValue(1));
+        QCOMPARE(f.steps(), 1);
+        QVERIFY(steps().value("down").toBool());
+        QCOMPARE(onTheFace(), steps());
+        QVERIFY(f.edits.stepSeed("all", "seed", -1));
+        QCOMPARE(f.stored("all", "seed"), QJsonValue(0));
+        QCOMPARE(f.steps(), 2);
+        f.canvas.undoStack()->undo(); // one press, one step
+        QCOMPARE(f.stored("all", "seed"), QJsonValue(1));
+        f.canvas.undoStack()->undo();
+        QCOMPARE(f.canvas.undoStack()->index(), 0); // both presses undone, nothing else was on the stack
+
+        // Past 2^31, 2^32 and 2^53 - 2: each step is exactly 1, and the stored number is exact.
+        for (const char *start : {"2147483647", "4294967295", "9007199254740989"}) {
+            QCOMPARE(f.edits.setText("all", "seed", start), QString());
+            const qint64 before = QString(start).toLongLong();
+            QVERIFY(f.edits.stepSeed("all", "seed", 1));
+            QCOMPARE(qint64(f.stored("all", "seed").toDouble()), before + 1);
+            QVERIFY(f.edits.stepSeed("all", "seed", -1));
+            QCOMPARE(qint64(f.stored("all", "seed").toDouble()), before);
+        }
+        // The top: the last step lands on 2^53 - 1 and the next does nothing (no wrap, no step on the undo stack).
+        QCOMPARE(f.edits.setText("all", "seed", "9007199254740990"), QString());
+        QVERIFY(f.edits.stepSeed("all", "seed", 1));
+        QCOMPARE(f.stored("all", "seed"), QJsonValue(qint64(9007199254740991)));
+        QVERIFY(!steps().value("up").toBool());
+        QVERIFY(steps().value("down").toBool());
+        const int count = f.steps();
+        QVERIFY(!f.edits.stepSeed("all", "seed", 1));
+        QCOMPARE(f.stored("all", "seed"), QJsonValue(qint64(9007199254740991)));
+        QCOMPARE(f.steps(), count);
+        // It survives the file: the number saved is the number shown.
+        const Result<Document> reloaded = Document::load(f.canvas.document().save());
+        QVERIFY(reloaded.ok());
+        QCOMPARE(reloaded.value().graph.nodes.value("all").inputs.value("seed").toJson(), QJsonValue(qint64(9007199254740991)));
+    }
+
+    // Only a seed that is Fixed and stands on its own has them: Random, Increment, a wire, a text and a value no seed can be show none.
+    void theStepsAreOffForASeedThatIsNotAFixedWholeNumber() {
+        Fixture f;
+        QVERIFY(f.edits.seedSteps("all", "seed").value("shown").toBool());
+        f.edits.setSeedMode("all", "seed", "random");
+        QVERIFY(!f.edits.seedSteps("all", "seed").value("shown").toBool());
+        QVERIFY(!f.edits.stepSeed("all", "seed", 1));
+        QCOMPARE(f.stored("all", "seed"), QJsonValue(QJsonObject{{"auto", "random"}}));
+        f.edits.setSeedMode("all", "seed", "increment");
+        QVERIFY(!f.edits.seedSteps("all", "seed").value("shown").toBool());
+        const QJsonValue number = f.stored("all", "seed");
+        QVERIFY(!f.edits.stepSeed("all", "seed", 1));
+        QCOMPARE(f.stored("all", "seed"), number);
+        f.edits.setSeedMode("all", "seed", "fixed");
+        QVERIFY(f.edits.seedSteps("all", "seed").value("shown").toBool());
+        // Not a seed at all.
+        QVERIFY(!f.edits.seedSteps("all", "count").value("shown").toBool());
+        QVERIFY(!f.edits.stepSeed("all", "count", 1));
+        QCOMPARE(f.stored("all", "count"), QJsonValue(7));
+
+        // Linked, written as text, or not a whole number: shown on no face.
+        for (const char *seed : {R"({"from": "prompt.text"})", R"("12")", "1.5", "-3", "9007199254740992"}) {
+            Fixture other;
+            const QByteArray json = QString(R"({"fugue": 1, "graph": {"nodes": {
+                "prompt": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}},
+                "all": {"type": "io.example.widgets/all", "version": "1.0.0", "inputs": {"seed": %1}}}},
+                "layout": {"nodes": {"all": {"pos": [0, 0]}, "prompt": {"pos": [400, 0]}}}})").arg(QString::fromLatin1(seed)).toUtf8();
+            other.canvas.setDocument(document(json.constData()));
+            QVERIFY2(!other.edits.seedSteps("all", "seed").value("shown").toBool(), seed);
+            QVERIFY2(!other.edits.stepSeed("all", "seed", 1), seed);
+            QCOMPARE(other.steps(), 0);
+        }
+    }
+
     // #840: building a model menu lists files and may rename nothing on the canvas: no node row is reset, laid out or changed.
     void listingModelsLeavesTheNodeListAlone() {
         QTemporaryDir models;

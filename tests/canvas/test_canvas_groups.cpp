@@ -396,6 +396,9 @@ private slots:
             QVERIFY(!canvas.widgets()->setText("gen", "seed", "99").isEmpty());
             canvas.widgets()->setSeedMode("gen", "seed", "random");
             canvas.widgets()->unset("gen", "seed");
+            // Its − and + are the card's: nothing here to step, and none offered.
+            QVERIFY(!shown.value("seedSteps").toMap().value("shown").toBool());
+            QVERIFY(!canvas.widgets()->stepSeed("gen", "seed", 1));
             canvas.widgets()->begin("gen", "seed");
             QVERIFY(!canvas.widgets()->editing());
             QCOMPARE(canvas.document().toJson(), before.toJson());
@@ -404,6 +407,11 @@ private slots:
 
         // The value set on the card changes what the face inside shows and what runs.
         QVERIFY(canvas.widgets()->setValue(instance, "seed", 77).isEmpty());
+        // On the card the number is the one that runs, so its − and + work there.
+        QVERIFY(port(canvas, instance, "seed").value("seedSteps").toMap().value("shown").toBool());
+        QVERIFY(canvas.widgets()->stepSeed(instance, "seed", 1));
+        QCOMPARE(canvas.document().graph.nodes.value(instance).inputs.value("seed").toJson(), QJsonValue(78));
+        QVERIFY(canvas.widgets()->stepSeed(instance, "seed", -1));
         QVERIFY(canvas.groups()->enterGroup(instance));
         QCOMPARE(port(canvas, "gen", "seed").value("value").toString(), QStringLiteral("77"));
         QCOMPARE(seedCompiled(instance + "/gen"), QStringLiteral("77"));

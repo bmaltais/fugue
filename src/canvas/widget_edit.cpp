@@ -732,6 +732,40 @@ void WidgetEdit::setSeedMode(const QString &node, const QString &input, const QS
     m_canvas->commit(document, stepText(node, input));
 }
 
+std::optional<WidgetEdit::SeedAt> WidgetEdit::seedAt(const QString &node, const QString &input) const {
+    const Target t = target(node, input);
+    if (t.widget != QLatin1String("seed") || !setOnGroup(node, input).isEmpty() || seedMode(node, input) != QLatin1String("fixed"))
+        return std::nullopt;
+    const InputValue stored = m_canvas->m_document.graph.nodes.value(node).inputs.value(input);
+    // Its own number, or the default the face shows while it holds none; a link, a text or a fraction is no seed to step.
+    const QJsonValue held = stored.isEmpty() ? t.spec->defaultValue : stored.kind() == InputValue::Kind::Literal ? stored.literal() : QJsonValue();
+    if (!held.isDouble())
+        return std::nullopt;
+    const double number = held.toDouble();
+    if (!std::isfinite(number) || number != std::floor(number) || number < 0 || number > double(fugue::kMaxSeed))
+        return std::nullopt;
+    const fugue::SeedRange range = fugue::seedRange(t.spec->min, t.spec->max);
+    return SeedAt{qint64(number), range.low, range.high};
+}
+
+QVariantMap WidgetEdit::seedSteps(const QString &node, const QString &input) const {
+    const std::optional<SeedAt> at = seedAt(node, input);
+    if (!at)
+        return {{"shown", false}, {"down", false}, {"up", false}};
+    return {{"shown", true}, {"down", at->value > at->low}, {"up", at->value < at->high}};
+}
+
+bool WidgetEdit::stepSeed(const QString &node, const QString &input, int steps) {
+    const std::optional<SeedAt> at = seedAt(node, input);
+    if (!at || steps == 0)
+        return false;
+    const qint64 next = fugue::steppedSeed(at->value, steps, {at->low, at->high});
+    if (next == at->value)
+        return false;
+    write(node, input, QJsonValue(next), stepText(node, input));
+    return true;
+}
+
 std::optional<double> WidgetEdit::lastSeed(const QString &node, const QString &input) const {
     // The value a run reported on the output of the same name ("Seed used"), as shown.
     bool ok = false;

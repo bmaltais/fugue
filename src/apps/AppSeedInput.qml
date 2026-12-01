@@ -5,8 +5,8 @@ import "../kit"
 
 // A seed as a node has it: the number in a recessed well (no Material outline, no floating label: the mode is said by the mode
 // control alone) with a dice KitChip for a new number, and under them the mode as a KitSegmented: Fixed (the run uses the number), Random (a new one every run, the field then shows "New each run") or Increment
-// (the number, then the next after each run). The mode and the number live in AppView (setSeedMode, rollSeed, setValue);
-// this only shows them.
+// (the number, then the next after each run). The mode and the number live in AppView (setSeedMode, rollSeed, stepSeed, setValue);
+// this only shows them. On Fixed, a − and a + after the number take 1 away or add 1 (held at the ends of the range, no wrap).
 ColumnLayout {
     id: row
     required property var field
@@ -15,6 +15,8 @@ ColumnLayout {
     property string mode: field.mode
     property var current: field.value
     readonly property bool random: mode === "random"
+    // The − and + (AppView::seedSteps): {shown, down, up}, read again after each change of the number or the mode.
+    property var steps: appView.seedSteps(field.key)
     spacing: look.unit
     readonly property var modes: ["fixed", "random", "increment"]
 
@@ -25,6 +27,11 @@ ColumnLayout {
                 return
             row.mode = row.appView.seedMode(key)
             row.current = row.appView.valueOf(key)
+            row.steps = row.appView.seedSteps(key)
+        }
+        function onValueTyped(key) {
+            if (key === row.field.key)
+                row.steps = row.appView.seedSteps(key)
         }
     }
     RowLayout {
@@ -72,6 +79,26 @@ ColumnLayout {
             font.pixelSize: row.look.textSize
             elide: Text.ElideRight
         }
+    }
+    KitChip {
+        objectName: "appSeedLess-" + row.field.key
+        look: row.look
+        visible: row.steps.shown
+        text: "−"
+        tip: qsTr("Lower %1 by 1").arg(row.field.label)
+        Accessible.name: tip
+        enabled: row.steps.down
+        onTapped: row.appView.stepSeed(row.field.key, -1)
+    }
+    KitChip {
+        objectName: "appSeedMore-" + row.field.key
+        look: row.look
+        visible: row.steps.shown
+        text: "+"
+        tip: qsTr("Raise %1 by 1").arg(row.field.label)
+        Accessible.name: tip
+        enabled: row.steps.up
+        onTapped: row.appView.stepSeed(row.field.key, 1)
     }
     KitChip {
         objectName: "appSeedRoll-" + row.field.key

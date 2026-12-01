@@ -83,6 +83,19 @@ Result<MapPlan> planMapping(const MapRequest &request);
 // The seed of call i of a Count that starts at `base`: base + i, wrapping past `max` to `min`.
 qint64 wrapSeed(qint64 base, int i, qint64 min, qint64 max);
 
+// The largest seed: 2^53 - 1, what a number holds exactly (spec 2.1).
+constexpr qint64 kMaxSeed = (qint64(1) << 53) - 1;
+// A seed input's range: its min and max, held inside 0 to kMaxSeed (a manifest that gives none, or gives more, still gets the
+// seeds a number holds exactly).
+struct SeedRange {
+    qint64 low = 0;
+    qint64 high = kMaxSeed;
+};
+SeedRange seedRange(std::optional<double> min, std::optional<double> max);
+// The seed moved by `steps` and held inside `range`: a step at an end stays there (no wrap, unlike wrapSeed), and a seed outside
+// the range comes to its nearest end. Whole numbers all the way, so a seed beyond 2^31 or up to 2^53 - 1 is exact.
+qint64 steppedSeed(qint64 seed, qint64 steps, SeedRange range);
+
 // A node's outputs from the outputs of its calls, in call order (2.7). For each name in `outputs`, a value that is
 // a list adds its items, any other value is one item, and an empty value leaves its call out and is warned
 // (`list_items_dropped`, naming the calls, counted from 1). The list is the output; one item is that value; none is
