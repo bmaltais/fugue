@@ -222,6 +222,18 @@ private slots:
         QCOMPARE(updatePacks("../x", {}, packs(), trustStore(), answering(Answer::Yes)).error().code, QString("unknown_pack"));
     }
 
+    void theSetupSizeIsOneNumberOrOneForThisKindOfMachine() {
+        const auto size = [&](const QJsonValue &given) {
+            const QJsonObject setup{{"command", QJsonArray{"true"}}, {"description", "Make it"}, {"size", given}};
+            return summarizePack(makePack(source(), "io.example.tools", "1.0.0", false, setup))->setupSize;
+        };
+        QCOMPARE(size(27000000), qint64(27000000));
+        const QJsonObject each{{"x86_64", 275000000}, {"aarch64", 334000000}};
+        QCOMPARE(size(each), qint64(each.value(QSysInfo::currentCpuArchitecture() == "arm64" ? "aarch64" : "x86_64").toDouble()));
+        QCOMPARE(size(QJsonObject{{"riscv64", 1}}), qint64(-1)); // a machine it does not name
+        QCOMPARE(size(QJsonObject{}), qint64(-1));
+    }
+
     void setupRunsOnlyAfterTheExactCommandIsShownAndAccepted() {
         const QJsonObject setup{{"command", QJsonArray{"touch", ".venv/setup ran"}}, {"description", "Make the marker"}};
         const QString dir = makePack(source(), "io.example.tools", "1.0.0", false, setup);

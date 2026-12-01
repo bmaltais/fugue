@@ -232,6 +232,25 @@ private slots:
         QCOMPARE(keptLines(keepBoxes("150 70 180 95\n0 0 200 100", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList{"0 0 200 100"});
     }
 
+    void aWeakMatchInTheAreaTakesThePlaceOfTheBigObjectAroundIt() {
+        // The rule's price, decided (#238): the area is inside a big object, and a small weak match, the second, is in the area. What
+        // lies in the area is what the person pointed at, so the big one, mostly outside it, gives way (masking.md says so).
+        QCOMPARE(keptLines(keepBoxes("0 0 200 100\n25 25 45 45", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList{"25 25 45 45"});
+        QCOMPARE(keptLines(keepBoxes("0 0 200 100\n25 25 45 45", areaMask(20, 20, 60, 60), 0.5, 1, nullptr)), QStringList{"25 25 45 45"});
+    }
+
+    void onlyTheFirstThousandBoxesThatPassAreLookedAt() {
+        std::string many;
+        for (int i = 0; i < 1200; ++i)
+            many += "10 10 20 20\n";
+        QCOMPARE(keepBoxes(many, areaMask(0, 0, 200, 100), 0.5, 0, nullptr)->count, 1000);
+        // Boxes that do not pass are not counted: the one after 1200 of them is kept.
+        std::string outside;
+        for (int i = 0; i < 1200; ++i)
+            outside += "150 10 160 20\n";
+        QCOMPARE(keptLines(keepBoxes(outside + "10 10 20 20", areaMask(0, 0, 90, 100), 0.5, 0, nullptr)), QStringList{"10 10 20 20"});
+    }
+
     void overlapIsTheShareOfTheSmallerOfTheBoxAndTheWhite() {
         // The white is 20 x 40 (800 pixels); the box is 40 x 40 and holds the right half of it: 400 pixels, half of the smaller (the white).
         const Pixels area = areaMask(20, 0, 40, 40);

@@ -961,7 +961,10 @@ static Result<PackSummary> summarizeAt(const QString &folder, PackDigest record)
     summary.setupCommand = setupCommandOf(*json);
     summary.permissions = sandbox::needsLines(summary.needs, !summary.setupCommand.isEmpty());
     summary.setupDescription = json->value("setup").toObject().value("description").toString();
-    if (const QJsonValue size = json->value("setup").toObject().value("size"); size.isDouble() && size.toDouble() >= 0)
+    QJsonValue size = json->value("setup").toObject().value("size");
+    if (size.isObject()) // a number for each kind of machine, named as uname names it (a wheel's size differs)
+        size = size.toObject().value(QSysInfo::currentCpuArchitecture().replace(QLatin1String("arm64"), QLatin1String("aarch64")));
+    if (size.isDouble() && size.toDouble() >= 0)
         summary.setupSize = qint64(size.toDouble());
     summary.source = readPackSource(folder);
     summary.secretsDigest = loaded.digest; // of what the load parsed, not a second read

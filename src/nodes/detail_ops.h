@@ -41,8 +41,10 @@ std::vector<std::string> boxLines(const std::string &text);
 // lies inside it (nine tenths of the small one), when the small one was given first (a finder gives its
 // best match first), or when the big one is mostly outside the white or covers the whole mask: the box
 // a finder puts around everything, beside the thing itself. The only box that passes always stays, so an
-// area inside one big object keeps it. `most` above 0 keeps only the first that many. No white in the
+// area inside one big object keeps it. Only the first kMaxKeptBoxes that pass are looked at (each is compared
+// with each). `most` above 0 keeps only the first that many. No white in the
 // mask, or no boxes: nothing, which is no error. Nothing and `problem` set for a line that is not four numbers.
+constexpr size_t kMaxKeptBoxes = 1000; // Find by Text gives 900 at the most
 struct KeptBoxes {
     std::string text;
     int count = 0;

@@ -385,8 +385,14 @@ private slots:
         const QStringList vulkan = sandbox::build(profile).arguments;
         QVERIFY(!hasPair(vulkan, "--dev-bind-try", "/dev/dri", "/dev/dri"));
         QVERIFY(!vulkan.join(' ').contains("/dev/dri/card"));
+        QVERIFY(!vulkan.contains("/opt/cuda")); // a Vulkan program reads none of CUDA
         for (const QFileInfo &render : QDir("/dev/dri").entryInfoList({"renderD*"}, QDir::System | QDir::Files))
             QVERIFY2(hasPair(vulkan, "--dev-bind-try", render.filePath(), render.filePath()), qPrintable(render.filePath()));
+        // A setup of the same pack gets neither the driver nor CUDA.
+        profile.needs.gpuApi = "cuda";
+        profile.kind = sandbox::Profile::Kind::Setup;
+        const QStringList setup = sandbox::build(profile).arguments;
+        QVERIFY(!setup.join(' ').contains("nvidia") && !setup.contains("/opt/cuda"));
     }
 
     void bwrapIsOnlyEverTheOneInUsrBin() {

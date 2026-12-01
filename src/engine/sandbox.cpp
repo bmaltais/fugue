@@ -424,9 +424,10 @@ Command build(const Profile &profile) {
             }
             for (const QString &node : std::as_const(nodes))
                 a << "--dev-bind-try" << node << node;
-            // What the driver's init reads, and CUDA where a distribution keeps it outside /usr (Arch's /opt/cuda): its libraries.
-            for (const char *folder : {"/sys/module/nvidia", "/sys/module/nvidia_uvm", "/opt/cuda"})
-                a << "--ro-bind-try" << QLatin1String(folder) << QLatin1String(folder);
+            for (const char *module : {"/sys/module/nvidia", "/sys/module/nvidia_uvm"})
+                a << "--ro-bind-try" << QLatin1String(module) << QLatin1String(module);
+            if (profile.needs.gpuApi != QLatin1String("vulkan")) // CUDA's libraries, where a distribution keeps them outside /usr (Arch)
+                a << "--ro-bind-try" << "/opt/cuda" << "/opt/cuda";
         }
         if (!work.isEmpty())
             if (const QString why = binder.bindPath("--bind-fd", work, true); !why.isEmpty())

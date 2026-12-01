@@ -74,7 +74,7 @@ std::optional<KeptBoxes> keepBoxes(const std::string &text, const Pixels &mask, 
         double area, inside; // of the box, and of the white in it
     };
     std::vector<Passed> passed;
-    for (size_t i = 0; i < boxes->size() && whole > 0; ++i) {
+    for (size_t i = 0; i < boxes->size() && whole > 0 && passed.size() < kMaxKeptBoxes; ++i) {
         const Corners &box = (*boxes)[i];
         const int left = cut(std::min(box.x1, box.x2), mask.width), right = cut(std::max(box.x1, box.x2), mask.width);
         const int top = cut(std::min(box.y1, box.y2), mask.height), bottom = cut(std::max(box.y1, box.y2), mask.height);
