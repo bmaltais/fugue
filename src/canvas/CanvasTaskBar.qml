@@ -102,8 +102,20 @@ Item {
     // A select action (#238), one that looks for words, and how its result goes in. The field holds the words while one is chosen and the
     // prompt otherwise: neither is lost, and neither is sent as the other.
     readonly property bool selects: current.makesSelection === true
+    // The chosen action takes a click or a drag's box (Object select), not words or an area.
+    readonly property bool takesClick: current.needsPoints === true
     readonly property bool namesIt: selects && current.hasPrompt === true
-    property string selectMode: "replace"
+    // How a select action's result goes in: the view's one state (MaskTools.selectMode), also Object select's and the lasso's row.
+    property MaskTools tools: null
+    readonly property string selectMode: tools !== null ? tools.selectMode : "replace"
+    // Object select (#238): a click that could not run (no pack, no model, not trusted) is held; the bar's Select runs it once nothing is missing.
+    // The action it asks for becomes the chosen one meanwhile, so the bar offers what is missing; `objectTool` is the tool being the current one.
+    property bool objectHeld: false
+    property bool objectTool: false
+    property string chosenBefore: ""
+    // Held: the bar's Select was pressed. Chosen: the action menu picked an action that takes a click: the view picks the tool.
+    signal heldSelectAsked()
+    signal objectChosen()
     // The selection shown is a select action's result, and where it was made (the landing's, canvas/selection_landing.h).
     property bool resultShown: false
     property var resultArea: ({})
@@ -135,13 +147,25 @@ Item {
                                     : current.broken === true ? current.reason
                                     : missingPack ? qsTr("Install the pack first")
                                     : missingModels ? qsTr("Download the models first")
+                                    : takesClick && !objectHeld ? qsTr("Click an object on the picture")
                                     : selection === null && !boundsAction && !optionalAction && !wholeAction ? qsTr("Select an area first")
                                     : current.hasLayer === true && currentLayer === "" ? qsTr("Select one layer first")
                                     : current.needsPrompt === true && !hasPrompt ? (selects ? qsTr("Type what to select") : qsTr("Type what to put in the selection"))
                                     : namesIt && promptField.text.trim().length > mostWords ? qsTr("Use fewer words to say what to select")
                                     : ""
+    // A click's run (Object select, #238) is a fraction of a second after the first: its status row, its shimmer and Cancel come only when one lasts
+    // (500 ms), so a click does not flash the bar or move what is under the pointer.
+    readonly property bool clicking: busy && (actionRows.find(row => row.id === actions.action)?.needsPoints ?? false)
+    property bool slow: false
+    onClickingChanged: if (!clicking) slow = false
+    Timer {
+        interval: 500
+        running: bar.clicking && !bar.slow
+        onTriggered: bar.slow = true
+    }
+    readonly property bool hushed: clicking && !slow
     readonly property bool hasWord: mine && actions !== null && (actions.error !== "" || actions.notice !== "")
-    readonly property bool shown: actions !== null && canvasId !== "" && (selection !== null || busy || hasWord || boundsAction || optionalAction || wholeAction)
+    readonly property bool shown: actions !== null && canvasId !== "" && (selection !== null || (busy && !hushed) || hasWord || boundsAction || optionalAction || wholeAction)
     visible: shown
     // Where the bar may go when the picture is too narrow for it (a small area): the host's whole width, in this item's
     // coordinates. Then it docks across the foot of the picture rather than squeezing its controls.
@@ -194,6 +218,10 @@ Item {
         if (blocker !== "") {
             if (live !== true)
                 actions.clearError()
+            return
+        }
+        if (takesClick) {
+            heldSelectAsked() // the held click runs again: it carries its own point or box
             return
         }
         const request = {action: chosen, canvas: canvasId, revision: revision, prompt: promptField.text}
@@ -261,6 +289,21 @@ Item {
         }
         return ""
     }
+    // The action that takes a click is the chosen one while its tool or a held click needs the bar (the chosen action before comes back after).
+    function takeObject(id) {
+        if (!takesClick)
+            chosenBefore = chosen
+        chosen = id
+        objectChosen()
+    }
+    function giveBack() {
+        if (takesClick && chosenBefore !== "") {
+            chosen = chosenBefore
+            chosenBefore = ""
+        }
+    }
+    onObjectHeldChanged: if (!objectHeld && !objectTool) giveBack()
+    onObjectToolChanged: if (!objectTool && !objectHeld) giveBack()
     // Escape while this bar's runs go ends them (the view asks; the prompt field too). True when it did.
     function cancelIfBusy() {
         if (!busy)
@@ -315,7 +358,14 @@ Item {
         if (selecting.length > 0)
             rows.push({text: qsTr("Select"), heading: true, enabled: false})
         selecting.forEach(add)
-        openMenu(actionButton, rows, value => { bar.chosen = value; bar.historyStep = -1 }, 64, "canvasTaskActionMenu")
+        openMenu(actionButton, rows, value => {
+            const row = actionRows.find(r => r.id === value)
+            if (row && row.needsPoints === true) // Object select: it picks the tool, and the click that follows is the request
+                bar.takeObject(value)
+            else
+                bar.chosen = value
+            bar.historyStep = -1
+        }, 64, "canvasTaskActionMenu")
     }
     function chooseExpand() {
         const rows = []
@@ -365,7 +415,7 @@ Item {
         id: shimmer
         objectName: "canvasTaskShimmer"
         anchors.fill: parent
-        visible: bar.busy && bar.selection !== null
+        visible: bar.busy && !bar.hushed && bar.selection !== null
         opacity: bar.actions !== null && bar.actions.liveFrame !== "" ? 0.5 : 1 // dimmed while a frame shows in the selection
         readonly property rect b: bar.selectionBox
         property real offset: 0
@@ -522,6 +572,7 @@ Item {
                     font.pixelSize: bar.look.labelSize
                     color: bar.look.text
                     placeholderText: bar.boundsAction ? qsTr("Describe the scene, or leave empty")
+                        : bar.takesClick || (bar.clicking && !bar.hushed) ? qsTr("Click an object or drag a box")
                         : bar.selects ? (bar.namesIt ? (bar.looksInArea ? qsTr("What to select in the area") : qsTr("Name what to select"))
                                                      : qsTr("No words needed: press Select"))
                         : bar.current.hasPrompt === false ? qsTr("No prompt needed: press Generate")
@@ -574,9 +625,9 @@ Item {
                     Layout.row: 0
                     Layout.column: 3
                     look: bar.look
-                    visible: !bar.busy
+                    visible: !bar.busy || bar.hushed
                     primary: true
-                    enabled: bar.blocker === ""
+                    enabled: bar.blocker === "" && !bar.busy
                     text: bar.selects ? qsTr("Select") : qsTr("Generate")
                     tip: bar.blocker !== "" ? bar.blocker : bar.selects ? qsTr("Make the selection (Enter)") : bar.liveOn ? qsTr("Keep the preview as a layer (Enter)") : qsTr("Generate into the selection (Enter)")
                     onTapped: bar.generate()
@@ -587,7 +638,7 @@ Item {
                     Layout.column: 4
                     danger: true
                     look: bar.look
-                    visible: bar.busy
+                    visible: bar.busy && !bar.hushed
                     text: qsTr("Cancel")
                     tip: bar.actions !== null && bar.actions.selecting ? qsTr("Stop; the selection stays as it is (Esc)") : qsTr("Stop generating; nothing is added (Esc)")
                     onTapped: bar.actions.cancel()
@@ -665,7 +716,7 @@ Item {
                         accented: false
                         checkable: true
                         current: bar.selectMode === modelData.mode
-                        onTapped: bar.selectMode = modelData.mode
+                        onTapped: if (bar.tools !== null) bar.tools.selectMode = modelData.mode
                     }
                 }
                 // Another choice than the four modes (they are one choice, this is a second one), so a gap of its own before it.
@@ -719,7 +770,8 @@ Item {
                 Layout.fillWidth: true
                 spacing: 2 * bar.u
                 readonly property string of: bar.busy && bar.actions.runTotal > 1 ? qsTr("%1 of %2").arg(bar.actions.runNumber).arg(bar.actions.runTotal) : ""
-                readonly property string word: bar.busy && bar.actions.selecting && bar.actions.running
+                readonly property string word: bar.hushed ? ""
+                                              : bar.busy && bar.actions.selecting && bar.actions.running
                                                   ? (bar.actions.progress >= 0 ? qsTr("Selecting… %1%").arg(Math.round(bar.actions.progress * 100)) : qsTr("Selecting…"))
                                               : bar.mine && bar.actions.reading !== "" && !bar.actions.running ? bar.actions.reading
                                               : bar.busy ? (bar.actions.running ? (bar.actions.progress >= 0 ? (of !== "" ? qsTr("Generating %1… %2%").arg(of).arg(Math.round(bar.actions.progress * 100))

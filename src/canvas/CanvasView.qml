@@ -183,7 +183,8 @@ Item {
                  zoom: {name: qsTr("Zoom"), tip: qsTr("Zoom: click to zoom in, Alt+click to zoom out")},
                  move: {name: qsTr("Move"), tip: qsTr("Move: drag the current layer; the arrow keys nudge it")},
                  region: {name: qsTr("Rectangle region"), tip: qsTr("Rectangle region: drag the area a run redraws")},
-                 lasso: {name: qsTr("Lasso"), tip: qsTr("Lasso: draw the area freehand; Shift adds, Alt subtracts")},
+                 lasso: {name: qsTr("Lasso"), tip: qsTr("Lasso: draw the area freehand; Shift adds, Alt subtracts, Shift+Alt intersects")},
+                 object: {name: qsTr("Object select"), tip: qsTr("Object select: click an object to select the part under the pointer, drag a box around it to select the whole object; Shift adds, Alt subtracts, Shift+Alt intersects")},
                  selbrush: {name: qsTr("Selection brush"), tip: qsTr("Selection brush: paint the area, shown in red; Alt subtracts")},
                  brush: {name: qsTr("Mask brush"), tip: qsTr("Mask brush: paint the mask of the selected layer")},
                  eraser: {name: qsTr("Mask eraser"), tip: qsTr("Mask eraser; X swaps it with the brush")}})
@@ -412,7 +413,16 @@ Item {
     // What Deselect can clear now: the free rectangle, the node's area (when its numbers are not linked or compared), the painted selection.
     readonly property bool deselectable: (rectSelected && (!regionValid || regionEditable)) || maskSelected
     // Escape clears the selection when nothing else wants it: no drag, no run of the task bar or the Graph.
-    readonly property bool escapeDeselects: deselectable && !freeTransform && !taskBar.busy && !dragging && App.commands.entry("run.cancel").enabled !== true
+    readonly property bool escapeDeselects: deselectable && !freeTransform && !taskBar.busy && !dragging && !objectSelect.active && !objectPointer.dragging
+                                            && App.commands.entry("run.cancel").enabled !== true
+    // Escape drops what Object select has: the box being dragged, else the clicks that wait, run or are held (the run is cancelled).
+    function escapeObject() {
+        if (objectPointer.dragging) {
+            objectPointer.cancel()
+            return true
+        }
+        return objectSelect.escape()
+    }
     // The node's area goes back to 0, 0, 0, 0 (the whole canvas: the run takes the edge, one undo step, a stored selection
     // goes too); the free rectangle and the painted selection are cleared.
     function deselect() {
@@ -673,6 +683,12 @@ Item {
         enabled: root.keysHot && root.escapeDeselects && !root.lassoDragging
         onActivated: root.deselect()
     }
+    // Object select's clicks (waiting, running, held) and its box being dragged: Escape drops them first, wherever the focus is (#238).
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.keysHot && (objectSelect.active || objectPointer.dragging) && !root.lassoDragging
+        onActivated: root.escapeObject()
+    }
     // In a modal popup (the dialog) the window's shortcuts sleep: the view carries the keys of its own commands.
     Instantiator {
         model: root.ownShortcuts ? App.commands.activeKeys.filter(k => App.commands.ownerOf(k).startsWith("canvas-view.")) : []
@@ -715,6 +731,19 @@ Item {
             root.selectionMade() // Ctrl+Z gives back the area that was there
         }
         onSaid: (words, refused) => root.selectionSays(words, refused)
+    }
+    // Object select (#238, canvas/object_select.h): the click or the drag's box asks the action `select-object` and lands through the landing above.
+    ObjectSelect {
+        id: objectSelect
+        objectName: "canvasViewObjectSelect"
+        actions: App.canvasActions
+        view: canvasData
+        selection: selectionLayer
+        landing: landing
+        armed: root.tool === "object" && !root.compareOn && pictureView.visible
+        onSaid: (words, refused) => root.selectionSays(words, refused)
+        // A click that could not run is held: the bar says what is missing, offers it, and its Select runs the click.
+        onHeldChanged: if (held) taskBar.takeObject(action)
     }
     // Delayed: following a node moves the view to its canvas, which changes the nodes that read the canvas shown.
     Binding {
@@ -979,7 +1008,7 @@ Item {
     Keys.onShortcutOverride: event => {
         const bare = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
         if (event.key === Qt.Key_Escape) {
-            event.accepted = root.freeTransform || root.dragging || taskBar.busy || root.escapeDeselects // the box's, a drag's, the task bar's Cancel, or Deselect
+            event.accepted = root.freeTransform || root.dragging || taskBar.busy || objectSelect.active || objectPointer.dragging || root.escapeDeselects // the box's, a drag's, the task bar's Cancel, Object select's, or Deselect
             return
         }
         if (root.freeTransform && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !App.commands.textFieldFocus) {
@@ -1012,7 +1041,7 @@ Item {
         }
         if (event.key === Qt.Key_Escape) {
             const frame = regionFrame.item as CropFrame
-            if ((!frame || !frame.cancel()) && !taskBar.cancelIfBusy()) {
+            if ((!frame || !frame.cancel()) && !root.escapeObject() && !taskBar.cancelIfBusy()) {
                 if (!root.escapeDeselects)
                     return // not ours: the dialog closes
                 root.deselect()
@@ -1127,6 +1156,7 @@ Item {
         model: maskTools
         prefix: "canvasView"
         tone: "sea"
+        selectModes: true
         title: root.freeTransform ? qsTr("Free transform") : root.quickMask && root.brushing ? qsTr("Quick Mask") : maskTools.toolName
         toolOptions: !root.freeTransform
         target: root.paintTarget === null ? "" : root.selectionPainted ? qsTr("Selection") : qsTr("Mask of %1").arg(root.maskRow ? root.maskRow.name : "")
@@ -1894,6 +1924,7 @@ Item {
         viewer: pictureView
         target: root.paintTarget
         selects: root.lassoing
+        selectMode: maskTools.selectMode
         altSubtracts: root.tool === "selbrush"
         liveTint: root.selectionTint
         imageSize: canvasData.pictureSize
@@ -1924,6 +1955,24 @@ Item {
         zoomOut: maskTools.zoomOut
         spaceHeld: root.panKey
         prefix: "canvasView"
+    }
+
+    // Object select's pointer and markers (#238).
+    ObjectSelectPointer {
+        id: objectPointer
+        objectName: "canvasViewObjectSelectPointer"
+        anchors.fill: pictureView
+        LayoutMirroring.enabled: false
+        LayoutMirroring.childrenInherit: true
+        visible: root.tool === "object" && pictureView.visible && !root.compareOn
+        look: root.look
+        viewer: pictureView
+        model: objectSelect
+        tools: maskTools
+        imageSize: canvasData.pictureSize
+        spaceHeld: root.panKey
+        prefix: "canvasView"
+        onPressedAt: pictureView.forceActiveFocus()
     }
 
     // The Move tool and Free Transform (#236): the layer's box over the picture; the numbers are TransformGesture's.
@@ -2034,6 +2083,11 @@ Item {
         onBackToLatest: canvasData.show(canvasData.head)
         resultShown: landing.resultShown
         resultArea: landing.resultArea
+        tools: maskTools
+        objectHeld: objectSelect.held
+        objectTool: root.tool === "object"
+        onHeldSelectAsked: objectSelect.select()
+        onObjectChosen: root.setTool("object")
         onSelectAsked: (run, mode, area) => { root.selectionWords = ""; landing.expect(run, mode, area) }
         // Edit workflow opened a tab: the Graph's area takes the focus; the dialog, which hides it, closes.
         onWorkflowOpened: {

@@ -957,6 +957,192 @@ private slots:
         }
     }
 
+    // ---- Object select (#238 slice 4) ----
+    // What the model answers: red in the columns from `from` to `to` of the 512 x 384 canvas (the object), black elsewhere.
+    static QByteArray redColumns(int from, int to) {
+        QImage image(512, 384, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        for (int y = 0; y < 384; ++y)
+            for (int x = from; x < to; ++x)
+                image.setPixel(x, y, qRgb(255, 0, 0));
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return bytes;
+    }
+    void answer(Rig &r, int job, int from, int to) { r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(job), {{"image.png", redColumns(from, to)}}); }); }
+    QString textOfJob(Rig &r, int job, const char *param) {
+        QString text;
+        r.onFake([&](FakeProvider &f) { text = f.submitted(f.jobs().at(job)).params.value(param).toString(); });
+        return text;
+    }
+    // Where the middle of canvas pixel (x, y) is in the window now, whatever the zoom and the pan are.
+    QPoint pixelAt(App &app, int x, int y) {
+        QQuickItem *picture = find(app.window, "canvasViewViewer");
+        const qreal k = picture->property("imageScale").toReal();
+        return picture->mapToScene(QPointF(picture->property("imageX").toReal() + (x + 0.5) * k, picture->property("imageY").toReal() + (y + 0.5) * k)).toPoint();
+    }
+    void dragFrom(App &app, QPoint from, QPoint to, Qt::KeyboardModifiers modifiers = {}) {
+        QTest::mouseMove(app.window, from);
+        QTest::mousePress(app.window, Qt::LeftButton, modifiers, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(app.window, from + (to - from) * i / 8);
+        QTest::mouseRelease(app.window, Qt::LeftButton, modifiers, to);
+    }
+
+    // The Canvas view in the window with Object select picked by W, over a canvas the pointer is over, and the picture zoomed in and panned, so a
+    // pixel is not the pointer's own coordinate.
+    void pickObjectSelectAndZoom(Rig &r) {
+        r.addTemplate("select-object", selectObjectByModel());
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        QQuickItem *picture = find(r.app.window, "canvasViewViewer");
+        QVERIFY(picture);
+        QTest::mouseMove(r.app.window, centerOf(picture)); // over the view: its keys are live, and over a canvas W is this tool's
+        QTRY_COMPARE(r.app.commands.ownerOf("W"), QStringLiteral("canvas-view.tool-object"));
+        QTRY_VERIFY((QTest::keyClick(r.app.window, Qt::Key_W), view(r.app)->property("tool").toString() == QStringLiteral("object")));
+        QObject *model = r.app.window->findChild<QObject *>("canvasViewObjectSelect");
+        QVERIFY(model);
+        QVERIFY(model->property("armed").toBool());
+        const QVariantMap zoomed{{"zoom", 2.5}, {"centerX", 0.7}, {"centerY", 0.4}};
+        QMetaObject::invokeMethod(picture, "setView", Q_ARG(QVariant, zoomed));
+        QTRY_VERIFY(picture->property("imageScale").toReal() > 1.5);
+    }
+    int jobsOf(Rig &r) { return r.jobs().size(); }
+
+    // W picks Object select. A real click at a zoom and a pan is the canvas pixel under the pointer, its run is asked for that pixel and its result is
+    // the selection, with one marker.
+    void aClickAtAZoomAndPanSelectsTheObjectUnderThePointer() {
+        Rig r;
+        pickObjectSelectAndZoom(r);
+        QQuickItem *picture = find(r.app.window, "canvasViewViewer");
+        const QPoint where = pixelAt(r.app, 370, 160);
+        QVERIFY2(QRectF(0, 0, picture->width(), picture->height()).contains(picture->mapFromScene(where)), "the pixel is in view");
+        QTest::mouseMove(r.app.window, where);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, where);
+        QTRY_COMPARE(jobsOf(r), 1);
+        QCOMPARE(textOfJob(r, 0, "prompt"), QStringLiteral("370 160"));
+        QCOMPARE(textOfJob(r, 0, "negative_prompt"), QString());
+        answer(r, 0, 0, 256);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(20, 20), 255);
+        QCOMPARE(selectionOf(r.app)->valueAt(400, 200), 0);
+        QCOMPARE(head(), m_head); // no revision
+        QObject *model = r.app.window->findChild<QObject *>("canvasViewObjectSelect");
+        QTRY_COMPARE(model->property("markers").toList().size(), 1);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A drag is a box in canvas pixels, not a click, and Shift on it asks Add: the result before stays.
+    void aDragIsABoxAndShiftAsksAdd() {
+        Rig r;
+        pickObjectSelectAndZoom(r);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, pixelAt(r.app, 370, 160));
+        QTRY_COMPARE(jobsOf(r), 1);
+        answer(r, 0, 0, 256);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(20, 20), 255);
+        dragFrom(r.app, pixelAt(r.app, 330, 130), pixelAt(r.app, 420, 190), Qt::ShiftModifier);
+        QTRY_COMPARE(jobsOf(r), 2);
+        QCOMPARE(textOfJob(r, 1, "negative_prompt"), QStringLiteral("330 130 421 191"));
+        QCOMPARE(textOfJob(r, 1, "prompt"), QString());
+        answer(r, 1, 256, 512);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(400, 200), 255);
+        QCOMPARE(selectionOf(r.app)->valueAt(20, 20), 255); // Add: the first result stays
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A press that moves less than the drag distance is a click; Escape while a box is dragged drops it and asks for nothing.
+    void aShortPressIsAClickAndEscapeDropsABox() {
+        Rig r;
+        pickObjectSelectAndZoom(r);
+        QPoint where = pixelAt(r.app, 340, 150);
+        dragFrom(r.app, where, where + QPoint(2, 1));
+        QTRY_COMPARE(jobsOf(r), 1);
+        QCOMPARE(textOfJob(r, 0, "prompt"), QStringLiteral("340 150"));
+        QCOMPARE(textOfJob(r, 0, "negative_prompt"), QString());
+        QObject *pointer = r.app.window->findChild<QObject *>("canvasViewObjectSelectPointer");
+        QVERIFY(pointer);
+        where = pixelAt(r.app, 300, 120);
+        QTest::mouseMove(r.app.window, where);
+        QTest::mousePress(r.app.window, Qt::LeftButton, {}, where);
+        QTest::mouseMove(r.app.window, where + QPoint(20, 15));
+        QTest::mouseMove(r.app.window, where + QPoint(40, 30));
+        QTRY_VERIFY(pointer->property("dragging").toBool());
+        QTest::keyClick(r.app.window, Qt::Key_Escape);
+        QVERIFY(!pointer->property("dragging").toBool());
+        QTest::mouseRelease(r.app.window, Qt::LeftButton, {}, where + QPoint(40, 30));
+        QTest::qWait(50);
+        QCOMPARE(jobsOf(r), 1); // the box asked for nothing, and the click that runs was not cancelled for it
+        QVERIFY(r.actions->busy());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Pictures of Object select (#238 slice 4), as the others: the tool with its modes, the markers waiting and landed, a subtract, the box while it
+    // is dragged and landed, and a click held for what is missing. Dark, light and right to left.
+    void savesThePicturesOfObjectSelect_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("dark") << "tokyo-night" << false;
+        QTest::newRow("light") << "catppuccin-latte" << false;
+        QTest::newRow("rtl") << "tokyo-night" << true;
+    }
+    void savesThePicturesOfObjectSelect() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("FUGUE_SHOT_DIR is not set");
+        QFETCH(QString, theme);
+        QFETCH(bool, mirrored);
+        const QString name = QTest::currentDataTag();
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        Rig r(R"({"fugue": 1, "graph": {"nodes": {}}})", Look{theme, 8});
+        r.addTemplate("select-object", selectObjectByModel());
+        QVERIFY(r.app.open());
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        openDialog(r.app);
+        const auto save = [&](const QString &what) {
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/object-%2-%3.png").arg(QString::fromLocal8Bit(dir), name, what)));
+        };
+        QQuickItem *picture = find(r.app.window, "canvasViewViewer");
+        QVERIFY(picture);
+        QTest::mouseMove(r.app.window, centerOf(picture));
+        QTRY_COMPARE(r.app.commands.ownerOf("W"), QStringLiteral("canvas-view.tool-object"));
+        QTRY_VERIFY((QTest::keyClick(r.app.window, Qt::Key_W), view(r.app)->property("tool").toString() == QStringLiteral("object")));
+        save("tool");
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, pixelAt(r.app, 150, 120));
+        QTRY_COMPARE(r.jobs().size(), 1);
+        save("waiting");
+        answer(r, 0, 100, 220);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(150, 120), 255);
+        save("landed");
+        QTest::mouseClick(r.app.window, Qt::LeftButton, Qt::ShiftModifier, pixelAt(r.app, 330, 200));
+        QTRY_COMPARE(r.jobs().size(), 2);
+        answer(r, 1, 300, 400);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(330, 200), 255);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, Qt::AltModifier, pixelAt(r.app, 160, 130)); // not the pixel of the first click: that run is cached
+        QTRY_COMPARE(r.jobs().size(), 3);
+        answer(r, 2, 130, 170);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(150, 120), 0);
+        save("added-and-subtracted");
+        const QPoint from = pixelAt(r.app, 40, 230), to = pixelAt(r.app, 260, 340);
+        QTest::mouseMove(r.app.window, from);
+        QTest::mousePress(r.app.window, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(r.app.window, from + (to - from) * i / 8);
+        save("dragging");
+        QTest::mouseRelease(r.app.window, Qt::LeftButton, {}, to);
+        QTRY_COMPARE(r.jobs().size(), 4);
+        answer(r, 3, 40, 260);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(100, 300), 255);
+        save("box");
+        r.addTemplate("select-object", selectObjectByModel(true));
+        QTest::mouseClick(r.app.window, Qt::LeftButton, Qt::ShiftModifier, pixelAt(r.app, 440, 60));
+        QTRY_VERIFY(r.app.window->findChild<QObject *>("canvasViewObjectSelect")->property("held").toBool());
+        QTRY_VERIFY(taskBar(r.app));
+        save("held");
+    }
+
     // Pictures of selecting (#238), as above: the menu's Select group, the words and the modes, the run, the ants, a refusal, a narrow area.
     void savesThePicturesOfSelecting_data() {
         QTest::addColumn<QString>("theme");

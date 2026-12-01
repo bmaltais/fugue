@@ -21,26 +21,6 @@ using namespace actions_test;
 namespace {
 constexpr int kSide = 128;
 
-// The action `select-object` (format 2) with the fake for Segment. `model`: a model the machine lacks, so the action cannot run (model_missing).
-QByteArray objectAction(bool model = false) {
-    QByteArray json = R"({
-  "fugue": 1,
-  "action": {"format": 2, "name": "Select object", "glyph": "circle-dashed", "selection": "none", "region": "region",
-             "inputs": [{"role": "include_points", "targets": ["points.include"]}, {"role": "include_box", "targets": ["points.box"]}]},
-  "graph": {"nodes": {
-    "region": {"type": "fugue/canvas-region", "version": "1.4.0",
-               "inputs": {"canvas": "", "revision": "head", "layer": "", "padding": 0, "scale": 1, "max_megapixels": 0, "multiple": 1}},
-    "points": {"type": "fugue/region-points", "version": "1.0.0", "inputs": {"include": "", "exclude": "", "box": "", "stitch": {"from": "region.stitch"}}},
-    "gen": {"type": "fugue/generate-image", "version": "1.1.0",
-            "inputs": {@model"prompt": {"from": "points.include"}, "negative_prompt": {"from": "points.box"}, "image": {"from": "region.image"}, "seed": 0}},
-    "find": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "gen.image"}, "channel": "red"}},
-    "select": {"type": "fugue/canvas-select", "version": "1.0.0",
-               "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "find.mask"}, "stitch": {"from": "region.stitch"}}}
-  }}
-})";
-    return json.replace("@model", model ? R"("model": {"resource": "fugue/image-model", "name": "nothere.gguf", "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001"}, )" : "");
-}
-
 // What the stand-in model answers: red in these columns of the canvas, black elsewhere. Nothing red is "nothing found there".
 QByteArray redColumns(int from, int to) {
     QImage image(kSide, kSide, QImage::Format_RGB32);
@@ -130,7 +110,7 @@ private slots:
     void init() {
         QDir(m_dir.filePath("home")).removeRecursively();
         m_rig = std::make_unique<Rig>();
-        m_rig->addTemplate("select-object", objectAction());
+        m_rig->addTemplate("select-object", selectObjectByModel());
         PaintDocument d(kSide, kSide);
         d.loadLayer(LayerKind::Paint, "Base", true, 1, solid(kSide, kSide, {255, 60, 20, 255}));
         const auto canvas = store().create("Object", d, "new");
@@ -291,7 +271,7 @@ private slots:
 
     // A click that cannot run (no model) is held, hollow, and the bar's Select runs it once the action can; a new click takes its place.
     void aHeldClickRunsWhenSelectIsPressedAndIsReplacedByANewOne() {
-        m_rig->addTemplate("select-object", objectAction(true));
+        m_rig->addTemplate("select-object", selectObjectByModel(true));
         View v(m_rig->actions.get(), m_canvas);
         QSignalSpy held(&v.os, &ObjectSelect::heldChanged);
         v.os.click(30, 40, "replace");
@@ -305,7 +285,7 @@ private slots:
         QCOMPARE(v.markers(), QString("+ 31,41 hollow"));
         v.os.select(); // still missing: held again
         QCOMPARE(v.os.stateName(), QString("held"));
-        m_rig->addTemplate("select-object", objectAction()); // the models arrived
+        m_rig->addTemplate("select-object", selectObjectByModel()); // the models arrived
         v.os.select();
         QCOMPARE(v.os.stateName(), QString("running"));
         QTRY_COMPARE(m_rig->jobs().size(), 1);
@@ -314,7 +294,7 @@ private slots:
         QTRY_COMPARE(v.at(30), 255);
         QVERIFY(!v.os.held());
         // Escape ends a held click.
-        m_rig->addTemplate("select-object", objectAction(true));
+        m_rig->addTemplate("select-object", selectObjectByModel(true));
         v.os.click(5, 5, "replace");
         QVERIFY(v.os.held());
         QVERIFY(v.os.escape());

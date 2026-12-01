@@ -376,10 +376,13 @@ private slots:
         QVERIFY2(registry.problems().isEmpty(), qPrintable(registry.problems().join('\n')));
         QVERIFY(registry.setHandler("app.quit", [] {}));
         QVERIFY(registry.setHandler("edit.undo", [] {}));
+        QVERIFY(registry.setHandler("panel.workflows", [] {}));
         registry.setContextActive("canvas", true);
         QCOMPARE(registry.ownerOf("Q"), QString("app.quit"));
         QVERIFY(registry.ownerOf("B").isEmpty());
+        QCOMPARE(registry.ownerOf("W"), QString("panel.workflows"));
         registry.setContextActive("canvas-view", true);
+        QCOMPARE(registry.ownerOf("W"), QString("canvas-view.tool-object")); // Object select (#238): over a canvas W is its tool, elsewhere the panel's
         QCOMPARE(registry.ownerOf("Q"), QString("canvas-view.quick-mask"));
         QCOMPARE(registry.ownerOf("B"), QString("canvas-view.tool-brush"));
         QCOMPARE(registry.ownerOf("A"), QString("canvas-view.tool-selection-brush"));

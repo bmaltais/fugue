@@ -118,6 +118,29 @@ inline const QByteArray kModelFill = QByteArray(kTestFill)
       "text_encoder": {"resource": "fugue/text-encoder", "name": "qwen3/Qwen3-4B-Q8_0.gguf", "hash": "%2"}}},)").arg(kKlein, kQwen).toUtf8())
     .replace("@@", "//"); // moc reads "//" in a raw string as a comment (docs/testing.md)
 
+// A select action that takes a click or a drag (#238 slice 4, format 2): Canvas Region, the real Points in Region and Canvas Select, with the fake in
+// the place of Segment. What Points in Region gave is the job's prompt (the click's include point, `x y`) and negative prompt (the drag's box,
+// `x1 y1 x2 y2`), and the red of the picture the test answers is the object. `model`: a model the machine lacks, so the action cannot run (model_missing).
+inline QByteArray selectObjectByModel(bool model = false) {
+    QByteArray json = R"({
+  "fugue": 1,
+  "action": {"format": 2, "name": "Select object", "glyph": "circle-dashed", "selection": "none", "region": "region",
+             "inputs": [{"role": "include_points", "targets": ["points.include"]}, {"role": "include_box", "targets": ["points.box"]}]},
+  "graph": {"nodes": {
+    "region": {"type": "fugue/canvas-region", "version": "1.4.0",
+               "inputs": {"canvas": "", "revision": "head", "layer": "", "padding": 0, "scale": 1, "max_megapixels": 0, "multiple": 1}},
+    "points": {"type": "fugue/region-points", "version": "1.0.0", "inputs": {"include": "", "exclude": "", "box": "", "stitch": {"from": "region.stitch"}}},
+    "gen": {"type": "fugue/generate-image", "version": "1.1.0",
+            "inputs": {@model"prompt": {"from": "points.include"}, "negative_prompt": {"from": "points.box"}, "image": {"from": "region.image"}, "seed": 0}},
+    "find": {"type": "fugue/image-to-mask", "version": "1.0.1", "inputs": {"image": {"from": "gen.image"}, "channel": "red"}},
+    "select": {"type": "fugue/canvas-select", "version": "1.0.0",
+               "inputs": {"canvas": {"from": "region.canvas"}, "mask": {"from": "find.mask"}, "stitch": {"from": "region.stitch"}}}
+  }}
+})";
+    return json.replace("@model", model ? R"("model": {"resource": "fugue/image-model", "name": "nothere.gguf", "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001"}, )" : "");
+}
+
+
 // Its block names a node the graph lacks.
 inline const QByteArray kBroken = R"({
   "fugue": 1,
