@@ -159,6 +159,8 @@ QString plainWords(const Error &error, const QString &actionName) {
         return QCoreApplication::translate("CanvasActions", "Not enough GPU memory. Try a smaller selection.");
     if (error.code == QLatin1String("input_invalid") && error.message.contains(QLatin1String(" is locked: ")))
         return QCoreApplication::translate("CanvasActions", "The layer is locked, so %1 cannot change its mask. Unlock it in the Layers panel, then try again.").arg(actionName);
+    if (error.code == QLatin1String("points_outside"))
+        return QCoreApplication::translate("CanvasActions", "That is outside the picture area this action reads.");
     if (error.code == QLatin1String("stitch_mismatch"))
         return QCoreApplication::translate("CanvasActions", "The action's workflow returned a picture of another shape.");
     if (error.code == QLatin1String("canvas_conflict") || error.code == QLatin1String("canvas_head_moved"))
@@ -309,9 +311,11 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
 
     for (const NodeSet &set : request.nodeSets)
         if (belongsToRun(entry.graph, entry.document, {set.node, set.input}))
-            return refused(QCoreApplication::translate("CanvasActions", "%1 cannot be set: the canvas and the selection %2 runs on fill it in.")
-                               .arg(set.node + QLatin1Char('.') + set.input, action.name),
-                           QStringLiteral("Give --rect or --selection, and the canvas as the command's first word."));
+            return refused(set.node == entry.graph.points
+                               ? QCoreApplication::translate("CanvasActions", "%1 cannot be set: %2 fills it in from the click.").arg(set.node + QLatin1Char('.') + set.input, action.name)
+                               : QCoreApplication::translate("CanvasActions", "%1 cannot be set: the canvas and the selection %2 runs on fill it in.").arg(set.node + QLatin1Char('.') + set.input, action.name),
+                           set.node == entry.graph.points ? QStringLiteral("Give --point x,y or --box x1,y1,x2,y2.")
+                                                          : QStringLiteral("Give --rect or --selection, and the canvas as the command's first word."));
     ActionBinding binding;
     binding.canvas = request.canvas;
     binding.revision = shown->revision;
@@ -387,7 +391,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     plan.revision = binding.revision;
     plan.rect = binding.rect;
     plan.inArea = action.selection == QLatin1String("optional") && (binding.rect.has_value() || !binding.selection.isEmpty());
-    plan.byPoints = points.has_value();
+    plan.aim = !points ? Aim::Words : points->box() ? Aim::Box : Aim::Points;
     if (action.input(QStringLiteral("prompt")))
         binding.values.insert(QStringLiteral("prompt"), prompt);
     for (auto it = request.values.begin(); it != request.values.end(); ++it)

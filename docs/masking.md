@@ -217,7 +217,7 @@ ship interface code); read the pixel position from the picture's large view. On 
 moves points and a box given in the canvas's pixels into the picture Canvas Region redrew (it may crop, scale and shrink it), and the
 `select-object` template does it for `fugue canvas act <canvas> select-object --point x,y` (a click) or `--box x1,y1,x2,y2` (a drag).
 A click gives the part under it (a shirt, a skirt, a face): SAM keeps its best-scored mask for the point. A box around the object gives
-the whole object, and a rough one is enough; `--box` can go with a `--point` and an `--exclude` to refine it. The box is the edges of a
+the whole object, and a rough one is enough; `--box` can go with a `--point` to refine it. The box is the edges of a
 rectangle in canvas pixels (0 to the canvas's width and height), corners in any order; one that runs past the canvas is cut to it. The
 Canvas view's click and drag are the next slice.
 

@@ -498,6 +498,11 @@ private slots:
             const Outcome out = said({"--point", "5,5", "--set", set});
             QVERIFY2(out.errorCode() == "act_refused" && out.error().value("message").toString().contains("cannot be set"), qPrintable(set + ": " + out.out));
         }
+        // Every port of it, the stitch too, and the way out it names is the click's own.
+        const Outcome stitch = said({"--point", "5,5", "--set", "points.stitch=1"});
+        QVERIFY2(stitch.errorCode() == "act_refused" && stitch.error().value("message").toString().contains("cannot be set"), stitch.out);
+        QVERIFY2(stitch.error().value("hint").toString().contains("--point") && stitch.error().value("hint").toString().contains("--box") && !stitch.error().value("hint").toString().contains("--rect"),
+                 qPrintable(stitch.error().value("hint").toString()));
         QCOMPARE(said({"--point", "5,5", "--set", "include_points=1 1"}).errorCode(), QString("usage"));
         QCOMPARE(fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray().size(), 1); // nothing ran
         QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("revision").toString(), before);
@@ -549,6 +554,10 @@ private slots:
         QCOMPARE(none.exitCode, 1);
         QCOMPARE(none.errorCode(), QString("selection_nothing"));
         QVERIFY2(none.error().value("message").toString().startsWith("Nothing found there. Click nearer the middle of the object."), none.out);
+        // A drag that finds nothing says nothing of a click.
+        const Outcome dragged = fugue({"canvas", "act", id, write("nothing-box.fugue", nothing), "--box", "10,10,40,40", "--wait", "--json"});
+        QCOMPARE(dragged.errorCode(), QString("selection_nothing"));
+        QVERIFY2(dragged.error().value("message").toString().startsWith("Nothing found in that box. Drag it closer around the object."), dragged.out);
     }
 
     void theListSaysWhichActionsTakeAClick() {

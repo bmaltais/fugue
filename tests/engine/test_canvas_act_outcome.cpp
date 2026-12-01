@@ -72,7 +72,7 @@ QJsonObject selected(const QString &canvas, const QString &hash, int size = 64, 
 }
 
 // A select action on `canvas` whose words go to `find` (which may be a group) and are read by `segment`.
-ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea = false, bool byPoints = false) {
+ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea = false, Aim aim = Aim::Words) {
     ActionGraph graph;
     graph.region = "region";
     graph.sources << "region";
@@ -85,7 +85,7 @@ ActOutcome selects(const QString &words, const QString &canvas = {}, bool inArea
     plan.width = plan.height = 64;
     plan.words = words;
     plan.inArea = inArea;
-    plan.byPoints = byPoints;
+    plan.aim = aim;
     return ActOutcome(graph, plan, "Select");
 }
 
@@ -267,7 +267,7 @@ private slots:
 
     // A click (#238 slice 4) has no words to name: nothing at the point says where to click again, and nothing else is a "nothing found".
     void nothingUnderAClickSaysSo() {
-        ActOutcome outcome = selects("", {}, false, true);
+        ActOutcome outcome = selects("", {}, false, Aim::Points);
         Error empty = makeError("selection_nothing", "The mask selects nothing.");
         empty.node = "select";
         outcome.note("r", {{"event", "node.error"}, {"node", "select"}, {"error", empty.toJson()}});
@@ -276,12 +276,23 @@ private slots:
         QCOMPARE(end.error->code, QString("selection_nothing"));
         QCOMPARE(end.error->message, QString("Nothing found there. Click nearer the middle of the object."));
         QCOMPARE(end.error->hint, empty.message);
+        // A drag names its box, not a click, and the same error of a drag with points beside it too.
+        ActOutcome dragged = selects("", {}, false, Aim::Box);
+        dragged.note("r", {{"event", "node.error"}, {"node", "select"}, {"error", empty.toJson()}});
+        QCOMPARE(dragged.endRun("r", "failed").error->message, QString("Nothing found in that box. Drag it closer around the object."));
         // Another failure of a click keeps its own sentence.
-        ActOutcome other = selects("", {}, false, true);
+        ActOutcome other = selects("", {}, false, Aim::Points);
         Error broke = makeError("node_failed", "It broke. (model_invalid)");
         broke.node = "segment";
         other.note("r", {{"event", "node.error"}, {"node", "segment"}, {"error", broke.toJson()}});
         QCOMPARE(other.endRun("r", "failed").error->message, broke.message);
+    }
+
+    // Points in Region's `points_outside` reaches a person in words of their own, not as the node's sentence.
+    void pointsOutsideSaysItInPlainWords() {
+        Error error = makeError("points_outside", "No include point lies in the Region's box (0,0 to 64,64 of the canvas).");
+        error.node = "points";
+        QCOMPARE(plainWords(error, "Select object"), QString("That is outside the picture area this action reads."));
     }
 
     // The same error in an action that makes a picture keeps its own sentence.

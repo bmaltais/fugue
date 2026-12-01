@@ -242,12 +242,16 @@ Result<Action> parseAction(const QJsonValue &block) {
             errors << invalid(QStringLiteral("The action's `selection` is \"%1\"; it is required, optional, bounds or none.").arg(action.selection));
     }
     action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors);
-    // A click's role is of format 2: an older Fugue stops at the format, this one says which input needs it.
-    if (action.format < 2)
-        for (const ActionInput &input : action.inputs)
-            if (isClickRole(input.role))
-                errors << invalid(QStringLiteral("The %1 is of format 1, and the %2 needs format 2.").arg(QStringLiteral("action"), describe(input)),
-                                  QStringLiteral("Write \"format\": 2 in the action's block."));
+    for (const ActionInput &input : action.inputs) {
+        if (!isClickRole(input.role))
+            continue;
+        // A click's role is of format 2: an older Fugue stops at the format, this one says which input needs it.
+        if (action.format < 2)
+            errors << invalid(QStringLiteral("The %1 is of format 1, and the %2 needs format 2.").arg(QStringLiteral("action"), describe(input)),
+                              QStringLiteral("Write \"format\": 2 in the action's block."));
+        if (!input.name.isEmpty())
+            errors << invalid(QStringLiteral("The %1 role takes no name (\"%2\"): the run fills it in.").arg(input.role, input.name), QStringLiteral("Remove the name."));
+    }
     if (hasErrors(errors))
         return errors;
     return action;
@@ -359,6 +363,10 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
         if (!node.isEmpty() && !document.graph.nodes.value(node).frozen.isEmpty())
             errors << invalid(QStringLiteral("%1 is frozen, so it would answer with an old result, perhaps of another canvas.").arg(node),
                               QStringLiteral("Edit workflow and unfreeze it."));
+    // A bypassed or muted Points in Region gives each output its first input of the same type: the click in the canvas's pixels, not the Region's.
+    if (!graph.points.isEmpty() && document.graph.nodes.value(graph.points).mode != NodeMode::Normal)
+        errors << invalid(QStringLiteral("%1 is not running (%2), so the click would not be mapped into the Region's picture.").arg(graph.points, nodeModeName(document.graph.nodes.value(graph.points).mode)),
+                          QStringLiteral("Edit workflow and turn it on."));
     for (const ActionInput &input : action.inputs)
         for (const PortRef &target : input.targets)
             if (!isClickRole(input.role) && belongsToRun(graph, document, target))

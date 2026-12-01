@@ -9,10 +9,14 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <clocale>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 #include "engine/canvas_handle.h"
@@ -51,6 +55,15 @@ PaintDocument sample() {
     doc.brush.color = Rgba{20, 40, 220, 255};
     doc.fillRect(250, 150, 100, 100);
     return doc;
+}
+
+// Whether `name` is a numeric locale whose decimal point is a comma (printf writes 1,5).
+bool decimalCommaIn(const char *name) {
+    if (!std::setlocale(LC_NUMERIC, name))
+        return false;
+    char text[16];
+    std::snprintf(text, sizeof text, "%.1f", 1.5);
+    return text[1] == ',';
 }
 
 QString makeCanvas() {
@@ -1179,6 +1192,54 @@ private slots:
         QVERIFY2(mapped.ok(), qPrintable(codeOf(mapped)));
         // 3000.5 * 4096 / 6000 - 0.5 and 50.5 * 68 / 100 - 0.5; the corners are held inside the picture.
         QCOMPARE(mapped->value("include").text(), QString("2047.841 33.84\n0 0\n4095 67"));
+    }
+
+    // QCoreApplication calls setlocale(LC_ALL, ""), and under a decimal comma printf writes 2047,841, which Segment cannot read: the points are
+    // written with a dot in every numeric locale. The locale is one of this machine's, else a minimal one that localedef makes in the test's folder.
+    void pointsAreWrittenWithADotWhateverTheNumericLocale() {
+        const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+        const QByteArray locpath = qgetenv("LOCPATH");
+        const auto restore = qScopeGuard([&] {
+            std::setlocale(LC_NUMERIC, before.c_str());
+            if (locpath.isNull())
+                qunsetenv("LOCPATH");
+            else
+                qputenv("LOCPATH", locpath);
+        });
+        const auto mapped = [] {
+            std::string problem;
+            const std::optional<MappedPoints> out = pointsInRegion("3000 50\n10.5 20.5", "5999 99.5", "100 10.5 3000.5 99.25", CropBox{0, 0, 6000, 100}, CropSize{4096, 68}, &problem);
+            if (!out)
+                return problem;
+            return out->include + "|" + out->exclude + "|" + out->box;
+        };
+        QVERIFY(std::setlocale(LC_NUMERIC, "C"));
+        const std::string plain = mapped();
+        QCOMPARE(QString::fromStdString(plain), QString("2047.841 33.84\n7.009 13.78|4095 67|68.267 7.14 2048.341 67.49"));
+        bool found = false;
+        for (const char *name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "de_DE", "fr_FR"})
+            if ((found = decimalCommaIn(name)))
+                break;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        if (!found) {
+            QFile source(dir.filePath("comma"));
+            QVERIFY(source.open(QIODevice::WriteOnly));
+            source.write("LC_NUMERIC\ndecimal_point \"<U002C>\"\nthousands_sep \"\"\ngrouping -1\nEND LC_NUMERIC\n");
+            source.close();
+            QProcess localedef; // it warns about the categories the minimal source lacks
+            localedef.setStandardErrorFile(QProcess::nullDevice());
+            localedef.start("localedef", {"-c", "-i", source.fileName(), "-f", "UTF-8", dir.filePath("comma.UTF-8")});
+            localedef.waitForFinished(20000);
+            qputenv("LOCPATH", dir.path().toLocal8Bit());
+            found = decimalCommaIn("comma.UTF-8");
+        }
+        if (!found)
+            QSKIP("This machine has no numeric locale with a decimal comma, and localedef cannot make one: the dot is not proved here.");
+        char text[16];
+        std::snprintf(text, sizeof text, "%.1f", 1.5);
+        QCOMPARE(QString(text), QString("1,5")); // the locale really is in effect
+        QCOMPARE(QString::fromStdString(mapped()), QString::fromStdString(plain));
     }
 
     void thePointsNodeIsBuiltInWithItsPorts() {

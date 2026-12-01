@@ -139,13 +139,16 @@ struct ActRequest {
     std::function<std::optional<Error>()> beforeChange;
 };
 
+// What a select action was told to look for: its words, a click's points, or a drag's box (a box with points is a box).
+enum class Aim { Words, Points, Box };
+
 struct ActPlan {
     QString canvas;
     QString revision;                     // the head the runs read (an Expand's grown canvas)
     int width = 0, height = 0;            // that canvas's size
     std::optional<RouteRect> rect;        // the selection the Region got
     bool inArea = false;                  // an `optional` action that got a rectangle or a stored selection: it looks only there, and could look in the whole picture
-    bool byPoints = false;                // a select action that was given a click's points: "Nothing found there" is its words (canvas_act_outcome.h)
+    Aim aim = Aim::Words;                 // what a select action looks for: "Nothing found there" is the words of a click, "in that box" of a drag (canvas_act_outcome.h)
     bool grew = false;                    // Expand made a revision first
     QString growRevision;
     QList<Document> runs;                 // one bound copy per run, in order

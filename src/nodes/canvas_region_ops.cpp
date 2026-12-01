@@ -1,8 +1,8 @@
 #include "nodes/canvas_region_ops.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
-#include <cstdio>
 #include <sstream>
 #include <vector>
 
@@ -71,11 +71,12 @@ std::optional<std::vector<Point>> parsePoints(const std::string &text, const cha
     return points;
 }
 
-// 412 or 412.5, never 412.000.
+// 412 or 412.5, never 412.000. Not printf: QCoreApplication sets the C locale from the environment, and under a decimal comma "%.3f" writes 412,5,
+// which Segment cannot read. to_chars never looks at a locale.
 std::string number(double value) {
     char buffer[40];
-    std::snprintf(buffer, sizeof buffer, "%.3f", value);
-    std::string text = buffer;
+    const auto written = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::fixed, 3);
+    std::string text(buffer, written.ptr);
     while (text.back() == '0')
         text.pop_back();
     if (text.back() == '.')

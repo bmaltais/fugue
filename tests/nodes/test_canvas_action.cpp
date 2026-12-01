@@ -334,6 +334,11 @@ private slots:
                                                                                      QJsonObject{{"name", "mine"}, {"targets", QJsonArray{"points.stitch"}}}})
                                                      << "fill in";
         QTest::newRow("a frozen points node") << withNode(base, "points", frozen) << "is frozen";
+        for (const char *mode : {"bypass", "mute"}) { // a bypassed node passes its first same-type input on: the canvas's pixels, as the Region's picture
+            QJsonObject skipped = second;
+            skipped.insert("mode", mode);
+            QTest::newRow(qPrintable(QString("a %1 points node").arg(mode))) << withNode(base, "points", skipped) << "is not running";
+        }
         QJsonObject shadowed = base;
         shadowed.insert("groups", QJsonObject{{"fugue/region-points", QJsonObject{{"version", "1.0.0"}, {"name", "x"}, {"inputs", QJsonArray{}}, {"outputs", QJsonArray{}}, {"nodes", QJsonObject{}}}}});
         QTest::newRow("a group called fugue/region-points") << shadowed << "the id of the built-in node";
@@ -444,6 +449,46 @@ private slots:
         QVERIFY(!parseAction(silent.value("action")));
         QCOMPARE(parseAction(withAction(selectWorkflow(), [](QJsonObject &a) { a.remove("format"); }).value("action"))->format, 1);
         QCOMPARE(parseAction(withAction(selectWorkflow(), [](QJsonObject &a) { a.insert("format", 2); }).value("action"))->format, 2);
+    }
+
+    // The click's roles are found by role, never by key: a name on one would make every check skip it, and a plain input that happens to be named
+    // like a role stays a plain input (of format 1 too).
+    void aClickRoleTakesNoName() {
+        for (const char *role : {"include_points", "include_box"}) {
+            QJsonArray inputs = pointsWorkflow().value("action").toObject().value("inputs").toArray();
+            for (int at = 0; at < inputs.size(); ++at) {
+                QJsonObject input = inputs.at(at).toObject();
+                if (input.value("role").toString() == role) {
+                    input.insert("name", "mine");
+                    inputs[at] = input;
+                }
+            }
+            const Result<Action> named = parseAction(withInputs(pointsWorkflow(), inputs).value("action"));
+            QVERIFY2(!named, role);
+            QCOMPARE(named.error().code, QStringLiteral("action_invalid"));
+            QVERIFY2(named.error().message.contains(role) && named.error().message.contains("no name"), qPrintable(named.error().message));
+        }
+    }
+
+    void aPlainInputNamedLikeAClickRoleIsAPlainInput() {
+        for (const char *name : {"include_points", "include_box"}) {
+            const QJsonObject workflow = withAction(selectWorkflow(), [&](QJsonObject &a) {
+                a.insert("inputs", QJsonArray{QJsonObject{{"role", "prompt"}, {"targets", QJsonArray{"find.text"}}}, QJsonObject{{"name", name}, {"targets", QJsonArray{"boxes.b"}}}});
+            });
+            const Document document = load(workflow);
+            const Action action = **actionOf(document);
+            QVERIFY2(!isClickRole(action.input(name)->role), name);
+            const Result<ActionGraph> graph = checkAction(action, document, m_registry);
+            QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
+            QVERIFY(!graph->takesClick());
+            ActionBinding binding;
+            binding.canvas = "c1";
+            binding.revision = "sha256:" + QString(64, 'a');
+            binding.values.insert(name, "typed");
+            binding.values.insert("prompt", "mug");
+            const Document bound = bindAction(document, action, *graph, binding).value();
+            QCOMPARE(bound.graph.nodes.value("boxes").inputs.value("b").literal(), QJsonValue("typed")); // bound like any plain input
+        }
     }
 
     void aClicksPointsAreCheckedOnceAgainstTheCanvas_data() {
