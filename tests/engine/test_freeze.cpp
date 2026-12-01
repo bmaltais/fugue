@@ -75,7 +75,7 @@ private slots:
         const CompiledGraph graph = world.graph(chain("fox"));
         QVERIFY(!checkGraph(graph, world.environment(), {}).keys.contains("d"));
         const Document document = documentOf(chain("fox"));
-        const FreezeChoice choice = chooseFreeze({&document, "d", shown, {}}, world.registry, *world.cache);
+        const FreezeChoice choice = chooseFreeze({&document, "d", shown, {}}, &world.registry, *world.cache);
         QVERIFY(choice.ok());
         QCOMPARE(choice.key(), shown);
         frozenAt(world, document, "d", choice.key());
@@ -102,12 +102,12 @@ private slots:
         const QString checked = checkGraph(world.graph(fixedSeed), world.environment(), {}).keys.value("j");
         QVERIFY(!checked.isEmpty());
         const Document document = documentOf(fixedSeed);
-        const FreezeChoice choice = chooseFreeze({&document, "j", {}, checked}, world.registry, *world.cache);
+        const FreezeChoice choice = chooseFreeze({&document, "j", {}, checked}, &world.registry, *world.cache);
         QVERIFY(choice.ok());
         QCOMPARE(choice.key(), checked);
         // The shown result wins when the cache has it: a check made of other values does not replace it.
         const QString shown = world.run(world.graph(chain("fox"))).outcome.keys.value("d");
-        QCOMPARE(chooseFreeze({&document, "j", shown, checked}, world.registry, *world.cache).key(), shown);
+        QCOMPARE(chooseFreeze({&document, "j", shown, checked}, &world.registry, *world.cache).key(), shown);
     }
 
     void aKeyTheCacheLacksIsNoResult() {
@@ -116,7 +116,7 @@ private slots:
         const Document document = documentOf(chain("fox"));
         const QString missing = "sha256:" + QString(64, 'a');
         for (const QString &key : {QString(), missing}) {
-            const FreezeChoice choice = chooseFreeze({&document, "a", key, key}, world.registry, *world.cache);
+            const FreezeChoice choice = chooseFreeze({&document, "a", key, key}, &world.registry, *world.cache);
             QVERIFY(!choice.ok());
             QCOMPARE(freezeCode(choice.refusal().why), QStringLiteral("freeze_no_result"));
             QVERIFY(choice.refusal().words.startsWith("Run it first"));
@@ -129,12 +129,12 @@ private slots:
         const Ran ran = world.run(world.graph(chain("fox")));
         const QString key = ran.outcome.keys.value("d");
         const auto refusal = [&](const Document &document, const QString &node) {
-            const FreezeChoice choice = chooseFreeze({&document, node, key, {}}, world.registry, *world.cache);
+            const FreezeChoice choice = chooseFreeze({&document, node, key, {}}, &world.registry, *world.cache);
             return choice.ok() ? QString("ok") : freezeCode(choice.refusal().why);
         };
         const Document document = documentOf(chain("fox"));
         QCOMPARE(refusal(document, "d"), QString("ok"));
-        QCOMPARE(refusal(document, "nope"), QString("unknown_node"));
+        QCOMPARE(refusal(document, "nope"), QString("usage"));
         QCOMPARE(refusal(document, "g1/d"), QString("freeze_inside_group"));
         QCOMPARE(refusal(document, "s"), QString("freeze_no_outputs")); // Save: nothing to keep
 

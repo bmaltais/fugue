@@ -9,6 +9,7 @@
 #include "engine/compile_for_run.h"
 #include "engine/compiler.h"
 #include "engine/embed.h"
+#include "engine/freeze.h"
 #include "engine/file_inputs.h"
 #include "engine/file_roots.h"
 #include "engine/group_library.h"
@@ -537,6 +538,14 @@ QString Workflows::untitledName() const {
 
 Document Workflows::documentOf(int index) const {
     return index == m_current ? m_canvas->document() : m_tabs[size_t(index)].document;
+}
+
+QSet<QString> Workflows::frozenKeysOfOtherTabs() const {
+    QSet<QString> keys;
+    for (int i = 0; i < count(); ++i)
+        if (i != m_current)
+            keys.unite(frozenKeys(m_tabs[size_t(i)].document));
+    return keys;
 }
 
 Document Workflows::shownDocument() const {

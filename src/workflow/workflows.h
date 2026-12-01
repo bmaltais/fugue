@@ -405,6 +405,9 @@ public:
     Q_INVOKABLE void dismissNotice();
     // A line for the banner from outside (the image actions, #57).
     Q_INVOKABLE void notify(const QString &text) { setNotice(text); }
+    // The keys the nodes of the other open workflows hold frozen (10.4, engine/freeze.h): a marker one of them still needs is kept
+    // when this tab lets the key go.
+    QSet<QString> frozenKeysOfOtherTabs() const;
     // A swap's banner, in lines (what ModelChoice says; a test's picture).
     void notifySwaps(const SwapNotice &swaps) {
         setNotice(swaps.text, swaps.title, swaps.lines);

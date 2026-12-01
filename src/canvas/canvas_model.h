@@ -76,6 +76,7 @@
 #include <QSortFilterProxyModel>
 #include <functional>
 #include <QHash>
+#include <QMap>
 #include <QObject>
 #include <QPointF>
 #include <QRectF>
@@ -584,8 +585,11 @@ public:
     // title), and when the group is in the library offers to rename it there (libraryRenameOffered).
     Q_INVOKABLE void renameNode(const QString &node, const QString &title);
     // True when the selection is not empty and every selected node has the state the toggle
-    // commands act on: "bypass", "mute", "collapsed" or "pinned" (what they would remove).
+    // commands act on: "bypass", "mute", "collapsed", "pinned" or "frozen" (what they would remove).
     bool selectionAll(const QString &state) const;
+    // Freeze (10.4): each node of `keys` (id -> the key its result is frozen to, empty to unfreeze) takes it, in one undo step named
+    // `text`. The decision is engine/freeze.h's (chooseFreeze); this only writes it. The cache's markers follow by frozenKeysChanged.
+    void setFrozenKeys(const QMap<QString, QString> &keys, const QString &text);
 
     // --- run state (#19) ---
 
@@ -866,6 +870,9 @@ signals:
     // An edit changed the document (not a selection or a viewport change), undo and redo
     // included.
     void edited();
+    // An edit, an undo or a redo changed which results the nodes hold frozen (engine/freeze.h frozenChange): the keys whose markers
+    // are to be made, and those a node let go (the cache's markers follow, freeze.h's table).
+    void frozenKeysChanged(const QStringList &joined, const QStringList &released);
     void undoChanged();
     void previewSizeChanged(const QString &node);
     void rowsMade(const QString &node);
@@ -1067,6 +1074,8 @@ private:
     // Ends the open mouse gestures, each as its own step (beginEdit's rule).
     void endMouseGestures();
     void contentChanged();
+    // frozenKeysChanged, when the step from `before` to `after` changed which results the nodes hold frozen.
+    void tellFrozen(const fugue::Document &before, const fugue::Document &after);
     static std::unique_ptr<QUndoStack> makeUndoStack();
     void watchUndoStack();
     // Adds a copy's nodes with new ids, its top left at topLeft, as one edit; selects them.

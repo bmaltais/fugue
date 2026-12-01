@@ -158,6 +158,8 @@ public:
     void replay(const QString &run);
     // The folder the run folders are in (RunSetup::runsRoot, else the user's): what History and the App view's takes read.
     QString runsRoot() const { return m_runsRoot; }
+    // The result cache's folder (RunSetup::cacheRoot, else the user's): Freeze makes its markers there from the UI thread (engine/freeze.h).
+    QString cacheRoot() const { return m_cacheRoot; }
 
     // Tests; blocks on the run thread. How many runs wait on the download question or on their downloads.
     int downloadingRuns() const;
@@ -194,6 +196,7 @@ signals:
 
 private:
     QString m_runsRoot;
+    QString m_cacheRoot;
     QThread *m_thread;
     RunThread *m_worker;
 };

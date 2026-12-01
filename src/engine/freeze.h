@@ -44,6 +44,7 @@
 // Nothing here may fail an edit: the window calls settleFrozen after the document changed and ignores a marker that cannot
 // be written.
 
+#include <QDateTime>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -61,7 +62,7 @@ class Registry;
 class ResultCache;
 
 enum class FreezeWhy {
-    UnknownNode,   // `unknown_node`: the document has no such node
+    UnknownNode,   // `usage`: the document has no such node
     InsideGroup,   // `freeze_inside_group`
     GroupInstance, // `freeze_group`
     NotShown,      // `freeze_not_shown`: bypassed or muted
@@ -101,7 +102,8 @@ struct FreezeAsk {
 };
 
 // Only decides; nothing is written.
-FreezeChoice chooseFreeze(const FreezeAsk &ask, const Registry &registry, const ResultCache &cache);
+// `registry` tells which node types make no output; null knows no types (the check of outputs is left out).
+FreezeChoice chooseFreeze(const FreezeAsk &ask, const Registry *registry, const ResultCache &cache);
 
 // The key of the node's result in the newest run of `workflow` whose run record names one and whose record the cache has, else
 // empty. For a file: the window has the last run in memory.
@@ -126,6 +128,29 @@ bool heldByAnotherFile(const ResultCache &cache, const QString &key, const QStri
 // (`file` is the changed document's own, which does not count). Never fails: a marker that cannot be written is left.
 void settleFrozen(ResultCache &cache, const FrozenChange &change, const QString &file,
                   const std::function<bool(const QString &key)> &heldElsewhere = {});
+
+// The cache view (10.4 "lists frozen results so one left by a deleted workflow can be released"): each marker, with what its record says
+// and whether the workflows that made or served it still hold it.
+enum class FrozenHolder {
+    Holds,    // the workflow file names the key on a node
+    NotHeld,  // the file is there and does not
+    FileGone, // the file is not there any more
+};
+struct FrozenUser {
+    QString workflow;
+    QString node;
+    FrozenHolder holder = FrozenHolder::NotHeld;
+};
+struct FrozenResult {
+    QString key;
+    QString type;            // empty when the record is gone
+    qint64 size = 0;
+    QDateTime lastUsed;
+    bool hasRecord = true;   // false: a marker whose record is gone (it protects nothing)
+    QList<FrozenUser> users; // each workflow and node the record names
+    bool heldByAFile() const;
+};
+QList<FrozenResult> frozenResults(const ResultCache &cache);
 
 // Sets (or, with an empty key, clears) the `frozen` of the top-level node `id` of `document`. False when there is no such node.
 bool setFrozen(Document &document, const QString &id, const QString &key);

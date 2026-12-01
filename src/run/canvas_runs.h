@@ -115,6 +115,9 @@ public:
     ~CanvasRuns() override;
 
     void registerCommands(CommandRegistry &commands);
+    // The node.freeze command (10.4): freezes the selected nodes' shown results, or unfreezes them when every one is frozen. One undo
+    // step; what cannot be frozen is said in words through the workflows' notice. The key of each is engine/freeze.h's chooseFreeze.
+    Q_INVOKABLE void toggleFreeze();
 
     bool busy() const { return !m_order.isEmpty(); }
     bool running() const { return !m_active.isEmpty(); }
@@ -275,6 +278,8 @@ private:
     };
     struct NodeView {
         QString state;
+        QString key;      // the cache key of the result the node last ended with (node.done, node.cached): what Freeze keeps (10.4)
+        QString checkKey; // and the key the last check made for it, when the node has not run here
         qreal progress = -1;
         qreal seconds = -1;
         QString error;

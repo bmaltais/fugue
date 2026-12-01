@@ -7,6 +7,7 @@
 #include "canvas/canvas_model.h"
 #include "canvas/input_links.h"
 
+#include "engine/freeze.h"
 #include "engine/groups.h"
 #include "workflow/content_hash.h"
 
@@ -148,8 +149,10 @@ public:
 
 private:
     void apply(const CanvasModel::Snapshot &snapshot) {
+        const Document before = m_canvas->document();
         m_canvas->restore(snapshot, true);
         m_canvas->contentChanged();
+        m_canvas->tellFrozen(before, snapshot.document);
     }
 
     CanvasModel *m_canvas;
@@ -535,9 +538,18 @@ void CanvasModel::endEdit(const QString &text) {
     // "Changed" is what "unsaved" means (workflow/content_hash.h): the viewport is not content.
     if (contentHash(m_editBefore.document) == contentHash(after.document))
         return;
+    const Document before = m_editBefore.document;
+    const Document now = after.document;
     m_undo->push(new EditCommand(this, std::move(m_editBefore), std::move(after), text));
     m_editBefore = {};
     contentChanged();
+    tellFrozen(before, now);
+}
+
+void CanvasModel::tellFrozen(const Document &before, const Document &after) {
+    const FrozenChange change = frozenChange(before, after);
+    if (!change.isEmpty())
+        emit frozenKeysChanged(change.joined, change.released);
 }
 
 namespace {
@@ -816,6 +828,20 @@ void CanvasModel::toggleMode(const QString &modeName) {
     commit(document, *mode == NodeMode::Bypass ? tr("Bypass") : tr("Mute"));
 }
 
+void CanvasModel::setFrozenKeys(const QMap<QString, QString> &keys, const QString &text) {
+    if (keys.isEmpty())
+        return;
+    Document document = this->scopeDocument();
+    bool changed = false;
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it)
+        if (document.graph.nodes.contains(it.key()) && document.graph.nodes.value(it.key()).frozen != it.value()) {
+            document.graph.nodes[it.key()].frozen = it.value();
+            changed = true;
+        }
+    if (changed)
+        commit(document, text);
+}
+
 bool CanvasModel::selectionAll(const QString &state) const {
     const QStringList ids = selectedIds();
     if (ids.isEmpty())
@@ -829,6 +855,8 @@ bool CanvasModel::selectionAll(const QString &state) const {
             return row.collapsed;
         if (state == QLatin1String("pinned"))
             return row.pinned;
+        if (state == QLatin1String("frozen"))
+            return !m_document.graph.nodes.value(id).frozen.isEmpty();
         const std::optional<NodeMode> mode = parseNodeMode(state);
         return mode && m_document.graph.nodes.value(id).mode == *mode;
     });

@@ -140,7 +140,7 @@ QVariantList graph() {
         submenu(QT_TRANSLATE_NOOP("Menu", "&Add"), {command("node.search"), command("edit.paste-connected")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Node"),
                 {command("edit.rename"), ifOn("node.edit-text"), colors(), command("edit.clone"), command("edit.delete"), separator(),
-                 command("node.bypass"), command("node.mute"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"),
+                 command("node.bypass"), command("node.mute"), command("node.freeze"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"),
                  ifOn("node.picture-hide"), ifOn("node.picture-default"), command("node.tidy"), align(false),
                  distribute(false), separator(), command("node.open-image"), command("node.copy-image"),
                  command("node.save-image"), separator(), command("frame.make"), command("group.make"),
@@ -227,7 +227,7 @@ QVariantList canvas() {
 // Right-click on a node: it is selected first, so each command acts on the selection.
 QVariantList node() {
     return {ifOn("port.go-source"), ifOn("port.go-target"), ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), separator(), command("node.bypass"),
-            command("node.mute"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"), ifOn("node.picture-hide"),
+            command("node.mute"), command("node.freeze"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"), ifOn("node.picture-hide"),
             ifOn("node.picture-default"), colors(), ifOn("node.tidy"), align(true), distribute(true), separator(),
             ifOn("node.open-image"), ifOn("node.copy-image"), ifOn("node.save-image"), ifOn("compare.copy-a"), ifOn("compare.copy-b"),
             ifOn("compare.copy-view"), separator(),

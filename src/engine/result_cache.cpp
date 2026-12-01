@@ -439,6 +439,22 @@ QList<UsedBy> ResultCache::usersOf(const QString &key) const {
     return record ? record->usedBy : QList<UsedBy>();
 }
 
+CacheEntry ResultCache::describe(const Record &record) const {
+    CacheEntry entry;
+    entry.key = record.key;
+    entry.type = record.type;
+    entry.size = record.size();
+    entry.lastUsed = record.lastUsed;
+    entry.usedBy = record.usedBy;
+    entry.frozen = isFrozen(record.key);
+    return entry;
+}
+
+std::optional<CacheEntry> ResultCache::entryOf(const QString &key) const {
+    const std::optional<Record> record = read(key);
+    return record ? std::optional<CacheEntry>(describe(*record)) : std::nullopt;
+}
+
 void ResultCache::unfreeze(const QString &key) {
     if (isKey(key))
         QFile::remove(frozenPath(key));
@@ -456,16 +472,8 @@ QStringList ResultCache::frozen() const {
 
 QList<CacheEntry> ResultCache::entries() const {
     QList<CacheEntry> entries;
-    for (const Record &record : records()) {
-        CacheEntry entry;
-        entry.key = record.key;
-        entry.type = record.type;
-        entry.size = record.size();
-        entry.lastUsed = record.lastUsed;
-        entry.usedBy = record.usedBy;
-        entry.frozen = isFrozen(record.key);
-        entries.append(entry);
-    }
+    for (const Record &record : records())
+        entries.append(describe(record));
     return entries;
 }
 

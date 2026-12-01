@@ -92,6 +92,9 @@ QList<Row> menuRows() {
         {"node.align-bottom", QT_TRANSLATE_NOOP("Command", "Align the selected nodes to the bottom edge"), QT_TRANSLATE_NOOP("Command", "Bottom"), {}, "canvas", "same"},
         {"node.distribute-horizontal", QT_TRANSLATE_NOOP("Command", "Space the selected nodes evenly, left to right"), QT_TRANSLATE_NOOP("Command", "Horizontally"), {}, "canvas", "same"},
         {"node.distribute-vertical", QT_TRANSLATE_NOOP("Command", "Space the selected nodes evenly, top to bottom"), QT_TRANSLATE_NOOP("Command", "Vertically"), {}, "canvas", "same"},
+        // Freeze (10.4, #845): no default key; the handler is CanvasRuns::toggleFreeze (it knows the results the nodes show).
+        {"node.freeze", QT_TRANSLATE_NOOP("Command", "Freeze the result the selected nodes show: kept, never evicted, served whatever changes upstream"),
+         QT_TRANSLATE_NOOP("Command", "Freeze"), {}, "canvas", "added"},
         // Tidy and the gap (#839): no default keys; the handlers are in canvas_commands.cpp.
         {"node.tidy", QT_TRANSLATE_NOOP("Command", "Lay the selected nodes out left to right by their links"), QT_TRANSLATE_NOOP("Command", "Tidy"), {}, "canvas", "added"},
         {"node.arrange-gap", QT_TRANSLATE_NOOP("Command", "Set the gap Tidy and Distribute leave between nodes"), QT_TRANSLATE_NOOP("Command", "Gap…"), {}, "canvas", "added"},
@@ -261,7 +264,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("node.item-disconnect", [model, &registry] { return model->canDisconnectItem(registry.target()); });
     registry.setEnabledWhen("edit.undo", [model] { return model->canUndo(); });
     registry.setEnabledWhen("edit.redo", [model] { return model->canRedo(); });
-    for (const char *id : {"edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute",
+    for (const char *id : {"edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute", "node.freeze",
                            "node.collapse", "node.pin", "frame.make", "group.make"})
         registry.setEnabledWhen(QString::fromLatin1(id), selected);
     // Align needs two nodes to line up; distribute needs three, or there is no gap to even out (#58).
@@ -383,6 +386,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     };
     toggleLabel("node.bypass", "bypass", QT_TRANSLATE_NOOP("Command", "Remove bypass"));
     toggleLabel("node.mute", "mute", QT_TRANSLATE_NOOP("Command", "Unmute"));
+    toggleLabel("node.freeze", "frozen", QT_TRANSLATE_NOOP("Command", "Unfreeze"));
     toggleLabel("node.collapse", "collapsed", QT_TRANSLATE_NOOP("Command", "Expand"));
     toggleLabel("node.pin", "pinned", QT_TRANSLATE_NOOP("Command", "Unpin"));
     registry.setCheckedWhen("view.toggle-links", [model] { return !model->linksHidden(); });

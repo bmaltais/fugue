@@ -140,6 +140,8 @@ public:
     QStringList frozen() const; // keys, sorted; includes markers whose record is gone
     // Who produced or reused the record under `key` (its `used_by`); empty when there is no record.
     QList<UsedBy> usersOf(const QString &key) const;
+    // The record under `key` as entries() lists it; none when there is no record.
+    std::optional<CacheEntry> entryOf(const QString &key) const;
 
     // Every record, least recently used first.
     QList<CacheEntry> entries() const;
@@ -176,6 +178,7 @@ public:
 
 private:
     struct Record;
+    CacheEntry describe(const Record &record) const;
     QString keyPath(const QString &key) const;
     QString frozenPath(const QString &key) const;
     QString blobsDir() const;

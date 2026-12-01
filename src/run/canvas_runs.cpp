@@ -1,5 +1,6 @@
 #include "run/canvas_runs.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,10 +15,12 @@
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
 #include "engine/file_roots.h"
+#include "engine/freeze.h"
 #include "engine/groups.h"
 #include "engine/paths.h"
 #include "engine/run_times.h"
 #include "engine/registry.h"
+#include "engine/result_cache.h"
 #include "workflow/workflows.h"
 
 namespace fugue {
@@ -264,6 +267,13 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     // The card shows another item of a list result: its slot is that item's (12.7).
     connect(m_canvas, &CanvasModel::itemChanged, this, [this](const QString &node) { show(m_shownTab, keyFor(node)); });
     connect(m_canvas, &CanvasModel::documentReset, this, &CanvasRuns::showTab);
+    // The cache's markers follow the keys the nodes hold frozen, an undo and a redo included (engine/freeze.h has the table).
+    connect(m_canvas, &CanvasModel::frozenKeysChanged, this, [this](const QStringList &joined, const QStringList &released) {
+        ResultCache cache(m_service->cacheRoot());
+        const QSet<QString> others = m_workflows->frozenKeysOfOtherTabs();
+        settleFrozen(cache, FrozenChange{joined, released}, m_workflows->pathOf(m_workflows->current()),
+                     [&others](const QString &key) { return others.contains(key); });
+    });
     connect(m_workflows, &Workflows::currentChanged, this, &CanvasRuns::showTab);
     // A closed tab keeps no mark; the tabs opened, closed or moved change the map.
     connect(m_workflows, &Workflows::tabClosed, this, [this](const QString &id) { m_endedMark.remove(id); });
@@ -299,7 +309,45 @@ void CanvasRuns::registerCommands(CommandRegistry &commands) {
     commands.setHandler(QStringLiteral("run.to-here"), [this] { runToSelected(); });
     commands.setHandler(QStringLiteral("run.from-here"), [this] { runFromSelected(); });
     commands.setHandler(QStringLiteral("run.cancel"), [this] { cancel(); });
+    commands.setHandler(QStringLiteral("node.freeze"), [this] { toggleFreeze(); });
     setContext();
+}
+
+void CanvasRuns::toggleFreeze() {
+    const QStringList ids = m_canvas->selectedIds();
+    const QString tab = currentTab();
+    if (ids.isEmpty() || tab.isEmpty())
+        return;
+    if (m_canvas->selectionAll(QStringLiteral("frozen"))) {
+        QMap<QString, QString> thaw;
+        for (const QString &id : ids)
+            thaw.insert(id, QString());
+        m_canvas->setFrozenKeys(thaw, tr("Unfreeze"));
+        return;
+    }
+    // Any not frozen: every one that can be is frozen to the result it shows, and the others are said (a refusal leaves its node alone).
+    const Document document = m_canvas->document();
+    const ResultCache cache(m_service->cacheRoot());
+    const Document shown = m_canvas->scopeDocument();
+    QMap<QString, QString> freeze;
+    QStringList refused;
+    for (const QString &id : ids) {
+        if (!shown.graph.nodes.value(id).frozen.isEmpty())
+            continue;
+        const QString path = keyFor(id);
+        const NodeView &view = m_tabs.value(tab).nodes.value(path);
+        const FreezeChoice choice = chooseFreeze({&document, path, view.key, view.checkKey}, m_registry, cache);
+        if (choice.ok())
+            freeze.insert(id, choice.key());
+        else
+            refused << QCoreApplication::translate("Freeze", choice.refusal().words.toUtf8().constData());
+    }
+    m_canvas->setFrozenKeys(freeze, tr("Freeze"));
+    if (refused.isEmpty())
+        return;
+    // One node: its own words. Several: how many could not, and the first reason.
+    m_workflows->notify(ids.size() == 1 ? refused.first()
+                                        : tr("%n nodes could not be frozen. %1", nullptr, int(refused.size())).arg(refused.first()));
 }
 
 QString CanvasRuns::currentTab() const {
@@ -1252,6 +1300,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                     view.held << hash.toString();
             }
             view.progress = -1;
+            if (!inner && !waiting)
+                view.key = event.value("key").toString();
             if (!inner || m_nodeInfo.value(top).resultFrom == path)
                 takeItems(view, top, kind, event);
             if (kind == QLatin1String("node.done")) {
@@ -1561,6 +1611,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
             view.notice.clear();
             view.runsOn.clear();
             view.predictedSize.clear();
+            view.checkKey.clear();
             if (asked.edit || !failed) {
                 view.clearError();
                 view.state.clear();
@@ -1574,6 +1625,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         if (top == it.key()) {
             view.runsOn = it.value().toObject().value("runsOn").toString();
             view.predictedSize = predictedText(it.value().toObject().value("sizes").toObject());
+            view.checkKey = it.value().toObject().value("key").toString();
         }
         if (top != it.key()) {
             const bool failed = runs.nodes.value(top).inner.value(it.key()) == QLatin1String("error");

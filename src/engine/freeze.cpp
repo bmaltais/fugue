@@ -1,6 +1,9 @@
 #include "engine/freeze.h"
 
+#include <algorithm>
+
 #include <QDir>
+#include <QHash>
 #include <QFileInfo>
 #include <QJsonObject>
 
@@ -55,7 +58,7 @@ QMap<QString, QString> heldByNode(const Document &document) {
 QString freezeCode(FreezeWhy why) {
     switch (why) {
     case FreezeWhy::UnknownNode:
-        return QStringLiteral("unknown_node");
+        return QStringLiteral("usage");
     case FreezeWhy::InsideGroup:
         return QStringLiteral("freeze_inside_group");
     case FreezeWhy::GroupInstance:
@@ -76,7 +79,7 @@ FreezeChoice FreezeChoice::refused(FreezeWhy why) {
     return FreezeChoice(FreezeRefusal{why, QString::fromUtf8(wordsOf(why))});
 }
 
-FreezeChoice chooseFreeze(const FreezeAsk &ask, const Registry &registry, const ResultCache &cache) {
+FreezeChoice chooseFreeze(const FreezeAsk &ask, const Registry *registry, const ResultCache &cache) {
     const Document &document = *ask.document;
     if (ask.node.contains(QLatin1Char('/')))
         return FreezeChoice::refused(FreezeWhy::InsideGroup);
@@ -90,7 +93,7 @@ FreezeChoice chooseFreeze(const FreezeAsk &ask, const Registry &registry, const 
         return FreezeChoice::refused(FreezeWhy::NotShown);
     if (isCanvasNode(node.type))
         return FreezeChoice::refused(FreezeWhy::CanvasNode);
-    if (const NodeType *type = registry.nodeType(node.type); type && type->outputs.isEmpty())
+    if (const NodeType *type = registry ? registry->nodeType(node.type) : nullptr; type && type->outputs.isEmpty())
         return FreezeChoice::refused(FreezeWhy::NoOutputs);
     for (const QString &key : {ask.shownKey, ask.checkKey})
         if (!key.isEmpty() && cache.contains(key))
@@ -173,6 +176,41 @@ void settleFrozen(ResultCache &cache, const FrozenChange &change, const QString 
         if (!heldByAnotherFile(cache, key, file))
             cache.unfreeze(key);
     }
+}
+
+bool FrozenResult::heldByAFile() const {
+    return std::any_of(users.cbegin(), users.cend(), [](const FrozenUser &user) { return user.holder == FrozenHolder::Holds; });
+}
+
+QList<FrozenResult> frozenResults(const ResultCache &cache) {
+    QList<FrozenResult> list;
+    QHash<QString, QSet<QString>> held; // workflow file -> the keys it holds (a file is read once)
+    for (const QString &key : cache.frozen()) {
+        FrozenResult result;
+        result.key = key;
+        const std::optional<CacheEntry> entry = cache.entryOf(key);
+        result.hasRecord = entry.has_value();
+        if (entry) {
+            result.type = entry->type;
+            result.size = entry->size;
+            result.lastUsed = entry->lastUsed;
+            for (const UsedBy &user : entry->usedBy) {
+                if (user.workflow.isEmpty())
+                    continue;
+                FrozenUser each{user.workflow, user.node, FrozenHolder::FileGone};
+                if (QFileInfo::exists(user.workflow)) {
+                    if (!held.contains(user.workflow)) {
+                        const Result<Document> document = Document::loadFile(user.workflow);
+                        held.insert(user.workflow, document ? frozenKeys(*document) : QSet<QString>());
+                    }
+                    each.holder = held.value(user.workflow).contains(key) ? FrozenHolder::Holds : FrozenHolder::NotHeld;
+                }
+                result.users.append(each);
+            }
+        }
+        list.append(result);
+    }
+    return list;
 }
 
 bool setFrozen(Document &document, const QString &id, const QString &key) {

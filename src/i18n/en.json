@@ -2992,5 +2992,19 @@
   "Add %1, set to this file (Enter)": "Add %1, set to this file (Enter)",
   "%1 could not be added here.": "%1 could not be added here.",
   "The node for %1 is gone, so it was not set. The file is read: add it again and it is set at once.": "The node for %1 is gone, so it was not set. The file is read: add it again and it is set at once.",
-  "Choose a file to see its size, its folder and the templates that use it.": "Choose a file to see its size, its folder and the templates that use it."
+  "Choose a file to see its size, its folder and the templates that use it.": "Choose a file to see its size, its folder and the templates that use it.",
+  "Freeze": "Freeze",
+  "Unfreeze": "Unfreeze",
+  "Freeze the result the selected nodes show: kept, never evicted, served whatever changes upstream": "Freeze the result the selected nodes show: kept, never evicted, served whatever changes upstream",
+  "%n nodes could not be frozen. %1": {
+    "one": "%n node could not be frozen. %1",
+    "other": "%n nodes could not be frozen. %1"
+  },
+  "There is no such node in this workflow.": "There is no such node in this workflow.",
+  "It is inside a group: every copy of the group would give the one frozen result.": "It is inside a group: every copy of the group would give the one frozen result.",
+  "A group cannot be frozen, and neither can the nodes in it.": "A group cannot be frozen, and neither can the nodes in it.",
+  "It is bypassed or muted, so it shows no result. Turn that off first.": "It is bypassed or muted, so it shows no result. Turn that off first.",
+  "It makes nothing to keep: it only shows or saves.": "It makes nothing to keep: it only shows or saves.",
+  "It works on the canvas shown at each run, so an old result would be the wrong one.": "It works on the canvas shown at each run, so an old result would be the wrong one.",
+  "Run it first: there is no result to freeze.": "Run it first: there is no result to freeze."
 }
