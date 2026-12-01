@@ -463,6 +463,10 @@ Result<QJsonObject> await(Process &process, const NodeContext &context, const QS
                                      withTail(QStringLiteral("The node did not finish in time."), process));
                 if (why == Why::Protocol)
                     return nodeError(QStringLiteral("node_failed"), withTail(protocolMessage, process));
+                if (reported && expect == Expect::Ready) { // said before it was ready: its own words, and what it wrote if it crashed
+                    reported->message = withTail(reported->message, process);
+                    return *reported;
+                }
                 if (reported)
                     return *reported;
                 if (result && event->exitCode == 0 && !event->crashed)

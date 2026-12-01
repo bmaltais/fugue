@@ -111,17 +111,11 @@ QString uvPythonDir(const QString &homeFolder) {
     const QString set = qEnvironmentVariable("UV_PYTHON_INSTALL_DIR");
     if (set.startsWith(QLatin1Char('/')))
         return set;
-    const QString data = qEnvironmentVariable("XDG_DATA_HOME");
-    return (data.startsWith(QLatin1Char('/')) ? data : homeOf(homeFolder) + QStringLiteral("/.local/share")) + QStringLiteral("/uv/python");
-}
-
-QStringList uvPythonDirs(const QString &homeFolder) {
-    QStringList dirs{uvPythonDir(homeFolder)};
+    // In a project (or under FUGUE_HOME) the ordinary session's: Python installs are not a project's data, an inherited pack's venv links to
+    // them, and the project's own folder is never given to a sandbox.
     const QString base = qEnvironmentVariable("FUGUE_BASE_XDG_DATA_HOME");
-    if (base.startsWith(QLatin1Char('/')) && !qEnvironmentVariable("UV_PYTHON_INSTALL_DIR").startsWith(QLatin1Char('/')))
-        dirs << QDir::cleanPath(base) + QStringLiteral("/uv/python");
-    dirs.removeDuplicates();
-    return dirs;
+    const QString data = base.startsWith(QLatin1Char('/')) ? base : qEnvironmentVariable("XDG_DATA_HOME");
+    return (data.startsWith(QLatin1Char('/')) ? data : homeOf(homeFolder) + QStringLiteral("/.local/share")) + QStringLiteral("/uv/python");
 }
 
 QString uvCacheFor(const QString &packId) {
@@ -390,12 +384,11 @@ Command build(const Profile &profile) {
                              "/etc/ca-certificates", "/etc/pki", "/etc/alternatives", "/etc/mime.types"})
         a << "--ro-bind-try" << QLatin1String(file) << QLatin1String(file);
     // A venv's python is a link into uv's Python installs, which must be there at the same path: bound by descriptor, and never
-    // when UV_PYTHON_INSTALL_DIR (Fugue's environment) names a denied area. A setup installs into the first one alone.
-    const QStringList pythons = uvPythonDirs(home);
-    for (const QString &python : setup ? pythons.mid(0, 1) : pythons)
-        if (deniedReason(canonical(python), home).isEmpty())
-            if (beneath::Fd fd = beneath::openNoLinks(canonical(python), O_PATH | O_DIRECTORY); fd)
-                binder.bindFd("--ro-bind-fd", std::move(fd), QDir::cleanPath(python));
+    // when UV_PYTHON_INSTALL_DIR (Fugue's environment) names a denied area.
+    const QString python = uvPythonDir(home);
+    if (const QString real = canonical(python); deniedReason(real, home).isEmpty())
+        if (beneath::Fd fd = beneath::openNoLinks(real, O_PATH | O_DIRECTORY); fd)
+            binder.bindFd("--ro-bind-fd", std::move(fd), QDir::cleanPath(python));
 
     // A program that is not under /usr (uv in ~/.local/bin) is bound by itself.
     QString program = profile.program;
