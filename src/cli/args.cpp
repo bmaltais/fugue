@@ -93,7 +93,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"import", {1, 1, {"name"}, {}, canvasImport}},
           {"export", {1, 2, {"format", "quality", "scale", "size", "width", "height", "background", "prefix"}, {"layers", "history", "estimate", "lossless", "only-visible", "no-masks"}, canvasExport}},
           {"batch", {3, 3, {"format", "quality", "scale", "size", "width", "height", "background", "prompt", "seed"}, {"lossless", "keep"}, canvasBatch}},
-          {"act", {0, 2, {"prompt", "seed", "count", "layer", "rect", "selection", "expand", "percent", "pixels", "set"}, {"wait", "list"}, canvasAct}},
+          {"act", {0, 2, {"prompt", "seed", "count", "layer", "rect", "selection", "point", "exclude", "expand", "percent", "pixels", "set"}, {"wait", "list"}, canvasAct}},
           {"actions", {0, 0, {}, {}, canvasActions}},
           {"log", {1, 1, {"limit"}, {}, canvasLog}},
           {"show", {1, 1, {}, {}, canvasShow}},
