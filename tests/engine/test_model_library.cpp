@@ -285,6 +285,28 @@ private slots:
                                  ModelLibrary::Hashing::RememberedOnly));
     }
 
+    // A never-read file of the handle's name whose size is not the recorded one is not the model (#814's rule for hosts): missing at once, with
+    // no file read, and the words say a file of that name is here.
+    void aFileOfTheNameWithAnotherSizeIsNotTheModel() {
+        QTemporaryDir root, state;
+        Registry registry;
+        declare(registry, "io.test.pack/lora", {".safetensors"});
+        writeFile(root.filePath("lora/detail.safetensors"), "other bytes"); // 11 bytes
+        FileHashes hashes(state.filePath("hashes.json"));
+        const ModelLibrary library({root.path()}, &registry);
+        QJsonObject wanted = handle("io.test.pack/lora", abcHash, "detail.safetensors");
+        wanted.insert("size", 11);
+        QVERIFY(library.missing(QJsonArray{wanted}, hashes).isEmpty()); // the size fits: taken to be the one until it is read
+        wanted.insert("size", 3);
+        QCOMPARE(library.missing(QJsonArray{wanted}, hashes).size(), 1);
+        QVERIFY(hashes.known(root.filePath("lora/detail.safetensors")).isEmpty()); // not read
+        wanted.remove("size");
+        const Result<QString> read = library.resolve(wanted, hashes);
+        QVERIFY(!read);
+        QVERIFY2(read.error().message.contains("a file of that name is here, but it is not this model"), qPrintable(read.error().message));
+        QVERIFY2(!read.error().hint.contains("Put "), qPrintable(read.error().hint));
+    }
+
     void aDerivedHandleWithABadBaseIsMissing() {
         QTemporaryDir root, state;
         Registry registry;

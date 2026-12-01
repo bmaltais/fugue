@@ -773,10 +773,10 @@ private slots:
     }
 
     // Spec 8.9: a file with the handle's name and no remembered hash is taken to be the one, as `fugue validate` and the canvas
-    // check take it, also in an extra model folder in ComfyUI's layout. The plan reads no model file to tell.
+    // check take it, also in an extra model folder in ComfyUI's layout, unless its size is not the recorded one. The plan reads no model file to tell.
     void aFileWithTheNameAndNoRememberedHashIsNotDownloaded() {
         const QString comfy = m_dir.filePath("comfy");
-        write(comfy + "/loras/a.safetensors", "not the bytes the hash names"); // only a run reads it and finds out
+        write(comfy + "/loras/a.safetensors", QByteArray(m_bytes.size(), '?')); // the size fits: only a run reads it and finds out
         ReadinessEnv e = env();
         e.library = ModelLibrary({models(), comfy}, &m_registry);
         const ReadinessPlan plan = buildReadinessPlan(request(makePack(m_dir.filePath("source"), "io.test.segment", setupOf("true")),
@@ -784,6 +784,11 @@ private slots:
         QCOMPARE(plan.models.size(), 0);
         QVERIFY(plan.problems.isEmpty());
         QVERIFY(m_hashes->known(comfy + "/loras/a.safetensors").isEmpty()); // not hashed
+        write(comfy + "/loras/a.safetensors", "another size");
+        e.library = ModelLibrary({models(), comfy}, &m_registry);
+        QCOMPARE(buildReadinessPlan(request(makePack(m_dir.filePath("source"), "io.test.segment", setupOf("true")),
+                                            {model("a.safetensors", m_bytes, "/a.safetensors", m_bytes.size())}), e).models.size(), 1);
+        QVERIFY(m_hashes->known(comfy + "/loras/a.safetensors").isEmpty());
     }
 
     // The freeze of #379's sheet: a download reported every chunk the network handed over (thousands a second), and each one

@@ -415,14 +415,22 @@ Result<QString> ModelLibrary::resolve(const QJsonObject &handle, FileHashes &has
     // A file with the handle's name, hashed once (the hash is remembered). Other files are not
     // read: hashing every model of a large folder takes minutes.
     const QString fileName = QFileInfo(name).fileName();
+    const qint64 recorded = qint64(handle.value(QStringLiteral("size")).toDouble()); // 0 when the handle has none
+    bool named = false;
     if (!fileName.isEmpty())
         for (const ModelFile &file : files) {
             if (QFileInfo(file.name).fileName() != fileName)
                 continue;
+            named = true;
+            if (recorded > 0 && file.size != recorded)
+                continue; // another file, and nothing is read to know it (as a host's: #814)
             if (hashing == Hashing::RememberedOnly ? hashes.known(file.path).isEmpty() : hashes.hash(file.path) == hash)
                 return file.path;
         }
 
+    if (named)
+        return notFound(QStringLiteral("The model %1 (%2) is not in the model folders: a file of that name is here, but it is not this model.").arg(shown, declared->name),
+                       QStringLiteral("Get the model the workflow names, or pick the file that is here for this input."));
     return notFound(QStringLiteral("The model %1 (%2) is not in the model folders.").arg(shown, declared->name),
                    QStringLiteral("Put %1 in %2, or add the folder it is in to Extra model folders in Settings.")
                        .arg(fileName.isEmpty() ? QStringLiteral("the file") : fileName, folders(*type).value(0)));
@@ -522,7 +530,7 @@ QList<MissingModel> ModelLibrary::missing(const QJsonArray &named, FileHashes &h
         QJsonObject handle = entry.toObject();
         const QString source = handle.take(QStringLiteral("source")).toString();
         const QJsonValue size = handle.take(QStringLiteral("size"));
-        if (resolve(handle, hashes, Hashing::RememberedOnly)) {
+        if (resolve(withRecordedSize(handle, size.isDouble() ? qint64(size.toDouble()) : -1), hashes, Hashing::RememberedOnly)) {
             if (!handle.value(QStringLiteral("hash")).toString().isEmpty())
                 here.append(handle);
             continue;

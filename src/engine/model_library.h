@@ -81,7 +81,7 @@ public:
     // How far resolve() may go to tell a handle's file.
     enum class Hashing {
         Read,           // hash a file with the handle's name that has no remembered hash (a run)
-        RememberedOnly, // read no file: such a file is taken to be the one (a check, which must be quick)
+        RememberedOnly, // read no file: such a file is taken to be the one (a check, which must be quick), unless its size says it is not
     };
 
     // `roots` are absolute folders, searched in order; `registry` gives each resource type's
@@ -174,7 +174,8 @@ public:
 
     // The file `handle` names (2.5): its `resource` type's file whose content hash is the handle's
     // `hash`. Fails with model_missing, saying where to put the file, when no such file is found,
-    // the handle has no hash (a model a provider serves), or its type is not a resource type here.
+    // the handle has no hash (a model a provider serves), or its type is not a resource type here. A handle with a `size` (a list's, recorded
+    // by the workflow) never takes a file of its name and another size.
     Result<QString> resolve(const QJsonObject &handle, FileHashes &hashes, Hashing hashing = Hashing::Read) const;
 
     // A model that a paired host lists (#735) is not missing: `hostHaving` is asked with every handle not here: when one host has them all (fresh list, no error) none is missing.
