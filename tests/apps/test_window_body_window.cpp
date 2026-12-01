@@ -475,13 +475,14 @@ private slots:
         QVERIFY(rig().view.isApp());
         press("sideTab-app"); // the first press
         QTRY_VERIFY(find("appPage"));
-        app().model.undo(); // on the App page: no app now, so the graph
+        row("graph")->forceActiveFocus(Qt::TabFocusReason); // the keyboard is on no text field
+        app().key(Qt::Key_Z, Qt::ControlModifier); // on the App page: no app now, so the graph
         QTRY_VERIFY(app().canvas->isVisible());
         QVERIFY(lit("graph"));
         press("sideTab-app");
         QTRY_VERIFY(find("noAppView"));
         QVERIFY(!row("app")->property("dim").toBool()); // lit wins
-        app().model.redo(); // the app is there: This app is what is shown
+        app().key(Qt::Key_Y, Qt::ControlModifier); // the app is there: This app is what is shown
         QTRY_VERIFY(find("appPage"));
         QVERIFY(lit("app"));
     }
