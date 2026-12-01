@@ -218,6 +218,96 @@ class TestKit : public QObject {
 
     static QPointF centerOf(QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)); }
 
+    // A chooser in a row of a card: `room` is the card's width, `rtl` mirrors it.
+    struct Chooser {
+        QQuickWindow *window;
+        QQuickItem *card, *seg, *thumb;
+        QList<QQuickItem *> options;
+
+        static QQuickItem *drawn(QQuickItem *from, const QString &name) { // a Repeater's items are no QObject children of what shows them
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == name)
+                    return child;
+                if (QQuickItem *found = drawn(child, name))
+                    return found;
+            }
+            return nullptr;
+        }
+        explicit Chooser(QQuickWindow *made)
+            : window(made), card(drawn(made->contentItem(), "card")), seg(drawn(made->contentItem(), "seg")), thumb(drawn(seg, "kitSegmentedThumb")),
+              options{drawn(seg, "fixed"), drawn(seg, "random"), drawn(seg, "increment")} {}
+        static QRectF box(QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); }
+        static QQuickItem *label(QQuickItem *option) { return option->childItems().constFirst(); }
+        int mode() const { return window->property("mode").toInt(); }
+        bool thumbOnChosen() const {
+            const QRectF t = box(thumb), o = box(options.at(mode()));
+            return qAbs(t.x() - o.x()) < 1 && qAbs(t.y() - o.y()) < 1 && qAbs(t.width() - o.width()) < 1 && qAbs(t.height() - o.height()) < 1;
+        }
+        bool inside() const { // every option in the card, none over the one before
+            QRectF last;
+            for (QQuickItem *option : options) {
+                if (!box(card).contains(box(option)) || box(option).adjusted(0.5, 0.5, -0.5, -0.5).intersects(last))
+                    return false;
+                last = box(option);
+            }
+            return true;
+        }
+        bool whole() const {
+            for (QQuickItem *option : options)
+                if (label(option)->implicitWidth() > option->width())
+                    return false;
+            return true;
+        }
+    };
+    QQuickWindow *showChooser(Shell &shell, bool rtl) {
+        QQuickWindow *window = show(shell, R"(
+import QtQuick
+import Fugue
+import "qrc:/kit"
+Window {
+    id: window
+    property int mode: 0
+    property bool rtl: false
+    property real room: 600
+    width: 640; height: 460; visible: true
+    Item {
+        width: window.room
+        LayoutMirroring.enabled: window.rtl
+        LayoutMirroring.childrenInherit: true
+        KitGroup {
+            objectName: "card"
+            KitRow {
+                label: "Run again"
+                KitSegmented {
+                    objectName: "seg"
+                    options: ["Fixed", "Random", "Increment"]
+                    optionNames: ["fixed", "random", "increment"]
+                    currentIndex: window.mode
+                    onMoved: i => window.mode = i
+                }
+            }
+        }
+    }
+})", QUrl("qrc:/chooser.qml"), {{"rtl", rtl}});
+        return QTest::qWaitForWindowExposed(window) ? window : nullptr;
+    }
+    // The chooser at the width it has: its thumb on the chosen option, a press chooses the option under it, and `next` and `back` are the keys
+    // that point at the third option from the second and back.
+    void checkChooser(Chooser &c, int next, int back) {
+        c.window->setProperty("mode", 0);
+        QTRY_VERIFY2(c.thumbOnChosen(), qPrintable(QString("thumb at %1, option at %2").arg(c.box(c.thumb).x()).arg(c.box(c.options.at(0)).x())));
+        c.window->grabWindow(); // laid out
+        for (const int i : {2, 1}) {
+            QTest::mouseClick(c.window, Qt::LeftButton, {}, centerOf(c.options.at(i)).toPoint());
+            QCOMPARE(c.mode(), i);
+            QTRY_VERIFY(c.thumbOnChosen());
+        }
+        QTest::keyClick(c.window, Qt::Key(next));
+        QCOMPARE(c.mode(), 2);
+        QTest::keyClick(c.window, Qt::Key(back));
+        QCOMPARE(c.mode(), 1);
+    }
+
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
 
@@ -441,6 +531,32 @@ private slots:
     // A moving preview plays only while it is wanted, is stopped (not decoding, not drawing) when it is not, is not even opened until
     // it is first wanted, and never plays under reduced motion (the poster stays). The budget of docs/canvas-look.md 20.17.
     // A title too long for the header wraps to as many lines as the host allows and the header grows with it; one line elides.
+    // In a right-to-left window the thumb lies on the chosen option, from the start and after a live switch of the language (the options stood
+    // left to right while the thumb went right to left).
+    void aChoosersThumbLiesOnTheChosenOptionRightToLeft_data() {
+        QTest::addColumn<bool>("fromTheStart");
+        QTest::newRow("from the start") << true;
+        QTest::newRow("live") << false;
+    }
+    void aChoosersThumbLiesOnTheChosenOptionRightToLeft() {
+        QFETCH(bool, fromTheStart);
+        Shell shell(dir.path(), {});
+        QQuickWindow *window = showChooser(shell, fromTheStart);
+        QVERIFY(window);
+        Chooser c(window);
+        const auto check = [&](bool rtl) {
+            QTRY_COMPARE(c.box(c.options.at(0)).x() > c.box(c.options.at(2)).x(), rtl);
+            checkChooser(c, rtl ? Qt::Key_Left : Qt::Key_Right, rtl ? Qt::Key_Right : Qt::Key_Left);
+        };
+        check(fromTheStart);
+        if (QTest::currentTestFailed())
+            return;
+        window->setProperty("rtl", !fromTheStart);
+        check(!fromTheStart);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aLongHeroTitleWrapsWhereTheHostAllowsIt() {
         Shell shell(dir.filePath("heroTitle"), "tokyo-night");
         QQuickWindow *window = show(shell, R"(import QtQuick

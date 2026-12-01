@@ -105,10 +105,9 @@ Item {
                 color: Qt.rgba(1, 1, 1, seg.pm.thumbShine)
             }
         }
-        Row {
+        Row { // a mirrored window mirrors it: a layoutDirection of its own would turn it back
             x: seg.pad
             y: (parent.height - seg.optionHeight) / 2
-            layoutDirection: seg.mirrored ? Qt.RightToLeft : Qt.LeftToRight
             Repeater {
                 model: seg.options
                 delegate: Item {
