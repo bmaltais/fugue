@@ -10,6 +10,7 @@
 
 #include "cli/args.h"
 #include "cli/commands.h"
+#include "cli/run_text.h"
 #include "engine/sandbox.h"
 #include "engine/queue.h"
 #include "engine/json.h"
@@ -31,6 +32,13 @@ void writeLine(const QByteArray &line) { writeOut(line + '\n'); }
 // control characters here too.
 void logLine(const QString &text) {
     const QByteArray bytes = sandbox::printable(text, true).toUtf8() + '\n';
+    std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stderr);
+    std::fflush(stderr);
+}
+
+// A model's words as they come (cli/run_text.h), with nothing in them that could drive a terminal.
+void writeWords(const QString &text) {
+    const QByteArray bytes = sandbox::printable(text, true).toUtf8();
     std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stderr);
     std::fflush(stderr);
 }
@@ -181,6 +189,7 @@ int run(int argc, char **argv, const Hooks &hooks) {
         hooks.addKernels(context.kernels);
     context.line = writeLine;
     context.log = logLine;
+    context.words = writeWords;
 
     const Reply reply = execute(*command, context);
     if (reply.streamed)
@@ -195,7 +204,7 @@ int run(int argc, char **argv, const Hooks &hooks) {
         QJsonObject envelope = okEnvelope(reply.data);
         if (!reply.errors.isEmpty())
             envelope.insert("warnings", toJson(reply.errors));
-        writeLine(compactJson(envelope));
+        writeLine(terminalSafe(compactJson(envelope)));
     } else if (!reply.text.isEmpty()) {
         writeLine(reply.text.toUtf8());
     }

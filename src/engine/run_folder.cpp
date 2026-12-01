@@ -216,6 +216,7 @@ QJsonObject RunFolder::finish(RunStatus status, const Errors &errors, const QDat
         if (lock >= 0)
             ::close(lock);
     });
+    QFile::remove(livePath()); // what was written of an answer is nothing once the run is over
     const QList<QJsonObject> written = events();
     for (auto it = written.crbegin(); it != written.crend(); ++it)
         if (it->value("event").toString() == QLatin1String("run.done"))
@@ -255,6 +256,44 @@ bool RunFolder::appendEvent(const QJsonObject &event) const {
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Unbuffered))
         return false;
     return file.write(bytes) == bytes.size();
+}
+
+QString RunFolder::livePath() const { return m_path + QStringLiteral("/live.jsonl"); }
+
+bool RunFolder::appendLive(const QJsonObject &event) const {
+    QJsonObject line = event;
+    line.insert("run", m_id);
+    line.insert("time", isoTime(utcNow()));
+    QMutexLocker lock(&eventsMutex());
+    // Made for this user alone: it is words that may never become a result.
+    const int fd = ::open(QFile::encodeName(livePath()).constData(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return false;
+    QFile file;
+    if (!file.open(fd, QIODevice::WriteOnly | QIODevice::Append | QIODevice::Unbuffered, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return false;
+    }
+    if (file.size() > kMaxLive)
+        return false;
+    const QByteArray bytes = compactJson(line) + '\n';
+    return file.write(bytes) == bytes.size();
+}
+
+QList<QJsonObject> RunFolder::live(qint64 *offset) const {
+    QList<QJsonObject> events;
+    QFile file(livePath());
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(*offset))
+        return events;
+    const QByteArray bytes = file.read(kMaxLive);
+    const qsizetype end = bytes.lastIndexOf('\n'); // a line still being written is read next time
+    if (end < 0)
+        return events;
+    *offset += end + 1;
+    for (const QByteArray &line : bytes.first(end).split('\n'))
+        if (const QJsonDocument document = QJsonDocument::fromJson(line); document.isObject())
+            events.append(document.object());
+    return events;
 }
 
 QList<QJsonObject> RunFolder::events() const {

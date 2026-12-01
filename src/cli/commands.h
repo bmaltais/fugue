@@ -45,6 +45,7 @@ struct Context {
     bool json = false; // --json: a notice that would go to stderr is an event on stdout instead
     void (*line)(const QByteArray &) = nullptr; // one stdout line, flushed
     void (*log)(const QString &) = nullptr;     // one stderr diagnostic
+    void (*words)(const QString &) = nullptr;   // words as they come, to stderr, with no line end of their own
 };
 
 // Runs the command with its handler from the table; a command of a later milestone

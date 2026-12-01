@@ -532,6 +532,24 @@ private slots:
         QVERIFY(queued().isEmpty());
     }
 
+    // A worker that starts long after its run was queued (a machine asleep, or busy) is the run's worker all the same: it says so
+    // before it ends the runs whose worker never came.
+    void aWorkerThatStartsLateDoesNotEndItsOwnRun() {
+        const QString id = newRunId();
+        fabricateRun(id, "queued", "5", 0); // no pid yet
+        QFile entry(queueDir() + "/5-00000000000001-" + id);
+        QVERIFY(entry.open(QIODevice::ReadWrite));
+        QVERIFY(entry.setFileTime(QDateTime::currentDateTime().addSecs(-120), QFileDevice::FileModificationTime));
+        entry.close();
+        fugue({"__worker", id});
+        // It ends for what it is (there is no graph in the folder), not as gone.
+        const auto folder = RunFolder::open(runsRoot(), id);
+        const QJsonObject done = folder->events().isEmpty() ? QJsonObject() : folder->events().last();
+        QCOMPARE(done.value("event").toString(), QStringLiteral("run.done"));
+        const QByteArray errors = QJsonDocument(done.value("errors").toArray()).toJson();
+        QVERIFY2(!errors.contains("worker is gone"), errors.constData());
+    }
+
     // A process id proves nothing: the dead worker's may belong to someone else by now.
     void aWaitingEntryWhoseWorkersPidWasReusedDoesNotBlockTheQueue() {
         const QString dead = "20260101-000000-000-gone";

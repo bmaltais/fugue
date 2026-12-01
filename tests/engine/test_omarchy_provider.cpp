@@ -1118,6 +1118,33 @@ private slots:
         QCOMPARE(await<JobStatus>([&](auto reply) { provider->status(id, reply); }).value().state, QStringLiteral("cancelled"));
     }
 
+    // The answer so far is in the status as it comes (#837), and a cancel in the middle closes the request: the server sees it at once.
+    void aTextJobsAnswerGrowsInItsStatusAndCancelEndsTheStream() {
+        Fixture fixture;
+        fixture.server.on("GET", "/v1/models", [](const HttpRequest &request) { return modelsList(request, kQwen); });
+        fixture.server.on("POST", "/v1/chat/completions", [](const HttpRequest &) {
+            HttpResponse open{200, {}, "text/event-stream"};
+            open.stream = true;
+            return open;
+        });
+        fixture.writeStatus(QJsonObject{{kQwen, row(kQwen, "text", "active", fixture.endpoint())}});
+        auto provider = fixture.provider();
+        QString text;
+        connect(provider.get(), &Provider::statusChanged, this, [&text](const QString &, const JobStatus &status) { text = status.text; });
+        const QString id = await<QString>([&](auto reply) { provider->submit(fixture.request("text.generate", {{"prompt", "fox"}}), reply); }).value();
+        QTRY_COMPARE(fixture.server.openStreams(), 1);
+        const QByteArray pieces = streamed({"A red ", "fox"});
+        const qsizetype first = pieces.indexOf("fox");
+        fixture.server.push(pieces.left(first)); // cut inside a line
+        QTRY_COMPARE(text, QStringLiteral("A red "));
+        fixture.server.push(pieces.mid(first, 40));
+        fixture.server.push(pieces.mid(first + 40, pieces.indexOf("\n\n", first) + 2 - first - 40));
+        QTRY_COMPARE(text, QStringLiteral("A red fox"));
+        QCOMPARE(await<QString>([&](auto reply) { provider->cancel(id, reply); }).value(), QStringLiteral("cancelled"));
+        QTRY_COMPARE(fixture.server.openStreams(), 0);
+        QVERIFY(text.isEmpty()); // a job that ended has no text in progress
+    }
+
     // The node says what the picture is (MediaHandle::format, from its bytes); the name may not.
     void aTextJobsImageTypeIsTheOneTheNodeSays() {
         Fixture fixture;

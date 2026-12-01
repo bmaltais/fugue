@@ -135,7 +135,7 @@ QVariantList graph() {
     return {
         submenu(QT_TRANSLATE_NOOP("Menu", "&View"),
                 {command("view.toggle-app"), separator(), command("view.fit"), command("view.zoom-in"), command("view.zoom-out"), separator(),
-                 command("view.toggle-links"), pictureMenu()}),
+                 command("view.toggle-links"), pictureMenu(), separator(), command("port.jump"), command("port.back")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Select"), {command("edit.select-all")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Add"), {command("node.search"), command("edit.paste-connected")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Node"),
@@ -218,7 +218,7 @@ QVariantList tab() {
 // Right-click on empty canvas: what adds to it, then the view.
 QVariantList canvas() {
     return {command("node.search"), command("edit.paste"), command("edit.paste-connected"), separator(),
-            command("edit.select-all"), command("view.fit"), command("view.toggle-links"),
+            command("edit.select-all"), command("view.fit"), command("view.toggle-links"), ifOn("port.back"),
             barsMenu(), separator(),
             command("frame.make"), command("group.make"), ifOn("group.leave"), ifOn("group.interface"),
             ifOn("group.save-to-library")};
@@ -226,7 +226,7 @@ QVariantList canvas() {
 
 // Right-click on a node: it is selected first, so each command acts on the selection.
 QVariantList node() {
-    return {ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), separator(), command("node.bypass"),
+    return {ifOn("port.go-source"), ifOn("port.go-target"), ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), separator(), command("node.bypass"),
             command("node.mute"), command("node.collapse"), command("node.pin"), ifOn("node.picture-show"), ifOn("node.picture-hide"),
             ifOn("node.picture-default"), colors(), ifOn("node.tidy"), align(true), distribute(true), separator(),
             ifOn("node.open-image"), ifOn("node.copy-image"), ifOn("node.save-image"), ifOn("compare.copy-a"), ifOn("compare.copy-b"),

@@ -125,7 +125,8 @@ FocusScope {
             hoverCorner = c
         const p = (tier <= 1 || inLens(px, py)) && (gesture === "" || gesture === "link")
             ? model.portAt(w.x, w.y, Math.max(8, 10 / scaleAt(px, py))) : ({})
-        if (p.node !== hoverPort.node || p.port !== hoverPort.port || p.output !== hoverPort.output)
+        // The item too: the sockets of a list input's rows (a wire ends on each) are ports of their own.
+        if (p.node !== hoverPort.node || p.port !== hoverPort.port || p.output !== hoverPort.output || p.item !== hoverPort.item)
             hoverPort = p
         const it = tier === 0 && gesture === "" && n !== "" ? model.listItemAt(w.x, w.y) : ({})
         const onItem = it.item !== undefined && it.item >= 0 && it.item < it.count
@@ -298,7 +299,17 @@ FocusScope {
     }
     HoverHandler {
         id: hover
-        onPointChanged: if (canvas.gesture === "") canvas.updateHover(point.position.x, point.position.y)
+        // The scene sends the pointer's place again when the view moves under it: only a place that differs is the person's move
+        // (a jump along a link moves the view, and the port that lands under the pointer is not one the person pointed at).
+        property point lastPlace: Qt.point(-1, -1)
+        onPointChanged: {
+            if (point.position !== lastPlace) {
+                lastPlace = point.position
+                canvas.model.jumps.pointerMoved()
+            }
+            if (canvas.gesture === "")
+                canvas.updateHover(point.position.x, point.position.y)
+        }
         onHoveredChanged: if (!hovered) canvas.clearHover()
     }
     // A paste lands at the pointer, wherever the view has moved since it stopped.
@@ -1136,13 +1147,16 @@ FocusScope {
                 id: row
                 required property string liveFrame
                 required property real liveAspect
+                required property string liveText
+                required property string liveStage
+                required property string runState
                 required property real posX
                 required property real posY
                 required property real nodeWidth
                 required property real nodeHeight
                 property var overlay: null
                 function open() {
-                    if (liveFrame === "" || overlay)
+                    if ((liveFrame === "" && liveText === "" && liveStage === "") || overlay)
                         return
                     overlay = liveFrameComponent.createObject(world, {source: row})
                     overlay.gone.connect(() => {
@@ -1153,6 +1167,8 @@ FocusScope {
                     })
                 }
                 onLiveFrameChanged: open()
+                onLiveTextChanged: open()
+                onLiveStageChanged: open()
                 Component.onCompleted: open()
                 Component.onDestruction: if (overlay) overlay.destroy()
             }
@@ -1682,6 +1698,51 @@ FocusScope {
             const at = world.mapToItem(canvas, rect.x, rect.y + rect.height)
             canvas.openRunOn(ids, anchorProbe.at(at.x, at.y))
         }
+    }
+    // Jumping along a link (#838): the keys act on the port under the pointer, or on the pointed list row, as the model reads them.
+    Binding {
+        target: canvas.model.jumps
+        property: "hovered"
+        value: canvas.hoverPort.node !== undefined ? canvas.hoverPort
+               : canvas.hoverItem.node !== undefined ? ({node: canvas.hoverItem.node, port: canvas.hoverItem.port, output: false, item: canvas.hoverItem.item})
+               : ({})
+    }
+    // Several places to go from a port ("Go to target" on an output with several links): a list of the node and the input, which
+    // says where each runs when they do not all run in one place (Places per node).
+    WidgetMenu {
+        id: jumpMenu
+        objectName: "jumpMenu"
+        look: canvas.look
+        parent: Overlay.overlay
+        onPicked: v => {
+            canvas.model.jumps.goTo(v)
+            canvas.forceActiveFocus()
+        }
+        onClosed: canvas.forceActiveFocus()
+    }
+    function openJumpChoice(destinations, node, pin) {
+        const pins = new Set([pin])
+        for (const d of destinations)
+            pins.add(d.pin)
+        const places = pins.size > 1 && App.runOn !== null
+        jumpMenu.entries = destinations.map(d => ({
+            text: d.text,
+            value: d,
+            detail: [d.detail, places ? App.runOn.targetText(d.pin) : ""].filter(s => s !== "").join(" \u00b7 ")
+        }))
+        const rect = canvas.model.nodeRect(node)
+        const at = world.mapToItem(canvas, rect.x, rect.y + rect.height)
+        const anchor = anchorProbe.at(at.x, at.y)
+        const on = anchor.mapToItem(Overlay.overlay, 0, anchor.height)
+        jumpMenu.wantX = on.x
+        jumpMenu.wantY = on.y
+        jumpMenu.anchorHeight = anchor.height
+        jumpMenu.anchorWidth = 0
+        jumpMenu.open()
+    }
+    Connections {
+        target: canvas.model.jumps
+        function onChoiceAsked(destinations, node, pin) { canvas.openJumpChoice(destinations, node, pin) }
     }
     // A point as an item, for a menu opened from a key (it is placed under the node's card).
     Item {

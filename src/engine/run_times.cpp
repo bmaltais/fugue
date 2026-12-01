@@ -80,13 +80,18 @@ void RunTimes::recordAll(const QList<QPair<QString, double>> &samples) {
     m_readSize = info.exists() ? info.size() : -1;
 }
 
-std::optional<double> RunTimes::expected(const QString &key) const {
+QList<double> RunTimes::kept(const QString &key) const {
     const QMutexLocker lock(&m_mutex);
     const QJsonArray found = read().value(QStringLiteral("keys")).toObject().value(key).toObject().value(QStringLiteral("seconds")).toArray();
     QList<double> times;
     for (const QJsonValue &value : found)
         if (value.isDouble() && value.toDouble() >= 0)
             times << value.toDouble();
+    return times;
+}
+
+std::optional<double> RunTimes::expected(const QString &key) const {
+    QList<double> times = kept(key);
     if (times.isEmpty())
         return std::nullopt;
     std::sort(times.begin(), times.end());
@@ -191,6 +196,47 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
         .join(QLatin1Char('|'));
 }
 
+namespace {
+
+// `|` parts a key's fields: one in a name is escaped (and so is the escape), so `p|q`, `m` and `p`, `q|m` are two keys.
+QString escaped(QString name) { return name.replace(QLatin1Char('\\'), QLatin1String("\\\\")).replace(QLatin1Char('|'), QLatin1String("\\|")); }
+
+// A name comes from a server, as long as it likes.
+QString textKey(const QStringList &fields) {
+    const QString key = fields.join(QLatin1Char('|'));
+    return key.toUtf8().size() > 1024 ? QString() : key;
+}
+
+} // namespace
+
+QString textRateKey(const QString &place, const QString &model) { return textKey({QStringLiteral("text.rate"), escaped(place), escaped(model)}); }
+QString textThinkingKey(const QString &place, const QString &model, bool thinking) {
+    return textKey({QStringLiteral("text.thinking"), escaped(place), escaped(model), thinking ? QStringLiteral("on") : QStringLiteral("off")});
+}
+QString textTokensKey(const QString &type) { return textKey({QStringLiteral("text.tokens"), type}); }
+
+namespace {
+
+// What one item of a node is expected to take: the median of its own times, else, for a text node, what its type writes at its model's speed.
+std::optional<double> expectedOf(const CompiledGraph &graph, const QString &path, const Registry &registry, const NodeRoute &route, const RunTimes &times) {
+    if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, route.instance)))
+        return took;
+    const auto node = graph.nodes.constFind(path);
+    const NodeType *type = node == graph.nodes.cend() ? nullptr : registry.nodeType(node->type);
+    if (!type || route.model.isEmpty() || !type->capabilities.toArray().contains(QStringLiteral("text.generate")))
+        return std::nullopt;
+    const std::optional<double> rate = times.expected(textRateKey(route.instance, route.model));
+    std::optional<double> tokens = times.expected(textTokensKey(node->type));
+    if (!rate || *rate <= 0 || !tokens)
+        return std::nullopt;
+    const InputValue longest = node->inputs.value(QStringLiteral("max_tokens"));
+    if (longest.kind() == InputValue::Kind::Literal && longest.literal().toDouble() > 0)
+        tokens = std::min(*tokens, longest.literal().toDouble());
+    return *tokens / *rate;
+}
+
+} // namespace
+
 QJsonObject RunTimeEstimate::toJson() const {
     QJsonObject each;
     for (auto it = perNode.cbegin(); it != perNode.cend(); ++it)
@@ -285,7 +331,7 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         if (state != NodeState::Stale)
             continue;
         ++estimate.nodes;
-        const std::optional<double> expected = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance));
+        const std::optional<double> expected = expectedOf(graph, path, registry, check.routes.value(path), times);
         if (!expected) {
             estimate.unknown << path;
             continue;

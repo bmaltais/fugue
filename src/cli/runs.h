@@ -63,6 +63,9 @@ Reply runWorker(const Command &command, Context &context);
 // (Queue::discardDead) and each of their runs gets its status, `ended` and run.done.
 // `lock` is the engine lock, held or not; it is left as it was.
 void endDeadRuns(const Context &context, Lock &lock);
+// Removes what killed processes left of answers being written (RunFolder::livePath): ends their dead runs, and removes the live.jsonl of
+// every run that is not in the queue. Called when a window or a run's worker starts.
+void sweepLive(const Context &context);
 
 // Writes events as JSON lines as they arrive until run.done; returns its status. With `sayWaiting` (`fugue run --wait`,
 // not `runs events --follow`) it says once, after about a second, that the run waits for another (#625).
