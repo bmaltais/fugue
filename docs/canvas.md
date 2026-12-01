@@ -325,6 +325,8 @@ an eye:
 
 ## Tools, masks and Quick Mask
 
+A transparent canvas shows a **checkerboard** under the canvas's own rectangle in the Canvas view, so its transparency and its edge can be seen (Photoshop's transparency grid). The squares keep one size on screen (8 px, `CheckerItem`: Photoshop and GIMP do the same) whatever the zoom and move with the pan; it is under every layer and is only drawn, never part of an export, a thumbnail or the picture the picker samples. An opaque canvas covers it. Choosing a tool with the pointer gives the focus back from the task bar's words field to the canvas, so Ctrl+Z undoes on the canvas and the words stay.
+
 The Canvas view has a narrow column of tools at the left of the picture, with Photoshop's keys (they work while the
 pointer is over the view; over the Layers panel the panel's own keys win). The tooltip of each says its key:
 

@@ -2129,3 +2129,19 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - New: while a press made on a popup (or with a modal popup open) is delivered, the handlers behind the front popup do not see it. A right-click's context menu event likewise (a text field behind the Canvas view opened its Cut, Copy, Paste menu). A gesture begun before the popup opened ends as before; a press outside a popup that is not modal, a tooltip, focus and Escape are unchanged. `WithinBounds` (2026-11-26) is still the rule between controls of one surface.
 - Also: a layer's name field gives the focus up when it closes (Escape, or the window losing the keyboard); hidden, it ate every key, so Escape no longer closed the Canvas view.
 - Why: the rule of 2026-11-26 was kept handler by handler, and could not hold for rows that share their press with a reorder, nor for drags.
+
+### 2026-12-01 Canvas view: a checkerboard under a transparent canvas (owner's request; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: none new. `src/canvas/checker_item.{h,cpp}` (`CheckerItem`, input `cell`, `light`, `dark`, `originX`, `originY`), used by `CompareView.qml` (`checker`, on in the Canvas view), the New canvas preview and the layer thumbnails.
+- Old: a transparent canvas showed the plain dark well: no sign of transparency, no edge.
+- New: 8 px squares under the canvas's rectangle, light and dark in the two themes; the edge reads against the well.
+- Why constant on screen and not canvas-sized: Photoshop and GIMP keep the grid at one size when zooming, so it never becomes a coarse pattern or a haze; it follows the pan so it reads as the canvas's own ground. One painted item cut to the view, so zooming far in never makes a big texture (a Grid of items did, in the old copies).
+- Rules met: Tokens (the well and hairline colors for the dialogs' preview), Stable layout (nothing moves), Contrast (squares against the well in both themes).
+- Not checked by a person: the look on a real display (software grabs).
+
+### 2026-12-01 Canvas view: a tool picked by the pointer takes the focus from the words field (owner's request)
+
+- Control: the tool strip (`canvasViewTool-*`) and the task bar's words field.
+- Old: with the field focused, a click on a tool left the focus in it, so Ctrl+Z edited the words instead of undoing on the canvas.
+- New: the pointer's choice of a tool moves the focus to the canvas (as a press on the picture already did); the words stay in the field. Typing, Tab order, Enter, Escape, Up and Down history and the keys that choose a tool are as before.
+- Rules met: Keyboard (the focus follows the thing just used), Predictable undo.

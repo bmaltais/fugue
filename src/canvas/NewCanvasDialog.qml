@@ -213,20 +213,12 @@ Question {
                          : backend.background === "white" ? "#ffffff"
                          : backend.background === "black" ? "#000000" : backend.colour
                     clip: true
-                    Grid {
+                    CheckerItem {
                         visible: preview.transparent
                         anchors.fill: parent
-                        columns: Math.ceil(parent.width / (2 * root.look.unit))
-                        Repeater {
-                            model: preview.transparent ? Math.ceil(parent.width / (2 * root.look.unit)) * Math.ceil(parent.height / (2 * root.look.unit)) : 0
-                            Rectangle {
-                                required property int index
-                                width: 2 * root.look.unit
-                                height: width
-                                color: (index % Math.ceil(parent.width / (2 * root.look.unit)) + Math.floor(index / Math.ceil(parent.width / (2 * root.look.unit)))) % 2 === 0
-                                       ? root.look.hairline : root.look.well
-                            }
-                        }
+                        cell: 2 * root.look.unit
+                        light: root.look.hairline
+                        dark: root.look.well
                     }
                 }
             }

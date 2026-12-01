@@ -54,6 +54,7 @@
 #include "canvas/canvas_history.h"
 #include "canvas/mask_layer.h"
 #include "canvas/selection_ants.h" // registers SelectionAnts for QML (the type registration finds a type through a header it includes)
+#include "canvas/checker_item.h" // registers CheckerItem for QML (the Canvas view's transparency squares; same reason)
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_layer_tree.h"
 #include "engine/canvas_transform.h"

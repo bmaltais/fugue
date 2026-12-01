@@ -61,6 +61,10 @@ Item {
     property bool showSize: true   // the size notice when the sizes agree (the Canvas view says it in its status line); a mismatch is always said
     property int wheelModifiers: Qt.NoModifier // held to zoom with the wheel (the node's face asks for Alt)
     property color background: look.well
+    // A checkerboard under the picture's own rectangle, in the single mode (Photoshop's transparency grid, #238): where the
+    // picture has transparency it shows, and the edge of the picture can be seen. Squares of constant size on screen; it
+    // follows pan and zoom, is under every layer and is not part of any picture written (CheckerItem draws only what is in view).
+    property bool checker: false
     // A rounded frame (the Compact node card, #476): the corners are cut in `cornerColor`, the colour behind the view. 0: square, as
     // the large views. On the software renderer, which has no shaders, the corners stay square.
     property real cornerRadius: 0
@@ -176,6 +180,27 @@ Item {
         clip: true
 
         Rectangle { anchors.fill: parent; color: view.background }
+        // The picture's rectangle, shrunk to whole pixels (so an opaque picture's soft edge never lets a square through), and cut
+        // to the view: the item is never larger than the view, whatever the zoom.
+        CheckerItem {
+            id: checkerboard
+            objectName: "viewChecker"
+            readonly property real boxLeft: Math.max(0, Math.ceil(view.imageX))
+            readonly property real boxTop: Math.max(0, Math.ceil(view.imageY))
+            readonly property real boxRight: Math.min(view.width, Math.floor(view.imageX + view.aw * view.imageScale))
+            readonly property real boxBottom: Math.min(view.height, Math.floor(view.imageY + view.ah * view.imageScale))
+            visible: view.checker && view.single && boxRight > boxLeft && boxBottom > boxTop
+            enabled: false
+            x: boxLeft
+            y: boxTop
+            width: Math.max(0, boxRight - boxLeft)
+            height: Math.max(0, boxBottom - boxTop)
+            cell: 2 * view.look.unit
+            light: view.look.light ? "#ffffff" : "#5c5c5c"
+            dark: view.look.light ? "#d8d8d8" : "#454545"
+            originX: view.imageX - boxLeft
+            originY: view.imageY - boxTop
+        }
         ShaderEffect {
             objectName: "viewCorners"
             z: 10

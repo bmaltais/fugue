@@ -196,6 +196,7 @@ A value cut short shows whole in its row's tooltip; a long text shows 12 lines o
 | Size | width = node width − 3u; height from the image's aspect, clamped to 0.5 to 1 × width: a tall picture is letterboxed (`PreserveAspectFit`), so a result never grows a node past a square slot and over its neighbours (#163) |
 | Corner | `max(0, r − 6)`, so square on square themes and concentric on round ones |
 | Fit | `Image.PreserveAspectFit` on `well`; a 16 px checkerboard of `well`/`hairline` under images with alpha |
+| Canvas view transparency | `CheckerItem` (one painted item, the squares of 2u = 8 px, constant on screen, cut to the view) under the canvas's own rectangle, in `#ffffff`/`#d8d8d8` on light themes and `#5c5c5c`/`#454545` on dark; the New canvas preview and the layer thumbnails draw the same item |
 | Outline | 1 px inside, white at 10% on dark themes, black at 10% on light (never a tinted color) |
 | Info chip | bottom left, 1.5u in: `1024 × 1024`, caption size, white on black at 60% (it sits on the image, not the theme) |
 | Loading | `asynchronous: true`, `sourceSize.width = min(512, 2 × displayed width)`, `mipmap: true`, `cache: false` |

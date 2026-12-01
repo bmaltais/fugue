@@ -378,6 +378,37 @@ private slots:
         QCOMPARE(asked.size(), 1);
     }
 
+    // The words field has the focus and a tool is picked by the pointer: the canvas gets the focus back, so Ctrl+Z takes the selection back
+    // and the words stay as they were (the field used to keep the focus, and Ctrl+Z edited the words). A press on the picture does the same.
+    void aToolPickedByPointerLeavesTheWordsFieldForTheCanvas() {
+        Rig r;
+        r.addTemplate("select-subject", selectByModel("Select subject", false));
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app);
+        QTRY_VERIFY(taskBar(r.app));
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_COMPARE(r.jobs().size(), 1);
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!selectionOf(r.app)->isEmpty());
+        QTRY_VERIFY(find(r.app.window, "canvasViewAnts")->property("outlined").toBool());
+        typePrompt(r.app, "the cat");
+        click(r.app, "canvasViewTool-hand");
+        QTRY_COMPARE(view(r.app)->property("tool").toString(), QStringLiteral("hand"));
+        QVERIFY(!find(r.app.window, "canvasTaskPrompt")->hasActiveFocus());
+        QTRY_VERIFY(find(r.app.window, "canvasViewViewer")->hasActiveFocus());
+        QTest::keyClick(r.app.window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(selectionOf(r.app)->isEmpty());
+        QCOMPARE(textOf(r.app.window, "canvasTaskPrompt"), QStringLiteral("the cat"));
+        // A press on the picture, with the focus back in the field.
+        click(r.app, "canvasTaskPrompt");
+        QTRY_VERIFY(find(r.app.window, "canvasTaskPrompt")->hasActiveFocus());
+        click(r.app, "canvasViewViewer");
+        QTRY_VERIFY(!find(r.app.window, "canvasTaskPrompt")->hasActiveFocus());
+        QCOMPARE(textOf(r.app.window, "canvasTaskPrompt"), QStringLiteral("the cat"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // Select > Select subject… (#238): the run, the marching ants, Ctrl+Z back to the area that was drawn, and the chosen action left as it was.
     // Select by words…: the field takes the words and every key with them, nothing typed is refused, and the bar keeps the mode.
     void selectingFromTheMenuEndsInAntsAndCtrlZBringsTheAreaBack() {

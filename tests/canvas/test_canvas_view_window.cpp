@@ -360,6 +360,30 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A transparent canvas shows its edge: the checkerboard is under exactly the canvas's rectangle, never larger than the view
+    // (zoomed far in too), and the pan moves it with the picture.
+    void aCheckerboardIsUnderTheCanvasRectangleAndStaysInTheView() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        QObject *viewer = view(app)->property("viewer").value<QObject *>();
+        QQuickItem *picture = find(app.window, "canvasViewViewer");
+        QTRY_VERIFY(picture->width() > 100);
+        QQuickItem *checker = find(app.window, "viewChecker");
+        QTRY_VERIFY(checker);
+        const qreal k = viewer->property("imageScale").toReal();
+        QVERIFY(k > 0);
+        QVERIFY(qAbs(checker->width() - 512 * k) <= 2);
+        QVERIFY(qAbs(checker->height() - 512 * k) <= 2);
+        QVERIFY(qAbs(checker->x() - viewer->property("imageX").toReal()) <= 1);
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(picture)); // focus the view
+        for (int i = 0; i < 6; ++i)
+            QTest::keyClick(app.window, Qt::Key_Plus);
+        QTRY_VERIFY(viewer->property("zoom").toReal() > 3);
+        QTRY_VERIFY(checker->width() <= picture->width() && checker->height() <= picture->height());
+        QVERIFY(checker->width() > 0);
+    }
+
     void theKeysZoomAndTheDragPans() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());

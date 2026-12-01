@@ -423,19 +423,12 @@ Rectangle {
                         color: "#808080"
                         border.width: 1
                         border.color: root.look.hairline
-                        Grid {
+                        CheckerItem {
                             anchors.fill: parent
                             anchors.margins: 1
-                            columns: 4
-                            Repeater {
-                                model: 16
-                                delegate: Rectangle {
-                                    required property int index
-                                    width: (6 * root.u - 2) / 4
-                                    height: width
-                                    color: (index + Math.floor(index / 4)) % 2 === 0 ? "#9a9a9a" : "#6a6a6a"
-                                }
-                            }
+                            cell: (6 * root.u - 2) / 4
+                            light: "#9a9a9a"
+                            dark: "#6a6a6a"
                         }
                         Image {
                             anchors.fill: parent

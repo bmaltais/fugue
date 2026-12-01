@@ -1395,7 +1395,8 @@ Item {
         model: maskTools
         prefix: "canvasView"
         tone: "sea"
-        onPicked: tool => root.setTool(tool)
+        // A tool chosen by the pointer takes the focus back from a text field (the task bar's words): Ctrl+Z then undoes on the canvas, not in the words.
+        onPicked: tool => { root.setTool(tool); pictureView.forceActiveFocus() }
         ViewButton {
             objectName: "canvasViewQuickMask"
             look: root.look
@@ -1414,6 +1415,7 @@ Item {
         id: pictureView
         objectName: "canvasViewViewer"
         look: root.look
+        checker: true // a transparent canvas shows its transparency and its edge
         LayoutMirroring.enabled: false
         LayoutMirroring.childrenInherit: true
         readonly property real startReserve: (toolStrip.visible ? toolStrip.width + 2 * root.u : 0) + (historyPanel.visible ? historyPanel.width + 2 * root.u : 0)
