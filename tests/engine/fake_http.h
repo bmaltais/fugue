@@ -36,8 +36,6 @@ struct HttpResponse {
     // Never answered: the connection stays open with nothing sent, as a server that is still
     // working on the request.
     bool hold = false;
-    // The connection is closed with nothing sent, as when it breaks on the way.
-    bool drop = false;
     // Sends the headers (Content-Length of the whole body) and only this many bytes of the body,
     // then drops the connection: a break in the middle of a download. -1: the whole body.
     qsizetype cutAfter = -1;
@@ -45,6 +43,8 @@ struct HttpResponse {
     QList<QByteArray> headers{};
     // An answer that goes on: the headers (with no length) and `body`, and the connection stays open for push() until endStreams().
     bool stream = false;
+    // The connection is closed with nothing sent, as when it breaks on the way. (Last: responses are written by position.)
+    bool drop = false;
 };
 
 class FakeHttpServer {
