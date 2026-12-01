@@ -56,6 +56,7 @@ QStringList sendsOf(const NodeType &type, const CompiledNode &node);
 struct NodeRoute {
     QString instance;
     QStringList sends;
+    QString model = {}; // the served model's name, when it was chosen by one
 };
 
 // One off-machine instance a run would use, and what would be sent there.

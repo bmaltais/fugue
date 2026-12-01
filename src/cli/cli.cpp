@@ -35,6 +35,13 @@ void logLine(const QString &text) {
     std::fflush(stderr);
 }
 
+// A model's words as they come (cli/run_text.h), with nothing in them that could drive a terminal.
+void writeWords(const QString &text) {
+    const QByteArray bytes = sandbox::printable(text, true).toUtf8();
+    std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stderr);
+    std::fflush(stderr);
+}
+
 // One error as a person reads it (stderr, or stdout text without --json).
 QString humanError(const Error &error) {
     QString text = QStringLiteral("%1[%2]: %3")
@@ -181,6 +188,7 @@ int run(int argc, char **argv, const Hooks &hooks) {
         hooks.addKernels(context.kernels);
     context.line = writeLine;
     context.log = logLine;
+    context.words = writeWords;
 
     const Reply reply = execute(*command, context);
     if (reply.streamed)

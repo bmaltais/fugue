@@ -7,6 +7,7 @@
 // provider state.
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSize>
@@ -76,19 +77,36 @@ QByteArray multipartBody(const QList<FormPart> &parts, QByteArray *boundary);
 // A streamed chat answer (server-sent events): feed it the bytes as they arrive.
 class ChatStream {
 public:
-    // Reads the whole lines so far (the last line too when `atEnd`). Returns false when the server
-    // sent an error event; `error` then says it.
+    // Reads the whole lines so far (the last line too when `atEnd`), so a character cut in two by the network is whole again
+    // before it is read. Returns false when the server sent an error event, or more than Fugue reads (one line over kMaxLine, or
+    // the stream over kMaxBytes); `error` then says it.
     bool feed(const QByteArray &bytes, bool atEnd);
+    static constexpr qsizetype kMaxLine = 8 << 20;
+    static constexpr qint64 kMaxBytes = 64LL << 20;
+
+    // Puts the answer so far in a running job's status (JobStatus::text, reasoned, and the stage).
+    void report(JobStatus &status) const;
+    // What was measured of the writing, for JobResult::stats: `tokens` (the server's own count, else the pieces that came) and
+    // `tokens_per_second` (the server's own, else the pieces over the time they took). Empty when too little was written to tell.
+    QJsonObject stats() const;
 
     // Each `data:` line is a chunk whose delta adds to the answer. Reasoning is not part of it.
     QString text;
     int chunks = 0;
     bool finished = false; // [DONE] or a finish_reason came
+    bool reasoned = false; // reasoning came in a field of its own
     QString stage;         // "thinking" or "writing" once there is something to say
     QString error;         // the server's own words, when it sent an error event
 
 private:
     QByteArray m_unread;
+    qsizetype m_scanned = 0; // of m_unread, known to hold no line end
+    qint64 m_bytes = 0;
+    int m_pieces = 0;        // chunks that held words, reasoning included
+    QElapsedTimer m_writing; // since the first of them
+    qint64 m_wroteMs = 0;    // the last of them
+    double m_tokens = 0;     // the server's own numbers, when it says
+    double m_rate = 0;
 };
 
 // A finished sd-server image job (its whole answer): the first image written to

@@ -38,6 +38,7 @@ Item {
     readonly property bool isList: current !== null && current.items !== undefined && current.items.length >= 2
     readonly property var pick: isList ? current.items[Math.min(itemIndex, current.items.length - 1)] : current
     readonly property bool isImage: pick !== null && pick.kind === "image"
+    readonly property bool textIs: current !== null && !isList && current.kind === "text"
     property bool comparing: false
     // What the copy button puts on the clipboard: the message, then one line per detail (its hint after it); the detail that repeats the message adds only its hint to the first line.
     readonly property string errorReport: {
@@ -150,6 +151,7 @@ Item {
                 Layout.fillWidth: true
                 visible: stage.appView.busy
                 text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…")
+                    : stage.appView.liveThinking ? qsTr("Thinking…")
                     : stage.appView.progress >= 0 && stage.appView.progressItems >= 2
                       ? qsTr("Working… item %1 of %2 · %3%").arg(stage.appView.progressItem + 1).arg(stage.appView.progressItems).arg(Math.round(stage.appView.progress * 100))
                     : stage.appView.progress >= 0 ? qsTr("Working… %1%").arg(Math.round(stage.appView.progress * 100))
@@ -461,13 +463,33 @@ Item {
                     label: stage.current.text
                 }
             }
-            Text {
+            Flickable {
+                id: textResult
+                objectName: "appTextResult"
                 anchors { fill: parent; margins: 3 * stage.u }
-                visible: stage.current !== null && !stage.isList && stage.current.kind === "text"
-                text: stage.current !== null ? stage.current.text : ""
-                color: stage.look.text
-                font.pixelSize: stage.look.textSize
-                wrapMode: Text.Wrap
+                visible: stage.textIs
+                contentHeight: textWords.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: FugueScrollBar { id: textBar; look: stage.look }
+                activeFocusOnTab: visible && interactive
+                interactive: contentHeight > height
+                Keys.onUpPressed: contentY = Math.max(0, contentY - 8 * stage.u)
+                Keys.onDownPressed: contentY = Math.max(0, Math.min(contentHeight - height, contentY + 8 * stage.u))
+                TextEdit {
+                    id: textWords
+                    objectName: "appTextWords"
+                    readOnly: true
+                    selectByMouse: true // what was written is there to be copied
+                    selectionColor: stage.look.accent
+                    selectedTextColor: stage.look.accentForeground
+                    width: textResult.width - textBar.inset
+                    text: stage.textIs ? stage.current.text : ""
+                    textFormat: TextEdit.PlainText // a model's words, never markup
+                    color: stage.look.text
+                    font.pixelSize: stage.look.textSize
+                    wrapMode: TextEdit.Wrap
+                }
             }
             // A list result (#785): every item in a grid of its own; a click picks one, a double click opens it large.
             GridView {
@@ -535,10 +557,14 @@ Item {
                     }
                 }
             }
-            // The step picture of a run going, over what was there.
+            // The step picture of a run going, over what was there, or the words its text model writes (#837): those only where there
+            // is no result yet or it is a text too, so a picture stays while the next one's prompt is written.
             Rectangle {
+                id: live
                 anchors.fill: parent
-                visible: stage.appView.busy && (stage.appView.liveFrame !== "" || stage.current === null)
+                readonly property bool writes: stage.appView.liveFrame === "" && stage.appView.liveText !== ""
+                                               && (stage.current === null || stage.textIs)
+                visible: stage.appView.busy && (stage.appView.liveFrame !== "" || writes || stage.current === null)
                 color: stage.look.well
                 Image {
                     objectName: "appLiveFrame"
@@ -548,10 +574,19 @@ Item {
                     fillMode: Image.PreserveAspectFit
                     cache: false
                 }
+                LiveWords {
+                    objectName: "appLiveText"
+                    anchors { fill: parent; margins: 3 * stage.u }
+                    visible: live.writes
+                    text: live.writes ? stage.appView.liveText : ""
+                    look: stage.look
+                    pixelSize: stage.look.textSize
+                }
                 Text {
                     anchors.centerIn: parent
-                    visible: stage.appView.liveFrame === ""
-                    text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…") : qsTr("Working…")
+                    visible: stage.appView.liveFrame === "" && !live.writes
+                    text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…")
+                        : stage.appView.liveThinking ? qsTr("Thinking…") : qsTr("Working…")
                     color: stage.look.label
                     font.pixelSize: stage.look.textSize
                 }

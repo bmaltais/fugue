@@ -61,6 +61,7 @@
 #include "apps/needs_model.h"
 #include "engine/app_binding.h"
 #include "engine/document.h"
+#include "engine/live_text.h"
 #include "engine/model_use.h"
 #include "run/run_clock.h"
 
@@ -127,6 +128,10 @@ class AppView : public QObject {
     Q_PROPERTY(QVariantMap waiting READ waiting NOTIFY runChanged)
     // The newest step picture of the run going ("" when none): what a Sampler's preview gives while it works.
     Q_PROPERTY(QString liveFrame READ liveFrame NOTIFY progressChanged)
+    // The end of the answer a text node of the run is writing (#837), "" when none does, and whether its model is thinking (nothing to
+    // show of the answer yet). At most ten changes a second.
+    Q_PROPERTY(QString liveText READ liveText NOTIFY liveTextChanged)
+    Q_PROPERTY(bool liveThinking READ liveThinking NOTIFY liveTextChanged)
     // Something is shown of a finished run (results, an error) or the strip has takes, and no run of this tab goes: Clear can act.
     // Clear empties the stage and the strip; the run folders stay (History, Results), and the strip's old takes stay away after a restart.
     Q_PROPERTY(bool canClear READ canClear NOTIFY runChanged)
@@ -205,6 +210,8 @@ public:
     QVariantList shownResults() const;
     QString shownInputs() const;
     QString liveFrame() const { return m_state.value(m_tab).liveFrame; }
+    QString liveText() const { return m_state.value(m_tab).writing.newest().tail(8000); }
+    bool liveThinking() const { return m_state.value(m_tab).writing.newest().thinking; }
     QVariantMap waiting() const;
     // A click on picture `index` of the waiting Choose Images: picks it, or takes the pick back (the pick lives in this tab, for the next Continue).
     Q_INVOKABLE bool togglePick(int index);
@@ -368,6 +375,7 @@ signals:
     void usesChanged();
     void runChanged();
     void progressChanged();
+    void liveTextChanged();
     void liveChanged();
     void runsOnChanged();
 
@@ -401,6 +409,7 @@ private:
         QList<Take> takes; // newest first, at most maxTakes
         QString pinned;    // the run the person picked, or empty to follow the newest
         QString liveFrame;
+        LiveTexts writing;
         // The run ended at a Pause or Choose Images (9.10): the request that run was started with (Continue starts it again from the node),
         // what the node holds and which pictures are picked.
         struct Waiting {
@@ -468,6 +477,7 @@ private:
     static QVariantList itemsOf(const QJsonObject &event);
     static void addDetail(TabState &state, const QString &message, const QString &hint);
     void end(const QString &tab, const QString &status);
+    void clearText(TabState &state);
 
     Start m_start;
     Cancel m_cancel;
@@ -475,6 +485,7 @@ private:
     QString m_runsRoot;
     QHash<QString, QString> m_replaying; // run -> tab: a take's results being read again
     QTimer m_liveTimer;
+    QTimer m_textTimer; // liveTextChanged at most ten times a second
     const Registry *m_registry;
     QString m_tab;
     QString m_focusedImage;

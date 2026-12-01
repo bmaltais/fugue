@@ -44,6 +44,7 @@
 
 #include <memory>
 
+#include "engine/live_text.h"
 #include "canvas/widget_edit.h"
 #include "run/run_clock.h"
 #include "run/run_service.h"
@@ -329,6 +330,7 @@ private:
         QJsonObject time; // the last check's run time estimate (#603)
         QJsonObject timeAtStart; // the estimate the running run began with: what the time left counts down from
         QHash<QString, FooterSums> footer; // the last check's footer sums (footerSums), by path id of every level
+        LiveTexts writing; // the answers its text nodes are writing (#837)
     };
 
     // Path ids and the level shown: a path's card (empty when the level has none for it), and
@@ -376,6 +378,7 @@ private:
     // Whether the cloud the view holds was made from the photo it reads now; adopts the picture's id the first time it is known.
     static bool cloudMatches(NodeView &view, const Photo &now);
     void flushProgress();
+    void flushText();
     void setContext();
     void readNodes();
     void refreshInputs();
@@ -461,6 +464,8 @@ private:
     QTimer m_checkTimer;
     QSet<QString> m_countdown; // the runs whose time left counts down: plain full runs of the graph the shown estimate was checked on (#603)
     QTimer m_progressTimer;
+    QSet<QString> m_pendingText; // the levels of the nodes whose text grew since the last flush
+    QTimer m_textTimer;
     QTimer m_clockTimer; // once a second while a run of the shown tab goes: the pill's clock
     RunClock::Now m_clockNow;
     void tickClock();

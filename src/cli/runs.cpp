@@ -18,6 +18,7 @@
 
 #include "cli/compile_step.h"
 #include "cli/process.h"
+#include "cli/run_text.h"
 #include "engine/queue.h"
 #include "engine/document.h"
 #include "engine/json.h"
@@ -127,10 +128,14 @@ RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaitin
     int printed = 0;
     int settling = 0;
     int orphaned = 0;
+    RunText text(folder, context, isatty(STDOUT_FILENO) && isatty(STDERR_FILENO));
     for (int pass = 0;; ++pass) {
+        text.read();
         const QList<QJsonObject> events = folder.events();
         for (; printed < events.size(); ++printed)
-            context.line(compactJson(events.at(printed)));
+            if (text.event(events.at(printed)))
+                context.line(terminalSafe(compactJson(events.at(printed))));
+        text.show();
         for (auto it = events.crbegin(); it != events.crend(); ++it)
             if (it->value("event").toString() == "run.done")
                 return parseRunStatus(it->value("status").toString());

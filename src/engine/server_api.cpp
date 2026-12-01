@@ -7,6 +7,9 @@
 #include <QNetworkRequest>
 #include <QUuid>
 
+#include <algorithm>
+#include <cmath>
+
 namespace fugue::serverapi {
 
 // The native API's root: the endpoint without its trailing /v1. Not the URL's origin, because a
@@ -254,13 +257,19 @@ QByteArray multipartBody(const QList<FormPart> &parts, QByteArray *boundary) {
 }
 
 bool ChatStream::feed(const QByteArray &bytes, bool atEnd) {
+    m_bytes += bytes.size();
     m_unread += bytes;
     if (atEnd && !m_unread.isEmpty())
         m_unread += '\n';
+    qsizetype start = 0;
     qsizetype end;
-    while ((end = m_unread.indexOf('\n')) >= 0) {
-        const QByteArray line = m_unread.left(end).trimmed();
-        m_unread.remove(0, end + 1);
+    while ((end = m_unread.indexOf('\n', std::max(start, m_scanned))) >= 0) {
+        const QByteArray line = m_unread.mid(start, end - start).trimmed();
+        start = end + 1;
+        if (line.size() > kMaxLine) {
+            error = QStringLiteral("it sent more in one piece than Fugue reads.");
+            return false;
+        }
         if (!line.startsWith("data:"))
             continue;
         const QByteArray data = line.mid(5).trimmed();
@@ -273,20 +282,61 @@ bool ChatStream::feed(const QByteArray &bytes, bool atEnd) {
             error = serverMessage(chunk);
             return false;
         }
+        // The server's own numbers, which come with the last chunk: OpenAI's `usage` (when the server sends it unasked) and
+        // llama.cpp's `timings`.
+        const double told = chunk.value("usage").toObject().value("completion_tokens").toDouble();
+        const QJsonObject timings = chunk.value("timings").toObject();
+        if (told > 0)
+            m_tokens = told;
+        else if (timings.value("predicted_n").toDouble() > 0)
+            m_tokens = timings.value("predicted_n").toDouble();
+        if (timings.value("predicted_per_second").toDouble() > 0)
+            m_rate = timings.value("predicted_per_second").toDouble();
         const QJsonObject choice = firstObject(chunk.value("choices").toArray());
         if (choice.value("finish_reason").isString())
             finished = true;
         const QJsonObject delta = choice.value("delta").toObject();
         const QString content = delta.value("content").toString();
+        // llama.cpp, tensorfold and vLLM say `reasoning_content`; OpenRouter, Ollama and newer vLLM `reasoning`.
+        const bool thought = !delta.value("reasoning_content").toString().isEmpty() || !delta.value("reasoning").toString().isEmpty();
+        reasoned = reasoned || thought;
+        if (!content.isEmpty() || thought) {
+            if (m_pieces++ == 0)
+                m_writing.start();
+            m_wroteMs = m_writing.elapsed();
+        }
         if (!content.isEmpty()) {
             text += content;
             ++chunks;
             stage = QStringLiteral("writing");
-        } else if (!delta.value("reasoning_content").toString().isEmpty() && text.isEmpty()) {
+        } else if (thought && text.isEmpty()) {
             stage = QStringLiteral("thinking");
         }
     }
+    m_unread.remove(0, start);
+    m_scanned = m_unread.size();
+    if (m_unread.size() > kMaxLine || m_bytes > kMaxBytes) {
+        error = QStringLiteral("it sent more than Fugue reads in one answer.");
+        return false;
+    }
     return true;
+}
+
+void ChatStream::report(JobStatus &status) const {
+    if (!stage.isEmpty())
+        status.stage = stage;
+    status.reasoned = reasoned;
+    // Past the limit it stays as it was: the node shows the end of what it has, and the result holds the rest.
+    if (text.size() <= JobStatus::kMaxText)
+        status.text = text;
+}
+
+QJsonObject ChatStream::stats() const {
+    const double tokens = m_tokens > 0 ? m_tokens : m_pieces;
+    const double rate = m_rate > 0 ? m_rate : m_wroteMs >= 200 ? (m_pieces - 1) * 1000.0 / m_wroteMs : 0;
+    if (tokens < 8 || rate <= 0 || !std::isfinite(rate))
+        return {};
+    return QJsonObject{{"tokens", tokens}, {"tokens_per_second", rate}};
 }
 
 Result<JobResult> imageJobResult(const QJsonObject &answer, const JobRequest &request, const QJsonObject &model,

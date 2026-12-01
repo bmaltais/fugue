@@ -64,6 +64,12 @@ private:
 // What names one node's work, for RunTimes. `place` is the provider instance the node is routed to ("" for none).
 QString runTimeKey(const CompiledGraph &graph, const QString &path, const Registry &registry, const QString &place);
 
+// A text model's speed (tokens per second) at a place, and how many tokens a node type's answers have: kept in the same store (a key's
+// numbers, whatever they count), from each finished answer (#837). A text node with no time of its own yet is expected to take the
+// tokens its type writes (at most its Longest answer) at the speed of the model it is routed to.
+QString textRateKey(const QString &place, const QString &model);
+QString textTokensKey(const QString &type);
+
 struct RunTimeEstimate {
     double seconds = 0;   // the expected times of the nodes that would run and have a history, added (each times its items)
     int nodes = 0;        // the nodes that would run

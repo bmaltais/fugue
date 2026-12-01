@@ -28,7 +28,9 @@ before guessing a fix.
 3. `fugue validate <file> --json`. Nothing runs. Fix every error it names, then re-validate.
    `fugue workflow describe <file>` summarizes nodes, links and sinks.
 4. `fugue run <file> --wait` streams events (JSON lines) and ends with `run.done`; without `--wait`
-   it prints a run id and returns. `--set <node>.<input>=<value>` overrides one value for that run.
+   it prints a run id and returns. With `--json` a text model's answer comes as `node.text` events while it is written: add each `text` (or start
+   again with it when `reset` is true), `thinking` true means nothing to show yet; the answer itself is `node.done`'s `outputs.text`
+   (`fugue run f.fugue --wait --json | jq -rj 'select(.event=="node.text").text'`). Without `--json` the words go to stderr. `--set <node>.<input>=<value>` overrides one value for that run.
    `--to <node>` runs only up to a node.
    `--sweep <node>.<input>=v1,v2` (once or twice, with `--to <node>` and `--wait`) runs the workflow once per value and prints the path of one labelled sheet of the pictures; a cell that fails is a blank tile.
 5. `fugue runs result <run-id> --json` gives each sink's values and output file paths. Use

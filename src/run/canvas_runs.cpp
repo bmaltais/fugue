@@ -55,6 +55,9 @@ QString predictedText(const QJsonObject &sizes) {
     return {};
 }
 
+// How much of a text being written its card's overlay gets: more than it can show, and little to lay out ten times a second.
+constexpr qsizetype kLiveTextShown = 1200;
+
 QStringList levelsOf(const QString &path) {
     QStringList levels;
     const QStringList parts = path.split('/');
@@ -245,6 +248,9 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     m_progressTimer.setSingleShot(true);
     m_progressTimer.setInterval(33);
     connect(&m_progressTimer, &QTimer::timeout, this, &CanvasRuns::flushProgress);
+    m_textTimer.setSingleShot(true);
+    m_textTimer.setInterval(100); // at most ten redraws a second, whatever how many nodes write
+    connect(&m_textTimer, &QTimer::timeout, this, &CanvasRuns::flushText);
     connect(m_canvas, &CanvasModel::edited, this, [this] {
         scheduleCheck(true);
         refreshInputs();
@@ -815,6 +821,13 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         text(tr("No result yet"), 0.5, true);
     else if (info.views)
         text(tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
+    // The end of the answer a text node is writing (#837), in the same overlay as a live frame: never in the card.
+    if (const auto found = m_tabs.constFind(tab); found != m_tabs.cend() && !info.hideOverride) {
+        if (const LiveText writing = found->writing.of(node); !writing.isEmpty()) {
+            state.insert("liveText", writing.tail(kLiveTextShown));
+            state.insert("liveThinking", writing.thinking);
+        }
+    }
     if (cloudHidden) {
         for (const char *key : {"thumbnail", "thumbnailAspect", "thumbnailSize", "thumbnailInfo", "thumbnailFile"})
             state.remove(QLatin1String(key));
@@ -946,6 +959,25 @@ void CanvasRuns::flushProgress() {
     emit progressChanged();
 }
 
+void CanvasRuns::flushText() {
+    const auto found = m_tabs.constFind(m_shownTab);
+    const QSet<QString> pending = std::exchange(m_pendingText, {});
+    if (found == m_tabs.cend())
+        return;
+    for (const QString &node : pending) {
+        const QString row = rowFor(node);
+        if (row.isEmpty() || m_nodeInfo.value(node).hideOverride)
+            continue;
+        const LiveText writing = found->writing.of(node);
+        const QString text = writing.tail(kLiveTextShown);
+        m_canvas->setLiveText(row, text, writing.thinking);
+        if (auto shown = m_shown.find(node); shown != m_shown.end()) {
+            shown->insert("liveText", text);
+            shown->insert("liveThinking", writing.thinking);
+        }
+    }
+}
+
 void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
     const QString kind = event.value("event").toString();
     // A run of no tab (a canvas action's, canvas/canvas_actions.h) is not this one's to show. A late warning may come after the run ended.
@@ -992,6 +1024,17 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 }
         }
         emit changed();
+        return;
+    }
+    // The answer a text node writes (#837). What ends it (the node's end, the run's) is one of the events below, which show the node again.
+    if (kind != QLatin1String("run.done") || run == m_active) // not a queued run that was cancelled
+        runs.writing.take(event);
+    if (kind == QLatin1String("node.text")) {
+        if (tab == m_shownTab)
+            for (const QString &level : levelsOf(path))
+                m_pendingText.insert(level);
+        if (!m_pendingText.isEmpty() && !m_textTimer.isActive())
+            m_textTimer.start();
         return;
     }
     if (kind == QLatin1String("run.done")) {

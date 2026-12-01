@@ -1020,6 +1020,31 @@ private slots:
         QVERIFY(!m_view->repeatWaits());
     }
 
+    // The answer of a text node grows on the stage (#837) and ends as the result, whose words are the sink's own.
+    void aTextNodesAnswerGrowsWhileTheRunGoesAndIsTheResult() {
+        m_view->show("a", load(workflow()), {});
+        const QString run = m_view->run();
+        QSignalSpy changed(m_view.get(), &AppView::liveTextChanged);
+        m_view->onEvent(run, evt("run.started"));
+        m_view->onEvent(run, evt("node.text", {{"node", "encode"}, {"text", ""}, {"thinking", true}}));
+        QVERIFY(m_view->liveThinking());
+        for (int i = 0; i < 20; ++i)
+            m_view->onEvent(run, evt("node.text", {{"node", "encode"}, {"text", "ha "}}));
+        QVERIFY(!m_view->liveThinking());
+        QCOMPARE(m_view->liveText(), QStringLiteral("ha ").repeated(20));
+        QTRY_COMPARE(changed.count(), 1); // one redraw for the burst
+        m_view->onEvent(run, evt("node.done", {{"node", "encode"}}));
+        QVERIFY(m_view->liveText().isEmpty());
+        QCOMPARE(changed.count(), 2);
+        m_view->onEvent(run, evt("node.done", {{"node", "save"}, {"shown", QJsonObject{{"value", "<b>a red fox</b>"}}}}));
+        m_view->onEvent(run, evt("node.text", {{"node", "sample"}, {"text", "cut off"}}));
+        m_view->onEvent(run, evt("run.done", {{"status", "cancelled"}}));
+        QVERIFY(m_view->liveText().isEmpty());
+        const QVariantMap result = m_view->shownResults().first().toMap();
+        QCOMPARE(result.value("kind").toString(), QStringLiteral("text"));
+        QCOMPARE(result.value("text").toString(), QStringLiteral("<b>a red fox</b>"));
+    }
+
     void aStepPictureShowsWhileTheRunGoesAndAResultCanBeSavedAndUsedAsAnInput() {
         QTemporaryDir folder;
         QVERIFY(QDir(folder.path()).mkpath("inputs"));

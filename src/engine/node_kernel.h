@@ -244,6 +244,16 @@ public:
     // with a stand-in JobResult (engine/remote_data.h jobOutputFile). The default is no.
     virtual bool linkable() const { return false; }
 
+    // What a person sees of a job's answer while the model still writes it (JobStatus::text, spec 9.4 `node.text`): the node's `text`
+    // output as far as it is known, with what outputs() leaves out left out too, and whether the model is thinking (its thinking is
+    // never shown). Nothing: this node shows no text as it comes. It is a preview: only outputs() makes the result. Called on the
+    // scheduler's thread, at most ten times a second.
+    struct Writing {
+        QString text;
+        bool thinking = false;
+    };
+    virtual std::optional<Writing> writing(const JobRequest &request, const JobStatus &status) const;
+
     // The node ended with an error or a cancel, after request() was called: remove what the jobs
     // left in context.workDir besides results (the scheduler never removes files). Quick; called on
     // the scheduler's thread.

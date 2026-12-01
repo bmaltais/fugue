@@ -15,6 +15,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <functional>
+
 #include <vips/vips8>
 
 #include "../test_paths.h"
@@ -184,7 +186,8 @@ public:
 
     // The shipped binary with this machine as its home, waited for with the event loop running
     // so the fake server in this process can answer.
-    int fugue(const QStringList &args) const {
+    // `meanwhile` is called while it runs, with what it has written so far; `out` and `err` are the whole.
+    int fugue(const QStringList &args, const std::function<void(const QByteArray &, const QByteArray &)> &meanwhile = {}) {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         for (const char *name : {"QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "FUGUE_NODE_MANIFESTS"})
             env.remove(QString::fromLatin1(name));
@@ -200,8 +203,17 @@ public:
             return -1;
         QElapsedTimer clock;
         clock.start();
-        while (process.state() != QProcess::NotRunning && clock.elapsed() < 60000)
+        out.clear();
+        err.clear();
+        while (process.state() != QProcess::NotRunning && clock.elapsed() < 60000) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            out += process.readAllStandardOutput();
+            err += process.readAllStandardError();
+            if (meanwhile)
+                meanwhile(out, err);
+        }
+        out += process.readAllStandardOutput();
+        err += process.readAllStandardError();
         if (process.state() != QProcess::NotRunning) {
             qWarning("fugue %s: still running after 60 s, killed", qPrintable(args.join(' ')));
             process.kill();
@@ -210,12 +222,12 @@ public:
         }
         const int code = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -2;
         if (code != 0)
-            qWarning("fugue %s: %s %s", qPrintable(args.join(' ')), process.readAllStandardOutput().constData(),
-                     process.readAllStandardError().constData());
+            qWarning("fugue %s: %s %s", qPrintable(args.join(' ')), out.constData(), err.constData());
         return code;
     }
 
     FakeHttpServer server;
+    mutable QByteArray out, err;
 
 private:
     QTemporaryDir m_dir;
@@ -536,7 +548,137 @@ private slots:
         QCOMPARE(out.error().code, QStringLiteral("node_failed"));
     }
 
+    // --- shown while it is written (#837) ---
+
+    // What shows after each character of an answer, as a stream that comes one character at a time would show it.
+    static QStringList shown(Bench &bench, const QString &id, const QString &raw, bool thinking = false, bool reasoned = false,
+                             const QString &model = QStringLiteral("qwen3.5-2b")) {
+        JobRequest request;
+        request.model = handle(model);
+        request.params = QJsonObject{{"thinking", thinking}};
+        QStringList each;
+        for (qsizetype n = 1; n <= raw.size(); ++n) {
+            JobStatus status;
+            status.text = raw.left(n);
+            status.reasoned = reasoned;
+            const auto writing = bench.kernel(id)->writing(request, status);
+            each << (writing ? writing->text : QStringLiteral("(none)"));
+        }
+        return each;
+    }
+
+    void noWordOfTheThinkingShowsWhereverItsTagsAreCut() {
+        Bench bench;
+        for (const QString &raw : {QStringLiteral("<think>secret plan</think>\n\nA red fox."), QStringLiteral("  <think>secret</think><thinking caps"),
+                                   QStringLiteral("<think>a</think>secret again</think>A red fox.")}) {
+            const bool later = raw.contains("again");
+            for (const QString &text : shown(bench, kTextGenerate, raw)) {
+                QVERIFY2(!text.contains("<") || text.startsWith("<thinki"), qPrintable(text));
+                QVERIFY2(later || !text.contains("secret"), qPrintable(text));
+            }
+        }
+        QCOMPARE(shown(bench, kTextGenerate, "<think>secret plan</think>\n\nA red fox.").last(), QStringLiteral("A red fox."));
+        // The chat template wrote the opening tag (Qwen3 with Thinking on, or a model named for it): nothing shows before the closing one.
+        const QString implicit = QStringLiteral("The user wants a fox.\n</think>\n\nA red fox.");
+        for (const QStringList &each : {shown(bench, kTextGenerate, implicit, true), shown(bench, kTextGenerate, implicit, false, false, "DeepSeek-R1:8b"),
+                                        shown(bench, kTextGenerate, implicit, false, false, "Qwen3-4B-Thinking-2507")}) {
+            for (const QString &text : each)
+                QVERIFY2(QStringLiteral("A red fox.").startsWith(text), qPrintable(text));
+            QCOMPARE(each.last(), QStringLiteral("A red fox."));
+        }
+        // A server that gives the thinking apart (reasoning_content) has none of it in the words.
+        QCOMPARE(shown(bench, kTextGenerate, "A red fox.", true, true).first(), QStringLiteral("A"));
+    }
+
+    // A model nothing named: its first such answer is taken back at its closing tag, and the next is held until its own.
+    void aModelThatThinksWithNoOpeningTagIsHeldFromThenOn() {
+        Bench bench;
+        const QString implicit = QStringLiteral("Hidden words.</think>A red fox.");
+        QCOMPARE(shown(bench, kTextGenerate, implicit, false, false, "plain-model-x").last(), QStringLiteral("A red fox."));
+        for (const QString &text : shown(bench, kTextGenerate, implicit, false, false, "plain-model-x"))
+            QVERIFY2(QStringLiteral("A red fox.").startsWith(text), qPrintable(text));
+    }
+
+    // What shows only grows, and ends as the answer; a tag or a label that turns out to be none shows then.
+    void whatShowsGrowsIntoTheAnswer() {
+        Bench bench;
+        struct Case { QString id, raw; };
+        for (const Case &c : {Case{kTextGenerate, "Use <b> and </b>, or < 3 and </thin air."}, Case{kTextGenerate, "Use <think> and </think> tags."},
+                              Case{kEnhance, "Enhanced prompt: A red fox in deep snow."}, Case{kEnhance, "Here is a lighthouse at dusk: waves break below."},
+                              Case{kEnhance, "<think>x</think>**Prompt:**\nA red fox."}}) {
+            QString before;
+            for (const QString &text : shown(bench, c.id, c.raw)) {
+                QVERIFY2(text.startsWith(before), qPrintable(before + " -> " + text));
+                before = text;
+            }
+            QCOMPARE(before, bench.outputs(c.id, c.raw)->value("text").text());
+        }
+    }
+
     // --- end to end ---
+
+    // `fugue run` shows the answer as it comes: node.text lines on stdout with --json (applied in order they end as the answer), words on
+    // stderr without, with nothing in them that drives a terminal, and stdout the run's events as before. The run keeps no part of it.
+    void theCommandLineShowsTheAnswerAsItIsWritten() {
+        const QString words = QStringLiteral("A red fox\nin \x1b[31msnow\u009b2J.");
+        const auto piece = [](const QString &text) {
+            return "data: " + compact({{"choices", QJsonArray{QJsonObject{{"delta", QJsonObject{{"content", text}}}}}}}) + "\n\n";
+        };
+        const QJsonObject nodes{{"write", QJsonObject{{"type", kTextGenerate}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"prompt", "fox"}, {"seed", 5}}}}},
+                                {"show", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "write.text"}}}}}}}};
+        for (const bool asJson : {true, false}) {
+            FakeMachine machine({});
+            machine.server.on("POST", "/v1/chat/completions", [](const HttpRequest &) {
+                HttpResponse open{200, {}, "text/event-stream"};
+                open.stream = true;
+                return open;
+            });
+            writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
+            int step = 0;
+            const auto feed = [&](const QByteArray &out, const QByteArray &err) {
+                const QByteArray &seen = asJson ? out : err;
+                if (step == 0 && machine.server.openStreams() == 1) {
+                    machine.server.push(piece(words.left(5)));
+                    ++step;
+                } else if (step == 1 && seen.contains("A red")) { // shown while the model still writes
+                    machine.server.push(piece(words.mid(5)) + "data: [DONE]\n\n");
+                    machine.server.endStreams();
+                    ++step;
+                }
+            };
+            QStringList args{"run", machine.file("flow.fugue"), "--wait"};
+            if (asJson)
+                args << "--json";
+            QCOMPARE(machine.fugue(args, feed), 0);
+            QCOMPARE(step, 2);
+            QVERIFY(!machine.out.contains('\x1b') && !machine.out.contains("\xc2\x9b"));
+            QVERIFY(!machine.err.contains('\x1b') && !machine.err.contains("\xc2\x9b"));
+            QString text, run;
+            int updates = 0;
+            for (const QByteArray &line : machine.out.trimmed().split('\n')) {
+                const QJsonObject event = QJsonDocument::fromJson(line).object();
+                QVERIFY2(!event.isEmpty(), line.constData()); // every stdout line is an event, as before
+                run = event.value("run").toString();
+                if (event.value("event") == QLatin1String("node.text")) {
+                    ++updates;
+                    QCOMPARE(event.value("node").toString(), QStringLiteral("write"));
+                    text = (event.value("reset").toBool() ? QString() : text) + event.value("text").toString();
+                } else if (event.value("event") == QLatin1String("node.done") && event.value("node") == QLatin1String("write")) {
+                    QCOMPARE(event.value("outputs").toObject().value("text").toString(), words);
+                }
+            }
+            if (asJson) {
+                QVERIFY(updates >= 2);
+                QCOMPARE(text, words);
+                QVERIFY2(!machine.err.contains("red fox"), machine.err.constData());
+            } else {
+                QCOMPARE(updates, 0);
+                QVERIFY2(machine.err.contains("[write]\nA red fox\nin  [31msnow 2J."), machine.err.constData());
+            }
+            QVERIFY(QFileInfo::exists(machine.file("cache/fugue/runs/" + run + "/events.jsonl")));
+            QVERIFY(!QFileInfo::exists(machine.file("cache/fugue/runs/" + run + "/live.jsonl")));
+        }
+    }
 
     // Enhance Prompt feeds Generate Image: the image server gets the cleaned answer.
     void anEnhancedPromptReachesTheImageModel() {

@@ -470,6 +470,45 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
+    // A text as it is written (#837) fills the stage and ends as the result: plain text, that can be selected. Over a picture that is there
+    // it does not show. FUGUE_SHOT_DIR=<dir>: pictures.
+    void aTextIsShownAsItIsWrittenAndIsTheResult() {
+        App app(load(appWorkflow), {}, qEnvironmentVariableIsSet("FUGUE_SHOT_THEME") ? Look{qEnvironmentVariable("FUGUE_SHOT_THEME"), 12} : Look{});
+        Rig rig(app);
+        QVERIFY(app.open());
+        QVERIFY(app.commands.run("run.start"));
+        QTRY_VERIFY(find(app.window, "appCancel"));
+        const auto shot = [&](const char *name) {
+            if (const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR"); !out.isEmpty()) {
+                QTest::qWait(200);
+                QVERIFY(test_support::grab(app.window).save(out + "/" + name + qEnvironmentVariable("FUGUE_SHOT_TAG") + ".png"));
+            }
+        };
+        emit rig.service.event("r1", {{"event", "run.started"}});
+        emit rig.service.event("r1", {{"event", "node.text"}, {"node", "encode"}, {"text", ""}, {"thinking", true}});
+        QTRY_COMPARE(find(app.window, "appProgressText")->property("text").toString(), QStringLiteral("Thinking…"));
+        shot("app-thinking");
+        const QString words = QStringLiteral("<b>A red fox</b> crosses the snow at dawn. ");
+        for (int i = 0; i < 300; ++i)
+            emit rig.service.event("r1", {{"event", "node.text"}, {"node", "encode"}, {"text", words}});
+        QTRY_VERIFY(find(app.window, "appLiveText"));
+        QQuickItem *live = find(app.window, "liveWords");
+        QVERIFY(live && live->property("textFormat").toInt() == 0);
+        QTRY_VERIFY(live->height() > find(app.window, "appLiveText")->height());
+        QCOMPARE(live->y() + live->height(), find(app.window, "appLiveText")->height()); // the end is in sight
+        shot("app-live-text");
+        emit rig.service.event("r1", {{"event", "node.done"}, {"node", "save"}, {"shown", QJsonObject{{"value", words.repeated(80)}}}});
+        emit rig.service.event("r1", {{"event", "run.done"}, {"status", "ok"}});
+        QTRY_VERIFY(find(app.window, "appTextWords"));
+        QVERIFY(!find(app.window, "appLiveText"));
+        QQuickItem *result = find(app.window, "appTextWords");
+        QCOMPARE(result->property("text").toString(), words.repeated(80));
+        QCOMPARE(result->property("textFormat").toInt(), 0);
+        shot("app-text-result");
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        qDeleteAll(app.engine.rootObjects());
+    }
+
     // A list result (#785, spec 12.7) is a grid in the stage in place of the picture: a click picks one, the arrow keys move the pick, the
     // size line names it, and the large view opens on it and steps with the arrows. FUGUE_SHOT_DIR=<dir> also takes a picture.
     void anOutputThatIsAListShowsAGridAndTheLargeViewStepsThroughIt() {

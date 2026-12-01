@@ -7,7 +7,11 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QJsonArray>
+#include <QMutex>
 #include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
 
 #include <vips/vips8>
 
@@ -40,15 +44,71 @@ QString withoutReasoning(QString text) {
     return text.trimmed();
 }
 
-// Enhance Prompt's answer as a bare prompt: no leading label ("Enhanced prompt:", "Here is the
-// prompt:"), no code fence, no quotes around the whole.
-QString barePrompt(QString text) {
+// A model whose thinking opens in its chat template, so its answer holds only the closing tag: nothing tells its thinking from an
+// answer until that tag comes. Known by its name, or by an answer of it that did so unasked while this Fugue runs.
+class ImplicitThinkers {
+public:
+    bool has(const QString &model) {
+        static const QRegularExpression named(QStringLiteral("(?:^|[^a-z])(?:r1|qwq|think|thinking|reasoner|reasoning)(?:[^a-z]|$)"),
+                                              QRegularExpression::CaseInsensitiveOption);
+        if (named.match(model).hasMatch())
+            return true;
+        const QMutexLocker lock(&m_mutex);
+        return m_seen.contains(model);
+    }
+    void add(const QString &model) {
+        const QMutexLocker lock(&m_mutex);
+        m_seen.insert(model);
+    }
+
+private:
+    QMutex m_mutex;
+    QSet<QString> m_seen;
+};
+
+ImplicitThinkers &implicitThinkers() {
+    static ImplicitThinkers thinkers;
+    return thinkers;
+}
+
+// What may be shown of an answer still being written: never a word of the model's thinking, also when a tag of it is cut in two.
+// `hold`: the thinking may be in the text with no opening tag, so nothing shows before its end.
+ProviderKernel::Writing shownSoFar(const QString &raw, bool hold) {
+    const QLatin1String open("<think>"), close("</think>");
+    if (hold && !raw.contains(close))
+        return {{}, !raw.trimmed().isEmpty()};
+    QString shown = withoutReasoning(raw);
+    if (shown.isEmpty())
+        return {{}, raw.trimmed().startsWith(open)};
+    if (shown.size() < open.size() && open.startsWith(shown))
+        return {}; // it may become the opening tag
+    for (qsizetype n = std::min<qsizetype>(close.size() - 1, shown.size()); n > 0; --n)
+        if (QStringView(shown).endsWith(close.first(n))) { // it may become the closing one
+            shown.chop(n);
+            shown = shown.trimmed();
+            break;
+        }
+    return {shown, false};
+}
+
+// A leading label of a prompt: "Enhanced prompt:", "Here is the prompt:".
+const QRegularExpression &promptLabel() {
     static const QRegularExpression label(
         QStringLiteral(R"(^[*_#\s]*(?:(?:enhanced|improved|final|expanded|rewritten|new)\s+)?prompt\s*[*_]*\s*[:：]\s*[*_]*\s*|^here(?:'s|\x{2019}s| is)\s+(?:the|your|an?)\s+(?:\w+\s+)?prompt\b[^:\n]{0,30}:\s*)"),
         QRegularExpression::CaseInsensitiveOption);
+    return label;
+}
+
+// Whether the start of an answer may still turn into such a label, or the label go on.
+bool mayBeLabel(const QString &text) {
+    return promptLabel().match(text, 0, QRegularExpression::PartialPreferFirstMatch).hasPartialMatch();
+}
+
+// Enhance Prompt's answer as a bare prompt: no leading label, no code fence, no quotes around the whole.
+QString barePrompt(QString text) {
     static const QRegularExpression fence(QStringLiteral(R"(^```[a-z]*\s*([\s\S]*?)\s*```$)"));
     text = text.trimmed();
-    text.remove(label);
+    text.remove(promptLabel());
     text = text.trimmed();
     if (const QRegularExpressionMatch fenced = fence.match(text); fenced.hasMatch())
         text = fenced.captured(1).trimmed();
@@ -172,6 +232,25 @@ public:
         return Values{{QStringLiteral("text"), Value(text)},
                       {QStringLiteral("seed"), seed.isDouble() ? Value(seed) : context.input(QStringLiteral("seed"))},
                       {QStringLiteral("model"), Value(model.isEmpty() ? selection.model.handle : model)}};
+    }
+
+    std::optional<Writing> writing(const JobRequest &request, const JobStatus &status) const override {
+        const QString model = request.model.value(QStringLiteral("name")).toString();
+        const bool asked = request.params.value(QStringLiteral("thinking")).toBool();
+        // The close of a thinking with no opening that nobody asked for: the next answer of this model is held back until its own.
+        if (const qsizetype close = status.text.indexOf(QLatin1String("</think>"));
+            !asked && close >= 0 && !QStringView(status.text).first(close).contains(QLatin1String("<think>")))
+            implicitThinkers().add(model);
+        if (status.text.isEmpty())
+            return Writing{{}, status.stage == QLatin1String("thinking")};
+        Writing shown = shownSoFar(status.text, !status.reasoned && (asked || implicitThinkers().has(model)));
+        if (m_enhance) {
+            if (mayBeLabel(shown.text))
+                shown.text.clear();
+            else
+                shown.text.remove(promptLabel());
+        }
+        return shown;
     }
 
 private:

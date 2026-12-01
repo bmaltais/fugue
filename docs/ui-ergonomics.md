@@ -2005,3 +2005,13 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Why a dialog and not a field in the menu: the menus hold commands, and a number is a question (Hick; the kit's `Question`, as Expand selection asks its pixels).
 - Rules met: Learned place (beside Align and Distribute), keyboard (Tab, Enter, Escape; the commands are in the palette and the keymap).
 
+### 2026-11-30 A text model's answer as it is written (#837; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: none new. `src/canvas/LiveWords.qml` (plain words, their end in sight) in `LiveFrame.qml` (the overlay under a running card) and in `src/apps/AppStage.qml`.
+- Old: a text node showed only a percentage until its whole answer; an app whose output is a text showed an empty stage at the end.
+- New: the end of the answer grows under the card of the node (or of the group it is in), in the live frame's overlay, at most ten times a second; "Thinking…" while the model thinks; gone in 200 ms when the node ends. In the App view it fills the stage when there is no result yet or the result is a text too; a picture stays while the next one's prompt is written (calm). A text result is shown, scrolls with the wheel, the bar and Up and Down, and can be selected and copied.
+- Why: a long answer is watched, and a bad one stopped early. The overlay and not the card, as for a live frame: nothing reflows while words come, and the card's height and its neighbors stay put.
+- Why the end and not the start: the new words are what one waits for; the whole is in the result.
+- Convention: a chat's streamed answer; no typing cursor and no animation, so nothing moves but new words.
+- Rules met: Stable layout (no card moves), Tokens (well, text, label), keyboard (the text result is a Tab stop when it scrolls), Right-to-left (Text aligns by its own words), Accessible (the words are the item's name).
+- Not checked by a person: the look on a real display (offscreen grabs, dark and light).

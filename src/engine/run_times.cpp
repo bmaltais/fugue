@@ -191,6 +191,31 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
         .join(QLatin1Char('|'));
 }
 
+QString textRateKey(const QString &place, const QString &model) { return QStringList{QStringLiteral("text.rate"), place, model}.join(QLatin1Char('|')); }
+QString textTokensKey(const QString &type) { return QStringLiteral("text.tokens|") + type; }
+
+namespace {
+
+// What one item of a node is expected to take: the median of its own times, else, for a text node, what its type writes at its model's speed.
+std::optional<double> expectedOf(const CompiledGraph &graph, const QString &path, const Registry &registry, const NodeRoute &route, const RunTimes &times) {
+    if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, route.instance)))
+        return took;
+    const auto node = graph.nodes.constFind(path);
+    const NodeType *type = node == graph.nodes.cend() ? nullptr : registry.nodeType(node->type);
+    if (!type || route.model.isEmpty() || !type->capabilities.toArray().contains(QStringLiteral("text.generate")))
+        return std::nullopt;
+    const std::optional<double> rate = times.expected(textRateKey(route.instance, route.model));
+    std::optional<double> tokens = times.expected(textTokensKey(node->type));
+    if (!rate || *rate <= 0 || !tokens)
+        return std::nullopt;
+    const InputValue longest = node->inputs.value(QStringLiteral("max_tokens"));
+    if (longest.kind() == InputValue::Kind::Literal && longest.literal().toDouble() > 0)
+        tokens = std::min(*tokens, longest.literal().toDouble());
+    return *tokens / *rate;
+}
+
+} // namespace
+
 QJsonObject RunTimeEstimate::toJson() const {
     QJsonObject each;
     for (auto it = perNode.cbegin(); it != perNode.cend(); ++it)
@@ -279,13 +304,13 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         if (state == NodeState::Cached) {
             ++estimate.cached;
             // What its result took to make, by the runs of the same work: its footer says it in a new session too (#758).
-            if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance)))
+            if (const std::optional<double> took = expectedOf(graph, path, registry, check.routes.value(path), times))
                 estimate.perNode.insert(path, *took * total.value(path).value_or(1)); // per item, times its items, as a stale node's
         }
         if (state != NodeState::Stale)
             continue;
         ++estimate.nodes;
-        const std::optional<double> expected = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance));
+        const std::optional<double> expected = expectedOf(graph, path, registry, check.routes.value(path), times);
         if (!expected) {
             estimate.unknown << path;
             continue;

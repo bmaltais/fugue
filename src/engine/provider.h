@@ -133,6 +133,12 @@ struct JobStatus {
     QString stage;
     QString message;    // a line for the person while it goes, e.g. "Sending 245 MB to RunPod…" (the run pill shows it)
     QByteArray preview; // the latest preview frame (PNG bytes), when the provider sends one
+    // A text job (text.generate) that streams: its answer so far, as the model wrote it (a thinking part in tags included), up to
+    // kMaxText characters, and then it stops growing. What a person sees of it is the node's to say (ProviderKernel::writing);
+    // only the job's result is the answer.
+    QString text;
+    bool reasoned = false; // the model's thinking came apart from `text` (a reasoning field of its own), so none of it is in `text`
+    static constexpr qsizetype kMaxText = 256 * 1024;
     Error error;        // set when state is error
 
     bool isTerminal() const;

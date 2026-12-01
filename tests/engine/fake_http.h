@@ -13,9 +13,11 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <type_traits>
+#include <utility>
 
 namespace fugue::test {
 
@@ -39,6 +41,8 @@ struct HttpResponse {
     qsizetype cutAfter = -1;
     // More header lines, each "Name: value".
     QList<QByteArray> headers{};
+    // An answer that goes on: the headers (with no length) and `body`, and the connection stays open for push() until endStreams().
+    bool stream = false;
 };
 
 class FakeHttpServer {
@@ -75,6 +79,24 @@ public:
 
     // Bodies over `bytes` are handed to their handler but recorded empty (an upload test sends hundreds of MB). -1: all are kept.
     void setRecordedBodyLimit(qsizetype bytes) { m_bodyLimit = bytes; }
+
+    // Sends more of every stream open now; ends them all, as a server that finished (or died) does.
+    void push(const QByteArray &bytes) {
+        for (const QPointer<QIODevice> &open : std::as_const(m_streams))
+            if (open)
+                open->write(bytes);
+    }
+    void endStreams() {
+        for (const QPointer<QIODevice> &open : std::exchange(m_streams, {}))
+            if (auto *socket = qobject_cast<QTcpSocket *>(open.data()))
+                socket->disconnectFromHost();
+            else if (auto *local = qobject_cast<QLocalSocket *>(open.data()))
+                local->disconnectFromServer();
+    }
+    // The streams the other side has not closed.
+    int openStreams() const {
+        return int(std::count_if(m_streams.cbegin(), m_streams.cend(), [](const QPointer<QIODevice> &open) { return open && open->isOpen(); }));
+    }
 
     const QList<HttpRequest> &requests() const { return m_requests; }
     void clearRequests() { m_requests.clear(); }
@@ -127,13 +149,18 @@ private:
             if (response.hold)
                 return;
             QByteArray reply = "HTTP/1.1 " + QByteArray::number(response.status) + " X\r\n" +
-                               "Content-Type: " + response.contentType + "\r\n" +
-                               "Content-Length: " + QByteArray::number(response.body.size()) + "\r\n";
+                               "Content-Type: " + response.contentType + "\r\n";
+            if (!response.stream)
+                reply += "Content-Length: " + QByteArray::number(response.body.size()) + "\r\n";
             for (const QByteArray &header : response.headers)
                 reply += header + "\r\n";
             reply += "Connection: close\r\n\r\n";
             reply += response.cutAfter >= 0 ? response.body.left(response.cutAfter) : response.body;
             socket->write(reply);
+            if (response.stream) {
+                m_streams.append(QPointer<QIODevice>(socket));
+                return;
+            }
             // A cut body ends the same way: the client finds the connection closed short of its
             // Content-Length.
             if constexpr (std::is_same_v<Socket, QLocalSocket>)
@@ -148,6 +175,7 @@ private:
     QHash<QByteArray, Handler> m_handlers;
     QList<HttpRequest> m_requests;
     qsizetype m_bodyLimit = -1;
+    QList<QPointer<QIODevice>> m_streams;
 };
 
 } // namespace fugue::test

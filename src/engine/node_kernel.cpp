@@ -17,6 +17,7 @@ Errors ProviderKernel::check(const NodeContext &) const { return {}; }
 Result<std::optional<JobRequest>> ProviderKernel::next(const NodeContext &, const Selection &, const JobResult &) {
     return std::optional<JobRequest>();
 }
+std::optional<ProviderKernel::Writing> ProviderKernel::writing(const JobRequest &, const JobStatus &) const { return std::nullopt; }
 void ProviderKernel::abandon(const NodeContext &) {}
 
 void Kernels::add(const QString &typeId, std::shared_ptr<NodeKernel> kernel) {
