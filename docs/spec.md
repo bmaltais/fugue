@@ -3822,11 +3822,19 @@ kept within a limit (#141):
   frozen results, and a run that is queued or going (the queue's entries, and a folder whose run
   has not ended). A run folder's files that are links into the store free nothing, so a run is
   charged only for the files it alone holds.
-- **Safe with the window open.** Results and previews are removed only while the engine lock
-  ([9.8](#98-runs-across-processes)) is held by the cleaner, so a run never loses a file in the
-  middle and a run that waits for its turn starts after the cleaning. When a run is going, `cache
-  clear` leaves results and previews alone and says so (`cache_busy`); run folders are always
-  safe to clear. A run folder is removed through descriptors and never through a link a pack's program left in it
+- **Safe with the window open.** Results and previews are removed only while the cleaner holds the engine lock
+  ([9.8](#98-runs-across-processes)) and the **store lock** (`store.lock`, beside the `results/` folder, `engine/rw_lock.h`)
+  alone, so a run never loses a file in the
+  middle and a run that waits for its turn starts after the cleaning. The engine lock keeps out a run of this Fugue and of an older
+  one (one run at a time holds it); the store lock is a reader-writer `flock` that every run holds shared from before its first use of
+  the store until its end, so it also keeps the cleaner out of a run that holds no engine lock. The order is always the engine lock, then
+  the store lock; each is tried once and never waited for, and the system releases both when their process dies. When a run is going,
+  `cache clear` leaves results and previews alone and says so (`cache_busy`); that includes `--kind thumbnails`, which took no lock before
+  (a behaviour change: a preview clear during a run is refused now, because a run makes previews); run folders are always
+  safe to clear. A run takes its shared hold after its turn has come, at the poll or wait loop, without waiting: when a clear or cleaning
+  holds the store alone, the run lets the engine lock go again at once and tries at the next poll, so a long clear never stops the window's run
+  thread or a Cancel. flock cannot convert a shared hold to an exclusive one without letting go first, so nothing converts: the cleaning
+  that wants the store alone (collecting garbage, the previews) comes before the run's shared hold is taken. A run folder is removed through descriptors and never through a link a pack's program left in it
   ([6.7.1](#671-sandbox)).
 - **Limits** (settings.json, [1.4](#14-files-and-folders)): `cache_results_gb` (default 10; 0 is no limit),
   `cache_thumbnails_gb` (default 1; 0 for none, for both thumbnail folders together) and `runs_kept` (default 20). Results over the
