@@ -229,6 +229,7 @@ Rectangle {
                     video: page.appView.previewVideo
                     videoActive: page.visible // KitVideo adds the window's focus; the poster stays under reduced motion
                     title: page.appView.title
+                    titleLines: 2 // the panel is narrow in a small window, and its buttons take the title's line
                     subtitle: page.appView.description
                     tone: page.tone
                     ToolTip.visible: heroHover.hovered && page.appView.description !== ""

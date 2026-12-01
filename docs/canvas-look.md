@@ -931,7 +931,7 @@ shade (white title at 4.5:1 on a pale picture), the frosted status pill and clos
 | Corners | the art takes the panel's top corners (4.5u), as now |
 | Shade | `kit-hero-shade` as 20.3: top 5%, 60% at 30%, 0 at the foot, so no dark band; the `PictureLuma` legible shade stays and is uniform |
 | Blend | blobs unchanged (the table below); as radial gradients (60% x 140% at 22% 10%; 50% x 130% at 70% 0%; 70% x 140% at 85% 100%) fading to transparent at 70% on the base |
-| Title | Fraunces 420, `textSize * 8/3` (32px at 12), no letter spacing; subtitle `textSize`; pill and close frosted over the art (`KitFrost`) |
+| Title | Fraunces 420, `textSize * 8/3` (32px at 12), no letter spacing; one line, or up to `titleLines` (the App view's panel: 2), the header growing by the line, then "…"; subtitle `textSize`; pill and close frosted over the art (`KitFrost`) |
 | Software renderer | no mask: the art ends square at the content height and the old foot shade stays |
 | Frost 0 | pill and close are the opaque `kit-hero-pill` (black 44%); the fade is unchanged (it is not glass) |
 

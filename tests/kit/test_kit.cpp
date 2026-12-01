@@ -440,6 +440,26 @@ private slots:
 
     // A moving preview plays only while it is wanted, is stopped (not decoding, not drawing) when it is not, is not even opened until
     // it is first wanted, and never plays under reduced motion (the poster stays). The budget of docs/canvas-look.md 20.17.
+    // A title too long for the header wraps to as many lines as the host allows and the header grows with it; one line elides.
+    void aLongHeroTitleWrapsWhereTheHostAllowsIt() {
+        Shell shell(dir.filePath("heroTitle"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import Fugue
+import "qrc:/kit"
+Window { width: 220; height: 300; visible: true
+    KitHero { objectName: "hero"; width: 220; title: "New view in three dimensions" } })", QUrl("qrc:/test_kit_hero.qml"));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *hero = window->findChild<QQuickItem *>("hero");
+        auto *title = window->findChild<QQuickItem *>("heroTitle");
+        QVERIFY(hero && title);
+        QCOMPARE(title->property("lineCount").toInt(), 1);
+        QVERIFY(title->property("truncated").toBool());
+        const double oneLine = hero->height();
+        hero->setProperty("titleLines", 2);
+        QTRY_COMPARE(title->property("lineCount").toInt(), 2);
+        QTRY_VERIFY(hero->height() > oneLine + 20);
+    }
+
     void aMovingPictureOnlyPlaysWhileItIsWanted() {
         const QString clip = (fugueSourceDir() + QStringLiteral("/templates/remove-background/preview.webm"));
         if (!QFileInfo::exists(clip))

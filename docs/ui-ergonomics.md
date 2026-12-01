@@ -2096,3 +2096,10 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Convention: a chat's streamed answer; no typing cursor and no animation, so nothing moves but new words.
 - Rules met: Stable layout (no card moves), Tokens (well, text, label), keyboard (the text result is a Tab stop when it scrolls), Right-to-left (Text aligns by its own words), Accessible (the words are the item's name).
 - Not checked by a person: the look on a real display (offscreen grabs, dark and light).
+
+### 2026-12-01 App view: the app's title wraps to two lines (owner)
+
+- Control: `KitHero.titleLines` (1 by default), 2 on the App view's panel (`appTitle`).
+- Old: in a small window the panel's buttons left the title about eleven letters ("New view in…" at 1280 wide).
+- New: it wraps to a second line and the header grows by that line; a longer one still ends with "…". A short title and every other header are as before.
+- Rules met: Stable layout (the height changes with the panel's width only), Words (the whole name is read without hovering).

@@ -24,6 +24,7 @@ Item {
     property bool videoActive: false
     readonly property url shownSource: look.params.heroStyle === "picture" ? source : "" // "tone" and "plain" never show it
     property string title
+    property int titleLines: 1 // a title too long for the width wraps to this many lines, the header growing with it, then elides
     property string subtitle
     property string status // the pill's text; empty hides it
     property color statusColor: look.tabColors.length > 2 ? look.tabColors[2] : look.accent // the pill's dot
@@ -274,8 +275,11 @@ Item {
         spacing: 0.5 * hero.look.unit
         Text {
             width: parent.width
+            objectName: "heroTitle"
             text: hero.title
             textFormat: Text.PlainText
+            wrapMode: hero.titleLines > 1 ? Text.Wrap : Text.NoWrap
+            maximumLineCount: hero.titleLines
             elide: Text.ElideRight
             color: hero.ink
             readonly property bool serif: hero.look.params.titleFont === "serif"
