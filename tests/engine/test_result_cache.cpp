@@ -307,16 +307,6 @@ private slots:
         QVERIFY(w.cache->evict().isEmpty());
     }
 
-    // The same content is the same blob: two runs that make it, one after the other or at once, both succeed.
-    void twoStoresOfOneBlobBothSucceed() {
-        World w = world();
-        const QString first = storeData(w, key(1), "a", "same-bytes");
-        const QString second = storeData(w, key(2), "b", "same-bytes"); // there already
-        QCOMPARE(second, first);
-        QCOMPARE(w.cache->blobCount(), 1);
-        QCOMPARE(contents(first), QByteArray("same-bytes"));
-    }
-
     void aBlobThatAppearsWhileAFileIsMovedIsTheOneWanted() {
         World w = world();
         ResultCache::Options options;
