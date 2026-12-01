@@ -100,6 +100,8 @@ const char *helpText =
     "  app export <id|file> <file.fugueapp>   (the app as a bundle: its packs and sample files in it, models as references)\n"
     "  cache status | cache clear [--kind results|thumbnails|runs|all] [--workflow <file>] [--node <id>]\n"
     "      [--older-than <age, 30d>] [--dry-run]\n"
+    "  cache frozen | cache release <key> [--dry-run]   (the frozen results and who holds them; free one no workflow holds)\n"
+    "  workflow freeze <file> <node> | workflow unfreeze <file> <node>   (keep the result the node shows, spec 10.4)\n"
     "  pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release | --from-main | --build [--dirty]] [--listen <address>] [--key-file <path>] [--name <name>]   (set up a paired host's helper over ssh; asks once)\n"
     "  pair <ssh-host> --remove [--forget-key] [--name <name>]   (stop and remove it, and the provider here)\n"
     "  pair --ssh <destination> [--name <name>] [--jump <hosts>] [--models <dir>[:<dir>...]] [--cache <dir>] [--from-release | --from-main | --build [--dirty]] [--upgrade]   (an SSH host: Fugue starts the helper for each session; asks once)\n"

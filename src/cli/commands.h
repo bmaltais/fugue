@@ -103,6 +103,12 @@ ReadinessPlan readinessPlanFor(const ReadinessRequest &request, Context &context
 Reply cacheStatus(const Command &command, Context &context);
 Reply cacheClear(const Command &command, Context &context);
 
+// freeze.cpp: `workflow freeze|unfreeze <file> <node>` and `cache frozen|release` (10.4, #845).
+Reply workflowFreeze(const Command &command, Context &context);
+Reply workflowUnfreeze(const Command &command, Context &context);
+Reply cacheFrozen(const Command &command, Context &context);
+Reply cacheRelease(const Command &command, Context &context);
+
 // runpod.cpp: `runpod status|gpus|datacenters|start|stop|terminate` (13.1, 8.12): the pod a runpod provider instance rents. Start asks a person first.
 Reply runpodStatus(const Command &command, Context &context);
 Reply runpodGpus(const Command &command, Context &context);

@@ -84,6 +84,28 @@ class TestCliCache : public QObject {
         file.write(QByteArray(bytes, 'x'));
     }
 
+
+    // text -> concat -> preview, all on the CPU.
+    QString concatWorkflow(const QString &name = "flow.fugue") {
+        const QString file = m_dir.filePath(name);
+        QFile out(file);
+        if (!out.open(QIODevice::WriteOnly))
+            qFatal("cannot write %s", qPrintable(file));
+        out.write(R"({"fugue": 1, "graph": {"nodes": {
+            "hello": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "hello"}},
+            "both": {"type": "fugue/text-concat", "version": "1.0.0", "inputs": {"a": {"from": "hello.text"}, "b": " world"}},
+            "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "both.text"}}}}}})");
+        return file;
+    }
+    QString frozenOf(const QString &file, const QString &node) const {
+        QFile in(file);
+        if (!in.open(QIODevice::ReadOnly))
+            return {};
+        return QJsonDocument::fromJson(in.readAll()).object().value("graph").toObject().value("nodes").toObject()
+            .value(node).toObject().value("frozen").toString();
+    }
+    QString markerOf(const QString &key) const { return cache() + "/results/frozen/" + key.mid(7); }
+
 private slots:
     void init() {
         QDir(m_dir.path()).removeRecursively();
@@ -151,6 +173,81 @@ private slots:
         QCOMPARE(fugue({"cache", "clear", "--older-than", "1d"}).data().value("removed").toInt(), 0);
         QCOMPARE(fugue({"cache", "clear", "--kind", "results", "--older-than", "1h", "--dry-run"}).data().value("removed").toInt(), 0);
         QCOMPARE(fugue({"cache", "clear", "--kind", "results"}).data().value("removed").toInt(), 2);
+    }
+
+    // Freeze (10.4, #845): a node of a file keeps the result of its last run, which Clear then leaves, until it is unfrozen.
+    void freezeAndUnfreezeAFileKeepsAndLetsGoOfItsResult() {
+        const QString file = concatWorkflow();
+        QCOMPARE(fugue({"run", file, "--wait"}).exitCode, 0);
+
+        const Outcome frozen = fugue({"workflow", "freeze", file, "both"});
+        QVERIFY2(frozen.exitCode == 0, frozen.out + frozen.err);
+        const QString key = frozen.data().value("key").toString();
+        QVERIFY(key.startsWith("sha256:"));
+        QCOMPARE(frozen.data().value("from").toString(), QStringLiteral("last_run"));
+        QCOMPARE(frozenOf(file, "both"), key);
+        QVERIFY(QFile::exists(markerOf(key)));
+        QVERIFY(fugue({"workflow", "freeze", file, "both"}).data().value("was_frozen").toBool()); // again: nothing changes
+
+        // The cache view lists it with its workflow, and Clear leaves it.
+        const QJsonArray listed = fugue({"cache", "frozen"}).data().value("frozen").toArray();
+        QCOMPARE(listed.size(), 1);
+        QCOMPARE(listed.at(0).toObject().value("key").toString(), key);
+        QVERIFY(listed.at(0).toObject().value("held_by_a_file").toBool());
+        fugue({"cache", "clear", "--kind", "results"});
+        QVERIFY(QFile::exists(cache() + "/results/keys/" + key.mid(7) + ".json"));
+
+        const Outcome thawed = fugue({"workflow", "unfreeze", file, "both"});
+        QCOMPARE(thawed.exitCode, 0);
+        QVERIFY(frozenOf(file, "both").isEmpty());
+        QVERIFY(!QFile::exists(markerOf(key)));
+        QVERIFY(!fugue({"workflow", "unfreeze", file, "both"}).data().value("was_frozen").toBool());
+        fugue({"cache", "clear", "--kind", "results"});
+        QVERIFY(!QFile::exists(cache() + "/results/keys/" + key.mid(7) + ".json"));
+    }
+
+    // With no run record to name it, the check's key does, when the cache has that result.
+    void freezeTakesTheChecksKeyWhenNoRunNamesOne() {
+        const QString file = concatWorkflow();
+        QCOMPARE(fugue({"run", file, "--wait"}).exitCode, 0);
+        QCOMPARE(fugue({"cache", "clear", "--kind", "runs"}).exitCode, 0);
+        const Outcome frozen = fugue({"workflow", "freeze", file, "both"});
+        QVERIFY2(frozen.exitCode == 0, frozen.out + frozen.err);
+        QCOMPARE(frozen.data().value("from").toString(), QStringLiteral("check"));
+        QVERIFY(QFile::exists(markerOf(frozen.data().value("key").toString())));
+    }
+
+    void freezeRefusesInWordsWithItsCode() {
+        const QString file = concatWorkflow();
+        const Outcome before = fugue({"workflow", "freeze", file, "both"}); // never run: no result
+        QCOMPARE(before.exitCode, 1);
+        QCOMPARE(before.firstCode(), QStringLiteral("freeze_no_result"));
+        QVERIFY(frozenOf(file, "both").isEmpty());
+        QCOMPARE(fugue({"run", file, "--wait"}).exitCode, 0);
+        QCOMPARE(fugue({"workflow", "freeze", file, "show"}).firstCode(), QStringLiteral("freeze_no_outputs"));
+        const Outcome missing = fugue({"workflow", "freeze", file, "nope"});
+        QCOMPARE(missing.firstCode(), QStringLiteral("usage"));
+        QVERIFY(missing.out.contains("both"));
+    }
+
+    // 10.4: a result left by a deleted workflow can be released from the cache view.
+    void aFrozenResultOfADeletedWorkflowIsListedAndReleased() {
+        const QString file = concatWorkflow();
+        QCOMPARE(fugue({"run", file, "--wait"}).exitCode, 0);
+        const QString key = fugue({"workflow", "freeze", file, "both"}).data().value("key").toString();
+        QVERIFY(QFile::remove(file));
+
+        const QJsonObject entry = fugue({"cache", "frozen"}).data().value("frozen").toArray().at(0).toObject();
+        QVERIFY(!entry.value("held_by_a_file").toBool());
+        QCOMPARE(entry.value("used_by").toArray().at(0).toObject().value("holder").toString(), QStringLiteral("file_gone"));
+
+        const Outcome dry = fugue({"cache", "release", key.mid(7, 10), "--dry-run"});
+        QCOMPARE(dry.exitCode, 0);
+        QVERIFY(QFile::exists(markerOf(key)));
+        QCOMPARE(fugue({"cache", "release", "abc"}).firstCode(), QStringLiteral("usage")); // too short to name one
+        QCOMPARE(fugue({"cache", "release", key.mid(7, 10)}).exitCode, 0);
+        QVERIFY(!QFile::exists(markerOf(key)));
+        QVERIFY(fugue({"cache", "frozen"}).data().value("frozen").toArray().isEmpty());
     }
 
     void aBadOptionIsAUsageError() {

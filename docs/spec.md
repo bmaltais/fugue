@@ -703,7 +703,7 @@ is equally valid. Ids cannot contain `.` or `/`, which are separators.
 | `inputs` | no | Input values by name. An absent input uses its default. |
 | `mode` | no | `"bypass"` or `"mute"`. Absent means normal. |
 | `provider` | no | Name of a provider instance to pin ([8.3](#83-selection)). Absent means the workflow's pin, or `auto`. |
-| `frozen` | no | A result-cache key the node's output is frozen to ([10.4](#104-freeze)). |
+| `frozen` | no | A result-cache key the node's output is frozen to ([10.4](#104-freeze)): set by Freeze, and kept by a marker in the cache that a run makes when it serves the key. A key that is not `sha256:` and 64 hex digits is never served. |
 
 **Input values**
 
@@ -3366,8 +3366,8 @@ Per-node events go to the canvas and, as JSON lines, to the CLI:
 | `node.preview` | `node`, `image`; for a mapped node also `item` |
 | `node.text` | `node`, `text` (what was written since the last one), `reset` (true: what came before is void, `text` starts again), `stage` (while there is nothing to show: `thinking`, or `writing`, held until it is known not to be thinking), for a mapped node also `item`. While the run goes only: not in `events.jsonl` |
 | `node.item` | `node`, `item` (its index), `items` (how many the node makes), `outputs` (the item's), `cached` (served from the cache), `key`, `seconds` (when it ran), `shown` (a sink's) |
-| `node.cached` | `node`, `outputs`, `shown` (a sink's inputs), `frozen` (true when it is the node's frozen result, 10.4) |
-| `node.done` | `node`, `outputs`, `seconds`, `shown` (a sink's inputs) |
+| `node.cached` | `node`, `outputs`, `shown` (a sink's inputs), `key` (the cache key of the result, 10.1), `frozen` (true when it is the node's frozen result, 10.4) |
+| `node.done` | `node`, `outputs`, `seconds`, `shown` (a sink's inputs), `key` |
 | `node.skipped` | `node`, `reason` (`muted`, `upstream_muted`, `upstream_failed`, `upstream_empty`, `waiting_for_you`, `cancelled`) |
 | `node.waiting` | `node`, `held` (the content hashes of what a Pause or Choose Images holds), `shown` (its inputs); the run ended at this node, 9.10 |
 | `node.error` | `node`, `error` |
@@ -3671,7 +3671,35 @@ Freezing a node keeps its current result: it is kept, never evicted, and never i
 upstream changes until unfrozen. The node stores the frozen key (`frozen` in [4.2](#42-graph))
 and shows the frozen state; the cache holds a marker for that key, removed on unfreeze. The
 cache view lists frozen results so one left by a deleted workflow can be released. If the frozen result is missing (the file moved to another machine)
-validation warns and the node runs normally. A valid frozen result is served whatever the inputs are now: a lazy input of the node (a Switch side) that came back muted or empty does not skip it. A mapped node freezes its whole list: the frozen key is the node's key ([10.1](#101-keys)), and the frozen result is served whole, whatever the lists reaching it are now.
+validation warns and the node runs normally; its warning says "Freeze it again to keep the new result." A valid frozen result is served whatever the inputs are now: a lazy input of the node (a Switch side) that came back muted or empty does not skip it. A mapped node freezes its whole list: the frozen key is the node's key ([10.1](#101-keys)), and the frozen result is served whole, whatever the lists reaching it are now.
+
+**The action (#845).** The node menu's **Freeze** (`node.freeze`, no default key, right after Bypass and Mute) acts on the selection like Bypass: when any selected node is not frozen it freezes every one that can be and says how many could not (the notice the canvas already uses, with the first reason); when all are frozen it unfreezes them. One undo step either way. The label reads Unfreeze when every selected node is frozen. From a file, `fugue workflow freeze|unfreeze <file> <node>` ([13.1](#131-commands)); `fugue cache frozen|release` is the cache view. All of them call `chooseFreeze` and `settleFrozen` of `engine/freeze.h`: one path.
+
+**What is frozen.** The result the node shows: the key its last run ended with (`node.done` and `node.cached` carry it as `key`, [9.4](#94-events); run.json has it as `nodes.<id>.key`; the window keeps it per node for the session, so a node whose seed is drawn at each run, or with `deterministic: false`, has a key only there), when the cache still has that record; else the key the check made (`GraphCheck::keys`) when the cache has it; else a refusal in words, "Run it first: there is no result to freeze." (`freeze_no_result`). A node whose shown result is stale may be frozen: keeping what is shown is the point. A key that is not `sha256:` and 64 hex digits names no file of the store: a hand-written `frozen` of that kind is never served and never written about.
+
+**Refused, in words and with a code** (`freeze_*`, 13.3), nothing written:
+
+- a node inside a group definition, and a group instance: one definition would give one result to every copy of the group. A document that already carries `frozen` there keeps working as it does;
+- a bypassed or muted node (`freeze_not_shown`): it shows no result, and the compiler leaves it out, so its `frozen` would never be served. Unfreezing such a node is allowed;
+- a node with no outputs (Save Image, Preview): there is nothing to keep, and a frozen sink would skip its write;
+- a Canvas Region, Write, New or Select: a run binds them to the shown canvas, and a canvas action refuses a document that freezes them.
+
+**The document and the markers converge** (`frozenChange`, `settleFrozen`). The marker is a lease the documents hold. Every step is idempotent, so a repeated or interrupted step ends in the same state. A marker left behind is allowed, since the cache view releases it; a result lost to a missing marker is not.
+
+| What happens | Document | Marker |
+| --- | --- | --- |
+| Freeze, redo of Freeze | the node holds K | made, when the record exists |
+| Undo of Unfreeze, undo of Delete, paste, clone | a node holds K | made |
+| Unfreeze, redo of Unfreeze, undo of Freeze | the node stops holding K | released, unless another node of the document, of another open document, or of a workflow file the record's `used_by` names, still holds K |
+| Delete of the node, Clear workflow, closing the tab | the node is gone | kept: nothing says the person is done with the result |
+| Two nodes, or two workflows, hold one K | both name K | one marker, released with the last holder |
+| A real run serves K | a hand-written or received `frozen` K | made, so the document is protected from its first run |
+| A check (`validate`, the canvas), opening a file | any | nothing written |
+| The record under K is gone | the node holds K | none made; the run warns `frozen_result_missing` |
+
+One case can lose a result: an Unfreeze that was not saved, whose file on disk still names K, reopened without saving after K was evicted. The person had unfrozen it, and the open document is the truth. An edit never waits on or fails for the cache: a marker that cannot be written is left.
+
+**The cache view.** `fugue cache frozen` lists each marker with its record and, for each workflow the record names, whether that file still holds the key (`holds`, `not_held`, `file_gone`); `fugue cache release <key>` frees one. Settings > Cache shows one line, "N frozen results", with **Release…**, only while some frozen result is held by no saved workflow; it asks first, saying that they become ordinary results the limit and Clear may remove, and that nothing is deleted now.
 
 ### 10.5 Eviction and garbage collection
 
@@ -3712,7 +3740,7 @@ kept within a limit (#141):
 - **When:** a run's turn (before it starts, at most once an hour), a run's end (the result
   limit), and the window cleans at start and again every 30 minutes while it is idle. Never
   while a run is going: the cleaner takes the engine lock and skips when it cannot.
-- **By hand:** `fugue cache status|clear` ([13.1](#131-commands)) and Settings > Cache: the size of
+- **By hand:** `fugue cache status|clear|frozen|release` ([13.1](#131-commands)) and Settings > Cache: the size of
   each kind with a Clear button that first says what is lost (results: the nodes run again, so
   what took minutes takes minutes; previews: pictures on the canvas show again after the next
   run; runs: the history), and the limits. One **Clear all…** beside the total "N in all" does
@@ -4158,6 +4186,7 @@ and the `?` overlay marks each one.
 | `node.mute` | Mute | Ctrl+M | same |
 | `node.collapse` | Collapse | Alt+C | same |
 | `node.edit-text` | Edit text… (the text window on the node's first multiline input; one entry, Tab moves on to its other text inputs) | Alt+T, the expand button on a multiline field | added (Alt+E is the window bar's Edit menu) |
+| `node.freeze` | Freeze, Unfreeze when every selected node is frozen: keep the result a node shows ([10.4](#104-freeze); the Node menu and the node's menu, right after Mute; one undo step) | none | added (#845) |
 | `node.pin` | Pin in place | P | same |
 | `node.item-up`, `node.item-down` | Move a list input's item one place up or down (12.6): the row the context menu was opened on, else the row last clicked on a selected node | Alt+Up, Alt+Down; drag the row's grip | added |
 | `node.item-disconnect` | Disconnect a list input's item (the row's context menu) | none; Ctrl+Alt+click the item's socket | added |
@@ -5215,6 +5244,8 @@ Each command works with no display, never opens a dialog, and takes `--json`. Fo
 | `fugue model list [--type <resource type>] [--family <name>] [--hash] [--host <name>] [--refresh]` | Models found on disk and offered by providers, then each paired helper's kept list as `source: "host"` entries (`host`, `type`, `name`, `size`, `family`, `hashed`, and a full `handle` when the host has the hash) with `hosts` saying per helper whether it lists models, how many, when its list was fetched (`fetched_at`, null when never), what the last refresh failed with, and how many files it is still hashing; `--refresh` asks each paired helper again first (waits), with `--hash` also asking it to hash its files (in the background, ask again); `--host <name>` lists only that helper's models (a name that is no paired helper is `usage`, with the valid names). A file on disk has `family` (null when none) and `recommended` (with `reason` when true, #370), and `--family` (case and punctuation aside, "flux.2 klein 9b") lists only the files of that family; each file says which root it is in and whether that is the project's own or inherited from Default (`origin`), and `roots` lists the model folders searched. A file on disk has a `handle` only once its hash is known (listing reads no model file); `--hash` hashes the others, once each, so every file gets a full handle; a file it cannot read is a `media_unreadable` warning. |
 | `fugue cache status` | What Fugue keeps under `~/.cache/fugue` ([10.6](#106-cache-management), #141): per kind (results, thumbnails including the media browser's, runs) the bytes, files, oldest and limit, and the results per workflow and per node. |
 | `fugue cache clear [--kind results\|thumbnails\|runs\|all] [--workflow <file>] [--node <id>] [--older-than <age>] [--dry-run]` | Clear one kind (results unless `--kind` says), narrowed by workflow (results and runs), node (results) and age (`30d`, `12h`, `2w`); `--dry-run` says what would go and changes nothing. Frozen results, saved outputs and a run going or queued are never removed; while a run is going its results and previews are left alone (the `cache_busy` warning). |
+| `fugue workflow freeze <file> <node>`, `fugue workflow unfreeze <file> <node>` | Freeze ([10.4](#104-freeze), #845): keep the result a node shows. The key is `chooseFreeze`'s (`engine/freeze.h`, the one function the window calls too): the key of the node's newest run of this file (`lastRunKey`: run.json's `nodes.<id>.key`; a node whose seed is drawn at the run has a key only there), else the check's (`GraphCheck::keys`), when the cache has its record; the marker is made first, then the file is written (atomically, `Document::saveFile`) with `frozen` set. Again on a frozen node changes nothing (`was_frozen`). Refused with nothing written: `freeze_no_result`, `freeze_not_shown`, `freeze_inside_group`, `freeze_group`, `freeze_no_outputs`, `freeze_canvas_node`, and `usage` for a node the file lacks (`valid` lists them). Unfreeze clears the field and writes the file, then releases the marker unless another node of the file, or a workflow file the record's `used_by` names, still holds the key (`marker_kept`); a node that is not frozen is `was_frozen: false`, exit 0. `{file, node, key, frozen, was_frozen, from: "last_run"\|"check"}`. |
+| `fugue cache frozen`, `fugue cache release <key> [--dry-run]` | The cache view's list of frozen results ([10.4](#104-freeze)): per marker its key, record (a marker whose record is gone protects nothing), type, bytes, last use, and `used_by` with each workflow file's `holder` (`holds`, `not_held`, `file_gone`); `held_by_a_file` is false for one a deleted workflow left. `release` removes the marker of a key (or of its first 8 or more hex digits when only one matches, else `usage` with `valid`), which makes it an ordinary result an eviction or Clear may remove; `--dry-run` says what it would do. `{key, released, dry_run, held_by_nodes}`: the nodes of workflow files that still name it run normally and warn `frozen_result_missing` if it goes. |
 | `fugue canvas new [--name <text>] [--size <w>x<h>] [--background transparent\|white\|black\|#rrggbb]` | Make a canvas ([14.5](#145-the-canvas-revision-store-206-208)) with one paint layer, default 1024 x 1024 (at most 16384 a side and 67 megapixels), empty (`Layer 1`) or, for a background other than `transparent`, filled opaque (`Background`, #232); prints its id and first revision. |
 | `fugue canvas import <file.ora\|.png\|.jpg\|.webp> [--name <text>]` | Make a canvas from an OpenRaster file (the paint file format, [14.4](#144-masking-and-inpainting-167)) or from a plain picture: a PNG, JPEG or WebP becomes a one-layer canvas of its size, the layer named after the file (by its content, not its extension). Anything else is `media_unreadable` and names the kinds supported. Its first revision has the producer `import`. A `.fuguepack` that carries a canvas (found by its `canvas.json`, not its name) is imported as a **new** canvas with its revisions as shared (head only or history), never over one: the packaged id is kept when free, else the canvas gets a new id and `data.renamed` is true with `data.packagedId`. The package is untrusted: every file is read by a hash checked with `isSha256`, never by the entry's own name; a tree must hash to its name, a revision to its id, a tile's PNG header must give the size its place gives and its pixels hash to its name (`canvas_corrupt`); entries outside the folder, links, a file over 64 MB, more than 200000 entries or 4 GB unpacked are `invalid_document`; unpacking is inside the store's root and a failed import leaves no canvas. |
 | `fugue canvas export <id> <file>.fuguepack [--history]` | A package to share (#249, [11.5](#115-export)): the canvas's head with its layers and no history (a new first revision), or with every revision it came from (`--history`; candidates are left out). The same `.fuguepack` zip as a workflow's: `<name>/canvas.json` (format, kind `canvas`, id, name, mode, revisions), `trees/<hex>.json` and `tiles/<hex>.png`. Never over a file; combined with a flag of the picture export (`--layers`, `--format`, `--quality`, `--lossless`, `--scale`, `--size`, `--width`, `--height`, `--background`, `--estimate`, `--only-visible`, `--no-masks`, `--prefix`) or with a revision (`@<revision>`) it is `usage`, as is `--history` with a target that is not a `.fuguepack`; `canvas_not_found`, `canvas_corrupt`, `value_out_of_range` (over 3 GB or 5000 revisions). `fugue canvas import <file>.fuguepack` reads it back (below). |
@@ -5339,6 +5370,7 @@ Codes in v0.1:
 | Lists (#785) | `list_length_mismatch` (lists of different lengths linked into one node, [2.7](#27-lists-and-mapping-785)), `list_not_mapped` (a list on an input of a node that cannot be mapped: one with a lazy input, or a provider node whose items would ask for different models), the warning `list_items_dropped` (an optional output that came back empty in some runs of a mapped node) |
 | Waiting (#784) | `needs_person` (a Pause or Choose Images with no stored answer, run from the command line: there is no one to ask; the hint says `--continue-pauses`). `waiting_for_you` is a node's skip reason and the code a kernel ends with, never a reported error ([9.10](#910-waiting-for-a-person-pause-and-choose-images-784)) |
 | Cache | `cache_busy` (a warning: `fugue cache clear` left the results and previews alone because a run is going) |
+| Freeze (#845) | `freeze_no_result` (the node has no result in the cache to keep: run it), `freeze_not_shown` (bypassed or muted), `freeze_inside_group`, `freeze_group` (one definition would serve one result to every copy), `freeze_no_outputs` (Save, Preview: nothing to keep), `freeze_canvas_node` (Canvas Region, Write, New, Select: a run binds them to the shown canvas); a node the file lacks is `usage` ([10.4](#104-freeze)) |
 | Projects | `project_invalid` (a name or `project.json` that cannot be used, or a folder that holds none), `project_exists` (a registered project has the name, or the folder holds one), `unknown_project`, `project_inherits_ignored` (a warning: a word of `inherits` that is unknown or can never be inherited) |
 | Skill | `skill_modified` (`fugue skill install\|uninstall`: the installed skill is not the one Fugue wrote, so it is left alone) |
 | Other | `unknown_run`, `usage`, `internal` |
