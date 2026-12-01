@@ -116,6 +116,9 @@ public:
     // The owner of a key press, from a key event's key and modifiers (Shift tried away too, as a shortcut matches "+"
     // typed as Shift+=): what a view that has the focus asks before the window's shortcuts take the key (#228).
     Q_INVOKABLE QString ownerOfPress(int key, int modifiers) const;
+    // The command of `context` that a key press is bound to, whatever contexts are on: a modal window that shares another
+    // surface's keymap (the mask window, the Canvas view's, #511) asks it from its own key handler. Empty when none is.
+    Q_INVOKABLE QString commandOfPress(const QString &context, int key, int modifiers) const;
     // True for a command that acts on the Graph (its document, selection or view): the commands of the `canvas`, group
     // and compare contexts but the window's panels and bars, which share `canvas` (panel.*, the view.* bars and focus
     // mode). Never one of `app` (quit, save, the document's undo, which is the region's too), `run`, `canvas-view` or `canvas-layers`.

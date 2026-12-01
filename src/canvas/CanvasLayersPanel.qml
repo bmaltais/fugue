@@ -707,7 +707,8 @@ Rectangle {
                 onTapped: root.addMask(root.current.position)
             }
             // The layer mask of the selected layer, when it has one.
-            Row {
+            Flow { // wraps in a narrow panel
+                width: parent.width
                 visible: root.current !== null && root.current.hasMask === true
                 spacing: root.u
                 ViewButton {
@@ -742,7 +743,8 @@ Rectangle {
                 text: root.current ? (root.current.created !== "" ? qsTr("From %1, %2").arg(root.current.from).arg(root.current.created.replace("T", " ").slice(0, 16))
                                                                   : qsTr("From %1").arg(root.current.from)) : ""
             }
-            Row {
+            Flow {
+                width: parent.width
                 spacing: root.u
                 ViewButton {
                     objectName: "canvasLayerDuplicate"

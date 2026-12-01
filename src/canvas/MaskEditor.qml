@@ -8,10 +8,15 @@ import "../kit"
 // whose viewer is CompareView in `single` mode with a MaskLayer over it. It knows nothing of nodes:
 // give it the picture and, if there is one, the mask to start from; it says what was saved.
 //
+// Its tools are the Canvas view's (#511): the strip at the start (MaskToolStrip), the options bar over the picture
+// (MaskOptionsBar), the tools and the brush (MaskTools), the pointer (BrushPen, ViewToolPointer) and the keys (the registry's
+// `canvas-view` context, with the person's own bindings). A window has no layers to move and no selection, so it has no Move,
+// Selection Brush or Quick Mask, and its lasso and rectangle fill the mask (Alt erases) where the Canvas view's select.
+//
 // `layers: true` is the paint window of the Paint node (#181) in the same frame: the pointer, brush,
 // shapes, zoom, keys and undo are the same code, driving a PaintLayer (the layers drawn as the result
-// will be) instead of a MaskLayer, with a layers panel at the right and a color swatch and an opacity
-// slider in the bar. Its input is `paintPath` (a stored .ora, or empty), `pictureFile` (the input
+// will be) instead of a MaskLayer, with a layers panel at the right and a color swatch at the strip's
+// foot. Its input is `paintPath` (a stored .ora, or empty), `pictureFile` (the input
 // picture's file, empty for a blank canvas) and `imageSize` (the canvas, in pixels); `imageSource` is
 // not used. It saves the layers as one .ora file: `saved(path)` says it, or an empty path when nothing
 // is painted. A mask layer is painted white, whatever the color.
@@ -23,11 +28,10 @@ import "../kit"
 //         another), or an empty path when nothing is painted (no mask); canceled() on Cancel, the
 //         close button or Escape. Each open starts from `maskPath`, so a cancel drops the session.
 //
-// Tools: Brush (B), Eraser (E, X swaps them), Lasso (L), Rectangle (R); Alt with a shape erases.
-// Invert (I), Fill, Clear (Shift+Delete). Size [ and ], hardness Shift+[ and Shift+], or Alt+drag
-// with the brush (left and right sizes, up and down sets hardness). Ctrl+Z undoes, Ctrl+Shift+Z or
-// Ctrl+Y redoes. H shows the mask alone. The wheel zooms, a middle drag or Space+drag pans, 0 fits
-// and 1 is 100% (the dialog's). Enter is OK, Escape is Cancel.
+// Keys: the Canvas view's: H, Z, M or R, L, B, E (X swaps), [ and ] size, Shift+[ and Shift+] hardness (Alt+drag does both),
+// \ the overlay, Alt+\ the mask alone, Ctrl+I inverts, Shift+Delete clears, Ctrl+Z and Ctrl+Shift+Z or Ctrl+Y. The wheel
+// zooms, a middle drag or Space+drag pans, Home or 0 fits and 1 is 100% (the dialog's). Enter is OK; Escape drops a lasso or
+// rectangle being drawn, else it is Cancel.
 LargeViewDialog {
     id: root
     objectName: "maskEditor"
@@ -51,35 +55,50 @@ LargeViewDialog {
     signal saved(string path)
     signal canceled
 
-    // What the pointer does, and the brush: its size in picture pixels, its hardness (0 to 1).
-    property string tool: "brush" // brush, eraser, lasso, rect
-    property real brushSize: 64
-    property real brushHardness: 0.8
-    property bool maskOnly: false
-    // The paint window's brush color (a mask layer ignores it) and opacity 0 to 1.
+    property alias tool: maskTools.tool // hand, zoom, region (a rectangle), lasso, brush, eraser
+    property alias brushSize: maskTools.brushSize
+    property alias brushHardness: maskTools.brushHardness
+    property alias brushOpacity: maskTools.brushOpacity
+    property bool overlay: true // the mask's tint over the picture
+    property bool maskAlone: false
+    // The paint window's brush color (a mask layer ignores it).
     property color color: "#1a1a1a"
-    property real brushOpacity: 1
-    readonly property real maxBrush: Math.max(64, Math.min(2048, Math.max(imageSize.width, imageSize.height)))
+    MaskTools {
+        id: maskTools
+        imageSize: root.imageSize
+        words: ({hand: {name: qsTr("Hand"), tip: qsTr("Hand: drag to pan; Space held does it with any tool")},
+                 zoom: {name: qsTr("Zoom"), tip: qsTr("Zoom: click to zoom in, Alt+click to zoom out")},
+                 region: {name: qsTr("Rectangle"), tip: qsTr("Rectangle: fill the area; Alt erases it")},
+                 lasso: {name: qsTr("Lasso"), tip: qsTr("Lasso: fill an area drawn freehand; Alt erases it")},
+                 brush: {name: qsTr("Brush"), tip: root.layers ? qsTr("Brush: paint the layer") : qsTr("Brush: paint the mask")},
+                 eraser: {name: qsTr("Eraser"), tip: qsTr("Eraser; X swaps it with the brush")}})
+    }
     // The mask editor's layer, and the paint window's; `canvasLayer` is the one in use. Both have the same calls.
     readonly property alias layer: maskLayer
     readonly property alias paintCanvas: colorLayer
     readonly property var canvasLayer: layers ? colorLayer : maskLayer
+    readonly property var activeLayer: layers ? (colorLayer.layers.find(l => l.active) ?? null) : null
     readonly property alias viewer: pictureViewer
-    readonly property bool erasing: tool === "eraser"
     property string error
     property bool spaceHeld: false
     property bool done: false
 
     zoomable: pictureViewer
 
-    function setTool(name) { tool = name }
-    function swapTools() { tool = tool === "eraser" ? "brush" : "eraser" }
-    function setSize(v) { brushSize = Math.max(1, Math.min(maxBrush, Math.round(v))) }
-    function setHardness(v) { brushHardness = Math.max(0, Math.min(1, Math.round(v * 100) / 100)) }
-    function stepSize(up) { setSize(up ? Math.max(brushSize + 1, brushSize * 1.25) : Math.min(brushSize - 1, brushSize / 1.25)) }
-    function stepHardness(up) { setHardness(brushHardness + (up ? 0.1 : -0.1)) }
-    function toggleMaskOnly() { maskOnly = !maskOnly }
-    function setBrushOpacity(v) { brushOpacity = Math.max(0, Math.min(1, Math.round(v * 100) / 100)) }
+    function keysOf(id) { return (App.commands.entry(id).keys ?? []).join(", ") }
+    // A command of the Canvas view's keymap; false when a mask window has no such thing.
+    function runCommand(id) {
+        switch (id) {
+        case "canvas-view.undo": canvasLayer.undo(); return true
+        case "canvas-view.redo": canvasLayer.redo(); return true
+        case "canvas-view.mask-invert": canvasLayer.invert(); return true
+        case "canvas-view.mask-reveal": canvasLayer.clear(); return true // nothing painted, as on a layer mask revealed
+        case "canvas-view.mask-hide": canvasLayer.fill(); return true
+        case "canvas-view.mask-overlay": overlay = !overlay; return true
+        case "canvas-view.mask-alone": maskAlone = !maskAlone; return true
+        }
+        return maskTools.run(id)
+    }
     function pickColor() { colorPicker.openWith(String(color)) }
     // OK: the mask (or the layers) is stored and its path said; nothing painted is no file, an empty path.
     function accept() {
@@ -102,7 +121,8 @@ LargeViewDialog {
     onAboutToShow: {
         done = false
         error = ""
-        maskOnly = false
+        maskAlone = false
+        overlay = true
         spaceHeld = false
         if (layers) {
             colorLayer.imageSize = imageSize
@@ -125,29 +145,17 @@ LargeViewDialog {
     onClosed: if (!done) canceled()
     onConfirm: accept()
 
-    // The editor's keys, after the dialog's own (0, 1, + and -, Enter) did not take the key.
+    // The Canvas view's keys, after the dialog's own (Home, 0, 1, + and -, Enter) did not take the key.
     onKeyPressed: event => {
-        const ctrl = event.modifiers & Qt.ControlModifier
-        const shift = event.modifiers & Qt.ShiftModifier
         if (event.key === Qt.Key_Space) {
             if (!event.isAutoRepeat) spaceHeld = true
-        } else if (ctrl) {
-            if (event.key === Qt.Key_Z && !shift) root.canvasLayer.undo()
-            else if ((event.key === Qt.Key_Z && shift) || event.key === Qt.Key_Y) root.canvasLayer.redo()
-            else return
-        } else if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) {
+        } else if (event.key === Qt.Key_Escape) {
+            if (!pen.shaping)
+                return // the dialog's: Cancel
+            pen.cancel()
+        } else if (!runCommand(App.commands.commandOfPress("canvas-view", event.key, event.modifiers))) {
             return
-        } else if (event.key === Qt.Key_B) tool = "brush"
-        else if (event.key === Qt.Key_E) tool = "eraser"
-        else if (event.key === Qt.Key_X) swapTools()
-        else if (event.key === Qt.Key_L) tool = "lasso"
-        else if (event.key === Qt.Key_R) tool = "rect"
-        else if (event.key === Qt.Key_I) root.canvasLayer.invert()
-        else if (event.key === Qt.Key_H) toggleMaskOnly()
-        else if (event.key === Qt.Key_Delete && shift) root.canvasLayer.clear()
-        else if (event.key === Qt.Key_BracketLeft || event.key === Qt.Key_BraceLeft) { if (shift) stepHardness(false); else stepSize(false) }
-        else if (event.key === Qt.Key_BracketRight || event.key === Qt.Key_BraceRight) { if (shift) stepHardness(true); else stepSize(true) }
-        else return
+        }
         event.accepted = true
     }
     onKeyReleased: event => {
@@ -155,92 +163,15 @@ LargeViewDialog {
             spaceHeld = false
     }
 
-    // ---- the bar: tools | brush | edits | view ------------------------------------------------
+    // ---- the dialog's bar: Undo and Redo (the Canvas view's are in its Layers panel), then Fit, 100% and close -------
 
     tools: Row {
         spacing: root.look.unit
-        // A one-key tool of the bar. The current tool is the quiet marking: OK is the one accent fill (D7).
-        component ToolButton: ViewButton {
-            required property string toolName
-            look: root.look
-            accented: false
-            current: root.tool === toolName
-            onTapped: root.tool = toolName
-        }
-        ToolButton { objectName: "maskTool-brush"; toolName: "brush"; glyph: "brush"; tip: qsTr("Brush (B)") }
-        ToolButton { objectName: "maskTool-eraser"; toolName: "eraser"; glyph: "eraser"; tip: qsTr("Eraser (E, X swaps)") }
-        ToolButton { objectName: "maskTool-lasso"; toolName: "lasso"; glyph: "lasso-select"; tip: qsTr("Lasso (L, Alt erases)") }
-        ToolButton { objectName: "maskTool-rect"; toolName: "rect"; glyph: "square-dashed"; tip: qsTr("Rectangle (R, Alt erases)") }
-        Item { width: root.look.unit; height: 1 }
-        ValueSlider {
-            look: root.look
-            objectName: "maskSize"
-            label: qsTr("Size")
-            from: 1
-            to: root.maxBrush
-            value: root.brushSize
-            shown: qsTr("%1 px").arg(Math.round(root.brushSize))
-            curved: true
-            step: 1
-            tip: qsTr("Brush size in picture pixels ([ and ])")
-            onMoved: v => root.setSize(v)
-        }
-        ValueSlider {
-            look: root.look
-            objectName: "maskHardness"
-            label: qsTr("Hardness")
-            from: 0
-            to: 1
-            value: root.brushHardness
-            shown: qsTr("%1%").arg(Math.round(root.brushHardness * 100))
-            step: 0.01
-            tip: qsTr("Brush hardness (Shift+[ and Shift+])")
-            onMoved: v => root.setHardness(v)
-        }
-        // The paint window's color and opacity: the swatch opens the shared color picker.
-        Rectangle {
-            objectName: "paintColor"
-            visible: root.layers
-            width: 7 * root.look.unit
-            height: 7 * root.look.unit
-            radius: root.look.smallCorner
-            color: root.color
-            border.width: swatchFocus.activeFocus ? 2 : 1
-            border.color: swatchFocus.activeFocus ? root.look.accent : root.look.hairlineStrong
-            Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Brush color")
-            FocusScope {
-                id: swatchFocus
-                anchors.fill: parent
-                activeFocusOnTab: parent.visible
-                Keys.onReturnPressed: root.pickColor()
-                Keys.onSpacePressed: root.pickColor()
-            }
-            TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: root.pickColor() }
-            HoverHandler { id: swatchHover; cursorShape: Qt.PointingHandCursor }
-            ToolTip.visible: swatchHover.hovered
-            ToolTip.delay: root.look.tooltipDelay
-            ToolTip.text: qsTr("Brush color (opens the color picker)")
-        }
-        ValueSlider {
-            look: root.look
-            objectName: "paintOpacity"
-            visible: root.layers
-            label: qsTr("Opacity")
-            from: 0
-            to: 1
-            value: root.brushOpacity
-            shown: qsTr("%1%").arg(Math.round(root.brushOpacity * 100))
-            step: 0.01
-            tip: qsTr("Brush opacity")
-            onMoved: v => root.setBrushOpacity(v)
-        }
-        Item { width: root.look.unit; height: 1 }
         ViewButton {
             objectName: "maskUndo"
             look: root.look
             glyph: "undo-2"
-            tip: qsTr("Undo (Ctrl+Z)")
+            tip: qsTr("Undo (%1)").arg(root.keysOf("canvas-view.undo"))
             enabled: root.canvasLayer.canUndo
             onTapped: root.canvasLayer.undo()
         }
@@ -248,145 +179,212 @@ LargeViewDialog {
             objectName: "maskRedo"
             look: root.look
             glyph: "redo-2"
-            tip: qsTr("Redo (Ctrl+Shift+Z)")
+            tip: qsTr("Redo (%1)").arg(root.keysOf("canvas-view.redo"))
             enabled: root.canvasLayer.canRedo
             onTapped: root.canvasLayer.redo()
         }
-        Item { width: root.look.unit; height: 1 }
-        ViewButton {
-            objectName: "maskInvert"
-            look: root.look
-            glyph: "contrast"
-            tip: qsTr("Invert (I)")
-            onTapped: root.canvasLayer.invert()
-        }
-        ViewButton {
-            objectName: "maskFill"
-            look: root.look
-            glyph: "paint-bucket"
-            tip: root.layers ? qsTr("Fill the layer with the color") : qsTr("Fill the whole picture")
-            onTapped: root.canvasLayer.fill()
-        }
-        ViewButton {
-            objectName: "maskOnly"
-            look: root.look
-            glyph: "eye"
-            tip: root.layers ? qsTr("Show the mask layers alone (H)") : qsTr("Show the mask alone (H)")
-            accented: false // on is the quiet marking (D7)
-            checkable: true
-            current: root.maskOnly
-            onTapped: root.toggleMaskOnly()
-        }
-        // The destructive one, apart from the rest of the tools by twice the gap, and undoable.
-        Item { width: root.look.unit; height: 1 }
-        ViewButton {
-            objectName: "maskClear"
-            look: root.look
-            glyph: "trash-2"
-            tip: root.layers ? qsTr("Clear the layer (Shift+Delete)") : qsTr("Clear the mask (Shift+Delete)")
-            danger: true
-            onTapped: root.canvasLayer.clear()
-        }
     }
 
-    // ---- the picture, the mask over it and the pointer -------------------------------------------
+    // ---- the tools, the picture, the mask over it and the pointer; mirrored right to left, the picture never ---------
 
     Item {
-        id: board
         anchors.fill: parent
-        // The board clips, not its layers: a MaskLayer or PaintLayer with `clip: true` of its own draws nothing (Qt 6.12, the
-        // owner, 2026-11-25: no mask showed while painting).
-        clip: true
-        anchors.rightMargin: root.layers ? layersPanel.width + 2 * root.look.unit : 0
+        LayoutMirroring.enabled: root.rightToLeft
+        LayoutMirroring.childrenInherit: true
+        // Escape while a shape is drawn drops the shape: the popup's own Escape (Cancel) does not get it.
+        Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape && pen.shaping
 
-        CompareView {
-            id: pictureViewer
-            objectName: "maskViewer"
-            anchors.fill: parent
+        MaskOptionsBar {
+            id: optionsBar
+            width: parent.width
             look: root.look
-            mode: "single"
-            sourceA: root.layers ? "" : root.imageSource
-            sizeA: root.imageSize
-            labelA: ""
-            showZoom: true
+            model: maskTools
+            tone: root.tone
+            target: root.activeLayer ? root.activeLayer.name : "" // the paint window's layer; a mask window has one mask
+            targetGlyph: root.activeLayer && root.activeLayer.kind === "mask" ? "square-dashed" : "brush" // as PaintLayersPanel's
+            paintable: !root.layers || colorLayer.canPaint
+            overlay: root.overlay
+            overlayTip: root.layers ? qsTr("Show the mask layers over the picture (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
+                                    : qsTr("Show the mask over the picture (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
+            alone: root.maskAlone
+            aloneTip: root.layers ? qsTr("Show the mask layers alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
+                                  : qsTr("Show the mask alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
+            operations: [{text: qsTr("Invert"), value: "invert", detail: root.keysOf("canvas-view.mask-invert")},
+                         {text: root.layers ? qsTr("Fill the layer") : qsTr("Fill the whole picture"), value: "hide"},
+                         {separator: true, enabled: false},
+                         {text: root.layers ? qsTr("Clear the layer") : qsTr("Clear the mask"), value: "reveal", detail: root.keysOf("canvas-view.mask-reveal")}]
+            operationsTip: root.layers ? qsTr("Invert, fill or clear the layer") : qsTr("Invert, fill or clear the whole mask")
+            onOverlayToggled: root.overlay = !root.overlay
+            onAloneToggled: root.maskAlone = !root.maskAlone
+            onOperated: value => root.runCommand("canvas-view.mask-" + value)
         }
-        MaskLayer {
-            id: maskLayer
-            objectName: "maskLayer"
-            anchors.fill: parent
-            visible: !root.layers
-            originX: pictureViewer.imageX
-            originY: pictureViewer.imageY
-            zoom: pictureViewer.imageScale
-            tint: Qt.alpha(root.look.accent, 0.5)
-            maskOnly: root.maskOnly
+        MaskToolStrip {
+            id: toolStrip
+            anchors.top: boardFrame.top
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            look: root.look
+            model: maskTools
+            tone: root.tone
+            onPicked: tool => root.tool = tool
+            // The paint window's color, where Photoshop keeps its foreground color: the strip's foot. It opens the shared picker.
+            Rectangle {
+                id: swatch
+                objectName: "paintColor"
+                readonly property bool ring: swatchFocus.activeFocus && FocusInput.keyboard
+                visible: root.layers
+                width: 7 * root.look.unit
+                height: 7 * root.look.unit
+                radius: root.look.smallCorner
+                color: root.color
+                border.width: ring ? 2 : 1
+                border.color: ring ? root.look.accent : root.look.hairlineStrong
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Brush color")
+                FocusScope {
+                    id: swatchFocus
+                    anchors.fill: parent
+                    activeFocusOnTab: swatch.visible
+                    Keys.onReturnPressed: root.pickColor()
+                    Keys.onSpacePressed: root.pickColor()
+                }
+                TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: root.pickColor() }
+                HoverHandler { id: swatchHover; cursorShape: Qt.PointingHandCursor }
+                ToolTip.visible: swatchHover.hovered
+                ToolTip.delay: root.look.tooltipDelay
+                ToolTip.text: qsTr("Brush color (opens the color picker)")
+            }
         }
-        PaintLayer {
-            id: colorLayer
-            objectName: "paintLayer"
-            anchors.fill: parent
+        Item {
+            id: boardFrame
+            anchors.top: optionsBar.bottom
+            anchors.topMargin: root.look.unit
+            anchors.bottom: parent.bottom
+            anchors.left: toolStrip.right
+            anchors.leftMargin: 2 * root.look.unit
+            anchors.right: root.layers ? layersPanel.left : parent.right
+            anchors.rightMargin: root.layers ? 2 * root.look.unit : 0
+
+            Item {
+                id: board
+                anchors.fill: parent
+                LayoutMirroring.enabled: false
+                LayoutMirroring.childrenInherit: true
+                // The board clips, not its layers: a MaskLayer or PaintLayer with `clip: true` of its own draws nothing (Qt 6.12,
+                // the owner, 2026-11-25: no mask showed while painting).
+                clip: true
+                // The overlay, and with it off the stroke being drawn (the Canvas view's live trace).
+                readonly property bool tinted: root.overlay || pen.action === "stroke"
+
+                CompareView {
+                    id: pictureViewer
+                    objectName: "maskViewer"
+                    anchors.fill: parent
+                    look: root.look
+                    mode: "single"
+                    sourceA: root.layers ? "" : root.imageSource
+                    sizeA: root.imageSize
+                    labelA: ""
+                    showSize: false // the status line under the picture says the size and the zoom
+                    onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
+                }
+                MaskLayer {
+                    id: maskLayer
+                    objectName: "maskLayer"
+                    anchors.fill: parent
+                    visible: !root.layers && (board.tinted || root.maskAlone)
+                    originX: pictureViewer.imageX
+                    originY: pictureViewer.imageY
+                    zoom: pictureViewer.imageScale
+                    tint: Qt.alpha(root.look.accent, 0.5)
+                    maskOnly: root.maskAlone
+                    brushOpacity: root.brushOpacity
+                }
+                PaintLayer {
+                    id: colorLayer
+                    objectName: "paintLayer"
+                    anchors.fill: parent
+                    visible: root.layers
+                    originX: pictureViewer.imageX
+                    originY: pictureViewer.imageY
+                    zoom: pictureViewer.imageScale
+                    tint: Qt.alpha(root.look.accent, board.tinted ? 0.5 : 0)
+                    maskOnly: root.maskAlone
+                    color: root.color
+                    brushOpacity: root.brushOpacity
+                }
+
+                // The pointer: the brush and the shapes (BrushPen), and Hand and Zoom (ViewToolPointer), the Canvas view's too.
+                BrushPen {
+                    id: pen
+                    anchors.fill: parent
+                    visible: maskTools.brushing || maskTools.shaping
+                    look: root.look
+                    viewer: pictureViewer
+                    target: root.canvasLayer
+                    imageSize: root.imageSize
+                    tool: root.tool
+                    brushSize: root.brushSize
+                    brushHardness: root.brushHardness
+                    spaceHeld: root.spaceHeld
+                    onPressedAt: pictureViewer.forceActiveFocus()
+                    onResize: (size, hardness) => { root.brushSize = size; root.brushHardness = hardness }
+                }
+                ViewToolPointer {
+                    anchors.fill: parent
+                    viewer: pictureViewer
+                    tool: root.tool
+                    zoomOut: maskTools.zoomOut
+                    spaceHeld: root.spaceHeld
+                }
+            }
+        }
+        PaintLayersPanel {
+            id: layersPanel
             visible: root.layers
-            originX: pictureViewer.imageX
-            originY: pictureViewer.imageY
-            zoom: pictureViewer.imageScale
-            tint: Qt.alpha(root.look.accent, 0.5)
-            maskOnly: root.maskOnly
-            color: root.color
-            brushOpacity: root.brushOpacity
-        }
-
-        // The pointer: brush, eraser, lasso and rectangle, Alt+drag sizing, pan and zoom (BrushPen.qml, the Canvas
-        // view's mask brush too).
-        BrushPen {
-            id: pen
-            anchors.fill: parent
+            anchors.top: boardFrame.top
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
             look: root.look
-            viewer: pictureViewer
-            target: root.canvasLayer
-            imageSize: root.imageSize
-            tool: root.tool
-            brushSize: root.brushSize
-            brushHardness: root.brushHardness
-            spaceHeld: root.spaceHeld
-            onPressedAt: pictureViewer.forceActiveFocus()
-            onResize: (size, hardness) => { root.setSize(size); root.setHardness(hardness) }
+            painting: colorLayer
         }
-    }
-
-    PaintLayersPanel {
-        id: layersPanel
-        visible: root.layers
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        look: root.look
-        painting: colorLayer
     }
     ColorPickerPopup {
         id: colorPicker
         onPicked: c => root.color = c
     }
 
-    // ---- the footer: the keys' reminder, then Cancel and OK ---------------------------------------
+    // ---- the footer: the status line (zoom and size, or what is wrong), then Cancel and OK ----------------------------
 
     footer: Item {
+        id: foot
         anchors.left: parent.left
         anchors.right: parent.right
         height: okButton.height
         Text {
-            objectName: "maskHint"
+            id: status
+            objectName: "maskStatus"
+            readonly property string warning: root.error !== "" ? root.error
+                : root.layers && !colorLayer.canPaint ? qsTr("The picture is not painted on: pick a paint or mask layer.") : ""
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
-            anchors.right: buttons.left
-            anchors.rightMargin: 2 * root.look.unit
+            width: Math.min(implicitWidth, foot.width - buttons.width - (copyError.visible ? copyError.width + root.look.unit : 0) - 2 * root.look.unit)
             elide: Text.ElideRight
             textFormat: Text.PlainText
             color: root.error !== "" ? root.look.error : root.look.label
             font.pixelSize: root.look.captionSize
-            text: root.error !== "" ? root.error
-                  : root.layers && !root.canvasLayer.canPaint ? qsTr("The picture is not painted on: pick a paint or mask layer.")
-                  : root.layers ? qsTr("[ ] size · Shift+[ ] hardness · Alt+drag size and hardness · Space+drag pans · H mask layers alone")
-                  : qsTr("[ ] size · Shift+[ ] hardness · Alt+drag size and hardness · Space+drag pans · H mask alone")
+            font.features: { "tnum": 1 }
+            text: warning !== "" ? warning : qsTr("%1 · %2 × %3").arg(pictureViewer.zoomText).arg(root.imageSize.width).arg(root.imageSize.height)
+        }
+        KitCopyButton {
+            id: copyError
+            objectName: "maskErrorCopy"
+            visible: root.error !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: status.right
+            anchors.leftMargin: root.look.unit
+            look: root.look
+            copyText: root.error
         }
         KitDialogButtons {
             id: buttons

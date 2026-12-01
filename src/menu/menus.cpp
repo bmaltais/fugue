@@ -184,7 +184,7 @@ QVariantList canvasView() {
                  command("canvas-view.selection-transform")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Layer"),
                 {command("canvas-view.add-mask"), command("canvas-view.mask-invert"), command("canvas-view.mask-overlay"),
-                 command("canvas-view.mask-reveal"), command("canvas-view.mask-hide"), separator(),
+                 command("canvas-view.mask-alone"), command("canvas-view.mask-reveal"), command("canvas-view.mask-hide"), separator(),
                  command("canvas-view.new-layer"), command("canvas-view.group"), command("canvas-view.ungroup"), separator(),
                  command("canvas-view.merge-down"), command("canvas-view.flatten"), separator(),
                  submenu(QT_TRANSLATE_NOOP("Menu", "&Transform"),
@@ -199,7 +199,8 @@ QVariantList canvasView() {
                  submenu(QT_TRANSLATE_NOOP("Menu", "&Tools"),
                          {command("canvas-view.tool-hand"), command("canvas-view.tool-zoom"), command("canvas-view.tool-move"), command("canvas-view.tool-region"),
                           command("canvas-view.tool-lasso"), command("canvas-view.tool-selection-brush"), command("canvas-view.tool-brush"), command("canvas-view.tool-eraser"), command("canvas-view.brush-swap"),
-                          command("canvas-view.brush-smaller"), command("canvas-view.brush-larger")}),
+                          command("canvas-view.brush-smaller"), command("canvas-view.brush-larger"),
+                          command("canvas-view.brush-softer"), command("canvas-view.brush-harder")}),
                  separator(),
                  // Rulers, grid and guides (#253).
                  command("canvas-view.rulers"), command("canvas-view.grid"), command("canvas-view.guides"),

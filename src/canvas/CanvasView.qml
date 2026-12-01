@@ -46,13 +46,13 @@ import "canvasMenu.js" as CanvasMenu
 // Ctrl+Q and the close button still quit, and the Graph's keys sleep while a Canvas area is the active one (Workspace).
 // Right to left the bar, the notes and the layers panel mirror with the window; the picture never does.
 //
-// The tool strip (#230; Photoshop's toolbar, Blender's toolbar: docs/ui-ergonomics.md References) is a narrow column at
+// The tool strip (#230; MaskToolStrip, MaskOptionsBar and MaskTools, the mask windows' too, #511; docs/ui-ergonomics.md References) is a narrow column at
 // the start of the picture, one icon button per tool with its key in the tooltip, the current one in the quiet marking:
 // Hand (H; Space held for a moment), Zoom (Z; Alt zooms out), Move (V, #236: drags the current layer; Ctrl+T is Free Transform), Rectangle region (M or R: the frame above, the default),
 // the Selection Brush (A, #380: paints the selection, live in red, Alt subtracts), the Mask brush (B) and eraser (E; X swaps them), then Quick Mask (Q) at its foot. The options bar over the picture holds the
 // current tool's settings: Snap for the region; Zoom in or out; for the brush what it paints (the mask of a layer, the
 // Quick Mask selection, or nothing yet: Add mask, Quick Mask), Size, Hardness and Opacity as drag-number fields ([ and ]
-// size it, Alt+drag too), the mask's overlay (\, red over the hidden part) and its menu (Invert, Ctrl+I; Reveal all,
+// size it, Shift with them the hardness, Alt+drag both), the mask's overlay (\), the mask alone (Alt+\) and its menu (Invert, Ctrl+I; Reveal all,
 // Hide all), Quick Mask's Use selection and Clear selection. The tools are commands of the registry (`canvas-view.*`, the
 // `canvas-view` context, on while the pointer is over the view or it has the focus); the layers panel's own keys win over
 // it. A layer mask is painted into `layerMask` (a MaskLayer): the brush hides (the painted part is the hidden part, in
@@ -174,13 +174,29 @@ Item {
     property bool showHistory: false
 
     // ---- the tool strip and its options (#230) ----
-    property string tool: "region" // hand, zoom, move, region, lasso, selbrush (the Selection Brush, #380), brush, eraser
+    // The tools, their order, words and keys and the brush: MaskTools, shared with the mask and paint windows (#511).
+    MaskTools {
+        id: maskTools
+        tool: "region"
+        imageSize: canvasData.pictureSize
+        words: ({hand: {name: qsTr("Hand"), tip: qsTr("Hand: drag to pan; Space held does it with any tool")},
+                 zoom: {name: qsTr("Zoom"), tip: qsTr("Zoom: click to zoom in, Alt+click to zoom out")},
+                 move: {name: qsTr("Move"), tip: qsTr("Move: drag the current layer; the arrow keys nudge it")},
+                 region: {name: qsTr("Rectangle region"), tip: qsTr("Rectangle region: drag the area a run redraws")},
+                 lasso: {name: qsTr("Lasso"), tip: qsTr("Lasso: draw the area freehand; Shift adds, Alt subtracts")},
+                 selbrush: {name: qsTr("Selection brush"), tip: qsTr("Selection brush: paint the area, shown in red; Alt subtracts")},
+                 brush: {name: qsTr("Mask brush"), tip: qsTr("Mask brush: paint the mask of the selected layer")},
+                 eraser: {name: qsTr("Mask eraser"), tip: qsTr("Mask eraser; X swaps it with the brush")}})
+    }
+    property alias tool: maskTools.tool
+    property alias brushSize: maskTools.brushSize
+    property alias brushHardness: maskTools.brushHardness
+    property alias brushOpacity: maskTools.brushOpacity
     property bool quickMask: false
-    property bool zoomOut: false
-    property real brushSize: 64
-    property real brushHardness: 0.8
-    property real brushOpacity: 1
     property bool maskOverlay: true
+    // The painted mask alone, white on black (Alt+\, Photoshop's Alt+click on a mask); shown only while a brush has it.
+    property bool maskAlone: false
+    readonly property bool maskAloneShown: maskAlone && brushing && paintTarget !== null
     // The red tint of the Quick Mask selection (#313), optional (\\ in Quick Mask; the layer mask's Overlay is separate).
     property bool selectionOverlay: false
     // Why the last Use selection did nothing (the options bar says it; a stroke clears it).
@@ -190,7 +206,6 @@ Item {
     readonly property bool lassoing: tool === "lasso"
     // Ctrl+Z undoes the selection, not the canvas, right after it changed (a lasso, a selection from a layer); a new revision ends it.
     property bool selectionLast: false
-    readonly property real maxBrush: Math.max(64, Math.min(2048, Math.max(canvasData.pictureSize.width, canvasData.pictureSize.height)))
     // #252: the rows the layers panel has selected, and whether Merge down has two shown layers that can merge (paint layers or groups).
     readonly property var chosenRows: layersPanel.chosen.map(p => canvasData.layers.find(r => r.position === p)).filter(r => r !== undefined)
     // #236: the current layer can be moved, flipped or turned: a single paint layer (not a group, mask or picture) on the latest version.
@@ -301,9 +316,6 @@ Item {
         else if (tool === "move" && transformable)
             canvasData.moveLayerBy(layersPanel.current.position, dx, dy)
     }
-    function setSize(v) { brushSize = Math.max(1, Math.min(maxBrush, Math.round(v))) }
-    function setHardness(v) { brushHardness = Math.max(0, Math.min(1, Math.round(v * 100) / 100)) }
-    function stepSize(up) { setSize(up ? Math.max(brushSize + 1, brushSize * 1.25) : Math.min(brushSize - 1, brushSize / 1.25)) }
     // Quick Mask takes the brush, and leaving it gives back the tool it took the place of.
     property string toolBeforeQuickMask: ""
     function toggleQuickMask() {
@@ -349,19 +361,16 @@ Item {
         const answer = canvasData.useSelection(selectionLayer)
         selectionProblem = answer.ok ? "" : answer.reason
     }
-    function maskMenu(button) {
-        const entries = selectionPainted
-              ? [{text: qsTr("Invert"), value: "invert", detail: keysOf("canvas-view.mask-invert")},
-                 {text: qsTr("Select all"), value: "fill"}]
-              : [{text: qsTr("Invert"), value: "invert", detail: keysOf("canvas-view.mask-invert")},
-                 {text: qsTr("Reveal all"), value: "fill"},
-                 {text: qsTr("Hide all"), value: "clear"}]
-        openMenu(button, entries, value => {
-            if (value === "invert") root.runTool("canvas-view.mask-invert")
-            else if (root.selectionPainted) selectionLayer.fill()
-            else if (value === "fill") canvasData.fillMask()
-            else canvasData.clearMask()
-        }, 40)
+    // What is done to the whole mask or selection, from the options bar's menu.
+    readonly property var maskOperations: selectionPainted
+        ? [{text: qsTr("Invert"), value: "invert", detail: keysOf("canvas-view.mask-invert")},
+           {text: qsTr("Select all"), value: "fill"}]
+        : [{text: qsTr("Invert"), value: "invert", detail: keysOf("canvas-view.mask-invert")},
+           {text: qsTr("Reveal all"), value: "reveal", detail: keysOf("canvas-view.mask-reveal")},
+           {text: qsTr("Hide all"), value: "hide"}]
+    function operateMask(value) {
+        if (value === "fill") selectionLayer.fill()
+        else runTool("canvas-view.mask-" + value)
     }
 
     // ---- the selection, as the Select menu knows it (#232 slice B) ----
@@ -455,7 +464,9 @@ Item {
     function menuState(id) {
         const has = canvasData.canvasId !== ""
         const shows = pictureView.visible
-        const tool = name => ({enabled: has, checkable: true, checked: root.tool === name})
+        const tool = maskTools.toolOf(id)
+        if (tool !== "")
+            return {enabled: has, checkable: true, checked: root.tool === tool}
         switch (id) {
         case "canvas-view.new": case "canvas-view.import": return {enabled: true}
         case "canvas-view.open": return {enabled: canvasData.canvases.length > 0}
@@ -481,6 +492,7 @@ Item {
         case "canvas-view.add-mask": return {enabled: canvasData.layersEditable && layersPanel.current !== null && layersPanel.current.kind !== "mask"}
         case "canvas-view.mask-invert": return {enabled: selectionPainted || paintsMask}
         case "canvas-view.mask-overlay": return {enabled: paintsMask || quickMask || compareOn, checkable: true, checked: quickMask ? selectionOverlay : maskOverlay}
+        case "canvas-view.mask-alone": return {enabled: brushing && paintTarget !== null, checkable: true, checked: maskAlone}
         case "canvas-view.mask-reveal": case "canvas-view.mask-hide": return {enabled: paintsMask}
         // #252: the layer operations, on the layers panel's selection.
         case "canvas-view.new-layer": case "canvas-view.flatten": return {enabled: canvasData.layersEditable && canvasData.layers.length > 0}
@@ -506,17 +518,10 @@ Item {
         case "canvas-view.guides": return {enabled: has, checkable: true, checked: showGuides}
         case "canvas-view.snap-to": return {enabled: has, checkable: true, checked: snapToLines}
         case "canvas-view.clear-guides": return {enabled: guidesData.guides.length > 0}
-        case "canvas-view.tool-hand": return tool("hand")
-        case "canvas-view.tool-zoom": return tool("zoom")
-        case "canvas-view.tool-move": return tool("move")
         case "canvas-view.free-transform": return {enabled: freeTransform || (canvasData.layersEditable && layersPanel.current !== null), checkable: true, checked: freeTransform} // a group says why in words when it is asked
-        case "canvas-view.tool-region": return tool("region")
-        case "canvas-view.tool-lasso": return tool("lasso")
-        case "canvas-view.tool-selection-brush": return {enabled: has, checkable: true, checked: root.tool === "selbrush"}
-        case "canvas-view.tool-brush": return {enabled: has, checkable: true, checked: root.tool === "brush"}
-        case "canvas-view.tool-eraser": return tool("eraser")
         case "canvas-view.brush-swap": return {enabled: root.tool === "brush" || root.tool === "eraser"}
-        case "canvas-view.brush-smaller": case "canvas-view.brush-larger": return {enabled: brushing}
+        case "canvas-view.brush-smaller": case "canvas-view.brush-larger": case "canvas-view.brush-softer": case "canvas-view.brush-harder":
+            return {enabled: brushing}
         }
         return undefined
     }
@@ -534,19 +539,16 @@ Item {
     // region to draw and no mask overlay, so M steps through the compare modes and \ flips A and B, as in Compare Images
     // (`compare.next-mode`, `compare.flip`), and keep their Photoshop jobs otherwise.
     function runTool(id) {
+        const picked = maskTools.toolOf(id)
+        if (picked !== "" && !(picked === "region" && compareOn)) {
+            setTool(picked)
+            return
+        }
         switch (id) {
-        case "canvas-view.tool-hand": setTool("hand"); break
-        case "canvas-view.tool-zoom": setTool("zoom"); break
-        case "canvas-view.tool-move": setTool("move"); break
         case "canvas-view.free-transform": if (freeTransform) commitTransform(); else startFreeTransform(); break
-        case "canvas-view.tool-lasso": setTool("lasso"); break
-        case "canvas-view.tool-region": if (compareOn) pictureView.nextMode(); else setTool("region"); break
-        case "canvas-view.tool-selection-brush": setTool("selbrush"); break
-        case "canvas-view.tool-brush": setTool("brush"); break
-        case "canvas-view.tool-eraser": setTool("eraser"); break
-        case "canvas-view.brush-swap": if (tool === "brush" || tool === "eraser") tool = tool === "brush" ? "eraser" : "brush"; break
-        case "canvas-view.brush-smaller": stepSize(false); break
-        case "canvas-view.brush-larger": stepSize(true); break
+        case "canvas-view.tool-region": pictureView.nextMode(); break // while comparing (above)
+        case "canvas-view.brush-swap": case "canvas-view.brush-smaller": case "canvas-view.brush-larger":
+        case "canvas-view.brush-softer": case "canvas-view.brush-harder": maskTools.run(id); break
         case "canvas-view.quick-mask": toggleQuickMask(); break
         case "canvas-view.add-mask": addMaskToCurrent(); break
         case "canvas-view.new-layer": canvasData.newLayer(); break
@@ -556,6 +558,7 @@ Item {
         case "canvas-view.ungroup": canvasData.ungroup(layersPanel.chosen); break
         case "canvas-view.layer-properties": if (layersPanel.current) fileDialogs.askProperties(layersPanel.current.position); break
         case "canvas-view.mask-overlay": if (compareOn) pictureView.flip(); else if (quickMask) selectionOverlay = !selectionOverlay; else maskOverlay = !maskOverlay; break
+        case "canvas-view.mask-alone": maskAlone = !maskAlone; break
         case "canvas-view.mask-invert": if (selectionPainted) selectionLayer.invert(); else canvasData.invertMask(); break
         // Undo follows what is being done: a Quick Mask stroke, a layer mask's revision, else the document's (the region).
         case "canvas-view.new": newCanvas(); break
@@ -667,7 +670,7 @@ Item {
     }
     CanvasViewModel {
         id: canvasData
-        onCanvasChanged: { root.freeRect = root.noRect; root.selectionLast = false; selectionLayer.reset() }
+        onCanvasChanged: { root.freeRect = root.noRect; root.selectionLast = false; root.maskAlone = false; selectionLayer.reset() }
         onPictureChanged: root.selectionLast = false
         maskLayer: layerMask
         onFollowChanged: root.freeRect = root.noRect
@@ -680,7 +683,7 @@ Item {
         delayed: true
     }
     readonly property bool dragging: (regionFrame.item as CropFrame)?.dragging ?? false
-    readonly property bool lassoDragging: brushPen.lassoing
+    readonly property bool lassoDragging: brushPen.shaping
     // The Active canvas (#246): the canvas this view shows, once it is used (a press on the picture, the canvas changed, the
     // view opened). A window with no such object (a test's) has none.
     function reportActive() {
@@ -988,14 +991,7 @@ Item {
         event.accepted = true
     }
 
-    // A chunk of the tools: its buttons 1u apart, 3u more before it than inside it (4u from the chunk before, with the
-    // Flow's 1u: twice the gap inside, docs/ui-ergonomics.md Gaps); the first chunk shown has no lead.
-    component Chunk: Row {
-        property bool lead: true
-        spacing: root.u
-        leftPadding: lead && !root.mirrored ? 3 * root.u : 0
-        rightPadding: lead && root.mirrored ? 3 * root.u : 0
-    }
+    component Chunk: BarChunk { look: root.look }
 
     // One bar (#228, the owner's decision: no strip of revisions, no hashes): the canvas, the History and Layers panels,
     // then the tools. It wraps when the view is narrow. The menu bar is there in the File > Canvas… dialog; in an area the
@@ -1074,27 +1070,58 @@ Item {
     }
 
 
-    // The options of the current tool (#230), one row over the picture (Photoshop's options bar, Blender's tool
-    // settings): never a text block, only what the tool needs to act. It wraps in a narrow area.
-    Flow {
+    // The options of the current tool (#230), one row over the picture: MaskOptionsBar (the mask windows' too, #511), then
+    // what only the Canvas view has. It wraps in a narrow area.
+    MaskOptionsBar {
         id: optionsBar
-        objectName: "canvasViewOptions"
         anchors.top: tools.bottom
         anchors.topMargin: visible ? root.u : 0
         width: parent.width
-        height: visible ? implicitHeight : 0
         visible: canvasData.canvasId !== ""
-        spacing: root.u
-        Text {
-            objectName: "canvasViewToolName"
-            height: 7 * root.u
-            verticalAlignment: Text.AlignVCenter
-            rightPadding: root.u
-            color: root.look.label
-            font.pixelSize: root.look.labelSize
-            text: root.freeTransform ? qsTr("Free transform") : root.quickMask && root.brushing ? qsTr("Quick Mask") : root.tool === "hand" ? qsTr("Hand") : root.tool === "zoom" ? qsTr("Zoom")
-                  : root.tool === "selbrush" ? qsTr("Selection brush") : root.tool === "brush" ? qsTr("Mask brush") : root.tool === "eraser" ? qsTr("Mask eraser") : root.tool === "move" ? qsTr("Move") : qsTr("Rectangle region")
+        look: root.look
+        model: maskTools
+        prefix: "canvasView"
+        tone: "sea"
+        title: root.freeTransform ? qsTr("Free transform") : root.quickMask && root.brushing ? qsTr("Quick Mask") : maskTools.toolName
+        toolOptions: !root.freeTransform
+        target: root.paintTarget === null ? "" : root.selectionPainted ? qsTr("Selection") : qsTr("Mask of %1").arg(root.maskRow ? root.maskRow.name : "")
+        targetGlyph: root.selectionPainted ? "circle-dashed" : "layers"
+        paintable: root.paintTarget !== null
+        noTarget: Chunk {
+            lead: false
+            ViewButton {
+                objectName: "canvasViewBrushAddMask"
+                look: root.look
+                enabled: canvasData.layersEditable && root.layersPanel.current !== null && root.layersPanel.current.kind !== "mask"
+                text: qsTr("Add mask")
+                tip: root.layersPanel.current ? qsTr("Give %1 a layer mask and paint it (%2)").arg(root.layersPanel.current.name).arg(root.keysOf("canvas-view.add-mask"))
+                                         : qsTr("Select a layer to give it a mask")
+                onTapped: root.addMaskToCurrent()
+            }
+            ViewButton {
+                objectName: "canvasViewBrushQuickMask"
+                look: root.look
+                glyph: "circle-dashed"
+                text: qsTr("Quick Mask")
+                tip: qsTr("Paint the part to change as a selection (%1)").arg(root.keysOf("canvas-view.quick-mask"))
+                onTapped: root.toggleQuickMask()
+            }
         }
+        maskOptions: root.brushing && root.paintTarget !== null
+        hasOverlay: root.paintsMask || root.quickMask
+        overlay: root.quickMask ? root.selectionOverlay : root.maskOverlay
+        overlayTip: root.quickMask ? qsTr("Show the selection in red (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
+                                   : qsTr("Show the hidden part of the mask in red (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
+        alone: root.maskAlone
+        aloneTip: root.selectionPainted ? qsTr("Show the selection alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
+                                        : qsTr("Show the mask alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
+        operations: root.maskOperations
+        operationsTip: root.selectionPainted ? qsTr("Invert or select all") : qsTr("Invert, reveal or hide the whole mask")
+        altSizes: root.tool !== "selbrush"
+        onOverlayToggled: root.runTool("canvas-view.mask-overlay")
+        onAloneToggled: root.runTool("canvas-view.mask-alone")
+        onOperated: value => root.operateMask(value)
+
         // The region: Snap to the node's Multiple of.
         ViewButton {
             objectName: "canvasViewSnap"
@@ -1277,157 +1304,6 @@ Item {
             font.pixelSize: root.look.captionSize
             text: qsTr("Drag to move the current layer; arrow keys nudge it (Shift: 10 px); %1 transforms it").arg(root.keysOf("canvas-view.free-transform"))
         }
-        // Zoom: in or out with a click (Alt does the other).
-        Chunk {
-            lead: false
-            visible: root.tool === "zoom"
-            ViewButton {
-                objectName: "canvasViewZoomIn"
-                look: root.look
-                text: qsTr("Zoom in")
-                tip: qsTr("A click zooms in; Alt+click zooms out")
-                accented: false
-                checkable: true
-                current: !root.zoomOut
-                onTapped: root.zoomOut = false
-            }
-            ViewButton {
-                objectName: "canvasViewZoomOut"
-                look: root.look
-                text: qsTr("Zoom out")
-                tip: qsTr("A click zooms out; Alt+click zooms in")
-                accented: false
-                checkable: true
-                current: root.zoomOut
-                onTapped: root.zoomOut = true
-            }
-        }
-        // The brush: what it paints, then its settings, then the mask's own.
-        Rectangle {
-            objectName: "canvasViewBrushTarget"
-            visible: root.brushing && root.paintTarget !== null
-            width: targetRow.implicitWidth + 4 * root.u
-            height: 7 * root.u
-            radius: root.look.smallCorner
-            color: root.look.selectedRow
-            Accessible.role: Accessible.StaticText
-            Accessible.name: targetText.text
-            Row {
-                id: targetRow
-                anchors.centerIn: parent
-                spacing: root.u
-                Glyph {
-                    anchors.verticalCenter: parent.verticalCenter
-                    look: root.look
-                    name: root.selectionPainted ? "circle-dashed" : "layers"
-                    color: root.look.text
-                }
-                Text {
-                    id: targetText
-                    objectName: "canvasViewBrushTargetText"
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: root.look.text
-                    font.pixelSize: root.look.labelSize
-                    text: root.selectionPainted ? qsTr("Selection") : qsTr("Mask of %1").arg(root.maskRow ? root.maskRow.name : "")
-                }
-            }
-        }
-        Chunk {
-            lead: false
-            visible: root.brushing && root.paintTarget === null
-            ViewButton {
-                objectName: "canvasViewBrushAddMask"
-                look: root.look
-                enabled: canvasData.layersEditable && root.layersPanel.current !== null && root.layersPanel.current.kind !== "mask"
-                text: qsTr("Add mask")
-                tip: root.layersPanel.current ? qsTr("Give %1 a layer mask and paint it (%2)").arg(root.layersPanel.current.name).arg(root.keysOf("canvas-view.add-mask"))
-                                         : qsTr("Select a layer to give it a mask")
-                onTapped: root.addMaskToCurrent()
-            }
-            ViewButton {
-                objectName: "canvasViewBrushQuickMask"
-                look: root.look
-                glyph: "circle-dashed"
-                text: qsTr("Quick Mask")
-                tip: qsTr("Paint the part to change as a selection (%1)").arg(root.keysOf("canvas-view.quick-mask"))
-                onTapped: root.toggleQuickMask()
-            }
-        }
-        Chunk {
-            visible: root.brushing
-            DragNumberField {
-                objectName: "canvasViewBrushSize"
-                width: 30 * root.u
-                look: root.look
-                label: qsTr("Size")
-                tip: root.tool === "selbrush" ? qsTr("The brush's size in canvas pixels ([ and ])") : qsTr("The brush's size in canvas pixels ([ and ], Alt+drag on the picture)")
-                value: root.brushSize
-                from: 1
-                to: root.maxBrush
-                step: 1
-                snap: 16
-                defaultValue: 64
-                format: v => qsTr("%1 px").arg(Math.round(v))
-                parse: text => Number(String(text).replace("px", "").trim())
-                onCommitted: v => root.setSize(v)
-            }
-            DragNumberField {
-                objectName: "canvasViewBrushHardness"
-                width: 30 * root.u
-                look: root.look
-                label: qsTr("Hardness")
-                tip: qsTr("How sharp the brush's edge is (Alt+drag up and down on the picture)")
-                value: root.brushHardness
-                from: 0
-                to: 1
-                step: 0.01
-                snap: 0.1
-                defaultValue: 0.8
-                format: v => qsTr("%1%").arg(Math.round(v * 100))
-                parse: text => Number(String(text).replace("%", "").trim()) / 100
-                onCommitted: v => root.setHardness(v)
-            }
-            DragNumberField {
-                objectName: "canvasViewBrushOpacity"
-                width: 30 * root.u
-                look: root.look
-                label: qsTr("Opacity")
-                tip: qsTr("How much one stroke covers")
-                value: root.brushOpacity
-                from: 0.01
-                to: 1
-                step: 0.01
-                snap: 0.1
-                defaultValue: 1
-                format: v => qsTr("%1%").arg(Math.round(v * 100))
-                parse: text => Number(String(text).replace("%", "").trim()) / 100
-                onCommitted: v => root.brushOpacity = v
-            }
-        }
-        Chunk {
-            visible: root.brushing && root.paintTarget !== null
-            ViewButton {
-                objectName: "canvasViewMaskOverlay"
-                visible: root.paintsMask || root.quickMask
-                look: root.look
-                text: qsTr("Overlay")
-                tip: root.quickMask ? qsTr("Show the selection in red (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
-                                    : qsTr("Show the hidden part of the mask in red (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
-                accented: false
-                checkable: true
-                current: root.quickMask ? root.selectionOverlay : root.maskOverlay
-                onTapped: root.runTool("canvas-view.mask-overlay")
-            }
-            ViewButton {
-                id: maskMenuButton
-                objectName: "canvasViewMaskMenu"
-                look: root.look
-                glyph: "ellipsis"
-                accented: false
-                tip: root.selectionPainted ? qsTr("Invert or select all") : qsTr("Invert, reveal or hide the whole mask")
-                onTapped: root.maskMenu(maskMenuButton)
-            }
-        }
         // Quick Mask: hand the selection to the run, or clear it (apart, last).
         Chunk {
             visible: root.quickMask
@@ -1462,57 +1338,28 @@ Item {
         }
     }
 
-    // The tools (#230), a narrow column at the start of the picture; it scrolls in a short area, never wraps.
-    Flickable {
+    // The tools (#230), a narrow column at the start of the picture, and Quick Mask at its foot.
+    MaskToolStrip {
         id: toolStrip
-        objectName: "canvasViewToolStrip"
         anchors.top: pictureView.top
         anchors.bottom: pictureView.bottom
         anchors.left: parent.left
-        width: 7 * root.u
         visible: canvasData.canvasId !== ""
-        contentHeight: stripColumn.height
-        clip: true
-        interactive: contentHeight > height
-        boundsBehavior: Flickable.StopAtBounds
-        // A tool of the strip: its glyph, its name and key in the tooltip, the current one in the quiet marking (D7).
-        component ToolButton: ViewButton {
-            required property string toolName
-            required property string command
-            required property string name
-            objectName: "canvasViewTool-" + toolName
+        look: root.look
+        model: maskTools
+        prefix: "canvasView"
+        tone: "sea"
+        onPicked: tool => root.setTool(tool)
+        ViewButton {
+            objectName: "canvasViewQuickMask"
             look: root.look
+            width: toolStrip.width
+            glyph: "circle-dashed"
             accented: false
             checkable: true
-            current: root.tool === toolName
-            tip: qsTr("%1 (%2)").arg(name).arg(root.keysOf(command))
-            onTapped: root.setTool(toolName)
-        }
-        Column {
-            id: stripColumn
-            spacing: root.u
-            ToolButton { toolName: "hand"; command: "canvas-view.tool-hand"; glyph: "hand"; name: qsTr("Hand: drag to pan; Space held does it with any tool") }
-            ToolButton { toolName: "zoom"; command: "canvas-view.tool-zoom"; glyph: "zoom-in"; name: qsTr("Zoom: click to zoom in, Alt+click to zoom out") }
-            Item { width: 1; height: 2 * root.u }
-            ToolButton { toolName: "move"; command: "canvas-view.tool-move"; glyph: "move"; name: qsTr("Move: drag the current layer; the arrow keys nudge it") }
-            Item { width: 1; height: 2 * root.u }
-            ToolButton { toolName: "region"; command: "canvas-view.tool-region"; glyph: "square-dashed"; name: qsTr("Rectangle region: drag the area a run redraws") }
-            Item { width: 1; height: 2 * root.u }
-            ToolButton { toolName: "lasso"; command: "canvas-view.tool-lasso"; glyph: "lasso-select"; name: qsTr("Lasso: draw the area freehand; Shift adds, Alt subtracts") }
-            ToolButton { toolName: "selbrush"; command: "canvas-view.tool-selection-brush"; glyph: "paintbrush"; name: qsTr("Selection brush: paint the area, shown in red; Alt subtracts") }
-            ToolButton { toolName: "brush"; command: "canvas-view.tool-brush"; glyph: "brush"; name: qsTr("Mask brush: paint the mask of the selected layer") }
-            ToolButton { toolName: "eraser"; command: "canvas-view.tool-eraser"; glyph: "eraser"; name: qsTr("Mask eraser (X swaps with the brush)") }
-            Item { width: 1; height: 2 * root.u }
-            ViewButton {
-                objectName: "canvasViewQuickMask"
-                look: root.look
-                glyph: "circle-dashed"
-                accented: false
-                checkable: true
-                current: root.quickMask
-                tip: qsTr("Quick Mask: paint the part to change, in red (%1)").arg(root.keysOf("canvas-view.quick-mask"))
-                onTapped: root.toggleQuickMask()
-            }
+            current: root.quickMask
+            tip: qsTr("Quick Mask: paint the part to change, in red (%1)").arg(root.keysOf("canvas-view.quick-mask"))
+            onTapped: root.toggleQuickMask()
         }
     }
 
@@ -1721,7 +1568,8 @@ Item {
             id: layerMask
             objectName: "canvasViewLayerMask"
             anchors.fill: parent
-            visible: root.paintsMask && (root.maskOverlay || layerMask.stroking) // the live trace shows with the overlay off too
+            visible: root.paintsMask && (root.maskOverlay || root.maskAloneShown || layerMask.stroking) // the live trace shows with the overlay off too
+            maskOnly: root.maskAloneShown
             originX: pictureView.imageX
             originY: pictureView.imageY
             zoom: pictureView.imageScale
@@ -1738,7 +1586,8 @@ Item {
             anchors.fill: parent
             // The red tint is optional in Quick Mask (\\); it shows by itself when the ants have nothing to outline (a stroke under 50%).
             // A stroke of the Selection Brush shows it live (#380), the ants take over on release.
-            visible: selectionLayer.stroking || (root.quickMask && (root.selectionOverlay || (root.maskSelected && !ants.outlined)))
+            maskOnly: root.maskAloneShown
+            visible: selectionLayer.stroking || (root.selectionPainted && root.maskAloneShown) || (root.quickMask && (root.selectionOverlay || (root.maskSelected && !ants.outlined)))
             imageSize: canvasData.pictureSize
             originX: pictureView.imageX
             originY: pictureView.imageY
@@ -2006,7 +1855,7 @@ Item {
             if (root.selectionPainted && root.brushing)
                 root.selectionToMask() // a rectangle is the start of the painted selection (#313)
         }
-        onResize: (size, hardness) => { root.setSize(size); root.setHardness(hardness) }
+        onResize: (size, hardness) => { root.brushSize = size; root.brushHardness = hardness }
         onPainted: {
             root.selectionProblem = ""
             if (root.lassoing)
@@ -2018,22 +1867,14 @@ Item {
                 canvasData.maskPainted()
         }
     }
-    MouseArea {
-        objectName: "canvasViewZoomTool"
+    ViewToolPointer {
         anchors.fill: pictureView
-        visible: root.tool === "zoom" && pictureView.visible && !root.panKey
-        acceptedButtons: Qt.LeftButton
-        cursorShape: Qt.CrossCursor
-        onClicked: mouse => {
-            pictureView.forceActiveFocus()
-            const out = ((mouse.modifiers & Qt.AltModifier) !== 0) !== root.zoomOut
-            pictureView.zoomAt(mouse.x, mouse.y, out ? 0.8 : 1.25)
-        }
-    }
-    Item {
-        anchors.fill: pictureView
-        visible: root.tool === "hand" && pictureView.visible
-        HoverHandler { cursorShape: Qt.OpenHandCursor }
+        visible: pictureView.visible
+        viewer: pictureView
+        tool: root.tool
+        zoomOut: maskTools.zoomOut
+        spaceHeld: root.panKey
+        prefix: "canvasView"
     }
 
     // The Move tool and Free Transform (#236): the layer's box over the picture; the numbers are TransformGesture's.

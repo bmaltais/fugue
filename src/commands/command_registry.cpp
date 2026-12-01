@@ -225,6 +225,31 @@ QString CommandRegistry::ownerOfPress(int key, int modifiers) const {
     return exact.isEmpty() && (mods & Qt::ShiftModifier) ? owner(mods & ~Qt::ShiftModifier) : exact;
 }
 
+QString CommandRegistry::commandOfPress(const QString &context, int key, int modifiers) const {
+    const Qt::KeyboardModifiers mods = Qt::KeyboardModifiers(modifiers) & ~Qt::KeypadModifier;
+    const auto bound = [this, &context](Qt::KeyboardModifiers m, int k) {
+        const QString text = canonicalKey(QKeySequence(QKeyCombination(m, Qt::Key(k))).toString(QKeySequence::PortableText));
+        QString found;
+        for (const Entry &entry : m_entries) {
+            if (text.isEmpty() || entry.spec.context != context || !entry.keys.contains(text))
+                continue;
+            if (entry.userKeys.contains(text)) // the user's own binding over a default
+                return entry.spec.id;
+            if (found.isEmpty())
+                found = entry.spec.id;
+        }
+        return found;
+    };
+    QString found = bound(mods, key);
+    if (!found.isEmpty() || !(mods & Qt::ShiftModifier))
+        return found;
+    // Shift+[ arrives as `{`, and "+" as Shift+=: the key under the symbol, then the symbol alone.
+    const int under = key == Qt::Key_BraceLeft ? Qt::Key_BracketLeft : key == Qt::Key_BraceRight ? Qt::Key_BracketRight : 0;
+    if (under != 0 && !(found = bound(mods, under)).isEmpty())
+        return found;
+    return bound(mods & ~Qt::ShiftModifier, key);
+}
+
 bool CommandRegistry::actsOnGraph(const QString &id) const {
     const auto it = m_index.constFind(id);
     if (it == m_index.constEnd())

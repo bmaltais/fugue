@@ -380,6 +380,25 @@ private slots:
         QVERIFY(keys.contains("Ctrl+Shift+M") && keys.contains("Ctrl+I") && keys.contains("M") && keys.contains("R"));
     }
 
+    // A modal window with the Canvas view's keymap (the mask window, #511) asks for a press itself: the context need not be
+    // on, the person's own binding counts, Shift+[ is found as the `{` it arrives as, and another context's key is not taken.
+    void aPressIsFoundInOneContextWhateverIsOn() {
+        CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        const auto press = [&](int key, int modifiers = 0) { return registry.commandOfPress("canvas-view", key, modifiers); };
+        QCOMPARE(press(Qt::Key_B), QString("canvas-view.tool-brush"));
+        QCOMPARE(press(Qt::Key_Z, Qt::ControlModifier), QString("canvas-view.undo"));
+        QCOMPARE(press(Qt::Key_Backslash, Qt::AltModifier), QString("canvas-view.mask-alone"));
+        QCOMPARE(press(Qt::Key_BracketLeft), QString("canvas-view.brush-smaller"));
+        QCOMPARE(press(Qt::Key_BracketLeft, Qt::ShiftModifier), QString("canvas-view.brush-softer"));
+        QCOMPARE(press(Qt::Key_BraceRight, Qt::ShiftModifier), QString("canvas-view.brush-harder"));
+        QCOMPARE(press(Qt::Key_F2), QString()); // the layers panel's
+        registry.applyKeymap(R"({"unset": [{"command": "canvas-view.tool-brush", "key": "B"}], "add": [{"command": "canvas-view.tool-brush", "key": "P"}]})");
+        QVERIFY2(registry.problems().isEmpty(), qPrintable(registry.problems().join('\n')));
+        QCOMPARE(press(Qt::Key_P), QString("canvas-view.tool-brush"));
+        QCOMPARE(press(Qt::Key_B), QString());
+    }
+
     void textFieldsOwnBareAndShiftKeys() {
         for (const char *key : {"Q", "?", "N", "Shift+A", "Shift+Return", "Backspace", "Delete", "Tab", "Ctrl+A",
                                 "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z", "Shift+Z"})

@@ -1,10 +1,12 @@
 import QtQuick
+import QtQuick.Controls
 import Fugue
 
 // A number as Blender's property fields have it (#226): a well with the label at the left, the value at the right and
 // a fill for its share of the range. Drag left or right to scrub it (Shift: ten times finer, Ctrl: snap to `snap`),
 // click to type it (Enter takes it, Escape puts it back), double-click to put back `defaultValue`. Left and Right step
-// it when it has the focus. The value shown follows the pointer while it is dragged; `committed(v)` says once, on
+// it when it has the focus; `wheelSteps` lets the wheel step it (five steps a notch, Shift ten), for a value that is no revision.
+// `curved` scrubs on a square law, finer at the small end (a brush's size); `tip` is its tooltip. The value shown follows the pointer while it is dragged; `committed(v)` says once, on
 // release or Enter, what the person chose, so a caller that makes a revision per change makes one per gesture. It knows
 // nothing of what it sets: the caller sets `value` from its model. The InputWidget of a node's face does the same for a
 // node's inputs but is tied to WidgetEdit; this one takes plain numbers. 28px tall, above the 24px floor.
@@ -19,6 +21,8 @@ Rectangle {
     property real step: 0.01
     property real snap: 0.1
     property real defaultValue: 1
+    property bool curved: false
+    property bool wheelSteps: false
     // How a value is written ("40%"), and read back from what is typed (NaN when it is not a number).
     property var format: v => String(Math.round(v * 100) / 100)
     property var parse: text => Number(text)
@@ -27,6 +31,8 @@ Rectangle {
     readonly property bool scrubbing: mouse.dragging
     readonly property real shownValue: mouse.dragging ? mouse.liveValue : value
     readonly property real fraction: to > from ? Math.max(0, Math.min(1, (shownValue - from) / (to - from))) : 0
+
+    readonly property real position: curved ? Math.sqrt(fraction) : fraction // where the fill ends, 0 to 1
 
     width: 40 * look.unit
     height: 7 * look.unit
@@ -64,7 +70,7 @@ Rectangle {
 
     Rectangle {
         height: parent.height
-        width: parent.width * field.fraction
+        width: parent.width * field.position
         radius: field.radius
         color: Qt.alpha(field.look.accent, 0.22)
         visible: !editor.visible
@@ -153,7 +159,13 @@ Rectangle {
             dragging = true
             // The whole range over 200 px; Shift ten times finer, Ctrl on steps of `snap`.
             const fine = event.modifiers & Qt.ShiftModifier ? 0.1 : 1
-            let v = startValue + (event.x - pressX) / (50 * field.look.unit) * (field.to - field.from) * fine
+            const moved = (event.x - pressX) / (50 * field.look.unit) * fine
+            const range = field.to - field.from
+            let v = startValue + moved * range
+            if (field.curved && range > 0) {
+                const p = Math.max(0, Math.min(1, Math.sqrt(Math.max(0, startValue - field.from) / range) + moved))
+                v = field.from + p * p * range
+            }
             if (event.modifiers & Qt.ControlModifier)
                 v = Math.round(v / field.snap) * field.snap
             liveValue = field.clamp(Math.round(v / field.step) * field.step)
@@ -172,5 +184,16 @@ Rectangle {
             }
         }
         onCanceled: dragging = false
+        onWheel: wheel => {
+            if (!field.wheelSteps) {
+                wheel.accepted = false
+                return
+            }
+            field.commit(field.value + (wheel.angleDelta.y > 0 ? 1 : -1) * field.step * (wheel.modifiers & Qt.ShiftModifier ? 10 : 5))
+        }
     }
+    HoverHandler { id: hover }
+    ToolTip.visible: hover.hovered && field.tip !== "" && !mouse.pressed && !editor.visible
+    ToolTip.delay: field.look.tooltipDelay
+    ToolTip.text: field.tip
 }
