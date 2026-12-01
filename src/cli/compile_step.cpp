@@ -60,8 +60,11 @@ Validation validateDocument(const Document &document, Context &context, const QS
     // The sizes of the pictures a node would make, known before a run (#601), as the canvas shows them: {"<output>": [width, height]}.
     for (auto it = check.sizes.cbegin(); it != check.sizes.cend(); ++it) {
         QJsonObject node = validation.nodes.value(it.key()).toObject(), sizes;
+        const auto made = compilation->nodes.constFind(it.key());
+        const NodeType *type = made != compilation->nodes.cend() ? context.registry.nodeType(made->type) : nullptr;
         for (auto size = it->cbegin(); size != it->cend(); ++size)
-            sizes.insert(size.key(), QJsonArray{size->width(), size->height()});
+            if (const OutputSpec *output = type ? type->output(size.key()) : nullptr; output && output->type.type.id == QLatin1String("image"))
+                sizes.insert(size.key(), QJsonArray{size->width(), size->height()});
         if (node.isEmpty() || sizes.isEmpty())
             continue;
         node.insert("sizes", sizes);

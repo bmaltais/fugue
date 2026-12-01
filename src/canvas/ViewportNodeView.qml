@@ -19,6 +19,11 @@ ViewportView {
     Connections {
         target: root.canvasModel
         function onEdited() { root.values = root.canvasModel.viewCamera(root.nodeId) }
+        // A shape that is linked is the last view's.
+        function onPreviewSizeChanged(node: string) {
+            if (node === root.nodeId)
+                root.values = root.canvasModel.viewCamera(root.nodeId)
+        }
     }
     onCommitted: c => canvasModel.setViewCamera(nodeId, c)
 }
