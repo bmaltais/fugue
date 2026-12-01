@@ -183,7 +183,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ccache g++ zstd libssl-dev \
-            unzip cuda-nvcc-13-0 cuda-cudart-dev-13-0 libcublas-dev-13-0
+            patchelf unzip cuda-nvcc-13-0 cuda-cudart-dev-13-0 libcublas-dev-13-0
           sudo ln -sfn /usr/local/cuda-13.0 /usr/local/cuda
 
       - name: Restore the compiler cache
