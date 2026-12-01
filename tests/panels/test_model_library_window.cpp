@@ -109,6 +109,14 @@ struct Library {
     }
 };
 
+// The tooltip shown, or null.
+QObject *shownTip(const App &app) {
+    for (QObject *o : app.engine.findChildren<QObject *>())
+        if (QByteArray(o->metaObject()->className()).contains("ToolTip") && o->property("contentItem").isValid() && o->property("visible").toBool())
+            return o;
+    return nullptr;
+}
+
 } // namespace
 
 class TestModelLibraryWindow : public QObject {
@@ -445,6 +453,7 @@ private slots:
         const auto name = [](QQuickItem *item) { return QAccessible::queryAccessibleInterface(item)->text(QAccessible::Name); };
         const auto checked = [](QQuickItem *item) { return QAccessible::queryAccessibleInterface(item)->state().checked; };
         QCOMPARE(QAccessible::queryAccessibleInterface(all)->role(), QAccessible::RadioButton);
+        QCOMPARE(QAccessible::queryAccessibleInterface(chips)->role(), QAccessible::Grouping); // not one more radio button
         QCOMPARE(name(gx10), QString("gx10, 2 models"));
         QVERIFY(checked(all) && !checked(gx10));
         // Tab goes on from the refresh button to the first chip, then through each of them to the list.
@@ -477,27 +486,111 @@ private slots:
         QCOMPARE(app.modelBrowser.place(), QString());
         app.key(Qt::Key_Up);
         QTRY_VERIFY(library.named("modelLibrarySearchInput")->hasActiveFocus());
+        // Right to left the first chip is at the right, and the arrows go the way they point.
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        const auto back = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        app.window->grabWindow();
+        QVERIFY(all->mapToScene({0, 0}).x() > computer->mapToScene({0, 0}).x());
         all->forceActiveFocus(Qt::TabFocusReason);
+        app.key(Qt::Key_Right); // the first: no further
+        QVERIFY(all->hasActiveFocus());
+        app.key(Qt::Key_Left);
+        QVERIFY(computer->hasActiveFocus());
+        app.key(Qt::Key_Right);
+        QVERIFY(all->hasActiveFocus());
         app.key(Qt::Key_Down);
         QVERIFY(library.list()->hasActiveFocus());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         QCOMPARE(library.asked, 0); // the lists were fresh: no host was asked
     }
 
-    // A model that is only on a host: the mark, the tooltip's why, no drag, no Add, no Open folder, and nothing on the graph.
+    // A host's answer (a date in a chip's tooltip, a count) makes no chip again: the chip with the focus keeps it, and with it the panel's
+    // guard of the Graph's keys, so Delete never reaches the Graph. A host that goes takes its chip; the focus then stays in the panel.
+    void aChipKeepsTheFocusWhenAHostAnswersAndDeleteNeverReachesTheGraph() {
+        Library library;
+        library.addHost("gx10", {"vae/other.safetensors"});
+        library.addHost("pod", {"vae/other.safetensors"}, "runpod");
+        QVERIFY(library.open());
+        App &app = library.app;
+        const QString node = app.model.addNode("fugue/text", 0, 0);
+        app.model.select({node});
+        const QPointer<QQuickItem> chip = library.named("modelLibraryPlace-host:gx10");
+        chip->forceActiveFocus(Qt::TabFocusReason);
+        library.cache.record(library.hosts.first(), QJsonObject{{"models", QJsonArray{QJsonObject{{"name", "vae/other.safetensors"}, {"size", 7.0}},
+                                                                                     QJsonObject{{"name", "vae/third.safetensors"}, {"size", 9.0}}}}});
+        fugue::ProviderInstance down; // never listed, so it is asked, and its answer (a failure) is merged
+        down.name = "down";
+        down.type = "fugue-helper";
+        down.address = "http://down.example:8787";
+        library.hosts.append(down);
+        app.modelBrowser.refresh();
+        QTRY_COMPARE(library.asked, 1);
+        QTRY_VERIFY(chip && chip->property("text").toString() == "gx10 · 2");
+        QTRY_VERIFY(!app.modelBrowser.scanning());
+        QVERIFY(chip && chip->hasActiveFocus());
+        QCOMPARE(library.named("modelLibraryPlace-host:gx10"), chip.data());
+        app.key(Qt::Key_Delete);
+        QCOMPARE(app.model.document().graph.nodes.size(), 1);
+        library.hosts.removeFirst();
+        app.modelBrowser.refresh();
+        QTRY_VERIFY(!library.named("modelLibraryPlace-host:gx10"));
+        QTRY_VERIFY(library.named("modelLibrarySearchInput")->hasActiveFocus());
+        app.key(Qt::Key_Delete);
+        QCOMPARE(app.model.document().graph.nodes.size(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A long name is cut in its middle, so its count stays, and the chip stays in the panel; a host that is off has the mark of its last
+    // list and does not look disabled (it works); a tag in a name is never rich text.
+    void aLongNameAndAHostThatIsOff() {
+        Library library;
+        library.addHost(QStringLiteral("a <b>very</b> long name of a host, longer than the panel is wide, by far, in any font"), {"vae/other.safetensors"}, "runpod");
+        library.hosts.last().address.clear(); // no pod up
+        QVERIFY(library.open());
+        App &app = library.app;
+        app.window->grabWindow();
+        QQuickItem *chips = library.named("modelLibraryPlaces");
+        QQuickItem *chip = library.named("modelLibraryPlace-" + fugue::hostPlace(library.hosts.first().name));
+        QVERIFY(chip);
+        QVERIFY2(chip->width() <= chips->width(), qPrintable(QStringLiteral("%1 of %2").arg(chip->width()).arg(chips->width())));
+        QCOMPARE(chip->property("textElide").toInt(), int(Qt::ElideMiddle));
+        QCOMPARE(chip->property("glyph").toString(), QString("history"));
+        QCOMPARE(chip->opacity(), 1.0);
+        QVERIFY(QAccessible::queryAccessibleInterface(chip)->text(QAccessible::Name).endsWith("offline"));
+        chip->forceActiveFocus(Qt::TabFocusReason);
+        app.key(Qt::Key_Space);
+        QVERIFY(!app.modelBrowser.place().isEmpty());
+        QCOMPARE(chip->property("glyph").toString(), QString("check"));
+        QVERIFY(library.named("modelLibrarySummary")->property("text").toString().endsWith("offline"));
+        QTest::mouseMove(app.window, chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint());
+        QObject *tip = nullptr;
+        QTRY_VERIFY((tip = shownTip(app)));
+        QVERIFY2(tip->property("text").toString().contains(QStringLiteral("a ‹b>very")), qPrintable(tip->property("text").toString()));
+    }
+
+    // A model that is only on a host: the mark, the tooltip's and the pointer's why, no Add, no Open folder, and nothing on the graph.
     void aModelOnlyOnAHostHasTheMarkAndCannotBeDraggedOrAdded() {
         Library library;
         library.addHost("gx10", {"diffusion_models/only-there.gguf"});
         QVERIFY(library.open());
         App &app = library.app;
-        const QString only = library.app.modelBrowser.hostOnly().value(0).key();
+        const QString only = library.app.modelBrowser.hostOnly().value(0).key(), why = QStringLiteral("Not on this computer, so no loader can take it. On: gx10");
         QVERIFY(!only.isEmpty());
-        const QPoint spot = app.canvas->mapToScene(QPointF(120, 80)).toPoint();
+        QTest::mouseMove(app.window, library.rowPoint(only));
+        QObject *tip = nullptr;
+        QTRY_VERIFY((tip = shownTip(app)));
+        QCOMPARE(tip->property("text").toString(), QString("only-there.gguf\nNot on this computer, so no loader can take it.\nOn: gx10"));
+        // Dragged out, the pointer says why nothing will be added, and letting go adds nothing and says it.
+        const QPoint spot = app.canvas->mapToScene(QPointF(app.canvas->width() / 2, app.canvas->height() / 2)).toPoint();
         library.drag(library.rowPoint(only), spot, false);
         QQuickItem *ghost = library.named("modelLibraryGhost");
-        QVERIFY(!ghost->isVisible()); // a drag of it takes nothing
+        QVERIFY(ghost->isVisible());
+        QCOMPARE(ghost->property("does").toString(), QString("refuse"));
+        QCOMPARE(ghost->property("hint").toString(), why);
         QTest::mouseRelease(app.window, Qt::LeftButton, {}, spot);
+        QVERIFY(!ghost->isVisible());
         QVERIFY(app.model.document().graph.nodes.isEmpty());
+        QCOMPARE(app.workflows.notice(), why);
         // Chosen: the details say where it is and why it cannot be added; both buttons are off.
         QTest::mouseClick(app.window, Qt::LeftButton, {}, library.rowPoint(only));
         QCOMPARE(library.current(), only);
@@ -506,21 +599,28 @@ private slots:
         QCOMPARE(library.named("modelLibraryNotHere")->property("text").toString(), QString("Not on this computer, so no loader can take it."));
         QVERIFY(!library.named("modelLibraryAdd")->property("enabled").toBool());
         QVERIFY(!library.named("modelLibraryOpenFolder")->property("enabled").toBool());
-        // Enter and a double click add nothing; the notice says why.
+        // Enter and a double click add nothing, each time with the notice.
         QList<QUrl> opened;
         app.mediaLibrary.setOpenUrl([&opened](const QUrl &url) { opened << url; });
+        app.workflows.notify({});
         library.list()->forceActiveFocus();
         app.key(Qt::Key_Return);
+        QCOMPARE(app.workflows.notice(), why);
+        app.workflows.notify({});
         QTest::mouseDClick(app.window, Qt::LeftButton, {}, library.rowPoint(only));
+        QCOMPARE(app.workflows.notice(), why);
         QVERIFY(app.model.document().graph.nodes.isEmpty());
         QVERIFY(opened.isEmpty());
-        // Its menu: Add says why it is off, and Open folder is off.
+        // Its menu: Add is off and says why, and Open folder is off.
         app.key(Qt::Key_Menu);
         QTRY_VERIFY(app.window->findChild<QObject *>("modelLibraryMenu"));
+        const QVariantList entries = app.window->findChild<QObject *>("modelLibraryMenu")->property("entries").toList();
+        QCOMPARE(entries.size(), 3); // Add, a line, Open folder
+        QCOMPARE(entries.at(0).toMap().value("text").toString(), QString("Not on this computer"));
+        QCOMPARE(entries.at(0).toMap().value("enabled").toBool(), false);
+        QCOMPARE(entries.at(2).toMap().value("text").toString(), QString("Open folder"));
+        QCOMPARE(entries.at(2).toMap().value("enabled").toBool(), false);
         app.key(Qt::Key_Escape);
-        // The tooltip of its row carries the why, and a local row has none.
-        QVariantMap row = app.modelBrowser.rowAt(app.modelBrowser.indexOf(only));
-        QVERIFY(!row.value("local").toBool());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -553,7 +653,7 @@ private slots:
         library.addHost("RunPod pod", {"diffusion_models/wan-2.2-i2v-high.gguf", "diffusion_models/only-on-the-pod.gguf"}, "runpod");
         library.hosts.last().address.clear(); // no pod up: its last report is shown, dimmed
         library.app.modelBrowser.setActive(true);
-        QTRY_VERIFY(library.app.modelBrowser.places().size() == 4);
+        QTRY_VERIFY(library.app.modelBrowser.places()->chips().size() == 4);
         shot("three-places");
         library.app.modelBrowser.setPlace("host:gx10");
         library.named("modelLibraryPlace-host:gx10")->forceActiveFocus(Qt::TabFocusReason);

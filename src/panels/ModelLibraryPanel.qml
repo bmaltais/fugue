@@ -10,8 +10,8 @@ import "../kit"
 // Recommended mark, and under them what the current file is: its size and folder, why it is Recommended, the templates that use it.
 // Once a paired helper, an SSH host or RunPod has files, the models only they have are rows too, a row of chips under the search
 // filters by place (All, This computer, each host with its count; one at a time, kept for the session), and the details say where the
-// model is (#848). A row that is not on this computer has the server glyph and cannot be dragged or added: no loader can take a file that
-// is not here. With no host that has files there is no chips row and nothing else changes.
+// model is (#848). A row that is not on this computer has the server glyph and cannot be added: no loader can take a file that is not
+// here, and a drag of it says so at the pointer. With no host that has files there is no chips row and nothing else changes.
 // It shows a ModelBrowser (workflow/model_browser.h) and says what a person asked; where a node goes is the caller's: it knows nothing
 // of the canvas.
 //
@@ -76,7 +76,8 @@ Item {
         const file = browser.details(key)
         if (file.title === undefined)
             return
-        const entries = [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : file.local ? qsTr("No installed node takes this file") : qsTr("Not on this computer"),
+        const entries = [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : file.local ? qsTr("No installed node takes this file")
+                                : file.maybeHere ? qsTr("Not known to be on this computer") : qsTr("Not on this computer"),
                           value: {does: "add"}, detail: qsTr("Enter"), enabled: file.loader !== ""}]
         for (const target of browser.targets(key))
             entries.push({text: target.text, value: {does: "set", node: target.node, input: target.input}})
@@ -146,33 +147,43 @@ Item {
     Flow {
         id: chips
         objectName: "modelLibraryPlaces"
-        visible: root.browser.places.length > 0
+        visible: chipRepeater.count > 0
         anchors { left: parent.left; right: parent.right; top: search.bottom; leftMargin: 2 * root.u; rightMargin: 2 * root.u; topMargin: visible ? root.u : 0 }
         height: visible ? implicitHeight : 0
         spacing: root.u
-        Accessible.role: Accessible.RadioButton
+        Accessible.role: Accessible.Grouping
         Accessible.name: qsTr("Places")
         Repeater {
             id: chipRepeater
             model: root.browser.places
+            // A host that goes takes its chip: the focus stays in the panel, which keeps the Graph's keys (Delete) from the Graph.
+            onItemRemoved: (index, item) => {
+                if (item.activeFocus)
+                    search.focusField()
+            }
             delegate: KitChip {
                 id: chip
                 required property int index
-                required property var modelData
-                readonly property bool chosen: root.browser.place === modelData.id
-                objectName: "modelLibraryPlace-" + (modelData.id === "" ? "all" : modelData.id)
+                required property string placeId
+                required property string label
+                required property int count
+                required property bool off
+                required property string why
+                readonly property bool chosen: root.browser.place === placeId
+                objectName: "modelLibraryPlace-" + (placeId === "" ? "all" : placeId)
                 look: root.look
                 pill: true
                 toned: true
-                text: modelData.label + " · " + modelData.count
-                glyph: chosen ? "check" : ""
-                tip: modelData.tip
+                text: label + " · " + count
+                maxTextWidth: Math.max(20 * root.u, chips.width - 12 * root.u)
+                textElide: Text.ElideMiddle // a long name keeps its count
+                glyph: chosen ? "check" : off ? "history" : "" // off: what it last said (not the dimmed look, which says disabled)
+                tip: why
                 current: chosen
-                dimmed: modelData.off
                 Accessible.role: Accessible.RadioButton
-                Accessible.name: qsTr("%1, %n models", "", modelData.count).arg(modelData.label) + (modelData.off ? ", " + qsTr("offline") : "")
+                Accessible.name: qsTr("%1, %n models", "", count).arg(label) + (off ? ", " + qsTr("offline") : "")
                 Accessible.checked: chosen
-                onTapped: root.browser.place = modelData.id
+                onTapped: root.browser.place = placeId
                 function move(by) {
                     const to = chipRepeater.itemAt(Math.max(0, Math.min(chipRepeater.count - 1, index + by)))
                     if (to)
@@ -290,7 +301,7 @@ Item {
                 if (active) {
                     const index = list.indexAt(centroid.pressPosition.x, centroid.pressPosition.y)
                     const pressed = root.browser.rowAt(index)
-                    if (pressed.key === undefined || pressed.group || !pressed.local)
+                    if (pressed.key === undefined || pressed.group)
                         return
                     key = pressed.key
                     root.choose(index, false)
@@ -328,7 +339,7 @@ Item {
             readonly property bool isCurrent: root.currentKey === key
             width: list.width
             height: (group ? 7 : 9) * root.u
-            opacity: dim ? 0.55 : 1 // only on hosts that are off
+            opacity: dim ? 0.55 : 1 // a model only on hosts that are off
             Accessible.role: Accessible.ListItem
             Accessible.name: label
             Accessible.description: (recommended ? qsTr("Recommended") + " · " : "") + detail + (where !== "" ? " · " + where : "")
@@ -538,7 +549,7 @@ Item {
                 look: root.look
                 glyph: "folder"
                 text: qsTr("Open folder")
-                tip: root.current.local === false ? qsTr("The file is not on this computer: it has no folder here") : ""
+                tip: root.current.local === false ? qsTr("A host's file has no folder here") : ""
                 enabled: root.hasCurrent && root.current.local !== false
                 onTapped: root.folderRequested(root.current.path)
             }
