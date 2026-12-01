@@ -545,7 +545,10 @@ Rectangle {
                     padding: 2
                     font.pixelSize: root.look.labelSize
                     maximumLength: 200
-                    onVisibleChanged: if (visible) { text = row.modelData.name; forceActiveFocus(); selectAll() }
+                    onVisibleChanged: {
+                        if (visible) { text = row.modelData.name; forceActiveFocus(); selectAll() }
+                        else focus = false // a hidden field that keeps the focus eats every key, Escape too
+                    }
                     onAccepted: {
                         const name = text.trim()
                         root.renaming = -1

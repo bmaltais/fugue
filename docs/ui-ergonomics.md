@@ -2121,3 +2121,11 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Old: in a small window the panel's buttons left the title about eleven letters ("New view in…" at 1280 wide).
 - New: it wraps to a second line and the header grows by that line; a longer one still ends with "…". A short title and every other header are as before.
 - Rules met: Stable layout (the height changes with the panel's width only), Words (the whole name is read without hovering).
+
+### 2026-12-01 A press on a popup never reaches what lies behind it (decided by the agent, confidence high, the owner's to overturn)
+
+- Control: every popup of the window, modal or not (`src/modal_guard.h`, installed by `exposeToQml`); no control moved. The rename fields of the two Layers panels.
+- Old: Qt's block of a modal popup is a mouse filter that it asks only while nobody has accepted the press. A TapHandler or a DragHandler accepts the press it wants, also with a passive grab, and Qt then offers it to every handler under the pointer. A click on a layer's row in the Canvas view opened the app behind it on the shelf or pressed the Graph's Run; a drag begun on any control of a dialog dragged a node out of the Node library behind.
+- New: while a press made on a popup (or with a modal popup open) is delivered, the handlers behind the front popup do not see it. A gesture begun before the popup opened ends as before; a press outside a popup that is not modal, a tooltip, focus and Escape are unchanged. `WithinBounds` (2026-11-26) is still the rule between controls of one surface.
+- Also: a layer's name field gives the focus up when it closes (Escape, or the window losing the keyboard); hidden, it ate every key, so Escape no longer closed the Canvas view.
+- Why: the rule of 2026-11-26 was kept handler by handler, and could not hold for rows that share their press with a reorder, nor for drags.

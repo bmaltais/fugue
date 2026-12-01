@@ -156,6 +156,7 @@ Rectangle {
                         }
                         Keys.onEscapePressed: event => { visible = false; event.accepted = true }
                         onActiveFocusChanged: if (!activeFocus) visible = false
+                        onVisibleChanged: if (!visible) focus = false // a hidden field that keeps the focus eats every key
                     }
                     // The picture's slot: what stands in it.
                     Text {

@@ -96,8 +96,8 @@ test's own temporary folder), because shards run at the same time.
    rollback says `templates rollback` in a commit message. PRs from this repository start no hosted CI, so
    `bin/test` is where the guard runs.
 10. `bin/check-quick` fails a `TapHandler` in `src/**/*.qml` that names no `gesturePolicy`. The default, DragThreshold, takes
-   only a passive grab, and Qt goes on delivering the press to the handlers under it, through a modal popup too: a click on a
-   Templates card also opened the shelf's app under it (2026-11-26). A control uses `TapHandler.WithinBounds`; a named
+   only a passive grab, and Qt goes on delivering the press to the handlers under it (a popup keeps its presses with
+   `src/modal_guard.h`, which does nothing for two controls of one surface). A control uses `TapHandler.WithinBounds`; a named
    `DragThreshold` is for a handler that shares its press on purpose (a row that is also dragged).
 
 ## Moving to a new Qt
@@ -112,6 +112,8 @@ which Qt may change without notice, then run the whole suite and look at the pic
   `theInterfaceEditorLook`) and a right-click on any field.
 - Qt 6.12.1 does not draw a clipped custom-node item ([ui-ergonomics.md](ui-ergonomics.md), the mask layers): a newer Qt may,
   and the parent-clips workaround can then go.
+- `src/modal_guard.cpp` knows Qt's class names (`QQuickOverlay`, `QQuickPopup`, `QQuickToolTip`, `QQuickPointerHandler`) and that a
+  popup's item is a QObject child of its popup. Checked by `test_modal_guard`; a Qt that asks its overlay's filter for every press lets the guard go.
 
 ## CI
 

@@ -295,6 +295,39 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The panel's rows share their press (a tap, a reorder): a click on one is the row's, and not the shelf's card behind the window
+    // (the click opened the app under it, modal_guard.h).
+    void aClickOnARowNeverReachesTheWindowBehind() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        QQmlComponent component(&app.engine);
+        component.setData("import QtQuick\nItem { property int taps: 0; TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: ++parent.taps } }", {});
+        const std::unique_ptr<QObject> made(component.create());
+        auto *behind = qobject_cast<QQuickItem *>(made.get());
+        QVERIFY2(behind, qPrintable(component.errorString()));
+        behind->setParentItem(app.window->contentItem());
+        behind->setSize(app.window->size());
+        openDialog(app);
+        click(app, "canvasLayerName-0");
+        QTRY_VERIFY(model(app)->property("selection").toList().contains(0));
+        QCOMPARE(behind->property("taps").toInt(), 0);
+    }
+
+    // The hidden name field kept the focus and ate every key after it: Escape did not close the dialog any more.
+    void escapeEndsARenameThenClosesTheDialog() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        click(app, "canvasLayer-0");
+        QTest::keyClick(app.window, Qt::Key_F2);
+        QTRY_VERIFY(find(app.window, "canvasLayerRename"));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "canvasLayerRename"));
+        QVERIFY(dialog(app)->property("opened").toBool());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog(app)->property("opened").toBool());
+    }
+
     void aDragReordersWithADropLine() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());

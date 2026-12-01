@@ -1,0 +1,47 @@
+#pragma once
+
+// A press on a popup acts in that popup and never reaches what lies behind it (docs/ui-ergonomics.md, 2026-12-01). Qt's own
+// block for a modal popup is a mouse filter it asks only while no one has accepted the press; a pointer handler accepts the
+// press it wants, also with a passive grab (QQuickSinglePointHandler::wantsPointerEvent, Qt 6.12), and from there on
+// Qt still offers it to every handler under the pointer, popup or not, without asking the filter: a click on a
+// layer's row in the Canvas view opened the app on the shelf behind it.
+// The guard stands before the delivery: while a mouse or touch event of such a press is delivered, the items behind the popup
+// that have handlers under the pointer have a containment mask that holds no point, so their handlers do not want it.
+// Nothing else of them changes (focus, enabled, look), and a gesture that began before the popup opened ends as ever.
+// One per application; exposeToQml() installs it.
+
+#include <QObject>
+#include <QPointF>
+#include <QPointer>
+#include <QQuickItem>
+
+class QPointerEvent;
+class QQuickWindow;
+
+namespace fugue {
+
+class ModalGuard : public QObject {
+    Q_OBJECT
+
+public:
+    static void install();
+
+    // The containment mask's one method: nothing is in it.
+    Q_INVOKABLE bool contains(const QPointF &) const { return false; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    struct Masked {
+        QPointer<QQuickItem> item;
+        QPointer<QObject> before;
+    };
+    using QObject::QObject;
+    QList<Masked> maskBehind(const QQuickWindow *window, const QPointerEvent &event);
+
+    bool m_guarding = false;   // the press under way was made on a popup
+    bool m_delivering = false; // the event is the one this guard sends on
+};
+
+} // namespace fugue

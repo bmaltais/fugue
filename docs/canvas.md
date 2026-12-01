@@ -352,7 +352,7 @@ selection wins over the rectangle. Each stroke group is still one revision. The 
 **Paint a layer mask.** Select a layer and press **Add mask** (under the Layers list, in the layer's right-click menu,
 or Ctrl+Shift+M): the layer gets a mask that shows it all, and the brush takes it ("Mask of <layer>" in the bar; the
 mask's thumbnail gets a frame). A click on the mask thumbnail of a layer that has one does the same. The brush hides
-the layer where you paint and the eraser shows it again; the hidden part is red while **Overlay** is on (\ turns it
+the layer where you paint and the eraser shows it again; the hidden part has the accent color while **Overlay** is on (\ turns it
 off to see the result). The strokes you make in a row are one step: when you stop for a moment they become a new
 revision of the canvas (History names it "Painted: <layer>"), and Ctrl+Z takes it back. The `⋯` menu has Invert
 (Ctrl+I), Reveal all and Hide all, one step each.
