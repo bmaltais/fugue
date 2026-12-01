@@ -405,9 +405,9 @@ public:
     Q_INVOKABLE void dismissNotice();
     // A line for the banner from outside (the image actions, #57).
     Q_INVOKABLE void notify(const QString &text) { setNotice(text); }
-    // The keys the nodes of the other open workflows hold frozen (10.4, engine/freeze.h): a marker one of them still needs is kept
-    // when this tab lets the key go.
-    QSet<QString> frozenKeysOfOtherTabs() const;
+    // The keys the nodes of an open workflow are frozen to (10.4, engine/freeze.h), and of all of them.
+    QSet<QString> frozenKeysOf(int index) const;
+    QSet<QString> openFrozenKeys() const;
     // A swap's banner, in lines (what ModelChoice says; a test's picture).
     void notifySwaps(const SwapNotice &swaps) {
         setNotice(swaps.text, swaps.title, swaps.lines);
@@ -427,6 +427,8 @@ signals:
     void tabsChanged();
     void currentChanged(int from, int to);
     void tabClosed(const QString &id);
+    void tabSaved(int index); // its document is its file's now
+    void fileRenamed(const QString &from, const QString &to); // by Fugue (renameTab)
     void recoverableChanged();
     void pendingTrustChanged();
     void noticeChanged();

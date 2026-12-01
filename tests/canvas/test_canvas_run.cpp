@@ -26,12 +26,14 @@
 #include "../disk_pack.h"
 #include "../test_home_guard.h"
 #include "engine/fake_provider.h"
+#include "engine/freeze.h"
 #include "engine/media.h"
 #include "engine/node_kernel.h"
 #include "engine/pack_loader.h"
 #include "engine/sandbox.h"
 #include "engine/trust_store.h"
 #include "engine/queue.h"
+#include "engine/result_cache.h"
 #include "engine/embed.h"
 #include "engine/run_folder.h"
 #include "run/canvas_runs.h"
@@ -323,6 +325,17 @@ struct RunApp {
         bar.reset();
         runs.reset();
         service.reset(); // stops the run thread before the fake goes
+    }
+
+    // One run to its end, the one image job it sends answered with a picture.
+    bool runOnce() {
+        QSignalSpy finished(runs.get(), &CanvasRuns::finished);
+        const int before = int(jobs().size());
+        app.commands.run("run.start");
+        const bool made = QTest::qWaitFor([&] { return finished.size() == 1 || jobs().size() > before; });
+        if (jobs().size() > before)
+            onFake([&](FakeProvider &f) { f.finish(f.jobs().at(before), {{"image.png", png(320, 240)}}); });
+        return made && QTest::qWaitFor([&] { return finished.size() == 1; });
     }
 
     QVariant role(const QString &node, int role) const {
@@ -2298,88 +2311,199 @@ private slots:
     }
 
     // Freeze (10.4, #845): the command keeps the result a node shows, even a randomized one that no check can name, as one undo
-    // step; the cache's marker follows the document; a run then serves it and does not make the picture again.
-    void freezeKeepsTheShownResultAndTheMarkerFollowsTheDocument() {
+    // step; a run then serves it and does not make the picture again. Letting go is for a save: nothing unsaved releases it.
+    void freezeKeepsTheShownResultAsOneStep() {
         RunApp r(QByteArray(kChain).replace("\"seed\": 5", "\"seed\": {\"auto\": \"random\"}"));
-        QVERIFY(r.app.open());
-        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
-        r.app.key(Qt::Key_Return, Qt::ControlModifier);
-        QTRY_COMPARE(r.jobs().size(), 1);
-        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", png(320, 240)}}); });
-        QTRY_COMPARE(finished.size(), 1);
-        const fugue::Result<fugue::RunFolder> folder = fugue::RunFolder::open(r.app.dir.path() + "/runs", finished.first().at(0).toString());
-        QVERIFY(folder.ok());
-        const QString key = folder->state().value("nodes").toObject().value("gen").toObject().value("key").toString();
-        QVERIFY(!key.isEmpty());
-        const QString marker = r.app.dir.path() + "/results/frozen/" + key.mid(7);
+        QVERIFY(r.runOnce());
+        const fugue::ResultCache cache(r.app.dir.path() + "/results");
         const auto label = [&] { return r.app.commands.entry("node.freeze").value("label").toString(); };
-        const auto frozen = [&] { return r.app.model.document().graph.nodes.value("gen").frozen; };
+        const auto frozen = [&](const QString &id = "gen") { return r.app.model.document().graph.nodes.value(id).frozen; };
 
         r.app.model.select({"gen"});
         QCOMPARE(label(), QStringLiteral("Freeze"));
         QVERIFY(r.app.commands.run("node.freeze"));
-        QCOMPARE(frozen(), key);
-        QVERIFY(QFile::exists(marker));
+        const QString key = frozen();
+        QVERIFY(cache.isFrozen(key));
         QCOMPARE(label(), QStringLiteral("Unfreeze"));
         QCOMPARE(r.app.model.undoText(), QStringLiteral("Freeze"));
 
-        // One undo step, and the marker goes with it; redo makes it again.
-        r.app.model.undo();
-        QVERIFY(frozen().isEmpty());
-        QVERIFY(!QFile::exists(marker));
-        r.app.model.redo();
-        QCOMPARE(frozen(), key);
-        QVERIFY(QFile::exists(marker));
-
-        // A run serves the frozen result: the node shows frozen and its picture is not made again.
-        const int made = r.jobs().size();
-        r.app.key(Qt::Key_Return, Qt::ControlModifier);
-        QTRY_COMPARE(finished.size(), 2);
+        const int made = int(r.jobs().size());
+        QVERIFY(r.runOnce());
         QCOMPARE(r.state("gen"), QStringLiteral("frozen"));
         QCOMPARE(r.jobs().size(), made);
 
-        // A copy holds the same key: unfreezing one leaves the marker, unfreezing the last lets it go.
-        r.app.model.select({"gen"});
-        const QStringList copies = r.app.model.cloneSelection();
-        QCOMPARE(copies.size(), 1);
-        QCOMPARE(r.app.model.document().graph.nodes.value(copies.first()).frozen, key);
-        QVERIFY(r.app.commands.run("node.freeze")); // the selection is the copy
-        QVERIFY(r.app.model.document().graph.nodes.value(copies.first()).frozen.isEmpty());
-        QVERIFY2(QFile::exists(marker), "the first node still holds it");
+        // Undo, redo, Unfreeze, delete: the document changes, and the result stays held until a save.
+        r.app.model.undo();
+        QVERIFY(frozen().isEmpty());
+        QVERIFY(cache.isFrozen(key));
+        r.app.model.redo();
+        QCOMPARE(frozen(), key);
         r.app.model.select({"gen"});
         QVERIFY(r.app.commands.run("node.freeze"));
         QVERIFY(frozen().isEmpty());
-        QVERIFY(!QFile::exists(marker));
-        // Deleting a frozen node leaves its marker: nothing says the person is done with the result.
+        QVERIFY(cache.isFrozen(key));
+        QVERIFY(r.app.workflows.saveAs(r.app.dir.filePath("flow.fugue")));
+        QVERIFY(!cache.isFrozen(key)); // saved without it: the untitled document let go, and the file never held it
+
+        // Undo past the save gives the document the key again: the file holds it.
         r.app.model.undo();
         QCOMPARE(frozen(), key);
-        QVERIFY(QFile::exists(marker));
-        r.app.model.deleteSelection();
-        QVERIFY(QFile::exists(marker));
+        QVERIFY(cache.isFrozen(key));
+    }
+
+    // A step undone after a tab switch is the tab's own: it takes nothing from the other tab that holds the key.
+    void undoingAFreezeAfterATabSwitchLeavesTheOtherTabsHold() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        const fugue::ResultCache cache(r.app.dir.path() + "/results");
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        const QString key = r.app.model.document().graph.nodes.value("gen").frozen;
+        r.app.workflows.duplicateTab(0);
+        QCOMPARE(cache.holders(key).size(), 2);
+        r.app.workflows.setCurrent(0);
+        r.app.model.undo();
+        QVERIFY(r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
+        QCOMPARE(cache.holders(key).size(), 2);
+        QCOMPARE(r.app.workflows.openFrozenKeys(), QSet<QString>{key}); // the other tab's
+        QVERIFY(r.app.workflows.saveAs(r.app.dir.filePath("flow.fugue")));
+        QCOMPARE(cache.holders(key).size(), 1);
+        QVERIFY(r.app.workflows.renameTab(0, "other")); // a file that holds nothing has nothing to move
+        QCOMPARE(cache.holders(key).size(), 1);
+    }
+
+    // The result a History entry shows is what Freeze keeps, not the newest run's.
+    void freezeKeepsTheResultHistoryShows() {
+        RunApp r(QByteArray(kChain).replace("\"seed\": 5", "\"seed\": {\"auto\": \"random\"}"));
+        const QString file = r.app.dir.filePath("flow.fugue");
+        QVERIFY(r.app.workflows.saveAs(file));
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        QVERIFY(r.runOnce());
+        QVERIFY(r.runOnce());
+        const QString first = finished.first().at(0).toString();
+        const auto keyIn = [&](const QString &run) {
+            return fugue::RunFolder::open(r.app.dir.path() + "/runs", run)->state().value("nodes").toObject().value("gen").toObject().value("key").toString();
+        };
+        QVERIFY(keyIn(first) != keyIn(finished.last().at(0).toString()));
+        // An older Fugue's events have no key: run.json has.
+        const QString key = keyIn(first);
+        QFile log(r.app.dir.path() + "/runs/" + first + "/events.jsonl");
+        QVERIFY(log.open(QIODevice::ReadWrite));
+        const QByteArray without = log.readAll().replace(key.toUtf8(), "").replace("\"key\":\"\",", "").replace(",\"key\":\"\"", "");
+        QVERIFY(without.size() < log.size());
+        log.resize(0);
+        log.seek(0);
+        log.write(without);
+        log.close();
+        QSignalSpy events(r.service.get(), &RunService::event);
+        QVERIFY(r.runs->showResults(first, file));
+        QTRY_VERIFY(!events.isEmpty() && events.last().at(1).toJsonObject().value("event").toString() == QLatin1String("run.done"));
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QCOMPARE(r.app.model.document().graph.nodes.value("gen").frozen, key);
+    }
+
+    // Before the first run here, the check's key names the result the cache has; an edit makes that the key of another document,
+    // until the next check.
+    void theChecksKeyIsNotUsedAfterAnEdit() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        QSignalSpy checked(r.runs.get(), &CanvasRuns::checkApplied);
+        QVERIFY(r.app.workflows.openText(QString::fromUtf8(kChain)));
+        QTRY_VERIFY(!checked.isEmpty());
+        r.app.model.select({"gen"});
+        r.app.model.widgets()->setText("gen", "seed", "6");
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QVERIFY(r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
+        QVERIFY2(r.app.workflows.notice().contains("Run it first"), qPrintable(r.app.workflows.notice()));
+        checked.clear();
+        r.app.model.undo();
+        QTRY_VERIFY(!checked.isEmpty());
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QVERIFY(!r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
+    }
+
+    // A frozen result that is gone: the node is frozen again, to the result it shows now, in one step.
+    void aNodeWhoseFrozenResultIsGoneIsFrozenAgain() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        r.app.model.select({"gen"});
+        r.app.model.setFrozenKeys({{"gen", "sha256:" + QString(64, 'a')}}, "Freeze");
+        QCOMPARE(r.app.commands.entry("node.freeze").value("label").toString(), QStringLiteral("Freeze"));
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QVERIFY(fugue::ResultCache(r.app.dir.path() + "/results").isFrozen(r.app.model.document().graph.nodes.value("gen").frozen));
+    }
+
+    // Inside a group one frozen result would be every copy's: Make group unfreezes in the same step and says so.
+    void makeGroupUnfreezesAndSaysSo() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        r.app.model.groups()->makeGroup(false);
+        QVERIFY(fugue::frozenKeys(r.app.model.document()).isEmpty());
+        QVERIFY2(r.app.model.groups()->notice().contains("unfrozen"), qPrintable(r.app.model.groups()->notice()));
+        r.app.model.undo();
+        QVERIFY(!r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
+    }
+
+    // Freeze then Save is enough: the file holds the result, though no run ever named it. Two files that hold it, one of which never
+    // ran, each hold it alone (Save As, then Unfreeze in the original).
+    void aSavedFileHoldsItsFrozenResultWithoutAnotherRun() {
+        RunApp r(kChain);
+        QVERIFY(r.runOnce());
+        const QString root = r.app.dir.path() + "/results";
+        const auto offered = [&] {
+            const QList<fugue::FrozenResult> all = fugue::frozenResults(fugue::ResultCache(root), {}, {});
+            return all.size() == 1 && all.first().releasable();
+        };
+        const auto frozen = [&] { return fugue::ResultCache(root).frozen().size() == 1; };
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        const QString first = r.app.dir.filePath("first.fugue"), second = r.app.dir.filePath("second.fugue");
+        QVERIFY(r.app.workflows.saveAs(first));
+        QVERIFY(frozen());
+        QVERIFY(!offered());
+
+        QVERIFY(r.app.workflows.saveAs(second));
+        r.app.workflows.newWorkflow();
+        r.app.workflows.closeTab(0);
+        QVERIFY(r.app.workflows.openPath(first));
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QVERIFY(r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
+        QVERIFY(r.app.workflows.save());
+        QVERIFY2(frozen(), "the second file still holds it");
+        QVERIFY(!offered());
+
+        QVERIFY(r.app.workflows.openPath(second));
+        r.app.model.select({"gen"});
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QVERIFY(r.app.workflows.save());
+        QVERIFY(!frozen());
     }
 
     // A node that cannot be frozen is said in words, where the canvas says such things; the others are frozen.
     void freezeSaysWhatItCouldNotFreeze() {
         RunApp r(kChain);
-        QVERIFY(r.app.open());
         r.app.model.select({"gen"});
         QVERIFY(r.app.commands.run("node.freeze")); // it has not run: no result to keep
         QVERIFY(r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
         QVERIFY2(r.app.workflows.notice().contains("Run it first"), qPrintable(r.app.workflows.notice()));
 
-        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
-        r.app.key(Qt::Key_Return, Qt::ControlModifier);
-        QTRY_COMPARE(r.jobs().size(), 1);
-        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", png(320, 240)}}); });
-        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(r.runOnce());
         r.app.workflows.dismissNotice();
         r.app.model.select({"gen", "show"}); // a Preview makes nothing to keep
         QVERIFY(r.app.commands.run("node.freeze"));
         QVERIFY(!r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
         QVERIFY(r.app.model.document().graph.nodes.value("show").frozen.isEmpty());
-        QVERIFY2(r.app.workflows.notice().contains("could not be frozen") && r.app.workflows.notice().contains("only shows or saves"),
+        QVERIFY2(r.app.workflows.notice().contains("could not be frozen") && r.app.workflows.notice().contains("nothing to keep"),
                  qPrintable(r.app.workflows.notice()));
         QCOMPARE(r.app.model.undoText(), QStringLiteral("Freeze")); // the one that could be frozen is one step
+        // All that can be frozen are: the same selection unfreezes.
+        QCOMPARE(r.app.commands.entry("node.freeze").value("label").toString(), QStringLiteral("Unfreeze"));
+        QVERIFY(r.app.commands.run("node.freeze"));
+        QVERIFY(r.app.model.document().graph.nodes.value("gen").frozen.isEmpty());
     }
 
     // Run first (Ctrl+Shift+Enter) goes ahead of the waiting runs, the CLI's included.

@@ -1,10 +1,11 @@
-// Freeze (spec 10.4, #845): what a freeze keeps, what it refuses, and how the document and the cache's markers stay together
-// (engine/freeze.h has the table). Run through the scheduler's fake world: a randomized node, upstream edits, eviction.
+// Freeze (spec 10.4, #845): what a freeze keeps, what it refuses, and who holds it (the table of spec 10.4). Run through the scheduler's fake world: a randomized node, upstream edits, eviction.
 
 #include <QtTest>
 
 #include "engine/freeze.h"
 #include "engine/result_cache.h"
+#include "engine/file_hashes.h"
+#include "engine/run_folder.h"
 #include "scheduler_support.h"
 
 using namespace fugue;
@@ -53,13 +54,12 @@ class TestFreeze : public QObject {
         });
     }
 
-    // The document the person has after Freeze: the node holds `key`, the marker is made as the window does.
-    static Document frozenAt(World &world, const Document &before, const QString &node, const QString &key) {
+    static Document frozenAt(const Document &before, const QString &node, const QString &key) {
         Document after = before;
-        setFrozen(after, node, key);
-        settleFrozen(*world.cache, frozenChange(before, after), {});
+        after.graph.nodes[node].frozen = key;
         return after;
     }
+    static QString code(const FreezeChoice &choice) { return choice.ok() ? QString("ok") : choice.code; }
 
 private slots:
     // --- what is frozen ---
@@ -77,9 +77,7 @@ private slots:
         const Document document = documentOf(chain("fox"));
         const FreezeChoice choice = chooseFreeze({&document, "d", shown, {}}, &world.registry, *world.cache);
         QVERIFY(choice.ok());
-        QCOMPARE(choice.key(), shown);
-        frozenAt(world, document, "d", choice.key());
-        QVERIFY(world.cache->isFrozen(shown));
+        QCOMPARE(choice.key, shown);
 
         // Upstream changes, and a node without the freeze would draw a new seed: the frozen one serves the old result,
         // and what follows it runs on that.
@@ -104,10 +102,7 @@ private slots:
         const Document document = documentOf(fixedSeed);
         const FreezeChoice choice = chooseFreeze({&document, "j", {}, checked}, &world.registry, *world.cache);
         QVERIFY(choice.ok());
-        QCOMPARE(choice.key(), checked);
-        // The shown result wins when the cache has it: a check made of other values does not replace it.
-        const QString shown = world.run(world.graph(chain("fox"))).outcome.keys.value("d");
-        QCOMPARE(chooseFreeze({&document, "j", shown, checked}, &world.registry, *world.cache).key(), shown);
+        QCOMPARE(choice.key, checked);
     }
 
     void aKeyTheCacheLacksIsNoResult() {
@@ -117,9 +112,8 @@ private slots:
         const QString missing = "sha256:" + QString(64, 'a');
         for (const QString &key : {QString(), missing}) {
             const FreezeChoice choice = chooseFreeze({&document, "a", key, key}, &world.registry, *world.cache);
-            QVERIFY(!choice.ok());
-            QCOMPARE(freezeCode(choice.refusal().why), QStringLiteral("freeze_no_result"));
-            QVERIFY(choice.refusal().words.startsWith("Run it first"));
+            QCOMPARE(choice.code, QStringLiteral("freeze_no_result"));
+            QVERIFY(choice.words.startsWith("Run it first"));
         }
     }
 
@@ -129,8 +123,7 @@ private slots:
         const Ran ran = world.run(world.graph(chain("fox")));
         const QString key = ran.outcome.keys.value("d");
         const auto refusal = [&](const Document &document, const QString &node) {
-            const FreezeChoice choice = chooseFreeze({&document, node, key, {}}, &world.registry, *world.cache);
-            return choice.ok() ? QString("ok") : freezeCode(choice.refusal().why);
+            return code(chooseFreeze({&document, node, key, {}}, &world.registry, *world.cache));
         };
         const Document document = documentOf(chain("fox"));
         QCOMPARE(refusal(document, "d"), QString("ok"));
@@ -164,15 +157,15 @@ private slots:
         World world;
         addTypes(world);
         const QString real = world.run(world.graph(chain("fox"))).outcome.keys.value("d");
-        QVERIFY(world.cache->freeze(real)); // makes the folder a path can climb out of
+        QVERIFY(world.cache->hold(real, {"me", {}})); // makes the folder a path can climb out of
         QFile outside(world.dir.filePath("outside"));
         QVERIFY(outside.open(QIODevice::WriteOnly));
         outside.close();
         // A received document names whatever it likes.
         const QString climbing = "../../outside";
         QVERIFY(!ResultCache::isKey(climbing));
-        QVERIFY(!world.cache->freeze(climbing));
-        world.cache->unfreeze(climbing);
+        QVERIFY(!world.cache->hold(climbing, {"me", {}}));
+        world.cache->letGo(climbing, "me");
         QVERIFY(QFile::exists(world.dir.filePath("outside")));
         QVERIFY(!world.cache->isFrozen(climbing));
 
@@ -184,19 +177,83 @@ private slots:
         QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("frozen_result_missing"));
     }
 
+    void aResultOfAnotherNodeTypeIsNeitherFrozenNorServed() {
+        World world;
+        addTypes(world);
+        const QString join = world.run(world.graph(chain("fox"))).outcome.keys.value("j");
+        const Document document = documentOf(chain("fox"));
+        QVERIFY(!chooseFreeze({&document, "d", join, {}}, &world.registry, *world.cache).ok());
+        const Ran ran = world.run(world.graph(chain("owl", join))); // a hand-written key of another node's result
+        QVERIFY(ran.outcome.states.value("d") != NodeState::Frozen);
+        QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("frozen_result_missing"));
+    }
+
+    void aShownResultThatIsGoneIsNotReplacedByTheChecks() {
+        World world;
+        addTypes(world);
+        const QString here = world.run(world.graph(chain("fox"))).outcome.keys.value("d");
+        const Document document = documentOf(chain("fox"));
+        QVERIFY(!chooseFreeze({&document, "d", "sha256:" + QString(64, 'a'), here}, &world.registry, *world.cache).ok());
+    }
+
+    void aKeyWithALineEndIsNoKey() { QVERIFY(!ResultCache::isKey("sha256:" + QString(64, 'a') + "\n")); }
+
     // --- what a freeze protects ---
 
-    void aFrozenResultSurvivesEvictAndClearUntilItIsUnfrozen() {
+    // A file of a frozen result that is away for a while (a drive not mounted) is a miss of that run; the record stays.
+    void aFrozenRecordWhoseFileIsMissingStays() {
+        World world;
+        addTypes(world);
+        FileHashes &hashes = *world.hashes;
+        const QString away = world.dir.filePath("away.bin");
+        const auto write = [&] {
+            QFile file(away);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("content");
+        };
+        write();
+        const QString key = "sha256:" + QString(64, 'd');
+        QVERIFY(world.cache->store(key, "fugue/render", {{"latent", QJsonObject{{"data", "fugue/latent"}, {"path", away}}}}, world.dir.filePath("nodes"), {}, hashes).ok());
+        QVERIFY(world.cache->hold(key, {"me", {}}));
+        QVERIFY(QFile::remove(away));
+        QVERIFY(!world.cache->lookup(key, {}, hashes));
+        world.cache->collectGarbage();
+        write();
+        QVERIFY(world.cache->lookup(key, {}, hashes));
+    }
+
+    // 8.7, #814: a frozen result made with a wrong host file is kept while it is frozen, and goes with the freeze.
+    void aDroppedResultGoesWhenItsLastHolderDoes() {
+        World world;
+        const QString key = "sha256:" + QString(64, 'e'), again = "sha256:" + QString(64, 'f');
+        const auto store = [&](const QString &each) {
+            return world.cache->store(each, "fugue/text", {{"text", Value(QString("x"))}}, world.dir.path(), {}, *world.hashes, {"mark"}).ok();
+        };
+        for (const QString &each : {key, again}) {
+            QVERIFY(store(each));
+            QVERIFY(world.cache->hold(each, {"me", {}}));
+        }
+        QCOMPARE(world.cache->dropMadeWith("mark").frozenKept, 2);
+        QVERIFY(world.cache->contains(key));
+        QVERIFY(store(again)); // written again since
+        world.cache->letGo(again, "me");
+        QVERIFY(!world.cache->contains(again));
+        // Let go long after: the mark's own tombstone is gone by then (kDroppedDays).
+        QVERIFY(QDir(world.dir.filePath("results/dropped")).removeRecursively());
+        world.cache->letGo(key, "me");
+        QVERIFY(!world.cache->contains(key));
+    }
+
+    void aFrozenResultSurvivesEvictAndClearUntilItIsLetGo() {
         World world;
         addTypes(world);
         const QByteArray nodes = "{'a': {'type': 'fugue/text', 'inputs': {'text': 'fox'}},"
                                  " 'r': {'type': 'fugue/render', 'inputs': {'text': {'from': 'a.text'}}},"
                                  " 'p': {'type': 'fugue/read', 'inputs': {'latent': {'from': 'r.latent'}}},"
                                  " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'p.text'}}}}";
-        const Document before = documentOf(nodes);
         const QString key = world.run(world.graph(nodes)).outcome.keys.value("r");
-        QVERIFY(world.cache->contains(key));
-        const Document frozen = frozenAt(world, before, "r", key);
+        const Holder file = fileHolder(world.dir.filePath("flow.fugue"));
+        settleHolder(*world.cache, file, {key});
 
         world.cache->setLimit(1); // one byte: every result with a blob is over the limit
         world.cache->evict();
@@ -204,108 +261,139 @@ private slots:
         QVERIFY2(world.cache->contains(key), "a frozen result is kept");
         QVERIFY(world.cache->size() > 0);
 
-        Document thawed = frozen;
-        setFrozen(thawed, "r", {});
-        settleFrozen(*world.cache, frozenChange(frozen, thawed), {});
+        settleHolder(*world.cache, file, {});
         QVERIFY(!world.cache->isFrozen(key));
         world.cache->evict();
-        QVERIFY2(!world.cache->contains(key), "once unfrozen it is an ordinary result again");
+        QVERIFY2(!world.cache->contains(key), "once let go it is an ordinary result again");
     }
 
-    // --- the document and the markers (the table in freeze.h) ---
+    // --- who holds it (the table of spec 10.4) ---
 
-    void theMarkersFollowTheDocument() {
+    void eachHolderHoldsAloneAndTheLastOneLetsTheResultGo() {
         World world;
         addTypes(world);
         const Ran ran = world.run(world.graph(chain("fox")));
-        const QString key = ran.outcome.keys.value("a");
-        const QString other = ran.outcome.keys.value("j");
-        const Document plain = documentOf(chain("fox"));
-
-        // Freeze: made. Undo of Freeze: released. Redo: made.
-        Document frozen = plain;
-        setFrozen(frozen, "a", key);
-        QCOMPARE(frozenChange(plain, frozen).joined, QStringList{key});
-        settleFrozen(*world.cache, frozenChange(plain, frozen), {});
+        const QString key = ran.outcome.keys.value("a"), other = ran.outcome.keys.value("j");
+        const Holder first = fileHolder(world.dir.filePath("first.fugue")), second = untitledHolder("tab");
+        QVERIFY(world.cache->hold(key, first));
+        QVERIFY(world.cache->hold(key, first)); // again: the same
+        QVERIFY(world.cache->hold(key, second));
+        QCOMPARE(world.cache->holders(key).size(), 2);
+        settleHolder(*world.cache, first, {other}); // saved with another key: it holds that one and no more
+        QCOMPARE(world.cache->frozen().size(), 2);
+        QCOMPARE(world.cache->holders(key).first().id, second.id);
+        world.cache->letGo(key, "nobody");
         QVERIFY(world.cache->isFrozen(key));
-        settleFrozen(*world.cache, frozenChange(frozen, plain), {});
+        world.cache->letGo(key, second.id);
+        QCOMPARE(world.cache->frozen(), QStringList{other});
+        // A path and a link to it are one file, so one holder.
+        QVERIFY(QFile::link(world.dir.path(), world.dir.filePath("link")));
+        QCOMPARE(fileHolder(world.dir.filePath("link/first.fugue")).id, first.id);
+        // Renamed by Fugue: the new path holds it.
+        moveHolder(*world.cache, world.dir.filePath("first.fugue"), world.dir.filePath("renamed.fugue"));
+        QCOMPARE(world.cache->holders(other).first().id, fileHolder(world.dir.filePath("renamed.fugue")).id);
+        QCOMPARE(world.cache->holders(other).size(), 1);
+        // A writer that died, or a file of somebody else, is no holder.
+        const QString folder = world.dir.filePath("results/frozen/" + key.mid(7));
+        QVERIFY(QDir().mkpath(folder));
+        QFile stray(folder + "/part");
+        QVERIFY(stray.open(QIODevice::WriteOnly));
         QVERIFY(!world.cache->isFrozen(key));
-        settleFrozen(*world.cache, frozenChange(plain, frozen), {});
-        QVERIFY(world.cache->isFrozen(key));
-        // Done again, it is the same: idempotent.
-        settleFrozen(*world.cache, frozenChange(plain, frozen), {});
-        QVERIFY(world.cache->isFrozen(key));
-
-        // Delete of the frozen node: the key is kept (nothing says the person is done), and its undo makes it again.
-        Document deleted = frozen;
-        deleted.graph.nodes.remove("a");
-        QVERIFY(frozenChange(frozen, deleted).isEmpty());
-        settleFrozen(*world.cache, frozenChange(frozen, deleted), {});
-        QVERIFY(world.cache->isFrozen(key));
-        QCOMPARE(frozenChange(deleted, frozen).joined, QStringList{key});
-
-        // Paste of a frozen node: two nodes hold one key. Unfreezing one keeps the marker; the last one releases it.
-        Document pasted = frozen;
-        Node copy = frozen.graph.nodes.value("a");
-        pasted.graph.nodes.insert("a2", copy);
-        QVERIFY(frozenChange(frozen, pasted).released.isEmpty());
-        Document oneThawed = pasted;
-        setFrozen(oneThawed, "a", {});
-        QCOMPARE(frozenChange(pasted, oneThawed).released, QStringList());
-        settleFrozen(*world.cache, frozenChange(pasted, oneThawed), {});
-        QVERIFY2(world.cache->isFrozen(key), "the other node still holds it");
-        Document bothThawed = oneThawed;
-        setFrozen(bothThawed, "a2", {});
-        QCOMPARE(frozenChange(oneThawed, bothThawed).released, QStringList{key});
-        settleFrozen(*world.cache, frozenChange(oneThawed, bothThawed), {});
-        QVERIFY(!world.cache->isFrozen(key));
-
-        // A key of another open document keeps the marker too.
-        Document held = plain;
-        setFrozen(held, "j", other);
-        settleFrozen(*world.cache, frozenChange(plain, held), {});
-        settleFrozen(*world.cache, frozenChange(held, plain), {}, [&](const QString &k) { return k == other; });
-        QVERIFY(world.cache->isFrozen(other));
-        settleFrozen(*world.cache, frozenChange(held, plain), {});
-        QVERIFY(!world.cache->isFrozen(other));
     }
 
-    void aWorkflowFileThatHoldsTheKeyKeepsItsMarker() {
+    // The cache view offers what nothing holds; what cannot be told counts as held.
+    void whatHoldsAFrozenResultIsJudgedByWhatCanBeRead() {
         World world;
         addTypes(world);
-        RunOptions options;
-        options.workflow = world.dir.filePath("first.fugue");
-        const QString key = world.run(world.graph(chain("fox")), options).outcome.keys.value("a");
-        // The first workflow's file holds the key, and the record names it as a user.
-        Document held = documentOf(chain("fox"));
-        setFrozen(held, "a", key);
-        QVERIFY(held.saveFile(options.workflow).isEmpty());
-        QVERIFY(world.cache->freeze(key));
+        const QString key = world.run(world.graph(chain("fox"))).outcome.keys.value("a");
+        const QString path = world.dir.filePath("flow.fugue"), recovery = world.dir.filePath("recovery");
+        const Document plain = documentOf(chain("fox")), held = frozenAt(plain, "a", key);
+        const auto state = [&](const QSet<QString> &open = {}) {
+            const QList<FrozenResult> all = frozenResults(*world.cache, open, recovery);
+            if (all.size() != 1 || all.first().holders.size() != 1)
+                return QString("?");
+            return holderStateName(all.first().holders.first().state) + (all.first().releasable() ? " free" : "");
+        };
+        QVERIFY(held.saveFile(path).isEmpty());
+        QVERIFY(world.cache->hold(key, fileHolder(path)));
+        QCOMPARE(state(), QString("holds"));
+        QVERIFY(plain.saveFile(path).isEmpty());
+        QCOMPARE(state(), QString("not_held free"));
+        QCOMPARE(state({key}), QString("not_held")); // an open document has it, not saved yet
+        QVERIFY(QDir().mkpath(recovery));
+        QVERIFY(held.saveFile(recovery + "/tab.fugue").isEmpty());
+        QCOMPARE(state(), QString("not_held")); // unsaved work a crash left has it
+        QVERIFY(QFile::remove(recovery + "/tab.fugue"));
 
-        // A copy ("Save as") held it too; unfreezing it there leaves the marker, as the first file still needs it.
-        Document thawed = held;
-        setFrozen(thawed, "a", {});
-        settleFrozen(*world.cache, frozenChange(held, thawed), world.dir.filePath("copy.fugue"));
-        QVERIFY(world.cache->isFrozen(key));
-        // A file does not count against itself: when it is the one that lets go, nothing else holds the key.
-        settleFrozen(*world.cache, frozenChange(held, thawed), options.workflow);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("{ not json");
+        file.close();
+        QCOMPARE(state(), QString("unknown"));
+        QVERIFY(file.remove());
+        QCOMPARE(state(), QString("file_gone free"));
+        QVERIFY(QDir().mkdir(path)); // not a regular file
+        QCOMPARE(state(), QString("unknown"));
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(world.cache->hold(key, Holder{fileHolder(path).id, "/some/drive/not/mounted"}));
+        QCOMPARE(state(), QString("unknown"));
+
+        // An untitled document: this process's own are in `open`, a Fugue that has ended holds nothing, one that runs may.
+        world.cache->letGo(key, fileHolder(path).id);
+        QVERIFY(world.cache->hold(key, untitledHolder("tab")));
+        QCOMPARE(state(), QString("file_gone free"));
+        QVERIFY(world.cache->hold(key, Holder{untitledHolder("tab").id, "1"})); // another process, which lives
+        QCOMPARE(state(), QString("unknown"));
+        // Released by the person: exactly the holders that were looked at.
+        releaseFrozen(*world.cache, frozenResults(*world.cache, {}, recovery).first());
         QVERIFY(!world.cache->isFrozen(key));
+        QVERIFY(world.cache->contains(key));
     }
 
-    void aHandWrittenFrozenGetsItsMarkerOnARealRunNotOnACheck() {
+    void aHandWrittenFrozenIsHeldFromARealRunOnNotFromACheck() {
         World world;
         addTypes(world);
         const QString key = world.run(world.graph(chain("fox"))).outcome.keys.value("d");
-        QVERIFY(!world.cache->isFrozen(key)); // written by hand or received: the file names it, nothing protects it
+        QVERIFY(!world.cache->isFrozen(key)); // written by hand or received: the file names it, nothing holds it
 
         const CompiledGraph graph = world.graph(chain("owl", key));
         const GraphCheck check = checkGraph(graph, world.environment(), {});
         QCOMPARE(check.states.value("d"), NodeState::Frozen);
         QVERIFY2(!world.cache->isFrozen(key), "a check writes nothing");
 
-        const Ran ran = world.run(graph);
-        QCOMPARE(ran.outcome.states.value("d"), NodeState::Frozen);
-        QVERIFY2(world.cache->isFrozen(key), "a run that serves it protects it");
+        RunOptions options;
+        options.workflow = world.dir.filePath("received.fugue");
+        QCOMPARE(world.run(graph, options).outcome.states.value("d"), NodeState::Frozen);
+        QCOMPARE(world.cache->holders(key).value(0).id, fileHolder(options.workflow).id);
+    }
+
+    // A mapped node (2.7): its own key, the whole list, whatever reaches it now.
+    void aMappedNodeIsFrozenWhole() {
+        World world;
+        addTypes(world);
+        QStringList items{"a", "b"};
+        world.type("fugue/many", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]",
+                   [&items](const NodeContext &) -> Result<Values> {
+                       QList<Value> list;
+                       for (const QString &item : items)
+                           list.append(Value(item));
+                       return Values{{"items", Value::list(list)}};
+                   });
+        const auto graph = [](const QString &frozen) {
+            return QByteArray("{'m': {'type': 'fugue/many'}, 'j': {'type': 'fugue/join', 'inputs': {'a': {'from': 'm.items'}, 'b': '!'}") +
+                   (frozen.isEmpty() ? QByteArray() : QByteArray(", 'frozen': '") + frozen.toUtf8() + "'") +
+                   "}, 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'j.text'}}}}";
+        };
+        const Ran first = world.run(world.graph(graph({})));
+        const Document document = documentOf(graph({}));
+        const FreezeChoice choice = chooseFreeze({&document, "j", first.outcome.keys.value("j"), {}}, &world.registry, *world.cache);
+        QVERIFY2(choice.ok(), qPrintable(choice.text()));
+        items = {"c"};
+        const Ran again = world.run(world.graph(graph(choice.key)));
+        QCOMPARE(again.outcome.states.value("j"), NodeState::Frozen);
+        const QList<Value> served = again.outcome.outputs.value("j").value("text").items();
+        QCOMPARE(served.size(), 2);
+        QCOMPARE(served.last().text(), QString("b!"));
     }
 
     void aFrozenResultThatIsGoneOrIsNoKeyWarnsAndTheNodeRuns() {
@@ -333,9 +421,18 @@ private slots:
         const Ran second = world.run(world.graph(chain("owl")), options);
         const QString runs = world.dir.filePath("runs");
         // The newest run of the workflow is the one whose result is shown.
-        QCOMPARE(lastRunKey(runs, options.workflow, "d", *world.cache), second.outcome.keys.value("d"));
-        QCOMPARE(lastRunKey(runs, world.dir.filePath("other.fugue"), "d", *world.cache), QString());
-        QCOMPARE(lastRunKey(runs, options.workflow, "nope", *world.cache), QString());
+        QCOMPARE(lastRunKey(runs, options.workflow, "d" ), second.outcome.keys.value("d"));
+        QCOMPARE(lastRunKey(runs, world.dir.filePath("other.fugue"), "d"), QString());
+        QCOMPARE(lastRunKey(runs, options.workflow, "nope"), QString());
+
+        // A newer run that did not end the node (it waits in the queue, or it ran only another part) does not hide it.
+        RunFolder waiting = world.folder();
+        waiting.writeState(QJsonObject{{"status", "queued"}, {"workflow", QJsonObject{{"path", options.workflow}}}});
+        RunFolder part = world.folder();
+        part.writeState(QJsonObject{{"status", "ok"}, {"workflow", QJsonObject{{"path", options.workflow}}},
+                                    {"nodes", QJsonObject{{"a", QJsonObject{{"state", "cached"}, {"key", "sha256:" + QString(64, 'a')}}},
+                                                          {"d", QJsonObject{{"state", "skipped"}, {"key", "sha256:" + QString(64, 'a')}}}}}});
+        QCOMPARE(lastRunKey(runs, options.workflow, "d" ), second.outcome.keys.value("d"));
     }
 
 private:

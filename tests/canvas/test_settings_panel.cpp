@@ -13,6 +13,7 @@
 #include "../test_home_guard.h"
 #include "../window_grab.h"
 #include "engine/file_hashes.h"
+#include "engine/freeze.h"
 #include "engine/hash.h"
 #include "engine/json.h"
 #include "engine/paths.h"
@@ -331,8 +332,15 @@ private slots:
         fugue::ResultCache cache(root);
         const QString key = fugue::sha256(QByteArray("left behind"));
         QVERIFY(cache.store(key, "fugue/text", fugue::Values{{"text", fugue::Value(QString("x"))}}, scratch.path(),
-                            fugue::UsedBy{"/gone/deleted.fugue", "a"}, hashes).ok());
-        QVERIFY(cache.freeze(key));
+                            {}, hashes).ok());
+        QVERIFY(cache.hold(key, fugue::fileHolder(scratch.filePath("deleted.fugue"))));
+        // Not offered: one whose drive is not mounted, and a key with no record.
+        const QString away = fugue::sha256(QByteArray("away")), gone = fugue::sha256(QByteArray("no record"));
+        for (const QString &each : {away, gone})
+            QVERIFY(cache.store(each, "fugue/text", fugue::Values{{"text", fugue::Value(QString("y"))}}, scratch.path(), {}, hashes).ok());
+        QVERIFY(cache.hold(away, fugue::Holder{"/mnt/away/flow.fugue", "/mnt/away"}));
+        QVERIFY(cache.hold(gone, fugue::fileHolder(scratch.filePath("deleted.fugue"))));
+        QVERIFY(QFile::remove(root + "/keys/" + gone.mid(7) + ".json"));
 
         App app(load(emptyDoc));
         QVERIFY(app.open());
@@ -346,9 +354,19 @@ private slots:
         QVERIFY(NEED("cacheYes")->property("text").toString() == "Release");
         click(app, NEED("cacheNo"));
         QVERIFY(cache.isFrozen(key));
+        // What is held since the question counted it is not released: an open document took it meanwhile.
+        click(app, NEED("cacheFrozenRelease"));
+        QVERIFY(app.workflows.openText(QString::fromUtf8(R"({"fugue": 1, "graph": {"nodes": {"a": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}, "frozen": "KEY"}}}})").replace("KEY", key)));
+        click(app, NEED("cacheYes"));
+        QTRY_VERIFY(NEED("cacheMessage")->property("text").toString().contains("Released 0 frozen"));
+        QVERIFY(cache.isFrozen(key));
+        app.workflows.closeTab(app.workflows.current());
+        app.settings.cache()->refresh();
+        QTRY_VERIFY(find(app.window, "cacheFrozenRelease"));
         click(app, NEED("cacheFrozenRelease"));
         click(app, NEED("cacheYes"));
         QTRY_VERIFY(!cache.isFrozen(key));
+        QVERIFY(cache.isFrozen(away));
         QTRY_VERIFY(NEED("cacheMessage")->property("text").toString().contains("Released 1 frozen"));
         QTRY_VERIFY(!find(app.window, "cacheFrozenRelease"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));

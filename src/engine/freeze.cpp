@@ -1,40 +1,32 @@
 #include "engine/freeze.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <sys/stat.h>
 
+#include <QCoreApplication>
 #include <QDir>
-#include <QHash>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonObject>
+#include <QStorageInfo>
 
 #include "engine/canvas_action.h"
+#include "engine/file_roots.h"
+#include "engine/paths.h"
 #include "engine/registry.h"
-#include "engine/result_cache.h"
 #include "engine/run_folder.h"
 
 namespace fugue {
 
 namespace {
 
+const QLatin1String untitledPrefix("untitled:");
+
 // The words are English and listed for the translators (en.json); the window shows them through translate("Freeze", ...).
-const char *wordsOf(FreezeWhy why) {
-    switch (why) {
-    case FreezeWhy::UnknownNode:
-        return QT_TRANSLATE_NOOP("Freeze", "There is no such node in this workflow.");
-    case FreezeWhy::InsideGroup:
-        return QT_TRANSLATE_NOOP("Freeze", "It is inside a group: every copy of the group would give the one frozen result.");
-    case FreezeWhy::GroupInstance:
-        return QT_TRANSLATE_NOOP("Freeze", "A group cannot be frozen, and neither can the nodes in it.");
-    case FreezeWhy::NotShown:
-        return QT_TRANSLATE_NOOP("Freeze", "It is bypassed or muted, so it shows no result. Turn that off first.");
-    case FreezeWhy::NoOutputs:
-        return QT_TRANSLATE_NOOP("Freeze", "It makes nothing to keep: it only shows or saves.");
-    case FreezeWhy::CanvasNode:
-        return QT_TRANSLATE_NOOP("Freeze", "It works on the canvas shown at each run, so an old result would be the wrong one.");
-    case FreezeWhy::NoResult:
-        return QT_TRANSLATE_NOOP("Freeze", "Run it first: there is no result to freeze.");
-    }
-    return "";
+FreezeChoice refuse(const char *code, const char *words, const QString &host = {}) {
+    return FreezeChoice{{}, QString::fromLatin1(code), QString::fromUtf8(words), host};
 }
 
 bool isCanvasNode(const QString &type) {
@@ -42,70 +34,50 @@ bool isCanvasNode(const QString &type) {
            type == QLatin1String(canvas::newType) || type == QLatin1String(canvas::selectType);
 }
 
-// Each node of the document by where it is: a top-level id, or "<group>/<inner id>" for a node of a group's definition.
-QMap<QString, QString> heldByNode(const Document &document) {
-    QMap<QString, QString> held;
-    for (auto it = document.graph.nodes.cbegin(); it != document.graph.nodes.cend(); ++it)
-        held.insert(it.key(), it->frozen);
-    for (auto group = document.groups.cbegin(); group != document.groups.cend(); ++group)
-        for (auto it = group->nodes.cbegin(); it != group->nodes.cend(); ++it)
-            held.insert(group.key() + QLatin1Char('/') + it.key(), it->frozen);
-    return held;
-}
-
 } // namespace
 
-QString freezeCode(FreezeWhy why) {
-    switch (why) {
-    case FreezeWhy::UnknownNode:
-        return QStringLiteral("usage");
-    case FreezeWhy::InsideGroup:
-        return QStringLiteral("freeze_inside_group");
-    case FreezeWhy::GroupInstance:
-        return QStringLiteral("freeze_group");
-    case FreezeWhy::NotShown:
-        return QStringLiteral("freeze_not_shown");
-    case FreezeWhy::NoOutputs:
-        return QStringLiteral("freeze_no_outputs");
-    case FreezeWhy::CanvasNode:
-        return QStringLiteral("freeze_canvas_node");
-    case FreezeWhy::NoResult:
-        return QStringLiteral("freeze_no_result");
-    }
-    return {};
-}
-
-FreezeChoice FreezeChoice::refused(FreezeWhy why) {
-    return FreezeChoice(FreezeRefusal{why, QString::fromUtf8(wordsOf(why))});
+QString recordType(const Node &node, const Registry *registry) {
+    const NodeType *type = registry ? registry->nodeType(node.type) : nullptr;
+    return type ? type->id : node.type;
 }
 
 FreezeChoice chooseFreeze(const FreezeAsk &ask, const Registry *registry, const ResultCache &cache) {
     const Document &document = *ask.document;
     if (ask.node.contains(QLatin1Char('/')))
-        return FreezeChoice::refused(FreezeWhy::InsideGroup);
+        return refuse("freeze_inside_group", QT_TRANSLATE_NOOP("Freeze", "It is inside a group: every copy of the group would give the one frozen result."));
     const auto found = document.graph.nodes.constFind(ask.node);
     if (found == document.graph.nodes.constEnd())
-        return FreezeChoice::refused(FreezeWhy::UnknownNode);
+        return refuse("usage", QT_TRANSLATE_NOOP("Freeze", "There is no such node in this workflow."));
     const Node &node = *found;
     if (document.group(node.type))
-        return FreezeChoice::refused(FreezeWhy::GroupInstance);
+        return refuse("freeze_group", QT_TRANSLATE_NOOP("Freeze", "A group cannot be frozen, and neither can the nodes in it."));
     if (node.mode != NodeMode::Normal)
-        return FreezeChoice::refused(FreezeWhy::NotShown);
+        return refuse("freeze_not_shown", QT_TRANSLATE_NOOP("Freeze", "It is bypassed or muted, so it shows no result. Turn that off first."));
     if (isCanvasNode(node.type))
-        return FreezeChoice::refused(FreezeWhy::CanvasNode);
-    if (const NodeType *type = registry ? registry->nodeType(node.type) : nullptr; type && type->outputs.isEmpty())
-        return FreezeChoice::refused(FreezeWhy::NoOutputs);
-    for (const QString &key : {ask.shownKey, ask.checkKey})
-        if (!key.isEmpty() && cache.contains(key))
-            return FreezeChoice::key(key);
-    return FreezeChoice::refused(FreezeWhy::NoResult);
+        return refuse("freeze_canvas_node", QT_TRANSLATE_NOOP("Freeze", "It works on the canvas shown at each run, so an old result would be the wrong one."));
+    if (const NodeType *type = registry ? registry->nodeType(node.type) : nullptr; type && (type->sink || type->outputs.isEmpty()))
+        return refuse("freeze_no_outputs", QT_TRANSLATE_NOOP("Freeze", "It shows, saves or asks at each run, so there is nothing to keep. Freeze the node before it."));
+    // A result that is shown and gone is not replaced by another one the check would make.
+    const QString key = !ask.shownKey.isEmpty() ? ask.shownKey : ask.checkKey;
+    const std::optional<CacheEntry> entry = ResultCache::isKey(key) ? cache.entryOf(key) : std::nullopt;
+    if (!entry || entry->type != recordType(node, registry))
+        return refuse("freeze_no_result", QT_TRANSLATE_NOOP("Freeze", "Run it first: there is no result to freeze."));
+    if (!entry->keptOn.isEmpty())
+        return refuse("freeze_on_host", QT_TRANSLATE_NOOP("Freeze", "Its result is on %1, which may remove it to make room. Freeze a node after it."), entry->keptOn);
+    return FreezeChoice{key, {}, {}, {}};
 }
 
-QString lastRunKey(const QString &runsRoot, const QString &workflow, const QString &node, const ResultCache &cache) {
+bool frozenIsThere(const QString &frozen, const QString &type, const ResultCache &cache) {
+    const std::optional<CacheEntry> entry = ResultCache::isKey(frozen) ? cache.entryOf(frozen) : std::nullopt;
+    return entry && entry->type == type;
+}
+
+QString lastRunKey(const QString &runsRoot, const QString &workflow, const QString &node) {
     if (workflow.isEmpty())
         return {};
-    // Run ids sort by start time (newRunId): the newest first, and only the newest run of this workflow counts.
-    QStringList ids = QDir(runsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    const QString file = canonicalPath(workflow);
+    // Run ids sort by start time (newRunId): the newest first.
+    const QStringList ids = QDir(runsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     constexpr int looked = 200;
     int seen = 0;
     for (auto id = ids.crbegin(); id != ids.crend() && seen < looked; ++id, ++seen) {
@@ -113,112 +85,155 @@ QString lastRunKey(const QString &runsRoot, const QString &workflow, const QStri
         if (!folder)
             continue;
         const QJsonObject state = folder->state();
-        if (state.value("workflow").toObject().value("path").toString() != workflow)
+        const QString path = state.value("workflow").toObject().value("path").toString();
+        if (path.isEmpty() || (path != workflow && canonicalPath(path) != file))
             continue;
-        const QString key = state.value("nodes").toObject().value(node).toObject().value("key").toString();
-        return !key.isEmpty() && cache.contains(key) ? key : QString();
+        const QJsonObject ended = state.value("nodes").toObject().value(node).toObject();
+        const QString how = ended.value("state").toString();
+        if (how == QLatin1String("cached") || how == QLatin1String("frozen"))
+            return ended.value("key").toString();
     }
     return {};
 }
 
 QSet<QString> frozenKeys(const Document &document) {
     QSet<QString> keys;
-    const QMap<QString, QString> held = heldByNode(document);
-    for (const QString &key : held)
-        if (!key.isEmpty())
-            keys.insert(key);
+    const auto add = [&keys](const Nodes &nodes) {
+        for (const Node &node : nodes)
+            if (!node.frozen.isEmpty())
+                keys.insert(node.frozen);
+    };
+    add(document.graph.nodes);
+    for (const GroupDefinition &group : document.groups)
+        add(group.nodes);
     return keys;
 }
 
-FrozenChange frozenChange(const Document &before, const Document &after) {
-    const QMap<QString, QString> was = heldByNode(before);
-    const QMap<QString, QString> now = heldByNode(after);
-    const QSet<QString> keptNow = frozenKeys(after);
-    FrozenChange change;
-    // A node that holds a key now and did not before (frozen, pasted, back from a delete or an undo): its key gets its marker, also
-    // when another node held the key, whose marker a hand-written document may lack.
-    for (auto it = now.cbegin(); it != now.cend(); ++it)
-        if (!it.value().isEmpty() && was.value(it.key()) != it.value() && !change.joined.contains(it.value()))
-            change.joined << it.value();
-    // A key is let go when a node that is still there stops holding it; a node that is gone keeps the key's marker.
-    for (auto it = was.cbegin(); it != was.cend(); ++it) {
-        if (it.value().isEmpty() || keptNow.contains(it.value()) || !now.contains(it.key()))
-            continue;
-        if (!change.released.contains(it.value()))
-            change.released << it.value();
-    }
-    change.joined.sort();
-    change.released.sort();
-    return change;
+// --- who holds it ---
+
+namespace {
+// Where the drive the file is on is mounted: a file that is gone while its drive is not mounted is not known to be gone.
+QString mountOf(const QString &path) { return QStorageInfo(nearestExistingFolder(QFileInfo(path).path())).rootPath(); }
+} // namespace
+
+Holder fileHolder(const QString &path) {
+    const QString canonical = canonicalPath(path);
+    const QString file = canonical.isEmpty() ? QFileInfo(path).absoluteFilePath() : canonical;
+    return Holder{file, mountOf(file)};
 }
 
-bool heldByAnotherFile(const ResultCache &cache, const QString &key, const QString &except) {
-    const QString own = except.isEmpty() ? QString() : QFileInfo(except).absoluteFilePath();
-    QSet<QString> looked;
-    for (const UsedBy &user : cache.usersOf(key)) {
-        if (user.workflow.isEmpty() || user.workflow == own || looked.contains(user.workflow))
-            continue;
-        looked.insert(user.workflow);
-        const Result<Document> document = Document::loadFile(user.workflow);
-        if (document && frozenKeys(*document).contains(key))
-            return true;
-    }
-    return false;
+Holder untitledHolder(const QString &tab) { return Holder{untitledPrefix + tab, QString::number(QCoreApplication::applicationPid())}; }
+
+void settleHolder(ResultCache &cache, const Holder &holder, const QSet<QString> &keys) {
+    for (const QString &key : keys)
+        cache.hold(key, holder);
+    for (const QString &key : cache.frozen())
+        if (!keys.contains(key))
+            cache.letGo(key, holder.id);
 }
 
-void settleFrozen(ResultCache &cache, const FrozenChange &change, const QString &file,
-                  const std::function<bool(const QString &key)> &heldElsewhere) {
-    for (const QString &key : change.joined)
-        cache.freeze(key); // no record, no marker: the run warns instead
-    for (const QString &key : change.released) {
-        if (heldElsewhere && heldElsewhere(key))
-            continue;
-        if (!heldByAnotherFile(cache, key, file))
-            cache.unfreeze(key);
-    }
-}
-
-bool FrozenResult::heldByAFile() const {
-    return std::any_of(users.cbegin(), users.cend(), [](const FrozenUser &user) { return user.holder == FrozenHolder::Holds; });
-}
-
-QList<FrozenResult> frozenResults(const ResultCache &cache) {
-    QList<FrozenResult> list;
-    QHash<QString, QSet<QString>> held; // workflow file -> the keys it holds (a file is read once)
+void moveHolder(ResultCache &cache, const QString &from, const QString &to) {
+    const Holder was = fileHolder(from), now = fileHolder(to);
     for (const QString &key : cache.frozen()) {
+        const QList<Holder> holders = cache.holders(key);
+        if (std::none_of(holders.cbegin(), holders.cend(), [&](const Holder &each) { return each.id == was.id; }))
+            continue;
+        cache.hold(key, now);
+        cache.letGo(key, was.id);
+    }
+}
+
+// --- the cache view ---
+
+QString holderStateName(HolderState state) {
+    switch (state) {
+    case HolderState::Holds:
+        return QStringLiteral("holds");
+    case HolderState::NotHeld:
+        return QStringLiteral("not_held");
+    case HolderState::FileGone:
+        return QStringLiteral("file_gone");
+    case HolderState::Unknown:
+        break;
+    }
+    return QStringLiteral("unknown");
+}
+
+namespace {
+
+// What is known of a file that may hold keys: its keys, or why they are not known.
+struct Looked {
+    HolderState state = HolderState::Unknown; // Holds here means read: `keys` says what it holds
+    QSet<QString> keys;
+};
+
+Looked lookAt(const QString &path, const QString &mount) {
+    constexpr qint64 largest = 64LL * 1024 * 1024; // far over any workflow: not read into memory to be told it is none
+    struct stat info = {};
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0)
+        return {(errno == ENOENT || errno == ENOTDIR) && mountOf(path) == mount ? HolderState::FileGone : HolderState::Unknown, {}};
+    if (!S_ISREG(info.st_mode) || info.st_size > largest)
+        return {};
+    const Result<Document> document = Document::loadFile(path);
+    return document ? Looked{HolderState::Holds, frozenKeys(*document)} : Looked{};
+}
+
+bool processLives(const QString &pid) {
+    bool ok = false;
+    const qint64 id = pid.toLongLong(&ok);
+    return !ok || id <= 0 || ::kill(pid_t(id), 0) == 0 || errno != ESRCH;
+}
+
+} // namespace
+
+bool FrozenResult::releasable() const {
+    return !open && std::none_of(holders.cbegin(), holders.cend(), [](const FrozenHolder &each) {
+        return each.state == HolderState::Holds || each.state == HolderState::Unknown;
+    });
+}
+
+QList<FrozenResult> frozenResults(const ResultCache &cache, const QSet<QString> &open, const QString &recoveryDir) {
+    QSet<QString> unsaved = open;
+    QList<FrozenResult> list;
+    const QStringList keys = cache.frozen();
+    if (keys.isEmpty())
+        return list;
+    for (const QFileInfo &copy : QDir(recoveryDir).entryInfoList({QStringLiteral("*.fugue")}, QDir::Files))
+        unsaved.unite(lookAt(copy.absoluteFilePath(), {}).keys);
+    QHash<QString, Looked> files; // each file is read once
+    for (const QString &key : keys) {
         FrozenResult result;
         result.key = key;
+        result.open = unsaved.contains(key);
         const std::optional<CacheEntry> entry = cache.entryOf(key);
         result.hasRecord = entry.has_value();
         if (entry) {
             result.type = entry->type;
             result.size = entry->size;
             result.lastUsed = entry->lastUsed;
-            for (const UsedBy &user : entry->usedBy) {
-                if (user.workflow.isEmpty())
-                    continue;
-                FrozenUser each{user.workflow, user.node, FrozenHolder::FileGone};
-                if (QFileInfo::exists(user.workflow)) {
-                    if (!held.contains(user.workflow)) {
-                        const Result<Document> document = Document::loadFile(user.workflow);
-                        held.insert(user.workflow, document ? frozenKeys(*document) : QSet<QString>());
-                    }
-                    each.holder = held.value(user.workflow).contains(key) ? FrozenHolder::Holds : FrozenHolder::NotHeld;
-                }
-                result.users.append(each);
+        }
+        for (const Holder &holder : cache.holders(key)) {
+            FrozenHolder each{holder, HolderState::Unknown};
+            if (holder.id.startsWith(untitledPrefix)) {
+                // This window's own open documents are in `open`; another Fugue's are not known here.
+                if (holder.note == QString::number(QCoreApplication::applicationPid()) || !processLives(holder.note))
+                    each.state = HolderState::FileGone;
+            } else if (holder.id.startsWith(QLatin1Char('/'))) {
+                if (!files.contains(holder.id))
+                    files.insert(holder.id, lookAt(holder.id, holder.note));
+                const Looked &looked = *files.constFind(holder.id);
+                each.state = looked.state == HolderState::Holds && !looked.keys.contains(key) ? HolderState::NotHeld : looked.state;
             }
+            result.holders.append(each);
         }
         list.append(result);
     }
     return list;
 }
 
-bool setFrozen(Document &document, const QString &id, const QString &key) {
-    const auto found = document.graph.nodes.find(id);
-    if (found == document.graph.nodes.end())
-        return false;
-    found->frozen = key;
-    return true;
+void releaseFrozen(ResultCache &cache, const FrozenResult &result) {
+    for (const FrozenHolder &each : result.holders)
+        cache.letGo(result.key, each.holder.id);
 }
 
 } // namespace fugue

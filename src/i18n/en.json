@@ -3004,7 +3004,12 @@
   "It is inside a group: every copy of the group would give the one frozen result.": "It is inside a group: every copy of the group would give the one frozen result.",
   "A group cannot be frozen, and neither can the nodes in it.": "A group cannot be frozen, and neither can the nodes in it.",
   "It is bypassed or muted, so it shows no result. Turn that off first.": "It is bypassed or muted, so it shows no result. Turn that off first.",
-  "It makes nothing to keep: it only shows or saves.": "It makes nothing to keep: it only shows or saves.",
+  "It shows, saves or asks at each run, so there is nothing to keep. Freeze the node before it.": "It shows, saves or asks at each run, so there is nothing to keep. Freeze the node before it.",
+  "Its result is on %1, which may remove it to make room. Freeze a node after it.": "Its result is on %1, which may remove it to make room. Freeze a node after it.",
+  "%n nodes were unfrozen: a frozen result inside a group would be every copy's.": {
+    "one": "%n node was unfrozen: a frozen result inside a group would be every copy's.",
+    "other": "%n nodes were unfrozen: a frozen result inside a group would be every copy's."
+  },
   "It works on the canvas shown at each run, so an old result would be the wrong one.": "It works on the canvas shown at each run, so an old result would be the wrong one.",
   "Run it first: there is no result to freeze.": "Run it first: there is no result to freeze.",
   "Frozen results": "Frozen results",
@@ -3017,7 +3022,7 @@
     "one": "Released %n frozen result. It is an ordinary result again.",
     "other": "Released %n frozen results. They are ordinary results again."
   },
-  "A frozen result is never removed. These are held by no saved workflow.": "A frozen result is never removed. These are held by no saved workflow.",
+  "A frozen result is never removed. No saved or open workflow holds these any more.": "A frozen result is never removed. No saved or open workflow holds these any more.",
   "%n frozen results · %1": {
     "one": "%n frozen result · %1",
     "other": "%n frozen results · %1"

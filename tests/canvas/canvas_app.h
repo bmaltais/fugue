@@ -193,6 +193,7 @@ struct App {
         workspace.registerCommands(commands);
         recentFiles.follow(&workflows);
         settings.attach(&translator, &model, &registry, &theme); // as main.cpp does
+        settings.cache()->setOpenKeys([this] { return workflows.openFrozenKeys(); });
         settings.registerCommands(commands, [this](const QUrl &url) { openedUrls << url; });
         // Opened as a file is: one tab, nothing unsaved.
         workflows.openText(QString::fromUtf8(document.save()));

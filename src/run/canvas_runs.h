@@ -115,8 +115,8 @@ public:
     ~CanvasRuns() override;
 
     void registerCommands(CommandRegistry &commands);
-    // The node.freeze command (10.4): freezes the selected nodes' shown results, or unfreezes them when every one is frozen. One undo
-    // step; what cannot be frozen is said in words through the workflows' notice. The key of each is engine/freeze.h's chooseFreeze.
+    // The node.freeze command (10.4): freezes the results the selected nodes show, or, when all that can be frozen are, unfreezes
+    // them. One undo step; what cannot be frozen is said in words through the workflows' notice. The key of each is chooseFreeze's.
     Q_INVOKABLE void toggleFreeze();
 
     bool busy() const { return !m_order.isEmpty(); }
@@ -279,7 +279,6 @@ private:
     struct NodeView {
         QString state;
         QString key;      // the cache key of the result the node last ended with (node.done, node.cached): what Freeze keeps (10.4)
-        QString checkKey; // and the key the last check made for it, when the node has not run here
         qreal progress = -1;
         qreal seconds = -1;
         QString error;
@@ -330,6 +329,8 @@ private:
         QString lastStatus;
         int busy = 0;   // its runs waiting or active
         int epoch = 0;  // runs started, so an older check does not undo a run's states
+        int edits = 0;  // and edits made, so an older check does not name the keys of another document
+        QHash<QString, QString> checkKeys; // the key the last check made for each node, by path id (GraphCheck::keys)
         RunClock clock; // the last run's wall-clock time (#792)
         QJsonObject gpu; // the last check's memory estimate (#602)
         QJsonObject time; // the last check's run time estimate (#603)
@@ -337,6 +338,19 @@ private:
         QHash<QString, FooterSums> footer; // the last check's footer sums (footerSums), by path id of every level
         LiveTexts writing; // the answers its text nodes are writing (#837)
     };
+
+    // What node.freeze would do to the selection.
+    struct FreezePlan {
+        QMap<QString, QString> freeze; // the nodes that can be frozen now and are not (or whose frozen result is gone), and to which key
+        QStringList frozen;            // the nodes that are frozen
+        QStringList refused;           // why the others cannot be, in words
+        bool thaws() const { return freeze.isEmpty() && !frozen.isEmpty(); }
+    };
+    FreezePlan freezePlan() const;
+    bool freezeThaws() const;
+    QString tabId(int index) const;
+    // The document of the tab takes hold of these results in the cache (10.4).
+    void holdFrozen(int index, const QSet<QString> &keys) const;
 
     // Path ids and the level shown: a path's card (empty when the level has none for it), and
     // the path of a card.
@@ -483,6 +497,7 @@ private:
     struct Ticket {
         QString tab;
         int epoch = 0;
+        int edits = 0;
         bool edit = false; // asked after an edit: the last run's errors go
     };
     Ticket m_asked;

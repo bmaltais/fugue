@@ -72,7 +72,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
         {"cache",
          {{"status", {0, 0, {}, {}, cacheStatus}},
           {"frozen", {0, 0, {}, {}, cacheFrozen}},
-          {"release", {1, 1, {}, {"dry-run"}, cacheRelease}},
+          {"release", {1, 1, {}, {"dry-run", "force"}, cacheRelease}},
           {"clear", {0, 0, {"kind", "workflow", "node", "older-than"}, {"dry-run"}, cacheClear}}}},
         {"runpod",
          {{"status", {0, 0, {"provider"}, {}, runpodStatus}},

@@ -29,6 +29,7 @@
 
 #include "engine/canonical.h"
 #include "engine/file_hashes.h"
+#include "engine/freeze.h"
 #include "engine/list_map.h"
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
@@ -160,6 +161,7 @@ struct NodeRun {
     QStringList declined; // the lazy inputs the node did not ask for: they stay out of its inputs and its key
     bool demanded = false;
     bool lazyAsked = false;
+    QString frozenLost; // why the host no longer gives the frozen result it kept: the node runs (10.4)
     int potential = 0; // nodes that read from it and may still demand it
     bool settled = false;     // its finish has been counted for its dependencies
     QStringList gaveUp;       // the dependencies it declined: it no longer counts in their `readers`
@@ -766,8 +768,7 @@ private:
                     break;
                 }
         // A valid frozen result is served whatever the inputs are (10.4), so a dropped input does not skip the node.
-        const bool frozenServes = !dropReason.isEmpty() && ResultCache::isKey(n.node->frozen) &&
-                                  m_env.cache->peek(n.node->frozen, *m_env.hashes).has_value();
+        const bool frozenServes = !dropReason.isEmpty() && frozenResult(n).has_value();
         if (frozenServes)
             dropReason.clear();
         const QStringList needed = m_dry ? all : (dropReason.isEmpty() && !frozenServes ? wanted : QStringList());
@@ -917,21 +918,19 @@ private:
         // Freeze (10.4) comes first: the frozen key's result is served whatever the
         // inputs are now and whatever happened upstream, a failure included.
         if (!n.node->frozen.isEmpty()) {
-            // A key that is no key (a hand-written `frozen`) names nothing of the store: it is a missing result.
-            const bool valid = ResultCache::isKey(n.node->frozen);
-            const std::optional<Values> frozen = !valid ? std::nullopt
-                                                 : m_dry ? m_env.cache->peek(n.node->frozen, *m_env.hashes)
-                                                         : m_env.cache->lookup(n.node->frozen, usedBy(n), *m_env.hashes);
-            if (frozen) {
-                n.key = n.node->frozen;
-                // A real run protects what it serves: a hand-written or received `frozen` has no marker until now (10.4, freeze.h).
-                if (!m_dry)
-                    m_env.cache->freeze(n.key);
-                return hit(n, *frozen, NodeState::Frozen);
+            if (const std::optional<Values> frozen = frozenResult(n)) {
+                QList<QJsonObject> kept;
+                for (const Value &value : *frozen)
+                    remoteHandles(value, kept);
+                if (kept.isEmpty() || m_dry)
+                    return serveFrozen(n, *frozen);
+                return checkFrozen(n, *frozen, kept);
             }
             Error warning = nodeError(QStringLiteral("frozen_result_missing"),
                                       QStringLiteral("The frozen result of node %1 is not in the cache.").arg(n.path),
                                       QStringLiteral("The node runs normally. Freeze it again to keep the new result."));
+            if (!n.frozenLost.isEmpty())
+                warning.message = n.frozenLost;
             warning.severity = Error::Severity::Warning;
             warning.node = n.path;
             m_outcome.errors.append(warning);
@@ -2005,6 +2004,67 @@ private:
             }
         }
         return true;
+    }
+
+    // The result the node is frozen to, when the cache has it whole and it is one of this node's type; changes nothing. A key that is no
+    // key (a hand-written `frozen`) names nothing of the store.
+    std::optional<Values> frozenResult(const NodeRun &n) const {
+        if (!n.frozenLost.isEmpty() || !frozenIsThere(n.node->frozen, n.node->type, *m_env.cache))
+            return std::nullopt;
+        return m_env.cache->peek(n.node->frozen, *m_env.hashes);
+    }
+
+    // A real run takes hold of what it serves, so a hand-written or received `frozen` is kept from its first run on (10.4).
+    void serveFrozen(NodeRun &n, const Values &frozen) {
+        n.key = n.node->frozen;
+        if (!m_dry) {
+            m_env.cache->lookup(n.key, usedBy(n), *m_env.hashes); // used now
+            if (!m_options.workflow.isEmpty())
+                m_env.cache->hold(n.key, fileHolder(m_options.workflow));
+        }
+        hit(n, frozen, NodeState::Frozen);
+    }
+
+    // A frozen result with files that stay on a paired host is served only while that host has them, as a cached one is (checkKept). The
+    // node is not placed: the host is the one its files name.
+    void checkFrozen(NodeRun &n, const Values &frozen, const QList<QJsonObject> &kept) {
+        const QJsonObject first = kept.first().value(QStringLiteral("remote")).toObject();
+        const QString name = first.value(QStringLiteral("instance")).toString();
+        int instance = -1;
+        for (int i = 0; i < m_providers.size(); ++i)
+            if (m_providers.at(i).instance.name == name)
+                instance = i;
+        const auto lost = [this, name](NodeRun &node, const QString &why) {
+            node.frozenLost = QStringLiteral("The frozen result of node %1 was kept on %2, %3.").arg(node.path, name, why);
+            prepare(node);
+        };
+        if (instance < 0 || !m_candidates.at(instance).description.ok())
+            return lost(n, QStringLiteral("which is not answering"));
+        QStringList blobs;
+        for (const QJsonObject &handle : kept) {
+            const QJsonObject remote = handle.value(QStringLiteral("remote")).toObject();
+            if (remote.value(QStringLiteral("instance")).toString() != name ||
+                remote.value(QStringLiteral("engine")).toString() != m_candidates.at(instance).description->engine)
+                return lost(n, QStringLiteral("which is another host now"));
+            blobs.append(remote.value(QStringLiteral("blob")).toString());
+        }
+        n.phase = Phase::Checking;
+        const QPointer<Scheduler> self(this);
+        m_providers.at(instance).provider->keepBlobs(blobs, [self, path = n.path, frozen, lost](const Result<QStringList> &missing) {
+            if (!self)
+                return;
+            NodeRun &node = self->m_nodes[path];
+            if (node.phase != Phase::Checking)
+                return;
+            node.phase = Phase::Waiting;
+            if (self->m_cancel->load())
+                self->skip(node, QStringLiteral("cancelled"));
+            else if (!missing || !missing->isEmpty())
+                lost(node, !missing ? QStringLiteral("which is not answering") : QStringLiteral("which no longer has it"));
+            else
+                self->serveFrozen(node, frozen);
+            self->advance();
+        });
     }
 
     // A cached result whose stage files stay on the host that made them (engine/remote_data.h) is used only while that host is the same

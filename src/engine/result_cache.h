@@ -8,7 +8,7 @@
 //                       values, and media or data handles by content hash),
 //                       sizes, the last-used time and `used_by`
 //   blobs/<hex>.<ext>   the files, once per content hash, read-only
-//   frozen/<hex>        a marker per frozen result (10.4)
+//   frozen/<hex>/       one small file per holder of a frozen result (10.4), named by the sha256 of who holds it
 // <hex> is the key or content hash without its "sha256:" prefix.
 //
 // A key is made by cacheKey() from the parts 10.1 lists; the scheduler gathers
@@ -73,6 +73,14 @@ struct CacheEntry {
     QDateTime lastUsed; // UTC
     QList<UsedBy> usedBy;
     bool frozen = false;
+    QString keptOn; // the paired host some of its files stay on (engine/remote_data.h), else empty
+};
+
+// Who holds a frozen result (10.4): a workflow file or an open document that was never saved. `id` says who; `note` is what the cache
+// view needs to judge it later (engine/freeze.h makes both).
+struct Holder {
+    QString id;
+    QString note;
 };
 
 class ResultCache {
@@ -109,8 +117,8 @@ public:
     // `madeWith` marks a result made with a host's file that was not verified (#814, host_models.h hostFileMark): dropMadeWith() finds it.
     Result<Values> store(const QString &key, const QString &nodeType, const Values &outputs,
                          const QString &nodeDir, const UsedBy &by, FileHashes &hashes, const QStringList &madeWith = {});
-    // Removes every record made with the marked host file (it turned out not to be the workflow's, #814). A frozen one is kept and
-    // counted: a freeze is the person's, and Fugue never removes a frozen result (10.4). The mark stays dropped (a tombstone,
+    // Removes every record made with the marked host file (it turned out not to be the workflow's, #814). A frozen one is kept, marked and
+    // counted: a freeze is the person's, and Fugue never removes a frozen result (10.4); it goes with its last holder. The mark stays dropped (a tombstone,
     // dropped/<hash of the mark>, for kDroppedDays), so a record stored with it afterwards (a node that ended after the host's hash came
     // back) is removed as it is written.
     struct Dropped {
@@ -122,24 +130,25 @@ public:
     static constexpr int kDroppedDays = 30; // as long as Fugue keeps a use that waits for its hash (HostModelCache)
 
     // The outputs recorded under `key`, or nothing. A record whose file is
-    // gone or no longer has the recorded content is a miss, and is removed.
+    // gone or no longer has the recorded content is a miss, and is removed unless it is frozen.
     // lookup() also marks the result used now, by `by`; peek() changes nothing.
     std::optional<Values> lookup(const QString &key, const UsedBy &by, FileHashes &hashes);
     std::optional<Values> peek(const QString &key, FileHashes &hashes) const;
     bool contains(const QString &key) const;
 
-    // Freeze (10.4): a frozen result is never evicted or cleared. freeze()
-    // fails when there is no record for the key; with a marker already there it
-    // changes nothing and succeeds (engine/freeze.h says who calls it, and when).
-    // A key that is not "sha256:" and 64 hex digits (a hand-written `frozen`) is no key: freeze() fails, unfreeze() and isFrozen() do nothing,
-    // so a document can never name a file outside the store.
+    // Freeze (10.4): a result somebody holds is never evicted, cleared or collected. Each holder has a file of its own, so adding and
+    // removing one is idempotent and never races with another holder; the last one to go takes the folder with it. engine/freeze.h says who
+    // holds, and when.
+    // A key that is not "sha256:" and 64 hex digits (a hand-written `frozen`) is no key: nothing is read or written about it, so a
+    // document can never name a file outside the store. A plain file at frozen/<hex> is no holder.
     static bool isKey(const QString &key);
-    bool freeze(const QString &key);
-    void unfreeze(const QString &key);
+    // False when there is no record for the key, or the file cannot be written.
+    bool hold(const QString &key, const Holder &holder);
+    // A result made with a host's file that turned out wrong (dropMadeWith) goes when its last holder does.
+    void letGo(const QString &key, const QString &holderId);
+    QList<Holder> holders(const QString &key) const; // by file name; an unreadable one has an empty id
     bool isFrozen(const QString &key) const;
-    QStringList frozen() const; // keys, sorted; includes markers whose record is gone
-    // Who produced or reused the record under `key` (its `used_by`); empty when there is no record.
-    QList<UsedBy> usersOf(const QString &key) const;
+    QStringList frozen() const; // keys somebody holds, sorted; includes those whose record is gone
     // The record under `key` as entries() lists it; none when there is no record.
     std::optional<CacheEntry> entryOf(const QString &key) const;
 
@@ -180,13 +189,14 @@ private:
     struct Record;
     CacheEntry describe(const Record &record) const;
     QString keyPath(const QString &key) const;
-    QString frozenPath(const QString &key) const;
+    QString frozenDir(const QString &key) const;
     QString blobsDir() const;
     QDateTime now() const;
     std::optional<Record> read(const QString &key) const;
     bool write(const Record &record) const;
     QList<Record> records() const;
-    void removeRecord(const QString &key) const;
+    // Asks at the last moment: a result frozen since the caller looked stays. False when it did.
+    bool removeUnlessFrozen(const QString &key) const;
     void removeUnreferencedBlobs(const QDateTime &olderThan) const;
     std::optional<Values> resolve(const Record &record, FileHashes &hashes) const;
 

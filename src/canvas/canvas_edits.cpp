@@ -547,9 +547,9 @@ void CanvasModel::endEdit(const QString &text) {
 }
 
 void CanvasModel::tellFrozen(const Document &before, const Document &after) {
-    const FrozenChange change = frozenChange(before, after);
-    if (!change.isEmpty())
-        emit frozenKeysChanged(change.joined, change.released);
+    const QSet<QString> joined = frozenKeys(after) - frozenKeys(before);
+    if (!joined.isEmpty())
+        emit frozenKeysJoined(joined);
 }
 
 namespace {
@@ -855,8 +855,6 @@ bool CanvasModel::selectionAll(const QString &state) const {
             return row.collapsed;
         if (state == QLatin1String("pinned"))
             return row.pinned;
-        if (state == QLatin1String("frozen"))
-            return !m_document.graph.nodes.value(id).frozen.isEmpty();
         const std::optional<NodeMode> mode = parseNodeMode(state);
         return mode && m_document.graph.nodes.value(id).mode == *mode;
     });

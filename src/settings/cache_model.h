@@ -15,7 +15,10 @@
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <QSet>
+
 #include <atomic>
+#include <functional>
 
 #include "engine/cache_manager.h"
 
@@ -34,8 +37,8 @@ class CacheModel : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged) // measuring or clearing
     // The question waiting for a yes: kind, title, what (what is lost), size; empty when none.
     Q_PROPERTY(QVariantMap question READ question NOTIFY questionChanged)
-    // The frozen results (10.4) that no saved workflow holds, the ones a deleted workflow leaves: {count, size (text)}; empty when none. The
-    // page offers to release them (ask("frozen")): they become ordinary results the limit and Clear may remove.
+    // The frozen results (10.4) that nothing holds any more (no saved or open workflow, and none that cannot be read now), the ones a
+    // deleted workflow leaves: {count, size (text)}; empty when none. The page offers to release them (ask("frozen")): they become ordinary results the limit and Clear may remove.
     Q_PROPERTY(QVariantMap frozenLeft READ frozenLeft NOTIFY changed)
     // How the last clear ended, a sentence.
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
@@ -54,10 +57,13 @@ public:
     QVariantMap frozenLeft() const { return m_frozenLeft; }
     QString message() const { return m_message; }
 
+    // The frozen keys of the open documents (Workflows::openFrozenKeys), asked on the UI thread.
+    void setOpenKeys(std::function<QSet<QString>()> keys) { m_openKeys = std::move(keys); }
+
     // Measures again, off the UI thread.
     Q_INVOKABLE void refresh();
     // Asks what clearing `kind` ("results", "thumbnails", "runs", or "all" for every kind) would lose, or with "frozen" what releasing the
-    // frozen results no workflow holds would do; nothing is cleared yet.
+    // frozen results nothing holds would do; nothing is cleared yet.
     Q_INVOKABLE void ask(const QString &kind);
     // The person's answer to the question.
     Q_INVOKABLE void answer(bool yes);
@@ -87,6 +93,8 @@ private:
     bool m_canClearAll = false;
     QVariantMap m_question;
     QVariantMap m_frozenLeft;
+    QStringList m_leftKeys, m_askedKeys; // the keys of frozenLeft now, and those the question counted
+    std::function<QSet<QString>()> m_openKeys;
     QString m_message;
     std::atomic<int> m_working{0};
     QList<QThread *> m_threads;

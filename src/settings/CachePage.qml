@@ -51,12 +51,12 @@ ColumnLayout {
         onActionClicked: index => page.cache.ask(page.cache.kinds[index].kind)
     }
 
-    // Frozen results (10.4) that no saved workflow holds: a deleted workflow leaves them, and nothing else frees them.
+    // Frozen results (10.4) that nothing holds any more: a deleted workflow leaves them, and nothing else frees them.
     SettingsParts.Setting {
         objectName: "cacheFrozen"
         visible: page.cache.frozenLeft.count !== undefined
         title: qsTr("Frozen results")
-        note: qsTr("A frozen result is never removed. These are held by no saved workflow.")
+        note: qsTr("A frozen result is never removed. No saved or open workflow holds these any more.")
         RowLayout {
             Layout.fillWidth: true
             spacing: 4 * page.u

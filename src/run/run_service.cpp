@@ -911,9 +911,17 @@ public:
         if (!folder)
             return;
         static const QStringList kinds{"node.done", "node.cached", "node.waiting", "node.skipped", "node.error", "run.done", "run.warnings"};
-        for (const QJsonObject &e : folder->events())
-            if (kinds.contains(e.value("event").toString()))
-                emit event(id, withThumbnails(e));
+        const QJsonObject nodes = folder->state().value("nodes").toObject();
+        for (QJsonObject e : folder->events()) {
+            const QString kind = e.value("event").toString();
+            if (!kinds.contains(kind))
+                continue;
+            // A run of an older Fugue names the keys in run.json only.
+            if ((kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) && !e.contains("key"))
+                if (const QJsonValue key = nodes.value(e.value("node").toString()).toObject().value("key"); key.isString())
+                    e.insert("key", key);
+            emit event(id, withThumbnails(e));
+        }
     }
 
     // Called from the window's thread, not queued: the count must be up when this returns, so a run

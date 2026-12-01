@@ -255,6 +255,9 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     m_textTimer.setInterval(100); // at most ten redraws a second, whatever how many nodes write
     connect(&m_textTimer, &QTimer::timeout, this, &CanvasRuns::flushText);
     connect(m_canvas, &CanvasModel::edited, this, [this] {
+        TabRuns &runs = m_tabs[currentTab()];
+        ++runs.edits;
+        runs.checkKeys.clear(); // of the document before the edit
         scheduleCheck(true);
         refreshInputs();
     });
@@ -267,13 +270,23 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     // The card shows another item of a list result: its slot is that item's (12.7).
     connect(m_canvas, &CanvasModel::itemChanged, this, [this](const QString &node) { show(m_shownTab, keyFor(node)); });
     connect(m_canvas, &CanvasModel::documentReset, this, &CanvasRuns::showTab);
-    // The cache's markers follow the keys the nodes hold frozen, an undo and a redo included (engine/freeze.h has the table).
-    connect(m_canvas, &CanvasModel::frozenKeysChanged, this, [this](const QStringList &joined, const QStringList &released) {
-        ResultCache cache(m_service->cacheRoot());
-        const QSet<QString> others = m_workflows->frozenKeysOfOtherTabs();
-        settleFrozen(cache, FrozenChange{joined, released}, m_workflows->pathOf(m_workflows->current()),
-                     [&others](const QString &key) { return others.contains(key); });
+    // The documents hold the results they are frozen to (10.4 has the table). Nothing here can fail an edit: what cannot be written is left.
+    connect(m_canvas, &CanvasModel::frozenKeysJoined, this, [this](const QSet<QString> &keys) { holdFrozen(m_workflows->current(), keys); });
+    connect(m_workflows, &Workflows::currentChanged, this, [this](int, int index) {
+        if (index >= 0)
+            holdFrozen(index, m_workflows->frozenKeysOf(index)); // a document opened, among them
     });
+    connect(m_workflows, &Workflows::tabSaved, this, [this](int index) {
+        ResultCache cache(m_service->cacheRoot());
+        settleHolder(cache, fileHolder(m_workflows->pathOf(index)), m_workflows->frozenKeysOf(index));
+        settleHolder(cache, untitledHolder(tabId(index)), {});
+    });
+    connect(m_workflows, &Workflows::fileRenamed, this, [this](const QString &from, const QString &to) {
+        ResultCache cache(m_service->cacheRoot());
+        moveHolder(cache, from, to);
+    });
+    for (int i = 0; i < m_workflows->count(); ++i)
+        holdFrozen(i, m_workflows->frozenKeysOf(i));
     connect(m_workflows, &Workflows::currentChanged, this, &CanvasRuns::showTab);
     // A closed tab keeps no mark; the tabs opened, closed or moved change the map.
     connect(m_workflows, &Workflows::tabClosed, this, [this](const QString &id) { m_endedMark.remove(id); });
@@ -310,44 +323,72 @@ void CanvasRuns::registerCommands(CommandRegistry &commands) {
     commands.setHandler(QStringLiteral("run.from-here"), [this] { runFromSelected(); });
     commands.setHandler(QStringLiteral("run.cancel"), [this] { cancel(); });
     commands.setHandler(QStringLiteral("node.freeze"), [this] { toggleFreeze(); });
+    commands.setLabelWhen(QStringLiteral("node.freeze"), [this] { return freezeThaws() ? QString::fromUtf8(QT_TRANSLATE_NOOP("Command", "Unfreeze")) : QString(); });
     setContext();
 }
 
-void CanvasRuns::toggleFreeze() {
-    const QStringList ids = m_canvas->selectedIds();
-    const QString tab = currentTab();
-    if (ids.isEmpty() || tab.isEmpty())
+QString CanvasRuns::tabId(int index) const { return m_workflows->tabs().value(index).toMap().value("id").toString(); }
+
+void CanvasRuns::holdFrozen(int index, const QSet<QString> &keys) const {
+    if (index < 0 || keys.isEmpty())
         return;
-    if (m_canvas->selectionAll(QStringLiteral("frozen"))) {
+    const QString path = m_workflows->pathOf(index);
+    const Holder holder = path.isEmpty() ? untitledHolder(tabId(index)) : fileHolder(path);
+    ResultCache cache(m_service->cacheRoot());
+    for (const QString &key : keys)
+        cache.hold(key, holder); // no record: nothing to hold, and the run warns
+}
+
+CanvasRuns::FreezePlan CanvasRuns::freezePlan() const {
+    FreezePlan plan;
+    const TabRuns runs = m_tabs.value(currentTab());
+    const ResultCache cache(m_service->cacheRoot());
+    const Document whole = m_canvas->document();
+    const Document shown = m_canvas->scopeDocument();
+    for (const QString &id : m_canvas->selectedIds()) {
+        const Node node = shown.graph.nodes.value(id);
+        if (!node.frozen.isEmpty()) {
+            plan.frozen << id;
+            if (frozenIsThere(node.frozen, recordType(node, m_registry), cache))
+                continue; // its result is gone: it can be frozen again
+        }
+        const QString path = keyFor(id);
+        const FreezeChoice choice = chooseFreeze({&whole, path, runs.nodes.value(path).key, runs.checkKeys.value(path)}, m_registry, cache);
+        if (choice.ok()) {
+            plan.freeze.insert(id, choice.key);
+        } else {
+            const QString words = QCoreApplication::translate("Freeze", choice.words.toUtf8().constData());
+            plan.refused << (choice.host.isEmpty() ? words : words.arg(choice.host));
+        }
+    }
+    return plan;
+}
+
+bool CanvasRuns::freezeThaws() const {
+    const Document shown = m_canvas->scopeDocument();
+    const QStringList ids = m_canvas->selectedIds();
+    // Nothing is read for a selection with no frozen node.
+    return std::any_of(ids.cbegin(), ids.cend(), [&](const QString &id) { return !shown.graph.nodes.value(id).frozen.isEmpty(); }) &&
+           freezePlan().thaws();
+}
+
+void CanvasRuns::toggleFreeze() {
+    if (currentTab().isEmpty() || m_canvas->selectedIds().isEmpty())
+        return;
+    const FreezePlan plan = freezePlan();
+    if (plan.thaws()) {
         QMap<QString, QString> thaw;
-        for (const QString &id : ids)
+        for (const QString &id : plan.frozen)
             thaw.insert(id, QString());
         m_canvas->setFrozenKeys(thaw, tr("Unfreeze"));
         return;
     }
-    // Any not frozen: every one that can be is frozen to the result it shows, and the others are said (a refusal leaves its node alone).
-    const Document document = m_canvas->document();
-    const ResultCache cache(m_service->cacheRoot());
-    const Document shown = m_canvas->scopeDocument();
-    QMap<QString, QString> freeze;
-    QStringList refused;
-    for (const QString &id : ids) {
-        if (!shown.graph.nodes.value(id).frozen.isEmpty())
-            continue;
-        const QString path = keyFor(id);
-        const NodeView &view = m_tabs.value(tab).nodes.value(path);
-        const FreezeChoice choice = chooseFreeze({&document, path, view.key, view.checkKey}, m_registry, cache);
-        if (choice.ok())
-            freeze.insert(id, choice.key());
-        else
-            refused << QCoreApplication::translate("Freeze", choice.refusal().words.toUtf8().constData());
-    }
-    m_canvas->setFrozenKeys(freeze, tr("Freeze"));
-    if (refused.isEmpty())
+    m_canvas->setFrozenKeys(plan.freeze, tr("Freeze"));
+    if (plan.refused.isEmpty())
         return;
     // One node: its own words. Several: how many could not, and the first reason.
-    m_workflows->notify(ids.size() == 1 ? refused.first()
-                                        : tr("%n nodes could not be frozen. %1", nullptr, int(refused.size())).arg(refused.first()));
+    m_workflows->notify(m_canvas->selectedIds().size() == 1 ? plan.refused.first()
+                                                            : tr("%n nodes could not be frozen. %1", nullptr, int(plan.refused.size())).arg(plan.refused.first()));
 }
 
 QString CanvasRuns::currentTab() const {
@@ -1302,6 +1343,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             view.progress = -1;
             if (!inner && !waiting)
                 view.key = event.value("key").toString();
+            if (event.value("frozen").toBool()) // an untitled document's run: the scheduler knows no file that holds it
+                for (int i = 0; i < m_workflows->count(); ++i)
+                    if (const QString key = event.value("key").toString(); tabId(i) == tab && m_workflows->frozenKeysOf(i).contains(key))
+                        holdFrozen(i, {key});
             if (!inner || m_nodeInfo.value(top).resultFrom == path)
                 takeItems(view, top, kind, event);
             if (kind == QLatin1String("node.done")) {
@@ -1564,7 +1609,7 @@ void CanvasRuns::checkNow() {
     const int ticket = ++m_ticket;
     // The check this replaces is never answered: an edit it was asked for counts here.
     const bool edit = m_checkFromEdit || (m_asked.tab == tab && m_asked.edit);
-    m_asked = {tab, m_tabs[tab].epoch, edit};
+    m_asked = {tab, m_tabs[tab].epoch, m_tabs[tab].edits, edit};
     m_checkFromEdit = false;
     RunRequest request;
     request.document = m_canvas->document();
@@ -1596,6 +1641,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
             emit runTimeChanged();
     }
     runs.footer = footerSums(nodes, runTime, gpu); // once per check, so each node's footer is a lookup
+    runs.checkKeys.clear();
     QHash<QString, NodeView> next;
     QSet<QString> waited; // the nodes the last run ended at: they keep waiting while the check says they would run (9.10)
     for (auto it = nodes.begin(); it != nodes.end(); ++it) {
@@ -1611,7 +1657,6 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
             view.notice.clear();
             view.runsOn.clear();
             view.predictedSize.clear();
-            view.checkKey.clear();
             if (asked.edit || !failed) {
                 view.clearError();
                 view.state.clear();
@@ -1625,7 +1670,8 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         if (top == it.key()) {
             view.runsOn = it.value().toObject().value("runsOn").toString();
             view.predictedSize = predictedText(it.value().toObject().value("sizes").toObject());
-            view.checkKey = it.value().toObject().value("key").toString();
+            if (const QString key = it.value().toObject().value("key").toString(); !key.isEmpty() && runs.edits == asked.edits)
+                runs.checkKeys.insert(it.key(), key);
         }
         if (top != it.key()) {
             const bool failed = runs.nodes.value(top).inner.value(it.key()) == QLatin1String("error");

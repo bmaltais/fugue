@@ -200,6 +200,8 @@ QString GroupEdit::makeGroup(bool leaveSinks) {
         level.groups[outer].outputs = face.outputs;
     }
     setProblem({});
+    setNotice(made->thawed.isEmpty() ? QString()
+                                     : tr("%n nodes were unfrozen: a frozen result inside a group would be every copy's.", nullptr, int(made->thawed.size())));
     m_canvas->commit(level, tr("Make group"));
     m_canvas->select({made->instance}, QStringLiteral("replace"));
     return made->instance;

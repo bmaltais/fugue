@@ -423,8 +423,14 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
     GroupDefinition group;
     group.version = Version{1, 0, 0};
     group.name = QStringLiteral("Group");
-    for (const QString &id : order)
-        group.nodes.insert(id, doc.graph.nodes.value(id));
+    QStringList thawed;
+    for (const QString &id : order) {
+        Node node = doc.graph.nodes.value(id);
+        if (!node.frozen.isEmpty())
+            thawed << id;
+        node.frozen.clear();
+        group.nodes.insert(id, node);
+    }
 
     const QString instanceId = newNodeId(doc.graph.nodes);
     Node instance;
@@ -553,7 +559,7 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
     if (!doc.layout.isEmpty())
         doc.present.layout = true;
 
-    return GroupMade{doc, instanceId, groupId};
+    return GroupMade{doc, instanceId, groupId, thawed};
 }
 
 Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {

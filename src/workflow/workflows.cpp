@@ -540,11 +540,14 @@ Document Workflows::documentOf(int index) const {
     return index == m_current ? m_canvas->document() : m_tabs[size_t(index)].document;
 }
 
-QSet<QString> Workflows::frozenKeysOfOtherTabs() const {
+QSet<QString> Workflows::frozenKeysOf(int index) const {
+    return frozenKeys(documentOf(index));
+}
+
+QSet<QString> Workflows::openFrozenKeys() const {
     QSet<QString> keys;
     for (int i = 0; i < count(); ++i)
-        if (i != m_current)
-            keys.unite(frozenKeys(m_tabs[size_t(i)].document));
+        keys.unite(frozenKeysOf(i));
     return keys;
 }
 
@@ -1879,6 +1882,7 @@ bool Workflows::saveTab(int index, const QString &path, bool replace) {
     setNotice({});
     refreshRegistry();
     emit tabsChanged();
+    emit tabSaved(index);
     return true;
 }
 
@@ -1953,6 +1957,7 @@ bool Workflows::renameTab(int index, const QString &name) {
     rememberTabColor(tab);
     setNotice({});
     emit tabsChanged();
+    emit fileRenamed(old.filePath(), path);
     return true;
 }
 

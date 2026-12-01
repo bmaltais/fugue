@@ -321,23 +321,22 @@ private slots:
         storeData(w, key(1), "a", "aaaaaaaaaa");
         m_now = m_now.addSecs(1);
         storeData(w, key(2), "b", "bbbbbbbbbb");
-        QVERIFY(w.cache->freeze(key(1)));
+        QVERIFY(w.cache->hold(key(1), {"me", {}}));
         QVERIFY(w.cache->isFrozen(key(1)));
         QCOMPARE(w.cache->frozen(), QStringList{key(1)});
-        QVERIFY(QFile::exists(w.root + "/frozen/" + key(1).mid(7)));
 
         QCOMPARE(w.cache->evict(), QStringList{key(2)});
         QVERIFY(w.cache->contains(key(1)));
         QVERIFY(w.cache->entries().first().frozen);
 
-        w.cache->unfreeze(key(1));
+        w.cache->letGo(key(1), "me");
         QVERIFY(!w.cache->isFrozen(key(1)));
         QCOMPARE(w.cache->evict(), QStringList{key(1)});
     }
 
     void onlyAnExistingResultCanBeFrozen() {
         World w = world();
-        QVERIFY(!w.cache->freeze(key(9)));
+        QVERIFY(!w.cache->hold(key(9), {"me", {}}));
         QVERIFY(w.cache->frozen().isEmpty());
     }
 

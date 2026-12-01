@@ -386,7 +386,6 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     };
     toggleLabel("node.bypass", "bypass", QT_TRANSLATE_NOOP("Command", "Remove bypass"));
     toggleLabel("node.mute", "mute", QT_TRANSLATE_NOOP("Command", "Unmute"));
-    toggleLabel("node.freeze", "frozen", QT_TRANSLATE_NOOP("Command", "Unfreeze"));
     toggleLabel("node.collapse", "collapsed", QT_TRANSLATE_NOOP("Command", "Expand"));
     toggleLabel("node.pin", "pinned", QT_TRANSLATE_NOOP("Command", "Unpin"));
     registry.setCheckedWhen("view.toggle-links", [model] { return !model->linksHidden(); });

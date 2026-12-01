@@ -84,7 +84,6 @@ class TestCliCache : public QObject {
         file.write(QByteArray(bytes, 'x'));
     }
 
-
     // text -> concat -> preview, all on the CPU.
     QString concatWorkflow(const QString &name = "flow.fugue") {
         const QString file = m_dir.filePath(name);
@@ -97,6 +96,18 @@ class TestCliCache : public QObject {
             "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "both.text"}}}}}})");
         return file;
     }
+    static void rewrite(const QString &path, const std::function<void(QJsonObject &nodes)> &change) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+        QJsonObject graph = document.value("graph").toObject(), nodes = graph.value("nodes").toObject();
+        change(nodes);
+        graph.insert("nodes", nodes);
+        document.insert("graph", graph);
+        file.resize(0);
+        file.seek(0);
+        file.write(QJsonDocument(document).toJson());
+    }
     QString frozenOf(const QString &file, const QString &node) const {
         QFile in(file);
         if (!in.open(QIODevice::ReadOnly))
@@ -104,7 +115,8 @@ class TestCliCache : public QObject {
         return QJsonDocument::fromJson(in.readAll()).object().value("graph").toObject().value("nodes").toObject()
             .value(node).toObject().value("frozen").toString();
     }
-    QString markerOf(const QString &key) const { return cache() + "/results/frozen/" + key.mid(7); }
+    bool isFrozen(const QString &key) const { return ResultCache(cache() + "/results").isFrozen(key); }
+    QJsonObject frozenEntry() const { return fugue({"cache", "frozen"}).data().value("frozen").toArray().at(0).toObject(); }
 
 private slots:
     void init() {
@@ -186,24 +198,72 @@ private slots:
         QVERIFY(key.startsWith("sha256:"));
         QCOMPARE(frozen.data().value("from").toString(), QStringLiteral("last_run"));
         QCOMPARE(frozenOf(file, "both"), key);
-        QVERIFY(QFile::exists(markerOf(key)));
+        QVERIFY(isFrozen(key));
         QVERIFY(fugue({"workflow", "freeze", file, "both"}).data().value("was_frozen").toBool()); // again: nothing changes
 
         // The cache view lists it with its workflow, and Clear leaves it.
         const QJsonArray listed = fugue({"cache", "frozen"}).data().value("frozen").toArray();
         QCOMPARE(listed.size(), 1);
         QCOMPARE(listed.at(0).toObject().value("key").toString(), key);
-        QVERIFY(listed.at(0).toObject().value("held_by_a_file").toBool());
+        QVERIFY(!listed.at(0).toObject().value("releasable").toBool());
+        // What something still holds is not released without --force.
+        QCOMPARE(fugue({"cache", "release", key}).firstCode(), QStringLiteral("freeze_held"));
+        QVERIFY(isFrozen(key));
         fugue({"cache", "clear", "--kind", "results"});
         QVERIFY(QFile::exists(cache() + "/results/keys/" + key.mid(7) + ".json"));
 
         const Outcome thawed = fugue({"workflow", "unfreeze", file, "both"});
         QCOMPARE(thawed.exitCode, 0);
         QVERIFY(frozenOf(file, "both").isEmpty());
-        QVERIFY(!QFile::exists(markerOf(key)));
+        QVERIFY(!isFrozen(key));
         QVERIFY(!fugue({"workflow", "unfreeze", file, "both"}).data().value("was_frozen").toBool());
         fugue({"cache", "clear", "--kind", "results"});
         QVERIFY(!QFile::exists(cache() + "/results/keys/" + key.mid(7) + ".json"));
+    }
+
+    // Freeze of a node that is frozen leaves it alone, whatever its newest run made; one whose result is gone takes the new one.
+    void freezeAgainReplacesOnlyAResultThatIsGone() {
+        const QString file = concatWorkflow();
+        QCOMPARE(fugue({"run", file, "--wait"}).exitCode, 0);
+        const QString key = fugue({"workflow", "freeze", file, "both"}).data().value("key").toString();
+        rewrite(file, [](QJsonObject &nodes) {
+            QJsonObject both = nodes.value("both").toObject();
+            both.remove("frozen");
+            both.insert("inputs", QJsonObject{{"a", QJsonObject{{"from", "hello.text"}}}, {"b", " there"}});
+            nodes.insert("both", both);
+        });
+        QCOMPARE(fugue({"run", file, "--wait"}).exitCode, 0); // another result
+        const auto freezeTo = [&](const QString &frozen) {
+            rewrite(file, [&](QJsonObject &nodes) {
+                QJsonObject both = nodes.value("both").toObject();
+                both.insert("frozen", frozen);
+                nodes.insert("both", both);
+            });
+        };
+        freezeTo(key);
+        const Outcome again = fugue({"workflow", "freeze", file, "both"});
+        QVERIFY(again.data().value("was_frozen").toBool());
+        QCOMPARE(frozenOf(file, "both"), key);
+        freezeTo("sha256:" + QString(64, 'a'));
+        const QString newer = fugue({"workflow", "freeze", file, "both"}).data().value("key").toString();
+        QVERIFY(!newer.isEmpty() && newer != key);
+        QCOMPARE(frozenOf(file, "both"), newer);
+        QVERIFY(isFrozen(newer));
+        QVERIFY(!isFrozen(key)); // the file holds what it names, and no more
+    }
+
+    void unfreezeReachesANodeInsideAGroup() {
+        const QString file = m_dir.filePath("grouped.fugue");
+        QFile out(file);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(QByteArray(R"({"fugue": 1, "graph": {"nodes": {"g": {"type": "local/g", "version": "1.0.0", "inputs": {}}}},
+            "groups": {"local/g": {"version": "1.0.0", "name": "G", "inputs": [], "outputs": [], "nodes": {
+                "in": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}, "frozen": "KEY"}}}}})").replace("KEY", "sha256:" + QByteArray(64, 'a')));
+        out.close();
+        const Outcome thawed = fugue({"workflow", "unfreeze", file, "g/in"});
+        QVERIFY2(thawed.exitCode == 0, thawed.out + thawed.err);
+        QVERIFY(fugue({"workflow", "unfreeze", file, "g/in"}).data().value("was_frozen") == QJsonValue(false));
+        QCOMPARE(fugue({"workflow", "unfreeze", file, "g/nope"}).firstCode(), QStringLiteral("usage"));
     }
 
     // With no run record to name it, the check's key does, when the cache has that result.
@@ -214,7 +274,7 @@ private slots:
         const Outcome frozen = fugue({"workflow", "freeze", file, "both"});
         QVERIFY2(frozen.exitCode == 0, frozen.out + frozen.err);
         QCOMPARE(frozen.data().value("from").toString(), QStringLiteral("check"));
-        QVERIFY(QFile::exists(markerOf(frozen.data().value("key").toString())));
+        QVERIFY(isFrozen(frozen.data().value("key").toString()));
     }
 
     void freezeRefusesInWordsWithItsCode() {
@@ -237,16 +297,16 @@ private slots:
         const QString key = fugue({"workflow", "freeze", file, "both"}).data().value("key").toString();
         QVERIFY(QFile::remove(file));
 
-        const QJsonObject entry = fugue({"cache", "frozen"}).data().value("frozen").toArray().at(0).toObject();
-        QVERIFY(!entry.value("held_by_a_file").toBool());
-        QCOMPARE(entry.value("used_by").toArray().at(0).toObject().value("holder").toString(), QStringLiteral("file_gone"));
+        const QJsonObject entry = frozenEntry();
+        QVERIFY(entry.value("releasable").toBool());
+        QCOMPARE(entry.value("holders").toArray().at(0).toObject().value("state").toString(), QStringLiteral("file_gone"));
 
         const Outcome dry = fugue({"cache", "release", key.mid(7, 10), "--dry-run"});
         QCOMPARE(dry.exitCode, 0);
-        QVERIFY(QFile::exists(markerOf(key)));
+        QVERIFY(isFrozen(key));
         QCOMPARE(fugue({"cache", "release", "abc"}).firstCode(), QStringLiteral("usage")); // too short to name one
         QCOMPARE(fugue({"cache", "release", key.mid(7, 10)}).exitCode, 0);
-        QVERIFY(!QFile::exists(markerOf(key)));
+        QVERIFY(!isFrozen(key));
         QVERIFY(fugue({"cache", "frozen"}).data().value("frozen").toArray().isEmpty());
     }
 

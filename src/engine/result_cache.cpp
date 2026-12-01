@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <QTimeZone>
 
@@ -69,6 +70,7 @@ struct ResultCache::Record {
     QDateTime lastUsed;
     QList<UsedBy> usedBy;
     QStringList madeWith; // the marks of the host files not verified that made it (host_models.h hostFileMark)
+    bool dropped = false; // one of them was dropped while the record was frozen: it goes with its last holder, however long that is
 
     qint64 size() const {
         qint64 total = 0;
@@ -89,6 +91,8 @@ struct ResultCache::Record {
                          {"used_by", users}};
         if (!madeWith.isEmpty())
             json.insert("made_with", QJsonArray::fromStringList(madeWith));
+        if (dropped)
+            json.insert("dropped", true);
         return json;
     }
 
@@ -106,6 +110,7 @@ struct ResultCache::Record {
                                         user.toObject().value("node").toString()});
         for (const QJsonValue &mark : json.value("made_with").toArray())
             record.madeWith.append(mark.toString());
+        record.dropped = json.value("dropped").toBool();
         return record;
     }
 };
@@ -139,7 +144,7 @@ QString ResultCache::keyPath(const QString &key) const {
     return m_root + QStringLiteral("/keys/") + hexOf(key) + QStringLiteral(".json");
 }
 
-QString ResultCache::frozenPath(const QString &key) const {
+QString ResultCache::frozenDir(const QString &key) const {
     return m_root + QStringLiteral("/frozen/") + hexOf(key);
 }
 
@@ -179,7 +184,12 @@ QList<ResultCache::Record> ResultCache::records() const {
     return all;
 }
 
-void ResultCache::removeRecord(const QString &key) const { QFile::remove(keyPath(key)); }
+bool ResultCache::removeUnlessFrozen(const QString &key) const {
+    if (isFrozen(key))
+        return false;
+    QFile::remove(keyPath(key));
+    return true;
+}
 
 namespace {
 QString droppedPath(const QString &root, const QString &mark) {
@@ -209,12 +219,14 @@ ResultCache::Dropped ResultCache::dropMadeWith(const QString &mark) {
     for (const Record &record : records()) {
         if (!record.madeWith.contains(mark))
             continue;
-        if (isFrozen(record.key)) {
-            ++dropped.frozenKept;
+        if (removeUnlessFrozen(record.key)) {
+            dropped.keys << record.key;
             continue;
         }
-        removeRecord(record.key);
-        dropped.keys << record.key;
+        ++dropped.frozenKept;
+        Record kept = record;
+        kept.dropped = true;
+        write(kept);
     }
     return dropped; // their blobs go with the next garbage collection, as an evicted record's do
 }
@@ -332,7 +344,7 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
     // Made with a host's file that has turned out not to be the workflow's (#814): not kept. Checked after the write, so a drop under way
     // either sees this record or wrote its tombstone before this check.
     if (std::any_of(madeWith.cbegin(), madeWith.cend(), [this](const QString &mark) { return isDropped(mark); }))
-        removeRecord(key);
+        removeUnlessFrozen(key);
     return placed;
 }
 
@@ -406,7 +418,7 @@ std::optional<Values> ResultCache::lookup(const QString &key, const UsedBy &by, 
         return std::nullopt;
     const std::optional<Values> outputs = resolve(*record, hashes);
     if (!outputs) {
-        removeRecord(key);
+        removeUnlessFrozen(key); // a frozen one's file may be away for a while (a drive not mounted)
         return std::nullopt;
     }
     record->lastUsed = now();
@@ -419,25 +431,80 @@ std::optional<Values> ResultCache::lookup(const QString &key, const UsedBy &by, 
 bool ResultCache::contains(const QString &key) const { return QFile::exists(keyPath(key)); }
 
 bool ResultCache::isKey(const QString &key) {
-    static const QRegularExpression shape(QStringLiteral("^sha256:[0-9a-f]{64}$"));
+    static const QRegularExpression shape(QStringLiteral("\\Asha256:[0-9a-f]{64}\\z"));
     return shape.match(key).hasMatch();
 }
 
-bool ResultCache::freeze(const QString &key) {
-    if (!isKey(key) || !contains(key))
-        return false;
-    if (isFrozen(key))
-        return true;
-    if (!QDir().mkpath(m_root + QStringLiteral("/frozen")))
-        return false;
-    QFile marker(frozenPath(key));
-    return marker.open(QIODevice::WriteOnly);
+namespace {
+
+QString holderFile(const QString &dir, const QString &id) {
+    return dir + QLatin1Char('/') + QString::fromLatin1(QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
-QList<UsedBy> ResultCache::usersOf(const QString &key) const {
-    const std::optional<Record> record = read(key);
-    return record ? record->usedBy : QList<UsedBy>();
+// The files of a key's folder that are holders, not what a writer that died left beside them.
+QStringList holderFiles(const QString &dir) {
+    static const QRegularExpression shape(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+    return QDir(dir).entryList(QDir::Files, QDir::Name).filter(shape);
 }
+
+QByteArray contentOf(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.read(64 * 1024) : QByteArray();
+}
+
+} // namespace
+
+bool ResultCache::hold(const QString &key, const Holder &holder) {
+    if (!isKey(key) || !contains(key))
+        return false;
+    const QString dir = frozenDir(key), path = holderFile(dir, holder.id);
+    const QByteArray text = QJsonDocument(QJsonObject{{"holder", holder.id}, {"note", holder.note}}).toJson(QJsonDocument::Compact);
+    bool held = contentOf(path) == text;
+    // The last holder before this one can take the folder away between the two steps: again.
+    for (int tries = 0; !held && tries < 3; ++tries) {
+        QSaveFile file(path);
+        held = QDir().mkpath(dir) && file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit();
+    }
+    // An eviction that looked before the file was there may have removed the record since.
+    if (held && !contains(key)) {
+        letGo(key, holder.id);
+        return false;
+    }
+    return held;
+}
+
+void ResultCache::letGo(const QString &key, const QString &holderId) {
+    if (!isKey(key) || !QFile::remove(holderFile(frozenDir(key), holderId)))
+        return;
+    QDir().rmdir(frozenDir(key)); // fails, as it should, while another holds it
+    const std::optional<Record> record = read(key);
+    if (record && (record->dropped || std::any_of(record->madeWith.cbegin(), record->madeWith.cend(), [this](const QString &mark) { return isDropped(mark); })))
+        removeUnlessFrozen(key);
+}
+
+QList<Holder> ResultCache::holders(const QString &key) const {
+    QList<Holder> list;
+    if (!isKey(key))
+        return list;
+    const QString dir = frozenDir(key);
+    for (const QString &name : holderFiles(dir)) {
+        const QJsonObject json = QJsonDocument::fromJson(contentOf(dir + QLatin1Char('/') + name)).object();
+        list.append(Holder{json.value("holder").toString(), json.value("note").toString()});
+    }
+    return list;
+}
+
+namespace {
+// The host of the first file of a tagged output that stays on one (isRemoteData), else empty.
+QString keptHost(const QJsonObject &tagged) {
+    if (const QJsonObject handle = tagged.value("data").toObject(); isRemoteData(handle))
+        return handle.value("remote").toObject().value("instance").toString();
+    for (const QJsonValue &item : tagged.value("list").toArray())
+        if (const QString host = keptHost(item.toObject()); !host.isEmpty())
+            return host;
+    return {};
+}
+} // namespace
 
 CacheEntry ResultCache::describe(const Record &record) const {
     CacheEntry entry;
@@ -447,6 +514,8 @@ CacheEntry ResultCache::describe(const Record &record) const {
     entry.lastUsed = record.lastUsed;
     entry.usedBy = record.usedBy;
     entry.frozen = isFrozen(record.key);
+    for (auto it = record.outputs.begin(); it != record.outputs.end() && entry.keptOn.isEmpty(); ++it)
+        entry.keptOn = keptHost(it.value().toObject());
     return entry;
 }
 
@@ -455,18 +524,13 @@ std::optional<CacheEntry> ResultCache::entryOf(const QString &key) const {
     return record ? std::optional<CacheEntry>(describe(*record)) : std::nullopt;
 }
 
-void ResultCache::unfreeze(const QString &key) {
-    if (isKey(key))
-        QFile::remove(frozenPath(key));
-}
-
-bool ResultCache::isFrozen(const QString &key) const { return isKey(key) && QFile::exists(frozenPath(key)); }
+bool ResultCache::isFrozen(const QString &key) const { return isKey(key) && !holderFiles(frozenDir(key)).isEmpty(); }
 
 QStringList ResultCache::frozen() const {
     QStringList keys;
-    const QDir dir(m_root + QStringLiteral("/frozen"));
-    for (const QString &name : dir.entryList(QDir::Files, QDir::Name))
-        keys.append(hashPrefix + name);
+    for (const QString &name : QDir(m_root + QStringLiteral("/frozen")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+        if (const QString key = hashPrefix + name; isFrozen(key))
+            keys.append(key);
     return keys;
 }
 
@@ -502,9 +566,8 @@ QStringList ResultCache::evict() {
     for (const Record &record : all) {
         if (total <= m_options.limitBytes)
             break;
-        if (isFrozen(record.key))
+        if (!removeUnlessFrozen(record.key))
             continue;
-        removeRecord(record.key);
         removed.append(record.key);
         for (auto it = record.blobs.begin(); it != record.blobs.end(); ++it) {
             if (--references[it.key()] > 0)
@@ -572,7 +635,8 @@ ResultCache::Cleared ResultCache::clearMatching(const ClearFilter &filter, bool 
     for (const Record &record : trimmed)
         write(record);
     for (const Record &record : removed)
-        removeRecord(record.key);
+        if (!removeUnlessFrozen(record.key))
+            cleared.keys.removeOne(record.key);
     // What was cleared goes at once; clearing is how a person frees space.
     if (!removed.isEmpty())
         removeUnreferencedBlobs(QDateTime());
@@ -607,7 +671,7 @@ void ResultCache::collectGarbage() {
         for (auto it = record.outputs.begin(); it != record.outputs.end(); ++it)
             check(it.value().toObject());
         if (!whole)
-            removeRecord(record.key);
+            removeUnlessFrozen(record.key);
     }
     removeUnreferencedBlobs(now().addSecs(-gracePeriodSeconds));
 }

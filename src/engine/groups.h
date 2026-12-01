@@ -56,6 +56,7 @@ struct GroupMade {
     Document document;
     QString instance; // the new instance in the level
     QString group;    // its group id
+    QStringList thawed = {}; // the nodes that were frozen: inside a group a result would be every copy's (10.4), so they are not any more
 };
 
 // Make group (5.2): the nodes become the inside of a new group local/group (or -2, ...), named

@@ -8,6 +8,7 @@
 
 #include "engine/freeze.h"
 #include "engine/model_download.h"
+#include "engine/paths.h"
 #include "engine/result_cache.h"
 
 namespace fugue {
@@ -121,24 +122,32 @@ void CacheModel::work(Work job, Done done) {
 namespace {
 struct Measured {
     CacheStatus status;
-    QStringList left; // the frozen results no saved workflow holds (a marker whose record is gone too)
+    QStringList left; // the frozen results nothing holds any more
     qint64 leftBytes = 0;
 };
+
+// Those that may be offered for release. A key whose record is gone protects nothing and is not a result.
+QList<FrozenResult> frozenLeftIn(const ResultCache &cache, const QSet<QString> &open) {
+    QList<FrozenResult> left = frozenResults(cache, open, stateDir() + QStringLiteral("/recovery"));
+    left.removeIf([](const FrozenResult &result) { return !result.hasRecord || !result.releasable(); });
+    return left;
+}
 } // namespace
 
 void CacheModel::refresh() {
     const CacheFolders folders = m_folders;
-    work([folders] {
+    const QSet<QString> open = m_openKeys ? m_openKeys() : QSet<QString>();
+    work([folders, open] {
              Measured measured{CacheManager(folders).status(CachePolicy::current()), {}, 0};
-             for (const FrozenResult &result : frozenResults(ResultCache(folders.results)))
-                 if (!result.heldByAFile()) {
-                     measured.left << result.key;
-                     measured.leftBytes += result.size;
-                 }
+             for (const FrozenResult &result : frozenLeftIn(ResultCache(folders.results), open)) {
+                 measured.left << result.key;
+                 measured.leftBytes += result.size;
+             }
              return measured;
          },
          [this](const Measured &measured) {
              const CacheStatus &status = measured.status;
+             m_leftKeys = measured.left;
              m_frozenLeft = measured.left.isEmpty() ? QVariantMap()
                                                     : QVariantMap{{"count", int(measured.left.size())}, {"size", sizeText(measured.leftBytes)}};
              QVariantList list;
@@ -172,6 +181,7 @@ void CacheModel::ask(const QString &kind) {
     if (kind == QLatin1String("frozen")) {
         if (m_frozenLeft.isEmpty())
             return;
+        m_askedKeys = m_leftKeys;
         m_question = QVariantMap{{"kind", kind},
                                  {"title", tr("Frozen results")},
                                  {"heading", tr("Release %n frozen results?", nullptr, m_frozenLeft.value("count").toInt())},
@@ -205,12 +215,13 @@ void CacheModel::answer(bool yes) {
         if (!yes)
             return;
         const QString root = m_folders.results;
-        work([root] {
+        const QSet<QString> open = m_openKeys ? m_openKeys() : QSet<QString>();
+        work([root, open, asked = m_askedKeys] { // the ones the question counted, looked at again
                  ResultCache cache(root);
                  int released = 0;
-                 for (const FrozenResult &result : frozenResults(cache))
-                     if (!result.heldByAFile()) {
-                         cache.unfreeze(result.key);
+                 for (const FrozenResult &result : frozenLeftIn(cache, open))
+                     if (asked.contains(result.key)) {
+                         releaseFrozen(cache, result);
                          ++released;
                      }
                  return released;

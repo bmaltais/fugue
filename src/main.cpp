@@ -170,6 +170,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, workflows.readiness(), &fugue::ReadinessSheet::refresh);
     // The cache is kept within its limits at start and while idle, never during a run (10.6, #141).
     appSettings.cache()->startAutomatic();
+    appSettings.cache()->setOpenKeys([&workflows] { return workflows.openFrozenKeys(); });
     // The window runs its own runs (spec 9.8) on a thread of their own, queued with the CLI's.
     fugue::ActiveCanvas activeCanvas; // the canvas last used in a Canvas view: a Region with no canvas reads it (#246)
     fugue::RunSetup runSetup;

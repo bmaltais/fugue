@@ -926,7 +926,7 @@ private slots:
                                 {"s", node("fugue/save", {{"value", from("a.text")}})}};
         const Ran ran = world.run(world.graph(plain));
         const QString key = ran.outcome.keys.value("a");
-        QVERIFY(world.cache->freeze(key));
+        QVERIFY(world.cache->hold(key, {"me", {}}));
 
         QJsonObject a = node("fugue/text", {{"text", "owl"}});
         a.insert("frozen", key);
@@ -937,7 +937,7 @@ private slots:
         QCOMPARE(check.states.value("s"), NodeState::Cached);
         QVERIFY(check.warnings.isEmpty());
 
-        world.cache->unfreeze(key);
+        world.cache->letGo(key, "me");
         world.cache->clear();
         check = checkGraph(world.graph(frozen), world.environment());
         QCOMPARE(check.states.value("a"), NodeState::Stale);
@@ -1571,6 +1571,39 @@ private slots:
         QCOMPARE(warned.size(), 1);
         QVERIFY2(warned.first().startsWith("Item 2 of 3:"), qPrintable(warned.first()));
         QCOMPARE(outcome.outputs.value("k").value("latent").items().size(), 3);
+    }
+
+    // A frozen result whose files stay on a paired host (10.4, #735) is asked for like any kept result: the lease is renewed, and one
+    // the host lost is a missing frozen result, so the node runs.
+    void aFrozenResultKeptOnAHostIsAskedForAndRunsAgainWhenTheHostLostIt() {
+        World world;
+        const auto helper = keepingHelper(world);
+        world.type("fugue/kept", "'sink': true, 'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.kernels.add("fugue/kept", std::make_shared<KeptKernel>());
+        const auto graph = [&](const QString &prompt, const QString &frozen) {
+            QJsonObject k{{"type", "fugue/kept"}, {"inputs", QJsonObject{{"prompt", prompt}}}};
+            if (!frozen.isEmpty())
+                k.insert("frozen", frozen);
+            return world.graph(QJsonObject{{"k", k}});
+        };
+        const auto go = [&](const CompiledGraph &compiled) {
+            Run run(compiled, world.folder(), world.environment());
+            return runFinishing(run, *helper);
+        };
+        const QString key = go(graph("a", {})).keys.value("k");
+        QVERIFY(world.cache->contains(key));
+
+        const RunOutcome served = go(graph("b", key));
+        QCOMPARE(served.states.value("k"), NodeState::Frozen);
+        QCOMPARE(helper->asked.size(), 1);
+        QCOMPARE(helper->jobs().size(), 1);
+
+        helper->gone = {KeptKernel::sha256Hex("a@0")};
+        const RunOutcome lost = go(graph("b", key));
+        QVERIFY2(lost.status == RunStatus::Ok, qPrintable(World::dump(lost.errors)));
+        QCOMPARE(helper->jobs().size(), 2);
+        QCOMPARE(lost.states.value("k"), NodeState::Cached);
+        QCOMPARE(lost.errors.first().code, QStringLiteral("frozen_result_missing"));
     }
 
     void aLostKeptBlobRemakesOnlyTheItemOfTheReaderInFlightAndEachItemOnce() {

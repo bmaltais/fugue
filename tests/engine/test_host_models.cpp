@@ -989,7 +989,7 @@ private slots:
         kept.addUnverified(instance(), use);
         const QString mark = use.mark("gx10");
         QVERIFY(cache.store("sha256:" + QString(64, '4'), "fugue/x", {{"text", Value(QJsonValue("frozen"))}}, m_dir.path(), {}, hashes, {mark}).ok());
-        QVERIFY(cache.freeze("sha256:" + QString(64, '4')));
+        QVERIFY(cache.hold("sha256:" + QString(64, '4'), {"me", {}}));
         // The hash comes back first, and differs.
         answer(reply(QJsonArray{entry(name, 20, QString(64, 'f')), entry("vae/old.safetensors", 30, "")}));
         refreshed(kept);
