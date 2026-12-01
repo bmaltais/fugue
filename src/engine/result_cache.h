@@ -174,7 +174,9 @@ public:
     // leaves the file `evict.due` beside the store's lock, for what decides whether another run may start.
     // Returns the keys removed.
     QStringList evictAtRunEnd(RwLock &store);
-    // The marker file: `<the folder holding the results folder>/evict.due`.
+    // The marker file: `<the folder holding the results folder>/evict.due`. It goes wherever the store is brought under its limit
+    // (evict, clearing, garbage collection); one that stays (a refused run wrote it after the last run had evicted) is settled by
+    // the next run that meets it (evictAtRunEnd takes the store alone, tries once, and removes it).
     QString evictDuePath() const;
 
     // Clear all, one workflow's results, or one node's (10.5). A result
@@ -212,6 +214,8 @@ private:
     // Asks at the last moment: a result frozen since the caller looked stays. False when it did.
     bool removeUnlessFrozen(const QString &key) const;
     void removeUnreferencedBlobs(const QDateTime &olderThan) const;
+    // Removes `evict.due` when the store fits its limit (or has none): evict, a clear and garbage collection all call it.
+    void forgetEvictDueIfFits() const;
     std::optional<Values> resolve(const Record &record, FileHashes &hashes) const;
 
     QString m_root;

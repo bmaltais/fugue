@@ -382,6 +382,36 @@ private slots:
         QVERIFY(!QFile::exists(w.cache->evictDuePath()));
     }
 
+    // The marker of an eviction left for later goes wherever the store is brought under its limit: an eviction (the cleaning of
+    // 10.6 calls it), a clear, garbage collection; and stays while the store is over.
+    void theEvictionMarkerGoesWhereverTheStoreComesUnderItsLimit() {
+        World w = world(12);
+        const auto mark = [&] {
+            QFile due(w.cache->evictDuePath());
+            QVERIFY(due.open(QIODevice::WriteOnly));
+            due.write("x");
+        };
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        mark();
+        w.cache->collectGarbage(); // nothing removed: still over
+        QVERIFY(QFile::exists(w.cache->evictDuePath()));
+        QCOMPARE(w.cache->evict(), QStringList{key(1)}); // brought under the limit
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        mark();
+        QVERIFY(w.cache->evict().isEmpty()); // already under it: a marker a refused run left behind goes too
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        mark();
+        w.cache->clearMatching({}, false); // a clear of all
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        // A dry run changes nothing.
+        storeData(w, key(3), "c", "cccccccccc");
+        mark();
+        w.cache->clearMatching({}, true);
+        QVERIFY(QFile::exists(w.cache->evictDuePath()));
+    }
+
     void aBlobTwoRecordsShareStaysWhileOneOfThemDoes() {
         World w = world(5);
         const QString blob = storeData(w, key(1), "a", "shared-ten");

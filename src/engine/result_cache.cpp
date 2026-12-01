@@ -567,8 +567,10 @@ int ResultCache::blobCount() const {
 
 QStringList ResultCache::evict() {
     qint64 total = size();
-    if (m_options.limitBytes <= 0 || total <= m_options.limitBytes)
+    if (m_options.limitBytes <= 0 || total <= m_options.limitBytes) {
+        forgetEvictDueIfFits();
         return {};
+    }
     const QList<Record> all = records();
     QHash<QString, int> references;
     for (const Record &record : all)
@@ -591,7 +593,15 @@ QStringList ResultCache::evict() {
                 total -= bytes;
         }
     }
+    forgetEvictDueIfFits();
     return removed;
+}
+
+// The marker says the store is far over its limit: it goes wherever the store has been brought under it. A store that has no limit
+// here is over none.
+void ResultCache::forgetEvictDueIfFits() const {
+    if (m_options.limitBytes <= 0 || size() <= m_options.limitBytes)
+        QFile::remove(evictDuePath());
 }
 
 QString ResultCache::evictDuePath() const { return QFileInfo(m_root).absoluteDir().filePath(QStringLiteral("evict.due")); }
@@ -671,6 +681,7 @@ ResultCache::Cleared ResultCache::clearMatching(const ClearFilter &filter, bool 
     // What was cleared goes at once; clearing is how a person frees space.
     if (!removed.isEmpty())
         removeUnreferencedBlobs(QDateTime());
+    forgetEvictDueIfFits();
     return cleared;
 }
 
@@ -705,6 +716,7 @@ void ResultCache::collectGarbage() {
             removeUnlessFrozen(record.key);
     }
     removeUnreferencedBlobs(now().addSecs(-gracePeriodSeconds));
+    forgetEvictDueIfFits();
 }
 
 } // namespace fugue
