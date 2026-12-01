@@ -128,10 +128,10 @@ class AppView : public QObject {
     Q_PROPERTY(QVariantMap waiting READ waiting NOTIFY runChanged)
     // The newest step picture of the run going ("" when none): what a Sampler's preview gives while it works.
     Q_PROPERTY(QString liveFrame READ liveFrame NOTIFY progressChanged)
-    // The end of the answer a text node of the run is writing (#837), "" when none does, and whether its model is thinking (nothing to
-    // show of the answer yet). At most ten changes a second.
+    // The end of the answer a text node of the run is writing (#837), "" when none does, and while there is nothing of it to
+    // show, why: "thinking" or "writing" (else ""). At most ten changes a second.
     Q_PROPERTY(QString liveText READ liveText NOTIFY liveTextChanged)
-    Q_PROPERTY(bool liveThinking READ liveThinking NOTIFY liveTextChanged)
+    Q_PROPERTY(QString liveStage READ liveStage NOTIFY liveTextChanged)
     // Something is shown of a finished run (results, an error) or the strip has takes, and no run of this tab goes: Clear can act.
     // Clear empties the stage and the strip; the run folders stay (History, Results), and the strip's old takes stay away after a restart.
     Q_PROPERTY(bool canClear READ canClear NOTIFY runChanged)
@@ -211,7 +211,7 @@ public:
     QString shownInputs() const;
     QString liveFrame() const { return m_state.value(m_tab).liveFrame; }
     QString liveText() const { return m_state.value(m_tab).writing.newest().tail(8000); }
-    bool liveThinking() const { return m_state.value(m_tab).writing.newest().thinking; }
+    QString liveStage() const { return m_state.value(m_tab).writing.newest().stage; }
     QVariantMap waiting() const;
     // A click on picture `index` of the waiting Choose Images: picks it, or takes the pick back (the pick lives in this tab, for the next Continue).
     Q_INVOKABLE bool togglePick(int index);

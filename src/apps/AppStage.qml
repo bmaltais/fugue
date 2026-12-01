@@ -151,7 +151,8 @@ Item {
                 Layout.fillWidth: true
                 visible: stage.appView.busy
                 text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…")
-                    : stage.appView.liveThinking ? qsTr("Thinking…")
+                    : stage.appView.liveStage === "thinking" ? qsTr("Thinking…")
+                    : stage.appView.liveStage === "writing" ? qsTr("Writing…")
                     : stage.appView.progress >= 0 && stage.appView.progressItems >= 2
                       ? qsTr("Working… item %1 of %2 · %3%").arg(stage.appView.progressItem + 1).arg(stage.appView.progressItems).arg(Math.round(stage.appView.progress * 100))
                     : stage.appView.progress >= 0 ? qsTr("Working… %1%").arg(Math.round(stage.appView.progress * 100))
@@ -466,12 +467,12 @@ Item {
             Flickable {
                 id: textResult
                 objectName: "appTextResult"
-                anchors { fill: parent; margins: 3 * stage.u }
+                anchors { fill: parent; margins: 3 * stage.u; bottomMargin: cutRow.visible ? cutRow.height + 4 * stage.u : 3 * stage.u }
                 visible: stage.textIs
                 contentHeight: textWords.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: FugueScrollBar { id: textBar; look: stage.look }
+                ScrollBar.vertical: FugueScrollBar { look: stage.look }
                 activeFocusOnTab: visible && interactive
                 interactive: contentHeight > height
                 Keys.onUpPressed: contentY = Math.max(0, contentY - 8 * stage.u)
@@ -483,12 +484,34 @@ Item {
                     selectByMouse: true // what was written is there to be copied
                     selectionColor: stage.look.accent
                     selectedTextColor: stage.look.accentForeground
-                    width: textResult.width - textBar.inset
+                    width: textResult.width - 3 * stage.u // always clear of the bar: a width that followed it would decide whether it shows
                     text: stage.textIs ? stage.current.text : ""
                     textFormat: TextEdit.PlainText // a model's words, never markup
                     color: stage.look.text
                     font.pixelSize: stage.look.textSize
                     wrapMode: TextEdit.Wrap
+                }
+            }
+            // A very long text shows its start: what is selected there is not the whole, and the button has the whole.
+            RowLayout {
+                id: cutRow
+                objectName: "appTextCut"
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 2 * stage.u }
+                visible: stage.textIs && stage.current.whole !== undefined
+                spacing: stage.u
+                Text {
+                    Layout.fillWidth: true
+                    text: cutRow.visible ? qsTr("The first %1 of %2 characters").arg(stage.current.text.length.toLocaleString(Qt.locale(), "f", 0)).arg(stage.current.whole.length.toLocaleString(Qt.locale(), "f", 0)) : ""
+                    textFormat: Text.PlainText
+                    color: stage.look.label
+                    font.pixelSize: stage.look.labelSize
+                    elide: Text.ElideRight
+                }
+                KitCopyButton {
+                    objectName: "appTextCopyWhole"
+                    look: stage.look
+                    copyText: cutRow.visible ? stage.current.whole : ""
+                    tip: copied ? qsTr("Copied") : qsTr("Copy the whole text")
                 }
             }
             // A list result (#785): every item in a grid of its own; a click picks one, a double click opens it large.
@@ -586,7 +609,8 @@ Item {
                     anchors.centerIn: parent
                     visible: stage.appView.liveFrame === "" && !live.writes
                     text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…")
-                        : stage.appView.liveThinking ? qsTr("Thinking…") : qsTr("Working…")
+                        : stage.appView.liveStage === "thinking" ? qsTr("Thinking…")
+                        : stage.appView.liveStage === "writing" ? qsTr("Writing…") : qsTr("Working…")
                     color: stage.look.label
                     font.pixelSize: stage.look.textSize
                 }

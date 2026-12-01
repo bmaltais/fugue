@@ -265,8 +265,16 @@ bool RunFolder::appendLive(const QJsonObject &event) const {
     line.insert("run", m_id);
     line.insert("time", isoTime(utcNow()));
     QMutexLocker lock(&eventsMutex());
-    QFile file(livePath());
-    if (file.size() > kMaxLive || !file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Unbuffered))
+    // Made for this user alone: it is words that may never become a result.
+    const int fd = ::open(QFile::encodeName(livePath()).constData(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return false;
+    QFile file;
+    if (!file.open(fd, QIODevice::WriteOnly | QIODevice::Append | QIODevice::Unbuffered, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return false;
+    }
+    if (file.size() > kMaxLive)
         return false;
     const QByteArray bytes = compactJson(line) + '\n';
     return file.write(bytes) == bytes.size();

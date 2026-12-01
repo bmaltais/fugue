@@ -826,7 +826,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     if (const auto found = m_tabs.constFind(tab); found != m_tabs.cend() && !info.hideOverride) {
         if (const LiveText writing = found->writing.of(node); !writing.isEmpty()) {
             state.insert("liveText", writing.tail(kLiveTextShown));
-            state.insert("liveThinking", writing.thinking);
+            state.insert("liveStage", writing.stage);
         }
     }
     if (cloudHidden) {
@@ -961,20 +961,20 @@ void CanvasRuns::flushProgress() {
 }
 
 void CanvasRuns::flushText() {
-    const auto found = m_tabs.constFind(m_shownTab);
     const QSet<QString> pending = std::exchange(m_pendingText, {});
-    if (found == m_tabs.cend())
-        return;
+    LiveTexts texts; // a copy: nothing of the tabs is held while the cards change
+    if (const auto found = m_tabs.constFind(m_shownTab); found != m_tabs.cend())
+        texts = found->writing;
     for (const QString &node : pending) {
         const QString row = rowFor(node);
         if (row.isEmpty() || m_nodeInfo.value(node).hideOverride)
             continue;
-        const LiveText writing = found->writing.of(node);
+        const LiveText writing = texts.of(node);
         const QString text = writing.tail(kLiveTextShown);
-        m_canvas->setLiveText(row, text, writing.thinking);
+        m_canvas->setLiveText(row, text, writing.stage);
         if (auto shown = m_shown.find(node); shown != m_shown.end()) {
             shown->insert("liveText", text);
-            shown->insert("liveThinking", writing.thinking);
+            shown->insert("liveStage", writing.stage);
         }
     }
 }

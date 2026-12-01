@@ -10,15 +10,16 @@ import Fugue
 Item {
     id: live
     objectName: "liveFrame"
-    required property var source // the node's row (FugueCanvas.qml's Instantiator): liveFrame, liveAspect, liveText, liveThinking, posX, posY, nodeWidth, nodeHeight
+    required property var source // the node's row (FugueCanvas.qml's Instantiator): liveFrame, liveAspect, liveText, liveStage, runState, posX, posY, nodeWidth, nodeHeight
     required property CanvasLook look
     signal gone
 
     readonly property string liveFrame: source.liveFrame
     readonly property string liveText: source.liveText
-    readonly property bool liveThinking: source.liveThinking
+    readonly property string liveStage: source.liveStage
     property string frame
     property string words
+    property string stage // what is said while there are no words: "thinking", "writing"
     property real aspect: 1
     onLiveFrameChanged: {
         if (liveFrame !== "") {
@@ -28,11 +29,16 @@ Item {
     }
     // A model that thinks has nothing to show yet but that.
     onLiveTextChanged: takeWords()
-    onLiveThinkingChanged: takeWords()
+    onLiveStageChanged: takeWords()
     function takeWords() {
-        if (liveText === "" && !liveThinking)
+        if (liveText === "" && liveStage === "") {
+            // The node has ended: its last words are kept while they fade. It runs: they were taken back, and go at once.
+            if (source.runState === "running")
+                words = stage = ""
             return
-        words = liveThinking ? "" : liveText
+        }
+        words = liveStage !== "" ? "" : liveText
+        stage = liveStage
         frame = ""
         aspect = 0.5
     }
@@ -47,7 +53,7 @@ Item {
     onActiveChanged: if (!active && opacity === 0) gone()
     onOpacityChanged: if (!active && opacity === 0) gone()
 
-    readonly property bool active: liveFrame !== "" || liveText !== "" || liveThinking
+    readonly property bool active: liveFrame !== "" || liveText !== "" || liveStage !== ""
     readonly property real gap: Math.round(look.unit)
     // The card's rule for a picture: 0.5 to 1 of its width.
     x: source.posX
@@ -80,7 +86,7 @@ Item {
     Text {
         anchors.centerIn: parent
         visible: live.frame === "" && live.words === ""
-        text: qsTr("Thinking…")
+        text: live.stage === "thinking" ? qsTr("Thinking…") : live.stage === "writing" ? qsTr("Writing…") : ""
         textFormat: Text.PlainText
         color: live.look.label
         font.pixelSize: live.look.labelSize

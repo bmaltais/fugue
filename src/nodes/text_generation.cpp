@@ -7,9 +7,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QJsonArray>
-#include <QMutex>
 #include <QRegularExpression>
-#include <QSet>
 
 #include <algorithm>
 
@@ -44,51 +42,42 @@ QString withoutReasoning(QString text) {
     return text.trimmed();
 }
 
-// A model whose thinking opens in its chat template, so its answer holds only the closing tag: nothing tells its thinking from an
-// answer until that tag comes. Known by its name, or by an answer of it that did so unasked while this Fugue runs.
-class ImplicitThinkers {
-public:
-    bool has(const QString &model) {
-        static const QRegularExpression named(QStringLiteral("(?:^|[^a-z])(?:r1|qwq|think|thinking|reasoner|reasoning)(?:[^a-z]|$)"),
-                                              QRegularExpression::CaseInsensitiveOption);
-        if (named.match(model).hasMatch())
-            return true;
-        const QMutexLocker lock(&m_mutex);
-        return m_seen.contains(model);
-    }
-    void add(const QString &model) {
-        const QMutexLocker lock(&m_mutex);
-        m_seen.insert(model);
-    }
+const QLatin1String kOpen("<think>"), kClose("</think>");
 
-private:
-    QMutex m_mutex;
-    QSet<QString> m_seen;
-};
+// A closing tag with no opening before it: the chat template wrote the opening, so what is ahead of it is thinking (or the answer quotes
+// the tag, which nothing tells apart).
+bool closesUnopened(const QString &text) {
+    const qsizetype close = text.indexOf(kClose);
+    return close >= 0 && !QStringView(text).first(close).contains(kOpen);
+}
 
-ImplicitThinkers &implicitThinkers() {
-    static ImplicitThinkers thinkers;
-    return thinkers;
+// A name that says the model thinks: a hint to hold its answers back, until two in a row (not one) had no thinking in them.
+bool namedForThinking(const QString &model) {
+    static const QRegularExpression named(QStringLiteral("(?:^|[^a-z])(?:r1|qwq|think|thinking|reasoner|reasoning)(?:[^a-z]|$)"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    return named.match(model).hasMatch();
 }
 
 // What may be shown of an answer still being written: never a word of the model's thinking, also when a tag of it is cut in two.
-// `hold`: the thinking may be in the text with no opening tag, so nothing shows before its end.
-ProviderKernel::Writing shownSoFar(const QString &raw, bool hold) {
-    const QLatin1String open("<think>"), close("</think>");
-    if (hold && !raw.contains(close))
-        return {{}, !raw.trimmed().isEmpty()};
+// `hold`: the thinking may be in the text with no opening tag, so nothing shows before its end; `stage` then says so.
+ProviderKernel::Writing shownSoFar(const QString &raw, bool hold, const QString &stage) {
+    const QStringView start = QStringView(raw).trimmed();
+    if (start.isEmpty())
+        return {};
+    if (hold && !start.startsWith(kOpen) && !raw.contains(kClose))
+        return {{}, stage};
     QString shown = withoutReasoning(raw);
     if (shown.isEmpty())
-        return {{}, raw.trimmed().startsWith(open)};
-    if (shown.size() < open.size() && open.startsWith(shown))
+        return {{}, start.startsWith(kOpen) ? QStringLiteral("thinking") : QString()};
+    if (shown.size() < kOpen.size() && kOpen.startsWith(shown))
         return {}; // it may become the opening tag
-    for (qsizetype n = std::min<qsizetype>(close.size() - 1, shown.size()); n > 0; --n)
-        if (QStringView(shown).endsWith(close.first(n))) { // it may become the closing one
+    for (qsizetype n = std::min<qsizetype>(kClose.size() - 1, shown.size()); n > 0; --n)
+        if (QStringView(shown).endsWith(kClose.first(n))) { // it may become the closing one
             shown.chop(n);
             shown = shown.trimmed();
             break;
         }
-    return {shown, false};
+    return {shown, {}};
 }
 
 // A leading label of a prompt: "Enhanced prompt:", "Here is the prompt:".
@@ -99,9 +88,14 @@ const QRegularExpression &promptLabel() {
     return label;
 }
 
-// Whether the start of an answer may still turn into such a label, or the label go on.
-bool mayBeLabel(const QString &text) {
-    return promptLabel().match(text, 0, QRegularExpression::PartialPreferFirstMatch).hasPartialMatch();
+// The answer so far with no leading label, and nothing while its start may still turn into one. Only the start is looked at: a label is
+// short, and the pattern backtracks for long over a flood of blanks.
+QString withoutLabelSoFar(const QString &text) {
+    constexpr qsizetype kStart = 200;
+    const QString start = text.left(kStart);
+    if (text.size() < kStart && promptLabel().match(start, 0, QRegularExpression::PartialPreferFirstMatch).hasPartialMatch())
+        return {};
+    return text.mid(promptLabel().match(start).capturedLength());
 }
 
 // Enhance Prompt's answer as a bare prompt: no leading label, no code fence, no quotes around the whole.
@@ -234,23 +228,31 @@ public:
                       {QStringLiteral("model"), Value(model.isEmpty() ? selection.model.handle : model)}};
     }
 
-    std::optional<Writing> writing(const JobRequest &request, const JobStatus &status) const override {
-        const QString model = request.model.value(QStringLiteral("name")).toString();
-        const bool asked = request.params.value(QStringLiteral("thinking")).toBool();
-        // The close of a thinking with no opening that nobody asked for: the next answer of this model is held back until its own.
-        if (const qsizetype close = status.text.indexOf(QLatin1String("</think>"));
-            !asked && close >= 0 && !QStringView(status.text).first(close).contains(QLatin1String("<think>")))
-            implicitThinkers().add(model);
+    std::optional<Writing> writing(const JobRequest &request, const JobStatus &status, const QList<double> &seen) const override {
         if (status.text.isEmpty())
-            return Writing{{}, status.stage == QLatin1String("thinking")};
-        Writing shown = shownSoFar(status.text, !status.reasoned && (asked || implicitThinkers().has(model)));
-        if (m_enhance) {
-            if (mayBeLabel(shown.text))
-                shown.text.clear();
-            else
-                shown.text.remove(promptLabel());
-        }
+            return Writing{{}, status.stage == QLatin1String("thinking") ? status.stage : QString()};
+        // Shown as it comes once the model's last answer here had no unmarked thinking (the last two, when its name says it thinks).
+        const bool named = namedForThinking(request.model.value(QStringLiteral("name")).toString());
+        const qsizetype needed = named ? 2 : 1;
+        const bool plain = seen.size() >= needed && std::all_of(seen.cend() - needed, seen.cend(), [](double thought) { return thought == 0; });
+        const bool thinks = !seen.isEmpty() && seen.last() != 0;
+        Writing shown = shownSoFar(status.text, !status.reasoned && !plain, thinks || named ? QStringLiteral("thinking") : QStringLiteral("writing"));
+        if (m_enhance)
+            shown.text = withoutLabelSoFar(shown.text);
         return shown;
+    }
+
+    // Thinking that came apart, or in tags of its own, tells nothing: that needs no holding. Nor does an answer cut off at its longest with no
+    // tag in it: that may be thinking that never ended.
+    std::optional<bool> thoughtUnmarked(const JobResult &result) const override {
+        const QString raw = result.outputs.value(QStringLiteral("text")).toString();
+        if (result.stats.value(QStringLiteral("reasoned")).toBool() || QStringView(raw).trimmed().isEmpty() || QStringView(raw).trimmed().startsWith(kOpen))
+            return std::nullopt;
+        if (closesUnopened(raw))
+            return true;
+        if (result.stats.value(QStringLiteral("cut")).toBool())
+            return std::nullopt;
+        return false;
     }
 
 private:

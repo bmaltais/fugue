@@ -48,13 +48,16 @@ public:
     Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &result) override {
         return Values{{"text", result.outputs.value("text").toString().toUpper()}};
     }
-    std::optional<Writing> writing(const JobRequest &, const JobStatus &status) const override {
+    std::optional<Writing> writing(const JobRequest &, const JobStatus &status, const QList<double> &seenBefore) const override {
         ++asked;
-        if (status.text == QLatin1String("wait"))
-            return Writing{{}, true};
-        return Writing{status.text.toUpper(), false};
+        seen = seenBefore;
+        if (status.text.startsWith(QLatin1String("wait")) && !status.text.startsWith(QLatin1String("waited")))
+            return Writing{{}, QStringLiteral("thinking")};
+        return Writing{status.text.toUpper(), {}};
     }
+    std::optional<bool> thoughtUnmarked(const JobResult &result) const override { return result.outputs.value("text").toString().contains("</think>"); }
     mutable std::atomic<int> asked{0};
+    mutable QList<double> seen;
 };
 
 struct Bench {
@@ -166,6 +169,35 @@ private slots:
         QCOMPARE(told.stats().value("tokens_per_second").toDouble(), 40.5);
     }
 
+    // Data that cannot be read may have been words of the answer: the job fails, whatever comes after. What servers send between the words
+    // says nothing, and an event's data may be on several lines.
+    void anUnreadableChunkIsNoShortAnswer() {
+        for (const QByteArray &hole : {QByteArray("data: {\"choices\":[{\"del\n\n"), QByteArray("data: \"just words\"\n\n"), QByteArray("data: {\"a\":\"\xff\"}\n\n"),
+                                       QByteArray("data: {broken}\n")}) {
+            ChatStream stream;
+            const bool fine = stream.feed(chunk("A red ") + hole + chunk("fox") + kEnd, true);
+            QVERIFY2(!fine && !stream.error.isEmpty(), hole.constData());
+        }
+        ChatStream ended;
+        QVERIFY(!ended.feed(chunk("A red") + "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"error\"}]}\n\ndata: [DONE]\n\n", true));
+        ChatStream whole;
+        QVERIFY(!whole.takeWhole({{"choices", QJsonArray{QJsonObject{{"message", QJsonObject{{"content", "A red"}}}, {"finish_reason", "error"}}}}}));
+    }
+
+    void whatServersSendBetweenTheWordsIsFine() {
+        ChatStream stream;
+        QVERIFY(stream.feed("\xef\xbb\xbf: OPENROUTER PROCESSING\n\nretry: 3000\nevent: ping\ndata:\n\n:\r\n\r\nid: 7\nevent: message\n" + chunk("A red ") +
+                            "data: {\"choices\":[{\"delta\":\ndata: {\"content\":\"fox\"}}]}\n\n" // one event's data on two lines
+                            "data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\" in\"},\"finish_reason\":null}]}\n" // no empty line after it
+                            "data: {\"choices\":[{\"delta\":{\"content\":\" snow\"}}]}\n\n: keep-alive\n\n" + kEnd + "data: after the end\n\n", true));
+        QCOMPARE(stream.text, QStringLiteral("A red fox in snow"));
+        QVERIFY(stream.finished);
+        QVERIFY(!stream.cut);
+        ChatStream cut;
+        QVERIFY(cut.feed("data: {\"choices\":[{\"delta\":{\"content\":\"A\"},\"finish_reason\":\"length\"}]}\n\n", true));
+        QVERIFY(cut.stats().value("cut").toBool());
+    }
+
     // --- the run ---
 
     void theAnswerGrowsInTheEventsAndOnlyTheWholeIsKept() {
@@ -177,6 +209,7 @@ private slots:
         QTRY_COMPARE(bench.shown(), QStringLiteral("A RED FOX"));
         QCOMPARE(bench.said.last().value("text").toString(), QStringLiteral("FOX")); // what came since, not the whole again
         QVERIFY(QFile::exists(bench.folder->livePath()));
+        QCOMPARE(QFile::permissions(bench.folder->livePath()) & (QFile::ReadGroup | QFile::ReadOther | QFile::WriteGroup | QFile::WriteOther), QFile::Permissions());
         qint64 offset = 0;
         QCOMPARE(bench.folder->live(&offset).size(), bench.said.size());
         QVERIFY(bench.folder->live(&offset).isEmpty()); // read once
@@ -263,6 +296,19 @@ private slots:
         for (const QJsonObject &event : bench.folder->events())
             progress += event.value("event") == QLatin1String("node.progress");
         QVERIFY2(progress <= 3, qPrintable(QString::number(progress)));
+        // While nothing may be shown, the look at it is paced as well.
+        Bench hidden;
+        hidden.start();
+        clock.restart();
+        const int before = hidden.kernel->asked;
+        for (int i = 0; i < 200; ++i) {
+            hidden.server.push(chunk("wait "));
+            QTest::qWait(1);
+        }
+        QTRY_COMPARE(hidden.texts.of("g").stage, QStringLiteral("thinking"));
+        QVERIFY2(hidden.kernel->asked - before <= 2 + clock.elapsed() / 100, qPrintable(QStringLiteral("%1 looks in %2 ms").arg(hidden.kernel->asked - before).arg(clock.elapsed())));
+        hidden.run->cancel();
+        QTRY_VERIFY(hidden.run->isFinished());
         // Idle: nothing more is asked of the kernel.
         const int asked = bench.kernel->asked;
         QTest::qWait(250);
@@ -275,13 +321,40 @@ private slots:
         Bench bench;
         bench.start();
         bench.server.push(chunk("wait"));
-        QTRY_VERIFY(bench.texts.of("g").thinking);
+        QTRY_COMPARE(bench.texts.of("g").stage, QStringLiteral("thinking"));
         QVERIFY(bench.shown().isEmpty());
         bench.server.push(chunk("ed"));
         QTRY_COMPARE(bench.shown(), QStringLiteral("WAITED"));
-        QVERIFY(!bench.texts.of("g").thinking);
+        QCOMPARE(bench.texts.of("g").stage, QString());
         bench.run->cancel();
         QTRY_VERIFY(bench.run->isFinished());
+    }
+
+    // What an answer was like is kept with the run statistics, per place, model and thinking flag, and is there for the next one; a file that
+    // cannot be read is nothing known.
+    void whatAnAnswerWasLikeIsKeptForTheNext() {
+        Bench bench;
+        RunTimes store(bench.world.dir.filePath("run_times.json"));
+        RunEnvironment environment = bench.world.environment();
+        environment.times = &store;
+        int seed = 0;
+        const auto answer = [&](const QString &words) {
+            bench.server.on("POST", "/v1/chat/completions", [words](const HttpRequest &) { return HttpResponse{200, chunk(words) + kEnd, "text/event-stream"}; });
+            return runGraph(bench.graph(QStringLiteral(", 'max_tokens': %1").arg(++seed)), bench.world.folder(), environment).status;
+        };
+        const QString key = textThinkingKey("My endpoint", "qwen", false);
+        QCOMPARE(answer("A fox"), RunStatus::Ok);
+        QCOMPARE(store.kept(key), QList<double>{0});
+        QCOMPARE(answer("hm</think>A fox"), RunStatus::Ok);
+        QCOMPARE(RunTimes(bench.world.dir.filePath("run_times.json")).kept(key), (QList<double>{0, 1})); // another process reads it
+        QCOMPARE(answer("A fox"), RunStatus::Ok);
+        QCOMPARE(store.kept(key), (QList<double>{0, 1, 0}));
+        QVERIFY(store.kept(textThinkingKey("My endpoint", "qwen", true)).isEmpty());
+        QFile file(bench.world.dir.filePath("run_times.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("[1, 2");
+        file.close();
+        QVERIFY(store.kept(key).isEmpty());
     }
 
     // A text node that never ran on this model is expected to write what its type writes, at the model's speed there.
@@ -304,6 +377,9 @@ private slots:
         };
         QCOMPARE(estimated(", 'max_tokens': 4000", "a.json"), 10.0);
         QCOMPARE(estimated(", 'max_tokens': 80", "b.json"), 2.0); // it writes no more than it may
+        // A cached node says what its work took, which is never a guess.
+        QCOMPARE(checkGraph(bench.graph(), environment).states.value("g"), NodeState::Cached);
+        QCOMPARE(estimated({}, "c.json"), -1.0);
     }
 
     // --- the faces ---

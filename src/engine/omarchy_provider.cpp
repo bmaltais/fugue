@@ -825,8 +825,10 @@ void OmarchyProvider::finishChat(const QString &id) {
         return change(id, status);
     }
     // A server that ignored `stream` answers in one JSON object.
-    if (!streamed)
-        job->reader.text = firstObject(answer.value("choices").toArray()).value("message").toObject().value("content").toString();
+    if (!streamed && !job->reader.takeWhole(answer)) {
+        status.error = jobError(QStringLiteral("%1 failed the job: %2").arg(server.recipe, job->reader.error), true);
+        return change(id, status);
+    }
 
     QJsonObject used{{"model", job->model}};
     if (!server.runtime.isEmpty())

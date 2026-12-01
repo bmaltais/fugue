@@ -10,76 +10,89 @@ void RunText::read() { m_read += m_folder.live(&m_offset); }
 
 bool RunText::event(const QJsonObject &event) {
     const QString kind = event.value("event").toString(), node = event.value("node").toString();
-    const bool running = kind == QLatin1String("node.running");
-    if (running) // (again, after a retry)
-        m_texts.remove(node);
-    if (running || !m_texts.contains(node)) {
-        // Another node's line is printed on a line of its own; only the run's end closes the words of a node that never ended.
-        if (kind == QLatin1String("run.done"))
+    // A line of its own for what stdout shows on the same screen, and after the last words.
+    const auto finish = [&] {
+        if (m_terminal && !m_context.json)
             endLine();
-        else if (m_terminal && !m_context.json)
-            endLine();
-        if (running)
-            m_texts.insert(node, {});
         return true;
+    };
+    if (kind == QLatin1String("node.running")) { // (again, after a retry)
+        m_nodes.insert(node, Node{{}, {}, event.value("time").toString()});
+        return finish();
     }
-    const bool item = kind == QLatin1String("node.item");
-    if (kind == QLatin1String("node.done") || (item && event.value("item").toInt(-2) == m_texts.value(node).item)) {
+    if (kind == QLatin1String("run.done"))
+        endLine();
+    const auto found = m_nodes.find(node);
+    if (found == m_nodes.end())
+        return finish();
+    const bool done = kind == QLatin1String("node.done"), item = kind == QLatin1String("node.item");
+    const bool over = done || kind == QLatin1String("node.cached") || kind == QLatin1String("node.error") ||
+                      kind == QLatin1String("node.skipped") || kind == QLatin1String("node.waiting");
+    if (item)
+        found->ended.insert(event.value("item").toInt(-1));
+    const LiveText shown = found->text;
+    // What is missing of the answer that was being shown: of the node, or of the item that ended.
+    if (!shown.isEmpty() && ((done && shown.item < 0) || (item && event.value("item").toInt(-1) == shown.item))) {
         const QString answer = event.value("outputs").toObject().value("text").toString();
-        const LiveText shown = m_texts.value(node);
-        if (!shown.isEmpty() && !answer.isEmpty() && shown.text != answer) {
+        if (!answer.isEmpty() && shown.text != answer) {
             const bool more = answer.startsWith(shown.text);
-            QJsonObject last{{"event", "node.text"}, {"node", node}, {"text", more ? answer.mid(shown.text.size()) : answer}, {"run", m_folder.id()},
-                             {"time", event.value("time")}};
+            QJsonObject last{{"event", "node.text"}, {"node", node}, {"text", more ? answer.mid(shown.text.size()) : answer},
+                             {"run", m_folder.id()}, {"time", event.value("time")}};
             if (!more)
                 last.insert("reset", true);
             if (shown.item >= 0)
                 last.insert("item", shown.item);
             say(last);
         }
-        m_texts[node] = {};
+        m_nodes[node].text = {};
+        endLine();
     }
-    const bool over = kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.error") ||
-                      kind == QLatin1String("node.skipped") || kind == QLatin1String("node.waiting");
-    if (over)
-        m_texts.remove(node);
-    if (over || item)
+    if (over) {
+        m_nodes.remove(node);
         endLine();
-    if (kind == QLatin1String("node.progress") && m_terminal && !m_context.json && !m_texts.value(node).isEmpty())
+    } else if (kind == QLatin1String("node.progress") && m_terminal && !m_context.json && !shown.isEmpty()) {
         return false;
-    if (m_terminal && !m_context.json)
-        endLine();
-    return true;
+    }
+    return finish();
 }
 
 void RunText::show() {
-    // Only of a node that runs as far as the printed events go: what came after its end is not its answer's.
-    for (const QJsonObject &text : std::exchange(m_read, {}))
-        if (m_texts.contains(text.value("node").toString()))
-            say(text);
+    // Only of a node that runs as far as the printed events go, and of an item of it that has not ended: the rest came before an end that has
+    // been printed, with the whole answer. A line from before the node's start is of an attempt that ended.
+    for (const QJsonObject &text : std::exchange(m_read, {})) {
+        const auto found = m_nodes.constFind(text.value("node").toString());
+        if (found == m_nodes.cend() || text.value("time").toString() < found->since)
+            continue;
+        if (text.contains("item") && found->ended.contains(text.value("item").toInt()))
+            continue;
+        say(text);
+    }
 }
 
-void RunText::say(const QJsonObject &text) {
-    const QString node = text.value("node").toString();
-    LiveText &live = m_texts[node];
-    const bool wasThinking = live.thinking, restarts = text.value("reset").toBool() && !live.text.isEmpty();
-    live.take(text);
+void RunText::say(const QJsonObject &given) {
+    const QString node = given.value("node").toString();
+    LiveText &live = m_nodes[node].text;
+    const QString was = live.stage;
+    const bool restarts = given.value("reset").toBool() && !live.text.isEmpty();
+    live.take(given);
     if (m_context.json) {
         if (m_context.line)
-            m_context.line(terminalSafe(compactJson(text)));
+            m_context.line(terminalSafe(compactJson(given)));
         return;
     }
     if (!m_context.words)
         return;
-    const QString words = text.value("text").toString();
-    if (m_speaker != node || restarts) {
+    const QString words = given.value("text").toString();
+    const QString who = live.item >= 0 ? QStringLiteral("%1 #%2").arg(node).arg(live.item + 1) : node;
+    if (m_speaker != who || restarts) {
         endLine();
-        if (!words.isEmpty() || live.thinking)
-            m_context.words(QStringLiteral("[%1]\n").arg(node));
-        m_speaker = node;
+        if (words.isEmpty() && live.stage.isEmpty())
+            return;
+        m_context.words(QStringLiteral("[%1]\n").arg(who));
+        m_speaker = who;
     }
-    if (live.thinking && !wasThinking)
-        m_context.words(QStringLiteral("(thinking…)\n"));
+    if (!live.stage.isEmpty() && live.stage != was)
+        m_context.words(live.stage == QLatin1String("thinking") ? QStringLiteral("(thinking…)\n") : QStringLiteral("(writing…)\n"));
     if (words.isEmpty())
         return;
     m_context.words(words);

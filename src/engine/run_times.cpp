@@ -80,13 +80,18 @@ void RunTimes::recordAll(const QList<QPair<QString, double>> &samples) {
     m_readSize = info.exists() ? info.size() : -1;
 }
 
-std::optional<double> RunTimes::expected(const QString &key) const {
+QList<double> RunTimes::kept(const QString &key) const {
     const QMutexLocker lock(&m_mutex);
     const QJsonArray found = read().value(QStringLiteral("keys")).toObject().value(key).toObject().value(QStringLiteral("seconds")).toArray();
     QList<double> times;
     for (const QJsonValue &value : found)
         if (value.isDouble() && value.toDouble() >= 0)
             times << value.toDouble();
+    return times;
+}
+
+std::optional<double> RunTimes::expected(const QString &key) const {
+    QList<double> times = kept(key);
     if (times.isEmpty())
         return std::nullopt;
     std::sort(times.begin(), times.end());
@@ -192,6 +197,9 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
 }
 
 QString textRateKey(const QString &place, const QString &model) { return QStringList{QStringLiteral("text.rate"), place, model}.join(QLatin1Char('|')); }
+QString textThinkingKey(const QString &place, const QString &model, bool thinking) {
+    return QStringList{QStringLiteral("text.thinking"), place, model, thinking ? QStringLiteral("on") : QStringLiteral("off")}.join(QLatin1Char('|'));
+}
 QString textTokensKey(const QString &type) { return QStringLiteral("text.tokens|") + type; }
 
 namespace {
@@ -304,7 +312,7 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         if (state == NodeState::Cached) {
             ++estimate.cached;
             // What its result took to make, by the runs of the same work: its footer says it in a new session too (#758).
-            if (const std::optional<double> took = expectedOf(graph, path, registry, check.routes.value(path), times))
+            if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance)))
                 estimate.perNode.insert(path, *took * total.value(path).value_or(1)); // per item, times its items, as a stale node's
         }
         if (state != NodeState::Stale)

@@ -683,7 +683,8 @@ void HttpProvider::finishChat(const QString &id) {
         const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
         if (!document.isObject())
             return fail(id, badJson());
-        job->reader.text = firstObject(document.object().value("choices").toArray()).value("message").toObject().value("content").toString();
+        if (!job->reader.takeWhole(document.object()))
+            return fail(id, jobError(QStringLiteral("%1 failed the job: %2").arg(m_instance.name, clean(job->reader.error)), true));
     }
     QJsonObject used{{"model", job->model}, {"engine", QStringLiteral("openai@") + host()}};
     if (job->request.params.contains("seed"))

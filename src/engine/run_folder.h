@@ -109,7 +109,8 @@ public:
     QList<QJsonObject> events() const;
 
     // The events that are only for who looks on while the run goes (9.4 `node.text`): in a file of their own, `live.jsonl`, which
-    // stops growing at kMaxLive and is removed when the run ends, so no part of an answer is kept beside the answer. appendLive adds
+    // stops growing at kMaxLive, only this user reads and is removed when the run ends (a killed process's: cli::sweepLive), so no part of an
+    // answer is kept beside the answer. appendLive adds
     // one; live() gives the whole ones from `*offset` on (0 at first) and moves it. Safe to call from several threads.
     bool appendLive(const QJsonObject &event) const;
     QList<QJsonObject> live(qint64 *offset) const;

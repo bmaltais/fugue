@@ -1103,7 +1103,7 @@ QVariantList AppView::itemsOf(const QJsonObject &event) {
 }
 
 namespace {
-constexpr qsizetype maxShownText = 100000; // of a text result, on the stage: a bound on what is laid out, not on the result
+constexpr qsizetype maxShownText = 100000; // of a text result, on the stage: a bound on what is laid out; the copy button has it whole
 }
 
 void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list, const QJsonObject &event) {
@@ -1152,7 +1152,12 @@ void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list
             QJsonValue value = values.value(values.contains("text") ? "text" : "value");
             if (!value.isString() && !value.isDouble() && !values.isEmpty())
                 value = values.begin().value();
-            result.insert("text", value.isString() ? value.toString().left(maxShownText) : value.isDouble() ? QString::number(value.toDouble()) : QString());
+            QString words = value.isString() ? value.toString() : value.isDouble() ? QString::number(value.toDouble()) : QString();
+            if (words.size() > maxShownText) {
+                result.insert("whole", words);
+                words.truncate(words.at(maxShownText - 1).isHighSurrogate() ? maxShownText - 1 : maxShownText); // never half a character
+            }
+            result.insert("text", words);
         }
     }
     // A list result (2.7, 12.7): every item, in order, each as a result of its own; the result itself stands for the first, so a

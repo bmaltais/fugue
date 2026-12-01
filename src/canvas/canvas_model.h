@@ -139,7 +139,7 @@ public:
         LiveFrame,     // a running node's live frame, drawn over the canvas beside the card (never in it, #297), else empty
         LiveAspect,    // its height / width
         LiveText,      // the end of the answer a running text node is writing, drawn there too (#837), else empty
-        LiveThinking,  // its model thinks: there is nothing of the answer yet
+        LiveStage,     // "thinking" or "writing" while there is nothing of it to show, else empty
         Compare,       // a Compare Images node's result: {a, b, difference, composite: {url, source, width, height}, labelA, labelB}, else empty
         CompareView,   // its viewer's state (compareView), session only
         Media,         // a video or sound result's player: {type, url, label, width, height, duration, file}, else empty
@@ -595,7 +595,7 @@ public:
     // Only a running node's progress (0 to 1): one role, no layout, for a run's frequent updates.
     void setRunProgress(const QString &node, qreal progress);
     // The end of the answer a running text node is writing (NodeList::LiveText): nothing else of the card changes, and its layout never does.
-    void setLiveText(const QString &node, const QString &text, bool thinking);
+    void setLiveText(const QString &node, const QString &text, const QString &stage);
     // The node's title as the canvas shows it; empty when there is no such node.
     Q_INVOKABLE QString nodeTitle(const QString &node) const;
     // The node as a sentence names it (#228): its title, with its id after it only when another node shown has the same
@@ -1031,7 +1031,7 @@ private:
         QString liveFrame;
         qreal liveAspect = 1;
         QString liveText;
-        bool liveThinking = false;
+        QString liveStage;
         QVariantMap compare;
         QVariantMap media;
         QVariantMap viewport; // a 3D view (spec 14.6): {points: the last cloud's file, overlay: the photo's picture url}

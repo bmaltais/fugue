@@ -752,15 +752,19 @@ private slots:
         const qreal bare = r.role("top", NodeList::Height).toReal();
         event("node.text", "top", {{"text", "<b>Once</b> upon "}});
         event("node.text", "hid", {{"text", "hidden"}});
-        event("node.text", "grp/inner", {{"text", ""}, {"thinking", true}});
+        event("node.text", "grp/inner", {{"text", ""}, {"stage", "thinking"}});
         QTRY_COMPARE(overlays(r.app.window->contentItem()), 2); // top and grp, not hid
         QCOMPARE(r.role("top", NodeList::LiveText).toString(), QStringLiteral("<b>Once</b> upon "));
-        QVERIFY(r.role("grp", NodeList::LiveThinking).toBool());
+        QCOMPARE(r.role("grp", NodeList::LiveStage).toString(), QStringLiteral("thinking"));
         QCOMPARE(r.role("hid", NodeList::LiveText).toString(), QString());
         QCOMPARE(r.role("top", NodeList::Height).toReal(), bare);
-        QQuickItem *words = item(r.app.window->contentItem(), "liveWords");
+        QPointer<QQuickItem> words = item(r.app.window->contentItem(), "liveWords");
         QVERIFY(words);
         QCOMPARE(words->property("textFormat").toInt(), 0); // Text.PlainText: a model's markup is its words
+        // Words that are taken back go from the screen at once, with nothing to say in their place yet.
+        event("node.text", "top", {{"text", ""}, {"reset", true}});
+        QTRY_COMPARE(r.role("top", NodeList::LiveText).toString(), QString());
+        QVERIFY(!words || words->property("text").toString().isEmpty()); // (it may have faded out by now)
         for (int i = 0; i < 200; ++i)
             event("node.text", "top", {{"text", "a time there was a fox. "}});
         QTRY_VERIFY(r.role("top", NodeList::LiveText).toString().endsWith("fox. "));

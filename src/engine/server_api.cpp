@@ -256,70 +256,129 @@ QByteArray multipartBody(const QList<FormPart> &parts, QByteArray *boundary) {
     return body + "--" + *boundary + "--\r\n";
 }
 
+bool ChatStream::fail(const QString &why) {
+    error = why;
+    return false;
+}
+
+// One line of the stream (server-sent events). An event's data may be several `data:` lines; most servers send one, and some no empty
+// line after it, so an event is read as soon as its data is a whole JSON object. Comments (`: keep-alive`), the other fields
+// (`event:`, `id:`, `retry:`) and empty data say nothing.
+bool ChatStream::line(const QByteArray &line) {
+    if (line.isEmpty()) {
+        if (m_data.isEmpty())
+            return true;
+        m_data.clear();
+        m_dataLines = 0;
+        // Words of the answer may have been in it: what is left is no answer.
+        return finished || fail(QStringLiteral("it sent something Fugue cannot read in the middle of its answer."));
+    }
+    if (!line.startsWith("data:"))
+        return true;
+    const QByteArray data = line.mid(5).trimmed();
+    if (data.isEmpty())
+        return true;
+    if (data == "[DONE]") {
+        if (!m_data.isEmpty() && !finished)
+            return fail(QStringLiteral("it sent something Fugue cannot read in the middle of its answer."));
+        m_data.clear();
+        m_dataLines = 0;
+        finished = true;
+        return true;
+    }
+    if (!m_data.isEmpty())
+        m_data += '\n';
+    m_data += data;
+    // (Several lines are few and short: each is another try at reading them all.)
+    if (++m_dataLines > 1 && (m_dataLines > 256 || m_data.size() > (1 << 20)))
+        return fail(QStringLiteral("it sent more in one piece than Fugue reads."));
+    const QJsonDocument document = QJsonDocument::fromJson(m_data);
+    if (!document.isObject())
+        return true; // the rest is on the next line, or never comes
+    m_data.clear();
+    m_dataLines = 0;
+    return chunk(document.object());
+}
+
+bool ChatStream::ending(const QJsonObject &choice) {
+    const QString reason = choice.value("finish_reason").toString();
+    if (reason == QLatin1String("error"))
+        return fail(QStringLiteral("it ended its answer with an error."));
+    if (!reason.isEmpty())
+        finished = true;
+    cut = cut || reason == QLatin1String("length");
+    return true;
+}
+
+bool ChatStream::chunk(const QJsonObject &chunk) {
+    if (const QJsonValue told = chunk.value("error"); !told.isUndefined() && !told.isNull())
+        return fail(serverMessage(chunk));
+    // The server's own numbers, which come with the last chunk: OpenAI's `usage` (when the server sends it unasked) and
+    // llama.cpp's `timings`.
+    const double told = chunk.value("usage").toObject().value("completion_tokens").toDouble();
+    const QJsonObject timings = chunk.value("timings").toObject();
+    if (told > 0)
+        m_tokens = told;
+    else if (timings.value("predicted_n").toDouble() > 0)
+        m_tokens = timings.value("predicted_n").toDouble();
+    if (timings.value("predicted_per_second").toDouble() > 0)
+        m_rate = timings.value("predicted_per_second").toDouble();
+    const QJsonObject choice = firstObject(chunk.value("choices").toArray());
+    const QJsonObject delta = choice.value("delta").toObject();
+    const QString content = delta.value("content").toString();
+    // llama.cpp, tensorfold and vLLM say `reasoning_content`; OpenRouter, Ollama and newer vLLM `reasoning`.
+    const bool thought = !delta.value("reasoning_content").toString().isEmpty() || !delta.value("reasoning").toString().isEmpty();
+    reasoned = reasoned || thought;
+    if (!content.isEmpty() || thought) {
+        if (m_pieces++ == 0)
+            m_writing.start();
+        m_wroteMs = m_writing.elapsed();
+    }
+    if (!content.isEmpty()) {
+        text += content;
+        ++chunks;
+        stage = QStringLiteral("writing");
+    } else if (thought && text.isEmpty()) {
+        stage = QStringLiteral("thinking");
+    }
+    return ending(choice);
+}
+
 bool ChatStream::feed(const QByteArray &bytes, bool atEnd) {
     m_bytes += bytes.size();
     m_unread += bytes;
     if (atEnd && !m_unread.isEmpty())
         m_unread += '\n';
+    if (!m_begun && m_unread.size() >= 3) {
+        m_begun = true;
+        if (m_unread.startsWith("\xef\xbb\xbf")) // a byte order mark, which a stream may begin with
+            m_unread.remove(0, 3);
+    }
     qsizetype start = 0;
     qsizetype end;
     while ((end = m_unread.indexOf('\n', std::max(start, m_scanned))) >= 0) {
-        const QByteArray line = m_unread.mid(start, end - start).trimmed();
+        const QByteArray whole = m_unread.mid(start, end - start).trimmed();
         start = end + 1;
-        if (line.size() > kMaxLine) {
-            error = QStringLiteral("it sent more in one piece than Fugue reads.");
+        if (whole.size() > kMaxLine)
+            return fail(QStringLiteral("it sent more in one piece than Fugue reads."));
+        if (!line(whole))
             return false;
-        }
-        if (!line.startsWith("data:"))
-            continue;
-        const QByteArray data = line.mid(5).trimmed();
-        if (data == "[DONE]") {
-            finished = true;
-            continue;
-        }
-        const QJsonObject chunk = QJsonDocument::fromJson(data).object();
-        if (chunk.contains("error")) {
-            error = serverMessage(chunk);
-            return false;
-        }
-        // The server's own numbers, which come with the last chunk: OpenAI's `usage` (when the server sends it unasked) and
-        // llama.cpp's `timings`.
-        const double told = chunk.value("usage").toObject().value("completion_tokens").toDouble();
-        const QJsonObject timings = chunk.value("timings").toObject();
-        if (told > 0)
-            m_tokens = told;
-        else if (timings.value("predicted_n").toDouble() > 0)
-            m_tokens = timings.value("predicted_n").toDouble();
-        if (timings.value("predicted_per_second").toDouble() > 0)
-            m_rate = timings.value("predicted_per_second").toDouble();
-        const QJsonObject choice = firstObject(chunk.value("choices").toArray());
-        if (choice.value("finish_reason").isString())
-            finished = true;
-        const QJsonObject delta = choice.value("delta").toObject();
-        const QString content = delta.value("content").toString();
-        // llama.cpp, tensorfold and vLLM say `reasoning_content`; OpenRouter, Ollama and newer vLLM `reasoning`.
-        const bool thought = !delta.value("reasoning_content").toString().isEmpty() || !delta.value("reasoning").toString().isEmpty();
-        reasoned = reasoned || thought;
-        if (!content.isEmpty() || thought) {
-            if (m_pieces++ == 0)
-                m_writing.start();
-            m_wroteMs = m_writing.elapsed();
-        }
-        if (!content.isEmpty()) {
-            text += content;
-            ++chunks;
-            stage = QStringLiteral("writing");
-        } else if (thought && text.isEmpty()) {
-            stage = QStringLiteral("thinking");
-        }
     }
     m_unread.remove(0, start);
     m_scanned = m_unread.size();
-    if (m_unread.size() > kMaxLine || m_bytes > kMaxBytes) {
-        error = QStringLiteral("it sent more than Fugue reads in one answer.");
-        return false;
-    }
+    if (m_unread.size() > kMaxLine || m_bytes > kMaxBytes)
+        return fail(QStringLiteral("it sent more than Fugue reads in one answer."));
     return true;
+}
+
+bool ChatStream::takeWhole(const QJsonObject &answer) {
+    if (const QJsonValue told = answer.value("error"); !told.isUndefined() && !told.isNull())
+        return fail(serverMessage(answer));
+    const QJsonObject choice = firstObject(answer.value("choices").toArray());
+    const QJsonObject message = choice.value("message").toObject();
+    text = message.value("content").toString();
+    reasoned = !message.value("reasoning_content").toString().isEmpty() || !message.value("reasoning").toString().isEmpty();
+    return ending(choice);
 }
 
 void ChatStream::report(JobStatus &status) const {
@@ -334,9 +393,16 @@ void ChatStream::report(JobStatus &status) const {
 QJsonObject ChatStream::stats() const {
     const double tokens = m_tokens > 0 ? m_tokens : m_pieces;
     const double rate = m_rate > 0 ? m_rate : m_wroteMs >= 200 ? (m_pieces - 1) * 1000.0 / m_wroteMs : 0;
-    if (tokens < 8 || rate <= 0 || !std::isfinite(rate))
-        return {};
-    return QJsonObject{{"tokens", tokens}, {"tokens_per_second", rate}};
+    QJsonObject stats;
+    if (reasoned)
+        stats.insert("reasoned", true);
+    if (cut)
+        stats.insert("cut", true);
+    if (tokens >= 8 && rate > 0 && std::isfinite(rate)) {
+        stats.insert("tokens", tokens);
+        stats.insert("tokens_per_second", rate);
+    }
+    return stats;
 }
 
 Result<JobResult> imageJobResult(const QJsonObject &answer, const JobRequest &request, const QJsonObject &model,

@@ -10,6 +10,7 @@
 
 #include "cli/args.h"
 #include "cli/commands.h"
+#include "cli/run_text.h"
 #include "engine/sandbox.h"
 #include "engine/queue.h"
 #include "engine/json.h"
@@ -203,7 +204,7 @@ int run(int argc, char **argv, const Hooks &hooks) {
         QJsonObject envelope = okEnvelope(reply.data);
         if (!reply.errors.isEmpty())
             envelope.insert("warnings", toJson(reply.errors));
-        writeLine(compactJson(envelope));
+        writeLine(terminalSafe(compactJson(envelope)));
     } else if (!reply.text.isEmpty()) {
         writeLine(reply.text.toUtf8());
     }

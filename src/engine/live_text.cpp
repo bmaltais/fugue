@@ -8,7 +8,7 @@ void LiveText::take(const QJsonObject &event) {
     if (event.value(QStringLiteral("reset")).toBool())
         text.clear();
     text += event.value(QStringLiteral("text")).toString().left(kMost - text.size());
-    thinking = event.value(QStringLiteral("thinking")).toBool();
+    stage = event.value(QStringLiteral("stage")).toString();
     item = event.value(QStringLiteral("item")).toInt(-1);
 }
 

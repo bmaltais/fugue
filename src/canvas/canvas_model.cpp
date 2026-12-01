@@ -131,7 +131,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case LiveFrame: return run.liveFrame;
     case LiveAspect: return run.liveAspect;
     case LiveText: return run.liveText;
-    case LiveThinking: return run.liveThinking;
+    case LiveStage: return run.liveStage;
     case Compare: return run.compare;
     case Media: return run.media;
     case Viewport: return run.viewport;
@@ -152,7 +152,7 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Collapsed, "collapsed"}, {Mode, "mode"}, {Selected, "selected"}, {Inputs, "inputs"}, {Outputs, "outputs"},
             {Color, "color"}, {Pinned, "pinned"}, {RunState, "runState"}, {Progress, "progress"},
             {Seconds, "seconds"}, {Error, "error"}, {Warnings, "warnings"}, {Thumbnail, "thumbnail"},
-            {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"}, {LiveText, "liveText"}, {LiveThinking, "liveThinking"},
+            {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"}, {LiveText, "liveText"}, {LiveStage, "liveStage"},
             {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"}, {Viewport, "viewport"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
@@ -2515,7 +2515,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.liveFrame = state.value("liveFrame").toString();
     run.liveAspect = state.value("liveAspect", 1).toReal();
     run.liveText = state.value("liveText").toString();
-    run.liveThinking = state.value("liveThinking").toBool();
+    run.liveStage = state.value("liveStage").toString();
     run.compare = state.value("compare").toMap();
     run.media = state.value("media").toMap();
     run.viewport = state.value("viewport").toMap();
@@ -2534,7 +2534,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
                                 || before.thumbnailAspect != run.thumbnailAspect;
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
-                 NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect, NodeList::LiveText, NodeList::LiveThinking,
+                 NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect, NodeList::LiveText, NodeList::LiveStage,
                  NodeList::Compare, NodeList::Media, NodeList::Viewport, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
@@ -2615,14 +2615,14 @@ void CanvasModel::setRunProgress(const QString &node, qreal progress) {
     emitNodeChanged(r, {NodeList::Progress});
 }
 
-void CanvasModel::setLiveText(const QString &node, const QString &text, bool thinking) {
+void CanvasModel::setLiveText(const QString &node, const QString &text, const QString &stage) {
     const int r = rowOf(node);
     const auto run = m_run.find(node);
-    if (r < 0 || run == m_run.end() || (run->liveText == text && run->liveThinking == thinking))
+    if (r < 0 || run == m_run.end() || (run->liveText == text && run->liveStage == stage))
         return;
     run->liveText = text;
-    run->liveThinking = thinking;
-    emitNodeChanged(r, {NodeList::LiveText, NodeList::LiveThinking});
+    run->liveStage = stage;
+    emitNodeChanged(r, {NodeList::LiveText, NodeList::LiveStage});
 }
 
 QRectF CanvasModel::nodeRect(const QString &node) const {

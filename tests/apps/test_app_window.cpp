@@ -485,7 +485,7 @@ private slots:
             }
         };
         emit rig.service.event("r1", {{"event", "run.started"}});
-        emit rig.service.event("r1", {{"event", "node.text"}, {"node", "encode"}, {"text", ""}, {"thinking", true}});
+        emit rig.service.event("r1", {{"event", "node.text"}, {"node", "encode"}, {"text", ""}, {"stage", "thinking"}});
         QTRY_COMPARE(find(app.window, "appProgressText")->property("text").toString(), QStringLiteral("Thinking…"));
         shot("app-thinking");
         const QString words = QStringLiteral("<b>A red fox</b> crosses the snow at dawn. ");
@@ -505,6 +505,16 @@ private slots:
         QCOMPARE(result->property("text").toString(), words.repeated(80));
         QCOMPARE(result->property("textFormat").toInt(), 0);
         shot("app-text-result");
+        QVERIFY(!find(app.window, "appTextCut"));
+        // A very long one says that it is cut, and has the whole to copy.
+        const QString whole = words.repeated(4000);
+        QVERIFY(app.commands.run("run.start"));
+        emit rig.service.event("r2", {{"event", "node.done"}, {"node", "save"}, {"shown", QJsonObject{{"value", whole}}}});
+        emit rig.service.event("r2", {{"event", "run.done"}, {"status", "ok"}});
+        QTRY_VERIFY(find(app.window, "appTextCut"));
+        QCOMPARE(find(app.window, "appTextCopyWhole")->property("copyText").toString(), whole);
+        QVERIFY(find(app.window, "appTextResult")->y() + find(app.window, "appTextResult")->height() <= find(app.window, "appTextCut")->y());
+        shot("app-text-cut");
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         qDeleteAll(app.engine.rootObjects());
     }

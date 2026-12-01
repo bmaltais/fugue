@@ -12,10 +12,10 @@ namespace fugue {
 
 struct LiveText {
     QString text;
-    bool thinking = false; // the model thinks: there is nothing of it to show yet
+    QString stage;         // "thinking" or "writing": there is nothing of it to show yet, and why; else empty
     int item = -1;         // the item of a mapped node (2.7) that is being written, else -1
 
-    bool isEmpty() const { return text.isEmpty() && !thinking; }
+    bool isEmpty() const { return text.isEmpty() && stage.isEmpty(); }
     void take(const QJsonObject &event);
     // The last `most` characters, from a whole character on: what a small place shows of a long text.
     QString tail(qsizetype most) const;

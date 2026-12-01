@@ -46,6 +46,8 @@ public:
     void record(const QString &key, double seconds) { recordAll({{key, seconds}}); }
     // The median of the last kKept times; nothing when there is none.
     std::optional<double> expected(const QString &key) const;
+    // The numbers kept of a key, the newest last; none when there are none, or the file cannot be read.
+    QList<double> kept(const QString &key) const;
 
     static constexpr int kKept = 5;
     static constexpr int kKeys = 500;
@@ -68,6 +70,9 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
 // numbers, whatever they count), from each finished answer (#837). A text node with no time of its own yet is expected to take the
 // tokens its type writes (at most its Longest answer) at the speed of the model it is routed to.
 QString textRateKey(const QString &place, const QString &model);
+// What the model's answers there were like with thinking asked for or not (#837): 1 for one with unmarked thinking in it, 0 for one with none
+// (ProviderKernel::thoughtUnmarked). What a run may show of the next one while it is written (ProviderKernel::writing).
+QString textThinkingKey(const QString &place, const QString &model, bool thinking);
 QString textTokensKey(const QString &type);
 
 struct RunTimeEstimate {

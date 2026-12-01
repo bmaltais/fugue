@@ -1137,14 +1137,15 @@ FocusScope {
                 required property string liveFrame
                 required property real liveAspect
                 required property string liveText
-                required property bool liveThinking
+                required property string liveStage
+                required property string runState
                 required property real posX
                 required property real posY
                 required property real nodeWidth
                 required property real nodeHeight
                 property var overlay: null
                 function open() {
-                    if ((liveFrame === "" && liveText === "" && !liveThinking) || overlay)
+                    if ((liveFrame === "" && liveText === "" && liveStage === "") || overlay)
                         return
                     overlay = liveFrameComponent.createObject(world, {source: row})
                     overlay.gone.connect(() => {
@@ -1156,7 +1157,7 @@ FocusScope {
                 }
                 onLiveFrameChanged: open()
                 onLiveTextChanged: open()
-                onLiveThinkingChanged: open()
+                onLiveStageChanged: open()
                 Component.onCompleted: open()
                 Component.onDestruction: if (overlay) overlay.destroy()
             }

@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -73,6 +74,19 @@ void endDeadRuns(const Context &context, Lock &lock) {
         const Result<RunFolder> folder = RunFolder::open(context.runsRoot, gone);
         if (folder && !isTerminal(folder->status()))
             folder->finish(RunStatus::Failed, {workerGone()}, utcNow());
+    }
+}
+
+void sweepLive(const Context &context) {
+    {
+        Lock lock(context.lockPath);
+        endDeadRuns(context, lock);
+    }
+    const Queue queue(context.queueDir);
+    for (const QString &id : QDir(context.runsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const Result<RunFolder> folder = RunFolder::open(context.runsRoot, id);
+        if (folder && QFile::exists(folder->livePath()) && !queue.find(id)) // a run that goes is in the queue until it has ended
+            QFile::remove(folder->livePath());
     }
 }
 
@@ -411,6 +425,7 @@ int work(const QString &runId, Context &context) {
     sigaction(SIGTERM, &action, nullptr);
     sigaction(SIGINT, &action, nullptr);
 
+    sweepLive(context);
     const Queue queue(context.queueDir);
     Lock lock(context.lockPath, Queue::crossRootLockFor(context.lockPath));
     queue.setPid(runId, qint64(::getpid()));
