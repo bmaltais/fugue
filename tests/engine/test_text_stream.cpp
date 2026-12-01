@@ -172,7 +172,7 @@ private slots:
     // Data that cannot be read may have been words of the answer: the job fails, whatever comes after. What servers send between the words
     // says nothing, and an event's data may be on several lines.
     void anUnreadableChunkIsNoShortAnswer() {
-        for (const QByteArray &hole : {QByteArray("data: {\"choices\":[{\"del\n\n"), QByteArray("data: \"just words\"\n\n"), QByteArray("data: {\"a\":\"\xff\"}\n\n"),
+        for (const QByteArray &hole : {QByteArray("data: {\"choices\":[{\"del\n\n"), QByteArray("data: {\"a\":\"\xff\"}\n\n"),
                                        QByteArray("data: {broken}\n")}) {
             ChatStream stream;
             const bool fine = stream.feed(chunk("A red ") + hole + chunk("fox") + kEnd, true);
@@ -189,7 +189,7 @@ private slots:
         QVERIFY(stream.feed("\xef\xbb\xbf: OPENROUTER PROCESSING\n\nretry: 3000\nevent: ping\ndata:\n\n:\r\n\r\nid: 7\nevent: message\n" + chunk("A red ") +
                             "data: {\"choices\":[{\"delta\":\ndata: {\"content\":\"fox\"}}]}\n\n" // one event's data on two lines
                             "data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\" in\"},\"finish_reason\":null}]}\n" // no empty line after it
-                            "data: {\"choices\":[{\"delta\":{\"content\":\" snow\"}}]}\n\n: keep-alive\n\n" + kEnd + "data: after the end\n\n", true));
+                            "data: {\"choices\":[{\"delta\":{\"content\":\" snow\"}}]}\n\ndata: ping\n\n: keep-alive\n\ndata: [1]\ndata: \"beat\"\n\n" + kEnd + "data: after the end\n\n", true));
         QCOMPARE(stream.text, QStringLiteral("A red fox in snow"));
         QVERIFY(stream.finished);
         QVERIFY(!stream.cut);
@@ -350,6 +350,13 @@ private slots:
         QCOMPARE(answer("A fox"), RunStatus::Ok);
         QCOMPARE(store.kept(key), (QList<double>{0, 1, 0}));
         QVERIFY(store.kept(textThinkingKey("My endpoint", "qwen", true)).isEmpty());
+        // Names that hold the key's own mark share no key; names without it have the plain one; one as long as a server likes has none.
+        QVERIFY(textRateKey("p|q", "m") != textRateKey("p", "q|m"));
+        QVERIFY(textThinkingKey("p\\", "|m", false) != textThinkingKey("p|", "m", false));
+        QCOMPARE(textRateKey("My endpoint", "qwen"), QStringLiteral("text.rate|My endpoint|qwen"));
+        QVERIFY(textThinkingKey("p", QString(1100, u'm'), false).isEmpty());
+        store.record(textRateKey("p", QString(1100, u'm')), 3);
+        QVERIFY(store.kept({}).isEmpty());
         QFile file(bench.world.dir.filePath("run_times.json"));
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write("[1, 2");

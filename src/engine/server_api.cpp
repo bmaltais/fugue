@@ -263,7 +263,7 @@ bool ChatStream::fail(const QString &why) {
 
 // One line of the stream (server-sent events). An event's data may be several `data:` lines; most servers send one, and some no empty
 // line after it, so an event is read as soon as its data is a whole JSON object. Comments (`: keep-alive`), the other fields
-// (`event:`, `id:`, `retry:`) and empty data say nothing.
+// (`event:`, `id:`, `retry:`), empty data and a heartbeat that is no JSON say nothing.
 bool ChatStream::line(const QByteArray &line) {
     if (line.isEmpty()) {
         if (m_data.isEmpty())
@@ -286,6 +286,9 @@ bool ChatStream::line(const QByteArray &line) {
         finished = true;
         return true;
     }
+    // A heartbeat that is no JSON (`data: ping`): a chunk of the answer is an object, so one that is mangled still starts as one.
+    if (m_data.isEmpty() && !data.startsWith('{'))
+        return true;
     if (!m_data.isEmpty())
         m_data += '\n';
     m_data += data;

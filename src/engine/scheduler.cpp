@@ -3038,6 +3038,8 @@ private:
         if (!m_env.times || !n.selection)
             return {};
         const QString key = thinkingKey(n);
+        if (key.isEmpty())
+            return {};
         QList<double> seen = m_env.times->kept(key);
         for (const auto &sample : m_times)
             if (sample.first == key)

@@ -69,6 +69,7 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
 // A text model's speed (tokens per second) at a place, and how many tokens a node type's answers have: kept in the same store (a key's
 // numbers, whatever they count), from each finished answer (#837). A text node with no time of its own yet is expected to take the
 // tokens its type writes (at most its Longest answer) at the speed of the model it is routed to.
+// The names in a key have their `|` escaped, so two pairs of names never share one; a key over 1 KB is empty, which keeps and finds nothing.
 QString textRateKey(const QString &place, const QString &model);
 // What the model's answers there were like with thinking asked for or not (#837): 1 for one with unmarked thinking in it, 0 for one with none
 // (ProviderKernel::thoughtUnmarked). What a run may show of the next one while it is written (ProviderKernel::writing).

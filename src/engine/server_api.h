@@ -78,7 +78,7 @@ QByteArray multipartBody(const QList<FormPart> &parts, QByteArray *boundary);
 class ChatStream {
 public:
     // Reads the whole lines so far (the last line too when `atEnd`), so a character cut in two by the network is whole again
-    // before it is read. Returns false when the server sent an error event, ended its answer with an error, sent data that cannot be read
+    // before it is read. Returns false when the server sent an error event, ended its answer with an error, sent a chunk that cannot be read
     // (words of the answer may have been in it), or more than Fugue reads (one line over kMaxLine, or the stream over kMaxBytes);
     // `error` then says it.
     bool feed(const QByteArray &bytes, bool atEnd);

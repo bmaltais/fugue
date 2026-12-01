@@ -196,11 +196,24 @@ QString runTimeKey(const CompiledGraph &graph, const QString &path, const Regist
         .join(QLatin1Char('|'));
 }
 
-QString textRateKey(const QString &place, const QString &model) { return QStringList{QStringLiteral("text.rate"), place, model}.join(QLatin1Char('|')); }
-QString textThinkingKey(const QString &place, const QString &model, bool thinking) {
-    return QStringList{QStringLiteral("text.thinking"), place, model, thinking ? QStringLiteral("on") : QStringLiteral("off")}.join(QLatin1Char('|'));
+namespace {
+
+// `|` parts a key's fields: one in a name is escaped (and so is the escape), so `p|q`, `m` and `p`, `q|m` are two keys.
+QString escaped(QString name) { return name.replace(QLatin1Char('\\'), QLatin1String("\\\\")).replace(QLatin1Char('|'), QLatin1String("\\|")); }
+
+// A name comes from a server, as long as it likes.
+QString textKey(const QStringList &fields) {
+    const QString key = fields.join(QLatin1Char('|'));
+    return key.toUtf8().size() > 1024 ? QString() : key;
 }
-QString textTokensKey(const QString &type) { return QStringLiteral("text.tokens|") + type; }
+
+} // namespace
+
+QString textRateKey(const QString &place, const QString &model) { return textKey({QStringLiteral("text.rate"), escaped(place), escaped(model)}); }
+QString textThinkingKey(const QString &place, const QString &model, bool thinking) {
+    return textKey({QStringLiteral("text.thinking"), escaped(place), escaped(model), thinking ? QStringLiteral("on") : QStringLiteral("off")});
+}
+QString textTokensKey(const QString &type) { return textKey({QStringLiteral("text.tokens"), type}); }
 
 namespace {
 

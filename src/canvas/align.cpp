@@ -68,13 +68,51 @@ QHash<QString, QPointF> distribute(const QList<Box> &boxes, Axis axis, qreal set
         last = std::max(last, start(*box) + length(*box));
         total += length(*box);
     }
+    const auto run = [&](size_t from, size_t to, qreal at, qreal gap) {
+        for (size_t i = from; i < to; ++i) {
+            put(moves, *order[i], across ? QPointF(at, order[i]->rect.top()) : QPointF(order[i]->rect.left(), at));
+            at += length(*order[i]) + gap;
+        }
+    };
     // Nodes that already overlap, or fill the span, would get a negative gap and stay on top of one
     // another: keep a minimum gap and let the run grow past the last node's end instead.
-    const qreal gap = setGap > 0 ? setGap : std::max(kDefaultGap, (last - first - total) / qreal(order.size() - 1));
-    qreal at = first;
-    for (const Box *box : order) {
-        put(moves, *box, across ? QPointF(at, box->rect.top()) : QPointF(box->rect.left(), at));
-        at += length(*box) + gap;
+    const size_t count = order.size();
+    const auto firstPinned = size_t(std::find_if(order.begin(), order.end(), [](const Box *box) { return box->pinned; }) - order.begin());
+    if (firstPinned == count) {
+        run(0, count, first, setGap > 0 ? setGap : std::max(kDefaultGap, (last - first - total) / qreal(count - 1)));
+        return moves;
+    }
+    // A pinned node is a wall: the nodes before it end in front of it, those after it start behind it, and those between two
+    // share the room there is, or stay where they are when it is too little.
+    size_t from = 0; // the first node of the stretch
+    qreal wall = std::numeric_limits<qreal>::lowest(); // where what stays so far ends
+    for (size_t i = firstPinned; i <= count; ++i) {
+        if (i < count && !order[i]->pinned)
+            continue;
+        const size_t n = i - from;
+        qreal need = 0;
+        for (size_t k = from; k < i; ++k)
+            need += length(*order[k]);
+        if (n > 0 && from == 0) { // in front of the first wall
+            const qreal room = start(*order[i]) - first - need;
+            const qreal gap = setGap > 0 ? setGap : std::max(kDefaultGap, room / qreal(n));
+            run(from, i, start(*order[i]) - need - gap * qreal(n), gap);
+        } else if (n > 0 && i == count) { // behind the last
+            const qreal gap = setGap > 0 ? setGap : std::max(kDefaultGap, (last - wall - need) / qreal(n));
+            run(from, i, wall + gap, gap);
+        } else if (n > 0) {
+            const qreal even = std::floor((start(*order[i]) - wall - need) / qreal(n + 1));
+            if (even >= 0) {
+                const qreal gap = setGap > 0 ? std::min(setGap, even) : even;
+                run(from, i, wall + gap, gap);
+            } else {
+                for (size_t k = from; k < i; ++k)
+                    wall = std::max(wall, start(*order[k]) + length(*order[k]));
+            }
+        }
+        if (i < count)
+            wall = std::max(wall, start(*order[i]) + length(*order[i]));
+        from = i + 1;
     }
     return moves;
 }

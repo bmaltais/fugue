@@ -717,7 +717,7 @@ private slots:
         QVERIFY(app.commands.run("node.arrange-gap"));
         QTRY_VERIFY(isOpen(app.window, "arrangeGapAsk"));
         QQuickItem *field = NEED("arrangeGapField");
-        QCOMPARE(field->property("text").toString(), QString("24"));
+        QCOMPARE(field->property("text").toString(), QString()); // not set
         QTRY_VERIFY(field->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_7); QTest::keyClick(app.window, Qt::Key_0); // the field has the focus with its text selected
         app.key(Qt::Key_Return);
@@ -733,6 +733,22 @@ private slots:
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app.window, "arrangeGapAsk"));
         QCOMPARE(app.model.arrangeGap(), 70.0);
+
+        // Clear takes it away, and so does an empty field.
+        QVERIFY(app.commands.run("node.arrange-gap"));
+        QTRY_VERIFY(isOpen(app.window, "arrangeGapAsk"));
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("arrangeGapClear")));
+        QTRY_VERIFY(!isOpen(app.window, "arrangeGapAsk"));
+        QVERIFY(!app.model.arrangeGapIsSet());
+        app.model.setArrangeGap(50);
+        QVERIFY(app.commands.run("node.arrange-gap"));
+        QTRY_VERIFY(isOpen(app.window, "arrangeGapAsk"));
+        QTRY_COMPARE(field->property("selectedText").toString(), QString("50"));
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QCOMPARE(field->property("text").toString(), QString());
+        app.key(Qt::Key_Return);
+        QTRY_VERIFY(!isOpen(app.window, "arrangeGapAsk"));
+        QVERIFY(!app.model.arrangeGapIsSet());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

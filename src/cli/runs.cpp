@@ -425,10 +425,10 @@ int work(const QString &runId, Context &context) {
     sigaction(SIGTERM, &action, nullptr);
     sigaction(SIGINT, &action, nullptr);
 
-    sweepLive(context);
     const Queue queue(context.queueDir);
     Lock lock(context.lockPath, Queue::crossRootLockFor(context.lockPath));
-    queue.setPid(runId, qint64(::getpid()));
+    queue.setPid(runId, qint64(::getpid())); // before anything that ends dead runs: a slow start is not a worker that never came
+    sweepLive(context);
 
     // Wait for my turn: my entry first in the queue, and the lock.
     for (;;) {

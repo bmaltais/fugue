@@ -569,8 +569,8 @@ public:
     // Tidy (#839): the selected nodes laid out left to right by their links (canvas/tidy.h), in the
     // gap below. One undo step; false when nothing moved.
     Q_INVOKABLE bool tidySelection();
-    // The room Tidy and Distribute leave between nodes: layout.gap, remembered with the workflow, 24 until set.
-    // setArrangeGap clamps it to 8..400 and is one undo step; 0 puts the setting back to unset.
+    // The room Tidy and Distribute leave between nodes: layout.gap, remembered with the workflow (its groups
+    // included), 24 until set. setArrangeGap clamps it to 8..400 and is one undo step; 0 puts it back to unset.
     Q_INVOKABLE qreal arrangeGap() const;
     Q_INVOKABLE bool arrangeGapIsSet() const;
     Q_INVOKABLE void setArrangeGap(qreal gap);
@@ -1093,6 +1093,7 @@ private:
     void refreshLinksOf(const QString &node);
     std::pair<qreal, qreal> pinnedSize(const QJsonObject &entry) const;
     void autoPlace(const QSet<QString> &unplaced);
+    const QJsonObject &workflowLayout() const;
     NodeRow makeRow(const QString &id) const;
     void portsFromType(NodeRow &row, const fugue::Node &node) const;
     void refreshPorts(const QString &nodeId); // after a link change: wired flags
