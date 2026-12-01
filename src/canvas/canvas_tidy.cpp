@@ -41,13 +41,22 @@ void CanvasModel::setArrangeGap(qreal gap) {
     commitWhole(whole, tr("Set gap"));
 }
 
+namespace {
+// A coordinate as it is written: a whole unit, and a number a hand-edited file put out of any canvas stays one qRound64 can hold.
+qint64 wholeUnit(qreal value) { return std::isfinite(value) ? qRound64(std::clamp<qreal>(value, -1e9, 1e9)) : 0; }
+} // namespace
+
 bool CanvasModel::tidySelection() {
     // Every node of the level: the ones that are not selected stay, and are in the way.
     const QStringList ids = selectedIds();
     const QSet<QString> chosen(ids.begin(), ids.end());
     QList<tidy::Node> nodes;
-    for (const NodeRow &row : m_rows)
-        nodes.append({row.id, nodeRect(row.id), row.pinned, chosen.contains(row.id)});
+    for (const NodeRow &row : m_rows) {
+        // On the whole units the edit is written in: a drag leaves a row between two, and a layout of those would move again next time.
+        QRectF rect = nodeRect(row.id);
+        rect.moveTo(wholeUnit(rect.x()), wholeUnit(rect.y()));
+        nodes.append({row.id, rect, row.pinned, chosen.contains(row.id)});
+    }
     // The wires, from the row each one really leaves and enters.
     QList<tidy::Link> links;
     for (const LinkRow &link : m_links)
@@ -73,7 +82,7 @@ bool CanvasModel::tidySelection() {
     QJsonObject entries = document.layout.value("nodes").toObject();
     for (auto it = result.moves.cbegin(); it != result.moves.cend(); ++it) {
         QJsonObject entry = entries.value(it.key()).toObject();
-        entry.insert("pos", QJsonArray{qRound64(it.value().x()), qRound64(it.value().y())});
+        entry.insert("pos", QJsonArray{wholeUnit(it.value().x()), wholeUnit(it.value().y())});
         entries.insert(it.key(), entry);
     }
     document.layout.insert("nodes", entries);
@@ -84,7 +93,7 @@ bool CanvasModel::tidySelection() {
             const auto at = result.frames.constFind(QString::number(i));
             if (at == result.frames.constEnd())
                 continue;
-            frame.insert("rect", QJsonArray{qRound64(at->x()), qRound64(at->y()), qRound64(at->width()), qRound64(at->height())});
+            frame.insert("rect", QJsonArray{wholeUnit(at->x()), wholeUnit(at->y()), wholeUnit(at->width()), wholeUnit(at->height())});
             list.replace(i, frame);
         }
         document.layout.insert("frames", list);

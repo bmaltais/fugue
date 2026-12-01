@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -132,6 +133,24 @@ private slots:
         QVERIFY(!canvas.selectionAll("pinned"));
         canvas.undo();
         QVERIFY(canvas.selectionAll("pinned"));
+    }
+
+    // A drag leaves nodes between whole units; Tidy works on the units it writes, so a second one never moves them again.
+    void tidyAfterADragBetweenUnitsMovesNothingTheSecondTime() {
+        QRandomGenerator random(839);
+        for (int scene = 0; scene < 60; ++scene) {
+            CanvasModel canvas(&m_registry);
+            canvas.setDocument(document(chain));
+            for (const char *id : {"gen", "prompt", "save"}) {
+                canvas.select({id});
+                canvas.beginMove(id);
+                canvas.moveBy(random.bounded(900.0) - 450, random.bounded(900.0) - 450);
+                canvas.endMove();
+            }
+            canvas.select({"gen", "save"}); // prompt stays, as an obstacle
+            canvas.tidySelection();
+            QVERIFY2(!canvas.tidySelection(), qPrintable(QStringLiteral("scene %1").arg(scene)));
+        }
     }
 
     // #839: Tidy puts the selection left to right by its links as one undo step, with the room the workflow sets; the Frame
