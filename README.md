@@ -69,7 +69,8 @@ a release, `--no-cuda` skips the CUDA helper package, `--appimage` takes the App
   AppImage holds no generation helper: unpack the helper tarball for your GPU as
   [docs/helper.md](docs/helper.md) says. What the host needs is in [docs/appimage.md](docs/appimage.md).
 
-The packages and the AppImage are unsigned. `SHA256SUMS` catches a damaged download, not a compromised release.
+`install.sh` checks the signature of the release's `SHA256SUMS` and then every file against it (it needs openssl 3.0 or newer). By hand, `SHA256SUMS`
+alone catches a damaged download, not a replaced one: [docs/release.md](docs/release.md) has the signature's format.
 
 ## Your first workflow
 

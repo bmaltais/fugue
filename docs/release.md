@@ -1,6 +1,7 @@
 # How a release gets its SHA256SUMS
 
-`install.sh` verifies every download against the release's `SHA256SUMS` (`sha256  name` lines, name without a path). Several
+`install.sh` verifies the signature of the release's `SHA256SUMS` (`SHA256SUMS.sig`, below; `--allow-unsigned` for a release
+before v0.1.0-test10, which has none) and every download against it (`sha256  name` lines, name without a path). Several
 workflows add assets to one `v*` tag's release, so none of them edits that file: a download, edit and upload by two jobs at
 once loses lines (found in review of #599).
 

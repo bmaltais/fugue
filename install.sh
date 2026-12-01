@@ -9,8 +9,11 @@
 # against the release's SHA256SUMS, and installs them with `sudo pacman -U`. On any other Linux (no pacman) it
 # falls back to the AppImage (x86_64): it goes to ~/.local/bin/fugue (--dir to change it), is verified the same
 # way, and gets a launcher entry, an icon and the file types in ~/.local/share (--no-desktop to skip that).
-# --appimage chooses the AppImage on an Arch system too. Packages and AppImage are unsigned: the checksums
-# catch a damaged download, not a compromised release.
+# --appimage chooses the AppImage on an Arch system too.
+#
+# SHA256SUMS is signed (Ed25519, over "<tag>\n" and the file; docs/release.md) and the signature is checked with the public key below,
+# so a file replaced in the release is refused, not only a damaged download. It needs openssl 3.0 or newer. --allow-unsigned goes on
+# without a signature to check (releases before v0.1.0-test10 have none; no openssl): a signature that is wrong is always refused.
 #
 # The AppImage ships no generation helper. On x86_64 without pacman the script then also downloads the helper
 # tarball for the machine: the CUDA one when an NVIDIA driver is present, else the Vulkan one when a Vulkan loader
@@ -30,8 +33,13 @@ bindir="${HOME}/.local/bin"
 desktop=1
 helper=auto # auto | none | cuda | vulkan | cpu: the helper tarball (x86_64, no pacman)
 helper_only=0
+allow_unsigned=0
+# packaging/release-signing-public.pem, the key Fugue itself trusts (the install_helper test compares them).
+public_key='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAgseIiYFaqyM9yyIpkgjJfcSJzZYxbqzjDES71i0DkRo=
+-----END PUBLIC KEY-----'
 
-usage() { echo "usage: install.sh [--dry-run] [--version TAG] [--cuda | --no-cuda] [--appimage] [--dir FOLDER] [--no-desktop] [--no-helper | --helper cuda|vulkan|cpu | --helper-only]"; }
+usage() { echo "usage: install.sh [--dry-run] [--version TAG] [--cuda | --no-cuda] [--appimage] [--dir FOLDER] [--no-desktop] [--no-helper | --helper cuda|vulkan|cpu | --helper-only] [--allow-unsigned]"; }
 die() { echo "fugue install: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 
@@ -47,6 +55,7 @@ while (($#)); do
     --no-helper) helper=none ;;
     --helper) helper="${2:-}"; [[ $helper =~ ^(cuda|vulkan|cpu)$ ]] || die "--helper needs cuda, vulkan or cpu"; shift ;;
     --helper-only) helper_only=1 ;;
+    --allow-unsigned) allow_unsigned=1 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
@@ -66,6 +75,11 @@ if [[ $mode == pacman ]]; then
   for tool in curl sha256sum vercmp; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
 else
   for tool in curl sha256sum; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
+fi
+can_verify=0
+if command -v openssl >/dev/null && command -v base64 >/dev/null && [[ "$(openssl pkeyutl -help 2>&1 || true)" == *-rawin* ]]; then can_verify=1; fi
+if ((! can_verify && ! allow_unsigned)); then
+  die "openssl 3.0 or newer is needed to check the release's signature: install it, or pass --allow-unsigned to rely on the checksums alone. Nothing was downloaded or changed"
 fi
 case "$(uname -m)" in
   x86_64) arch=x86_64 ;;
@@ -113,22 +127,28 @@ fi
 api="https://api.github.com/repos/$repo/releases"
 if [[ -n $want ]]; then url="$api/tags/$want"; else url="$api"; fi
 json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$url")" || die "could not read the release list ($url)"
-# The newest release is first in the list, pre-releases included (Fugue is still a test release).
 urls="$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\(https[^"]*\)"/\1/')"
 [[ -n $urls ]] || die "no release assets found"
-tag="$(printf '%s' "$json" | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*: *"\(.*\)"/\1/')"
-# Only the first release's assets when listing several: they are grouped under their tag in order,
-# so keep the assets whose path contains that tag.
-urls="$(printf '%s\n' "$urls" | grep "/download/$tag/")"
+if [[ -n $want ]]; then
+  tag="$want"
+else
+  # The newest version with a SHA256SUMS (a release still being built has none yet), pre-releases included (Fugue is still a test
+  # release). By version, never by the list's order: the rolling helper-main release is in it too, often first. With "~" for
+  # the first "-", sort -V puts v0.1.0-test12 before v0.1.0.
+  tag="$(printf '%s\n' "$urls" | sed -n 's|.*/download/\(v[0-9][A-Za-z0-9._-]*\)/SHA256SUMS$|\1|p' | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/')"
+  [[ -n $tag ]] || die "no release with a SHA256SUMS found"
+fi
+[[ $tag =~ ^[A-Za-z0-9._-]+$ ]] || die "\"$tag\" is not a release tag"
+urls="$(printf '%s\n' "$urls" | grep -F "/download/$tag/" || true)"
 say "release: $tag"
 
-pick() { printf '%s\n' "$urls" | grep -E "/$1-[0-9][^/]*-$arch\.pkg\.tar\.zst\$" | head -1; }
+pick() { printf '%s\n' "$urls" | grep -E "/$1-[0-9][^/]*-$arch\.pkg\.tar\.zst\$" | head -1 || true; }
 helper_url=""
 tarball_url=""
 if ((helper_only)); then
   fugue_url=""
 elif [[ $mode == appimage ]]; then
-  fugue_url="$(printf '%s\n' "$urls" | grep -E "/Fugue-[0-9][^/]*-$arch\.AppImage\$" | head -1)"
+  fugue_url="$(printf '%s\n' "$urls" | grep -E "/Fugue-[0-9][^/]*-$arch\.AppImage\$" | head -1 || true)"
   [[ -n $fugue_url ]] || die "release $tag has no AppImage for $arch"
 else
   fugue_url="$(pick fugue)"
@@ -150,7 +170,7 @@ if [[ -n $tarball ]]; then
     command -v zstd >/dev/null || die "missing tool: zstd (install the zstd package: the helper tarball needs it to unpack; or pass --no-helper). Nothing was downloaded or changed"
   fi
 fi
-sums_url="$(printf '%s\n' "$urls" | grep '/SHA256SUMS$' | head -1)"
+sums_url="$(printf '%s\n' "$urls" | grep '/SHA256SUMS$' | head -1 || true)"
 [[ -n $sums_url ]] || die "release $tag has no SHA256SUMS: refusing to install unverified files"
 
 # --- install or upgrade? ---------------------------------------------------------------------------
@@ -188,7 +208,21 @@ fi
 # --- what to download ---------------------------------------------------------------------------------
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 curl -fsSL -o "$work/SHA256SUMS" "$sums_url"
-sum_of() { grep -F " $1" "$work/SHA256SUMS" | awk '{print $1}' | head -1; }
+sig_url="$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.sig$' | head -1 || true)"
+if [[ -n $sig_url ]] && ((can_verify)); then
+  curl -fsSL -o "$work/SHA256SUMS.sig" "$sig_url"
+  printf '%s\n' "$public_key" >"$work/key.pem"
+  { printf '%s\n' "$tag"; cat "$work/SHA256SUMS"; } >"$work/message"
+  base64 -d "$work/SHA256SUMS.sig" >"$work/signature" 2>/dev/null || die "the signature of $tag's SHA256SUMS is not readable: refusing to install"
+  openssl pkeyutl -verify -rawin -pubin -inkey "${FUGUE_RELEASE_PUBLIC_KEY:-$work/key.pem}" -in "$work/message" -sigfile "$work/signature" >/dev/null 2>&1 \
+    || die "the signature of $tag's SHA256SUMS does not verify: the release's files are not what Fugue signed. Refusing to install"
+  say "signature of $tag verified"
+elif ((! allow_unsigned)); then
+  die "release $tag has no signature (releases before v0.1.0-test10 have none): pass --allow-unsigned to rely on the checksums alone"
+else
+  say "signature of $tag NOT checked (--allow-unsigned): the checksums catch a damaged download, not a replaced one"
+fi
+sum_of() { awk -v name="$1" '$2 == name || $2 == "*" name { print $1; exit }' "$work/SHA256SUMS"; }
 todo=()
 ((helper_only || app_current)) || todo+=("$fugue_url")
 [[ -n $helper_url ]] && todo+=("$helper_url")
