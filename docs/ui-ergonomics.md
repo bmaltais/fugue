@@ -2005,6 +2005,17 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Learned place (one dim, one geometry), Primary (no new control).
 - Not checked by a person: the look on a real display (tested offscreen by geometry only).
 
+### 2026-11-30 Tidy and the gap (#839; decided without the owner, to confirm)
+
+- Control: Node menu > Tidy (`node.tidy`, also in the node's menu from two selected nodes) and Node > Distribute > Gap… (`node.arrange-gap`, `src/canvas/ArrangeGapDialog.qml`); no default keys; the layout is `src/canvas/tidy.*`.
+- Old: Align and Distribute only; Distribute always left at least 24 units.
+- New: Tidy lays the selection out left to right by its links as one undo step. The gap is a number in a small dialog (Enter applies, Escape closes), kept in the whole workflow, its groups included (`layout.gap`), so a template keeps its spacing, and used by Tidy and by Distribute. Clear at the dialog's start, or applying an empty field, takes it away; the field is empty ("Not set") until one is set, so Enter on an untouched dialog changes nothing.
+- Columns: the larger of the gap and 96; rows: the gap, 24 unset. One number for both would be too tight for wires (automatic placement leaves 80 and 40, the bundled templates about 100). The dialog says so.
+- What is not selected is in the way and stays, as are pinned nodes and notes; a Frame with one of those stays and is tidied inside. The most linked node keeps its place, so the result is where the person was looking.
+- Convention: ComfyUI has Align and Distribute but no layout command; Blender's node editor has none built in (add-ons only). Photoshop's Distribute takes a spacing value, as the gap here does (recalled, not re-read). Tidy goes past them: columns from the graph, wires level at the real port rows, pinned nodes and Frames respected.
+- Why a dialog and not a field in the menu: the menus hold commands, and a number is a question (Hick; the kit's `Question`, as Expand selection asks its pixels).
+- Rules met: Learned place (beside Align and Distribute), keyboard (Tab, Enter, Escape; the commands are in the palette and the keymap).
+
 ### 2026-11-30 Workflow tabs: the run state (#841; decided by the agent, confidence medium-high, the owner's to overturn)
 
 - Old: a run goes on in a background tab and the tab says nothing, so you switch tabs to check.
@@ -2014,6 +2025,7 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Control: `src/workflow/WorkflowTabs.qml` (`tabRunMark`), `CanvasRuns.tabStates`, `tabTip`, `revealFailure`; tests/canvas/test_tab_run_state.cpp.
 - Not checked by a person: the look on a real display (offscreen grabs only; a real run in a background tab was not driven by `bin/look-shot`).
 - Order and rules (review): running first, then a failure not yet seen, then waiting for a pick, then done. A failed run stays until the tab is viewed or the person starts again (a batch queues all its runs at once: its later runs starting or ending do not clear or replace it); a cancelled run leaves the mark as it was. Waiting counts a waiting node anywhere in the tab's document (any group level) and is dropped when the node or document goes. A run queued behind another has the running mark and the words "Waiting in the queue". A run started from the App view of the tab goes through the same tab runs, so it shows the same marks (not checked in a window). A duplicated or reopened tab is a new tab with no state. The tooltip is its own plain-text one and the error text in it is one line of at most 160 characters.
+<<<<<<< HEAD
 
 ### 2026-11-30 Tidy and the gap (#839; decided without the owner, to confirm)
 
@@ -2024,3 +2036,5 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Why a dialog and not a field in the menu: the menus hold commands, and a number is a question (Hick; the kit's `Question`, as Expand selection asks its pixels).
 - Rules met: Learned place (beside Align and Distribute), keyboard (Tab, Enter, Escape; the commands are in the palette and the keymap).
 
+=======
+>>>>>>> origin/main
