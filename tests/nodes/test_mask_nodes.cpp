@@ -628,6 +628,51 @@ private slots:
         QVERIFY(std::fabs(viaAlpha.d[3] - 0.5f) < 1e-6f);
     }
 
+    // ---- Keep Boxes in Mask (#238); the arithmetic is tested in test_detail_regions.cpp ----
+
+    void keepBoxesRunsTheKernelOnAMaskAndAnswersTheLinesAndTheCount() {
+        Img area = filled(200, 100, 1, 0.0f);
+        for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 90; ++x)
+                area.d[size_t(y) * 200 + x] = 1.0f;
+        const Values given{{"boxes", Value(QString("10 10 50 60\n120 10 160 60"))}, {"mask", Value(handleOf(area))}, {"overlap", 0.5}, {"most", 0}};
+        const Result<Values> kept = runNode("fugue/keep-boxes", given);
+        QVERIFY(kept.ok());
+        QCOMPARE(kept.value().value("boxes").text(), QString("10 10 50 60"));
+        QCOMPARE(kept.value().value("count").number(), 1.0);
+        // Nothing found and nothing in the area are answers, not errors.
+        for (const QString &boxes : {QString(), QString("120 10 160 60")}) {
+            Values other = given;
+            other.insert("boxes", Value(boxes));
+            const Result<Values> none = runNode("fugue/keep-boxes", other);
+            QVERIFY(none.ok());
+            QCOMPARE(none.value().value("boxes").text(), QString());
+            QCOMPARE(none.value().value("count").number(), 0.0);
+        }
+        Values black = given;
+        black.insert("mask", Value(handleOf(filled(200, 100, 1, 0.0f))));
+        QCOMPARE(runNode("fugue/keep-boxes", black).value().value("count").number(), 0.0);
+        Values two = given;
+        two.insert("boxes", Value(QString("10 10 50 60\n20 20 30 30")));
+        two.insert("most", 1);
+        QCOMPARE(runNode("fugue/keep-boxes", two).value().value("count").number(), 1.0);
+    }
+
+    void keepBoxesNamesTheBoxesInputForABadLineAndRefusesAnOutOfRangeOverlap() {
+        const Values given{{"boxes", Value(QString("10 10 50"))}, {"mask", Value(handleOf(filled(20, 20, 1, 1.0f)))}, {"overlap", 0.5}, {"most", 0}};
+        const Result<Values> bad = runNode("fugue/keep-boxes", given);
+        QVERIFY(!bad.ok());
+        QCOMPARE(bad.errors().value(0).code, QString("input_invalid"));
+        QCOMPARE(bad.errors().value(0).input, QString("boxes"));
+        Values loud = given;
+        loud.insert("boxes", Value(QString("1 1 5 5")));
+        loud.insert("overlap", 1.5);
+        QCOMPARE(runNode("fugue/keep-boxes", loud).errors().value(0).input, QString("overlap"));
+        loud.insert("overlap", 0.5);
+        loud.insert("most", 101);
+        QCOMPARE(runNode("fugue/keep-boxes", loud).errors().value(0).input, QString("most"));
+    }
+
     // ---- the manifests ----
 
     void everyNodeIsInTheBuiltinPackWithItsKernelAndItsMaskPortsHaveTheRole() {
@@ -649,6 +694,7 @@ private slots:
             {"fugue/solid-mask", {{}, {"mask"}}},
             {"fugue/mask-from-color", {{}, {"mask"}}},
             {"fugue/pad", {{"mask"}, {"mask"}}},
+            {"fugue/keep-boxes", {{"mask"}, {}}},
         };
         for (const auto &[id, ports] : expect) {
             const NodeType *type = registry.nodeType(QString::fromLatin1(id));
@@ -686,6 +732,9 @@ private slots:
         QVERIFY(input("extend-edges", "blur")->advanced);
         QCOMPARE(input("pad", "fill")->defaultValue.toString(), QString("edge-blur"));
         QCOMPARE(input("combine-masks", "operation")->defaultValue.toString(), QString("multiply"));
+        QCOMPARE(input("keep-boxes", "overlap")->defaultValue.toDouble(), 0.5);
+        QCOMPARE(input("keep-boxes", "most")->defaultValue.toInt(), 0);
+        QVERIFY(input("keep-boxes", "most")->advanced);
         QVERIFY(input("composite-masked", "mask")->optional);
         QVERIFY(input("composite-masked", "resize_source")->advanced);
     }

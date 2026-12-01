@@ -35,6 +35,55 @@ constexpr double kFar = 1e9;
 double held(double v) { return std::clamp(v, -kFar, kFar); }
 } // namespace
 
+std::vector<std::string> boxLines(const std::string &text) {
+    std::vector<std::string> lines;
+    std::istringstream stream(text);
+    std::string line;
+    constexpr const char *white = " \t\r\v\f";
+    while (std::getline(stream, line)) {
+        const size_t first = line.find_first_not_of(white);
+        if (first != std::string::npos)
+            lines.push_back(line.substr(first, line.find_last_not_of(white) - first + 1));
+    }
+    return lines;
+}
+
+std::optional<KeptBoxes> keepBoxes(const std::string &text, const Pixels &mask, double overlap, int most, std::string *problem) {
+    const std::optional<std::vector<Corners>> boxes = parseBoxes(text, problem);
+    if (!boxes)
+        return std::nullopt;
+    KeptBoxes kept;
+    if (boxes->empty() || mask.width <= 0 || mask.height <= 0)
+        return kept;
+    // The white inside any rectangle in four reads: sums[y][x] counts the white pixels above and left of (x, y).
+    const size_t stride = size_t(mask.width) + 1;
+    std::vector<std::uint32_t> sums(stride * (size_t(mask.height) + 1), 0);
+    for (int y = 0; y < mask.height; ++y) {
+        std::uint32_t row = 0;
+        for (int x = 0; x < mask.width; ++x) {
+            row += mask.at(x, y, 0) >= 0.5f ? 1u : 0u;
+            sums[size_t(y + 1) * stride + size_t(x + 1)] = sums[size_t(y) * stride + size_t(x + 1)] + row;
+        }
+    }
+    const double whole = sums.back();
+    const std::vector<std::string> lines = boxLines(text);
+    const auto cut = [](double v, int limit) { return int(std::clamp<long long>(std::llround(held(v)), 0, limit)); };
+    for (size_t i = 0; i < boxes->size() && whole > 0; ++i) {
+        const Corners &box = (*boxes)[i];
+        const int left = cut(std::min(box.x1, box.x2), mask.width), right = cut(std::max(box.x1, box.x2), mask.width);
+        const int top = cut(std::min(box.y1, box.y2), mask.height), bottom = cut(std::max(box.y1, box.y2), mask.height);
+        const auto at = [&](int x, int y) { return double(sums[size_t(y) * stride + size_t(x)]); };
+        const double inside = at(right, bottom) - at(left, bottom) - at(right, top) + at(left, top);
+        const double smaller = std::min(double(right - left) * double(bottom - top), whole);
+        if (inside <= 0 || inside + 1e-9 < overlap * smaller)
+            continue;
+        kept.text += (kept.count ? "\n" : "") + lines[i];
+        if (++kept.count == most)
+            break;
+    }
+    return kept;
+}
+
 std::optional<CropBox> detailCrop(const Corners &box, int padding, int imageWidth, int imageHeight) {
     const long long pad = std::clamp(padding, 0, 1 << 20);
     const long long left = std::llround(held(std::min(box.x1, box.x2))) - pad;

@@ -3,7 +3,8 @@
 // The arithmetic of Detail Regions (spec 14.3, #345): which boxes become crops, the size each is
 // redrawn at, the seed and denoise of each, and the feathered paste back. Plain functions on
 // numbers and float buffers: no libvips, no node types, no model. The node in components.cpp
-// calls these between its jobs.
+// calls these between its jobs. Keep Boxes in Mask (spec 14.4, #238) reads the same box lines, so
+// its arithmetic is here too.
 
 #include <cstdint>
 #include <optional>
@@ -26,6 +27,23 @@ struct Corners {
 // fractions). Nothing and `problem` set (the line's number and what is wrong) for a line that is
 // not four numbers.
 std::optional<std::vector<Corners>> parseBoxes(const std::string &text, std::string *problem);
+
+// The lines of `text` that hold a box, as they were given but for the white space at their ends:
+// the lines parseBoxes reads, in the same order (blank lines are skipped).
+std::vector<std::string> boxLines(const std::string &text);
+
+// The boxes of `text` that lie in the mask's white (Keep Boxes in Mask): the box lines, in the order
+// given, that are kept, one a line, and how many. A pixel of the mask counts from 0.5. A box is kept
+// when the white inside it covers at least `overlap` (0 to 1) of the smaller of the box (cut at the
+// mask's picture) and the mask's whole white area: a rough area drawn inside a big object keeps that
+// object, a neighbour that only touches the area is dropped. A box with no white inside is never
+// kept, whatever `overlap`. `most` above 0 keeps only the first that many. No white in the mask, or
+// no boxes: nothing, which is no error. Nothing and `problem` set for a line that is not four numbers.
+struct KeptBoxes {
+    std::string text;
+    int count = 0;
+};
+std::optional<KeptBoxes> keepBoxes(const std::string &text, const Pixels &mask, double overlap, int most, std::string *problem);
 
 // A crop is never smaller than this on a side, as the reference's skip.
 constexpr int kMinCropSide = 16;

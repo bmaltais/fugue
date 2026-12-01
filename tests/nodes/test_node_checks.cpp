@@ -242,6 +242,9 @@ private slots:
         row("boxes: good", "fugue/detail-regions", {{"boxes", "10 20 110 220\n\n5.5 6 70 80"}}, "");
         row("boxes: three numbers", "fugue/detail-regions", {{"boxes", "10 20 110"}}, "input_invalid:boxes");
         row("boxes: text", "fugue/detail-regions", {{"boxes", "10 20 110 220\nleft top right bottom"}}, "input_invalid:boxes");
+        row("keep boxes: none", "fugue/keep-boxes", {{"boxes", ""}}, "");
+        row("keep boxes: good", "fugue/keep-boxes", {{"boxes", "10 20 110 220\n\n5.5 6 70 80"}}, "");
+        row("keep boxes: three numbers", "fugue/keep-boxes", {{"boxes", "10 20 110"}}, "input_invalid:boxes");
         row("restore: overlap fits", "fugue/restore-image", {{"tile", 1024}, {"overlap", 512}}, "");
         row("restore: overlap too big", "fugue/restore-image", {{"tile", 1024}, {"overlap", 600}}, "value_out_of_range:overlap");
         row("extend: after", "fugue/extend-song", {{"before", 0}, {"after", 10}}, "");
@@ -262,6 +265,7 @@ private slots:
     }
     void providerNodesWithAnInputNotKnownAreNotJudged() {
         QCOMPARE(check("fugue/detail-regions", {}, {"boxes"}), QString());
+        QCOMPARE(check("fugue/keep-boxes", {{"boxes", "10 20 110"}}, {"boxes"}), QString());
         QCOMPARE(check("fugue/restore-image", {{"tile", 1024}, {"overlap", 600}}, {"tile"}), QString());
         QCOMPARE(check("fugue/extend-song", {{"before", 5}, {"after", 5}}, {"after"}), QString());
         QCOMPARE(check("fugue/repaint-song", {{"start", 20}, {"end", 5}}, {"start"}), QString());

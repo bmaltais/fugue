@@ -1,0 +1,24 @@
+{
+  "manifest": 1,
+  "id": "fugue/keep-boxes",
+  "version": "1.0.0",
+  "name": "Keep Boxes in Mask",
+  "description": "Keeps the boxes that lie in a mask's white and drops the others, so a finder looks only where you pointed: Canvas Region's Mask is the rectangle or the selection, and Find by Text's Boxes are what it found. A box is kept when the white inside it covers at least Overlap of the smaller of the box and the mask's whole white area, so a rough area drawn inside a big object keeps that object, and a neighbour that only touches the area is dropped. A box with no white inside is never kept. No box kept is no error: the Boxes output is empty.",
+  "category": "Image/Mask",
+  "keywords": ["boxes", "filter", "area", "inside", "overlap", "select by words", "find by text", "region"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "boxes", "type": "text", "label": "Boxes", "default": "", "widget": "multiline",
+     "description": "One box a line, x1 y1 x2 y2 in the mask's pixels: Find by Text's Boxes. Empty: nothing is kept."},
+    {"name": "mask", "type": "image", "role": "mask", "label": "Mask",
+     "description": "The area to keep boxes in: white from half up counts. Canvas Region's Mask. Empty (no white): nothing is kept."},
+    {"name": "overlap", "type": "number", "label": "Overlap", "default": 0.5, "min": 0, "max": 1, "step": 0.05, "widget": "slider",
+     "description": "How much of the smaller of the box and the mask's white must lie inside the box. 0.5: half. 1: all of it. 0 keeps any box with some white in it."},
+    {"name": "most", "type": "number", "label": "Most boxes", "default": 0, "min": 0, "max": 100, "step": 1, "integer": true, "advanced": true,
+     "description": "Keep only the first this many, in the order given. 0 keeps all."}
+  ],
+  "outputs": [
+    {"name": "boxes", "type": "text", "label": "Boxes", "description": "The boxes kept, one a line, in the order they came."},
+    {"name": "count", "type": "number", "label": "Count", "description": "How many boxes were kept."}
+  ]
+}

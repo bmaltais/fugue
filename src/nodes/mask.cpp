@@ -4,6 +4,8 @@
 // Threshold Mask, Combine Masks, Fill Masked, Extend Edges (#243), Overlay Mask. The kernels only read the inputs and
 // write the outputs; the arithmetic is mask_ops.h's, plain functions on float buffers.
 //
+// Keep Boxes in Mask (#238) is the one that reads boxes: the arithmetic is detail_ops.h's, beside the box lines it shares with Detail Regions.
+//
 // Composite Masked, Threshold Mask and Combine Masks are ComfyUI's ImageCompositeMasked,
 // ThresholdMask and MaskComposite, checked against its own outputs (tests/nodes/golden/make_mask.py).
 // The others have no ComfyUI equivalent to run; tests/nodes/test_mask_nodes.cpp states their properties.
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <utility>
 
+#include "nodes/detail_ops.h"
 #include "nodes/mask_ops.h"
 #include "nodes/pixel_io.h"
 
@@ -205,6 +208,43 @@ public:
     }
 };
 
+// Keep Boxes in Mask (#238): the boxes of Find by Text that lie in a mask, so a select action looks only in the area the person drew.
+class KeepBoxesKernel : public NodeKernel {
+public:
+    // Under validate: the boxes written are one `x1 y1 x2 y2` a line. Boxes that are wired are the run's.
+    Errors check(const NodeContext &context) const override {
+        if (!context.inputs.contains(QStringLiteral("boxes")))
+            return {};
+        std::string problem;
+        return parseBoxes(context.input(QStringLiteral("boxes")).text().toStdString(), &problem) ? Errors{} : Errors{invalid(problem)};
+    }
+
+    Result<Values> run(const NodeContext &context) override {
+        const double overlap = context.input("overlap").number();
+        if (!(overlap >= 0.0 && overlap <= 1.0))
+            return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("overlap"),
+                                  QStringLiteral("An overlap of %1 is outside 0 to 1.").arg(overlap));
+        const double most = context.input("most").number();
+        if (!(most >= 0.0 && most <= 100.0))
+            return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("most"),
+                                  QStringLiteral("%1 boxes is outside 0 to 100.").arg(most));
+        const Result<Pixels> mask = maskOf(context.input("mask"), "mask");
+        if (!mask.ok())
+            return Result<Values>(mask.errors());
+        std::string problem;
+        const std::optional<KeptBoxes> kept = keepBoxes(context.input("boxes").text().toStdString(), mask.value(), overlap, int(most), &problem);
+        if (!kept)
+            return invalid(problem);
+        return Values{{QStringLiteral("boxes"), Value(QString::fromStdString(kept->text))}, {QStringLiteral("count"), Value(kept->count)}};
+    }
+
+private:
+    static Error invalid(const std::string &problem) {
+        return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("boxes"), QStringLiteral("Boxes: %1.").arg(QString::fromStdString(problem)),
+                              QStringLiteral("Wire Find by Text's Boxes here, or write one box a line as x1 y1 x2 y2."));
+    }
+};
+
 } // namespace
 
 void addMaskKernels(Kernels &kernels) {
@@ -217,6 +257,7 @@ void addMaskKernels(Kernels &kernels) {
     kernels.add("fugue/extend-edges", std::make_shared<ExtendEdgesKernel>());
     kernels.add("fugue/mask-to-alpha", std::make_shared<MaskToAlphaKernel>());
     kernels.add("fugue/overlay-mask", std::make_shared<OverlayMaskKernel>());
+    kernels.add("fugue/keep-boxes", std::make_shared<KeepBoxesKernel>());
 }
 
 } // namespace fugue::nodes

@@ -168,6 +168,96 @@ private slots:
         QVERIFY(QString::fromStdString(problem).startsWith("line 2")); // the line is named
     }
 
+    // --- Keep Boxes in Mask (#238): a 200 x 100 mask, white where a person drew an area ---
+
+    static Pixels areaMask(int x1, int y1, int x2, int y2, int width = 200, int height = 100) {
+        Pixels mask(width, height, 1, 0.0f);
+        for (int y = y1; y < y2; ++y)
+            for (int x = x1; x < x2; ++x)
+                mask.at(x, y, 0) = 1.0f;
+        return mask;
+    }
+    static QStringList keptLines(const std::optional<KeptBoxes> &kept) {
+        return kept && !kept->text.empty() ? QString::fromStdString(kept->text).split('\n') : QStringList();
+    }
+
+    void keepBoxesKeepsTheMugInTheAreaAndNotTheOneBesideIt() {
+        const std::string mugs = "10 10 50 60\n120 10 160 60"; // two mugs; the area is drawn around the left one
+        const std::optional<KeptBoxes> kept = keepBoxes(mugs, areaMask(0, 0, 90, 100), 0.5, 0, nullptr);
+        QVERIFY(kept);
+        QCOMPARE(kept->count, 1);
+        QCOMPARE(keptLines(kept), QStringList{"10 10 50 60"});
+        // The other mug is the one in the area: the same boxes, the other answer.
+        QCOMPARE(keptLines(keepBoxes(mugs, areaMask(100, 0, 200, 100), 0.5, 0, nullptr)), QStringList{"120 10 160 60"});
+    }
+
+    void aNeighbourThatOnlyTouchesTheAreaIsDroppedAndAnAreaInsideABigObjectKeepsIt() {
+        // The area is 40 x 40 at 20,20. A box beside it that overlaps a 4 pixel strip of it (160 of 1600) is dropped...
+        QCOMPARE(keptLines(keepBoxes("56 0 120 100", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList());
+        // ... a box that only shares its edge is dropped...
+        QCOMPARE(keptLines(keepBoxes("60 0 120 100", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList());
+        // ... and a box much bigger than the area keeps it: all of the area is in the box, so it is all of the smaller of the two.
+        QCOMPARE(keptLines(keepBoxes("0 0 200 100", areaMask(20, 20, 60, 60), 0.5, 0, nullptr)), QStringList{"0 0 200 100"});
+    }
+
+    void overlapIsTheShareOfTheSmallerOfTheBoxAndTheWhite() {
+        // The white is 20 x 40 (800 pixels); the box is 40 x 40 and holds the right half of it: 400 pixels, half of the smaller (the white).
+        const Pixels area = areaMask(20, 0, 40, 40);
+        QCOMPARE(keptLines(keepBoxes("20 0 60 40", area, 1.0, 0, nullptr)), QStringList{"20 0 60 40"}); // all of the white
+        QCOMPARE(keptLines(keepBoxes("30 0 70 40", area, 0.5, 0, nullptr)), QStringList{"30 0 70 40"}); // half of it, 0.25 of the box
+        QCOMPARE(keptLines(keepBoxes("30 0 70 40", area, 0.55, 0, nullptr)).size(), 0);
+        // The box is cut at the picture before it is compared: a mask white all over (20000 pixels) and a box that sticks out of the
+        // picture's corner hold 5000 pixels, all of the box that is in the picture (the whole box would be 180000).
+        const Pixels all = areaMask(0, 0, 200, 100);
+        QCOMPARE(keptLines(keepBoxes("100 50 500 500", all, 1.0, 0, nullptr)).size(), 1);
+    }
+
+    void aBoxWithNoWhiteInsideIsNeverKeptNotEvenAtOverlapZero() {
+        const Pixels area = areaMask(20, 20, 60, 60);
+        QCOMPARE(keptLines(keepBoxes("100 0 190 90", area, 0.0, 0, nullptr)).size(), 0);
+        QCOMPARE(keptLines(keepBoxes("100 0 190 90\n59 59 100 100", area, 0.0, 0, nullptr)), QStringList{"59 59 100 100"}); // one pixel of white
+        QCOMPARE(keptLines(keepBoxes("30 30 30 30\n30 30 31 30", area, 0.0, 0, nullptr)).size(), 0); // no area at all
+    }
+
+    void reversedCornersAreTheSameBoxAndHugeNumbersAreSafe() {
+        const Pixels area = areaMask(0, 0, 90, 100);
+        QCOMPARE(keptLines(keepBoxes("50 60 10 10", area, 0.5, 0, nullptr)), QStringList{"50 60 10 10"});
+        QCOMPARE(keptLines(keepBoxes("1e300 1e300 -1e300 -1e300", area, 0.5, 0, nullptr)).size(), 1); // spans the picture
+        QCOMPARE(keptLines(keepBoxes("1e300 1e300 2e300 2e300", area, 0.0, 0, nullptr)).size(), 0);
+    }
+
+    void mostKeepsTheFirstOnesOfThoseKeptAndOrderIsAsGiven() {
+        const std::string three = "  10 10 20 20  \n150 10 160 20\n\n30 30 40 40\r\n50 50 60 60";
+        const Pixels area = areaMask(0, 0, 100, 100);
+        const std::optional<KeptBoxes> all = keepBoxes(three, area, 0.5, 0, nullptr);
+        QCOMPARE(keptLines(all), (QStringList{"10 10 20 20", "30 30 40 40", "50 50 60 60"})); // trimmed, blank skipped, order kept
+        QCOMPARE(all->count, 3);
+        QCOMPARE(keptLines(keepBoxes(three, area, 0.5, 2, nullptr)), (QStringList{"10 10 20 20", "30 30 40 40"}));
+        QCOMPARE(keepBoxes(three, area, 0.5, 1, nullptr)->count, 1);
+    }
+
+    void noBoxesOrNoWhiteKeepsNothingWithoutAnError() {
+        for (const std::string &boxes : {std::string(), std::string("\n  \n"), std::string("0 0 200 100")}) {
+            const std::optional<KeptBoxes> empty = keepBoxes(boxes, areaMask(0, 0, 0, 0), 0.0, 0, nullptr); // a black mask
+            QVERIFY(empty);
+            QCOMPARE(empty->count, 0);
+            QVERIFY(empty->text.empty());
+        }
+        QCOMPARE(keepBoxes("0 0 10 10", Pixels(), 0.5, 0, nullptr)->count, 0); // no picture at all
+        // Half of a pixel (gray 0.49) is not white; 0.5 is.
+        Pixels gray(10, 10, 1, 0.49f);
+        QCOMPARE(keepBoxes("0 0 10 10", gray, 0.0, 0, nullptr)->count, 0);
+        gray = Pixels(10, 10, 1, 0.5f);
+        QCOMPARE(keepBoxes("0 0 10 10", gray, 1.0, 0, nullptr)->count, 1);
+    }
+
+    void aLineThatIsNotABoxIsAProblemNamingTheLine() {
+        std::string problem;
+        QVERIFY(!keepBoxes("10 10 20 20\nmug", areaMask(0, 0, 100, 100), 0.5, 0, &problem));
+        QVERIFY(QString::fromStdString(problem).startsWith("line 2"));
+        QVERIFY(!keepBoxes("1 2 3", areaMask(0, 0, 100, 100), 0.5, 0, nullptr)); // no problem asked for
+    }
+
     void aCropIsPaddedAndCutAtTheEdgeAndSmallOnesAreSkipped() {
         QCOMPARE(*detailCrop({100, 100, 200, 180}, 32, 640, 480), (CropBox{68, 68, 164, 144}));
         QCOMPARE(*detailCrop({10, 10, 60, 60}, 32, 640, 480), (CropBox{0, 0, 92, 92})); // cut, not moved

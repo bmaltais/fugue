@@ -55,6 +55,7 @@
     "inpaint-crop-stitch",
     "invert",
     "invert-mask",
+    "keep-boxes",
     "keep-unchanged",
     "load-audio",
     "load-image",
