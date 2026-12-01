@@ -2026,3 +2026,16 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Control: `src/workflow/WorkflowTabs.qml` (`tabRunMark`), `CanvasRuns.tabStates`, `tabTip`, `revealFailure`; tests/canvas/test_tab_run_state.cpp.
 - Not checked by a person: the look on a real display (offscreen grabs only; a real run in a background tab was not driven by `bin/look-shot`).
 - Order and rules (review): running first, then a failure not yet seen, then waiting for a pick, then done. A failed run stays until the tab is viewed or the person starts again (a batch queues all its runs at once: its later runs starting or ending do not clear or replace it); a cancelled run leaves the mark as it was. Waiting counts a waiting node anywhere in the tab's document (any group level) and is dropped when the node or document goes. A run queued behind another has the running mark and the words "Waiting in the queue". A run started from the App view of the tab goes through the same tab runs, so it shows the same marks (not checked in a window). A duplicated or reopened tab is a new tab with no state. The tooltip is its own plain-text one and the error text in it is one line of at most 160 characters.
+
+
+
+### 2026-11-30 A text model's answer as it is written (#837; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: none new. `src/canvas/LiveWords.qml` (plain words, their end in sight) in `LiveFrame.qml` (the overlay under a running card) and in `src/apps/AppStage.qml`.
+- Old: a text node showed only a percentage until its whole answer; an app whose output is a text showed an empty stage at the end.
+- New: the end of the answer grows under the card of the node (or of the group it is in), in the live frame's overlay, at most ten times a second; "Thinking…" while the model thinks, "Writing…" while its first answer is held (until it is known to hold no thinking); words taken back go at once; gone in 200 ms when the node ends. In the App view it fills the stage when there is no result yet or the result is a text too; a picture stays while the next one's prompt is written (calm). A text result is shown, scrolls with the wheel, the bar and Up and Down, and can be selected and copied; a very long one (over 100,000 characters) says how much of it shows, with a copy button (`appTextCopyWhole`) that has the whole.
+- Why: a long answer is watched, and a bad one stopped early. The overlay and not the card, as for a live frame: nothing reflows while words come, and the card's height and its neighbors stay put.
+- Why the end and not the start: the new words are what one waits for; the whole is in the result.
+- Convention: a chat's streamed answer; no typing cursor and no animation, so nothing moves but new words.
+- Rules met: Stable layout (no card moves), Tokens (well, text, label), keyboard (the text result is a Tab stop when it scrolls), Right-to-left (Text aligns by its own words), Accessible (the words are the item's name).
+- Not checked by a person: the look on a real display (offscreen grabs, dark and light).

@@ -13,6 +13,7 @@
 #include "cli/compile_step.h"
 #include "cli/process.h"
 #include "engine/queue.h"
+#include "cli/run_text.h"
 #include "cli/runs.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
@@ -353,7 +354,7 @@ Reply runsResult(const Command &command, Context &context) {
     QJsonObject data{{"id", folder->id()}, {"status", runStatusName(folder->status(events))}, {"outputs", outputs}};
     if (!errors.isEmpty())
         data.insert("errors", errors);
-    return Reply::success(data, QString::fromUtf8(writeJson(outputs)));
+    return Reply::success(data, QString::fromUtf8(terminalSafe(writeJson(outputs))));
 }
 
 Reply runsEvents(const Command &command, Context &context) {
@@ -371,7 +372,7 @@ Reply runsEvents(const Command &command, Context &context) {
     QStringList lines;
     for (const QJsonObject &event : events) {
         array.append(event);
-        lines << QString::fromUtf8(compactJson(event));
+        lines << QString::fromUtf8(terminalSafe(compactJson(event)));
     }
     return Reply::success(QJsonObject{{"events", array}}, lines.join('\n'));
 }

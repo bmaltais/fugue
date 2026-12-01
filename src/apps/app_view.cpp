@@ -93,6 +93,9 @@ AppView::AppView(Start start, Cancel cancel, const Registry *registry, QObject *
     m_liveTimer.setSingleShot(true);
     m_liveTimer.setInterval(600);
     connect(&m_liveTimer, &QTimer::timeout, this, &AppView::liveFire);
+    m_textTimer.setSingleShot(true);
+    m_textTimer.setInterval(100);
+    connect(&m_textTimer, &QTimer::timeout, this, &AppView::liveTextChanged);
     m_needs = new NeedsModel(this);
     // A new app, or a run that ended, may have found something missing: the panel looks again (the source says "ready" at once
     // when nothing is).
@@ -179,6 +182,7 @@ void AppView::show(const QString &tab, const Document &document, const QString &
     emit usesChanged(); // the "Using ..." lines are the shown tab's
     emit runChanged();
     emit progressChanged();
+    emit liveTextChanged();
     emit liveChanged();
 }
 
@@ -922,6 +926,7 @@ QString AppView::run() {
     state.details.clear();
     state.results.clear();
     state.liveFrame.clear();
+    clearText(state);
     state.pinned.clear(); // a new run is the one to look at
     state.cleared = false;
     state.takes.prepend({id, state.status, {}, shownValues, shownModes, inputsLine(shownValues, shownModes)});
@@ -1097,6 +1102,10 @@ QVariantList AppView::itemsOf(const QJsonObject &event) {
     return items;
 }
 
+namespace {
+constexpr qsizetype maxShownText = 100000; // of a text result, on the stage: a bound on what is laid out; the copy button has it whole
+}
+
 void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list, const QJsonObject &event) {
     const QString node = event.value("node").toString();
     int index = -1;
@@ -1136,6 +1145,20 @@ void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list
     } else {
         result.insert("kind", QStringLiteral("text"));
         result.insert("text", thumbnail.value("label").toString());
+        // A text result has no thumbnail to name it: it is its words (a sink's, else the node's own `text`).
+        if (result.value("text").toString().isEmpty()) {
+            const QJsonObject shown = event.value("shown").toObject();
+            const QJsonObject values = shown.isEmpty() ? event.value("outputs").toObject() : shown;
+            QJsonValue value = values.value(values.contains("text") ? "text" : "value");
+            if (!value.isString() && !value.isDouble() && !values.isEmpty())
+                value = values.begin().value();
+            QString words = value.isString() ? value.toString() : value.isDouble() ? QString::number(value.toDouble()) : QString();
+            if (words.size() > maxShownText) {
+                result.insert("whole", words);
+                words.truncate(words.at(maxShownText - 1).isHighSurrogate() ? maxShownText - 1 : maxShownText); // never half a character
+            }
+            result.insert("text", words);
+        }
     }
     // A list result (2.7, 12.7): every item, in order, each as a result of its own; the result itself stands for the first, so a
     // consumer that knows no lists (Save as…, the takes' thumbnail) still has a picture.
@@ -1158,6 +1181,13 @@ void AppView::addResult(const QList<app::AppOutput> &outputs, QVariantList &list
     list.insert(at, result);
 }
 
+void AppView::clearText(TabState &state) {
+    if (state.writing.isEmpty())
+        return;
+    state.writing.clear();
+    emit liveTextChanged();
+}
+
 void AppView::end(const QString &tab, const QString &status) {
     TabState &state = m_state[tab];
     const QString finished = state.run;
@@ -1167,6 +1197,7 @@ void AppView::end(const QString &tab, const QString &status) {
     state.item = -1;
     state.items = 0;
     state.liveFrame.clear();
+    clearText(state);
     state.status = status == QLatin1String("ok") ? QStringLiteral("done")
                    : status == QLatin1String("cancelled") ? QStringLiteral("cancelled")
                                                           : QStringLiteral("failed");
@@ -1210,6 +1241,15 @@ void AppView::onEvent(const QString &run, const QJsonObject &event) {
     TabState &state = m_state[tab];
     const QString kind = event.value("event").toString();
     const bool current = tab == m_tab;
+    // The answer a text node writes (#837); its end, like the run's, is shown at once.
+    if (kind == QLatin1String("node.text")) {
+        state.writing.take(event);
+        if (current && !m_textTimer.isActive())
+            m_textTimer.start();
+        return;
+    }
+    if (!state.writing.isEmpty() && !state.writing.take(event).isEmpty() && current)
+        emit liveTextChanged();
     if (kind == QLatin1String("run.started")) {
         state.status = QStringLiteral("running");
         state.clock.start();
@@ -1435,6 +1475,7 @@ QString AppView::continueWaiting() {
     state.error.clear();
     state.details.clear();
     state.liveFrame.clear();
+    clearText(state);
     // The take of the paused run is the one going on: the new run is the same take, so its results fill in beside the first.
     if (!state.takes.isEmpty()) {
         Take &take = state.takes.first();

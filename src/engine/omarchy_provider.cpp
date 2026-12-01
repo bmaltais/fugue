@@ -118,7 +118,7 @@ Error refusal(const QString &recipe, const QString &base, int code, const QJsonO
 
 bool sameStatus(const JobStatus &a, const JobStatus &b) {
     return a.state == b.state && a.progress == b.progress && a.stage == b.stage &&
-           a.preview == b.preview && a.error.code == b.error.code;
+           a.preview == b.preview && a.text == b.text && a.reasoned == b.reasoned && a.error.code == b.error.code;
 }
 
 // The vid_gen body for the parameters of video.generate (8.1; api.md "vid_gen"). Always WebM, and
@@ -749,6 +749,17 @@ void OmarchyProvider::submitChat(const Server &server, const JobRequest &request
                        QJsonDocument(body).toJson(QJsonDocument::Compact), kChatTransferTimeoutMs);
     connect(job->stream, &QNetworkReply::readyRead, this, [this, id] { readChat(id); });
     connect(job->stream, &QNetworkReply::finished, this, [this, id] { finishChat(id); });
+    // An answer that is not a stream is read whole at its end: it is held to the same size (ChatStream reads a stream's).
+    connect(job->stream, &QNetworkReply::downloadProgress, this, [this, id](qint64 got, qint64) {
+        const auto found = m_jobs.value(id);
+        if (got <= ChatStream::kMaxBytes || !found || !found->stream || found->status.isTerminal())
+            return;
+        JobStatus status;
+        status.state = QStringLiteral("error");
+        status.error = makeError(QStringLiteral("node_failed"), QStringLiteral("%1 sent more data than Fugue reads in one answer.").arg(found->server.recipe));
+        change(id, status);
+        found->stream->abort();
+    });
     reply(Result<QString>(id));
 }
 
@@ -764,10 +775,10 @@ void OmarchyProvider::readChat(const QString &id, bool atEnd) {
         return; // a whole JSON answer, read when it is over
     const bool fine = job->reader.feed(job->stream->readAll(), atEnd);
     JobStatus status = job->status;
-    if (!job->reader.stage.isEmpty())
-        status.stage = job->reader.stage;
+    job->reader.report(status);
     if (!fine) {
         status.state = QStringLiteral("error");
+        status.text.clear();
         status.error = jobError(QStringLiteral("%1 failed the job: %2").arg(job->server.recipe, job->reader.error), true);
     }
     // Progress against the longest answer allowed, when one is known, in whole percent.
@@ -814,15 +825,17 @@ void OmarchyProvider::finishChat(const QString &id) {
         return change(id, status);
     }
     // A server that ignored `stream` answers in one JSON object.
-    if (!streamed)
-        job->reader.text = firstObject(answer.value("choices").toArray()).value("message").toObject().value("content").toString();
+    if (!streamed && !job->reader.takeWhole(answer)) {
+        status.error = jobError(QStringLiteral("%1 failed the job: %2").arg(server.recipe, job->reader.error), true);
+        return change(id, status);
+    }
 
     QJsonObject used{{"model", job->model}};
     if (!server.runtime.isEmpty())
         used.insert("engine", server.runtime);
     if (job->request.params.contains("seed"))
         used.insert("seed", job->request.params.value("seed"));
-    job->result = JobResult{QJsonObject{{"text", job->reader.text}}, used};
+    job->result = JobResult{QJsonObject{{"text", job->reader.text}}, used, job->reader.stats()};
     status = JobStatus{};
     status.state = QStringLiteral("done");
     status.progress = 1;

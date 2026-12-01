@@ -166,6 +166,7 @@ public:
             m_context, m_setup.cacheRoot.isEmpty() ? ResultCache::defaultRoot() : m_setup.cacheRoot,
             m_setup.hashesPath.isEmpty() ? FileHashes::defaultPath() : m_setup.hashesPath);
         m_process->environment.models = &m_models;
+        cli::sweepLive(m_context);
         m_thumbnails = m_setup.thumbnailDir.isEmpty() ? thumbnailsDir() : m_setup.thumbnailDir;
         m_lock = std::make_unique<Lock>(m_context.lockPath, Queue::crossRootLockFor(m_context.lockPath));
         m_poll = new QTimer(this);

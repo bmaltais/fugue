@@ -12,6 +12,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QHash>
@@ -190,6 +191,18 @@ struct NodeRun {
     bool jobOver = false;
     double progressFrom = 0; // the part of the bar the job in flight covers (JobRequest)
     double progressSpan = 1;
+
+    // The text a job writes, shown as it comes (9.4 `node.text`): what was asked, the job's last status, and what was said of it.
+    JobRequest asked;
+    JobStatus said;
+    struct Text {
+        QString shown;         // the text the events have given so far
+        QString stage;         // as the last event said
+        bool restart = false;  // another job (the next item, a retry): the next event says what came before is void
+        bool due = false;      // an event is waiting for its time
+        QElapsedTimer last;    // since the last look, said or not
+        QList<double> seen;    // what the model's earlier answers were like (textThinkingKey), read when the job was sent
+    } text;
 
     // Linked jobs: the early submit of this node (Phase::Linked, or Waiting/Ready/Running until its job is taken over or dropped), what its
     // kernel says it will make (so the nodes after it can be sent too), and the seeds drawn for the early request, which the real one reuses.
@@ -1032,7 +1045,7 @@ private:
                 return fail(n, nodeError(QStringLiteral("internal"),
                                          QStringLiteral("Provider %1 was selected but is not configured.")
                                              .arg(n.selection->instance)));
-            m_outcome.routes.insert(n.path, NodeRoute{n.selection->instance, sendsOf(*n.type, *n.node)});
+            m_outcome.routes.insert(n.path, NodeRoute{n.selection->instance, sendsOf(*n.type, *n.node), n.selection->model.handle.value(QStringLiteral("name")).toString()});
             parts.engine = n.selection->engine;
             parts.model = resourceIdentity(n.selection->model.handle);
             parts.extra = n.providerKernel->keyExtraFor(checkContext(n));
@@ -3009,6 +3022,75 @@ private:
         emitEvent(event);
     }
 
+    // --- the text a job writes (9.4) ---
+
+    static constexpr int kTextEveryMs = 100;          // at most ten events a second
+    static constexpr qsizetype kTextPiece = 16 * 1024; // of at most so many characters each
+
+    // What names the answers of a node's model where it runs, for what they were like (textThinkingKey).
+    static QString thinkingKey(const NodeRun &n) {
+        return textThinkingKey(n.selection->instance, n.selection->model.handle.value(QStringLiteral("name")).toString(),
+                               n.asked.params.value(QStringLiteral("thinking")).toBool());
+    }
+
+    // Of the runs before and of this one so far (recorded at its end): the second item of a mapped node knows the first one's.
+    QList<double> answersSeen(const NodeRun &n) const {
+        if (!m_env.times || !n.selection)
+            return {};
+        const QString key = thinkingKey(n);
+        if (key.isEmpty())
+            return {};
+        QList<double> seen = m_env.times->kept(key);
+        for (const auto &sample : m_times)
+            if (sample.first == key)
+                seen << sample.second;
+        return seen;
+    }
+
+    void textSoon(NodeRun &n) {
+        if (n.text.due || !n.providerKernel || m_dry)
+            return;
+        n.text.due = true;
+        const qint64 wait = n.text.last.isValid() ? std::max<qint64>(0, kTextEveryMs - n.text.last.elapsed()) : 0;
+        QTimer::singleShot(wait, this, [this, path = n.path] { sayText(path); });
+    }
+
+    // What the job has written since the last event. It is shown and never kept: the answer is the job's result, which alone is
+    // checked, cached and recorded (events.jsonl has no word of it).
+    void sayText(const QString &path) {
+        NodeRun &n = m_nodes[path];
+        n.text.due = false;
+        if (n.phase != Phase::Running || n.jobOver || n.job.isEmpty() || m_cancel->load() || m_finished)
+            return;
+        n.text.last.start(); // the look itself is paced: there may be much to look at and nothing to say
+        const std::optional<ProviderKernel::Writing> writing = n.providerKernel->writing(n.asked, n.said, n.text.seen);
+        if (!writing)
+            return;
+        const bool reset = n.text.restart || !writing->text.startsWith(n.text.shown);
+        if (reset)
+            n.text.shown.clear();
+        QString piece = writing->text.sliced(n.text.shown.size(), std::min(kTextPiece, writing->text.size() - n.text.shown.size()));
+        if (!piece.isEmpty() && piece.back().isHighSurrogate()) // half a character: the other half comes with the next
+            piece.chop(1);
+        if (piece.isEmpty() && !reset && writing->stage == n.text.stage)
+            return;
+        n.text.restart = false;
+        n.text.stage = writing->stage;
+        n.text.shown += piece;
+        QJsonObject event{{"event", "node.text"}, {"node", path}, {"text", piece}};
+        if (reset)
+            event.insert("reset", true);
+        if (!writing->stage.isEmpty())
+            event.insert("stage", writing->stage);
+        if (n.mapped && n.cursor >= 0)
+            event.insert("item", n.cursor);
+        if (writing->text.size() - n.text.shown.size() > 1)
+            textSoon(n);
+        m_folder->appendLive(event);
+        if (onEvent)
+            onEvent(event);
+    }
+
     // --- provider jobs ---
 
     void submit(const QString &path, const Result<JobRequest> &made) {
@@ -3022,6 +3104,12 @@ private:
         request.keepOutputs = keepsOutputs(n);
         n.context = request.params.value(QStringLiteral("context"));
         n.contextKnown = true;
+        n.asked = request;
+        n.said = JobStatus();
+        n.text.restart = n.text.restart || !n.text.shown.isEmpty() || !n.text.stage.isEmpty();
+        n.text.shown.clear();
+        n.text.stage.clear();
+        n.text.seen = request.capability == QLatin1String("text.generate") ? answersSeen(n) : QList<double>();
         if (n.link && n.link->items > 0) { // an item sent early: taken over when it is the request these inputs make, else dropped and sent again
             for (int i = 0; i < n.link->jobs.size(); ++i) {
                 if (n.link->jobs.at(i).item != n.cursor)
@@ -3128,7 +3216,13 @@ private:
         if (n.phase != Phase::Running || n.job != job || n.jobOver)
             return;
         if (!status.isTerminal()) {
-            if (status.state == QLatin1String("running"))
+            // Words of the answer come many times a second and are no progress of their own.
+            const bool moved = status.state != n.said.state || status.progress != n.said.progress || status.stage != n.said.stage ||
+                               status.message != n.said.message || (status.text == n.said.text && status.reasoned == n.said.reasoned);
+            n.said = status;
+            if (!status.text.isEmpty() || status.reasoned)
+                textSoon(n);
+            if (status.state == QLatin1String("running") && moved)
                 progress(path, n.progressFrom + n.progressSpan * status.progress, status.stage, status.message, n.mapped ? n.cursor : -1);
             if (!status.preview.isEmpty()) {
                 const QString file = (n.mapped ? itemDir(n, n.cursor) : n.workDir) + QStringLiteral("/preview.png");
@@ -3169,6 +3263,15 @@ private:
             n.jobSeconds += job.stats.value(QStringLiteral("seconds")).toDouble();
         else
             n.jobSecondsMissing = true;
+        // What a text model wrote and how fast, for the time estimate of a node that has not run on that model yet (#837).
+        if (const double tokens = job.stats.value(QStringLiteral("tokens")).toDouble(), rate = job.stats.value(QStringLiteral("tokens_per_second")).toDouble();
+            tokens > 0 && rate > 0 && m_env.times) {
+            m_times.append({textTokensKey(n.type->id), tokens});
+            m_times.append({textRateKey(n.selection->instance, n.selection->model.handle.value(QStringLiteral("name")).toString()), rate});
+        }
+        if (m_env.times)
+            if (const std::optional<bool> thought = kernel->thoughtUnmarked(job))
+                m_times.append({thinkingKey(n), *thought ? 1.0 : 0.0});
         FileHashes *hashes = m_env.hashes;
         m_pool.start([this, kernel, context, selection, job, path, hashes] {
             // A node of several jobs (ProviderKernel::next) goes on with the next one.
