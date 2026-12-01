@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -130,6 +131,8 @@ std::atomic<int> g_testRetryMs{0};
 int retryDelayMs() { return g_testRetryMs.load() > 0 ? g_testRetryMs.load() : kRetryDelayMs; }
 // The wait before begin is asked again of a host that is reading a kept part again ("hashing"): short at first, longer as it goes (a part of many GB takes minutes).
 int hashingDelayMs(int asked) { return std::max(1, std::min(retryDelayMs() * 3, retryDelayMs() / 4 * (1 + asked))); }
+constexpr int kCancelTries = 4;            // how often a stopped upload's cancel is sent when it is lost on the way
+constexpr int kStopLateMs = 50;            // a stop timer later than this means this process was held up, not the host
 constexpr int kStopWaitMs = 3000;           // how long a stopped model upload waits for the host to say it dropped the part
 
 // Each file a job sends: the {"path"} of its inputs (and their lists), and its reference images.
@@ -868,9 +871,27 @@ std::function<void()> RemoteHelperProvider::uploadModel(const QString &path, con
             send->inFlight->abort();
         // The upload ends once the host has been told (it removes the part), or after a few seconds when it does not answer.
         const Error stopped = makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped. %1 drops what it had of %2.").arg(m_options.where, send->name));
-        post(QStringLiteral("upload_cancel"), QJsonObject{{"id", send->id}}, [send, stopped](const Result<QJsonObject> &) { send->end(Result<Nothing>(stopped)); });
-        QTimer::singleShot(kStopWaitMs, this, [send, stopped] { send->end(Result<Nothing>(stopped)); });
+        modelCancel(send, [send, stopped] { send->end(Result<Nothing>(stopped)); });
+        // The wait counts the host's silence, not a stall of this process: a timer that fires late means the loop was held up (the cancel may
+        // not even have left yet, and ending now would drop it with the provider), so the wait starts again, once.
+        QElapsedTimer waited;
+        waited.start();
+        QTimer::singleShot(kStopWaitMs, this, [this, send, stopped, waited] {
+            if (waited.elapsed() > kStopWaitMs + kStopLateMs)
+                return void(QTimer::singleShot(kStopWaitMs, this, [send, stopped] { send->end(Result<Nothing>(stopped)); }));
+            send->end(Result<Nothing>(stopped));
+        });
     };
+}
+
+// Tells the host to drop the part, and `done` runs once it has answered. A request that is lost on the way (the connection of the chunk
+// that a stop aborted closes the ones queued behind it) is sent again a few times: the part stays on the host otherwise.
+void RemoteHelperProvider::modelCancel(const std::shared_ptr<ModelSend> &send, std::function<void()> done, int tries) {
+    post(QStringLiteral("upload_cancel"), QJsonObject{{"id", send->id}}, [this, send, done, tries](const Result<QJsonObject> &answer) {
+        if (!answer && answer.error().code == QLatin1String("provider_unreachable") && tries < kCancelTries && !send->finished)
+            return void(QTimer::singleShot(retryDelayMs(), this, [this, send, done, tries] { modelCancel(send, done, tries + 1); }));
+        done();
+    });
 }
 
 void RemoteHelperProvider::modelBegin(const std::shared_ptr<ModelSend> &send) {
@@ -880,7 +901,7 @@ void RemoteHelperProvider::modelBegin(const std::shared_ptr<ModelSend> &send) {
          [this, send](const Result<QJsonObject> &answer) {
              if (send->stopping) { // a stop came while the begin was out: the host may have opened the upload since, so it is told again
                  if (answer)
-                     post(QStringLiteral("upload_cancel"), QJsonObject{{"id", send->id}}, [](const Result<QJsonObject> &) {});
+                     modelCancel(send, [] {});
                  return;
              }
              if (send->finished)

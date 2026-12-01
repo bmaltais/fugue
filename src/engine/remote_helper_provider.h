@@ -184,6 +184,7 @@ private:
     void uploadProgress(const QString &id);
     void uploadFailed(const QString &id, const Error &error);
     struct ModelSend;
+    void modelCancel(const std::shared_ptr<ModelSend> &send, std::function<void()> done, int tries = 1);
     void modelBegin(const std::shared_ptr<ModelSend> &send);
     void modelChunk(const std::shared_ptr<ModelSend> &send);
     void modelResume(const std::shared_ptr<ModelSend> &send);
