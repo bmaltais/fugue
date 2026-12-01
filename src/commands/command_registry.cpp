@@ -317,6 +317,10 @@ bool CommandRegistry::belongsToTextField(const QString &key) {
     return mods == (Qt::ControlModifier | Qt::ShiftModifier) && k == Qt::Key_Z; // redo
 }
 
+bool CommandRegistry::keptOnPage(const QString &key) const {
+    return !commandOf(key, {QStringLiteral("edit.undo"), QStringLiteral("edit.redo"), QStringLiteral("edit.paste")}).isEmpty();
+}
+
 bool CommandRegistry::isTextInput(QObject *object) {
     if (!object)
         return false;

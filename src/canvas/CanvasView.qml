@@ -648,12 +648,12 @@ Item {
         case "canvas-view.undo":
             if (selectionUndoes) selectionLayer.undo()
             else if (paintsMask || canvasData.maskPending) canvasData.undo()
-            else App.commands.trigger("edit.undo")
+            else App.canvasModel.undo() // the document's, whatever the window's body is: the region is on screen here
             break
         case "canvas-view.redo":
             if (selectionUndoes) selectionLayer.redo()
             else if (paintsMask) canvasData.redo()
-            else App.commands.trigger("edit.redo")
+            else App.canvasModel.redo()
             break
         }
     }

@@ -34,9 +34,10 @@ struct ViewFacts {
     bool isApp = false;       // the tab's workflow has an app (AppView::isApp)
     bool split = false;       // the window has several areas
     bool graphHidden = false; // ... and none of them shows the Graph
+    bool canvasArea = false;  // ... and one of them shows a Canvas, whose region is the document's
     bool landing = false;     // the tab is empty: nothing to make an app of, and the Graph is Start blank
 
-    auto all() const { return std::tie(library, appShown, noApp, isApp, split, graphHidden, landing); }
+    auto all() const { return std::tie(library, appShown, noApp, isApp, split, graphHidden, canvasArea, landing); }
     bool operator==(const ViewFacts &other) const { return all() == other.all(); }
     bool operator!=(const ViewFacts &other) const { return !(*this == other); }
 };
@@ -53,6 +54,11 @@ View toggleTarget(const ViewFacts &facts);
 bool pageShown(const ViewFacts &facts);
 // The Graph can be seen, so what edits it may.
 bool graphOnScreen(const ViewFacts &facts);
+// A step of the document can be seen as it is taken back: the Graph is on screen, or a Canvas area with the region.
+bool stepsOnScreen(const ViewFacts &facts);
+// Run > Cancel is the App view's run's, not the graph's: the run that goes, whichever surface started it; with none going (both wait), the
+// tab's own view's.
+bool cancelIsTheApps(const ViewFacts &facts, bool graphRuns, const QString &appStatus);
 // The App's form can be seen and is the active view, so Run, Paste and Results are its.
 bool appOnScreen(const ViewFacts &facts);
 
@@ -79,9 +85,9 @@ public:
     // The tab's view, and the library (not in an app's own window, which has none): each may be given after the other, or never.
     void follow(AppView *view);
     void follow(AppShelf *shelf);
-    // The window's areas: several (or one that is not the Graph's), the active one shows the App, none shows the Graph. A split closes the
-    // library. It is told to the App view too (AppView::setAreas).
-    Q_INVOKABLE void setAreas(bool split, bool appActive, bool graphHidden);
+    // The window's areas: several (or one that is not the Graph's), the active one shows the App, none shows the Graph, one
+    // shows a Canvas. A split closes the library. It is told to the App view too (AppView::setAreas).
+    Q_INVOKABLE void setAreas(bool split, bool appActive, bool graphHidden, bool canvasArea);
 
     const ViewFacts &facts() const { return m_facts; }
     Shows body() const { return Shows(bodyOf(m_facts)); }
@@ -91,7 +97,7 @@ public:
     bool pageKeys() const { return page() || appOnScreen(); }
 
     // Something that acts on the graph was asked for from a body that does not show it (a node of a panel, a dropped picture, the builder's
-    // pick): the library shuts and the tab's graph is shown. In a split with no Graph it asks for an area (`graphAreaWanted`).
+    // pick): the library shuts (the shelf of an empty tab too, as Start blank does) and the tab's graph is shown. In a split with no Graph it asks for an area (`graphAreaWanted`).
     Q_INVOKABLE void bringGraph();
 
 signals:
@@ -106,6 +112,7 @@ private:
     ViewFacts m_facts;
     bool m_split = false;
     bool m_graphHidden = false;
+    bool m_canvasArea = false;
 };
 
 } // namespace fugue

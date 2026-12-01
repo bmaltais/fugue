@@ -1041,8 +1041,8 @@ Workflows::Dropped Workflows::sortDropped(const QVariantList &urls, bool onLoadI
 
 bool Workflows::dropNeedsGraph(const QVariantList &urls) const { return !sortDropped(urls, false).images.isEmpty(); }
 
-void Workflows::dropUrls(const QVariantList &urls, qreal x, qreal y) {
-    const QString onNode = m_canvas->nodeAt(x, y);
+void Workflows::dropUrls(const QVariantList &urls, qreal x, qreal y, bool aimed) {
+    const QString onNode = aimed ? m_canvas->nodeAt(x, y) : QString();
     const auto [images, workflows, problem] = sortDropped(urls, !m_images->imageInput(onNode).isEmpty());
     if (!problem.isEmpty())
         setNotice(problem);

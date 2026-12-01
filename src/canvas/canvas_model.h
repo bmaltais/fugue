@@ -303,6 +303,9 @@ public:
     // The whole workflow, with the canvas's positions and viewport in its layout: what is
     // saved and run. While a group is entered, the level on screen is in its definition.
     fugue::Document document() const;
+    // Two facts of the whole workflow, without making it: its `app` block (undefined when it has none) and its Run on choice.
+    QJsonValue appBlock() const { return whole().extra.value(QLatin1String("app")); }
+    QString runOn() const { return whole().graph.runOn; }
     // Commits a change of the whole workflow (document() with an edit made to it: a face edit, which instances elsewhere follow, the
     // app block, a model swapped wherever it sits) as one undo step, whatever level is shown. commit() takes the level on screen
     // instead, and inside a group would put the top level into the group's definition.
@@ -775,6 +778,10 @@ public:
     // A gesture still in progress is finished first.
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
+    // The step undo (redo) would take changes the workflow's `app` block: the one kind of step a body that hides the graph lets through
+    // (apps/app_window.cpp). False while an edit is open, which would be a step of its own first.
+    bool undoChangesApp() const;
+    bool redoChangesApp() const;
 
     // --- view commands ---
 
@@ -1217,6 +1224,8 @@ private:
                                        const fugue::InputValue &stored) const;
     QHash<QString, QString> groupHeld(const fugue::Document &root) const;
     fugue::Document m_root;
+    const fugue::Document &whole() const { return m_scope.isEmpty() ? m_document : m_root; } // its top level, without the positions of the level shown
+    bool stepChangesApp(int index) const;
     QStringList m_scope;
     QHash<QString, int> m_itemChoice; // scope|node -> the item of a list result the card shows (session only)
     std::vector<QVariantMap> m_outerViews;

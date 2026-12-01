@@ -349,7 +349,7 @@ ApplicationWindow {
     // What the body needs of the areas (#450): whether the window is split, whether its active area shows the App, and whether none shows the Graph.
     function syncAppAreas() {
         App.windowView.setAreas(areaHost !== null, App.workspace ? App.workspace.viewOf(App.workspace.active) === "app" : false,
-                                App.workspace !== null && App.workspace.graphArea === 0)
+                                App.workspace !== null && App.workspace.graphArea === 0, App.workspace !== null && App.workspace.canvasArea > 0)
     }
     Connections {
         target: App.workspace
@@ -401,14 +401,14 @@ ApplicationWindow {
         function onGraphAreaWanted() { win.showGraph() }
     }
     // What edits the Graph from outside it (a panel's row, a dropped picture, the builder's pick) needs it on screen first: the library or
-    // No app yet goes, an area shows it. `then(brought)` runs once the canvas is placed.
+    // No app yet goes, an area shows it. `then(brought)` runs once the canvas has its size and its view.
     function bringGraph(then) {
         if (graphOnScreen) {
             then(false)
             return
         }
         App.windowView.bringGraph()
-        Qt.callLater(() => then(true))
+        Qt.callLater(() => fugueCanvas.whenSettled(() => then(true)))
     }
     function syncAreas() {
         const wasApp = areaHost !== null && App.appView !== null && App.appView.shown
@@ -470,7 +470,7 @@ ApplicationWindow {
         when: App.workspace !== null
         target: App.workspace
         property: "bodySize"
-        value: Qt.size(win.body.width, win.body.height)
+        value: Qt.size(win.cardItem.width, win.cardItem.height) // a covered canvas keeps the size it had
     }
     Component {
         id: areaHostComponent

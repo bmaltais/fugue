@@ -141,9 +141,13 @@ Rectangle {
     DropArea {
         anchors.fill: parent
         keys: ["text/uri-list"]
+        // Pictures are the form's; anything else (a workflow) is left to the window's own drop, which opens it.
+        onEntered: drag => drag.accepted = drag.hasUrls && page.appView.takesDrop(drag.urls)
         onDropped: event => {
-            if (event.hasUrls)
-                page.appView.dropImageFiles(event.urls)
+            if (!event.hasUrls)
+                return
+            event.accept() // or the window's own drop, under the page, takes it too
+            page.appView.dropImageFiles(event.urls)
         }
     }
     RowLayout {

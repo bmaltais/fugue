@@ -99,11 +99,14 @@ Item {
     }
 
     // Files dropped on the window: a .fugue or an output with its workflow embedded opens; an
-    // image goes into a Load Image node, the one under the pointer when there is one.
+    // image goes into a Load Image node, the one under the pointer when there is one. It lies under the body, whose own drops
+    // (the App page's pictures, a Canvas area's) come first.
     DropArea {
         id: dropArea
         objectName: "windowDropArea"
+        parent: root.parent
         anchors.fill: parent
+        z: -1
         keys: ["text/uri-list"]
         onDropped: (drop) => {
             if (!drop.hasUrls)
@@ -111,17 +114,17 @@ Item {
             const urls = drop.urls.map(url => url.toString()) // a copy: the drop is gone when the Graph has to be brought first
             const view = root.canvasView
             const at = view ? view.mapFromItem(dropArea, drop.x, drop.y) : Qt.point(0, 0)
-            const add = brought => {
-                // Where the Graph was not is no place to aim at: the middle of its view then.
-                const p = brought ? Qt.point(view.width / 2, view.height / 2) : at
-                const w = view ? view.toWorld(p.x, p.y) : p
-                App.workflows.dropUrls(urls, w.x, w.y)
+            // Only the Graph that is seen under the pointer is aimed at; else no node is, and what is added goes to the middle of its view.
+            const aimed = view !== null && App.windowView.graphOnScreen && view.contains(at)
+            const add = () => {
+                const w = !view ? at : aimed ? view.toWorld(at.x, at.y) : view.toWorld(view.width / 2, view.height / 2)
+                App.workflows.dropUrls(urls, w.x, w.y, aimed)
             }
             // A picture becomes a node, so the Graph is shown first; a workflow only opens, as it would anyway.
             if (App.workflows.dropNeedsGraph(urls))
                 root.bringGraph(add)
             else
-                add(false)
+                add()
         }
     }
 

@@ -188,8 +188,10 @@ ColumnLayout {
             id: dropArea
             anchors.fill: parent
             onDropped: event => {
-                if (event.hasUrls)
-                    root.notice = root.appView.setImageFiles(root.field.key, event.urls)
+                if (!event.hasUrls)
+                    return
+                event.accept() // or the page's drop, under the field, takes it too
+                root.notice = root.appView.setImageFiles(root.field.key, event.urls)
             }
         }
         HoverHandler { id: wellHover }

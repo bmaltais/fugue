@@ -61,6 +61,31 @@ private slots:
         split.split = true;
         QVERIFY(!pageShown(split));
     }
+    // Undo and redo of any step: the Graph is on screen, or a Canvas area with the document's region.
+    void aStepIsSeenOnTheGraphAndInASplitThatShowsItOrACanvas() {
+        QVERIFY(stepsOnScreen(facts(false, false)));
+        QVERIFY(!stepsOnScreen(facts(false, true)));
+        QVERIFY(!stepsOnScreen(facts(false, false, true)));
+        QVERIFY(!stepsOnScreen(facts(true, false)));
+        ViewFacts split = facts(false, true);
+        split.split = true;
+        QVERIFY(stepsOnScreen(split)); // the Graph beside the App
+        split.graphHidden = true;
+        QVERIFY(!stepsOnScreen(split));
+        split.canvasArea = true;
+        QVERIFY(stepsOnScreen(split));
+    }
+    // Run > Cancel: the run that goes, whichever surface started it; with none going, the tab's own view's waiting run.
+    void cancelIsTheRunsThatGoes() {
+        const ViewFacts app = facts(false, true), graph = facts(false, false), library = facts(true, true);
+        for (const ViewFacts &at : {app, graph, library}) {
+            QVERIFY(!cancelIsTheApps(at, true, "waiting")); // the graph's goes
+            QVERIFY(cancelIsTheApps(at, false, "running"));
+            QVERIFY(!cancelIsTheApps(at, false, "done"));
+        }
+        QVERIFY(cancelIsTheApps(app, false, "waiting"));
+        QVERIFY(!cancelIsTheApps(graph, false, "waiting"));
+    }
     void namesRoundTrip() {
         for (const View view : {View::Library, View::App, View::Graph})
             QCOMPARE(viewOfName(viewName(view)), view);

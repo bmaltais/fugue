@@ -145,6 +145,8 @@ public:
     // belong to the field, and so does Backspace, Delete, Tab and Enter. F-keys, Escape and
     // other Ctrl or Alt chords stay with the commands (12.4).
     Q_INVOKABLE static bool belongsToTextField(const QString &key);
+    // Of those, the keys that stay the window's on the App page and No app yet: undo's, redo's and paste's.
+    Q_INVOKABLE bool keptOnPage(const QString &key) const;
     // True when the object is a text input (a TextField, a TextArea or an editable control).
     Q_INVOKABLE static bool isTextInput(QObject *object);
 

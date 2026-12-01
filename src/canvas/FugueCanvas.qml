@@ -373,10 +373,28 @@ FocusScope {
     Timer {
         id: placeWhenSettled
         interval: 60
-        onTriggered: canvas.placeAgain()
+        onTriggered: {
+            canvas.placeAgain()
+            const due = canvas.onceSettled
+            canvas.onceSettled = []
+            for (const then of due)
+                then()
+        }
     }
-    onWidthChanged: { if (placedHidden && visible) placeWhenSettled.restart(); else refitAutoFramed() }
-    onHeightChanged: { if (placedHidden && visible) placeWhenSettled.restart(); else refitAutoFramed() }
+    // What needs the view as it will be (a node for the middle of a graph that was just brought on screen) waits here for the same moment.
+    property var onceSettled: []
+    function whenSettled(then) {
+        onceSettled = onceSettled.concat([then])
+        placeWhenSettled.restart()
+    }
+    function sizeSet() {
+        if ((placedHidden && visible) || onceSettled.length > 0)
+            placeWhenSettled.restart()
+        if (!(placedHidden && visible))
+            refitAutoFramed()
+    }
+    onWidthChanged: sizeSet()
+    onHeightChanged: sizeSet()
     onVisibleChanged: {
         if (placedHidden && visible)
             placeWhenSettled.restart()

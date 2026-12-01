@@ -15,12 +15,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "apps/app_models.h"
 #include "apps/app_takes.h"
 #include "engine/app_input.h"
 #include "engine/error.h"
 #include "engine/file_roots.h"
+#include "engine/image_format.h"
 #include "engine/input_binding.h"
 #include "engine/list_map.h"
 #include "engine/paths.h"
@@ -139,6 +141,9 @@ void AppView::setWorkflowRunOn(const QString &target) { m_workflowRunOn = target
 void AppView::show(const QString &tab, const Document &document, const QString &file, const QString &templateFolder) {
     if (tab != m_tab) // another tab: where it runs is decided again
         setPairedHosts({}, {});
+    // The same app after an edit of its graph: the form is made again (under the keyboard) only when something it shows changed.
+    const bool refreshed = std::exchange(m_stale, false) && m_app && tab == m_tab && file == m_file;
+    const Look before = refreshed ? look() : Look();
     m_tab = tab;
     m_file = file;
     m_takesKey = !file.isEmpty() ? file : templateFolder.isEmpty() ? QString() : QDir(templateFolder).filePath("workflow.fugue");
@@ -172,6 +177,8 @@ void AppView::show(const QString &tab, const Document &document, const QString &
                         : tr("This workflow's app block cannot be used, so it opens as a graph: %1").arg(why.message));
     }
     buildFields();
+    if (refreshed && m_app && m_state[tab].storedFor == m_takesKey && look() == before)
+        return;
     // A debounce waiting for another tab is that tab's: it is owed again when the tab comes back.
     m_liveTimer.stop();
     if (m_app) {
@@ -187,6 +194,23 @@ void AppView::show(const QString &tab, const Document &document, const QString &
     emit progressChanged();
     emit liveTextChanged();
     emit liveChanged();
+}
+
+AppView::Look AppView::look() const {
+    QVariantList fields;
+    for (const QVariant &field : m_fields) {
+        QVariantMap map = field.toMap();
+        map.insert("value", valueOf(map.value("key").toString()));
+        fields << map;
+    }
+    return {m_document.extra.value(QLatin1String("app")), m_problem, fields};
+}
+
+void AppView::markStale() { m_stale = true; }
+
+void AppView::refresh() {
+    if (m_stale)
+        emit documentWanted();
 }
 
 void AppView::setHistory(const QString &runsRoot, Replay replay) {
@@ -652,6 +676,13 @@ bool AppView::pasteToApp() {
     return true;
 }
 
+bool AppView::takesDrop(const QList<QUrl> &files) const {
+    return !files.isEmpty() && std::all_of(files.cbegin(), files.cend(), [](const QUrl &url) {
+        QFile file(url.toLocalFile());
+        return url.isLocalFile() && QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly) && sniffImage(file.read(16));
+    });
+}
+
 QString AppView::dropImageFiles(const QList<QUrl> &files) {
     const QString key = imageTarget();
     if (key.isEmpty())
@@ -862,6 +893,7 @@ void AppView::modelHashed(int ticket, const QVariantMap &handle) {
 }
 
 QString AppView::run() {
+    refresh();
     if (!canRun())
         return {};
     TabState &state = m_state[m_tab];
@@ -1040,6 +1072,8 @@ void AppView::setAreas(bool split, bool appActive) {
         return;
     const bool was = shown();
     const bool cameIn = split && appActive && !(m_split && m_areaApp);
+    if (split) // the areas are the body now: No app yet was left, in every tab
+        m_noAppTabs.clear();
     m_split = split;
     m_areaApp = appActive;
     if (was != shown())
@@ -1048,6 +1082,8 @@ void AppView::setAreas(bool split, bool appActive) {
     // the App view does in one area (showApp). Not on every graph edit: the form is never rebuilt under the person's typing.
     if (cameIn)
         emit documentWanted();
+    else if (shown())
+        refresh();
 }
 
 void AppView::showNoApp() {
@@ -1461,6 +1497,7 @@ bool AppView::togglePick(int index) {
 }
 
 QString AppView::continueWaiting() {
+    refresh();
     TabState &state = m_state[m_tab];
     const TabState::Waiting waiting = state.waiting;
     if (!waiting.valid() || busy() || waiting.held.isEmpty())

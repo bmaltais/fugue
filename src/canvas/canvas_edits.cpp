@@ -138,6 +138,11 @@ public:
         change(m_after.document);
     }
 
+    bool changesApp() const {
+        const QLatin1String app("app");
+        return m_before.document.extra.value(app) != m_after.document.extra.value(app);
+    }
+
     void undo() override { apply(m_before); }
     void redo() override {
         if (m_pushed) {
@@ -695,6 +700,16 @@ bool CanvasModel::canUndo() const { return m_undo->canUndo(); }
 bool CanvasModel::canRedo() const { return m_undo->canRedo(); }
 QString CanvasModel::undoText() const { return m_undo->undoText(); }
 QString CanvasModel::redoText() const { return m_undo->redoText(); }
+
+bool CanvasModel::stepChangesApp(int index) const {
+    if (m_editDepth > 0 || m_widgets->editing() || index < 0 || index >= m_undo->count())
+        return false;
+    const auto *step = dynamic_cast<const EditCommand *>(m_undo->command(index));
+    return step && step->changesApp();
+}
+
+bool CanvasModel::undoChangesApp() const { return stepChangesApp(m_undo->index() - 1); }
+bool CanvasModel::redoChangesApp() const { return stepChangesApp(m_undo->index()); }
 
 void CanvasModel::undo() {
     finishGestures();

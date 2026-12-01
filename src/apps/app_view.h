@@ -57,6 +57,7 @@
 
 #include <functional>
 #include <optional>
+#include <tuple>
 
 #include "apps/needs_model.h"
 #include "engine/app_binding.h"
@@ -257,6 +258,8 @@ public:
     bool pasteToApp();
     // A picture dropped anywhere on the page: the same target; returns why not, or empty.
     Q_INVOKABLE QString dropImageFiles(const QList<QUrl> &files);
+    // Every one of the files is a picture on disk, so a drop on the page is the form's.
+    Q_INVOKABLE bool takesDrop(const QList<QUrl> &files) const;
     Q_INVOKABLE void setFocusedImage(const QString &key, bool focused);
     // A file already in the inputs folder, or one of the template's samples.
     Q_INVOKABLE void useImage(const QString &key, const QString &path);
@@ -325,6 +328,11 @@ public:
     // The view runs its own copy of the document (show()), so the window gives each change here, and a run takes the choice as it is now.
     void setWorkflowRunOn(const QString &target);
 
+    // The view runs its own copy of the workflow (show()). The window says each edit of it, by whatever route (markStale); the copy is taken
+    // again (documentWanted) before a run binds it, and as the form comes on screen or while it is there (refresh). The form's values stay.
+    void markStale();
+    void refresh();
+
     // Queues a run of the shown tab's workflow with the form's values in. Returns its id, empty when it cannot run
     // (`error` says why).
     Q_INVOKABLE QString run();
@@ -369,7 +377,7 @@ signals:
     // One quiet line, once per tab, when the workflow's `app` block cannot be used (not well formed, or of a later format): the
     // tab is then an ordinary graph and this says why. The window shows it as it shows any load problem (Workflows' notice).
     void notice(const QString &text);
-    // showApp() wants the workflow as it is now (edits made in the graph): the window answers with show().
+    // The workflow as it is now is wanted (edits made in the graph): the window answers with show().
     void documentWanted();
     void appChanged();
     void shownChanged();
@@ -475,6 +483,9 @@ private:
     void scheduleLive(const QString &tab);
     void syncTake(TabState &state);
     void buildFields();
+    // What the form shows: the app block, why Run cannot, and the fields with the values they hold.
+    using Look = std::tuple<QJsonValue, QString, QVariantList>;
+    Look look() const;
     // The form's field for an input (a pure read of `state`); startValue first keeps what the form must hold for it.
     QVariantMap fieldFor(const app::AppInput &described, const TabState &state) const;
     static void startValue(const app::AppInput &described, TabState &state);
@@ -513,6 +524,7 @@ private:
     QString m_file;
     QString m_takesKey; // the app of the shown tab, as its takes know it (apps/app_takes.h); empty: session takes only
     Document m_document;
+    bool m_stale = false; // the workflow was edited since m_document was taken
     std::optional<app::App> m_app;
     QString m_workflowRunOn; // graph.run_on of the shown tab's workflow, as the canvas has it now (setWorkflowRunOn)
     bool m_liveRun = false;  // run() is a live or repeat run (AppView::liveFire)

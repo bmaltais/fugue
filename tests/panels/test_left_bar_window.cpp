@@ -82,7 +82,7 @@ struct Rig {
           view([](const RunRequest &) { return QStringLiteral("r1"); }, [](const QString &) {}, &app.registry),
           shelf([&app] { return app.workflows.cachedTemplates(); }, [&app](const QString &id) { return app.workflows.openTemplateById(id); }),
           launcher(&view, &app.workflows, {}, &app.registry, LauncherEntries(data.path(), "fugue"),
-                   [this](const QStringList &arguments) { spawned << arguments; return true; }),
+                   [this](const QStringList &arguments) { spawned << arguments; return 1; }),
           owner(app) {
         runs.registerCommands(app.commands);
         app.runs = &runs;
@@ -336,18 +336,18 @@ private slots:
         app.key(Qt::Key_Down);
         QVERIFY(!cornerOpen(app));
         QVERIFY(row(app, "graph")->hasActiveFocus());
+        qint64 began = 100; // when the process of the window this one starts began
+        m_rig->launcher.setBegan([&began](qint64) { return began; });
         // Open in its own window (the list's third row is this command) starts `fugue --app <ref>` in this window's project.
         QVERIFY(app.commands.trigger("app.open-own-window"));
         QCOMPARE(m_rig->spawned.size(), 1);
         QCOMPARE(m_rig->spawned.first(), (QStringList{"--project", "default", "--app", "restyle"}));
         QCOMPARE(app.workflows.notice(), QString());
         // Pressed again while that window is open, it says so and starts nothing; once it is shut, it starts another.
-        bool alive = true;
-        m_rig->launcher.setAlive([&alive](qint64) { return alive; });
         QVERIFY(app.commands.trigger("app.open-own-window"));
         QCOMPARE(m_rig->spawned.size(), 1);
         QCOMPARE(app.workflows.notice(), QString("Restyle is already open in its own window."));
-        alive = false;
+        began = 200; // its process id is another program's now
         // It is the saved app: unsaved changes are said.
         QVERIFY(!app.model.addNode("fugue/save-image", 600, 80).isEmpty());
         QTRY_VERIFY(app.workflows.unsaved(app.workflows.current()));

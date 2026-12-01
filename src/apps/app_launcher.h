@@ -39,7 +39,8 @@ class AppLauncher : public QObject {
 public:
     // Starts a new Fugue with these arguments: its process, 0 when it could not be started.
     using Spawn = std::function<qint64(const QStringList &arguments)>;
-    using Alive = std::function<bool(qint64 process)>;
+    // When a process began, 0 when there is none (engine/queue.h, processStartTime): a process id is used again, its start is not.
+    using Began = std::function<qint64(qint64 process)>;
 
     // `entries` is where the entries go (a test gives a scratch folder); `spawn` starts a new Fugue with these arguments (the
     // default starts this program, detached).
@@ -66,7 +67,7 @@ public:
     // the tab has changes its file does not, which the new window will not show, so the notice says so. While the window this one started
     // for the app is still open, a second press says that instead of starting another (a Wayland client cannot raise another's window).
     Q_INVOKABLE void openOwnWindow(bool unsaved = false);
-    void setAlive(Alive alive) { m_alive = std::move(alive); } // a test's; the real one asks the kernel
+    void setBegan(Began began) { m_began = std::move(began); } // a test's; the real one asks the kernel
 
 signals:
     void changed();
@@ -88,8 +89,12 @@ private:
     const Registry *m_registry;
     LauncherEntries m_entries;
     Spawn m_spawn;
-    Alive m_alive;
-    QHash<QString, qint64> m_windows; // the process of each app's own window this one started, by the app's ref
+    Began m_began;
+    struct Window {
+        qint64 process = 0;
+        qint64 began = 0;
+    };
+    QHash<QString, Window> m_windows; // each app's own window this one started, by the app's ref
     std::optional<AppRef> m_app;
     std::optional<AppRef> m_fixed;
     QString m_candidate;

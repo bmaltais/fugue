@@ -181,8 +181,9 @@ public:
     // Files dropped on the window at a point of the canvas (world coordinates): images go into
     // Load Image nodes (into the one at the point, when there is one), and a .fugue or an
     // output with its workflow embedded opens as a workflow, as openUrls does. Dropped on a
-    // Load Image, an image always replaces its image, even one that has a workflow in it.
-    Q_INVOKABLE void dropUrls(const QVariantList &urls, qreal x, qreal y);
+    // Load Image, an image always replaces its image, even one that has a workflow in it. Not `aimed` (the Graph was not under the
+    // pointer): no node is at the point, which is only the place of what is added.
+    Q_INVOKABLE void dropUrls(const QVariantList &urls, qreal x, qreal y, bool aimed = true);
     // Some of the files become nodes (pictures with no workflow in them), so a window that does not show the Graph shows it first.
     Q_INVOKABLE bool dropNeedsGraph(const QVariantList &urls) const;
     // A template (engine/templates.h) as a new tab with no file, named after it. The sample

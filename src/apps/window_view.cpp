@@ -46,6 +46,14 @@ bool graphOnScreen(const ViewFacts &facts) {
     return body == Body::Graph || (body == Body::Split && !facts.graphHidden);
 }
 
+bool stepsOnScreen(const ViewFacts &facts) { return graphOnScreen(facts) || (bodyOf(facts) == Body::Split && facts.canvasArea); }
+
+bool cancelIsTheApps(const ViewFacts &facts, bool graphRuns, const QString &appStatus) {
+    if (graphRuns)
+        return false;
+    return appStatus == QLatin1String("running") || (appStatus == QLatin1String("waiting") && facts.appShown);
+}
+
 bool appOnScreen(const ViewFacts &facts) {
     const Body body = bodyOf(facts);
     return body == Body::App || (body == Body::Split && facts.appShown);
@@ -93,9 +101,10 @@ void WindowView::follow(AppShelf *shelf) {
     update();
 }
 
-void WindowView::setAreas(bool split, bool appActive, bool graphHidden) {
+void WindowView::setAreas(bool split, bool appActive, bool graphHidden, bool canvasArea) {
     m_split = split;
     m_graphHidden = split && graphHidden;
+    m_canvasArea = split && canvasArea;
     if (split && m_shelf)
         m_shelf->closeLibrary();
     if (m_view)
@@ -110,6 +119,8 @@ void WindowView::bringGraph() {
         emit graphAreaWanted();
         return;
     }
+    if (m_shelf && m_shelf->atHome())
+        m_shelf->dismiss();
     if (m_shelf)
         m_shelf->closeLibrary();
     if (m_view)
@@ -120,6 +131,7 @@ void WindowView::update() {
     ViewFacts now;
     now.split = m_split;
     now.graphHidden = m_graphHidden;
+    now.canvasArea = m_canvasArea;
     if (m_shelf) {
         now.library = m_shelf->libraryShown() && !m_split; // a split window's Apps is the dialog
         now.landing = m_shelf->landing();

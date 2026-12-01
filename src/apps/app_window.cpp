@@ -36,8 +36,9 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
             return;
         const QVariantMap tab = tabs.at(index).toMap();
         const QString id = tab.value("id").toString();
-        // A template's folder is set a moment after its tab is made: that is a change too (the app's takes are found by it).
-        const QString token = id + QLatin1Char('|') + tab.value("template").toString();
+        // A template's folder is set a moment after its tab is made, and a tab saved for the first time or elsewhere has another file: those
+        // are changes too (the app's takes are found by them, and its runs name the file).
+        const QString token = id + QLatin1Char('|') + tab.value("template").toString() + QLatin1Char('|') + tab.value("path").toString();
         if (!force && token == *shown)
             return;
         *shown = token;
@@ -48,14 +49,22 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
     QObject::connect(&workflows, &Workflows::tabsChanged, &view, [give] { give(false); });
     QObject::connect(&view, &AppView::documentWanted, &view, [give] { give(true); });
     // The Run on control writes the canvas's document, and the view runs its own copy: it takes the choice as it changes (#405).
-    const auto runOnNow = [&view, &canvas] { view.setWorkflowRunOn(canvas.document().graph.runOn); };
+    const auto runOnNow = [&view, &canvas] { view.setWorkflowRunOn(canvas.runOn()); };
+    // Every edit of the graph leaves the view's copy old, by whatever route (the graph, an undo, the Canvas view, a pick of the window).
     QObject::connect(&canvas, &CanvasModel::edited, &view, [&view, &canvas, runOnNow, give, block] {
         runOnNow();
-        // Undo and redo take the app's block out and bring it back (the builder says its own change when it is done, `applied`).
-        if (!canvas.appBuilder()->isOpen() && canvas.document().extra.value(QStringLiteral("app")) != *block)
+        view.markStale();
+        if (canvas.appBuilder()->isOpen()) // it says its own change when it is done (`applied`)
+            return;
+        if (canvas.appBlock() != *block) // undo and redo take the app's block out and bring it back: the bar follows at once
             give(true);
+        else if (view.shown())
+            view.refresh();
     });
-    QObject::connect(&canvas, &CanvasModel::documentReset, &view, runOnNow);
+    QObject::connect(&canvas, &CanvasModel::documentReset, &view, [&view, runOnNow] {
+        runOnNow();
+        view.markStale();
+    });
     QObject::connect(&workflows, &Workflows::tabClosed, &view, [&view, shown](const QString &id) {
         if (shown->startsWith(id + QLatin1Char('|')))
             shown->clear();
@@ -191,8 +200,15 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
         commands.gate(QString::fromLatin1(id), uncovered);
     for (const char *id : {"run.to-here", "run.from-here"}) // the Graph's selection
         commands.gate(QString::fromLatin1(id), [&window] { return window.graphOnScreen(); });
-    for (const char *id : {"edit.undo", "edit.redo"}) // an undo nobody can see; on No app yet it is the way to an app taken out
-        commands.gate(QString::fromLatin1(id), [&window] { return window.body() != WindowView::Library; });
+    // Nothing undoes a step nobody sees: where neither the Graph nor a Canvas area shows, undo and redo are on only when the step they would
+    // take is the app's own (Make app, Edit app, Remove app), which the App page and No app yet show. The library shows nothing of the tab.
+    const auto gateStep = [&window, &canvas, &commands](const char *id, bool (CanvasModel::*changesApp)() const) {
+        commands.gate(QString::fromLatin1(id), [&window, &canvas, changesApp] {
+            return stepsOnScreen(window.facts()) || (window.body() != WindowView::Library && (canvas.*changesApp)());
+        });
+    };
+    gateStep("edit.undo", &CanvasModel::undoChangesApp);
+    gateStep("edit.redo", &CanvasModel::redoChangesApp);
     // Ctrl+V and Edit > Paste: a picture on the clipboard goes into the app's picture input while the App is on screen; any
     // other paste (and the graph's) is the canvas's. A focused text field keeps Ctrl+V for text (the registry's own rule).
     commands.setHandler(QStringLiteral("edit.paste"), [&window, &view, graph = commands.handlerOf(QStringLiteral("edit.paste"))] {
@@ -205,8 +221,8 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
     commands.setAlsoWhen(QStringLiteral("edit.paste"), [&window] { return window.appOnScreen(); });
     // The window's Shortcut list (activeKeys) is made again on `changed` only: a body that flips the paste on changes nothing else.
     QObject::connect(&window, &WindowView::changed, &commands, &CommandRegistry::changed);
-    commands.setHandler(QStringLiteral("run.cancel"), [&view, &runs] {
-        if (view.shown())
+    commands.setHandler(QStringLiteral("run.cancel"), [&window, &view, &runs] {
+        if (cancelIsTheApps(window.facts(), runs.running(), view.status()))
             view.cancel();
         else
             runs.cancel();

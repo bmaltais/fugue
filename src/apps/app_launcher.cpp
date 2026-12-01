@@ -8,10 +8,9 @@
 #include <QProcessEnvironment>
 #include <QVariantMap>
 
-#include <signal.h>
-
 #include "apps/app_view.h"
 #include "engine/fugue_home.h"
+#include "engine/queue.h"
 #include "engine/share_package.h"
 #include "engine/templates.h"
 #include "workflow/workflows.h"
@@ -28,7 +27,7 @@ AppLauncher::AppLauncher(AppView *view, Workflows *workflows, QList<TemplateRoot
             qint64 process = 0;
             return QProcess::startDetached(appImage.isEmpty() ? QCoreApplication::applicationFilePath() : appImage, arguments, {}, &process) ? process : 0;
         };
-    m_alive = [](qint64 process) { return ::kill(pid_t(process), 0) == 0; };
+    m_began = processStartTime;
     connect(view, &AppView::appChanged, this, &AppLauncher::refresh);
     connect(workflows, &Workflows::tabsChanged, this, &AppLauncher::refresh);
     // The catalog moved (a fetch of new templates, a rename): the shown app is named again by the roots as they are now.
@@ -161,7 +160,7 @@ void AppLauncher::openOwnWindow(bool unsaved) {
     if (!m_app)
         return;
     const QString ref = refOf();
-    if (const qint64 open = m_windows.value(ref); open > 0 && m_alive(open)) {
+    if (const Window open = m_windows.value(ref); open.began > 0 && m_began(open.process) == open.began) {
         emit notice(tr("%1 is already open in its own window.").arg(m_view->title()));
         return;
     }
@@ -170,7 +169,7 @@ void AppLauncher::openOwnWindow(bool unsaved) {
         emit notice(tr("Could not start Fugue."));
         return;
     }
-    m_windows.insert(ref, process);
+    m_windows.insert(ref, {process, m_began(process)});
     if (unsaved)
         emit notice(tr("The window opens the saved %1: your unsaved changes are not in it.").arg(m_view->title()));
 }

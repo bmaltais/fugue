@@ -41,11 +41,10 @@ Item {
         delegate: Shortcut {
             required property string modelData
             sequence: modelData
-            // Bare and Shift-only keys (Tab, letters) are the page's own while the App view or No app yet is shown: Tab walks the page.
-            // The chords stay the window's (Ctrl+Z takes back the app just made), but for a focused text field's own.
-            readonly property bool bare: !/(Ctrl|Alt|Meta)\+/.test(modelData)
+            // A text field's keys (bare and Shift-only ones, Ctrl+A, C, X) are the page's own while the App view or No app yet is shown: Tab
+            // walks the page and Ctrl+C never copies nodes. Undo, redo and paste stay the window's (Ctrl+Z takes back the app just made).
             enabled: keys.awake && !(App.commands.textFieldFocus && App.commands.belongsToTextField(modelData))
-                     && !(App.windowView.pageKeys && bare && App.commands.belongsToTextField(modelData))
+                     && !(App.windowView.pageKeys && App.commands.belongsToTextField(modelData) && !App.commands.keptOnPage(modelData))
             onActivated: App.commands.triggerKey(modelData)
         }
     }

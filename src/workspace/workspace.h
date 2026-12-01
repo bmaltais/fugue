@@ -60,6 +60,8 @@ class Workspace : public QObject {
     Q_PROPERTY(int graphArea READ graphArea NOTIFY changed)
     // The area showing the Queue, or 0 when none does.
     Q_PROPERTY(int queueArea READ queueArea NOTIFY changed)
+    // An area showing a Canvas, or 0 when none does.
+    Q_PROPERTY(int canvasArea READ canvasArea NOTIFY changed)
     Q_PROPERTY(fugue::ViewRegistry *views READ views CONSTANT)
     // The size the window gives the areas, set by the window: a split that would not fit it is refused. Empty
     // (no window): every split fits.
@@ -88,6 +90,7 @@ public:
     void setActive(int id);
     int graphArea() const;
     int queueArea() const { return areaOf(ViewRegistry::kQueue); }
+    int canvasArea() const { return areaOf(ViewRegistry::kCanvas); }
     ViewRegistry *views() { return &m_views; }
     QSizeF bodySize() const { return m_bodySize; }
     void setBodySize(const QSizeF &size);
