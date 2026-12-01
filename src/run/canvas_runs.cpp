@@ -926,6 +926,11 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
             state.remove(QLatin1String(key));
         text(tr("No point cloud yet"), 0.75, true);
     }
+    // The photo of the cloud a 3D view holds, and which result it is: the model resets a camera set for another one (spec 14.6).
+    if (info.views && !view.points.isEmpty()) {
+        state.insert("viewPhoto", view.cloudPhoto.isEmpty() ? view.cloudPicture : view.cloudPhoto);
+        state.insert("viewRun", view.cloudRuns);
+    }
     // A 3D view (spec 14.6): its viewport, once it made a cloud, with the photo at its image input for the overlay.
     if (info.picture && info.views && !view.points.isEmpty())
         state.insert("viewport", QVariantMap{{"points", view.points}, {"overlay", pictureOf(tab, info.overlayFrom).thumbnail}});
@@ -1368,6 +1373,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 const QJsonObject outputs = event.value("outputs").toObject();
                 // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
                 view.points.clear();
+                view.cloudPhoto.clear();
+                ++view.cloudRuns;
                 {
                     const Photo photo = photoOf(tab, top);
                     view.cloudSource = photo.source;
@@ -1377,6 +1384,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 for (auto it = outputs.begin(); it != outputs.end(); ++it)
                     if (it.value().toObject().value("data").toString() == QLatin1String("fugue/points")) {
                         view.points = it.value().toObject().value("path").toString();
+                        view.cloudPhoto = it.value().toObject().value("meta").toObject().value("photo").toString();
                         break;
                     }
                 for (auto it = outputs.begin(); it != outputs.end(); ++it)

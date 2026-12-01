@@ -669,6 +669,16 @@ private:
     // next pass of the event loop: this is called while a run event is shown, where an edit would rebuild what that caller loops over
     // (the crashes of 2026-11-30); it is dropped if by then the document was replaced, the level changed or the crop holds this picture.
     void cropSees(const QString &node, const QString &id, const QSize &size);
+    // A run gave a 3D view (with a `source` input) the cloud of the photo `id`. A camera moved away from the photo's own view belongs to
+    // the photo in `source`: with none yet this photo is recorded (no undo step, through the whole history), and with another one every
+    // camera number goes neutral, as one undo step "Reset view". Nothing while a number is linked or the camera is neutral.
+    void viewSees(const QString &node, const QString &id);
+    // The edit `reset` on the next pass of the event loop (onNextPass), when `stands` still says so and `source` is another picture's. The step before it already holds the new `source`, so an undo gives the old values to this picture.
+    void resetForPicture(const QString &node, const QString &id, const QString &text, const std::function<bool()> &stands, const std::function<void()> &reset);
+    void onNextPass(const QString &node, const std::function<void()> &act);
+    // In endEdit: a 3D view whose camera numbers the edit changed holds them for the photo it shows now (empty: not known, so for the
+    // next one, or a number is linked), in the same step.
+    void recordViewPhotos();
 public:
     // The painted mask of a node (spec 14.4, #174): the node's first input of widget `mask`, empty for
     // a node with none. `maskState` is {input, over, path, editable}: the input's name, the image
@@ -1041,6 +1051,8 @@ private:
         QString liveStage;
         QVariantMap compare;
         QVariantMap media;
+        QString viewPhoto;    // a 3D view: the identity of the photo of the cloud it holds (empty with none), and which result it is
+        int viewRun = 0;
         QVariantMap viewport; // a 3D view (spec 14.6): {points: the last cloud's file, overlay: the photo's picture url}
         QVariantMap values;
         QVariantMap texts; // output name -> the whole text of the last run (runTexts)

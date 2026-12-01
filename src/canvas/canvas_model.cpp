@@ -244,6 +244,7 @@ void CanvasModel::setDocument(const Document &document) {
     m_outerViews.clear();
     m_root = Document();
     m_undo->clear();
+    m_cropSeen.clear();   // and the pictures its Crops saw: another document's node may have the same id
     m_itemChoice.clear(); // the items chosen belong to the results of the document left
     emit documentReplaced();
     loadLevel(document);
@@ -2514,6 +2515,8 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.compare = state.value("compare").toMap();
     run.media = state.value("media").toMap();
     run.viewport = state.value("viewport").toMap();
+    run.viewPhoto = state.value("viewPhoto").toString();
+    run.viewRun = state.value("viewRun").toInt();
     run.values = state.value("values").toMap();
     run.texts = state.value("texts").toMap();
     run.textKey = state.value("textKey").toString();
@@ -2535,6 +2538,8 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
         emit previewSizeChanged(node);
     if (!run.thumbnailId.isEmpty() && before.thumbnailId != run.thumbnailId && isCrop(node))
         cropSees(node, run.thumbnailId, run.thumbnailSize.toSize());
+    if (!run.viewPhoto.isEmpty() && (before.viewPhoto != run.viewPhoto || before.viewRun != run.viewRun))
+        viewSees(node, run.viewPhoto);
 }
 
 QPair<QStringList, QString> CanvasModel::footerOf(const QString &node) const {

@@ -22,6 +22,7 @@
 #include "cli/run_text.h"
 #include "engine/queue.h"
 #include "engine/document.h"
+#include "engine/input_binding.h"
 #include "engine/json.h"
 #include "engine/host_models.h"
 #include "engine/remote_consent.h"
@@ -56,7 +57,7 @@ Errors applySetOverrides(Document &document, const QStringList &overrides) {
             errors << error;
             continue;
         }
-        found->inputs.insert(input, InputValue::fromJson(parseSetValue(text.mid(equals + 1))));
+        setNodeInput(*found, input, parseSetValue(text.mid(equals + 1)));
     }
     return errors;
 }

@@ -9,10 +9,12 @@
 #include <QtTest>
 
 #include "engine/file_hashes.h"
+#include "engine/input_binding.h"
 #include "engine/media.h"
 #include "engine/model_library.h"
 #include "engine/node_picture.h"
 #include "engine/paths.h"
+#include "engine/picture_identity.h"
 #include "engine/points_file.h"
 #include "engine/registry.h"
 #include "engine/vips.h"
@@ -204,6 +206,47 @@ private slots:
         // Another photo is not served from it.
         NodeContext other = context({{"image", Value(photo("png", 94))}, {"model", Value(model())}});
         QCOMPARE(kernel().request(other, selection()).value().capability, QString("image.reconstruct"));
+    }
+
+    // A camera set for another photo (`source`) does not apply: the photo is seen from its own view in that same run (owner, 2026-12-01).
+    void aCameraSetForAnotherPhotoDrawsThePhotosOwnView() {
+        const MediaHandle image = photo("png", 96);
+        const QString identity = pictureIdentity(image.hash());
+        const auto meant = [&](const QString &source, const QSet<QString> &linked = {}) {
+            NodeContext c = context({{"image", Value(image)}, {"model", Value(model())}, {"azimuth", Value(25.0)}, {"lens", Value(2.0)}, {"source", Value(source)}});
+            c.linkedInputs = linked;
+            return kernel().effectiveInputs(c);
+        };
+        for (const QString &kept : {QString(), identity}) { // not set for any photo yet, or for this one
+            QCOMPARE(meant(kept).value("azimuth").number(), 25.0);
+            QCOMPARE(meant(kept).value("source").text(), QString()); // never in the key
+        }
+        const Values other = meant(QStringLiteral("another"));
+        QCOMPARE(other.value("azimuth").number(), 0.0);
+        QCOMPARE(other.value("distance").number(), 1.0);
+        QCOMPARE(other.value("lens").number(), 1.0);
+        QCOMPARE(other.value("source").text(), QString());
+        QCOMPARE(meant(QStringLiteral("another"), {"elevation"}).value("azimuth").number(), 25.0); // a number linked
+        // What the run then makes is whole, and the cloud says whose photo it is.
+        NodeContext c = context({{"image", Value(image)}, {"model", Value(model())}});
+        c.inputs = other;
+        QVERIFY(kernel().request(c, selection()).ok());
+        const Result<Values> out = kernel().outputs(c, selection(), helperResult(c));
+        QVERIFY(out.ok());
+        QCOMPARE(out->value("mask").media().image().value().max(), 0.0);
+        QCOMPARE(out->value("points").json().toObject().value("meta").toObject().value("photo").toString(), identity);
+    }
+
+    // A camera given from outside the graph (an app form, --set, a sweep) is for the photo of that run.
+    void aCameraGivenFromOutsideIsForThatRunsPhoto() {
+        Node node;
+        node.type = QStringLiteral("fugue/view-3d");
+        node.inputs.insert("source", InputValue::literal("another"));
+        setNodeInput(node, "blank_areas", "smooth");
+        QVERIFY(node.inputs.contains("source"));
+        setNodeInput(node, "azimuth", 30);
+        QVERIFY(!node.inputs.contains("source"));
+        QCOMPARE(node.inputs.value("azimuth").literal().toDouble(), 30.0);
     }
 
     void smoothFillsTheBlankAreasButTheMaskIsTheSame() {

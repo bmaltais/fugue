@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/view-3d",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "3D View",
   "description": "Shows a photo from another camera position. VGGT finds the depth and the camera of the photo and makes it a point cloud; the node then draws it from the camera its numbers say (Azimuth: around, Elevation: up or down, Distance: closer or further, and more under Advanced). Drag in the view on the node to move the camera: the numbers follow. What the move uncovers is black (or, with Blank areas smooth, the colours around it fading to black), and Blank areas marks it in white, for an edit model to fill. The cloud of a photo is kept, so moving the camera again draws at once without running VGGT. The VGGT model is for non-commercial use only (CC-BY-NC-4.0).",
   "category": "Image/Transform",
@@ -29,7 +29,9 @@
     {"name": "lens", "type": "number", "label": "Lens", "default": 1, "min": 0.25, "max": 4, "step": 0.05, "advanced": true,
      "description": "The focal length over the photo's: 2 is twice as long (half the field of view), 0.5 twice as wide."},
     {"name": "blank_areas", "type": "text", "label": "Blank areas", "default": "black", "choices": ["black", "smooth"],
-     "description": "What the move uncovers is drawn as. black: plain black, what the Gaussian Splash fill LoRA was trained on. smooth: the colours around it spread into it, fading to black further away (the push-pull renderer). The mask marks the same area either way."}
+     "description": "What the move uncovers is drawn as. black: plain black, what the Gaussian Splash fill LoRA was trained on. smooth: the colours around it spread into it, fading to black further away (the push-pull renderer). The mask marks the same area either way."},
+    {"name": "source", "type": "text", "label": "Source", "default": "", "internal": true,
+     "description": "The identity of the photo the camera was set for (its content hash). Another photo at the input is seen from its own view."}
   ],
   "outputs": [
     {"name": "view", "type": "image", "label": "View"},

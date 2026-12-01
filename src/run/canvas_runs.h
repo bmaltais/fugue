@@ -309,6 +309,8 @@ private:
         QString cloudSource;   // the photo that cloud was made from (spec 14.6): the link's "node.port" (path id), its picture's id
         QString cloudPicture;  // (empty while not known: the first time it is, it is taken as the cloud's) and its file's path
         QString cloudFile;
+        QString cloudPhoto;    // the photo's identity as the node said it with the cloud (the points' meta), else cloudPicture stands for it
+        int cloudRuns = 0;     // how many results of it this session showed: a new one of the same photo is told from the old one
         QVariantMap compare;   // Compare Images: a, b, difference, composite ({url, source, width, height})
         bool live = false;     // `thumbnail` is a preview of the run going on now (9.4)
         QString text;          // a text, number or media label shown in the slot

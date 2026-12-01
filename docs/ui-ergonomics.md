@@ -280,6 +280,18 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
   - **The cloud belongs to its photo** (owner, 2026-11-30): when the photo changes (another node or port linked, another picture or file, the node feeding it will run or runs), the face hides the cloud and shows Make 3D again; the camera numbers do not count. Nothing is deleted, so the same photo linked again (or an undo) shows the cloud at once.
 - Not done: a large viewport window, fly and walk modes, orbit around a clicked point, orthographic view (spec 14.6 says why).
 
+### 2026-12-01 The 3D view's camera resets on a new photo (owner's report; details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: none new; the camera numbers and the viewport of `fugue/view-3d` (spec 14.6, "The camera belongs to its photo").
+- Old: Make 3D on a new photo showed and rendered it through the last photo's camera.
+- New: the cloud of another photo brings the photo's own view, as one undo step "Reset view"; the run that brought it renders that view.
+- Decisions:
+  - **As the Crop's frame** (high, the owner's rule of 2026-11-29): the photo is remembered, the reset is one undo step, an undo keeps the old camera on the new photo.
+  - **The first photo is recorded without an undo step** (medium): a template's starting angle is kept for the first photo, and the second one must not be rendered through it. Cost: a workflow whose camera is not the photo's own view becomes unsaved at its first run.
+  - **A number typed after picking another photo is for that photo** (medium-high): picking a photo, setting the angle and running would else lose the angle. An app's form and `--set` are the same.
+  - **No step when the camera is already the photo's own view** (high): nothing changes.
+- Rules met: Predictable undo, Feedback (the viewport moves when the cloud arrives), Stable layout.
+
 ### 2026-11-30 Node footer: what is known of a node's work, in words, at the bottom of its box (#758; owner's decisions of 2026-11-28 and the agent's, confidence per point, the owner's to overturn)
 
 - Control: none pressable. `src/canvas/CanvasNode.qml` (the footer item, `footerParts`, made only while the node has words; the header's meta caption removed), `CanvasModel::footerOf` and the `footer`/`footerTip` roles (the band's height in `layOut`), `CanvasRuns::footerView` (the words, from the run and the last check), `RunTimeEstimate::perNode` (`node_seconds`). Look: docs/canvas-look.md 4.8.

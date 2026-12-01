@@ -255,6 +255,7 @@ private slots:
         QCOMPARE(canvas.undoText(), QString("Reset crop"));
         canvas.undo();
         QCOMPARE(rect().value("width").toInt(), 40);
+        QCOMPARE(text("source"), QString("bbb")); // the old frame, now this picture's: the kernel cuts with it
         // A person frames the new picture: the frame is kept for it, and reset for the next.
         see(shown("ccc", 300, 300));
         QCOMPARE(rect().value("width").toInt(), 300);
@@ -271,6 +272,10 @@ private slots:
         canvas.setRunState("crop", shown("eee", 80, 80));
         canvas.setDocument(document(cropDoc));
         QCoreApplication::processEvents();
+        QCOMPARE(rect().value("width").toInt(), 40);
+        QVERIFY(!canvas.canUndo());
+        // Nor is the Crop of the same id in this document compared with the pictures the other one saw.
+        see(shown("fff", 90, 90));
         QCOMPARE(rect().value("width").toInt(), 40);
         QVERIFY(!canvas.canUndo());
     }

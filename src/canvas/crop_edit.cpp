@@ -115,24 +115,46 @@ void CanvasModel::cropSees(const QString &node, const QString &id, const QSize &
     seen = id;
     if (recorded.isEmpty() || recorded == id || !size.isValid())
         return;
-    // The reset is an edit, and this is called while the run layer shows the node (setRunState, from CanvasRuns::show, inside its loops
-    // over the nodes): an edit there makes it read the nodes again under those loops, which then read freed memory (the crashes of
-    // 2026-11-30). So it comes on the next pass of the event loop, for the same node of the same document, if it still needs one.
+    resetForPicture(
+        node, id, tr("Reset crop"), [this, node] { return cropRect(node).value("editable").toBool(); },
+        [this, node, size] {
+            const int limit = 16384;
+            widgets()->setValue(node, QStringLiteral("x"), 0);
+            widgets()->setValue(node, QStringLiteral("y"), 0);
+            widgets()->setValue(node, QStringLiteral("width"), qMin(size.width(), limit));
+            widgets()->setValue(node, QStringLiteral("height"), qMin(size.height(), limit));
+        });
+}
+
+void CanvasModel::onNextPass(const QString &node, const std::function<void()> &act) {
+    // An edit made while the run layer shows the node (setRunState, from CanvasRuns::show, inside its loops over the nodes) makes it read
+    // the nodes again under those loops, which then read freed memory (the crashes of 2026-11-30). So it comes on the next pass of the
+    // event loop, for the same node of the same document and level.
     const auto replaced = std::make_shared<bool>(false);
     const auto watch = std::make_shared<QMetaObject::Connection>(connect(this, &CanvasModel::documentReplaced, this, [replaced] { *replaced = true; }));
     const QString scope = scopePath();
-    QMetaObject::invokeMethod(this, [this, node, id, size, scope, replaced, watch] {
+    QMetaObject::invokeMethod(this, [this, node, scope, replaced, watch, act] {
         disconnect(*watch);
-        if (*replaced || scopePath() != scope || !cropRect(node).value("editable").toBool()
-            || m_document.graph.nodes.value(node).inputs.value(QStringLiteral("source")).literal().toString() == id)
-            return;
-        const int limit = 16384;
-        beginEdit();
-        widgets()->setValue(node, QStringLiteral("x"), 0);
-        widgets()->setValue(node, QStringLiteral("y"), 0);
-        widgets()->setValue(node, QStringLiteral("width"), qMin(size.width(), limit));
-        widgets()->setValue(node, QStringLiteral("height"), qMin(size.height(), limit));
-        widgets()->setText(node, QStringLiteral("source"), id);
-        endEdit(tr("Reset crop"));
+        if (!*replaced && scopePath() == scope && m_document.graph.nodes.contains(node))
+            act();
     }, Qt::QueuedConnection);
+}
+
+void CanvasModel::resetForPicture(const QString &node, const QString &id, const QString &text, const std::function<bool()> &stands,
+                                  const std::function<void()> &reset) {
+    onNextPass(node, [this, node, id, text, stands, reset] {
+        const QString source = QStringLiteral("source");
+        const auto due = [&] { return stands() && m_document.graph.nodes.value(node).inputs.value(source).literal().toString() != id; };
+        if (!due())
+            return;
+        finishGestures(); // a drag or a typing session that is open ends with a step of its own, which may have made it this picture's
+        if (!due())
+            return;
+        // Before the step begins, so its undo leaves the old values set for this picture: they are drawn (the kernel reads `source` too)
+        // and kept until another one comes.
+        m_document.graph.nodes[node].inputs.insert(source, InputValue::literal(id));
+        beginEdit();
+        reset();
+        endEdit(text);
+    });
 }

@@ -22,6 +22,7 @@
 #include "engine/media.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
+#include "engine/picture_identity.h"
 #include "engine/points_file.h"
 #include "engine/view_render.h"
 #include "engine/vips.h"
@@ -135,8 +136,32 @@ view3d::Camera cameraOf(const NodeContext &context) {
     return view3d::clamped(camera, view3d::Limits{});
 }
 
+QString photoIdentity(const NodeContext &context) {
+    const Value image = context.input(QStringLiteral("image"));
+    return image.isMedia() ? pictureIdentity(image.media().hash()) : QString();
+}
+
 class View3dKernel : public ProviderKernel {
 public:
+    // A camera set for another photo (`source`) does not apply: the photo is seen from its own view (spec 14.6; the canvas resets
+    // the numbers to match). Nothing changes with a camera number linked, with no `source`, or with a photo of no identity.
+    // `source` itself never decides the picture, so it is left out of the key.
+    Values effectiveInputs(const NodeContext &context) const override {
+        Values inputs = context.inputs;
+        const QString source = context.input(QStringLiteral("source")).text();
+        if (source.isEmpty())
+            return inputs;
+        inputs.insert(QStringLiteral("source"), Value(QString()));
+        const QString photo = photoIdentity(context);
+        const QStringList camera = pictureBoundInputs(QStringLiteral("fugue/view-3d"));
+        const bool linked = std::any_of(camera.cbegin(), camera.cend(), [&](const QString &name) { return context.linkedInputs.contains(name); });
+        if (photo.isEmpty() || photo == source || linked)
+            return inputs;
+        for (const QString &name : camera)
+            inputs.insert(name, Value(neutralCamera(name)));
+        return inputs;
+    }
+
     Requirement requirement(const NodeType &, const Values &) const override {
         Requirement requirement;
         requirement.capability = kCapability;
@@ -227,7 +252,7 @@ public:
             return maskOut;
         Values values = viewOut.value();
         values.insert(QStringLiteral("mask"), maskOut->value(QStringLiteral("mask")));
-        values.insert(QStringLiteral("points"), Value(QJsonObject{{"data", QStringLiteral("fugue/points")}, {"path", points}}));
+        values.insert(QStringLiteral("points"), Value(QJsonObject{{"data", QStringLiteral("fugue/points")}, {"path", points}, {"meta", QJsonObject{{"photo", photoIdentity(context)}}}}));
         return values;
     }
 };

@@ -1,5 +1,7 @@
 #include "engine/input_binding.h"
 
+#include "engine/picture_identity.h"
+
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QSet>
@@ -378,7 +380,13 @@ void setInputValue(Document &document, const InputBinding &input, const QJsonVal
         return;
     for (const PortRef &target : input.targets)
         if (const auto node = document.graph.nodes.find(target.node); node != document.graph.nodes.end()) // a deleted node stays deleted
-            node->inputs.insert(target.port, InputValue::fromJson(value));
+            setNodeInput(*node, target.port, value);
+}
+
+void setNodeInput(Node &node, const QString &input, const QJsonValue &value) {
+    node.inputs.insert(input, InputValue::fromJson(value));
+    if (pictureBoundInputs(node.type).contains(input))
+        node.inputs.remove(QStringLiteral("source"));
 }
 
 } // namespace fugue

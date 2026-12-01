@@ -3,14 +3,16 @@
 
 #include "canvas/canvas_model.h"
 #include "canvas/widget_edit.h"
+#include "engine/picture_identity.h"
 #include "engine/registry.h"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace fugue;
 
 namespace {
-const char *const kCameraInputs[] = {"azimuth", "elevation", "roll", "distance", "target_x", "target_y", "target_z", "lens"};
+const QStringList kCameraInputs = pictureBoundInputs(QStringLiteral("fugue/view-3d"));
 const QLatin1String kPointsType("fugue/points");
 } // namespace
 
@@ -32,8 +34,7 @@ QVariantMap CanvasModel::viewCamera(const QString &node) const {
         return {};
     QVariantMap camera, limits;
     bool editable = true;
-    for (const char *name : kCameraInputs) {
-        const QString input = QLatin1String(name);
+    for (const QString &input : kCameraInputs) {
         const QVariantMap spec = widgets()->spec(node, input);
         if (spec.isEmpty() || spec.value("type").toString() != QLatin1String("number"))
             continue; // the node has no such number: the viewport keeps it at its neutral value
@@ -56,8 +57,7 @@ bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) 
         return false;
     const QVariantMap held = now.value("camera").toMap();
     QStringList changed;
-    for (const char *name : kCameraInputs) {
-        const QString input = QLatin1String(name);
+    for (const QString &input : kCameraInputs) {
         if (held.contains(input) && camera.contains(input) && !qFuzzyCompare(1 + camera.value(input).toDouble(), 1 + held.value(input).toDouble()))
             changed << input;
     }
@@ -74,4 +74,77 @@ bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) 
     }
     endEdit(tr("Move view"));
     return true;
+}
+
+void CanvasModel::viewSees(const QString &node, const QString &id) {
+    const QString source = QStringLiteral("source");
+    if (!isViewport(node) || widgets()->spec(node, source).isEmpty())
+        return;
+    const auto moved = [this, node] {
+        const QVariantMap now = viewCamera(node);
+        const QVariantMap camera = now.value("camera").toMap();
+        if (!now.value("editable").toBool())
+            return false;
+        for (auto it = camera.cbegin(); it != camera.cend(); ++it)
+            if (!qFuzzyCompare(1 + it->toDouble(), 1 + neutralCamera(it.key())))
+                return true;
+        return false;
+    };
+    if (!moved())
+        return;
+    const QString recorded = m_document.graph.nodes.value(node).inputs.value(source).literal().toString();
+    if (recorded == id)
+        return;
+    if (!recorded.isEmpty()) {
+        resetForPicture(node, id, tr("Reset view"), moved, [this, node] {
+            const QVariantMap camera = viewCamera(node).value("camera").toMap();
+            for (auto it = camera.cbegin(); it != camera.cend(); ++it)
+                widgets()->setValue(node, it.key(), neutralCamera(it.key()));
+        });
+        return;
+    }
+    // Not set for any photo yet: this one's from now on. It changes nothing a run makes (the kernel's key leaves `source` out), so it is
+    // no step of its own: it goes into the document and every step that has the node without one.
+    onNextPass(node, [this, node, id, source, moved] {
+        if (!moved() || !m_document.graph.nodes.value(node).inputs.value(source).literal().toString().isEmpty())
+            return;
+        const QString group = scopeGroup();
+        rewriteDocuments([&](Document &document) {
+            Nodes *nodes = group.isEmpty() ? &document.graph.nodes : nullptr;
+            if (const auto found = document.groups.find(group); !group.isEmpty() && found != document.groups.end())
+                nodes = &found->nodes;
+            if (const auto found = nodes ? nodes->find(node) : Nodes::iterator(); nodes && found != nodes->end()
+                && found->inputs.value(source).literal().toString().isEmpty())
+                found->inputs.insert(source, InputValue::literal(id));
+        });
+        contentChanged();
+    });
+}
+
+void CanvasModel::recordViewPhotos() {
+    std::optional<Document> before;
+    QHash<QString, QString> photos;
+    for (auto it = m_document.graph.nodes.cbegin(); it != m_document.graph.nodes.cend(); ++it) {
+        const QStringList camera = pictureBoundInputs(it->type);
+        if (camera.isEmpty() || !isViewport(it.key()))
+            continue;
+        if (!before) {
+            before = m_scope.isEmpty() ? m_editBefore.document : levelOf(m_editBefore.document, m_scope);
+            if (!before)
+                return;
+        }
+        const auto was = before->graph.nodes.constFind(it.key());
+        if (was == before->graph.nodes.cend())
+            continue; // a new node brings its own
+        if (std::any_of(camera.cbegin(), camera.cend(), [&](const QString &name) { return was->inputs.value(name).toJson() != it->inputs.value(name).toJson(); }))
+            photos.insert(it.key(), viewCamera(it.key()).value("editable").toBool() ? m_run.value(it.key()).viewPhoto : QString());
+    }
+    const QString source = QStringLiteral("source");
+    for (auto it = photos.cbegin(); it != photos.cend(); ++it) {
+        Node &node = m_document.graph.nodes[it.key()];
+        if (!it->isEmpty())
+            node.inputs.insert(source, InputValue::literal(*it));
+        else if (node.inputs.contains(source))
+            node.inputs.remove(source);
+    }
 }

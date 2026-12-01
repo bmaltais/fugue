@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/input_binding.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
 
@@ -247,7 +248,7 @@ Result<SweepPlan> planSweep(const Document &document, const QList<SweepAxis> &ax
             for (qsizetype a = 0; a < axes.size(); ++a) {
                 const SweepAxis &axis = axes.at(a);
                 const qsizetype at = a == 0 ? column : row;
-                cell.bound.graph.nodes[axis.node].inputs.insert(axis.input, InputValue::fromJson(axis.values.at(at)));
+                setNodeInput(cell.bound.graph.nodes[axis.node], axis.input, axis.values.at(at));
                 cellWords << names.at(a) + QLatin1Char('=') + words.at(a).at(at);
             }
             cell.label = cellWords.join(QStringLiteral(", "));

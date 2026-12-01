@@ -532,6 +532,8 @@ void CanvasModel::beginEdit() {
 }
 
 void CanvasModel::endEdit(const QString &text) {
+    if (m_editDepth == 1)
+        recordViewPhotos();
     if (m_editDepth == 0 || --m_editDepth > 0)
         return;
     Snapshot after = snapshot();
