@@ -644,10 +644,10 @@ void HttpProvider::readChat(const QString &id, bool atEnd) {
         return; // a whole JSON answer, read when it is over
     const bool fine = job->reader.feed(job->reply->readAll(), atEnd);
     JobStatus status = job->status;
-    if (!job->reader.stage.isEmpty())
-        status.stage = job->reader.stage;
+    job->reader.report(status);
     if (!fine) {
         status.state = QStringLiteral("error");
+        status.text.clear();
         status.error = jobError(QStringLiteral("%1 failed the job: %2").arg(m_instance.name, clean(job->reader.error)), true);
     }
     const int longest = job->request.params.value("max_tokens").toInt(0);
@@ -683,12 +683,13 @@ void HttpProvider::finishChat(const QString &id) {
         const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
         if (!document.isObject())
             return fail(id, badJson());
-        job->reader.text = firstObject(document.object().value("choices").toArray()).value("message").toObject().value("content").toString();
+        if (!job->reader.takeWhole(document.object()))
+            return fail(id, jobError(QStringLiteral("%1 failed the job: %2").arg(m_instance.name, clean(job->reader.error)), true));
     }
     QJsonObject used{{"model", job->model}, {"engine", QStringLiteral("openai@") + host()}};
     if (job->request.params.contains("seed"))
         used.insert("seed", job->request.params.value("seed"));
-    job->result = JobResult{QJsonObject{{"text", job->reader.text}}, used};
+    job->result = JobResult{QJsonObject{{"text", job->reader.text}}, used, job->reader.stats()};
     JobStatus status;
     status.state = QStringLiteral("done");
     status.progress = 1;
@@ -772,7 +773,7 @@ void HttpProvider::change(const QString &id, const JobStatus &status) {
         return;
     const JobStatus &old = job->status;
     if (old.state == status.state && old.progress == status.progress && old.stage == status.stage &&
-        old.preview == status.preview && old.error.code == status.error.code)
+        old.preview == status.preview && old.text == status.text && old.reasoned == status.reasoned && old.error.code == status.error.code)
         return;
     job->status = status;
     if (status.isTerminal())

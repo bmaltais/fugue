@@ -724,6 +724,62 @@ private slots:
         QCOMPARE(r.role("top", NodeList::Height).toReal(), bare);
     }
 
+    // The answer a text node writes shows in the same overlay (#837), also on the card of the group it is in: its end, as plain text, with
+    // the card's layout as it was; "Thinking…" while there is none; gone when the node ends. FUGUE_SHOT_DIR=<dir>: pictures.
+    void aTextNodesAnswerShowsUnderItsCardWhileItIsWritten() {
+        RunApp r(R"({
+          "fugue": 1,
+          "groups": {"local/s": {"version": "1.0.0", "name": "Write", "inputs": [], "outputs": [],
+            "nodes": {"inner": {"type": "fugue/text-generate", "version": "1.0.0", "inputs": {"prompt": "fox"}}}}},
+          "graph": {"nodes": {"gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": "a cat", "seed": 5}},
+                              "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "gen.image"}}},
+                              "top": {"type": "fugue/text-generate", "version": "1.0.0", "inputs": {"prompt": "fox"}},
+                              "hid": {"type": "fugue/text-generate", "version": "1.0.0", "inputs": {"prompt": "fox"}},
+                              "grp": {"type": "local/s", "version": "1.0.0"}}},
+          "layout": {"nodes": {"top": {"pos": [0, 0]}, "hid": {"pos": [400, 0], "picture": "hide"}, "grp": {"pos": [800, 0]}, "gen": {"pos": [0, 500]}, "show": {"pos": [400, 500]}}, "view": {"center": [420, 300], "zoom": 0.85}}
+        })", false, imageDescription(), qEnvironmentVariableIsSet("FUGUE_SHOT_THEME") ? Look{qEnvironmentVariable("FUGUE_SHOT_THEME"), 12} : Look{});
+        QVERIFY(r.app.open());
+        const QString run = r.runs->start();
+        QVERIFY(!run.isEmpty());
+        QTRY_COMPARE(r.jobs().size(), 1); // the run goes on (its one job waits for the test); the text nodes' events are the test's
+        const auto event = [&](const char *kind, const QString &node, QJsonObject more = {}) {
+            more.insert("event", kind);
+            more.insert("node", node);
+            emit r.service->event(run, more);
+        };
+        for (const QString node : {"top", "hid", "grp/inner"})
+            event("node.running", node);
+        const qreal bare = r.role("top", NodeList::Height).toReal();
+        event("node.text", "top", {{"text", "<b>Once</b> upon "}});
+        event("node.text", "hid", {{"text", "hidden"}});
+        event("node.text", "grp/inner", {{"text", ""}, {"stage", "thinking"}});
+        QTRY_COMPARE(overlays(r.app.window->contentItem()), 2); // top and grp, not hid
+        QCOMPARE(r.role("top", NodeList::LiveText).toString(), QStringLiteral("<b>Once</b> upon "));
+        QCOMPARE(r.role("grp", NodeList::LiveStage).toString(), QStringLiteral("thinking"));
+        QCOMPARE(r.role("hid", NodeList::LiveText).toString(), QString());
+        QCOMPARE(r.role("top", NodeList::Height).toReal(), bare);
+        QPointer<QQuickItem> words = item(r.app.window->contentItem(), "liveWords");
+        QVERIFY(words);
+        QCOMPARE(words->property("textFormat").toInt(), 0); // Text.PlainText: a model's markup is its words
+        // Words that are taken back go from the screen at once, with nothing to say in their place yet.
+        event("node.text", "top", {{"text", ""}, {"reset", true}});
+        QTRY_COMPARE(r.role("top", NodeList::LiveText).toString(), QString());
+        QVERIFY(!words || words->property("text").toString().isEmpty()); // (it may have faded out by now)
+        for (int i = 0; i < 200; ++i)
+            event("node.text", "top", {{"text", "a time there was a fox. "}});
+        QTRY_VERIFY(r.role("top", NodeList::LiveText).toString().endsWith("fox. "));
+        QVERIFY(r.role("top", NodeList::LiveText).toString().size() <= 1200); // what is laid out ten times a second stays small
+        if (const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR"); !out.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(r.app.window->grabWindow().save(out + "/canvas-live-text" + qEnvironmentVariable("FUGUE_SHOT_TAG") + ".png"));
+        }
+        for (const QString node : {"top", "hid", "grp/inner"})
+            event("node.done", node);
+        QTRY_COMPARE(overlays(r.app.window->contentItem()), 0);
+        QCOMPARE(r.role("top", NodeList::LiveText).toString(), QString());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // The service makes a thumbnail for a live frame of a node whose picture is hidden (the key of the live
     // preview in Sinks mode), and none for its result.
     void aHiddenPicturesLiveFrameGetsAThumbnailButItsResultDoesNot() {

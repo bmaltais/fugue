@@ -7,6 +7,7 @@
 // provider state.
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSize>
@@ -76,19 +77,48 @@ QByteArray multipartBody(const QList<FormPart> &parts, QByteArray *boundary);
 // A streamed chat answer (server-sent events): feed it the bytes as they arrive.
 class ChatStream {
 public:
-    // Reads the whole lines so far (the last line too when `atEnd`). Returns false when the server
-    // sent an error event; `error` then says it.
+    // Reads the whole lines so far (the last line too when `atEnd`), so a character cut in two by the network is whole again
+    // before it is read. Returns false when the server sent an error event, ended its answer with an error, sent a chunk that cannot be read
+    // (words of the answer may have been in it), or more than Fugue reads (one line over kMaxLine, or the stream over kMaxBytes);
+    // `error` then says it.
     bool feed(const QByteArray &bytes, bool atEnd);
+    static constexpr qsizetype kMaxLine = 8 << 20;
+    static constexpr qint64 kMaxBytes = 64LL << 20;
+
+    // Puts the answer so far in a running job's status (JobStatus::text, reasoned, and the stage).
+    void report(JobStatus &status) const;
+    // The answer of a server that ignored `stream` (one JSON object). False as for feed().
+    bool takeWhole(const QJsonObject &answer);
+    // For JobResult::stats: `reasoned` and `cut` (below) when true, and what was measured of the writing, when enough was written to tell:
+    // `tokens` (the server's own count, else the pieces that came) and `tokens_per_second` (its own, else the pieces over their time).
+    QJsonObject stats() const;
 
     // Each `data:` line is a chunk whose delta adds to the answer. Reasoning is not part of it.
     QString text;
     int chunks = 0;
     bool finished = false; // [DONE] or a finish_reason came
+    bool reasoned = false; // reasoning came in a field of its own
+    bool cut = false;      // the answer ended at its longest (finish_reason "length")
     QString stage;         // "thinking" or "writing" once there is something to say
-    QString error;         // the server's own words, when it sent an error event
+    QString error;         // why it failed: the server's own words when it sent an error event
 
 private:
+    bool line(const QByteArray &line);
+    bool chunk(const QJsonObject &chunk);
+    bool ending(const QJsonObject &choice);
+    bool fail(const QString &why);
+
     QByteArray m_unread;
+    QByteArray m_data;       // an event's data so far, when it is not whole yet
+    int m_dataLines = 0;
+    bool m_begun = false;
+    qsizetype m_scanned = 0; // of m_unread, known to hold no line end
+    qint64 m_bytes = 0;
+    int m_pieces = 0;        // chunks that held words, reasoning included
+    QElapsedTimer m_writing; // since the first of them
+    qint64 m_wroteMs = 0;    // the last of them
+    double m_tokens = 0;     // the server's own numbers, when it says
+    double m_rate = 0;
 };
 
 // A finished sd-server image job (its whole answer): the first image written to

@@ -63,6 +63,7 @@
 
 #include "canvas/canvas_gesture.h"
 #include "canvas/group_edit.h"
+#include "canvas/link_jump.h"
 #include "apps/app_builder.h"
 #include "canvas/widget_edit.h"
 #include "engine/document.h"
@@ -138,6 +139,8 @@ public:
                        // picture while the node runs again, until this run's preview comes
         LiveFrame,     // a running node's live frame, drawn over the canvas beside the card (never in it, #297), else empty
         LiveAspect,    // its height / width
+        LiveText,      // the end of the answer a running text node is writing, drawn there too (#837), else empty
+        LiveStage,     // "thinking" or "writing" while there is nothing of it to show, else empty
         Compare,       // a Compare Images node's result: {a, b, difference, composite: {url, source, width, height}, labelA, labelB}, else empty
         CompareView,   // its viewer's state (compareView), session only
         Media,         // a video or sound result's player: {type, url, label, width, height, duration, file}, else empty
@@ -225,6 +228,7 @@ class CanvasModel : public QObject {
     // Group scope and interface editing (canvas/group_edit.h): enter and leave a group, Make
     // group, the exposed inputs and outputs, the library.
     Q_PROPERTY(GroupEdit *groups READ groups CONSTANT)
+    Q_PROPERTY(LinkJump *jumps READ jumps CONSTANT)
     // Make an app (apps/app_builder.h, spec 12.19): the builder dialog's store and the canvas's click-to-expose mode.
     Q_PROPERTY(AppBuilder *appBuilder READ appBuilder CONSTANT)
     // What a press, a drag and a release on the canvas do (canvas/canvas_gesture.h).
@@ -278,6 +282,8 @@ public:
     fugue::NodeSearch *search() const { return m_search; }
     WidgetEdit *widgets() const { return m_widgets; }
     GroupEdit *groups() const { return m_groups; }
+    // Jumping along a link and back (#838): canvas/link_jump.h.
+    LinkJump *jumps() const { return m_jumps; }
     AppBuilder *appBuilder() const { return m_appBuilder; }
     CanvasGesture *gesture() const { return m_gesture; }
     // Pasting and dropping images (workflow/image_inputs.h): set by Workflows; the paste command
@@ -592,6 +598,8 @@ public:
     void setRunStates(const QHash<QString, QVariantMap> &states);
     // Only a running node's progress (0 to 1): one role, no layout, for a run's frequent updates.
     void setRunProgress(const QString &node, qreal progress);
+    // The end of the answer a running text node is writing (NodeList::LiveText): nothing else of the card changes, and its layout never does.
+    void setLiveText(const QString &node, const QString &text, const QString &stage);
     // The node's title as the canvas shows it; empty when there is no such node.
     Q_INVOKABLE QString nodeTitle(const QString &node) const;
     // The node as a sentence names it (#228): its title, with its id after it only when another node shown has the same
@@ -882,6 +890,7 @@ private:
     friend class EditCommand;
     friend class WidgetEdit;
     friend class GroupEdit;
+    friend class LinkJump;
 
     // The document with positions folded in, and the nodes in drawing order.
     struct Snapshot {
@@ -1026,6 +1035,8 @@ private:
         bool thumbnailDim = false;
         QString liveFrame;
         qreal liveAspect = 1;
+        QString liveText;
+        QString liveStage;
         QVariantMap compare;
         QVariantMap media;
         QVariantMap viewport; // a 3D view (spec 14.6): {points: the last cloud's file, overlay: the photo's picture url}
@@ -1127,6 +1138,7 @@ private:
     GroupEdit *m_groups;
     AppBuilder *m_appBuilder;
     CanvasGesture *m_gesture;
+    LinkJump *m_jumps;
     fugue::ImageInputs *m_images = nullptr;
     std::vector<NodeRow> m_rows;
     QHash<QString, int> m_rowOf;

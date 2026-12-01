@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -18,6 +19,7 @@
 
 #include "cli/compile_step.h"
 #include "cli/process.h"
+#include "cli/run_text.h"
 #include "engine/queue.h"
 #include "engine/document.h"
 #include "engine/json.h"
@@ -75,6 +77,19 @@ void endDeadRuns(const Context &context, Lock &lock) {
     }
 }
 
+void sweepLive(const Context &context) {
+    {
+        Lock lock(context.lockPath);
+        endDeadRuns(context, lock);
+    }
+    const Queue queue(context.queueDir);
+    for (const QString &id : QDir(context.runsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const Result<RunFolder> folder = RunFolder::open(context.runsRoot, id);
+        if (folder && QFile::exists(folder->livePath()) && !queue.find(id)) // a run that goes is in the queue until it has ended
+            QFile::remove(folder->livePath());
+    }
+}
+
 namespace {
 
 // Says that the run is waiting its turn (#625): its queue entry is not active, so another run, of this root or of
@@ -127,10 +142,14 @@ RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaitin
     int printed = 0;
     int settling = 0;
     int orphaned = 0;
+    RunText text(folder, context, isatty(STDOUT_FILENO) && isatty(STDERR_FILENO));
     for (int pass = 0;; ++pass) {
+        text.read();
         const QList<QJsonObject> events = folder.events();
         for (; printed < events.size(); ++printed)
-            context.line(compactJson(events.at(printed)));
+            if (text.event(events.at(printed)))
+                context.line(terminalSafe(compactJson(events.at(printed))));
+        text.show();
         for (auto it = events.crbegin(); it != events.crend(); ++it)
             if (it->value("event").toString() == "run.done")
                 return parseRunStatus(it->value("status").toString());
@@ -408,7 +427,8 @@ int work(const QString &runId, Context &context) {
 
     const Queue queue(context.queueDir);
     Lock lock(context.lockPath, Queue::crossRootLockFor(context.lockPath));
-    queue.setPid(runId, qint64(::getpid()));
+    queue.setPid(runId, qint64(::getpid())); // before anything that ends dead runs: a slow start is not a worker that never came
+    sweepLive(context);
 
     // Wait for my turn: my entry first in the queue, and the lock.
     for (;;) {

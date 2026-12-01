@@ -2725,7 +2725,8 @@ omarchy-local-ai at commit 703ae0c when the provider was built):
   `POST /v1/chat/completions` with `stream: true`, read as server-sent events: content adds to
   the answer, `reasoning_content` does not; a server that ignores `stream` answers in one JSON
   object; a stream that ends without its finish (`[DONE]` or a `finish_reason`) was cut off and
-  fails the job. An image goes as a data URL (`image_url` content part), PNG or JPEG as the node
+  fails the job. So does data that cannot be read (an event's data may be several lines; comments, other fields, empty data and a heartbeat that does not start with `{` say nothing), since words of the answer may have been in it, and
+  a `finish_reason` of `error`. The answer so far is in `JobStatus.text` ([9.4](#94-events), `node.text`). An image goes as a data URL (`image_url` content part), PNG or JPEG as the node
   read it. Cancel closes the stream.
   A paired host's row gives `input` and `max_tokens`; a local row gives neither (#87). The
   share proxy streams the events through, so a paired host's text models (the DGX's) serve
@@ -3363,6 +3364,7 @@ Per-node events go to the canvas and, as JSON lines, to the CLI:
 | `node.running` | `node` |
 | `node.progress` | `node`, `value` (0 to 1), `stage`, `message`; for a mapped node also `item` and `items` |
 | `node.preview` | `node`, `image`; for a mapped node also `item` |
+| `node.text` | `node`, `text` (what was written since the last one), `reset` (true: what came before is void, `text` starts again), `stage` (while there is nothing to show: `thinking`, or `writing`, held until it is known not to be thinking), for a mapped node also `item`. While the run goes only: not in `events.jsonl` |
 | `node.item` | `node`, `item` (its index), `items` (how many the node makes), `outputs` (the item's), `cached` (served from the cache), `key`, `seconds` (when it ran), `shown` (a sink's) |
 | `node.cached` | `node`, `outputs`, `shown` (a sink's inputs), `frozen` (true when it is the node's frozen result, 10.4) |
 | `node.done` | `node`, `outputs`, `seconds`, `shown` (a sink's inputs) |
@@ -3385,6 +3387,31 @@ items, then each item that runs. A canvas fills a strip, and Choose Images its g
 `node.progress` covers the whole node: with M items to run, item j (0-based among them) at p gives (j + p) / M. Its `item` is
 the index of the item running, and `items` is the node's count, so the node can show "2 of 4". The node ends with `node.cached` when every
 item was served from the cache, and with `node.done` when any item ran.
+
+**The text a model writes** (#837, `node.text`): Text Generate, Enhance Prompt and Describe Image show their answer as it comes, from any
+provider that streams (8.7: this machine, a paired host, an OpenAI-compatible server); one that answers whole shows nothing before, as ever.
+
+- **A preview, never the answer.** The answer is the job's result, cleaned by the kernel's `outputs()`, exactly as without the stream: it
+  alone is checked, cached, hashed and recorded (`node.done`). A stream that breaks, or a Cancel, ends the node as it does today and leaves no
+  text. `node.text` is not written to `events.jsonl`: it goes to `live.jsonl` of the run folder, which only its user can read (0600), stops
+  growing at 8 MB and is removed when the run ends, however it ends. What a killed process leaves of it is removed when the next window or run's
+  worker starts, or when its dead run is noticed (9.8), whichever is first (`cli::sweepLive`).
+- **What shows** is the kernel's to say (`ProviderKernel::writing`, from `JobStatus::text`): the thinking is left out as the answer leaves it
+  out, also when a tag is cut between two pieces, and Enhance Prompt's leading label is. Thinking that opens in the model's chat template has
+  only a closing tag, so nothing tells it from an answer before that tag. So what the model's answers are like is kept, per place, model and
+  thinking flag, from each finished answer (`ProviderKernel::thoughtUnmarked`, beside the run times in `run_times.json`): not known (no answer
+  yet, or the file cannot be read), the answer is held ("Writing…") and shown from its closing tag on, or at its end; the last one had none, it is shown as it comes; the last one
+  had some, it is held to its tag ("Thinking…"), and an answer with no tag makes it plain again. Never held: thinking the server gives in a field of its own (`reasoning_content`,
+  `reasoning`), or that an explicit `<think>` opens. An answer cut off at its longest with no tag tells nothing. A name that says a model thinks (`r1`, `qwq`, `thinking`, `reasoning`) is a hint to hold: two
+  answers in a row without thinking, not one, show the next. So a model's first answer at a place is not streamed.
+- **Bounded**: at most ten events a second for a node and none while nothing comes, 16 Ki characters an event, 256 Ki of an answer (then the
+  shown text stands still; the answer does not). A stream line over 8 MiB or an answer over 64 MiB fails the job.
+- **The faces** each follow the events with `LiveTexts` (`engine/live_text.h`). On the canvas the end of the text is in the overlay under the
+  card (the live frame's, 8.10: never in the card, its layout stays put; a group's card shows its inside's; a node's own Hide picture shows none), in the App view on the stage ([12.17](#1217-the-app-view-385-epic-397)), and on the command
+  line as [13.2](#132-output) says. It is plain text everywhere.
+- **Speed**: each answer records how many tokens it has and how many came a second (`JobResult.stats`: the server's own numbers, else the
+  pieces over their time) for its node type and for the model at its place; the run time estimate uses them for a text node that has not run
+  on that model yet and would run (8.10, #603); a cached node's time is only ever a measured one.
 
 Clients must ignore events and fields they do not know. Sampling previews stream from providers
 that offer them.
@@ -3415,7 +3442,8 @@ Each run has a folder `~/.cache/fugue/runs/<run-id>/`:
 | `run.json` | The run's state: status, the worker's process id, start and end times, the workflow's path and hash, the resolved `auto` values, providers and models, and the cache key of each node; for a mapped node also its items (below). |
 | `compiled.json` | The compiled graph that ran. |
 | `workflow.json` | The workflow document the run started from (for an App view run, with the `app_take` record of its form, [12.17](#1217-the-app-view-385-epic-397)). |
-| `events.jsonl` | Every event, appended as it happens. |
+| `events.jsonl` | Every event, appended as it happens (but `node.text`). |
+| `live.jsonl` | The `node.text` events, while the run goes ([9.4](#94-events)); removed when it ends. |
 | `roots.json` | The folders the run's nodes may read and write ([13.6](#136-safety)), when `fugue run` started it. |
 | `nodes/<path id>/` | Each node's working directory, where it writes its outputs. |
 
@@ -4134,6 +4162,8 @@ and the `?` overlay marks each one.
 | `node.item-up`, `node.item-down` | Move a list input's item one place up or down (12.6): the row the context menu was opened on, else the row last clicked on a selected node | Alt+Up, Alt+Down; drag the row's grip | added |
 | `node.item-disconnect` | Disconnect a list input's item (the row's context menu) | none; Ctrl+Alt+click the item's socket | added |
 | `graph.item-previous`, `graph.item-next` | Show the previous or next item of the selected node's list result (12.7, #785); off where the node has no list or the end is reached | `[`, `]` (context `canvas`; the Canvas view's brush and the layers panel keep `[` and `]` in their own contexts, where those win) | added |
+| `port.go-source`, `port.go-target` | Go to source (an input) and Go to target (an output): select the node at the other end of the link and bring it into view; several targets are a short list (#838) | the port's context menu | added |
+| `port.jump`, `port.back` | Jump along the link of the port under the pointer (or the focused list row): to its source, or the first target, and the next on each press; Back to the node the jump came from, one place per press (#838) | J, Shift+J | added |
 | `node.search` | Add a node by search | double-click empty graph, Tab, Shift+A | keys added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |
@@ -4319,6 +4349,15 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
     Move up, Move down and Disconnect (`node.item-up`, `node.item-down`, `node.item-disconnect`, 12.4). Pressing an item's
     socket picks its link up, as a single input's is, and drops it where the line says; Ctrl+Alt+click on it takes that item
     out alone. Each change is one undo step ("Reorder"). A reroute of an item's wire stays with its link.
+  - *Jump along a link (#838).* The port's context menu has Go to source (an input, a list input's item row: that item's source)
+    and Go to target (an output); the node at the other end is selected and brought into view. Several targets are a short list
+    of "node > input" in reading order, with "Inside the group" or "Outside the group" for a jump across a group's face and where
+    each runs when they do not all run in one place. `J` does it for the port under the pointer (or the focused list row) and,
+    pressed again, steps to the next target; with no port pointed at and one node selected, `J` lists that node's links; `Shift+J`
+    goes back to the node the jump came from. A group card's exposed port
+    leads to its link's other end and into the inner node it feeds; an exposed port inside leads out to the card's link. A reroute
+    point is not a stop, a muted or bypassed node is a target, a port with no link offers nothing. The history is per tab, empty
+    for a new document, loses a deleted node, and a jump is never an edit (no undo step, nothing saved).
   - *Prompt check.* Text Encode's check ([10.3](#103-per-node-state), the node's footer) warns `reference_not_linked`, on
     References, when its prompt names an item by its label with a number above the items linked: "The prompt mentions Picture 3,
     but 2 pictures are linked." A mention is the label's words in any case, with or without the space and angle brackets
@@ -4907,7 +4946,9 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   `compare`, or when a size or the take's picture file is unknown, B is fitted to A as before. The graph's Compare node and its
   dialogs never place. A video or sound plays, a text is text; with more than
   one output a small row names them by `label`, else "Result". While a run goes the Sampler's step picture (`node.preview`,
-  `AppView::liveFrame`) shows over the result, else the previous result stays; the empty stage says in one line what to do.
+  `AppView::liveFrame`) shows over the result, else the previous result stays; the empty stage says in one line what to do. A text as
+  its model writes it (`node.text`, `AppView::liveText`, #837) fills the stage where there is no result yet or the result is a text too, its end kept
+  in sight (`LiveWords.qml`); over a picture it does not show (the toolbar says the progress, "Thinking…" or "Writing…"). A text result is plain, scrolls (also with Up and Down) and can be selected; one over 100,000 characters shows its start, says "The first 100,000 of 172,000 characters" and has a button that copies the whole.
   A failed run shows one line in the error color (the engine's own sentence) and a quiet **Details** (`appDetails`) with the
   rest and the hints; a cancelled run says nothing.
 - **Takes** (#389, `AppView::takes`, `apps/app_takes.*`, `AppTakes.qml`, `appTakes`): every run of this app is a take, newest first,
@@ -5238,7 +5279,11 @@ It is present only when there are warnings, and each entry has the form of an er
 ```
 
 Streaming commands (`run --wait`, `runs events --follow`) instead write one event per line
-([9.4](#94-events)), ending with `run.done`. Without `--json` the same information is printed
+([9.4](#94-events)), ending with `run.done`. With `--json` the `node.text` events are among them: those of a node, applied in order
+(each adds its `text`, or starts again with it when it says `reset`), end as its answer just before its `node.done`. Without `--json` they are
+not on stdout: the words go to stderr as they come, after a line `[<node>]` (`[<node> #2]` for an item), their control characters made spaces; when stdout and
+stderr are one terminal, the progress lines of a node that writes are left out, so they do not cut its words up. No line of an item or a node comes after its end. In every event line (`runs events` too, in the `--json` envelope and in `runs result`) the characters that could drive a
+terminal (C0, DEL, C1, bidirectional overrides) are JSON escapes. Without `--json` the same information is printed
 for people: an error keeps its node, input or output, its valid options and its hint. Logs and
 diagnostics go to stderr.
 
@@ -6269,6 +6314,7 @@ Each has a confidence and can be overruled; say so on the issue that builds it.
 | Choice | Section | Confidence |
 | --- | --- | --- |
 | GPU memory estimate (#602, 2026-11-30; decided without the owner, each to confirm). (1) The figure is what the run holds at its peak, per place: the parts of the model loaded so far plus the stage's working memory, because the helper loads parts lazily and keeps them (measured: the text encoder stays loaded through the sampling and the decode); the verdict compares it and each stage's own least need with what is free, so "tight" is not "does not fit" (high). (2) The working memory is a calibrated rule per stage (per 4096 tokens, per megapixel), from three runs on one card, not sd.cpp's own buffer sizes, which only its verbose log prints (medium: a new family, Vulkan and the GB10 may differ; the tolerance is stated as 10%). (3) A language-model text encoder at 0.69 of its file, from two models (Qwen3 8B Q8, Qwen3-VL 4B INT8: 0.69 and 0.69 measured); T5 and CLIP whole (medium). (4) Learning is "the last run held X" beside the estimate, kept per job's work, not a correction of the model: what a job holds depends on what earlier stages left loaded, and a correction factor would mix those (medium-high). (5) The helper measures its own peak from the device's free memory against a baseline taken while it holds no model, on every backend, not NVML (one vendor, a dlopen) (medium-high). (6) Only this computer's peaks are kept, as the speeds are (high). (7) Fugue's own helpers' memory counts as free here (it holds earlier runs' models and drops them for this one): in the window from what its helpers said they hold after their last job, with no nvidia-smi on the check's path (it can take seconds and sees nothing on Vulkan or the GB10); `fugue validate` asks nvidia-smi once (high). (10) What a helper holds is summed from its own jobs (free before less after each, 0 when nothing is loaded), not taken against an idle baseline, so other programs' growth between jobs is never counted as its models (medium-high: one that grows during a job still is). (11) Describe reads the free memory at the request once a job ran, and before that sends nothing (reading the device would make a CUDA context); the paired memo keeps the card's total across a restart. Whether `cudaGetDeviceProperties` would give the total with no context was not checked (no GPU run), so it is not used (medium-high). (8) A size the check cannot know (a number node's) is taken as 1024 x 1024 and the tooltip says so (medium). (9) The readout is in the Run on chunk, flat, with no new glyph (the bundled Lucide subset has no memory icon; `triangle-alert` marks a warning) (medium-high). | 8.10, 6.3, 7.2 | medium |
+| A text model's answer as it is written (#837, 2026-11-30; decided by the agent, confidence per point, the owner's to overturn). (1) `node.text` carries what came since, not the whole again: a script can print it as it is, and the events of a long answer do not grow with its square (high). (2) It is not in `events.jsonl` but in `live.jsonl`, removed at the run's end: only the final answer is kept (high). (3) The kernel says what may show, on the scheduler's thread, and the scheduler paces it; the providers only give their text (high). (4) An answer is held until the model's answers at that place are known to hold no unmarked thinking, kept in the state folder, as each `fugue run` is a process of its own (review, 2026-12-01; before, the first answer of each process showed it): the first answer of a model is not streamed, which is the price of never showing its thinking (high). A server that changes how it gives a model's thinking shows it once. (5) Without `--json` the words go to stderr: stdout stays the event lines scripts read (high). (6) Control characters become spaces for people and JSON escapes in event lines, `node.done` included (high). (7) Speed per model and place is a fallback for the estimate: a node's own times still come first, as they hold the prompt's reading too (medium). Reference: ComfyUI's documented server messages (docs.comfy.org, comms_messages, read 2026-11-30) have step progress and a node's finished output, and none for text being written; here the stream reaches the node, the app and the command line, from any place, and is hidden, paced and bounded the same for each. |
 | Run time estimate (#603, 2026-11-30; decided without the owner, each to confirm). (1) The key is the type, place, model files by name, the size written on the node or its latent chain, frames and steps, read from the graph and the route alone, so the check and the run make the same key; the predicted sizes of #601 are left out for that reason (medium-high: a size that comes by a link makes a broader key). (2) The expected time is the median of the last five, with no regression (high: the owner asked for simple). (3) The estimate adds the nodes that would run, in sequence, without overlap between places (high: it errs long, never short). (4) A node that would run with no history makes it "at least X" when others have one, and nothing when none do, because a time that leaves out a node is a floor and says so (medium-high). (5) All nodes are timed, not only GPU ones, so a first run of a new graph is known for the cheap nodes at once (high). (6) The time left counts down from the estimate at the start, and a partial estimate shows none (medium-high). (7) The readout is a flat chip beside the memory one with no action (medium: a chip that does nothing on a press; a plain label would need a new kit part). (8) Times are per item and the estimate multiplies by the items the check plans, so a partly cached list is its missing items' time (high). (9) The first estimate is the cold run's, which has a model load in it (medium, left as is). | 8.10, 9.2 | medium |
 | Lists and batches (#785, 2026-11-29; designed without the owner, each to confirm). (1) A batch is a list of items, each a value with its own content hash, not a batched tensor (high: one key, one hash, one kept blob and one pick per picture; #784 picks by content hash). (2) A list on an input that takes one value maps the node; equal lengths zip, one item goes to every run, other lengths are `list_length_mismatch` (high: the issue's rule; ComfyUI repeats the last item in silence). (3) A list of one item is a single value everywhere (high: Count 1 sends today's request byte for byte, and #784's one pick is one picture). (4) Count is per run of the node, so a list of prompts times Count makes the product, prompt-major (medium-high: ComfyUI's list of prompts times a latent `batch_size` behaves this way; the zip reading would refuse 2 prompts with Count 4). (5) A key per item, the key of the single node with the item's seed and no Count (high: changing Count from 4 to 5 runs one item; a single picture is a hit as an item). (6) One helper job per item, never `batch_count` (high: the fork's `batch_count` is a loop of one program per image at seed + i with every latent in one file, so it makes the same pictures at the same speed, and the one file loses the item's key and blob). (7) A mapped node holds its lane for all its items, and what reads it waits for all of them (high: residency; ComfyUI's order). (8) A random seed is drawn once per node, and Increment steps by Count (high). (9) A mapped node fails at its first failed item, and the items that ended stay cached (medium-high; the other fair answer is to finish the rest and pass on a shorter list, which would break the zip with the lists it meets). (10) Save Image numbers a batch's items with the one counter of the name, after the highest number already there, ComfyUI's `SaveImage` counter in Fugue's `-N` form; every save now takes the number after the highest, not the first gap, so a batch stays consecutive (medium-high: the owner's rule of following ComfyUI; the first-gap rule would scatter a batch into the gaps a deletion left). (11) A saved picture embeds the workflow as it ran (Count and the drawn seed), with the item it is in the run section (medium; the other fair answer rewrites the embedded copy to Count 1 at the item's seed, which a list of prompts cannot always express). (12) At most 256 items per node (medium). (13) A node with a lazy input is never mapped (medium-high: a per-item Switch would need demand per item). | 2.7, 9.2, 9.4, 9.5, 9.7, 10.1, 12.7, 14.1, 14.3 | medium-high |
 | Lists on the canvas (#785 slice 6, 2026-11-29; decided without the owner, each to confirm). (1) `[` and `]` are free in the `canvas` context (the only other owners are the Canvas view's brush size and the layers panel's raise and lower, each in a context of its own that wins while it is active, and the mask editor's own window), so the spec's keys stand (high). (2) The selected item is session state, not in the layout (high: ComfyUI's batch preview selection is not saved in the workflow, and a saved choice made every step mark the tab unsaved). (3) The strip cell is 6u, the Save Image chip and the running header caption carry the item text, and the run pill says "item k of N"; the run bar has no total of its own, so "the run bar counts items" is read as: its progress line and the pill's percent are the node's progress, which the scheduler already weights by item (9.4) (medium-high: no "k of N nodes" figure exists to change). (4) A node.done carries `itemThumbnails.<output>` (one thumbnail per item) so a run shown again from its folder fills the strip too; the item events are only needed for the live fill (high). (5) The App view's list is a grid in the well in place of the picture and its Fit, 100% and Compare, which have no meaning for several pictures (medium-high). | 12.7, 9.4, 12.17 | medium-high |
@@ -6762,6 +6808,7 @@ Building M4 made these further choices.
 | #396 Apps docs and tests | 4.10, [docs/apps.md](apps.md), GLOSSARY |
 | #406 HTTP Request node in a first-party network pack | 6.13, Appendix A |
 | #402 secrets for pack nodes | 6.4, 6.4.1, 6.7, 7.2, 6.13 |
+| #837 a text model's answer as it is written | 8.7, 9.4, 9.7, 12.17, 13.2, Appendix A |
 | #714 repeating inputs, Apply LoRAs | 6.1, 6.1.2, 4.5, 14.3, Appendix A |
 | #718 Krea 2 Identity Edit / General Edit layout (Text Encode `Krea 2 Edit`) | 14.3, Appendix A |
 | #785 batches: lists map over nodes that take one value; the Sampler's Count | 2.3, 2.7, 6.1, 8.7, 9.2, 9.4, 9.5, 9.7, 9.9, 10.1, 10.4, 12.7, 13.3, 14.1, 14.3, Appendix A |
