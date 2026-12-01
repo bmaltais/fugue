@@ -407,7 +407,7 @@ private slots:
         for (const QString &key : {"sha256:" + QString(64, 'b'), QString("nonsense")}) {
             const Ran ran = world.run(world.graph(chain("fox", key)));
             QCOMPARE(ran.outcome.states.value("d"), NodeState::Cached);
-            QVERIFY(!world.cache->isFrozen(key)); // no record, no marker
+            QVERIFY(!world.cache->isFrozen(key)); // no record, nothing held
             QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("frozen_result_missing"));
             QVERIFY(ran.outcome.errors.first().hint.contains("Freeze it again"));
         }

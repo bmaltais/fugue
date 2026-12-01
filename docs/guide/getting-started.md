@@ -109,7 +109,8 @@ downloads; a stopped download shows as **Paused**, and **Resume** continues it.
   "Group: <value>". **Frames** (Ctrl+G) are colored boxes that only organize the canvas.
 - **Freeze:** right-click a node and choose **Freeze** to keep the result it shows: it is never removed from the cache and
   is used again whatever you change before it, even a seed set to randomize, until you choose **Unfreeze**. Run the node
-  first; a node inside a group, a bypassed one and one that only shows or saves cannot be frozen, and the notice says why.
+  first; a node inside a group, a bypassed one and one that only shows, saves or asks cannot be frozen, and the notice says why.
+  The result is kept until every workflow that uses it is unfrozen and saved.
   Settings > Cache lists what a deleted workflow left frozen, with **Release…**. From a terminal:
   `fugue workflow freeze <file> <node>`, `fugue workflow unfreeze <file> <node>`, `fugue cache frozen`.
 - **Long text:** Alt+T, or the expand button on a text field, edits it in a larger window.

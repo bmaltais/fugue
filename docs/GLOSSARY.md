@@ -249,7 +249,7 @@ One configured use of a provider: a name, an address and a key. A node can pin o
 _Avoid_: connection, endpoint, server
 
 **Freeze**:
-Keep the result a node shows so it is reused until unfrozen, whatever changes upstream (the node menu's Freeze, or `fugue workflow freeze`). The node stores the result's key, and the cache keeps a marker for it: it is never evicted or cleared. A **frozen result** that no saved workflow holds can be released in Settings > Cache or with `fugue cache release`.
+Keep the result a node shows so it is reused until unfrozen, whatever changes upstream (the node menu's Freeze, or `fugue workflow freeze`). The node stores the result's key, and the document **holds** the result in the cache: it is never evicted or cleared until every document that names it is saved without it. A **frozen result** that nothing holds any more can be released in Settings > Cache or with `fugue cache release`.
 _Avoid_: lock, pin (that is the canvas action that fixes a node's position)
 
 **Command (registry)**:

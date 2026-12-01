@@ -280,7 +280,7 @@ QString differsNote(const SettledUse &settled) {
                                        : QStringLiteral("No result made with it is kept.");
     if (settled.frozenKept > 0)
         what = (settled.dropped > 0 ? QStringLiteral("The %1 result(s) made with it were dropped; ").arg(settled.dropped) : QString())
-               + QStringLiteral("%1 frozen result(s) made with it are kept, because Fugue never removes a frozen result: unfreeze them to let them go.")
+               + QStringLiteral("%1 frozen result(s) made with it are kept, because Fugue never removes a frozen result: unfreeze them and save to let them go.")
                      .arg(settled.frozenKept);
     return QStringLiteral("%1 hashed %2: it is not the workflow's %3 (its hash differs). %4")
         .arg(settled.host, settled.use.name, settled.use.model.isEmpty() ? QStringLiteral("file") : settled.use.model, what);
