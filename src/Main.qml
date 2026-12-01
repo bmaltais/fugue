@@ -346,7 +346,8 @@ ApplicationWindow {
     }
     // What the body needs of the areas (#450): whether the window is split, whether its active area shows the App, and whether none shows the Graph.
     function syncAppAreas() {
-        App.windowView.setAreas(areaHost !== null, App.workspace ? App.workspace.viewOf(App.workspace.active) === "app" : false, graphHidden)
+        App.windowView.setAreas(areaHost !== null, App.workspace ? App.workspace.viewOf(App.workspace.active) === "app" : false,
+                                App.workspace !== null && App.workspace.graphArea === 0)
     }
     Connections {
         target: App.workspace

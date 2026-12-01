@@ -231,7 +231,7 @@ void registerMenuCommands(CommandRegistry &registry) {
     }
     for (const auto &[id, label] : menuLabels())
         registry.setLabel(QString::fromLatin1(id), QString::fromUtf8(label));
-    for (const char *id : {"app.menu-bar", "app.context-menu", "help.about", "app.show-all", "app.results", "file.canvas-view", "canvas.new", "canvas.paste-new"})
+    for (const char *id : {"app.menu-bar", "app.context-menu", "help.about", "app.show-all", "file.canvas-view", "canvas.new", "canvas.paste-new"})
         registry.setHandler(QString::fromLatin1(id), [&registry, id] { emit registry.windowRequested(QString::fromLatin1(id)); });
     // Only a picture itself makes a canvas (a copied file's path is not one): the same test the dialog's Clipboard choice uses.
     registry.setEnabledWhen("canvas.paste-new", [] {

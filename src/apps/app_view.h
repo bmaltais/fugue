@@ -355,7 +355,7 @@ public:
     Q_INVOKABLE void clearResults();
     // This tab shows the graph (the same workflow, as an ordinary tab); showApp() brings the form back.
     Q_INVOKABLE void openInGraph();
-    // The other view of this tab (view.toggle-app, the window bar's App | Graph): the graph from the App view, the App view from the graph.
+    // The other view of this tab (view.toggle-app): the graph from the App view, the App view from the graph; in a split the areas trade.
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void showApp();
     // This app on a plain graph: the view "No app yet" with its one button. hideNoApp() is the way back to the graph.

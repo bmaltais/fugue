@@ -58,8 +58,8 @@ Rectangle {
         const at = typeButton.mapToItem(Overlay.overlay, 0, typeButton.height)
         const menu = menuComponent.createObject(header, {wantX: at.x, wantY: at.y, anchorWidth: Math.max(typeButton.width, 40 * u),
                                                          anchorHeight: typeButton.height, entries: entries}) as WidgetMenu
-        // The default one-area window has one App mechanism, the window's App | Graph switch (view.toggle-app: the App view, or
-        // Make app... for a plain graph), so App in the Graph's menu there does that instead of making an App area (#647).
+        // The default one-area window has one App mechanism, the left bar's (view.toggle-app: the App view, or No app yet for a
+        // plain graph), so App in the Graph's menu there does that instead of making an App area (#647).
         menu.picked.connect(value => {
             if (value === "app" && header.viewType === "graph" && App.workspace.count === 1)
                 App.commands.trigger("view.toggle-app")

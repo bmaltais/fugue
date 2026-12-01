@@ -170,6 +170,8 @@ KitCard {
                 onVisibleChanged: if (visible) { text = card.entry.title; selectAll(); forceActiveFocus() }
                 Keys.onReturnPressed: card.renamed(text)
                 Keys.onEnterPressed: card.renamed(text)
+                // Escape is the field's, before any shortcut on it (the library's way back, run.cancel).
+                Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
                 Keys.onEscapePressed: card.renameCancelled()
                 onActiveFocusChanged: if (!activeFocus && card.renaming) card.renameCancelled()
             }

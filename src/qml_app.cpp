@@ -18,7 +18,10 @@ void QmlApp::copyText(const QString &text) const {
         clipboard->setText(text);
 }
 
-void exposeToQml(QQmlEngine &engine, const AppObjects &objects) {
+void exposeToQml(QQmlEngine &engine, const AppObjects &given) {
+    AppObjects objects = given;
+    if (!objects.windowView)
+        objects.windowView = new WindowView(&engine);
     volatile auto registration = &qml_register_types_Fugue;
     Q_UNUSED(registration);
     ModalGuard::install();

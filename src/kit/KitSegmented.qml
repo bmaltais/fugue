@@ -4,7 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "KitTone.js" as KitTone
 
-// A chooser for a few exclusive options (docs/canvas-look.md 20.9): the seed's Fixed, Random and Increment, the window's App | Graph.
+// A chooser for a few exclusive options (docs/canvas-look.md 20.9): the seed's Fixed, Random and Increment.
 // A recessed glass track with a raised translucent thumb in the window's tone sliding to the chosen option. `options` is a list of
 // texts, `currentIndex` the chosen one; the control never sets it: a press or a key asks with `moved(index)` and the model decides.
 // Keys, one tab stop: Left and Right (mirrored right to left) move to the next option and choose it, Home and End the ends; Space and
@@ -19,7 +19,7 @@ Item {
     property int currentIndex: 0
     property string text // the name assistive tools say
     property string tone: KitTone.nearest(seg) // the panel's tone; "" is the accent
-    // A press takes the keyboard's place, so the arrows then move the choice; a chooser in the window bar (App | Graph) leaves it
+    // A press takes the keyboard's place, so the arrows then move the choice; a chooser in a bar leaves it
     // where it was, as the bar's other buttons do.
     property bool focusOnPress: true
     // Enter keeps the choice and stops there. A sheet whose Enter runs its primary sets this false, so the key goes up to it.
@@ -39,7 +39,7 @@ Item {
     readonly property bool stacked: count > 1 && width > 0 && (width - 2 * pad) / count < Math.max(7 * look.unit, widest.implicitWidth + look.unit)
     readonly property real optionWidth: Math.max(0, (width - 2 * pad) / (stacked ? 1 : Math.max(1, count)))
     readonly property bool mirrored: LayoutMirroring.enabled
-    // The focus ring is for the keyboard, as a browser's :focus-visible (owner, 2026-11-25: the App | Graph switch kept an accent
+    // The focus ring is for the keyboard, as a browser's :focus-visible (owner, 2026-11-25: the old App | Graph switch kept an accent
     // outline after a click): FocusInput says whether the last input was a key.
     readonly property bool ring: activeFocus && FocusInput.keyboard
 

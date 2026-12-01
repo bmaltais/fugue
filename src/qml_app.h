@@ -93,7 +93,7 @@ struct AppObjects {
     AppShelf *appShelf = nullptr;           // optional: the apps shelf, at home and File > Apps… (#388); QML reads null
     RunOnModel *runOn = nullptr;            // optional: where the workflow and its nodes run (#405); QML reads null
     ModelBrowser *modelBrowser = nullptr;   // optional, with sidePanels: the model library panel (#444); QML reads null
-    WindowView *windowView = nullptr;       // what the window's body is now (apps/window_view.h)
+    WindowView *windowView = nullptr;       // what the window's body is now (apps/window_view.h); exposeToQml makes one when none is given
 };
 
 class QmlApp : public QObject {

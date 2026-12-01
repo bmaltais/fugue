@@ -742,14 +742,16 @@ private slots:
         QTRY_VERIFY(!app.canvas->isVisible());
         QCOMPARE(lit(), QStringList{"app"});
         QVERIFY(!app.model.appBuilder()->isOpen()); // a switch only switches
-        // Its one button is the builder, as File > Make app… is; cancelling leaves No app yet where it was.
+        // Its one button is the builder, as File > Make app… is: over the graph it works on, where cancelling leaves the person.
         tap(app.window, "noAppMake");
         QTRY_VERIFY(app.model.appBuilder()->isOpen());
         app.model.appBuilder()->cancel();
         QTRY_VERIFY(!app.model.appBuilder()->isOpen());
-        QVERIFY(find(app.window, "noAppView"));
-        QCOMPARE(lit(), QStringList{"app"});
-        // The key does what This graph does, then what This app does.
+        QTRY_VERIFY(!find(app.window, "noAppView"));
+        QCOMPARE(lit(), QStringList{"graph"});
+        // The key does what This app does, then what This graph does.
+        QVERIFY(app.commands.trigger("view.toggle-app"));
+        QTRY_VERIFY(find(app.window, "noAppView"));
         QVERIFY(app.commands.trigger("view.toggle-app"));
         QTRY_VERIFY(!find(app.window, "noAppView"));
         QTRY_VERIFY(app.canvas->isVisible());

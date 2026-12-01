@@ -268,6 +268,7 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
     QObject::connect(&window, &WindowView::changed, &commands, cover);
     // App inputs (the App view's panel) and Results are the App's, while it is on screen.
     commands.setEnabledWhen(QStringLiteral("view.toggle-app-inputs"), [&window] { return window.appOnScreen(); });
+    commands.setHandler(QStringLiteral("app.results"), [&commands] { emit commands.windowRequested(QStringLiteral("app.results")); });
     commands.gate(QStringLiteral("app.results"), [&window] { return window.appOnScreen(); });
     if (launcher) {
         commands.setHandler(QStringLiteral("app.open-own-window"), [launcher, &workflows] { launcher->openOwnWindow(workflows.changedSinceOpened()); });

@@ -399,7 +399,7 @@ private slots:
         QTRY_VERIFY(results("opened"));
         QMetaObject::invokeMethod(results("opened"), "close");
         QTRY_VERIFY(!results("visible"));
-        // With no bar (focus mode) the key and the Window menu have it.
+        // With no bar (focus mode) the key has it.
         app().commands.run("view.focus-mode");
         QTRY_VERIFY(!find("sideTabStrip"));
         app().key(Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);

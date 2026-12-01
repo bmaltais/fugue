@@ -230,7 +230,7 @@ Item {
                                          {prefixes: ["edit", "cache"], title: qsTr("Edit")},
                                          {prefixes: ["view", "app.shortcuts", "app.menu-bar", "app.context-menu"],
                                           title: qsTr("View")},
-                                         {prefixes: ["panel"], title: qsTr("Panels")}]]
+                                         {prefixes: ["panel", "app.results"], title: qsTr("Panels")}]]
         function rowsOf(group) {
             const f = filter.toLowerCase()
             const rows = []
