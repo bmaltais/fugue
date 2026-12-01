@@ -143,7 +143,7 @@ private slots:
         QCOMPARE(strip->x(), 0.0);
         QCOMPARE(app.canvas->x(), strip->width()); // the canvas starts at the strip's edge
         const QVariantList panels = app.sidePanels.panels();
-        QCOMPARE(panels.size(), 4); // two panels, Templates (#192) and Settings
+        QCOMPARE(panels.size(), 5); // three panels, Templates (#192) and Settings
         for (const QVariant &panel : panels) {
             QQuickItem *tab = named(app, "sideTab-" + panel.toMap().value("tab").toString());
             QVERIFY(tab);
