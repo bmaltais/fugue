@@ -549,7 +549,7 @@ ApplicationWindow {
         }
         dialog.open()
     }
-    // The Apps dialog (#388), made the first time app.show-all asks for it, or at the start of a window with nothing open (main.cpp).
+    // The Apps dialog (#388), made the first time app.show-all asks for it.
     property var appsDialog: null
     Component {
         id: appsComponent

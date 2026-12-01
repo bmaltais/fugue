@@ -624,7 +624,7 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
-    // Fugue starts with nothing open: main.cpp opens the Apps window by itself, once, over the blank graph (when: test_apps_at_start). Escape
+    // A start with nothing open and the setting on Apps: main.cpp opens the Apps window over the blank graph (when: test_start_window). Escape
     // leaves the blank graph.
     void startingWithNothingOpenOpensTheAppsWindowOverTheBlankGraphAndEscapeLeavesIt() {
         QTemporaryDir root;

@@ -6,7 +6,7 @@ import "../canvas"
 import "../kit"
 
 // The Apps window (#388, #463, docs/ui-ergonomics.md 2026-12-01): the shelf (AppShelfView) as a dialog over whatever the body is, opened
-// as Templates is (the left bar, Ctrl+Shift+A, File > All apps…, Fugue's mark, and by itself once when Fugue starts with nothing open).
+// as Templates is (the left bar, Ctrl+Shift+A, File > All apps…, Fugue's mark, and at a start with nothing open when Settings > General says so).
 // The same frame as the Templates window (1200 x 800 at most), so going from one to the other keeps it in place. A kit panel with a
 // level 3 shadow; the focus opens on the search field, Escape clears it and then closes, and the header's close button does too. Made by
 // Main.qml the first time app.show-all asks for it.

@@ -333,6 +333,26 @@ Popup {
                     }
                     SettingsParts.Setting {
                         visible: panel.page === "general"
+                        title: qsTr("When Fugue starts with nothing open")
+                        key: "start_with"
+                        origin: panel.model.origins["start_with"] ?? ""
+                        onUseDefaultRequested: panel.apply(panel.model.useDefault("start_with"))
+                        note: panel.model.startWith === "apps"
+                              ? qsTr("Start on an empty graph with the Apps window open over it. Reopened tabs or a file open without it.")
+                              : panel.model.startWith === "templates"
+                              ? qsTr("Start on an empty graph with the Templates window open over it. Reopened tabs or a file open without it.")
+                              : qsTr("Start on an empty graph. Apps and Templates are at the top of the left bar.")
+                        Choices {
+                            Layout.fillWidth: true
+                            name: "startWith"
+                            current: panel.model.startWith
+                            options: [{value: "graph", text: qsTr("Graph")}, {value: "apps", text: qsTr("Apps")},
+                                      {value: "templates", text: qsTr("Templates")}]
+                            onPicked: value => panel.apply(panel.model.set("start_with", value))
+                        }
+                    }
+                    SettingsParts.Setting {
+                        visible: panel.page === "general"
                         title: qsTr("Get new templates")
                         key: "fetch_templates"
                         origin: panel.model.origins["fetch_templates"] ?? ""

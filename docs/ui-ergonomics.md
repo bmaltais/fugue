@@ -117,10 +117,21 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-01 What a start with nothing open shows: the graph, or Apps or Templates by a setting (owner; details decided by the agent, confidence per point)
+
+- Owner's words: "when fugue start open in noded canva only. make it a setting to open with either app or template alternatively."
+- Control: Settings > General, `src/settings/SettingsPanel.qml` "When Fugue starts with nothing open" (`startWith`), a `Choices` of three (Graph, Apps, Templates), after Reopen tabs at start. Writes `start_with` in settings.json; Graph is the default and leaves the file. `startWindowCommand` and `StartWindow` (`src/apps/app_window.cpp`).
+- Old: the Apps window opened by itself over the empty graph. New: the empty graph alone; the Apps or Templates window opens over it only when chosen, once, after the recovery question and the first-run model setup.
+- Overturns: the start of "Apps is a window" (below).
+- Decisions: it says what a start with nothing to show does; reopened tabs or a file come back without a window over them (medium-high: a person who reopens work wants the work); it counts from the next start (high); a general preference a project may inherit, as Reopen tabs (high).
+- Convention: Blender's Splash Screen and Photoshop's Auto show the Home Screen are preferences too (recalled, not re-read). Deviation: off by default (owner).
+- Rules met: Components (`Choices`), Learned place (beside Reopen tabs at start), Words (the windows' own names).
+
 ### 2026-12-01 Apps is a window, like Templates, over whatever the body is (owner's report; details decided by the agent, confidence per point, the owner's to overturn)
 
+- Overturned the same day (the entry above): the Apps window opening by itself at a start; it does only when the setting says so.
 - Owner's words: "templates and app should both be windows... at the moment apps does not feel like a window but rather some sort of canvas and it feels weird, and opening templates shows apps behind instead of just templates."
-- Control: `src/apps/AppsDialog.qml` (`appsDialog`; `appShelfView`, `appsDialogBrowse`, `appsStartBlank`) over `src/apps/AppShelfView.qml`; `src/Main.qml` (`onWindowRequested`, `openInstead`); `src/main.cpp` and `AppsAtStart` (`src/apps/app_window.cpp`); `src/apps/window_view.h`; `src/panels/side_panels.cpp`. Gone: `AppsHome.qml`, `Body::Library`, `View::Library`, `AppShelf::openLibrary`, `closeLibrary`, `atHome`, `dismiss`.
+- Control: `src/apps/AppsDialog.qml` (`appsDialog`; `appShelfView`, `appsDialogBrowse`, `appsStartBlank`) over `src/apps/AppShelfView.qml`; `src/Main.qml` (`onWindowRequested`, `openInstead`); `src/main.cpp` and `StartWindow` (`src/apps/app_window.cpp`); `src/apps/window_view.h`; `src/panels/side_panels.cpp`. Gone: `AppsHome.qml`, `Body::Library`, `View::Library`, `AppShelf::openLibrary`, `closeLibrary`, `atHome`, `dismiss`.
 - Old: Apps in the left bar, at the start and on an empty tab was the library as the window's **body**, in the canvas's place, a kit panel with no scrim and a bar row that was lit; Templates was a modal window, so it opened over the library and the library stayed in view behind it. The Apps window (1000 x 700) existed only for a split window and an app's own window.
 - New: **Apps is always the Apps window**: a modal window with the Templates window's frame (1200 x 800 at most, the scrim, the level 3 shadow, the same fade), opened by the left bar's Apps, Ctrl+Shift+A, File > All apps… and Fugue's mark, in the graph, the App view, No app yet and a split alike. The body under it is never changed. **One at a time**: opening Templates closes the Apps window and opening Apps closes Templates, by any route (the Browse templates chip, a key, a menu, the bar); the one that goes closes at once, with no fade, so two scrims never overlap, and nothing of Apps is behind Templates. **The bar**: Apps and Templates are actions, never lit; exactly one of This app and This graph is lit (none in a split that shows neither). **Start**: Fugue started with nothing open (no file, no restored tab, not an app's own window) opens the Apps window by itself once, after the first frame, over the blank graph; Escape or the x leaves the blank graph; **Start blank** is shown while the tab is empty and closes the window. A new or emptied tab later never opens it. **Ctrl+Alt+A** on an empty tab does nothing (no app to show; This app is off there already). **Escape** (`view.back`, context `cover`) is for No app yet only; on the Apps window it closes the window and never cancels a run.
 - Why: the owner's report; one kind of surface for "pick something to start from", so the two cannot differ, and a surface over the work leaves the work alone (the graph, the App page and the tab are never covered, undone or lit by it). The rules the library body needed (command gates, the `cover` context for it, the undo, cancel, drop and tab rules) are gone with it.
@@ -710,7 +721,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ### 2026-11-26 App | Graph: the App segment reads "Make app…" on a plain graph (owner report; confidence high)
 
-*Overturned 2026-12-01 by the left bar (the first entry of Decisions): the switch, its "Make app…" segment and the App rail's Apps and Graph are gone; the strip is the bar, 66px with words.*
+*Overturned 2026-12-01 by the left bar ("The left bar" in Decisions): the switch, its "Make app…" segment and the App rail's Apps and Graph are gone; the strip is the bar, 66px with words.*
 
 - Control: `src/apps/AppViewSwitch.qml` (`appViewSwitchApp`); `plainGraph` as before (MenuBar.qml).
 - Old: "App | Graph" in every state; on a plain graph App opened the app builder, said only by a tooltip, so it looked like a view switch that did something else ("in Graph mode, if I click App it offers to create an app instead of opening the App view").
@@ -719,7 +730,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ### 2026-11-25 App | Graph switch always shown; App's action per state (owner report; UI consult: confidence high, App opening the builder medium-high)
 
-*Overturned 2026-12-01 by the left bar (the first entry of Decisions): the switch, its "Make app…" segment and the App rail's Apps and Graph are gone; the strip is the bar, 66px with words.*
+*Overturned 2026-12-01 by the left bar ("The left bar" in Decisions): the switch, its "Make app…" segment and the App rail's Apps and Graph are gone; the strip is the bar, 66px with words.*
 
 - Control: `src/apps/AppViewSwitch.qml` (`appViewSwitch`, `appViewSwitchApp`, `appViewSwitchGraph`), made by `src/menu/MenuBar.qml` (`appSwitchWanted` is only `appSwitchAllowed` and a bar at least 56u wide); `view.toggle-app` (Ctrl+Alt+A), whose handler is chosen by the tab's state (`bindAppView`, `bindViewSwitch` in `src/apps/app_window.cpp`); `AppShelf.showAgain()` and `AppShelf.landing`.
 - Old: made only while the shown workflow had an app block ("hidden for a workflow with no app block"). Owner: "opening a fresh session of Fugue lacks the 'App / Graph' top button... I find it confusing."
@@ -817,7 +828,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ### 2026-11-24 App | Graph switch in the window bar (epic #397)
 
-*Overturned 2026-12-01 by the left bar (the first entry of Decisions): the switch, its "Make app…" segment and the App rail's Apps and Graph are gone; the strip is the bar, 66px with words.*
+*Overturned 2026-12-01 by the left bar ("The left bar" in Decisions): the switch, its "Make app…" segment and the App rail's Apps and Graph are gone; the strip is the bar, 66px with words.*
 
 - Control: `src/apps/AppViewSwitch.qml` (`appViewSwitch`; `appViewSwitchApp`, `appViewSwitchGraph`) made by `src/menu/MenuBar.qml` only while the shown workflow has an app block; the command `view.toggle-app` (Ctrl+Alt+A) with rows in the Window menu (first) and the Graph's View menu (first), as "App view" with a check while the App view is shown.
 - Old: the way back from Open in Graph was a strip under the canvas, "Show as app", only in the graph. Nothing in the App view said the graph was one click away but Open in Graph, and in the graph the strip was easy to miss (and gone in focus mode).
@@ -848,7 +859,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ### 2026-11-24 Apps shelf: the door for the hobbyist (#388, epic #397)
 
-- Overturned (2026-12-01, "Apps is a window"): the shelf is the Apps window, never in the canvas's place; Start blank closes it, and it opens by itself once at a start with nothing open.
+- Overturned (2026-12-01, "Apps is a window"): the shelf is the Apps window, never in the canvas's place; Start blank closes it.
 
 - Control: `src/apps/AppsHome.qml` (`appsHome`; `appsStartBlank`, `appsBrowseTemplates`), the dialog `src/apps/AppsDialog.qml` (`appsDialog`; `appsDialogBrowse`) for File > Apps… (`app.show-all`, after Browse templates, before Projects…), both over `src/apps/AppShelfGrid.qml` (`appShelfGrid`, `appShelfEmpty`) of `src/apps/AppCard.qml` (`appCard-<id>`, `appTitle-<id>`, `appSummary-<id>`, `appReady-<id>`, `appPlaces-<id>`). Store: `apps/app_shelf.h`.
 - Old: Fugue has no start screen; a window with nothing open is an empty graph, and apps were found only through File > Browse templates and its Apps chip.
@@ -1364,7 +1375,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ### 2026-11-21 side tab strip: Templates action tab (#192), Settings at the lower end
 
-*Grown into the left bar 2026-12-01 (the first entry of Decisions): 66px, words under the icons, Apps, This app and This graph, groups; the numbers below are the first strip's.*
+*Grown into the left bar 2026-12-01 ("The left bar" in Decisions): 66px, words under the icons, Apps, This app and This graph, groups; the numbers below are the first strip's.*
 
 - Control: `SideTabStrip.qml` `sideTab-templates` and `sideTab-settings` (registry rows of kind `action` in `side_panels.cpp`, each with an `edge`), 44px square, 24px `layout-template` and `settings` (gear) glyphs. Templates is the third tab of the top group, touching Workflows. Settings is alone at the strip's lower end under a 1px inset rule (`sideTabActionsRule`) and half a unit of gap, 1u from the bottom. Click, Enter or Space runs `file.templates` (File > Browse templates) or `app.settings` (Ctrl+,); the tooltip is "Templates (<key>)" / "Settings (Ctrl+,)" from the command's key when it has one.
 - Old: Templates sat at the lower end past the rule; Settings was reachable only from the File menu or its key. (First version of #192 put Templates at the lower end.)
@@ -1374,7 +1385,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ### 2026-11-21 side tab strip (#159)
 
-*Grown into the left bar 2026-12-01 (the first entry of Decisions): 66px, words under the icons, Apps, This app and This graph, groups; the numbers below are the first strip's.*
+*Grown into the left bar 2026-12-01 ("The left bar" in Decisions): 66px, words under the icons, Apps, This app and This graph, groups; the numbers below are the first strip's.*
 
 - Control: `SideTabStrip.qml` (`sideTabStrip`), made by `Main.qml` while the registry shows `side-tabs`: the left window edge under the bars, 44px wide, a tab per side panel (`sideTab-nodes`, `sideTab-workflows`), 44px square with a 24px glyph. A click opens the panel, a second click closes it; Tab focuses a tab and Enter or Space presses it; the tooltip says "Node library (N)".
 - Old: none; N, W and the View menu were the only ways to open the panels, with nothing on the window to say so.

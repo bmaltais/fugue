@@ -352,24 +352,26 @@ int main(int argc, char *argv[]) {
         workflows.openStartup(parser.positionalArguments());
     }
     appShelf.setLanding(workflows.currentIsPristine()); // after the files and tabs are in: a window with something open never offers Start blank
-    // Fugue started with nothing open (no file, no restored tab, not an app's own window): the Apps window opens by itself, once, over the
-    // blank graph, after the first frame and after the start's other questions (apps/app_window.h). Closing it leaves the blank graph.
-    fugue::AppsAtStart *appsAtStart = appArgument ? nullptr : new fugue::AppsAtStart(
-        workflows, appSettings.modelSetup(), [&commands] { commands.trigger(QStringLiteral("app.show-all")); }, &workflows);
+    // Fugue started with nothing open (no file, no restored tab, not an app's own window) shows the empty graph; with the setting start_with,
+    // the Apps or the Templates window opens over it, once, after the first frame and the start's other questions (apps/app_window.h).
+    fugue::StartWindow *startWindow = nullptr;
+    if (const QString command = fugue::startWindowCommand(appSettings.startWith()); !appArgument && !command.isEmpty())
+        startWindow = new fugue::StartWindow(
+            workflows, appSettings.modelSetup(), [&commands, command] { commands.trigger(command); }, &workflows);
 
     // The Templates dialog's and the apps shelf's cards are read once the window has drawn its first frame and the start has
     // settled, in the background (Workflows::refreshTemplates), so the first click on Templates shows them at once.
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
         // frameSwapped comes from the render thread, queued here: a second frame may be queued before the first is seen.
         auto warm = std::make_shared<QMetaObject::Connection>();
-        *warm = QObject::connect(window, &QQuickWindow::frameSwapped, &workflows, [warm, &workflows, appsAtStart] {
+        *warm = QObject::connect(window, &QQuickWindow::frameSwapped, &workflows, [warm, &workflows, startWindow] {
             if (!*warm)
                 return;
             QObject::disconnect(*warm);
             *warm = {};
             QTimer::singleShot(1000, &workflows, [&workflows] { workflows.refreshTemplates(); });
-            if (appsAtStart)
-                QTimer::singleShot(0, appsAtStart, [appsAtStart] { appsAtStart->start(); });
+            if (startWindow)
+                QTimer::singleShot(0, startWindow, [startWindow] { startWindow->start(); });
         });
         // Once the cards are in, the Templates dialog itself is made ahead, between frames (Main.qml), so the first click does
         // not make it.

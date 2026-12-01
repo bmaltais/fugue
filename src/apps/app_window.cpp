@@ -300,7 +300,13 @@ void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &
     tell();
 }
 
-AppsAtStart::AppsAtStart(Workflows &workflows, ModelSetup *modelSetup, std::function<void()> open, QObject *parent)
+QString startWindowCommand(const QString &startWith) {
+    if (startWith == QLatin1String("apps"))
+        return QStringLiteral("app.show-all");
+    return startWith == QLatin1String("templates") ? QStringLiteral("file.templates") : QString();
+}
+
+StartWindow::StartWindow(Workflows &workflows, ModelSetup *modelSetup, std::function<void()> open, QObject *parent)
     : QObject(parent), m_workflows(workflows), m_modelSetup(modelSetup), m_open(std::move(open)) {
     m_done = !workflows.currentIsPristine();
     // Looked at after the event that changed it: Workflows::recover() says the copies are gone before it adds their tabs.
@@ -314,12 +320,12 @@ AppsAtStart::AppsAtStart(Workflows &workflows, ModelSetup *modelSetup, std::func
         connect(modelSetup, &ModelSetup::changed, this, later);
 }
 
-void AppsAtStart::start() {
+void StartWindow::start() {
     m_started = true;
     check();
 }
 
-void AppsAtStart::check() {
+void StartWindow::check() {
     if (m_done)
         return;
     if (!m_workflows.currentIsPristine()) {

@@ -46,14 +46,18 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
 void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow = false);
 
-// Fugue starts with nothing open: the Apps window opens by itself, once, over the blank graph. Made after the files and tabs are in, only
-// in a full window (never an app's own); it decides then: a tab that is not pristine (a file, a restored tab) means never. `start()` is
-// called once, after the first frame. The window waits for the other questions a start can ask, which are modal: the recovery copies
-// of the last session (Discard: it opens; Recover: the tabs are there, so it never does) and the first-run model folder setup. It opens
-// when they have ended and the tab is still pristine, once, and never again for a tab opened or emptied later.
-class AppsAtStart : public QObject {
+// The command of the window that opens by itself at a start with nothing open, by the setting `start_with`: "apps" (app.show-all) or
+// "templates" (file.templates). Empty for "graph", the default: the empty graph alone.
+QString startWindowCommand(const QString &startWith);
+
+// Opens that window, once, over the empty graph. Made after the files and tabs are in, only in a full window (never an app's own) and only
+// when there is one to open; it decides then: a tab that is not pristine (a file, a restored tab) means never. `start()` is called once,
+// after the first frame. It waits for the other questions a start can ask, which are modal: the recovery copies of the last session
+// (Discard: it opens; Recover: the tabs are there, so it never does) and the first-run model folder setup. It opens when they have ended
+// and the tab is still pristine, and never again for a tab opened or emptied later.
+class StartWindow : public QObject {
 public:
-    AppsAtStart(Workflows &workflows, ModelSetup *modelSetup, std::function<void()> open, QObject *parent = nullptr);
+    StartWindow(Workflows &workflows, ModelSetup *modelSetup, std::function<void()> open, QObject *parent = nullptr);
     void start();
 
 private:

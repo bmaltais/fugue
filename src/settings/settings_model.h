@@ -79,6 +79,7 @@ class SettingsModel : public QObject {
     // The hover magnifier (#74, #123): off unless turned on; the canvas binds it.
     Q_PROPERTY(bool hoverMagnifier READ hoverMagnifier NOTIFY changed)
     // Reopen the last session's saved tabs at start (#212): on unless turned off; the window follows it live.
+    Q_PROPERTY(QString startWith READ startWith NOTIFY changed)
     Q_PROPERTY(bool restoreTabs READ restoreTabs NOTIFY changed)
     // Fetch new templates from fugue-workflows on its own (#699): on unless turned off. templatesStatus is the
     // "Last checked" line, or the last error.
@@ -175,6 +176,7 @@ public:
     double lookSpacing() const { return m_effective.settings.lookSpacing; }
     QString nodeStyle() const { return m_effective.settings.nodeStyle; }
     bool hoverMagnifier() const { return m_effective.settings.hoverMagnifier; }
+    QString startWith() const { return m_effective.settings.startWith; } // graph, apps or templates
     bool restoreTabs() const { return m_effective.settings.restoreTabs; }
     bool fetchTemplates() const { return m_effective.settings.fetchTemplates; }
     QString templatesStatus() const;

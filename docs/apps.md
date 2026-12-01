@@ -22,7 +22,7 @@ If the app needs a model or a pack you do not have, a **Needs** block at the top
 5. **Apply**. The workflow now shows as the app. Ctrl+Z takes the block out again; File > Edit app… changes it later.
 
 The left bar has the same doors: on **This app** press the small arrow in its corner, or right click it, for **Make app…** (**Edit app…** on an
-app), **Export for sharing…** and **Open in its own window** (the saved app: save first to see your changes there). **Apps**, at the top of the bar, opens a window with all your apps over what you are doing; Escape or its x closes it and leaves your work as it was. The first time Fugue starts with nothing open, it opens by itself, and **Start blank** (or Escape) leaves you on an empty graph.
+app), **Export for sharing…** and **Open in its own window** (the saved app: save first to see your changes there). **Apps**, at the top of the bar, opens a window with all your apps over what you are doing; Escape or its x closes it and leaves your work as it was. Fugue starts on an empty graph when there is nothing to reopen; to start with this window (or Templates) open over it, choose so in Settings > General, **When Fugue starts with nothing open**. **Start blank** (or Escape) leaves you on the empty graph.
 
 ## Open it in the graph
 

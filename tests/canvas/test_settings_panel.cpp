@@ -476,6 +476,17 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // General > When Fugue starts with nothing open: the graph by default; a pick is written.
+    void whatAStartShowsPersists() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(app.window));
+        click(app, NEED("startWith-templates"));
+        QTRY_COMPARE(fugue::SettingsModel(app.settings.path()).startWith(), QString("templates"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // Theme > Look > Follow Omarchy's rounding (#467, replacing General > Corner radius, #63): the Corners slider starts from Omarchy's
     // rounding (none here: square) instead of 8 px; the canvas redraws at once and the file keeps it. The old General row is gone.
     void theCornersFollowOmarchyOptionChangesLiveAndPersists() {

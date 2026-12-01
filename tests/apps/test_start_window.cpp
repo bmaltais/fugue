@@ -1,4 +1,4 @@
-// When the Apps window opens by itself at a start (apps/app_window.h, AppsAtStart): once, over a pristine tab, after the start's other modal
+// The window a start with nothing open shows (apps/app_window.h): which, by the setting; and when (StartWindow): once, over a pristine tab, after the start's other modal
 // questions (the recovery copies, the first-run model folder setup) have ended. No window: the rule over Workflows and ModelSetup.
 
 #include <QTemporaryDir>
@@ -41,8 +41,8 @@ struct Fixture {
         workflows.reset();
         workflows = std::make_unique<Workflows>(&canvas, &registry, &commands, locations);
     }
-    std::unique_ptr<AppsAtStart> gate() {
-        return std::make_unique<AppsAtStart>(*workflows, settings.modelSetup(), [this] { ++opened; });
+    std::unique_ptr<StartWindow> gate() {
+        return std::make_unique<StartWindow>(*workflows, settings.modelSetup(), [this] { ++opened; });
     }
 };
 
@@ -50,10 +50,20 @@ void settle() { QTest::qWait(30); }
 
 } // namespace
 
-class TestAppsAtStart : public QObject {
+class TestStartWindow : public QObject {
     Q_OBJECT
 
 private slots:
+    void theGraphAloneUnlessTheSettingSaysAWindow() {
+        Fixture f;
+        QCOMPARE(f.settings.startWith(), QString("graph"));
+        QCOMPARE(startWindowCommand(f.settings.startWith()), QString());
+        QCOMPARE(f.settings.set("start_with", "apps"), QString());
+        QCOMPARE(startWindowCommand(f.settings.startWith()), QString("app.show-all"));
+        QCOMPARE(f.settings.set("start_with", "templates"), QString());
+        QCOMPARE(startWindowCommand(f.settings.startWith()), QString("file.templates"));
+        QVERIFY(!f.settings.set("start_with", "library").isEmpty());
+    }
     void aPristineTabOpensItOnceAndNeverForALaterTab() {
         Fixture f;
         const auto gate = f.gate();
@@ -108,5 +118,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestAppsAtStart)
-#include "test_apps_at_start.moc"
+QTEST_MAIN(TestStartWindow)
+#include "test_start_window.moc"
