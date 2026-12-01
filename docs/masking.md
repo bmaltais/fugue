@@ -212,9 +212,10 @@ the picture's size is on its node):
 | Box | `x1 y1 x2 y2`: two opposite corners of a box around the object. With a box the points are optional. Several lines are several objects, joined in one mask (then leave the points empty): this is how Find by Text's boxes arrive. |
 
 You need a Box or at least one Include point. A box and points together refine each other. The text inputs can also be
-wired from other nodes, so a script or another node can give the points. There is no picker on the node's face yet (click the
-picture to add a point is a later slice, since a pack cannot ship interface code); read the pixel position from the
-picture's large view.
+wired from other nodes, so a script or another node can give the points. There is no picker on the node's face (a pack cannot
+ship interface code); read the pixel position from the picture's large view. On a canvas, **Points in Region** (`fugue/region-points`)
+moves points given in the canvas's pixels into the picture Canvas Region redrew (it may crop, scale and shrink it), and the
+`select-object` template does it for `fugue canvas act <canvas> select-object --point x,y` (the Canvas view's click is the next slice).
 
 The model is not part of the pack. Open the node's Model picker: under Download it lists **SAM 2.1 tiny** (117 MB) and **SAM 2.1
 base+** (272 MB, finer edges). Picking one asks first, naming the licence (Apache-2.0, credit to Meta and the exporter,
@@ -320,5 +321,5 @@ mask beside it; `fugue run my.fugue --wait` runs it. Change the prompt with
 
 ## Not yet
 
-Clicking the picture to place the points is a later slice. Color matching for outpaints is a later issue. The
+Clicking the Canvas view's picture to place the points is the next slice (#238). Color matching for outpaints is a later issue. The
 layered paint canvas is the Canvas view ([canvases](canvas.md)).

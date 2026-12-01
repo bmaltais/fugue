@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <sstream>
+#include <vector>
 
 #include "nodes/mask_ops.h"
 
@@ -40,6 +43,72 @@ int snapped(double value, int step, bool down) {
 }
 
 } // namespace
+
+namespace {
+
+struct Point {
+    double x, y;
+};
+
+std::optional<std::vector<Point>> parsePoints(const std::string &text, const char *what, std::string *problem) {
+    std::vector<Point> points;
+    std::istringstream lines(text);
+    std::string line;
+    for (int number = 1; std::getline(lines, line); ++number) {
+        if (line.find_first_not_of(" \t\r\v\f") == std::string::npos)
+            continue;
+        std::istringstream words(line);
+        Point point;
+        std::string rest;
+        if (!(words >> point.x >> point.y) || (words >> rest) || !std::isfinite(point.x) || !std::isfinite(point.y)) {
+            if (problem)
+                *problem = std::string(what) + " line " + std::to_string(number) + " is not two finite numbers (x y)";
+            return std::nullopt;
+        }
+        points.push_back(point);
+    }
+    return points;
+}
+
+// 412 or 412.5, never 412.000.
+std::string number(double value) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof buffer, "%.3f", value);
+    std::string text = buffer;
+    while (text.back() == '0')
+        text.pop_back();
+    if (text.back() == '.')
+        text.pop_back();
+    return text == "-0" ? "0" : text;
+}
+
+} // namespace
+
+std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const CropBox &box, const CropSize &size,
+                                           std::string *problem) {
+    const auto included = parsePoints(include, "Include", problem);
+    if (!included)
+        return std::nullopt;
+    const auto excluded = parsePoints(exclude, "Exclude", problem);
+    if (!excluded)
+        return std::nullopt;
+    MappedPoints out;
+    const auto map = [&](const std::vector<Point> &points, std::string &text, int &count) {
+        for (const Point &point : points) {
+            if (!(point.x >= box.x && point.x < double(box.x) + box.width && point.y >= box.y && point.y < double(box.y) + box.height)) {
+                ++out.dropped;
+                continue;
+            }
+            const double x = (point.x + 0.5 - box.x) * size.width / box.width - 0.5;
+            const double y = (point.y + 0.5 - box.y) * size.height / box.height - 0.5;
+            text += (text.empty() ? "" : "\n") + number(std::clamp(x, 0.0, double(size.width - 1))) + ' ' + number(std::clamp(y, 0.0, double(size.height - 1)));
+            ++count;
+        }
+    };
+    map(*included, out.include, out.includeCount);
+    map(*excluded, out.exclude, out.excludeCount);
+    return out;
+}
 
 int paddingFor(int padding, int feather) {
     return std::max(padding, std::max(0, feather) + kMinBlendRoom);

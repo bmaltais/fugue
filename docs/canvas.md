@@ -83,6 +83,9 @@ the window, see below):
   says so and writes nothing. Inside a stitch's box the mask changes only where the selection is; a locked
   layer refuses. The task bar's **Remove background** uses it (Remove Background Mask from the pack, then Write onto the current
   layer): the subject stays, the background is hidden by the mask, nothing is deleted.
+- **Points in Region** (`fugue/region-points`, Image > Mask) moves points from the canvas's pixels into the picture Region redrew. Wire Region's
+  Stitch into it and its Include and Exclude into Segment by Points or Box: a click on the canvas then lands on the same spot of the cropped,
+  scaled or shrunk picture the model sees. A point outside Region's box is left out; no include point left is `points_outside`.
 
 A fill is Canvas Region, then a node that redraws the picture (Generate Image or Edit Image, fed the
 region's picture and mask), then Canvas Write, which takes Region's canvas and stitch and the redrawn

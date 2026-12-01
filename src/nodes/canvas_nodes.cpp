@@ -742,6 +742,50 @@ public:
     }
 };
 
+// Points in Region (1.0.0, #238): the points a click gave, in canvas pixels, in the pixels of the picture Region redrew. Region may crop,
+// scale and shrink its box (a canvas over 4096 a side always does), so a literal point would land in the wrong place; this reads the
+// box and the size from Region's stitch, as Canvas Select does, and so is right whatever Region was asked.
+class RegionPointsKernel : public NodeKernel {
+public:
+    // Under validate: the points written are one `x y` a line. Points that are wired are the run's.
+    Errors check(const NodeContext &context) const override {
+        Errors errors;
+        for (const QString &input : {QStringLiteral("include"), QStringLiteral("exclude")}) {
+            if (!context.inputs.contains(input))
+                continue;
+            const std::string text = context.input(input).text().toStdString();
+            const bool include = input == QLatin1String("include");
+            std::string problem;
+            if (!pointsInRegion(include ? text : std::string(), include ? std::string() : text, CropBox{0, 0, 1, 1}, CropSize{1, 1}, &problem))
+                errors << invalid(input, problem);
+        }
+        return errors;
+    }
+
+    Result<Values> run(const NodeContext &context) override {
+        const Result<StitchDescriptor> described = readStitchHandle(context.input(QStringLiteral("stitch")), context.hashes);
+        if (!described)
+            return Result<Values>(withInput(described.errors(), QStringLiteral("stitch")));
+        std::string problem;
+        const std::optional<MappedPoints> mapped = pointsInRegion(context.input(QStringLiteral("include")).text().toStdString(),
+                                                                  context.input(QStringLiteral("exclude")).text().toStdString(), described->box, described->size, &problem);
+        if (!mapped)
+            return invalid(problem.compare(0, 7, "Include") == 0 ? QStringLiteral("include") : QStringLiteral("exclude"), problem);
+        if (mapped->includeCount == 0)
+            return makeInputError(QStringLiteral("points_outside"), QStringLiteral("include"),
+                                  QStringLiteral("No include point lies in the Region's box (%1,%2 to %3,%4 of the canvas).")
+                                      .arg(described->box.x).arg(described->box.y).arg(described->box.x + described->box.width).arg(described->box.y + described->box.height),
+                                  QStringLiteral("Click inside the area Canvas Region reads, or widen it."));
+        return Values{{QStringLiteral("include"), Value(QString::fromStdString(mapped->include))}, {QStringLiteral("exclude"), Value(QString::fromStdString(mapped->exclude))}};
+    }
+
+private:
+    static Error invalid(const QString &input, const std::string &problem) {
+        return makeInputError(QStringLiteral("input_invalid"), input, QStringLiteral("Points: %1.").arg(QString::fromStdString(problem)),
+                              QStringLiteral("Write one point a line as x y, in canvas pixels."));
+    }
+};
+
 } // namespace
 
 void addCanvasKernels(Kernels &kernels) {
@@ -749,6 +793,7 @@ void addCanvasKernels(Kernels &kernels) {
     kernels.add("fugue/canvas-write", std::make_shared<CanvasWriteKernel>());
     kernels.add("fugue/canvas-new", std::make_shared<CanvasNewKernel>());
     kernels.add("fugue/canvas-select", std::make_shared<CanvasSelectKernel>());
+    kernels.add("fugue/region-points", std::make_shared<RegionPointsKernel>());
 }
 
 } // namespace fugue::nodes

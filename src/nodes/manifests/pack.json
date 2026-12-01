@@ -76,6 +76,7 @@
     "pixelize",
     "posterize",
     "preview",
+    "region-points",
     "remix-song",
     "repaint-song",
     "resize",

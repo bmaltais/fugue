@@ -1076,6 +1076,69 @@ private slots:
         QCOMPARE(selected.errors().first().input, QString("stitch"));
     }
 
+    // Points in Region (#238): a point of the canvas lands on the same spot of the picture Region redrew, whatever Region did to its box.
+    void pointsFollowTheRegionsCropAndScale() {
+        Bench bench;
+        const QString id = makeCanvas();
+        // Cut to 100,80 120x60 with 16 around it: the box is 84,64 152x92, redrawn at twice its size.
+        const Values region = bench.region(id, {{"x", Value(100)}, {"y", Value(80)}, {"width", Value(120)}, {"height", Value(60)}, {"padding", Value(16)},
+                                                {"scale", Value(2)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}).value();
+        QCOMPARE(region.value("width").number(), 304.0);
+        const auto points = [&](const QString &include, const QString &exclude, const QString &work) {
+            return bench.run("fugue/region-points", {{"include", Value(include)}, {"exclude", Value(exclude)}, {"stitch", region.value("stitch")}}, work);
+        };
+        // The pixel's centre is kept: canvas pixel 100 is [100, 101), the box begins at 84 and doubles, so 32 to 34, centre 33 -> index 32.5.
+        const Result<Values> mapped = points("100 80\n150 100", "219 139", "points");
+        QVERIFY2(mapped.ok(), qPrintable(codeOf(mapped)));
+        QCOMPARE(mapped->value("include").text(), QString("32.5 32.5\n132.5 72.5"));
+        QCOMPARE(mapped->value("exclude").text(), QString("270.5 150.5"));
+        // One outside the box is left out, the others stay; blank lines and any white space are read.
+        const Result<Values> partly = points("\n 10 10 \n 150\t100\r\n", "", "partly");
+        QVERIFY2(partly.ok(), qPrintable(codeOf(partly)));
+        QCOMPARE(partly->value("include").text(), QString("132.5 72.5"));
+        QCOMPARE(partly->value("exclude").text(), QString());
+        // Nothing of the include points inside: an error that names them, even with an exclude point inside.
+        const Result<Values> none = points("10 10\n300 250", "150 100", "none");
+        QCOMPARE(codeOf(none), QString("points_outside"));
+        QCOMPARE(none.errors().first().input, QString("include"));
+        QCOMPARE(codeOf(points("", "", "empty")), QString("points_outside"));
+        // The last pixel of the box is in; the one after it is not.
+        QVERIFY(points("235 155", "", "last").ok());
+        QCOMPARE(codeOf(points("236 155", "", "past")), QString("points_outside"));
+        // Not two numbers: the line is named.
+        const Result<Values> bad = points("100", "", "bad");
+        QCOMPARE(codeOf(bad), QString("input_invalid"));
+        QCOMPARE(bad.errors().first().input, QString("include"));
+        QVERIFY(bad.errors().first().message.contains("line 1"));
+        QCOMPARE(bench.run("fugue/region-points", {{"include", Value(QString("1 1"))}, {"exclude", Value(QString("1 x"))}, {"stitch", region.value("stitch")}}, "bad2").errors().first().input, QString("exclude"));
+    }
+
+    // A canvas wider than 4096 pixels is shrunk by Region (kMaxCropSide): a literal point would land in the wrong place there.
+    void pointsFollowARegionThatShrinksItsBox() {
+        Bench bench;
+        PaintDocument wide(6000, 100);
+        wide.addLayer(LayerKind::Paint, "Base");
+        const QString id = CanvasStore::forSession().create("Wide", wide, "test")->id;
+        const Values region = bench.region(id, {{"padding", Value(0)}, {"scale", Value(1)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}}).value();
+        QCOMPARE(region.value("width").number(), 4096.0);
+        QCOMPARE(region.value("height").number(), 68.0);
+        const Result<Values> mapped = bench.run("fugue/region-points", {{"include", Value(QString("3000 50\n0 0\n5999 99"))}, {"stitch", region.value("stitch")}}, "shrunk");
+        QVERIFY2(mapped.ok(), qPrintable(codeOf(mapped)));
+        // 3000.5 * 4096 / 6000 - 0.5 and 50.5 * 68 / 100 - 0.5; the corners are held inside the picture.
+        QCOMPARE(mapped->value("include").text(), QString("2047.841 33.84\n0 0\n4095 67"));
+    }
+
+    void thePointsNodeIsBuiltInWithItsPorts() {
+        Bench bench;
+        const NodeType &type = registryNode(bench, "fugue/region-points");
+        QCOMPARE(type.inputs.size(), size_t(3));
+        QCOMPARE(type.input("include")->type.toString(), QString("text"));
+        QCOMPARE(type.input("stitch")->type.toString(), QString("fugue/stitch"));
+        QVERIFY(!type.input("stitch")->optional);
+        QCOMPARE(type.outputs.size(), size_t(2));
+        QVERIFY(bench.kernels.node("fugue/region-points"));
+    }
+
     // A re-run stores the selection again: Region is a cache hit, Select is not, so it never names a selection that is gone.
     void aSelectStoresItsSelectionAgainOnEveryRun() {
         QTemporaryDir dir;

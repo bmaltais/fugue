@@ -1,0 +1,22 @@
+{
+  "manifest": 1,
+  "id": "fugue/region-points",
+  "version": "1.0.0",
+  "name": "Points in Region",
+  "description": "Moves points from the canvas's pixels into the picture Canvas Region redrew, so a click on the canvas lands on the same spot of the cropped, scaled or shrunk picture a model sees. Wire Canvas Region's Stitch, give the points one a line as x y, and wire the Include and Exclude outputs to Segment by Points or Box. A point outside Region's box is left out; with no Include point left it is an error.",
+  "category": "Image/Mask",
+  "keywords": ["points", "click", "region", "segment", "select object", "canvas pixels", "map"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "include", "type": "text", "label": "Include points", "default": "", "widget": "multiline",
+     "description": "Points inside the object, one a line: x y, in canvas pixels (the pixel under the pointer, from the canvas's top left)."},
+    {"name": "exclude", "type": "text", "label": "Exclude points", "default": "", "widget": "multiline",
+     "description": "Points on what must stay out, one a line: x y, in canvas pixels."},
+    {"name": "stitch", "type": "fugue/stitch", "label": "Stitch",
+     "description": "Canvas Region's stitch output: the box it read from the canvas and the size it redrew it at."}
+  ],
+  "outputs": [
+    {"name": "include", "type": "text", "label": "Include points", "description": "The include points that lie in Region's box, in the pixels of its picture: Segment's Include points."},
+    {"name": "exclude", "type": "text", "label": "Exclude points", "description": "The exclude points that lie in Region's box, in the pixels of its picture: Segment's Exclude points."}
+  ]
+}

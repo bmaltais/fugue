@@ -6,6 +6,7 @@
 // (instead of a mask), the size rule with a multiplier and a cap, and the layer Write places.
 
 #include <optional>
+#include <string>
 
 #include "nodes/crop_stitch_ops.h"
 
@@ -27,6 +28,18 @@ Pixels placedMask(const Pixels &mask, const CropBox &box, int canvasWidth, int c
 // and none above kMaxCropSide. With `targetMegapixels` above 0 the size is Crop to Mask's (cropSizeFor:
 // up and down to about that many megapixels, `scale` unused) and the cap still only brings it down.
 CropSize regionSize(const CropBox &box, double scale, double capMegapixels, int multiple, double targetMegapixels = 0);
+
+// Points in Region (#238): `include` and `exclude` are lines `x y` in canvas pixels; they come back in the pixels of the picture
+// Region redrew (`size`, from `box`): x' = (x + 0.5 - box.x) * size.width / box.width - 0.5, held to 0..size - 1, which is
+// where the pixel under a point lands whether Region cropped, scaled or shrank the box (a canvas over kMaxCropSide). A point
+// outside `box` (x in [box.x, box.x + box.width), the same for y) is dropped, from either list; `dropped` counts them. Nothing
+// and `problem` (the line's number and what is wrong) for a line that is not two finite numbers. Blank lines are skipped.
+struct MappedPoints {
+    std::string include, exclude; // one `x y` a line, at most three decimals, no line break at the end
+    int includeCount = 0, excludeCount = 0, dropped = 0;
+};
+std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const CropBox &box, const CropSize &size,
+                                           std::string *problem);
 
 // The padding Canvas Region really uses: `padding`, raised to `feather` + kMinBlendRoom so Canvas Write's
 // blend (which stops at the region's box) has room to fade out instead of ending in a hard edge (#242).
