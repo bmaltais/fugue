@@ -99,6 +99,15 @@ struct RunTimeEstimate {
     QString line() const;
 };
 
+// How many items each node has in all (a list it maps over, times its Count), and how many of them would run (the check's plan: the
+// cached ones are not counted), by path id; nothing for a node whose count only a run knows. What the time and the cost estimates both
+// multiply by. A node with no entry counts as one item.
+struct ItemCounts {
+    QMap<QString, std::optional<int>> total;
+    QMap<QString, std::optional<int>> toRun;
+};
+ItemCounts countItems(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry);
+
 // The estimate of a check. `times` reads the histories.
 RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const RunTimes &times);
 

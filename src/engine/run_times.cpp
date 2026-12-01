@@ -298,10 +298,10 @@ std::optional<int> itemsIn(const CompiledGraph &graph, const QString &path, cons
 
 } // namespace
 
-RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const RunTimes &times) {
-    RunTimeEstimate estimate;
-    QMap<QString, std::optional<int>> total; // each node's items in all, down the graph
-    QMap<QString, std::optional<int>> toRun; // and how many of them would run: at most what the stale mapped nodes before it make
+ItemCounts countItems(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry) {
+    ItemCounts counts;
+    QMap<QString, std::optional<int>> &total = counts.total; // each node's items in all, down the graph
+    QMap<QString, std::optional<int>> &toRun = counts.toRun; // and how many of them would run: at most what the stale mapped nodes before it make
     for (const QString &path : graph.order()) {
         if (const auto planned = check.itemTotals.constFind(path); planned != check.itemTotals.cend())
             total.insert(path, std::max(1, *planned));
@@ -321,12 +321,20 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
             }
         }
         toRun.insert(path, limit);
+    }
+    return counts;
+}
+
+RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry, const RunTimes &times) {
+    RunTimeEstimate estimate;
+    const ItemCounts counts = countItems(graph, check, registry);
+    for (const QString &path : graph.order()) {
         const NodeState state = check.states.value(path);
         if (state == NodeState::Cached) {
             ++estimate.cached;
             // What its result took to make, by the runs of the same work: its footer says it in a new session too (#758).
             if (const std::optional<double> took = times.expected(runTimeKey(graph, path, registry, check.routes.value(path).instance)))
-                estimate.perNode.insert(path, *took * total.value(path).value_or(1)); // per item, times its items, as a stale node's
+                estimate.perNode.insert(path, *took * counts.total.value(path).value_or(1)); // per item, times its items, as a stale node's
         }
         if (state != NodeState::Stale)
             continue;
@@ -338,7 +346,7 @@ RunTimeEstimate estimateRunTime(const CompiledGraph &graph, const GraphCheck &ch
         }
         ++estimate.known;
         // The items that would run: the check's plan (the cached ones are not counted), else all of them.
-        const std::optional<int> items = toRun.value(path);
+        const std::optional<int> items = counts.toRun.value(path);
         if (!items)
             estimate.uncounted << path;
         estimate.seconds += *expected * items.value_or(1);
