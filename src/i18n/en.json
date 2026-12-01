@@ -3074,7 +3074,6 @@
   "Not on this computer, so it can't be dragged into a loader. On: %1": "Not on this computer, so it can't be dragged into a loader. On: %1",
   "%1 is not on this computer, so no loader can take it. On: %2": "%1 is not on this computer, so no loader can take it. On: %2",
   "On: %1": "On: %1",
-  "Matched by name, and by size where both are known. No file was hashed for this.": "Matched by name, and by size where both are known. No file was hashed for this.",
   "Matched by hash: the same file.": "Matched by hash: the same file.",
   "Nothing listed at this place.": "Nothing listed at this place.",
   "Every model: here and on the hosts": "Every model: here and on the hosts",
@@ -3082,8 +3081,17 @@
   "paired helper": "paired helper",
   "%1 (%2) is offline. Its list of %3 is shown.": "%1 (%2) is offline. Its list of %3 is shown.",
   "The model files on %1 (%2), as its list of %3 says": "The model files on %1 (%2), as its list of %3 says",
+  "Not on this computer": "Not on this computer",
+  "Places": "Places",
+  "The file is not on this computer: it has no folder here": "The file is not on this computer: it has no folder here",
   "%n only on hosts": {
     "one": "%n only on a host",
     "other": "%n only on hosts"
-  }
+  },
+  "%1, %n models": {
+    "one": "%1, %n model",
+    "other": "%1, %n models"
+  },
+  "Matched by name, and by size where both are known. Nothing was hashed for this.": "Matched by name, and by size where both are known. Nothing was hashed for this.",
+  "Not on this computer, so no loader can take it.": "Not on this computer, so no loader can take it."
 }

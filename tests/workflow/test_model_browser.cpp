@@ -621,7 +621,7 @@ private slots:
         QCOMPARE(f.chipIds(), (QStringList{"", "computer", "host:gx10"}));
         const QString z = f.key(kDiffusion, "diffusion_models/z_image_turbo_bf16.safetensors");
         QCOMPARE(f.browser->details(z).value("on").toString(), QString("On: this computer, gx10 (by name)"));
-        QVERIFY(f.browser->details(z).value("matched").toString().contains("No file was hashed"));
+        QVERIFY(f.browser->details(z).value("matched").toString().contains("Nothing was hashed"));
         QCOMPARE(f.browser->details(f.key("fugue/vae", "vae/ae.safetensors")).value("on").toString(), QString("On: this computer, gx10 (by name)"));
         // The klein file there is another file of the name: this one is only here, and the host's is a row of its own.
         QCOMPARE(f.browser->details(f.key(kDiffusion, "diffusion_models/flux-2-klein-9b-Q8_0.gguf")).value("on").toString(), QString("On: this computer"));
@@ -631,7 +631,7 @@ private slots:
         const QVariantMap theirs = f.browser->details(only);
         QCOMPARE(theirs.value("local").toBool(), false);
         QCOMPARE(theirs.value("on").toString(), QString("On: gx10"));
-        QVERIFY(theirs.value("notHere").toString().contains("not on this computer"));
+        QCOMPARE(theirs.value("notHere").toString(), QString("Not on this computer, so no loader can take it."));
         QCOMPARE(theirs.value("path").toString(), QString());
         QCOMPARE(theirs.value("folder").toString(), QString()); // Open folder has nothing to open
         QCOMPARE(theirs.value("loader").toString(), QString());

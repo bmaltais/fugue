@@ -478,7 +478,7 @@ void ModelBrowser::askHosts() {
     HostModelCache &cache = m_cache ? *m_cache : HostModelCache::shared();
     QPointer<ModelBrowser> self(this);
     cache.refreshStale(m_instances, HostModelCache::kTtlSeconds,
-                       [self](const HostModelList &list) {
+                       [self](const HostModelList &) {
                            if (!self || !self->m_active)
                                return;
                            self->applyPlaces();
@@ -817,7 +817,7 @@ QVariantMap ModelBrowser::details(const QString &key) const {
             return std::any_of(file->at.begin(), file->at.end(), [state](const ModelAt &at) { return at.state == state; });
         };
         if (has(ModelAt::Name) || has(ModelAt::Unverified))
-            matched = tr("Matched by name, and by size where both are known. No file was hashed for this.");
+            matched = tr("Matched by name, and by size where both are known. Nothing was hashed for this.");
         else if (has(ModelAt::Hash))
             matched = tr("Matched by hash: the same file.");
     }
@@ -828,7 +828,7 @@ QVariantMap ModelBrowser::details(const QString &key) const {
             {"local", file->local},
             {"on", on},
             {"matched", matched},
-            {"notHere", file->local ? QString() : notHereText(*file)},
+            {"notHere", file->local ? QString() : tr("Not on this computer, so no loader can take it.")},
             {"size", ModelDownloads::sizeText(file->model.size)},
             {"kind", file->kind},
             {"family", file->family},

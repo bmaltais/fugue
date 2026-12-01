@@ -1,11 +1,14 @@
 // The model library panel in the real window (#444, offscreen): M opens it, the keys move, search, add and open the file's menu, a
 // drag makes a loader or sets a row, and a file's name is never rich text.
 
+#include <QAccessible>
 #include <QQuickStyle>
 #include <QSignalSpy>
 #include <QtTest>
 
 #include "../canvas/canvas_app.h"
+#include "../window_grab.h"
+#include "engine/host_models.h"
 
 using namespace canvas_test;
 
@@ -31,8 +34,20 @@ QByteArray zImage() {
 // The window with the panel over its own model folder, read and opened by its key.
 struct Library {
     QTemporaryDir models;
+    // The hosts (#848), before the window so they outlive it: lists kept in a folder of their own. No host is ever asked: the kept lists
+    // are fresh, and a host asked anyway fails at once, here, without a network, an ssh or a pod.
+    QTemporaryDir hostState;
+    fugue::HostModelCache cache{hostState.filePath("lists")};
+    QList<fugue::ProviderInstance> hosts;
+    int asked = 0;
     App app;
-    Library() : app(load(blank)) {
+    explicit Library(const Look &look = {}) : app(load(blank), {}, look) {
+        app.modelBrowser.setHosts([this] { return hosts; });
+        app.modelBrowser.setHostCache(&cache);
+        app.modelBrowser.setHostMake([this](const fugue::ProviderInstance &) {
+            ++asked;
+            return fugue::Result<std::shared_ptr<fugue::Provider>>(fugue::makeError("provider_unreachable", "No host is reached from a test."));
+        });
         write(models.filePath("diffusion_models/flux-2-klein-9b-Q8_0.gguf"));
         write(models.filePath("diffusion_models/z_image_turbo_bf16.safetensors"), zImage());
         write(models.filePath("diffusion_models/z_image_turbo_fp8.safetensors"), zImage());
@@ -48,6 +63,18 @@ struct Library {
                 {"Text to image", {handle("fugue/diffusion-model", "z_image_turbo_bf16.safetensors"), handle("fugue/vae", "ae.safetensors")}},
                 {"Restore a photo", {handle("fugue/diffusion-model", "flux-2-klein-9b-Q8_0.gguf"), handle("fugue/vae", "ae.safetensors")}}};
         });
+    }
+    // A host with files kept for it, as its last answer.
+    void addHost(const QString &name, const QStringList &files, const QString &type = QStringLiteral("fugue-helper")) {
+        fugue::ProviderInstance instance;
+        instance.name = name;
+        instance.type = type;
+        instance.address = QStringLiteral("http://%1.example:8787").arg(name);
+        hosts.append(instance);
+        QJsonArray list;
+        for (const QString &file : files)
+            list.append(QJsonObject{{"name", file}, {"size", 7.0}, {"sha256", QJsonValue()}, {"folder", file.section('/', 0, 0)}});
+        cache.record(instance, QJsonObject{{"models", list}, {"hashing", 0}});
     }
     bool open() {
         if (!app.open())
@@ -382,6 +409,164 @@ private slots:
             QTRY_VERIFY(library.named(panel == QByteArrayView("panel.nodes") ? "nodeLibraryList" : "workflowsList"));
             press(library.named(panel == QByteArrayView("panel.nodes") ? "nodeLibraryList" : "workflowsList"));
         }
+    }
+
+    // --- where a model is (#848) ---
+
+    // No host that has files: no chips row, nothing else changes.
+    void withNoHostFilesThereIsNoChipsRow() {
+        Library library;
+        QVERIFY(library.open());
+        QQuickItem *chips = library.named("modelLibraryPlaces");
+        QVERIFY(chips);
+        QVERIFY(!chips->isVisible());
+        QCOMPARE(chips->height(), 0.0);
+        QVERIFY(!library.named("modelLibraryPlace-all") || !library.named("modelLibraryPlace-all")->isVisible());
+        QCOMPARE(library.named("modelLibraryOn")->property("text").toString(), QString());
+    }
+
+    // The chips by the keys: Tab reaches each, the arrows move between them, Space and Enter choose, Down goes to the list and Up to
+    // the field; each has a name for a screen reader that says its count and that it is chosen.
+    void theChipsWorkByTheKeysAndHaveNames() {
+        Library library;
+        library.addHost("gx10", {"diffusion_models/only-there.gguf", "vae/ae.safetensors"});
+        library.addHost("pod", {"vae/other.safetensors"}, "runpod");
+        QVERIFY(library.open());
+        App &app = library.app;
+        QQuickItem *chips = library.named("modelLibraryPlaces");
+        QVERIFY(chips->isVisible());
+        QQuickItem *all = library.named("modelLibraryPlace-all"), *computer = library.named("modelLibraryPlace-computer"),
+                   *gx10 = library.named("modelLibraryPlace-host:gx10"), *pod = library.named("modelLibraryPlace-host:pod");
+        QVERIFY(all && computer && gx10 && pod);
+        QCOMPARE(all->property("text").toString(), QString("All · 8"));
+        QCOMPARE(gx10->property("text").toString(), QString("gx10 · 2"));
+        QVERIFY(all->property("current").toBool());
+        // Names and state for a screen reader.
+        const auto name = [](QQuickItem *item) { return QAccessible::queryAccessibleInterface(item)->text(QAccessible::Name); };
+        const auto checked = [](QQuickItem *item) { return QAccessible::queryAccessibleInterface(item)->state().checked; };
+        QCOMPARE(QAccessible::queryAccessibleInterface(all)->role(), QAccessible::RadioButton);
+        QCOMPARE(name(gx10), QString("gx10, 2 models"));
+        QVERIFY(checked(all) && !checked(gx10));
+        // Tab goes on from the refresh button to the first chip, then through each of them to the list.
+        library.named("modelLibraryRefresh")->forceActiveFocus(Qt::TabFocusReason);
+        app.key(Qt::Key_Tab);
+        QVERIFY(all->hasActiveFocus());
+        for (QQuickItem *chip : {computer, gx10, pod}) {
+            app.key(Qt::Key_Tab);
+            QVERIFY(chip->hasActiveFocus());
+        }
+        app.key(Qt::Key_Tab);
+        QVERIFY(library.list()->hasActiveFocus());
+        all->forceActiveFocus(Qt::TabFocusReason);
+        app.key(Qt::Key_Right);
+        QVERIFY(computer->hasActiveFocus());
+        app.key(Qt::Key_Right);
+        app.key(Qt::Key_Space);
+        QVERIFY(gx10->hasActiveFocus());
+        QCOMPARE(app.modelBrowser.place(), QString("host:gx10"));
+        QVERIFY(checked(gx10) && !checked(all));
+        QCOMPARE(library.list()->property("count").toInt(), 4); // two kinds, a heading and a file each
+        app.key(Qt::Key_Left);
+        QVERIFY(computer->hasActiveFocus());
+        app.key(Qt::Key_Return);
+        QCOMPARE(app.modelBrowser.place(), fugue::computerPlace());
+        app.key(Qt::Key_Left);
+        app.key(Qt::Key_Left); // the first: no further
+        QVERIFY(all->hasActiveFocus());
+        app.key(Qt::Key_Return);
+        QCOMPARE(app.modelBrowser.place(), QString());
+        app.key(Qt::Key_Up);
+        QTRY_VERIFY(library.named("modelLibrarySearchInput")->hasActiveFocus());
+        all->forceActiveFocus(Qt::TabFocusReason);
+        app.key(Qt::Key_Down);
+        QVERIFY(library.list()->hasActiveFocus());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        QCOMPARE(library.asked, 0); // the lists were fresh: no host was asked
+    }
+
+    // A model that is only on a host: the mark, the tooltip's why, no drag, no Add, no Open folder, and nothing on the graph.
+    void aModelOnlyOnAHostHasTheMarkAndCannotBeDraggedOrAdded() {
+        Library library;
+        library.addHost("gx10", {"diffusion_models/only-there.gguf"});
+        QVERIFY(library.open());
+        App &app = library.app;
+        const QString only = library.app.modelBrowser.hostOnly().value(0).key();
+        QVERIFY(!only.isEmpty());
+        const QPoint spot = app.canvas->mapToScene(QPointF(120, 80)).toPoint();
+        library.drag(library.rowPoint(only), spot, false);
+        QQuickItem *ghost = library.named("modelLibraryGhost");
+        QVERIFY(!ghost->isVisible()); // a drag of it takes nothing
+        QTest::mouseRelease(app.window, Qt::LeftButton, {}, spot);
+        QVERIFY(app.model.document().graph.nodes.isEmpty());
+        // Chosen: the details say where it is and why it cannot be added; both buttons are off.
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, library.rowPoint(only));
+        QCOMPARE(library.current(), only);
+        app.window->grabWindow();
+        QCOMPARE(library.named("modelLibraryOn")->property("text").toString(), QString("On: gx10"));
+        QCOMPARE(library.named("modelLibraryNotHere")->property("text").toString(), QString("Not on this computer, so no loader can take it."));
+        QVERIFY(!library.named("modelLibraryAdd")->property("enabled").toBool());
+        QVERIFY(!library.named("modelLibraryOpenFolder")->property("enabled").toBool());
+        // Enter and a double click add nothing; the notice says why.
+        QList<QUrl> opened;
+        app.mediaLibrary.setOpenUrl([&opened](const QUrl &url) { opened << url; });
+        library.list()->forceActiveFocus();
+        app.key(Qt::Key_Return);
+        QTest::mouseDClick(app.window, Qt::LeftButton, {}, library.rowPoint(only));
+        QVERIFY(app.model.document().graph.nodes.isEmpty());
+        QVERIFY(opened.isEmpty());
+        // Its menu: Add says why it is off, and Open folder is off.
+        app.key(Qt::Key_Menu);
+        QTRY_VERIFY(app.window->findChild<QObject *>("modelLibraryMenu"));
+        app.key(Qt::Key_Escape);
+        // The tooltip of its row carries the why, and a local row has none.
+        QVariantMap row = app.modelBrowser.rowAt(app.modelBrowser.indexOf(only));
+        QVERIFY(!row.value("local").toBool());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The pictures (FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>]): the panel with one place only (as it
+    // was), with three places, in a narrow panel, with a host that is off, and with a host's row chosen. Run once for each of the dark
+    // and light themes, and right to left (FUGUE_SHOT_RTL=1). A picture to look at, not a test: it skips without the folder.
+    void thePanelWithPlacesPictures() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to take the pictures.");
+        const QString theme = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", theme);
+        struct Direction {
+            bool rtl;
+            Direction(bool on) : rtl(on) { if (on) QGuiApplication::setLayoutDirection(Qt::RightToLeft); }
+            ~Direction() { if (rtl) QGuiApplication::setLayoutDirection(Qt::LeftToRight); }
+        };
+        Library library(Look{theme, 12});
+        Direction direction(qEnvironmentVariableIntValue("FUGUE_SHOT_RTL") == 1); // after the translator, which sets its language's
+        const QString where = QString::fromLocal8Bit(dir) + QLatin1Char('/') + tag;
+        const auto shot = [&](const QString &name) {
+            QTest::qWait(200);
+            library.app.window->grabWindow();
+            QVERIFY(test_support::grab(library.app.window).save(where + "-" + name + ".png"));
+        };
+        QVERIFY(library.open());
+        shot("one-place");
+        library.app.modelBrowser.setActive(false);
+        library.addHost("gx10", {"diffusion_models/z_image_turbo_bf16.safetensors", "diffusion_models/wan-2.2-i2v-high.gguf", "vae/ae.safetensors", "loras/<b>bold<img src=x>.safetensors"});
+        library.addHost("RunPod pod", {"diffusion_models/wan-2.2-i2v-high.gguf", "diffusion_models/only-on-the-pod.gguf"}, "runpod");
+        library.hosts.last().address.clear(); // no pod up: its last report is shown, dimmed
+        library.app.modelBrowser.setActive(true);
+        QTRY_VERIFY(library.app.modelBrowser.places().size() == 4);
+        shot("three-places");
+        library.app.modelBrowser.setPlace("host:gx10");
+        library.named("modelLibraryPlace-host:gx10")->forceActiveFocus(Qt::TabFocusReason);
+        QString gx10Only;
+        for (const fugue::BrowserFile &each : library.app.modelBrowser.hostOnly())
+            if (gx10Only.isEmpty() && each.at.value(0).host == "gx10")
+                gx10Only = each.key();
+        QVERIFY(!gx10Only.isEmpty());
+        QTest::mouseClick(library.app.window, Qt::LeftButton, {}, library.rowPoint(gx10Only));
+        library.named("modelLibraryPlace-host:gx10")->forceActiveFocus(Qt::TabFocusReason);
+        shot("host-chosen");
+        library.app.sidePanels.setWidth(fugue::SidePanels::kMinWidth);
+        shot("narrow");
     }
 
     void theButtonsStayInTheNarrowestPanel() {

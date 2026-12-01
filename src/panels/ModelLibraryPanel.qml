@@ -8,6 +8,10 @@ import "../kit"
 
 // The model library (#444, spec 12.14; ComfyUI's Model Library tab): the model files on this machine by family, with a search, the
 // Recommended mark, and under them what the current file is: its size and folder, why it is Recommended, the templates that use it.
+// Once a paired helper, an SSH host or RunPod has files, the models only they have are rows too, a row of chips under the search
+// filters by place (All, This computer, each host with its count; one at a time, kept for the session), and the details say where the
+// model is (#848). A row that is not on this computer has the server glyph and cannot be dragged or added: no loader can take a file that
+// is not here. With no host that has files there is no chips row and nothing else changes.
 // It shows a ModelBrowser (workflow/model_browser.h) and says what a person asked; where a node goes is the caller's: it knows nothing
 // of the canvas.
 //
@@ -16,6 +20,8 @@ import "../kit"
 //   list, Up from its first row back; Enter in the field adds the first match; Escape empties the field, then closes the panel
 //   the Menu key, Shift+F10 or a right click opens the file's menu
 //   a drag out of the panel: `dropHint` says what letting go there would do, and `fileDropped` is the letting go
+//   the chips: Tab reaches each, Left and Right move between them (mirrored in right-to-left), Space or Enter chooses, Down goes to
+//   the list, Up to the field
 //
 // A file's name is untrusted: every text that shows one is plain text.
 Item {
@@ -70,11 +76,11 @@ Item {
         const file = browser.details(key)
         if (file.title === undefined)
             return
-        const entries = [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : qsTr("No installed node takes this file"),
+        const entries = [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : file.local ? qsTr("No installed node takes this file") : qsTr("Not on this computer"),
                           value: {does: "add"}, detail: qsTr("Enter"), enabled: file.loader !== ""}]
         for (const target of browser.targets(key))
             entries.push({text: target.text, value: {does: "set", node: target.node, input: target.input}})
-        entries.push({separator: true, enabled: false}, {text: qsTr("Open folder"), value: {does: "folder"}})
+        entries.push({separator: true, enabled: false}, {text: qsTr("Open folder"), value: {does: "folder"}, enabled: file.local})
         const at = list.mapToItem(Overlay.overlay, x, y)
         const menu = menuComponent.createObject(root, {wantX: at.x, wantY: at.y, anchorWidth: 48 * u, entries: entries}) as WidgetMenu
         menu.picked.connect(value => {
@@ -136,10 +142,56 @@ Item {
         anchors { right: parent.right; rightMargin: 2 * root.u; verticalCenter: search.verticalCenter }
         onTapped: root.browser.refresh()
     }
+    // The places (#848): one chip is on; Left and Right move the focus, as in a row of radio buttons, and Space or Enter chooses.
+    Flow {
+        id: chips
+        objectName: "modelLibraryPlaces"
+        visible: root.browser.places.length > 0
+        anchors { left: parent.left; right: parent.right; top: search.bottom; leftMargin: 2 * root.u; rightMargin: 2 * root.u; topMargin: visible ? root.u : 0 }
+        height: visible ? implicitHeight : 0
+        spacing: root.u
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: qsTr("Places")
+        Repeater {
+            id: chipRepeater
+            model: root.browser.places
+            delegate: KitChip {
+                id: chip
+                required property int index
+                required property var modelData
+                readonly property bool chosen: root.browser.place === modelData.id
+                objectName: "modelLibraryPlace-" + (modelData.id === "" ? "all" : modelData.id)
+                look: root.look
+                pill: true
+                toned: true
+                text: modelData.label + " · " + modelData.count
+                glyph: chosen ? "check" : ""
+                tip: modelData.tip
+                current: chosen
+                dimmed: modelData.off
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: qsTr("%1, %n models", "", modelData.count).arg(modelData.label) + (modelData.off ? ", " + qsTr("offline") : "")
+                Accessible.checked: chosen
+                onTapped: root.browser.place = modelData.id
+                function move(by) {
+                    const to = chipRepeater.itemAt(Math.max(0, Math.min(chipRepeater.count - 1, index + by)))
+                    if (to)
+                        to.forceActiveFocus(Qt.TabFocusReason)
+                }
+                Keys.onLeftPressed: move(root.LayoutMirroring.enabled ? 1 : -1)
+                Keys.onRightPressed: move(root.LayoutMirroring.enabled ? -1 : 1)
+                Keys.onUpPressed: search.focusField()
+                Keys.onDownPressed: {
+                    list.forceActiveFocus()
+                    root.choose(Math.max(0, list.currentIndex))
+                }
+            }
+        }
+    }
     Text {
         id: summary
         objectName: "modelLibrarySummary"
-        anchors { left: parent.left; right: parent.right; top: search.bottom; leftMargin: 3 * root.u; rightMargin: 3 * root.u; topMargin: root.u }
+        anchors { left: parent.left; right: parent.right; top: chips.bottom; leftMargin: 3 * root.u; rightMargin: 3 * root.u; topMargin: root.u }
         text: root.browser.known && root.browser.scanning ? qsTr("Reading the model folders…") : root.browser.summary
         textFormat: Text.PlainText
         elide: Text.ElideRight
@@ -238,7 +290,7 @@ Item {
                 if (active) {
                     const index = list.indexAt(centroid.pressPosition.x, centroid.pressPosition.y)
                     const pressed = root.browser.rowAt(index)
-                    if (pressed.key === undefined || pressed.group)
+                    if (pressed.key === undefined || pressed.group || !pressed.local)
                         return
                     key = pressed.key
                     root.choose(index, false)
@@ -270,12 +322,16 @@ Item {
             required property bool open
             required property bool recommended
             required property string fullName
+            required property bool local
+            required property bool dim
+            required property string where
             readonly property bool isCurrent: root.currentKey === key
             width: list.width
             height: (group ? 7 : 9) * root.u
+            opacity: dim ? 0.55 : 1 // only on hosts that are off
             Accessible.role: Accessible.ListItem
             Accessible.name: label
-            Accessible.description: recommended ? qsTr("Recommended") + " · " + detail : detail
+            Accessible.description: (recommended ? qsTr("Recommended") + " · " : "") + detail + (where !== "" ? " · " + where : "")
             Accessible.selected: isCurrent
             Rectangle {
                 anchors { fill: parent; leftMargin: root.u; rightMargin: root.u + bar.inset }
@@ -322,9 +378,17 @@ Item {
                     visible: !row.group
                     anchors { left: parent.left; right: parent.right; top: title.bottom }
                     height: detailText.height
+                    Glyph { // not on this computer (#848); the tooltip says where
+                        id: away
+                        visible: !row.local
+                        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                        name: "server"
+                        look: root.look
+                        color: root.look.label
+                    }
                     Text {
                         id: mark
-                        anchors.left: parent.left
+                        anchors { left: away.visible ? away.right : parent.left; leftMargin: away.visible ? root.u : 0 }
                         text: row.recommended ? qsTr("Recommended") : ""
                         color: root.look.accent
                         font.pixelSize: root.look.captionSize
@@ -369,7 +433,7 @@ Item {
             }
             ToolTip.visible: hover.hovered && !row.group && tipGate.open && !drag.active
             ToolTip.delay: root.look.tooltipDelay
-            ToolTip.text: row.fullName.replace(/</g, "‹") // the shared tooltip reads a tag as rich text
+            ToolTip.text: (row.where !== "" ? row.fullName + "\n" + row.where : row.fullName).replace(/</g, "‹") // the shared tooltip reads a tag as rich text
         }
     }
 
@@ -438,6 +502,13 @@ Item {
                     font.weight: Font.DemiBold
                 }
                 Fact { text: root.hasCurrent ? [root.current.family, root.current.kind, root.current.size].filter(part => part !== "").join(" · ") : "" }
+                Fact {
+                    objectName: "modelLibraryOn"
+                    text: root.current.on ?? ""
+                    color: root.look.text
+                }
+                Fact { objectName: "modelLibraryMatched"; text: root.current.matched ?? "" }
+                Fact { objectName: "modelLibraryNotHere"; text: root.current.notHere ?? ""; color: root.look.label }
                 Fact { text: root.current.why ?? ""; color: root.look.accent }
                 Fact { text: root.current.note ?? ""; color: root.look.error }
                 Fact {
@@ -457,7 +528,8 @@ Item {
                 objectName: "modelLibraryAdd"
                 look: root.look
                 text: qsTr("Add") // not the loader's name: the buttons' place must not change with the file
-                tip: root.current.loader ? qsTr("Add %1, set to this file (Enter)").arg(root.current.loader).replace(/</g, "‹") : qsTr("No installed node takes this file")
+                tip: root.current.loader ? qsTr("Add %1, set to this file (Enter)").arg(root.current.loader).replace(/</g, "‹")
+                     : root.current.local === false ? (root.current.notHere ?? "") : qsTr("No installed node takes this file")
                 enabled: root.hasCurrent && root.current.loader !== ""
                 onTapped: root.fileActivated(root.currentKey)
             }
@@ -466,7 +538,8 @@ Item {
                 look: root.look
                 glyph: "folder"
                 text: qsTr("Open folder")
-                enabled: root.hasCurrent
+                tip: root.current.local === false ? qsTr("The file is not on this computer: it has no folder here") : ""
+                enabled: root.hasCurrent && root.current.local !== false
                 onTapped: root.folderRequested(root.current.path)
             }
         }
