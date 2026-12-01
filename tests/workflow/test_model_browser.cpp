@@ -78,6 +78,7 @@ struct Fixture {
     fugue::test::FakeHttpServer fake;
     QJsonArray fakeAnswers; // what the fake lists
     int asked = 0;          // times a host was asked
+    bool gated = false;     // the fake keeps its answer until answer()
 
     Fixture() {
         nodes::addBuiltinNodeTypes(registry);
@@ -97,8 +98,15 @@ struct Fixture {
         browser->setHostMake([this](const ProviderInstance &paired) { return reach(paired); });
         fake.listen();
         fake.on("POST", "/fugue/v1/models", [this](const fugue::test::HttpRequest &) {
-            return fugue::test::HttpResponse{200, QJsonDocument(QJsonObject{{"models", fakeAnswers}, {"hashing", 0}}).toJson(QJsonDocument::Compact)};
+            fugue::test::HttpResponse response{200, gated ? QByteArray() : reply()};
+            response.stream = gated;
+            return response;
         });
+    }
+    QByteArray reply() const { return QJsonDocument(QJsonObject{{"models", fakeAnswers}, {"hashing", 0}}).toJson(QJsonDocument::Compact); }
+    void answer() {
+        fake.push(reply());
+        fake.endStreams();
     }
     // A host asked as the panel opened answers on the event loop: the cache and the fake outlive that answer.
     ~Fixture() {
@@ -130,14 +138,14 @@ struct Fixture {
     }
     QStringList chipIds() const {
         QStringList out;
-        for (const QVariant &chip : browser->places())
-            out << chip.toMap().value("id").toString();
+        for (const PlaceChip &chip : browser->places()->chips())
+            out << chip.id;
         return out;
     }
-    QVariantMap chip(const QString &id) const {
-        for (const QVariant &chip : browser->places())
-            if (chip.toMap().value("id").toString() == id)
-                return chip.toMap();
+    PlaceChip chip(const QString &id) const {
+        for (const PlaceChip &chip : browser->places()->chips())
+            if (chip.id == id)
+                return chip;
         return {};
     }
     // The key of a file only a host has.
@@ -641,7 +649,8 @@ private slots:
         const std::vector<BrowserRow> &rows = f.browser->rows()->rows();
         const BrowserRow &row = rows[size_t(f.browser->indexOf(only))];
         QVERIFY(!row.local);
-        QVERIFY(row.where.contains("Not on this computer") && row.where.contains("gx10"));
+        const QString where = f.browser->rows()->data(f.browser->rows()->index(f.browser->indexOf(only)), BrowserRows::Where).toString();
+        QCOMPARE(where, QString("Not on this computer, so no loader can take it.\nOn: gx10"));
         QVERIFY(!f.browser->rows()->data(f.browser->rows()->index(f.browser->indexOf(only)), BrowserRows::Local).toBool());
         QVERIFY(f.browser->rows()->data(f.browser->rows()->index(f.browser->indexOf(z)), BrowserRows::Local).toBool());
         QVERIFY(f.browser->summary().contains("2 only on hosts"));
@@ -656,7 +665,7 @@ private slots:
         const QString only = f.remoteKey(kDiffusion, "only-there.gguf");
         QVERIFY(!only.isEmpty());
         const QString why = f.browser->add(only, 10, 10);
-        QVERIFY2(why.contains("not on this computer") && why.contains("gx10"), qPrintable(why));
+        QCOMPARE(why, QString("Not on this computer, so no loader can take it. On: gx10"));
         QVERIFY(f.canvas.document().graph.nodes.isEmpty());
         QCOMPARE(f.steps(), 0);
         QCOMPARE(f.browser->dropAt(only, 10, 10).value("does").toString(), QString("refuse"));
@@ -665,7 +674,7 @@ private slots:
         const QString node = f.canvas.addNode("fugue/load-models", 0, 0);
         f.canvas.select({node});
         QVERIFY(f.browser->targets(only).isEmpty());
-        QVERIFY(f.browser->set(only, node, "diffusion_model").contains("not on this computer"));
+        QVERIFY(f.browser->set(only, node, "diffusion_model").contains("Not on this computer"));
         QVERIFY(f.value(node, "diffusion_model").isEmpty());
         // The local file beside it still takes one.
         QVERIFY(f.browser->targets(f.key("fugue/vae", "vae/ae.safetensors")).size() >= 1);
@@ -683,11 +692,11 @@ private slots:
         f.addHost("empty", QJsonArray{}); // no files: no chip
         QVERIFY(f.read());
         QCOMPARE(f.chipIds(), (QStringList{"", "computer", "host:gx10", "host:pod"}));
-        QCOMPARE(f.chip("").value("count").toInt(), 5);
-        QCOMPARE(f.chip("computer").value("count").toInt(), 3);
-        QCOMPARE(f.chip("host:gx10").value("count").toInt(), 3);
-        QCOMPARE(f.chip("host:pod").value("count").toInt(), 1);
-        QCOMPARE(f.chip("host:gx10").value("label").toString(), QString("gx10"));
+        QCOMPARE(f.chip("").count, 5);
+        QCOMPARE(f.chip("computer").count, 3);
+        QCOMPARE(f.chip("host:gx10").count, 3);
+        QCOMPARE(f.chip("host:pod").count, 1);
+        QCOMPARE(f.chip("host:gx10").label, QString("gx10"));
 
         const auto fileLabels = [&] {
             QStringList out;
@@ -734,16 +743,17 @@ private slots:
         write(f.at("vae/ae.safetensors"));
         QVERIFY(f.read());
         const QStringList before = labels(f.browser->rows()->rows());
-        QVERIFY(f.browser->places().isEmpty());
+        QVERIFY(f.browser->places()->chips().isEmpty());
         QCOMPARE(f.browser->summary(), QString("2 files · 1 MB"));
         QVERIFY(f.browser->details(f.key("fugue/vae", "vae/ae.safetensors")).value("on").toString().isEmpty());
         // A host with nothing, or a helper too old to list, adds nothing either; a choice made earlier does not hide the files.
-        f.browser->setPlace("host:gx10");
+        f.browser->setPlace("host:gx10"); // there is no such chip
+        QCOMPARE(f.browser->place(), QString());
         f.addHost("gx10", QJsonArray{});
         f.browser->refresh();
         QTRY_VERIFY(!f.browser->scanning());
         QCOMPARE(labels(f.browser->rows()->rows()), before);
-        QVERIFY(f.browser->places().isEmpty());
+        QVERIFY(f.browser->places()->chips().isEmpty());
         QVERIFY(f.browser->hostOnly().isEmpty());
         QCOMPARE(f.browser->summary(), QString("2 files · 1 MB"));
     }
@@ -762,9 +772,14 @@ private slots:
         QCOMPARE(f.browser->rows()->rowCount(), 2); // the kind's heading and the host's file
         f.hosts.clear();
         f.browser->refresh();
-        QTRY_VERIFY(f.browser->places().isEmpty());
+        QTRY_VERIFY(f.browser->places()->chips().isEmpty());
         QTRY_COMPARE(f.browser->rows()->rowCount(), 2); // every file again, no chips row to say a filter is on
-        QVERIFY(f.browser->place().isEmpty() || f.browser->places().isEmpty());
+        QCOMPARE(f.browser->place(), QString()); // the last host took the choice with it
+        f.addHost("gx10", QJsonArray{Fixture::hostFile("vae/other.safetensors", 3)});
+        f.browser->refresh();
+        QTRY_COMPARE(f.browser->places()->chips().size(), 3);
+        QCOMPARE(f.browser->place(), QString());
+        QCOMPARE(f.browser->rows()->rowCount(), 3);
     }
 
     // A host that cannot be reached keeps its last list, dimmed and dated; the panel never waits for it.
@@ -779,10 +794,13 @@ private slots:
                         [&f](const ProviderInstance &paired) { return f.reach(paired); });
         QTRY_VERIFY_WITH_TIMEOUT(answered, 5000);
         QVERIFY(f.read());
-        const QVariantMap chip = f.chip("host:gx10");
-        QVERIFY(chip.value("off").toBool());
-        QCOMPARE(chip.value("count").toInt(), 2);
-        QVERIFY(chip.value("tip").toString().contains("offline"));
+        const PlaceChip chip = f.chip("host:gx10");
+        QVERIFY(chip.off);
+        QCOMPARE(chip.count, 2);
+        QVERIFY(chip.why.contains("offline"));
+        f.browser->setPlace("host:gx10");
+        QVERIFY2(f.browser->summary().endsWith("offline"), qPrintable(f.browser->summary()));
+        f.browser->setPlace({});
         const QString other = f.remoteKey("fugue/vae", "other.safetensors");
         QVERIFY(!other.isEmpty());
         const std::vector<BrowserRow> &rows = f.browser->rows()->rows();
@@ -800,14 +818,18 @@ private slots:
             write(f.at(QStringLiteral("diffusion_models/model-%1.gguf").arg(i)));
         f.addHost("gx10"); // never fetched: the panel asks it as it opens
         f.fakeAnswers = QJsonArray{Fixture::hostFile("diffusion_models/model-3.gguf", 7), Fixture::hostFile("diffusion_models/model-x.gguf", 8)};
-        QVERIFY(f.read());
+        f.gated = true;
+        QVERIFY(f.read()); // the list is there with the host's answer still out: nothing waits for it
+        QTRY_COMPARE(f.fake.openStreams(), 1);
+        QVERIFY(f.browser->places()->chips().isEmpty());
+        QCOMPARE(f.browser->files().size(), 30);
         QSignalSpy scans(f.browser.get(), &ModelBrowser::scanningChanged);
-        QVERIFY(f.browser->places().isEmpty()); // not answered yet: the panel did not wait for it
-        QTRY_VERIFY_WITH_TIMEOUT(!f.browser->places().isEmpty(), 5000);
+        f.answer();
+        QTRY_VERIFY_WITH_TIMEOUT(!f.browser->places()->chips().isEmpty(), 5000);
         QCOMPARE(f.asked, 1);
         QCOMPARE(scans.size(), 0); // no scan, so no folder walked
         QVERIFY(!QFileInfo::exists(f.state.filePath("hashes.json"))); // nothing was hashed or remembered
-        QCOMPARE(f.chip("host:gx10").value("count").toInt(), 2);
+        QCOMPARE(f.chip("host:gx10").count, 2);
         // Closed and opened again, or Refresh pressed: the list is fresh, so the host is not asked.
         f.browser->setActive(false);
         QVERIFY(f.read());
@@ -816,6 +838,210 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(f.asked, 1);
         QVERIFY(!QFileInfo::exists(f.state.filePath("hashes.json")));
+    }
+
+    // A host's answer changes the chips in place: no chip is made again, so the one with the focus keeps it. A host that comes or goes is
+    // one insert or one remove.
+    void aHostsAnswerChangesTheChipsInPlace() {
+        Fixture f;
+        write(f.at("vae/ae.safetensors"));
+        const ProviderInstance gx10 = f.addHost("gx10", QJsonArray{Fixture::hostFile("vae/a.safetensors", 3)});
+        f.addHost("zeta", QJsonArray{Fixture::hostFile("vae/a.safetensors", 3)});
+        QVERIFY(f.read());
+        PlaceChips *chips = f.browser->places();
+        QSignalSpy reset(chips, &QAbstractItemModel::modelReset), in(chips, &QAbstractItemModel::rowsInserted), out(chips, &QAbstractItemModel::rowsRemoved),
+            moved(chips, &QAbstractItemModel::rowsMoved), changed(chips, &QAbstractItemModel::dataChanged);
+        f.cache.record(gx10, QJsonObject{{"models", QJsonArray{Fixture::hostFile("vae/a.safetensors", 3), Fixture::hostFile("vae/b.safetensors", 4)}}});
+        f.browser->refresh();
+        QTRY_COMPARE(f.chip("host:gx10").count, 2);
+        QVERIFY(changed.size() > 0);
+        QCOMPARE(reset.size() + in.size() + out.size() + moved.size(), 0);
+        f.hosts.move(1, 0); // another order of the providers
+        f.browser->refresh();
+        QTRY_COMPARE(f.chipIds(), (QStringList{"", "computer", "host:zeta", "host:gx10"}));
+        QCOMPARE(moved.size(), 1);
+        f.hosts.removeFirst();
+        f.browser->refresh();
+        QTRY_COMPARE(f.chipIds(), (QStringList{"", "computer", "host:gx10"}));
+        QCOMPARE(out.size(), 1);
+        QCOMPARE(reset.size() + in.size(), 0);
+    }
+
+    // A row of a host's file is the same row when the host has hashed it, so it stays the current one; two files of one name are two rows.
+    void aHostsRowKeepsItsKeyWhenTheHostHashesTheFile() {
+        Fixture f;
+        const ProviderInstance gx10 = f.addHost("gx10", QJsonArray{Fixture::hostFile("vae/a.safetensors", 3), Fixture::hostFile("vae/a.safetensors", 3)});
+        QVERIFY(f.read());
+        QCOMPARE(f.browser->hostOnly().size(), 2);
+        const auto keys = [&] {
+            QSet<QString> out;
+            for (const BrowserFile &file : f.browser->hostOnly())
+                out << file.key();
+            return out;
+        };
+        const QSet<QString> before = keys();
+        QCOMPARE(before.size(), 2);
+        f.cache.record(gx10, QJsonObject{{"models", QJsonArray{Fixture::hostFile("vae/a.safetensors", 3, QString(64, 'a')),
+                                                              Fixture::hostFile("vae/a.safetensors", 3, QString(64, 'b'))}}});
+        f.browser->refresh();
+        QTRY_VERIFY(std::all_of(f.browser->hostOnly().begin(), f.browser->hostOnly().end(),
+                                [](const BrowserFile &file) { return file.model.handle.contains("hash"); }));
+        QCOMPARE(keys(), before);
+    }
+
+    // Two files of one kind whose names differ only by the extension show it, one here and one on a host too; and Enter in the search goes
+    // to the file here.
+    void aHostsFileAndALocalOneOfOneNameShowTheirExtensions() {
+        Fixture f;
+        write(f.at("vae/same.safetensors"));
+        write(f.at("vae/zz-here.safetensors"));
+        f.addHost("gx10", QJsonArray{Fixture::hostFile("vae/same.gguf", 3), Fixture::hostFile("vae/aa-there.gguf", 3),
+                                     Fixture::hostFile("diffusion_models/z_image_zz-here.gguf", 3)});
+        QVERIFY(f.read());
+        QStringList titles;
+        for (const BrowserRow &row : f.browser->rows()->rows())
+            if (!row.group)
+                titles << row.label;
+        titles.sort();
+        QCOMPARE(titles, (QStringList{"aa-there", "same.gguf", "same.safetensors", "z_image_zz-here", "zz-here"}));
+        f.browser->setQuery("zz-here"); // the Z-Image family is first
+        QCOMPARE(f.browser->rowAt(1).value("local").toBool(), false);
+        QCOMPARE(f.browser->rowAt(f.browser->firstFile()).value("key").toString(), f.key("fugue/vae", "vae/zz-here.safetensors"));
+        f.browser->setQuery("aa-there"); // none here: the host's
+        QCOMPARE(f.browser->firstFile(), 1);
+        f.hosts.clear(); // the host gone, the name is alone again
+        f.browser->setQuery({});
+        f.browser->refresh();
+        QTRY_VERIFY(f.browser->hostOnly().isEmpty());
+        QCOMPARE(f.browser->details(f.key("fugue/vae", "vae/same.safetensors")).value("title").toString(), QString("same"));
+    }
+
+    // What a host says of a size or a name is data from another machine: a size that is not known is not shown as one, sums do not
+    // overflow, and a name's control and direction characters and tags stay text.
+    void hostileSizesAndNamesAreShownAsTheyCanBe() {
+        Fixture f;
+        QJsonArray files{Fixture::hostFile("vae/none.safetensors", 0), Fixture::hostFile("vae/negative.safetensors", -7)};
+        for (int i = 0; i < 2000; ++i) // 2^53 each: their sum is past 2^63
+            files.append(QJsonObject{{"name", QStringLiteral("loras/huge-%1.safetensors").arg(i)}, {"size", 1e300}, {"sha256", QJsonValue()}});
+        files.append(Fixture::hostFile(QStringLiteral("text_encoders/<b>\u202Egpj.x\u202C</b>.gguf"), 5));
+        f.addHost("<img src=x>\u202Ehost", files);
+        QVERIFY(f.read());
+        for (const char *name : {"none.safetensors", "negative.safetensors"}) {
+            const QString key = f.remoteKey("fugue/vae", QString::fromLatin1(name));
+            QVERIFY2(!key.isEmpty(), name);
+            QCOMPARE(f.browser->details(key).value("size").toString(), QString());
+            QCOMPARE(f.browser->rows()->data(f.browser->rows()->index(f.browser->indexOf(key)), BrowserRows::Size).toString(), QString());
+        }
+        for (const BrowserRow &row : f.browser->rows()->rows()) {
+            QVERIFY2(!row.detail.contains('-') && !row.size.contains('-'), qPrintable(row.detail + row.size));
+            if (row.key == "kind:fugue/vae")
+                QCOMPARE(row.detail, QString("2"));
+        }
+        f.browser->setPlace("host:<img src=x>\u202Ehost");
+        QVERIFY(!f.browser->place().isEmpty());
+        QVERIFY2(f.browser->summary().startsWith("2003 files · ") && !f.browser->summary().contains('-'), qPrintable(f.browser->summary()));
+        const PlaceChip chip = f.browser->places()->chips().last();
+        QVERIFY(!chip.label.contains(QChar(0x202E)) && !chip.why.contains(QChar(0x202E)));
+        for (const BrowserFile &file : f.browser->hostOnly()) {
+            QVERIFY(!file.title.contains(QChar(0x202E)) && !file.fullName.contains(QChar(0x202E)));
+            QVERIFY(!f.browser->details(file.key()).value("on").toString().contains(QChar(0x202E)));
+            if (file.type != QLatin1String("fugue/vae"))
+                break;
+        }
+    }
+
+    // A chip and the summary under it count alike: a file of two kinds is one file, and so is a host's.
+    void theChipsAndTheSummaryCountAlike() {
+        Fixture f;
+        write(f.at("diffusion_models/z.gguf"));
+        write(f.at("vae/ae.safetensors"));
+        f.addHost("gx10", QJsonArray{Fixture::hostFile("vae/ae.safetensors", 7, QString(64, 'a')), Fixture::hostFile("vae/copy.safetensors", 7, QString(64, 'a')),
+                                     Fixture::hostFile("vae/b.safetensors", 9)});
+        f.addHost("pod", QJsonArray{Fixture::hostFile("vae/b.safetensors", 9)}, "runpod");
+        QVERIFY(f.read());
+        for (const PlaceChip &chip : f.browser->places()->chips()) {
+            f.browser->setPlace(chip.id);
+            int files = 0;
+            for (const BrowserRow &row : f.browser->rows()->rows())
+                files += row.group ? 0 : 1;
+            QCOMPARE(chip.count, files);
+            if (chip.id.isEmpty())
+                QCOMPARE(f.browser->summary(), QString("2 files · 1 MB · 1 only on hosts"));
+            else
+                QVERIFY2(f.browser->summary().startsWith(QString::number(files) + " file"), qPrintable(chip.id + ": " + f.browser->summary()));
+        }
+        // A pack's type that reads the VAE folder too: two rows for a file, one file.
+        DeclaredPortType shared;
+        shared.type = *PortType::parse("local/shared-vae");
+        shared.kind = PortKind::Resource;
+        shared.name = "Shared VAE";
+        shared.folders = QStringList{"vae"};
+        QVERIFY(f.registry.add(shared).isEmpty());
+        f.browser->refresh();
+        QTRY_VERIFY(f.browser->files().size() == 3 && !f.browser->scanning());
+        QCOMPARE(f.chip("computer").count, 2);
+        QCOMPARE(f.chip("host:gx10").count, 2);
+        f.browser->setPlace({});
+        QCOMPARE(f.browser->summary(), QString("2 files · 1 MB · 1 only on hosts"));
+        QCOMPARE(f.chip("").count, 3);
+        f.browser->setPlace("host:pod");
+        QCOMPARE(f.browser->rows()->rowCount(), 4); // two kinds, a row each
+        QCOMPARE(f.browser->summary(), QString("1 files · 1 MB"));
+    }
+
+    // A host's file is of the types that take its extension, as a file here is: no row for a readme, one row for a file of a folder two
+    // types read.
+    void aHostsFilesAreOfTheTypesThatTakeTheirExtension() {
+        Fixture f;
+        f.addHost("gx10", QJsonArray{Fixture::hostFile("vggt/a.onnx", 5), Fixture::hostFile("vggt/a.onnx_data", 6), Fixture::hostFile("vae/readme.txt", 1),
+                                     Fixture::hostFile("vae/a.safetensors", 1)});
+        QVERIFY(f.read());
+        QStringList rows;
+        for (const BrowserFile &file : f.browser->hostOnly())
+            rows << file.type + " " + file.model.name;
+        rows.sort();
+        QCOMPARE(rows, (QStringList{"fugue/vae a.safetensors", "fugue/vggt-model a.onnx", "fugue/vggt-weights a.onnx_data"}));
+        QStringList picker;
+        const ModelLibrary library({f.models.path()}, &f.registry);
+        for (const char *type : {"fugue/vae", "fugue/vggt-model", "fugue/vggt-weights"})
+            for (const ListedModel &model : listHostModels(f.hosts, f.cache, library, *PortType::parse(QString::fromLatin1(type)), {}))
+                picker << QString::fromLatin1(type) + " " + model.name;
+        QCOMPARE(picker, rows);
+    }
+
+    // The panel and the model pickers agree on what is here: the pickers leave out exactly the hosts' files a hash says are here, under
+    // whatever name, and the panel puts those on the local rows; a file that only a name could match is not said to be missing.
+    void thePickersAndThePanelAgreeOnWhatIsHere() {
+        Fixture f;
+        const QByteArray weights = "some weights";
+        write(f.at("vae/mine.safetensors"), weights);
+        write(f.at("vae/a/twice.safetensors"));
+        write(f.at("vae/b/twice.safetensors"));
+        FileHashes remembered(f.state.filePath("hashes.json"));
+        QVERIFY(!remembered.hash(f.at("vae/mine.safetensors")).isEmpty());
+        static_cast<void>(remembered.save());
+        const QString hash = sha256(weights).mid(7);
+        f.addHost("gx10", QJsonArray{Fixture::hostFile("vae/theirs.safetensors", weights.size(), hash), Fixture::hostFile("vae/other.safetensors", 3, QString(64, 'b')),
+                                     Fixture::hostFile("vae/twice.safetensors", 7)});
+        QVERIFY(f.read());
+        QCOMPARE(f.browser->details(f.key("fugue/vae", "vae/mine.safetensors")).value("on").toString(), QString("On: this computer, gx10 (same hash)"));
+        QStringList panel, picker;
+        for (const BrowserFile &file : f.browser->hostOnly())
+            panel << file.model.name;
+        QList<ListedModel> here;
+        for (const BrowserFile &file : f.browser->files())
+            if (file.type == QLatin1String("fugue/vae"))
+                here << file.model;
+        const ModelLibrary library({f.models.path()}, &f.registry);
+        for (const ListedModel &model : listHostModels(f.hosts, f.cache, library, *PortType::parse("fugue/vae"), here))
+            picker << model.name;
+        panel.sort();
+        picker.sort();
+        QCOMPARE(panel, (QStringList{"other.safetensors", "twice.safetensors"}));
+        QCOMPARE(picker, panel);
+        const QVariantMap twice = f.browser->details(f.remoteKey("fugue/vae", "twice.safetensors"));
+        QVERIFY(twice.value("maybeHere").toBool());
+        QVERIFY2(twice.value("notHere").toString().startsWith("Not known to be on this computer"), qPrintable(twice.value("notHere").toString()));
     }
 
     // The owner's scale: about 1,080 files here and hundreds on each host. The merge compares each host file with the files of its name
@@ -835,10 +1061,10 @@ private slots:
         }
         QVERIFY(f.read());
         QCOMPARE(f.browser->files().size(), 1080);
-        QCOMPARE(f.chip("computer").value("count").toInt(), 1080);
-        QCOMPARE(f.chip("host:host0").value("count").toInt(), 400);
+        QCOMPARE(f.chip("computer").count, 1080);
+        QCOMPARE(f.chip("host:host0").count, 400);
         QCOMPARE(f.browser->hostOnly().size(), 100); // the same 100 files on each host are one row each
-        QCOMPARE(f.chip("").value("count").toInt(), 1080 + 100);
+        QCOMPARE(f.chip("").count, 1080 + 100);
         // One narrowed list of a chip, and the place of every local row.
         f.browser->setPlace("host:host1");
         int shown = 0;

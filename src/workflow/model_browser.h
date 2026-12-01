@@ -17,11 +17,11 @@
 // direction characters taken out (sandbox::printable), and the panel draws it as plain text.
 //
 // Where a model is (#848, workflow/model_whereabouts.h): the files of this computer come first, and a model that only a host's kept list has
-// is a row too, with no folder or size on this disk, so no loader can take it (a loader's file must be here, and choosing a host's file
+// is a row too, with no folder on this disk, so no loader can take it (a loader's file must be here, and choosing a host's file
 // pins the provider nodes that take it, which a new loader has none of yet: the row's picker lists those, #735). Chips filter the rows
-// by place. The hosts' lists are the ones HostModelCache keeps: reading them asks no host, and a host is asked again only when its list
-// is older than the cache's rule (a few minutes), in the background, with a failed host keeping its last list (dimmed and dated). Nothing
-// is hashed or walked for the places: they are matched by name and size, and by the hashes both sides already have.
+// by place. The providers' list is read as the panel opens and on Refresh. The hosts' lists are the ones HostModelCache keeps: reading them
+// asks no host, and a host is asked again only when its list is older than the cache's rule (a few minutes), in the background, with a
+// failed host keeping its last list (dimmed and dated). Nothing is hashed or walked for the places.
 
 #include <QAbstractListModel>
 #include <QHash>
@@ -75,10 +75,12 @@ struct BrowserFile {
     QStringList standsIn;  // titles of those that would run with it in place of a missing file
     bool local = true;     // false: only a host's list has it (#848): model.path is empty, and model.remote is set
     QList<ModelAt> at;     // where it is, this computer first; empty while no host has files
+    bool maybeHere = false; // not local, and a file here has its name and could be it (HostOnlyFile)
+    QString remoteId;      // not local: tells apart the host rows of one name and size. Not a hash, which a host gives later: the row stays
+                           // the current one
     QString key() const {
         return local ? type + QLatin1Char('\n') + model.path
-                     : type + QStringLiteral("\nremote:") + model.name + QLatin1Char('\n') + QString::number(model.size) + QLatin1Char('\n') +
-                           model.handle.value(QStringLiteral("hash")).toString();
+                     : type + QStringLiteral("\nremote:") + model.name + QLatin1Char('\n') + QString::number(model.size) + QLatin1Char('\n') + remoteId;
     }
 };
 
@@ -93,7 +95,6 @@ struct BrowserRow {
     int file = -1;  // index in the files
     bool local = true;  // a file here, or a group
     bool dim = false;   // a file only on hosts that are off
-    QString where;      // a file not here: where it is, and why it cannot be dragged
 };
 
 // What a template asks for: its title and Document::models() form handles.
@@ -111,9 +112,7 @@ struct BrowserScan {
     // Filled by scanModels: the remembered hashes it read, and the models the templates name that are not here, with their titles.
     std::shared_ptr<FileHashes> hashes;
     QList<std::pair<QJsonObject, QStringList>> absent;
-    // Filled by scanModels: the folder names a host's files are under for each resource type (ComfyUI's layout name, and the names of the
-    // type's folders under the roots), as a host's kept list is told to this library's types.
-    QHash<QString, QStringList> typesOfFolder;
+    QHash<QString, QStringList> typesOfFolder; // Filled by scanModels: a host's folder name -> the types its files are of (hostFolderNames)
 };
 
 // The files of every resource type, with the templates that name each, in the panel's order: by kind (what a person starts from
@@ -166,6 +165,35 @@ private:
     QList<BrowserFile> m_files;
 };
 
+// The chips (#848): All, This computer and each host that has files; none (no chips row) while no host has any. A host's answer changes
+// the chips in place, so the one that has the focus keeps it.
+struct PlaceChip {
+    QString id;    // ModelBrowser::place
+    QString label;
+    int count = 0; // the place's model files, as the summary counts them
+    bool off = false;
+    QString why;   // the tooltip
+    bool operator==(const PlaceChip &other) const {
+        return id == other.id && label == other.label && count == other.count && off == other.off && why == other.why;
+    }
+};
+class PlaceChips : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("made in C++, read through App")
+public:
+    enum Role { PlaceId = Qt::UserRole + 1, Label, Count, Off, Why };
+    explicit PlaceChips(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    void set(const QList<PlaceChip> &chips);
+    const QList<PlaceChip> &chips() const { return m_chips; }
+
+private:
+    QList<PlaceChip> m_chips;
+};
+
 class ModelBrowser : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -177,9 +205,8 @@ class ModelBrowser : public QObject {
     Q_PROPERTY(QString summary READ summary NOTIFY filesChanged)   // "42 files · 310.4 GB"
     Q_PROPERTY(QString emptyText READ emptyText NOTIFY filesChanged)
     Q_PROPERTY(int revision READ revision NOTIFY filesChanged)     // bumped when details() may answer otherwise
-    // The chips (#848): [{id, label, count, off, tip}] for All, This computer and each host that has files; empty (no chips row) while no
-    // host has any. `place` is the one chosen, kept for the session; an id the chips do not have leaves the files unfiltered.
-    Q_PROPERTY(QVariantList places READ places NOTIFY placesChanged)
+    Q_PROPERTY(fugue::PlaceChips *places READ places CONSTANT)
+    // The chip chosen, kept for the session while there is such a chip: a host that goes, the last one too, takes the choice with it.
     Q_PROPERTY(QString place READ place WRITE setPlace NOTIFY placeChanged)
 
 public:
@@ -209,7 +236,7 @@ public:
     // The files of this computer; `hostOnly()` are the models only hosts have.
     const QList<BrowserFile> &files() const { return m_files; }
     const QList<BrowserFile> &hostOnly() const { return m_hostOnly; }
-    QVariantList places() const { return m_chips; }
+    PlaceChips *places() { return &m_chips; }
     QString place() const { return m_place; }
     void setPlace(const QString &place);
 
@@ -222,7 +249,7 @@ public:
     Q_INVOKABLE int indexOf(const QString &key) const; // a row's, -1 when it is not shown
     // The row as a map {group, key, open}, empty past the ends.
     Q_INVOKABLE QVariantMap rowAt(int index) const;
-    Q_INVOKABLE int firstFile() const; // the first row that is a file, -1 for none
+    Q_INVOKABLE int firstFile() const; // the first row that is a file here, else the first that is a file; -1 for none
     // What the panel's details show of a file: {title, fullName, path, folder, size, kind, family, why, note, loader (the node a drag
     // makes, or empty), templates, standsIn}. Empty for a group or an unknown key.
     Q_INVOKABLE QVariantMap details(const QString &key) const;
@@ -241,7 +268,6 @@ public:
 
 signals:
     void queryChanged();
-    void placesChanged();
     void placeChanged();
     void scanningChanged();
     void filesChanged();
@@ -263,7 +289,8 @@ private:
     void askHosts();
     void applyPlaces();
     QList<BrowserFile> everything() const;
-    QString effectivePlace() const;
+    void nameAlike();
+    void fillChips(const QList<HostPlace> &hosts);
     QString notHereText(const BrowserFile &file) const;
     void scanned(const BrowserScan &scan, QList<BrowserFile> files, int generation);
     void mark(const BrowserScan &scan, int generation);
@@ -281,9 +308,14 @@ private:
     HostModelCache *m_cache = nullptr;
     HostModelCache::Make m_make;
     QList<ProviderInstance> m_instances;       // the hosts (paired helpers, SSH hosts, RunPod), in the user's order
-    QHash<QString, HostModelList> m_lists;     // their kept lists, by name
     QHash<QString, QStringList> m_typesOfFolder;
-    QVariantList m_chips;
+    QHash<QString, QString> m_hostFamilies;    // of the hosts' files, as applyPlaces found them last
+    PlaceChips m_chips{this};
+    struct Tally {
+        int count = 0;
+        qint64 bytes = 0;
+    };
+    QHash<QString, Tally> m_tally; // of each place, by chip id; "only": the files only hosts have
     QString m_place;
     QHash<QString, ModelMark> m_marks; // by path
     QHash<QString, QStringList> m_standsIn; // by key
