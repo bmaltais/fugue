@@ -58,6 +58,8 @@ void SelectionLanding::selectionEdited() {
 void SelectionLanding::edited() {
     ++m_edits;
     forgetResult();
+    if (!m_settling)
+        emit changedElsewhere();
 }
 
 // While something is painted the rectangle is not the selection (the followed Region node's moves with the Graph), so the result stays shown.
@@ -222,12 +224,15 @@ void SelectionLanding::settle() {
         return forget(); // no such mode
     const bool moved = m_request->revision != m_view->head();
     const QVariantMap lookedIn = m_request->area;
+    const QString run = m_request->run;
     forget(); // before the edit: what it leads to may ask for the next one
     const bool changed = *next != area.pixels();
+    m_settling = true;
     if (changed)
         m_selection->combine(found.value(), mode);
     const bool nothingLeft = changed && m_selection->isEmpty();
-    emit landed(changed);
+    emit landed(changed, run);
+    m_settling = false;
     // After its own edit and what the view does about it (the rectangle gives way to the painted selection), which are no one else's: what is
     // shown is this run's result, made in the area it looked in. With nothing painted (a rectangle is the person's) there is no result, and one
     // that changed nothing by joining leaves what was there (the person's own, or an earlier result) as it was.

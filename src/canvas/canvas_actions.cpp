@@ -481,6 +481,8 @@ void CanvasActions::stop(const QString &run) {
 }
 
 void CanvasActions::cancel() {
+    if (!m_runs.isEmpty())
+        emit cancelling();
     // The waiting ones first, so none of them starts when the active one ends.
     for (auto it = m_runs.crbegin(); it != m_runs.crend(); ++it)
         if (*it != m_active)
@@ -494,8 +496,14 @@ void CanvasActions::onEvent(const QString &run, const QJsonObject &event) {
         onLiveEvent(event);
         return;
     }
-    if (!m_runs.contains(run))
+    if (!m_runs.contains(run)) {
+        const QString kind = event.value("event").toString();
+        if (kind == QLatin1String("run.queued") && run != m_detached)
+            m_others.insert(run);
+        else if (kind == QLatin1String("run.done") && m_others.remove(run))
+            emit stateChanged();
         return;
+    }
     const QString landed = m_outcome.note(run, event);
     if (m_link.enabled() && !landed.isEmpty()) {
         // The layer this Generate lands is the preview kept, not a change to preview again.
@@ -912,6 +920,7 @@ void CanvasActions::detachLive() {
     if (m_liveRun.isEmpty())
         return;
     const QString run = m_liveRun;
+    m_detached = run;
     m_liveRun.clear();
     m_liveRects.remove(run);
     m_liveErrors.clear();

@@ -84,6 +84,7 @@ public:
     void setBusy(bool on);
     bool waiting() const { return m_waiting; }
     bool pending() const { return m_request.has_value(); }
+    QString pendingRun() const { return m_request ? m_request->run : QString(); } // the run of the open request
     bool resultShown() const { return m_shown.has_value(); }
     QVariantMap resultArea() const { return m_shown.value_or(QVariantMap()); }
 
@@ -99,8 +100,10 @@ signals:
     void stateChanged();
     void pendingChanged();
     void resultChanged();
-    // A result was put into the selection (`changed` false: it is what was selected already, nothing was done).
-    void landed(bool changed);
+    // The result of `run` was put into the selection (`changed` false: it is what was selected already, nothing was done).
+    void landed(bool changed, const QString &run);
+    // The selection was changed by anything but a landing: a stroke, a rectangle, a deselect, an undo, the view that emptied it.
+    void changedElsewhere();
     // Words for the person: why a result was not put in (`refused`), or what to know about one that was.
     void said(const QString &words, bool refused);
 
@@ -135,6 +138,7 @@ private:
     bool m_busy = false;
     bool m_waiting = false;
     bool m_wasEmpty = true;
+    bool m_settling = false; // a landing's own edit, and what the view does about it, is going
     quint64 m_edits = 0; // how often the selection was changed
     std::optional<QVariantMap> m_shown; // the selection shown is a result: made in this area (empty: the whole picture)
     std::optional<Request> m_request;

@@ -136,15 +136,20 @@ private slots:
         QCOMPARE(v.at(10), 0);
         QCOMPARE(v.markers(), QString("+ 30,40"));
         QCOMPARE(head(), m_head); // no revision
-        // The box of the drag, corners in any order, cut to the canvas.
-        v.os.drag(70, 90, 10, 20, "replace");
+        // A New that gives the same selection is what it is made of now.
+        v.os.click(31, 41, "replace");
         QTRY_COMPARE(m_rig->jobs().size(), 2);
-        QCOMPARE(boxOf(1), QString("10 20 70 90"));
-        QCOMPARE(promptOf(1), QString());
-        answer(1, 80, 100);
+        answer(1, 20, 60);
+        QTRY_COMPARE(v.markers(), QString("+ 31,41"));
+        // The box of the drag, its two pixels in any order.
+        v.os.drag(70, 90, 10, 20, "replace");
+        QTRY_COMPARE(m_rig->jobs().size(), 3);
+        QCOMPARE(boxOf(2), QString("10 20 71 91")); // the pixels pressed and released are in it
+        QCOMPARE(promptOf(2), QString());
+        answer(2, 80, 100);
         QTRY_COMPARE(v.at(90), 255);
         QCOMPARE(v.at(30), 0); // New replaced the selection
-        QCOMPARE(v.markers(), QString("box 10,20,70,90"));
+        QCOMPARE(v.markers(), QString("box 10,20,71,91"));
         v.selection.undo(); // one step: the click's result is back
         QCOMPARE(v.at(30), 255);
         QTRY_COMPARE(v.markers(), QString()); // the result they made is not shown now
@@ -282,6 +287,15 @@ private slots:
         QVERIFY2(generating.value("ok").toBool(), qPrintable(generating.value("reason").toString()));
         v.os.click(5, 5, "replace");
         QCOMPARE(v.refused, QStringList{"Another run is going. Click again when it is done."});
+        // An older version is shown.
+        PaintDocument d = store().load(m_canvas, m_head).value();
+        d.loadLayer(LayerKind::Paint, "More", true, 1, solid(kSide, kSide, {10, 200, 10, 255}));
+        (void)store().accept(m_canvas, store().addRevision(m_canvas, d, m_head, "test").value().id);
+        v.data.refresh();
+        v.data.show(m_head);
+        v.refused.clear();
+        v.os.click(5, 5, "replace");
+        QCOMPARE(v.refused, QStringList{"Select works on the latest version."});
     }
 
     // Escape drops what waits and what runs, cancels the run, and the selection stays as it was; a second Escape has nothing to drop.
@@ -346,7 +360,7 @@ private slots:
         QTRY_COMPARE(m_rig->jobs().size(), 1);
         v.os.setArmed(false); // another tool
         QCOMPARE(v.markers(), QString());
-        QVERIFY(!v.os.active() || v.os.stateName() == QString("running"));
+        QVERIFY(v.os.active()); // the run still goes: Escape would drop it
         answer(0, 0, 20);
         QTRY_VERIFY(!m_rig->actions->busy());
         QTRY_COMPARE(v.at(10), 255); // what ran lands (the landing judges); what waited never started
@@ -388,6 +402,186 @@ private slots:
         QVERIFY(v.selection.isEmpty());
         v.os.click(30, 10, "replace"); // and the next click works
         QTRY_COMPARE(m_rig->jobs().size(), 2);
+    }
+
+    // A click made after Escape, or after the bar's Cancel, while the cancelled run is still ending (the pack ignores a cancel for seconds) runs when
+    // it has ended: the run that was dropped says nothing about it.
+    void aClickAfterACancelRunsWhenTheCancelledRunHasEnded_data() {
+        QTest::addColumn<bool>("escape");
+        QTest::newRow("Escape") << true;
+        QTest::newRow("the bar's Cancel") << false; // also its cancelIfBusy
+    }
+    void aClickAfterACancelRunsWhenTheCancelledRunHasEnded() {
+        QFETCH(bool, escape);
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.click(1, 1, "replace");
+        v.os.click(9, 9, "add"); // waits, and is dropped with the run
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        if (escape)
+            v.os.escape();
+        else
+            m_rig->actions->cancel();
+        QCOMPARE(v.markers(), QString());
+        QVERIFY(m_rig->actions->busy()); // it has not ended
+        QVERIFY(!v.os.active()); // nothing for a second Escape
+        v.os.click(2, 2, "replace");
+        v.os.click(3, 3, "add");
+        QCOMPARE(v.markers(), QString("+ 2,2 hollow; + 3,3 hollow"));
+        QTRY_COMPARE(m_rig->jobs().size(), 2);
+        QCOMPARE(promptOf(1), QString("2 2"));
+        answer(1, 40, 60);
+        QTRY_COMPARE(m_rig->jobs().size(), 3);
+        QCOMPARE(v.at(50), 255);
+        QVERIFY(v.refused.isEmpty());
+    }
+
+    // The person changed the selection: the clicks that wait were meant for the one before, so they go, in words. What runs is for the landing to judge.
+    void anEditDropsTheClicksThatWait() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.click(1, 1, "replace");
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        v.os.click(2, 2, "replace"); // waits: the first one's result is not wanted
+        v.selection.fillRect(100, 0, 10, kSide, false);
+        QCOMPARE(v.markers(), QString());
+        QCOMPARE(v.refused, QStringList{"The selection changed, so the waiting clicks were dropped."});
+        answer(0, 0, 20);
+        QTRY_COMPARE(v.os.stateName(), QString("idle"));
+        QCOMPARE(m_rig->jobs().size(), 1);
+        QCOMPARE(v.at(105), 255);
+        QCOMPARE(v.at(10), 0);
+    }
+    // An undo is an edit too; the Add that runs lands on the selection as it is then.
+    void anUndoWhileAnAddRunsDropsTheClicksBehindIt() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.selection.fillRect(100, 0, 10, kSide, false);
+        v.os.click(1, 1, "add");
+        v.os.click(2, 2, "subtract");
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        v.selection.undo();
+        QCOMPARE(v.markers(), QString("+ 1,1 hollow"));
+        answer(0, 0, 20);
+        QTRY_COMPARE(v.at(10), 255);
+        QTRY_COMPARE(v.os.stateName(), QString("idle"));
+        QCOMPARE(v.at(105), 0);
+        QCOMPARE(m_rig->jobs().size(), 1);
+    }
+    // A result that was refused (the landing said why) takes the clicks behind it along.
+    void aRefusedLandingDropsTheClicksBehindIt() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.click(1, 1, "replace");
+        v.os.click(2, 2, "add");
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        v.landing.setComparing(true);
+        answer(0, 0, 20);
+        QTRY_COMPARE(v.os.stateName(), QString("idle"));
+        QCOMPARE(m_rig->jobs().size(), 1);
+        QCOMPARE(v.markers(), QString());
+        QVERIFY(v.refused.isEmpty()); // the landing's words are enough
+    }
+
+    // A New that is refused drops nothing: what ran and what waited go on.
+    void aRefusedNewLeavesWhatRunsAndWaits() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.click(1, 1, "replace");
+        v.os.click(2, 2, "add");
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        v.os.click(500, 5, "replace");
+        QCOMPARE(v.refused.size(), 1);
+        QCOMPARE(v.markers(), QString("+ 1,1 hollow; + 2,2 hollow"));
+        answer(0, 0, 20);
+        QTRY_COMPARE(v.at(10), 255);
+        QTRY_COMPARE(m_rig->jobs().size(), 2);
+    }
+
+    // A drag's box has the pixels of both its ends, so a straight one has an area and the last column of the canvas is in; past the canvas it is cut.
+    void aDragsBoxHasBothItsEnds() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.drag(70, 90, 70, 20, "replace"); // straight up
+        QCOMPARE(v.markers(), QString("box 70,20,71,91 hollow"));
+        v.os.drag(100, 60, 127, 60, "replace"); // straight to the last column
+        QCOMPARE(v.markers(), QString("box 100,60,128,61 hollow"));
+        v.os.drag(5, 5, -30, 400, "replace");
+        QCOMPARE(v.markers(), QString("box 0,5,6,128 hollow"));
+        QVERIFY(v.refused.isEmpty());
+    }
+
+    // A New after the tool was put down and picked again: the run from before has no marker, and its result is not wanted either.
+    void aNewAfterTheObjectEndedForgetsTheRunFromBefore() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.os.click(1, 1, "replace");
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        v.os.setArmed(false);
+        v.os.setArmed(true);
+        v.os.click(2, 2, "replace");
+        answer(0, 0, 20);
+        QTRY_COMPARE(m_rig->jobs().size(), 2);
+        QCOMPARE(v.at(10), 0);
+    }
+
+    // The pack is installed and not allowed: it is known when the run compiles. The click is held, each one anew (the bar offers again).
+    void anUntrustedPackAtRunTimeHoldsTheClick() {
+        View v(m_rig->actions.get(), m_canvas);
+        QSignalSpy holding(&v.os, &ObjectSelect::holding);
+        for (int i = 0; i < 2; ++i) {
+            v.os.click(30 + i, 40, "replace");
+            v.os.click(5, 5, "add");
+            emit m_rig->service->event(m_rig->actions->lastRun(), {{"event", "run.done"}, {"status", "failed"},
+                {"errors", QJsonArray{makeError("pack_untrusted", "Node cut is from the pack p 1.0.0, which you have not allowed to run.").toJson()}}});
+            QCOMPARE(v.os.stateName(), QString("held"));
+            QCOMPARE(v.markers(), QString("+ %1,40 hollow").arg(30 + i));
+            QCOMPARE(holding.size(), i + 1);
+            QVERIFY(m_rig->actions->error().contains("not allowed to run"));
+        }
+    }
+
+    // A run that is not this tool's holds the one queue, a Graph's or a Batch's too: a click is refused, not landed minutes later.
+    void aRunOfTheGraphRefusesAClick() {
+        View v(m_rig->actions.get(), m_canvas);
+        emit m_rig->service->event("graph", {{"event", "run.queued"}});
+        v.os.click(5, 5, "replace");
+        QCOMPARE(v.refused, QStringList{"Another run is going. Click again when it is done."});
+        emit m_rig->service->event("graph", {{"event", "run.done"}, {"status", "ok"}});
+        v.os.click(5, 5, "replace");
+        QCOMPARE(v.refused.size(), 1);
+        QCOMPARE(v.os.stateName(), QString("running"));
+        emit m_rig->service->event(m_rig->actions->lastRun(), {{"event", "run.queued"}});
+        v.os.click(6, 5, "add"); // its own run is none of the others
+        QCOMPARE(v.refused.size(), 1);
+    }
+
+    // Two views of one canvas: the click's run lands in the view that asked, and the other has no part in it.
+    void twoViewsEachHaveTheirOwnClicks() {
+        View a(m_rig->actions.get(), m_canvas), b(m_rig->actions.get(), m_canvas);
+        a.os.click(1, 1, "replace");
+        QCOMPARE(b.os.stateName(), QString("idle"));
+        QVERIFY(!b.os.escape()); // not its run
+        b.os.click(2, 2, "replace");
+        QCOMPARE(b.refused, QStringList{"Another run is going. Click again when it is done."});
+        QTRY_COMPARE(m_rig->jobs().size(), 1);
+        answer(0, 0, 20);
+        QTRY_COMPARE(a.at(10), 255);
+        QTRY_COMPARE(a.os.stateName(), QString("idle"));
+        QCOMPARE(b.at(10), 0);
+        QCOMPARE(b.markers(), QString());
+    }
+
+    // `markersChanged` says a change of the markers, not of the run's state.
+    void markersChangedIsSaidOnlyWhenTheyDo() {
+        View v(m_rig->actions.get(), m_canvas);
+        v.selection.fillRect(100, 0, 10, kSide, false);
+        QSignalSpy spy(&v.os, &ObjectSelect::markersChanged);
+        QString before;
+        int changes = 0;
+        connect(&v.os, &ObjectSelect::markersChanged, this, [&] { changes += v.markers() != std::exchange(before, v.markers()); });
+        for (int i = 0; i < 2; ++i) {
+            v.os.click(i, 1, "add");
+            QTRY_COMPARE(m_rig->jobs().size(), i + 1);
+            answer(i, i, i + 1);
+            QTRY_COMPARE(v.os.stateName(), QString("idle"));
+            QTRY_VERIFY(!v.markers().contains("hollow"));
+        }
+        QCOMPARE(spy.size(), changes);
+        QCOMPARE(v.markers(), QString("+ 0,1; + 1,1"));
     }
 };
 

@@ -152,6 +152,8 @@ public:
     bool running() const { return !m_active.isEmpty(); }
     bool selecting() const { return busy() && m_selecting; }
     int count() const { return int(m_runs.size()); }
+    // Runs of this window that are not the actions' own (a Graph's, a Batch's, an App's) wait in the queue or go. Not the command line's.
+    bool othersGoing() const { return !m_others.isEmpty(); }
     QString canvas() const { return m_canvas; }
     QString action() const { return m_action; }
     qreal progress() const { return m_progress; }
@@ -256,6 +258,8 @@ signals:
     void liveStateChanged();
     // The live link wants a preview now: the bar answers with generate({... live: true}).
     void liveDue();
+    // cancel() was called while runs wait or go: they end later, some much later (a pack may ignore it).
+    void cancelling();
     // A run of a Generate ended: "ok", "failed" or "cancelled".
     void finished(const QString &run, const QString &status);
     // An action whose result is a new canvas (Upscale: Canvas New) finished: the canvas it ran on and the one it made. The view that
@@ -305,6 +309,8 @@ private:
     QVariantList m_list;
 
     QStringList m_runs; // waiting and active, in the order started
+    QSet<QString> m_others; // the runs of othersGoing()
+    QString m_detached; // the live run let go of, until it ends: not one of the others
     QString m_active;
     QString m_canvas;
     QString m_action;
