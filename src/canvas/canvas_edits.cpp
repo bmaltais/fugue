@@ -737,7 +737,9 @@ void CanvasModel::bridgeDeleted(Document &document, const QStringList &ids) cons
                 for (auto input = target->inputs.begin(); input != target->inputs.end(); ++input) {
                     const auto feeds = [&](const InputValue &value) { return value.kind() == InputValue::Kind::Link && value.from() == through; };
                     const bool listed = input->kind() == InputValue::Kind::List;
-                    if (!feeds(*input) && !(listed && std::any_of(input->items().begin(), input->items().end(), feeds)))
+                    // One copy of the items: items() gives a list by value, so its begin() and end() must come from the same one.
+                    const QList<InputValue> listedItems = listed ? input->items() : QList<InputValue>();
+                    if (!feeds(*input) && !(listed && std::any_of(listedItems.begin(), listedItems.end(), feeds)))
                         continue;
                     // Gone nodes are bridged on their own turn; the others must take the link as a person's would.
                     if (!gone.contains(target.key()) && !problem(source->node, source->port, target.key(), input.key(), false).isEmpty())

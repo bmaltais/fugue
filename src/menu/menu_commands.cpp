@@ -147,6 +147,17 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Move to newer version…"), {}, "canvas", "added"},
         {"node.run-on", QT_TRANSLATE_NOOP("Command", "Choose where the selected nodes run: this computer, a host, a RunPod pod, a model server or a service"),
          QT_TRANSLATE_NOOP("Command", "Run on…"), {}, "canvas", "added"},
+        // Jumping along a link (#838): the port's menu, and J on the port under the pointer (or the focused list row), Shift+J back.
+        // J and Shift+J: no other command of the Graph or the 3D view's orbit keys uses them, and a letter is how the Graph's other
+        // one-key commands (P, L, N, W) are given. Alt+Left (the browsers' Back) is left to the 3D view's arrow keys.
+        {"port.go-source", QT_TRANSLATE_NOOP("Command", "Select the node this input comes from and bring it into view"),
+         QT_TRANSLATE_NOOP("Command", "Go to source"), {}, "canvas", "added"},
+        {"port.go-target", QT_TRANSLATE_NOOP("Command", "Select a node this output goes to and bring it into view"),
+         QT_TRANSLATE_NOOP("Command", "Go to target"), {}, "canvas", "added"},
+        {"port.jump", QT_TRANSLATE_NOOP("Command", "Jump along the link of the port under the pointer: to its source, or to the first target, then the next on each press"),
+         QT_TRANSLATE_NOOP("Command", "Jump along the link"), {"J"}, "canvas", "added"},
+        {"port.back", QT_TRANSLATE_NOOP("Command", "Back to the node the last jump came from"),
+         QT_TRANSLATE_NOOP("Command", "Back to where you jumped from"), {"Shift+J"}, "canvas", "added"},
         {"group.expose", QT_TRANSLATE_NOOP("Command", "Expose the port on the group's face"),
          QT_TRANSLATE_NOOP("Command", "Expose on the group"), {}, "group", "same"},
         {"group.unexpose", QT_TRANSLATE_NOOP("Command", "Stop exposing the port on the group's face"),
@@ -301,6 +312,12 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
         return model->groups()->exposedName(target.value("node").toString(), target.value("port").toString(),
                                   target.value("output").toBool());
     };
+    // Jumping along a link (#838): the port the menu was opened on, else the one under the pointer (LinkJump::portFor).
+    LinkJump *jumps = model->jumps();
+    registry.setEnabledWhen("port.go-source", [jumps, &registry] { return jumps->canGo(registry.target(), false); });
+    registry.setEnabledWhen("port.go-target", [jumps, &registry] { return jumps->canGo(registry.target(), true); });
+    registry.setEnabledWhen("port.jump", [jumps, &registry] { return jumps->canJump(registry.target()); });
+    registry.setEnabledWhen("port.back", [jumps] { return jumps->canGoBack(); });
     const auto onPort = [model, &registry] { return model->inGroup() && registry.target().contains("port"); };
     registry.setEnabledWhen("group.expose", [onPort, exposed] { return onPort() && exposed().isEmpty(); });
     registry.setEnabledWhen("group.unexpose", [onPort, exposed] { return onPort() && !exposed().isEmpty(); });

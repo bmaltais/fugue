@@ -93,6 +93,11 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         if (!at.isEmpty() && model->disconnectInput(at.value("node").toString(), at.value("port").toString(), at.value("item").toInt()))
             model->clearItemFocus();
     });
+    // Jumping along a link (#838): not edits, so no undo step; the port is the menu's target, else the one under the pointer.
+    commands.setHandler("port.go-source", [model, &commands] { model->jumps()->goFrom(commands.target()); });
+    commands.setHandler("port.go-target", [model, &commands] { model->jumps()->goFrom(commands.target()); });
+    commands.setHandler("port.jump", [model, &commands] { model->jumps()->jump(commands.target()); });
+    commands.setHandler("port.back", [model] { model->jumps()->back(); });
     commands.setHandler("node.picture-show", [model] { model->setPictureOverride(QStringLiteral("show")); });
     commands.setHandler("node.picture-hide", [model] { model->setPictureOverride(QStringLiteral("hide")); });
     commands.setHandler("node.picture-default", [model] { model->setPictureOverride({}); });

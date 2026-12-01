@@ -4134,6 +4134,8 @@ and the `?` overlay marks each one.
 | `node.item-up`, `node.item-down` | Move a list input's item one place up or down (12.6): the row the context menu was opened on, else the row last clicked on a selected node | Alt+Up, Alt+Down; drag the row's grip | added |
 | `node.item-disconnect` | Disconnect a list input's item (the row's context menu) | none; Ctrl+Alt+click the item's socket | added |
 | `graph.item-previous`, `graph.item-next` | Show the previous or next item of the selected node's list result (12.7, #785); off where the node has no list or the end is reached | `[`, `]` (context `canvas`; the Canvas view's brush and the layers panel keep `[` and `]` in their own contexts, where those win) | added |
+| `port.go-source`, `port.go-target` | Go to source (an input) and Go to target (an output): select the node at the other end of the link and bring it into view; several targets are a short list (#838) | the port's context menu | added |
+| `port.jump`, `port.back` | Jump along the link of the port under the pointer (or the focused list row): to its source, or the first target, and the next on each press; Back to the node the jump came from, one place per press (#838) | J, Shift+J | added |
 | `node.search` | Add a node by search | double-click empty graph, Tab, Shift+A | keys added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |
@@ -4306,6 +4308,14 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
     Move up, Move down and Disconnect (`node.item-up`, `node.item-down`, `node.item-disconnect`, 12.4). Pressing an item's
     socket picks its link up, as a single input's is, and drops it where the line says; Ctrl+Alt+click on it takes that item
     out alone. Each change is one undo step ("Reorder"). A reroute of an item's wire stays with its link.
+  - *Jump along a link (#838).* The port's context menu has Go to source (an input, a list input's item row: that item's source)
+    and Go to target (an output); the node at the other end is selected and brought into view. Several targets are a short list
+    of "node > input" in reading order, with "Inside the group" or "Outside the group" for a jump across a group's face and where
+    each runs when they do not all run in one place. `J` does it for the port under the pointer (or the focused list row) and,
+    pressed again, steps to the next target; `Shift+J` goes back to the node the jump came from. A group card's exposed port
+    leads to its link's other end and into the inner node it feeds; an exposed port inside leads out to the card's link. A reroute
+    point is not a stop, a muted or bypassed node is a target, a port with no link offers nothing. The history is per tab, empty
+    for a new document, loses a deleted node, and a jump is never an edit (no undo step, nothing saved).
   - *Prompt check.* Text Encode's check ([10.3](#103-per-node-state), the node's footer) warns `reference_not_linked`, on
     References, when its prompt names an item by its label with a number above the items linked: "The prompt mentions Picture 3,
     but 2 pictures are linked." A mention is the label's words in any case, with or without the space and angle brackets

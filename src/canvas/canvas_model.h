@@ -63,6 +63,7 @@
 
 #include "canvas/canvas_gesture.h"
 #include "canvas/group_edit.h"
+#include "canvas/link_jump.h"
 #include "apps/app_builder.h"
 #include "canvas/widget_edit.h"
 #include "engine/document.h"
@@ -225,6 +226,7 @@ class CanvasModel : public QObject {
     // Group scope and interface editing (canvas/group_edit.h): enter and leave a group, Make
     // group, the exposed inputs and outputs, the library.
     Q_PROPERTY(GroupEdit *groups READ groups CONSTANT)
+    Q_PROPERTY(LinkJump *jumps READ jumps CONSTANT)
     // Make an app (apps/app_builder.h, spec 12.19): the builder dialog's store and the canvas's click-to-expose mode.
     Q_PROPERTY(AppBuilder *appBuilder READ appBuilder CONSTANT)
     // What a press, a drag and a release on the canvas do (canvas/canvas_gesture.h).
@@ -278,6 +280,8 @@ public:
     fugue::NodeSearch *search() const { return m_search; }
     WidgetEdit *widgets() const { return m_widgets; }
     GroupEdit *groups() const { return m_groups; }
+    // Jumping along a link and back (#838): canvas/link_jump.h.
+    LinkJump *jumps() const { return m_jumps; }
     AppBuilder *appBuilder() const { return m_appBuilder; }
     CanvasGesture *gesture() const { return m_gesture; }
     // Pasting and dropping images (workflow/image_inputs.h): set by Workflows; the paste command
@@ -882,6 +886,7 @@ private:
     friend class EditCommand;
     friend class WidgetEdit;
     friend class GroupEdit;
+    friend class LinkJump;
 
     // The document with positions folded in, and the nodes in drawing order.
     struct Snapshot {
@@ -1126,6 +1131,7 @@ private:
     GroupEdit *m_groups;
     AppBuilder *m_appBuilder;
     CanvasGesture *m_gesture;
+    LinkJump *m_jumps;
     fugue::ImageInputs *m_images = nullptr;
     std::vector<NodeRow> m_rows;
     QHash<QString, int> m_rowOf;

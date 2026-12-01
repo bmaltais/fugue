@@ -1683,6 +1683,51 @@ FocusScope {
             canvas.openRunOn(ids, anchorProbe.at(at.x, at.y))
         }
     }
+    // Jumping along a link (#838): the keys act on the port under the pointer, or on the pointed list row, as the model reads them.
+    Binding {
+        target: canvas.model.jumps
+        property: "hovered"
+        value: canvas.hoverPort.node !== undefined ? canvas.hoverPort
+               : canvas.hoverItem.node !== undefined ? ({node: canvas.hoverItem.node, port: canvas.hoverItem.port, output: false, item: canvas.hoverItem.item})
+               : ({})
+    }
+    // Several places to go from a port ("Go to target" on an output with several links): a list of the node and the input, which
+    // says where each runs when they do not all run in one place (Places per node).
+    WidgetMenu {
+        id: jumpMenu
+        objectName: "jumpMenu"
+        look: canvas.look
+        parent: Overlay.overlay
+        onPicked: v => {
+            canvas.model.jumps.goTo(v)
+            canvas.forceActiveFocus()
+        }
+        onClosed: canvas.forceActiveFocus()
+    }
+    function openJumpChoice(destinations, node, pin) {
+        const pins = new Set([pin])
+        for (const d of destinations)
+            pins.add(d.pin)
+        const places = pins.size > 1 && App.runOn !== null
+        jumpMenu.entries = destinations.map(d => ({
+            text: d.text,
+            value: d,
+            detail: [d.detail, places ? App.runOn.targetText(d.pin) : ""].filter(s => s !== "").join(" \u00b7 ")
+        }))
+        const rect = canvas.model.nodeRect(node)
+        const at = world.mapToItem(canvas, rect.x, rect.y + rect.height)
+        const anchor = anchorProbe.at(at.x, at.y)
+        const on = anchor.mapToItem(Overlay.overlay, 0, anchor.height)
+        jumpMenu.wantX = on.x
+        jumpMenu.wantY = on.y
+        jumpMenu.anchorHeight = anchor.height
+        jumpMenu.anchorWidth = 0
+        jumpMenu.open()
+    }
+    Connections {
+        target: canvas.model.jumps
+        function onChoiceAsked(destinations, node, pin) { canvas.openJumpChoice(destinations, node, pin) }
+    }
     // A point as an item, for a menu opened from a key (it is placed under the node's card).
     Item {
         id: anchorProbe
