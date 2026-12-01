@@ -24,6 +24,9 @@ openssl genpkey -algorithm ed25519 -out "$work/key.pem" 2>/dev/null
 openssl pkey -in "$work/key.pem" -pubout -out "$work/public.pem"
 sign() { FUGUE_RELEASE_SIGNING_KEY="$(cat "$work/key.pem")" FUGUE_RELEASE_PUBLIC_KEY="$work/public.pem" "$root/packaging/sign-sums.sh" "$fix/SHA256SUMS" "$1" >/dev/null; }
 sign "$tag"
+# install.sh with the test's key in the place of Fugue's: there is no option for another key.
+script="$work/install.sh"
+sed "s|^$(sed -n 2p "$root/packaging/release-signing-public.pem")\$|$(sed -n 2p "$work/public.pem")|" "$root/install.sh" >"$script"
 # One release of the list: release <tag> <asset name>...
 release() {
   local t=$1 sep="" f; shift
@@ -56,13 +59,13 @@ FAKE
 printf '#!/bin/sh\necho x86_64\n' >"$fakebin/uname"
 chmod +x "$fakebin/curl" "$fakebin/uname"
 # The tools install.sh uses, without zstd, for the "missing" case.
-for t in bash env grep sed awk head tail cat tar mktemp rm cp mkdir dirname printf cut sort sha256sum install mv basename tr openssl base64; do
+for t in bash env grep sed awk head tail cat tar mktemp rm cp mkdir dirname printf cut sort sha256sum install mv basename tr openssl; do
   p="$(command -v "$t" || true)"; [[ -n $p ]] && ln -sf "$p" "$tools/$t"
 done
 
-export FIXTURES="$fix" CURL_LOG="$work/curl.log" HOME="$work/home" XDG_DATA_HOME="$work/data" FUGUE_RELEASE_PUBLIC_KEY="$work/public.pem"
+export FIXTURES="$fix" CURL_LOG="$work/curl.log" HOME="$work/home" XDG_DATA_HOME="$work/data"
 hd="$work/data/fugue/helper"
-install() { PATH="$fakebin:$PATH" bash "$root/install.sh" --helper-only --helper "$1" >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "install $1 failed"; }; }
+install() { PATH="$fakebin:$PATH" bash "$script" --helper-only --helper "$1" >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "install $1 failed"; }; }
 has() { [[ -e $hd/$1 ]]; }
 need() { local f; for f in "$@"; do has "$f" || fail "missing after install: $f"; done; }
 
@@ -71,7 +74,7 @@ grep -qxF "$(sed -n 2p "$root/packaging/release-signing-public.pem")" "$root/ins
 # refused <what> <words in the message> [install.sh option]: nothing is installed and no tarball downloaded
 refused() {
   : >"$work/curl.log"
-  if PATH="${path:-$fakebin:$PATH}" bash "$root/install.sh" --helper-only --helper cpu ${3:+"$3"} >"$work/out" 2>&1; then fail "installed with $1"; fi
+  if PATH="${path:-$fakebin:$PATH}" bash "$script" --helper-only --helper cpu ${3:+"$3"} >"$work/out" 2>&1; then fail "installed with $1"; fi
   grep -q -- "$2" "$work/out" || fail "$1: $(cat "$work/out")"
   grep -q 'tar.zst' "$work/curl.log" && fail "$1: a tarball was downloaded"
   [[ ! -e $hd ]] || fail "$1: a helper folder was made"
@@ -84,24 +87,73 @@ cp "$work/sums" "$fix/SHA256SUMS"
 sign helper-main; refused "another release's signature" "does not verify"
 echo '%%%' >"$fix/SHA256SUMS.sig"; refused "a signature that is no base64" "not readable"
 cp "$work/sums.sig" "$fix/SHA256SUMS.sig"
-(unset FUGUE_RELEASE_PUBLIC_KEY; refused "another key" "does not verify")
+script="$root/install.sh" refused "another key" "does not verify"
 release "$tag" "${tarballs[@]}" SHA256SUMS >"$fix/release.json"
-refused "no signature" "has no signature"
-PATH="$fakebin:$PATH" bash "$root/install.sh" --helper-only --helper cpu --allow-unsigned >"$work/out" 2>&1 || fail "--allow-unsigned: $(cat "$work/out")"
+refused "no signature" "every release since v0.1.0-test10 is signed"
+refused "no signature and --allow-unsigned" "every release since v0.1.0-test10 is signed" --allow-unsigned
+release v0.1.0-test8 "${tarballs[@]}" SHA256SUMS >"$fix/release.json"
+refused "an old release" "has no signature"
+PATH="$fakebin:$PATH" bash "$script" --helper-only --helper cpu --allow-unsigned >"$work/out" 2>&1 || fail "--allow-unsigned: $(cat "$work/out")"
 grep -q 'NOT checked' "$work/out" || fail "--allow-unsigned does not say that nothing was checked"
 rm -rf "$hd"; cp "$work/release.json" "$fix/release.json"
-rm "$tools/openssl"; path="$fakebin:$tools"; refused "no openssl" "openssl 3.0"
-printf '#!/bin/sh\necho "Usage: pkeyutl -verify"\n' >"$tools/openssl"; chmod +x "$tools/openssl"; refused "an openssl with no -rawin" "openssl 3.0"
+rm "$tools/openssl"; path="$fakebin:$tools"; refused "no openssl" "openssl command, 3.0"
+printf '#!/bin/sh\necho "Usage: pkeyutl -verify"\n' >"$tools/openssl"; chmod +x "$tools/openssl"; refused "an openssl with no -rawin" "openssl command, 3.0"
 rm "$tools/openssl"; ln -s "$(PATH=${PATH#"$fakebin:"} command -v openssl)" "$tools/openssl"; path=""
 
+printf '#!/bin/sh\ncase "$*" in *-help*) echo " -rawin" ;; *base64*) exec %s "$@" ;; *) echo "FIPS says no" >&2; exit 1 ;; esac\n' "$(readlink -f "$tools/openssl")" >"$tools/openssl.fake"
+mv "$tools/openssl" "$tools/openssl.real"; mv "$tools/openssl.fake" "$tools/openssl"; chmod +x "$tools/openssl"; ln -sf "$(command -v zstd)" "$tools/zstd"
+path="$fakebin:$tools"; refused "an openssl that cannot check" "could not check.*FIPS says no"; path=""
+rm "$tools/zstd"; mv -f "$tools/openssl.real" "$tools/openssl"
+# the sums and their signature whole, one file replaced: the case all of this is for
+cp "$fix/${tarballs[2]}" "$work/tarball"; echo replaced >>"$fix/${tarballs[2]}"
+if PATH="$fakebin:$PATH" bash "$script" --helper-only --helper cpu >"$work/out" 2>&1; then fail "installed a replaced tarball"; fi
+grep -q 'checksum mismatch' "$work/out" || fail "a replaced tarball: $(cat "$work/out")"
+[[ ! -e $hd/fugue-helper-cpu ]] || fail "the replaced helper is there"
+cp "$work/tarball" "$fix/${tarballs[2]}"
+# a name that only ends as the one listed is not listed
+sed -i "s|  ${tarballs[2]}|  old-${tarballs[2]}|" "$fix/SHA256SUMS"; sign "$tag"; refused "a file not in the sums" "is not in SHA256SUMS"
+cp "$work/sums" "$fix/SHA256SUMS"; cp "$work/sums.sig" "$fix/SHA256SUMS.sig"
+
 # --- the release ---
+echo '[{"tag_name": "v9.9.9", "assets": []}]' >"$fix/release.json"
+refused "a release with no files" "no release assets"
 echo '['"$(release helper-main "${tarballs[@]}" SHA256SUMS SHA256SUMS.sig)"']' >"$fix/release.json"
 refused "no version in the list" "no release with a SHA256SUMS"
 cp "$work/release.json" "$fix/release.json"
-if PATH="$fakebin:$PATH" bash "$root/install.sh" --appimage --no-helper >"$work/out" 2>&1; then fail "installed an AppImage the release has not"; fi
+if PATH="$fakebin:$PATH" bash "$script" --appimage --no-helper >"$work/out" 2>&1; then fail "installed an AppImage the release has not"; fi
 grep -q 'has no AppImage' "$work/out" || fail "a release with no AppImage is not said: $(cat "$work/out")"
 
+# the AppImage: installed, then the newest release loses its sums (or they are being replaced): never back to an older one by itself
+app=Fugue-9.9.9-x86_64.AppImage old=Fugue-9.9.9_test10-x86_64.AppImage
+echo app >"$fix/$app"; echo old >"$fix/$old"
+appimage() { PATH="$fakebin:$PATH" bash "$script" --appimage --no-helper --no-desktop --dir "$work/bin" "$@" >"$work/out" 2>&1; }
+(cd "$fix" && sha256sum "$app" "$old" >>SHA256SUMS); sign "$tag"
+{ release v9.9.9-test10 "$old" SHA256SUMS SHA256SUMS.sig; release "$tag" "$app" SHA256SUMS SHA256SUMS.sig; } >"$fix/release.json"
+appimage --dry-run || fail "dry run: $(cat "$work/out")"
+[[ ! -e $work/bin ]] || fail "the dry run installed"
+appimage || fail "the AppImage: $(cat "$work/out")"
+[[ $(cat "$work/bin/fugue") == app ]] || fail "not the final release's AppImage over its pre-release's"
+release v9.9.9-test10 "$old" SHA256SUMS SHA256SUMS.sig >"$fix/release.json"; sign v9.9.9-test10
+if appimage; then fail "went back to an older AppImage"; fi
+grep -q 'not going back' "$work/out" || fail "going back: $(cat "$work/out")"
+appimage --version v9.9.9-test10 || fail "--version of an older one: $(cat "$work/out")"
+[[ $(cat "$work/bin/fugue") == old ]] || fail "--version did not go back"
+# pacman: 0.1.0 is newer than 0.1.0_test12, which vercmp says it is not
+# shellcheck disable=SC2016 # the fake's own variables
+printf '#!/bin/sh\n[ "$1" = -Q ] && echo "fugue $INSTALLED"\n' >"$fakebin/pacman"; chmod +x "$fakebin/pacman"
+release v9.9.9 fugue-9.9.9-1-x86_64.pkg.tar.zst SHA256SUMS SHA256SUMS.sig >"$fix/release.json"; sign v9.9.9
+for have in 9.9.9_test12-1:upgrading 9.9.9-1:'up to date' 9.9.10_test1-1:'up to date'; do
+  INSTALLED="${have%%:*}" PATH="$fakebin:$PATH" bash "$script" --no-cuda --dry-run >"$work/out" 2>&1 || fail "pacman: $(cat "$work/out")"
+  grep -q "${have#*:}" "$work/out" || fail "${have%%:*} installed, 9.9.9 released: $(cat "$work/out")"
+done
+rm "$fakebin/pacman"
+cp "$work/release.json" "$fix/release.json"; cp "$work/sums" "$fix/SHA256SUMS"; cp "$work/sums.sig" "$fix/SHA256SUMS.sig"
+
 # --- the helper ---
+rm -rf "$hd"; mkdir -p "$hd"; printf '#!/bin/sh\n' >"$hd/fugue-helper-cuda"; chmod +x "$hd/fugue-helper-cuda"; echo "v9.9.10 x" >"$hd/.installed-cuda"
+if PATH="$fakebin:$PATH" bash "$script" --helper-only --helper cuda >"$work/out" 2>&1; then fail "went back to an older helper"; fi
+grep -q 'not going back' "$work/out" || fail "an older helper: $(cat "$work/out")"
+rm -rf "$hd"
 install cuda
 grep -qx "==> release: $tag" "$work/out" || fail "not the newest version with a SHA256SUMS: $(cat "$work/out")"
 grep -q "signature of $tag verified" "$work/out" || fail "the signature was not checked"
@@ -127,7 +179,7 @@ need fugue-helper-cuda
 
 # no zstd: refuse before any download (the release list is read to learn whether there is a tarball)
 rm -rf "$hd"; : >"$work/curl.log"
-if PATH="$fakebin:$tools" bash "$root/install.sh" --helper-only --helper cuda >"$work/out" 2>&1; then fail "installed without zstd"; fi
+if PATH="$fakebin:$tools" bash "$script" --helper-only --helper cuda >"$work/out" 2>&1; then fail "installed without zstd"; fi
 grep -q 'zstd' "$work/out" || fail "the missing zstd is not named: $(cat "$work/out")"
 grep -q 'tar.zst' "$work/curl.log" && fail "a tarball was downloaded before the zstd check: $(cat "$work/curl.log")"
 [[ ! -e $hd ]] || fail "a helper folder was made without zstd"
@@ -135,6 +187,6 @@ grep -q 'tar.zst' "$work/curl.log" && fail "a tarball was downloaded before the 
 # no zstd and a release without the tarball: nothing to unpack, so no complaint
 rm -rf "$hd"; : >"$work/curl.log"
 printf '[{"tag_name": "%s", "assets": [{"browser_download_url": "https://example.test/bmaltais/fugue/releases/download/%s/SHA256SUMS"}]}]\n' "$tag" "$tag" >"$fix/release.json"
-PATH="$fakebin:$tools" bash "$root/install.sh" --helper-only --helper cuda >"$work/out" 2>&1 || fail "no tarball in the release must not need zstd: $(cat "$work/out")"
+PATH="$fakebin:$tools" bash "$script" --helper-only --helper cuda >"$work/out" 2>&1 || fail "no tarball in the release must not need zstd: $(cat "$work/out")"
 grep -q 'zstd' "$work/out" && fail "zstd was asked for with no tarball to unpack"
 echo "install_helper: ok"

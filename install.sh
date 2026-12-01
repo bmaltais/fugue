@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --dry-run      # show what would happen, change nothing
-#   curl -fsSL .../install.sh | bash -s -- --version v0.1.0-test2
+#   curl -fsSL .../install.sh | bash -s -- --version v0.1.0-test12
 #
 # On Arch Linux, Omarchy, Arch Linux ARM and Asahi it downloads the packages for the system, verifies them
 # against the release's SHA256SUMS, and installs them with `sudo pacman -U`. On any other Linux (no pacman) it
@@ -12,8 +12,9 @@
 # --appimage chooses the AppImage on an Arch system too.
 #
 # SHA256SUMS is signed (Ed25519, over "<tag>\n" and the file; docs/release.md) and the signature is checked with the public key below,
-# so a file replaced in the release is refused, not only a damaged download. It needs openssl 3.0 or newer. --allow-unsigned goes on
-# without a signature to check (releases before v0.1.0-test10 have none; no openssl): a signature that is wrong is always refused.
+# so a file replaced in the release is refused, not only a damaged download. It needs the openssl command, 3.0 or newer.
+# --allow-unsigned goes on when nothing can be checked: a release before v0.1.0-test10, which has no signature, or no such openssl.
+# A signature that can be checked and is wrong, or is missing from a newer release, is always refused.
 #
 # The AppImage ships no generation helper. On x86_64 without pacman the script then also downloads the helper
 # tarball for the machine: the CUDA one when an NVIDIA driver is present, else the Vulkan one when a Vulkan loader
@@ -46,7 +47,7 @@ say() { echo "==> $*"; }
 while (($#)); do
   case "$1" in
     --dry-run) dry=1 ;;
-    --version) want="${2:-}"; [[ -n $want ]] || die "--version needs a tag, e.g. v0.1.0-test2"; shift ;;
+    --version) want="${2:-}"; [[ -n $want ]] || die "--version needs a tag, e.g. v0.1.0-test12"; shift ;;
     --cuda) cuda=yes ;;
     --no-cuda) cuda=no ;;
     --appimage) mode=appimage ;;
@@ -72,14 +73,14 @@ else
   command -v curl >/dev/null || die "missing tool: curl"
 fi
 if [[ $mode == pacman ]]; then
-  for tool in curl sha256sum vercmp; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
+  for tool in curl sha256sum; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
 else
   for tool in curl sha256sum; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
 fi
 can_verify=0
-if command -v openssl >/dev/null && command -v base64 >/dev/null && [[ "$(openssl pkeyutl -help 2>&1 || true)" == *-rawin* ]]; then can_verify=1; fi
+if command -v openssl >/dev/null && [[ "$(openssl pkeyutl -help 2>&1 || true)" == *-rawin* ]]; then can_verify=1; fi
 if ((! can_verify && ! allow_unsigned)); then
-  die "openssl 3.0 or newer is needed to check the release's signature: install it, or pass --allow-unsigned to rely on the checksums alone. Nothing was downloaded or changed"
+  die "the openssl command, 3.0 or newer, is needed to check the release's signature: install the openssl package, or pass --allow-unsigned to rely on the checksums alone. Nothing was downloaded or changed"
 fi
 case "$(uname -m)" in
   x86_64) arch=x86_64 ;;
@@ -116,6 +117,7 @@ if [[ $mode == appimage && $helper != none ]]; then
   else say "no NVIDIA driver and no Vulkan loader found: no generation helper installed (--helper cpu for the slow CPU one)"
   fi
 fi
+if ((helper_only)) && [[ -z $tarball ]]; then exit 0; fi # said above why
 if [[ $mode == appimage ]]; then
   what="no pacman: using the AppImage"; ((helper_only)) && what="helper only"
   say "system: $arch, $what, NVIDIA GPU: $([[ $have_nvidia == 1 ]] && echo yes || echo no), Vulkan loader: $([[ $have_vulkan == 1 ]] && echo yes || echo no), helper tarball: ${tarball:-none}"
@@ -123,19 +125,29 @@ else
   say "system: $arch, NVIDIA GPU: $([[ $have_nvidia == 1 ]] && echo yes || echo no), CUDA helper: $([[ $want_helper == 1 ]] && echo yes || echo no)"
 fi
 
+# A version as sort -V orders it: "~" before a pre-release, so v0.1.0-test12 and 0.1.0_test12-1 come before v0.1.0 and 0.1.0-1.
+ver_key() { printf '%s\n' "$1" | sed -E 's/^v//; s/[-_]([A-Za-z])/~\1/'; }
+older() { # older A B: A is an older version than B
+  local a b
+  a="$(ver_key "$1")"; b="$(ver_key "$2")"
+  [[ $a != "$b" && $(printf '%s\n' "$a" "$b" | sort -V | sed -n 1p) == "$a" ]]
+}
+
 # --- the release ---------------------------------------------------------------------------------
 api="https://api.github.com/repos/$repo/releases"
 if [[ -n $want ]]; then url="$api/tags/$want"; else url="$api"; fi
 json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$url")" || die "could not read the release list ($url)"
-urls="$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\(https[^"]*\)"/\1/')"
+urls="$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\(https[^"]*\)"/\1/' || true)"
 [[ -n $urls ]] || die "no release assets found"
 if [[ -n $want ]]; then
   tag="$want"
 else
   # The newest version with a SHA256SUMS (a release still being built has none yet), pre-releases included (Fugue is still a test
-  # release). By version, never by the list's order: the rolling helper-main release is in it too, often first. With "~" for
-  # the first "-", sort -V puts v0.1.0-test12 before v0.1.0.
-  tag="$(printf '%s\n' "$urls" | sed -n 's|.*/download/\(v[0-9][A-Za-z0-9._-]*\)/SHA256SUMS$|\1|p' | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/')"
+  # release). By version, never by the list's order: the rolling helper-main release is in it too, often first.
+  tag=""
+  for t in $(printf '%s\n' "$urls" | sed -n 's|.*/download/\(v[0-9][A-Za-z0-9._-]*\)/SHA256SUMS$|\1|p'); do
+    if [[ -z $tag ]] || older "$tag" "$t"; then tag="$t"; fi
+  done
   [[ -n $tag ]] || die "no release with a SHA256SUMS found"
 fi
 [[ $tag =~ ^[A-Za-z0-9._-]+$ ]] || die "\"$tag\" is not a release tag"
@@ -179,6 +191,10 @@ pkgver_of() { # .../fugue-0.1.0_test2-1-x86_64.pkg.tar.zst -> 0.1.0_test2-1
   f="${f%"-$arch.pkg.tar.zst"}"
   echo "${f#fugue-}"
 }
+app_ver() { # Fugue-0.1.0_test2-x86_64.AppImage -> 0.1.0_test2
+  local f="${1#Fugue-}"
+  echo "${f%"-$arch.AppImage"}"
+}
 helper_dir="${XDG_DATA_HOME:-$HOME/.local/share}/fugue/helper"
 app_current=0
 if ((helper_only)); then
@@ -191,14 +207,15 @@ elif [[ $mode == appimage ]]; then
   if [[ -x $dest && -f $marker && $(cat "$marker") == "$new_name" && -z $want ]]; then
     app_current=1
     say "$dest is $new_name, the latest"
+  elif [[ -x $dest && -f $marker && -z $want ]] && older "$(app_ver "$new_name")" "$(app_ver "$(cat "$marker")")"; then
+    die "$dest is $(cat "$marker"), newer than $tag, the newest release to be had: not going back (--version $tag does)"
   else
     say "$([[ -x $dest ]] && echo upgrading || echo installing) $new_name to $dest"
   fi
 else
   new_ver="$(pkgver_of "$fugue_url")"
   if old_ver="$(pacman -Q fugue 2>/dev/null | cut -d' ' -f2)" && [[ -n $old_ver ]]; then
-    c="$(vercmp "$old_ver" "$new_ver")"
-    if [[ $c -ge 0 && -z $want ]]; then say "fugue $old_ver is installed and is up to date (latest: $new_ver)"; exit 0; fi
+    if [[ -z $want ]] && ! older "$old_ver" "$new_ver"; then say "fugue $old_ver is installed and is up to date (latest: $new_ver)"; exit 0; fi
     say "upgrading fugue $old_ver -> $new_ver"
   else
     say "installing fugue $new_ver"
@@ -212,11 +229,18 @@ sig_url="$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.sig$' | head -1 || true)"
 if [[ -n $sig_url ]] && ((can_verify)); then
   curl -fsSL -o "$work/SHA256SUMS.sig" "$sig_url"
   printf '%s\n' "$public_key" >"$work/key.pem"
+  again="If $tag came out in the last minutes, try again later."
   { printf '%s\n' "$tag"; cat "$work/SHA256SUMS"; } >"$work/message"
-  base64 -d "$work/SHA256SUMS.sig" >"$work/signature" 2>/dev/null || die "the signature of $tag's SHA256SUMS is not readable: refusing to install"
-  openssl pkeyutl -verify -rawin -pubin -inkey "${FUGUE_RELEASE_PUBLIC_KEY:-$work/key.pem}" -in "$work/message" -sigfile "$work/signature" >/dev/null 2>&1 \
-    || die "the signature of $tag's SHA256SUMS does not verify: the release's files are not what Fugue signed. Refusing to install"
+  openssl base64 -d -A -in "$work/SHA256SUMS.sig" -out "$work/signature" 2>/dev/null || true
+  [[ -s $work/signature ]] || die "the signature of $tag's SHA256SUMS is not readable: refusing to install. $again"
+  if ! openssl pkeyutl -verify -rawin -pubin -inkey "$work/key.pem" -in "$work/message" -sigfile "$work/signature" >"$work/verify" 2>&1; then
+    grep -q 'Signature Verification Failure' "$work/verify" \
+      || die "openssl could not check the signature of $tag's SHA256SUMS: refusing to install. It said: $(sed -n 1,3p "$work/verify")"
+    die "the signature of $tag's SHA256SUMS does not verify: the release's files are not what Fugue signed. Refusing to install. $again"
+  fi
   say "signature of $tag verified"
+elif ((can_verify)) && ! older "$tag" v0.1.0-test10; then
+  die "release $tag has no signature, and every release since v0.1.0-test10 is signed: refusing to install. If it came out in the last minutes, try again later"
 elif ((! allow_unsigned)); then
   die "release $tag has no signature (releases before v0.1.0-test10 have none): pass --allow-unsigned to rely on the checksums alone"
 else
@@ -232,6 +256,9 @@ if [[ -n $tarball_url ]]; then
   tarball_sum="$(sum_of "$tarball_file")"
   [[ -n $tarball_sum ]] || die "$tarball_file is not in SHA256SUMS"
   helper_marker="$helper_dir/.installed-$tarball"
+  if [[ -z $want && -f $helper_marker && -x $helper_dir/fugue-helper-$tarball ]] && older "$tag" "$(cut -d' ' -f1 "$helper_marker")"; then
+    die "the $tarball helper in $helper_dir is $(cut -d' ' -f1 "$helper_marker")'s, newer than $tag, the newest release to be had: not going back (--version $tag does)"
+  fi
   if [[ -f $helper_marker && -x $helper_dir/fugue-helper-$tarball && $(cat "$helper_marker") == "$tag $tarball_sum" ]]; then
     say "the $tarball helper in $helper_dir is $tag's: nothing to do for it"
   else

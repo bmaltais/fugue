@@ -44,7 +44,7 @@ host's driver, so none is bundled.
 | Video decoding (Qt Multimedia) | `libva2 libva-drm2 libva-x11-2` | `libva` |
 | Wayland client | `libwayland-client0 libwayland-cursor0 libwayland-egl1` | `libwayland-client libwayland-cursor libwayland-egl` |
 | Fonts, keyboard, D-Bus, glib | `libfontconfig1 fonts-dejavu-core libxkbcommon0 libdbus-1-3 libglib2.0-0` | `fontconfig dejavu-sans-fonts libxkbcommon dbus-libs glib2` |
-| OpenSSL 3 or 4 (Qt's TLS only, loaded at run time; Fugue starts without it) | `openssl` (it brings `libssl3`, `libssl3t64` on 24.04) | `openssl-libs` |
+| OpenSSL 3 or 4 (Qt's TLS only, loaded at run time; Fugue starts without it), and the `openssl` command for `install.sh` | `openssl` (it brings `libssl3`, `libssl3t64` on 24.04) | `openssl-libs openssl` |
 
 Wayland and X11 both work (Qt picks Wayland when `WAYLAND_DISPLAY` is set); the X11 libraries (xcb and friends) are
 bundled or already on any X11 desktop. `uv` is needed for packs that use it, as with the packaged build. Packs also need
