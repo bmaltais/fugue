@@ -383,6 +383,45 @@ private slots:
         QCOMPARE(selection.valueAt(40, 40), 0);
         QCOMPARE(selection.valueAt(120, 40), 255);
     }
+
+    // A selection that is a rectangle (#238): Select > Modify, Transform, a lasso and a stroke begin from it, each as ONE step that Undo takes
+    // back to the rectangle; a Modify that changes nothing is no step.
+    void aRectangleIsTheStartOfTheSelectionInOneStep_data() {
+        QTest::addColumn<QString>("how");
+        for (const char *how : {"grow", "transform", "lasso", "stroke"})
+            QTest::newRow(how) << how;
+    }
+    void aRectangleIsTheStartOfTheSelectionInOneStep() {
+        QFETCH(QString, how);
+        MaskLayer layer;
+        layer.setImageSize(QSize(128, 128));
+        layer.setRectangle(QRectF(40, 40, 20, 20));
+        QSignalSpy returned(&layer, &MaskLayer::rectangleReturned);
+        if (how == "grow")
+            QVERIFY(layer.modify("grow", 4));
+        else if (how == "transform")
+            QVERIFY(layer.transformBy(2, 0, 1, 1, 0));
+        else if (how == "lasso")
+            QVERIFY(layer.selectPolygon({QPointF(60, 40), QPointF(90, 40), QPointF(90, 60), QPointF(60, 60)}, "add"));
+        else {
+            layer.beginStroke(false, 10, 1, 100, 100);
+            layer.endStroke();
+        }
+        QCOMPARE(layer.valueAt(50, 50), 255);
+        layer.undo();
+        QVERIFY(layer.isEmpty());
+        QCOMPARE(returned.size(), 1);
+        QCOMPARE(returned.first().at(0).toRectF(), QRectF(40, 40, 20, 20));
+        QVERIFY(!layer.canUndo());
+        QVERIFY(!layer.modify("grow", 0)); // nothing to do: no step, the rectangle stays
+        QVERIFY(!layer.canUndo());
+        layer.redo();
+        QCOMPARE(layer.valueAt(50, 50), 255);
+        // With something painted the rectangle has no part in it.
+        layer.modify("feather", 2);
+        layer.undo();
+        QCOMPARE(returned.size(), 1);
+    }
 };
 
 QTEST_MAIN(TestCanvasMaskBrush)

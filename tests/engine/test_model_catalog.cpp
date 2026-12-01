@@ -182,6 +182,18 @@ private slots:
         QVERIFY(!withoutPacks.find("only")); // no pack paths: none read
     }
 
+    // A pack adds models; it never says something else of one of Fugue's own (another licence under its id).
+    void aPacksCatalogDoesNotReplaceOneOfFuguesOwn() {
+        QTemporaryDir packs, user;
+        QJsonObject taken = entry("realesrgan-x4plus", "RealESRGAN_x4plus.pth");
+        taken.insert("license", "Anything goes");
+        writeFile(packs.filePath("io.example.tools/catalog/models.json"), catalogOf({taken, entry("only", "o.onnx")}));
+        const ModelCatalog catalog = ModelCatalog::load(user.path(), {packs.path()});
+        QVERIFY(catalog.find("only"));
+        QVERIFY(catalog.find("realesrgan-x4plus")->license != "Anything goes");
+        QCOMPARE(catalog.problems().size(), 1);
+    }
+
     void theExamplePacksCatalogsAreValidAndNameTheirLicences() {
         QTemporaryDir empty;
         const ModelCatalog catalog = ModelCatalog::load(empty.path(), {(fugueSourceDir() + QStringLiteral("/examples/packs"))});

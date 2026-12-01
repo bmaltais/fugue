@@ -1,6 +1,7 @@
 #include "mask_paint.h"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 #include "engine/vips.h"
@@ -80,8 +81,19 @@ IRect MaskPaint::tileRect(int index) const {
 }
 
 void MaskPaint::beginStep() {
-    m_pending.tiles.clear();
+    m_pending = Step();
     m_stepOpen = true;
+    const IRect from = std::exchange(m_from, IRect());
+    const int left = std::clamp(from.x, 0, m_width), right = std::clamp(from.x + from.width, 0, m_width);
+    const int top = std::clamp(from.y, 0, m_height), bottom = std::clamp(from.y + from.height, 0, m_height);
+    if (m_channels != 1 || left >= right || top >= bottom)
+        return;
+    m_pending.from = from;
+    const IRect area{left, top, right - left, bottom - top};
+    touch(area);
+    for (int y = top; y < bottom; ++y)
+        std::fill_n(m_pixels.begin() + std::ptrdiff_t(offset(left, y)), right - left, uint8_t(255));
+    note(area);
 }
 
 // Keeps the tiles `area` touches as they are now, once each per step.
@@ -126,7 +138,7 @@ void MaskPaint::commitStep() {
                               m_pixels.begin() + offset(r.x, r.y + row));
         it = same ? m_pending.tiles.erase(it) : std::next(it);
     }
-    if (m_pending.tiles.empty())
+    if (m_pending.tiles.empty() && m_pending.from.empty())
         return;
     forgetRedo();
     ++m_revision;

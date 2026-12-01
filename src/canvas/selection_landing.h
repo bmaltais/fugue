@@ -14,14 +14,16 @@
 //   an older revision is shown, or Compare is on                             refused, in words
 //   the latest version is another, of the same size                          lands, with a notice
 //   the canvas has another size                                              refused, in words
-//   the selection was changed since: Replace                                 refused, in words (what the person did stays)
+//   the selection was changed since: Replace                                 refused, in words (the newer edit wins and stays)
 //                                    Add, Subtract, Intersect                lands on the selection as it is now
 //   the stored selection cannot be read, or is of another size               refused, in words
 //   Subtract or Intersect with nothing selected                              refused, in words
 //   otherwise                                                                lands
 //
-// A landing is one undo step of the selection: Ctrl+Z gives back the area that was there. A selection that is a rectangle (`rectangle`: the
-// free one, or the Region node's) is painted into the selection first, as Select > Modify does, so that it is what the step goes back to.
+// What the view does itself is no edit: another canvas shown and this one again, or a picture read again, empties the selection, and an
+// empty one (or the rectangle that was there) is nobody's newer work, so Replace lands.
+// A landing is one undo step of the selection: Ctrl+Z gives back the area that was there, the rectangle itself when it was one
+// (MaskLayer::rectangle).
 // A cancelled or failed run lands nothing. A later request takes the place of an earlier one, which then says nothing.
 
 #include <QObject>
@@ -45,8 +47,6 @@ class SelectionLanding : public QObject {
     Q_PROPERTY(fugue::CanvasActions *actions READ actions WRITE setActions NOTIFY partsChanged FINAL)
     Q_PROPERTY(fugue::CanvasViewModel *view READ view WRITE setView NOTIFY partsChanged FINAL)
     Q_PROPERTY(fugue::MaskLayer *selection READ selection WRITE setSelection NOTIFY partsChanged FINAL)
-    // The selection when nothing is painted: a rectangle in canvas pixels, empty for none.
-    Q_PROPERTY(QRectF rectangle READ rectangle WRITE setRectangle NOTIFY stateChanged FINAL)
     Q_PROPERTY(bool comparing READ comparing WRITE setComparing NOTIFY stateChanged FINAL)
     // Something a landing must not come into is going: a stroke, a drag, a text edit.
     Q_PROPERTY(bool busy READ busy WRITE setBusy NOTIFY stateChanged FINAL)
@@ -62,8 +62,6 @@ public:
     void setView(CanvasViewModel *view);
     MaskLayer *selection() const { return m_selection; }
     void setSelection(MaskLayer *selection);
-    QRectF rectangle() const { return m_rectangle; }
-    void setRectangle(const QRectF &rectangle);
     bool comparing() const { return m_comparing; }
     void setComparing(bool on);
     bool busy() const { return m_busy; }
@@ -89,6 +87,8 @@ private:
         QString run, canvas, revision, store, mode, hash; // `hash`: the result, empty until the run ends ok
         QSize size;
         quint64 edits = 0;
+        QRectF rectangle;
+        bool viewReset = false; // the view emptied the selection since
     };
 
     void onMade(const QString &run, const QString &canvas, const QString &hash);
@@ -98,12 +98,13 @@ private:
     void refuse(const QString &words);
     void setWaiting(bool on);
     void selectionEdited();
+    void viewReset();
+    bool editedSince() const;
     QString storeRoot() const;
 
     QPointer<CanvasActions> m_actions;
     QPointer<CanvasViewModel> m_view;
     QPointer<MaskLayer> m_selection;
-    QRectF m_rectangle;
     bool m_comparing = false;
     bool m_busy = false;
     bool m_waiting = false;

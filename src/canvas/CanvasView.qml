@@ -367,15 +367,17 @@ Item {
     // Select subject… and Select by words… (#238): the select action of that name, in the task bar, which says and offers what is missing.
     function selectWith(action) {
         selectionWords = ""
-        if (!taskBar.startSelect(action))
-            selectionSays(qsTr("Selecting needs a template this Fugue does not have yet. New templates arrive on their own while Get new templates is on (Settings > General)."), true)
+        const why = taskBar.startSelect(action, action === "select-words")
+        if (why !== "")
+            selectionSays(why, true)
     }
     // A select action's result in words: why it was not put in (`refused`), or what to know about it.
     property string selectionWords: ""
     property bool selectionRefused: false
     function selectionSays(words, refused) {
         selectionRefused = refused
-        selectionWords = words
+        selectionWords = words.length > 300 ? words.slice(0, 299) + "…" : words // a file's own words are in some
+        selectionTimer.restart() // every notice has its time, also one that comes over another
     }
     // What a result must wait for: a stroke, a lasso or another drag, Free Transform, a question about the selection, a text field of this
     // view being edited (not the task bar's: it is where the words come from).
@@ -425,33 +427,23 @@ Item {
         }
     }
     // ---- Select > Modify and Transform selection (#251) ----
-    // The painted selection is the one the operations work on. A rectangle (the free one, or the Region node's) is painted into
-    // it first, and the free rectangle goes (the Region node's area stays: Deselect clears it). The result is shown as the
-    // Quick Mask (the tint); the ants show it otherwise. Each is one step of the selection's own undo (Ctrl+Z).
+    // The painted selection is the one the operations work on. A rectangle (the free one, or the Region node's) is where they begin while
+    // nothing is painted (MaskLayer.rectangle), and the free rectangle goes (the Region node's area stays: Deselect clears it). The result is
+    // shown as the Quick Mask (the tint); the ants show it otherwise. Each is one step of the selection's own undo (Ctrl+Z), a rectangle included.
     readonly property bool canModifySelection: canvasData.canvasId !== "" && pictureView.visible && (maskSelected || rectSelected)
-    function selectionToMask() {
-        if (maskSelected)
-            return true
-        const r = regionValid ? canvasData.region : freeRect
-        if (!rectSelected || !r || r.width <= 0 || r.height <= 0)
-            return false
-        selectionLayer.fillRect(r.x, r.y, r.width, r.height, false)
-        if (hasFreeRect)
-            freeRect = noRect
-        return true
-    }
     function modifySelection(kind, amount) {
         const op = {expand: "grow", contract: "shrink", feather: "feather", border: "border", smooth: "smooth"}[kind]
-        if (!op || !selectionToMask())
-            return
-        selectionLayer.modify(op, amount)
-        selectionLast = true
+        if (op && selectionLayer.modify(op, amount))
+            selectionMade()
+    }
+    // The painted selection was changed by one step: the free rectangle it may have begun from is in it now (Undo gives it back).
+    function selectionMade() {
+        freeRect = noRect
+        selectionLast = true // Ctrl+Z takes it back
     }
     function transformSelection(dx, dy, scaleX, scaleY, degrees) {
-        if (!selectionToMask())
-            return
-        selectionLayer.transformBy(dx, dy, scaleX, scaleY, degrees)
-        selectionLast = true
+        if (selectionLayer.transformBy(dx, dy, scaleX, scaleY, degrees))
+            selectionMade()
     }
     function selectAll() {
         const w = canvasData.pictureSize.width, h = canvasData.pictureSize.height
@@ -714,15 +706,13 @@ Item {
         actions: App.canvasActions
         view: canvasData
         selection: selectionLayer
-        rectangle: root.rectSelected ? Qt.rect(root.shownRegion.x, root.shownRegion.y, root.shownRegion.width, root.shownRegion.height) : Qt.rect(0, 0, 0, 0)
         comparing: root.compareOn
         busy: root.gesturing
         onLanded: changed => {
             if (!changed)
                 return
-            root.freeRect = root.noRect
             root.selectionProblem = ""
-            root.selectionLast = true // Ctrl+Z gives back the area that was there
+            root.selectionMade() // Ctrl+Z gives back the area that was there
         }
         onSaid: (words, refused) => root.selectionSays(words, refused)
     }
@@ -1650,6 +1640,10 @@ Item {
             zoom: pictureView.imageScale
             tint: root.selectionTint
             brushOpacity: root.brushOpacity
+            // The rectangle is the selection while nothing is painted, and the start of what is (#313); Undo gives it back.
+            rectangle: root.rectSelected ? Qt.rect(root.shownRegion.x, root.shownRegion.y, root.shownRegion.width, root.shownRegion.height) : Qt.rect(0, 0, 0, 0)
+            onRectangleReturned: r => { if (!root.regionValid) root.freeRect = ({x: r.x, y: r.y, width: r.width, height: r.height}) }
+            onRectangleTaken: root.freeRect = root.noRect
         }
     }
     // A canvas action's live step frame, inside its selection: above the picture, under the region frame and the shimmer.
@@ -1906,11 +1900,7 @@ Item {
         spaceHeld: root.panKey
         flipErase: root.paintsMask
         prefix: "canvasViewBrush"
-        onPressedAt: {
-            pictureView.forceActiveFocus()
-            if (root.selectionPainted && root.brushing)
-                root.selectionToMask() // a rectangle is the start of the painted selection (#313)
-        }
+        onPressedAt: pictureView.forceActiveFocus()
         onResize: (size, hardness) => { root.brushSize = size; root.brushHardness = hardness }
         onPainted: {
             root.selectionProblem = ""
@@ -2061,15 +2051,19 @@ Item {
         anchors.top: pictureView.top
         anchors.margins: 2 * root.u + (root.showRulers && root.overlaysShown ? root.rulerSize : 0)
         anchors.topMargin: 8 * root.u + (root.showRulers && root.overlaysShown ? root.rulerSize : 0) // under the picture's own label
-        visible: root.selectionWords !== "" && pictureView.visible
+        // A result that waits says so, until it goes in.
+        readonly property bool waits: root.selectionWords === "" && landing.waiting
+        visible: (root.selectionWords !== "" || waits) && pictureView.visible
         look: root.look
-        tone: root.selectionRefused ? "attention" : "neutral"
-        title: root.selectionWords
+        tone: root.selectionRefused && !waits ? "attention" : "neutral"
+        title: waits ? qsTr("The selection is ready. It goes in when you finish.") : root.selectionWords
+        dismissible: !waits
         titleName: "canvasViewSelectionNoticeText"
         dismissTip: qsTr("Close")
         onDismissed: root.selectionWords = ""
         Timer {
-            running: selectionNotice.visible
+            id: selectionTimer
+            objectName: "canvasViewSelectionNoticeTimer"
             interval: 15000
             onTriggered: root.selectionWords = ""
         }

@@ -199,7 +199,7 @@ dialog and a Canvas area).
 
 With no selection, an action that needs one shows "Select an area first" in place of the prompt. The menu lists the
 actions that can run, with Remove background and Upscale first, as Photoshop offers Select subject and Remove
-background when nothing is selected [U]. Below 480 px of bar the action menu and Advanced fold to their glyphs (360 px until 2026-11-30: Live and ⋯ were then cut off).
+background when nothing is selected [U]. Below 480 px of bar the action menu and Advanced fold to their glyphs (360 px until 2026-11-30: Live and ⋯ were then cut off); below 360 px the field has a row of its own and Advanced and Live are in ⋯.
 
 **Advanced state.** A popover from ⋯ or a chevron, hung from the bar. It holds:
 - the action's Advanced inputs (1.4);

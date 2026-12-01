@@ -733,6 +733,19 @@ bool CanvasActions::installPack(const QString &action) {
     return false;
 }
 
+QString CanvasActions::whyNotSelect(const QString &id, bool words) const {
+    const Entry *chosen = entry(id);
+    if (!chosen)
+        return tr("Selecting needs a template this Fugue does not have yet. New templates arrive on their own while Get new templates is on (Settings > General).");
+    if (!chosen->broken.isEmpty() || !chosen->action)
+        return chosen->broken;
+    if (!chosen->graph.makesSelection())
+        return tr("The action “%1” of your library makes a picture, not a selection, so it was not run. Give its template another name.").arg(id);
+    if (words && !chosen->action->input(QStringLiteral("prompt")))
+        return tr("The action “%1” of your library takes no words. Give its template another name.").arg(id);
+    return {};
+}
+
 QString CanvasActions::downloadLicense(const QString &action) const {
     const Entry *chosen = entry(action);
     if (!chosen || !m_workflows)

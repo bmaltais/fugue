@@ -193,6 +193,10 @@ public:
     Q_INVOKABLE void download(const QString &action);
     // The licences of what download() would fetch, as the model catalogs state them ("Apache-2.0, credit the author"); "" when none does.
     Q_INVOKABLE QString downloadLicense(const QString &action) const;
+    // Why the Select menu cannot run the action `id` (Select subject…, Select by words… with `words`), in words; "" when it may. The action
+    // the library gives that id is taken, the person's own first, as everywhere; but only one that makes a selection (an action that makes a
+    // picture never starts from a menu row that says Select) and, for words, one with a prompt. A broken one says what is wrong with it.
+    Q_INVOKABLE QString whyNotSelect(const QString &id, bool words) const;
     // Asks the window to install the pack the action needs (its template carries it, or says where it is): Settings > Packs shows what it
     // is and asks before it installs and before it is trusted (6.6, 6.7). False when nothing says where to get it. Nothing is fetched here.
     Q_INVOKABLE bool installPack(const QString &action);

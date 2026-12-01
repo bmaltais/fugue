@@ -47,6 +47,9 @@ class MaskLayer : public QQuickItem {
     // shape and whole-mask operation, so a selection changed meanwhile is followed; a feathered edge lets part of a stroke through.
     Q_PROPERTY(fugue::MaskLayer *clipTo READ clipTo WRITE setClipTo NOTIFY clipChanged FINAL)
     Q_PROPERTY(QRectF clipRect READ clipRect WRITE setClipRect NOTIFY clipChanged FINAL)
+    // A selection that is a rectangle (picture pixels; empty: none), while nothing is painted: what a stroke, a lasso, combine, modify and
+    // transformBy then work on. Their step is one step and goes back to it: rectangleReturned() says so on undo, rectangleTaken() on redo.
+    Q_PROPERTY(QRectF rectangle READ rectangle WRITE setRectangle NOTIFY rectangleChanged FINAL)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged FINAL)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged FINAL)
     // Nothing painted: every pixel is 0.
@@ -81,6 +84,10 @@ public:
     void setClipTo(MaskLayer *selection);
     QRectF clipRect() const { return m_clipRect; }
     void setClipRect(const QRectF &rect);
+    QRectF rectangle() const { return m_rectangle; }
+    void setRectangle(const QRectF &rectangle);
+    // What is selected: the mask, or the rectangle painted while the mask is empty.
+    mask::MaskPaint area() const;
     // The mask itself, for a caller that stores it (the Canvas view's layer mask and selection, #230), and a mask to start
     // from: its size becomes the layer's, and the history starts here (as loadMask).
     const mask::MaskPaint &paint() const { return *m_paint; }
@@ -145,6 +152,9 @@ signals:
     void folderChanged();
     void clipChanged();
     void strokingChanged();
+    void rectangleChanged();
+    void rectangleReturned(const QRectF &rectangle);
+    void rectangleTaken();
     // The mask changed (a stroke dab, a step, an undo): the editor's readout and tests follow it.
     void edited();
 
@@ -155,6 +165,8 @@ protected:
 private:
     void changed(bool history);
     void markAllDirty();
+    mask::IRect startRectangle() const; // the rectangle the next step begins from: `rectangle` while the mask is empty, else none
+    bool assignFromArea(const std::vector<uint8_t> &next); // one step, from the rectangle when that is the selection
     void applyClip(); // the paint's clip from clipTo / clipRect, as they are now
 
     std::unique_ptr<mask::MaskPaint> m_paint;
@@ -168,6 +180,7 @@ private:
     qreal m_brushOpacity = 1;
     QPointer<MaskLayer> m_clipTo;
     QRectF m_clipRect;
+    QRectF m_rectangle;
     QString m_folder;
     QString m_error;
     CellGrid m_cells;

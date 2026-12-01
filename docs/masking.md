@@ -284,7 +284,7 @@ finished first. If things changed while the run went:
 | Since you asked | What happens |
 | --- | --- |
 | A new layer came, the size is the same | It is put in, and a notice says the canvas changed |
-| You changed the selection | Add, Subtract and Intersect use it as it is now; New leaves it alone and says so |
+| You changed the selection | Add, Subtract and Intersect use it as it is now; New keeps yours and says so |
 | The canvas changed size, or you look at an older version or Compare | It is not put in, and a notice says why |
 | You closed the view or look at another canvas | Nothing |
 

@@ -159,16 +159,33 @@ private slots:
     // A selection that is a rectangle is what the step goes back to, and what the other modes work on.
     void aRectangleIsTheSelectionBefore() {
         View v(m_rig->actions.get(), m_canvas);
-        v.landing.setRectangle(QRectF(0, 0, 40, kSide));
+        v.selection.setRectangle(QRectF(0, 0, 40, kSide));
+        QSignalSpy returned(&v.selection, &MaskLayer::rectangleReturned), taken(&v.selection, &MaskLayer::rectangleTaken);
         v.landing.expect("run", "subtract");
         made(columns(20, 60));
         QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), (QList<int>{255, 0, 0}));
+        v.selection.setRectangle({}); // the view's: it is in the painted selection now
         v.selection.undo();
-        QCOMPARE((QList<int>{v.at(10), v.at(30), v.at(50)}), (QList<int>{255, 255, 0}));
+        QVERIFY(v.selection.isEmpty()); // one step, and the rectangle itself comes back
+        QCOMPARE(returned.size(), 1);
+        QCOMPARE(returned.first().at(0).toRectF(), QRectF(0, 0, 40, kSide));
+        QVERIFY(!v.selection.canUndo());
+        v.selection.redo();
+        QCOMPARE(taken.size(), 1);
+        QCOMPARE(v.at(10), 255);
+        // Nothing left of a rectangle is a step too.
+        v.selection.reset();
+        v.selection.setRectangle(QRectF(30, 0, 10, kSide));
+        v.landing.expect("run", "subtract");
+        made(columns(20, 60));
+        QVERIFY(v.selection.isEmpty());
+        v.selection.undo();
+        QCOMPARE(returned.last().at(0).toRectF(), QRectF(30, 0, 10, kSide));
         // A rectangle drawn since is an edit: Replace refuses.
+        v.said.clear();
         v.selection.reset();
         v.landing.expect("run", "replace");
-        v.landing.setRectangle(QRectF(50, 0, 10, kSide));
+        v.selection.setRectangle(QRectF(50, 0, 10, kSide));
         made(columns(20, 60));
         QCOMPARE(v.refused.size(), 1);
         QVERIFY(v.selection.isEmpty());
@@ -300,7 +317,7 @@ private slots:
         paintColumns(v, 0, 5);
         v.landing.setBusy(false);
         QTRY_COMPARE(v.refused.size(), 1);
-        QVERIFY(v.refused.last().contains("you changed the selection"));
+        QVERIFY(v.refused.last().contains("yours was kept"));
         // It moved to another canvas during it: nothing.
         v.landing.expect("run", "add");
         v.landing.setBusy(true);
@@ -338,17 +355,52 @@ private slots:
         QVERIFY(v.refused.isEmpty());
     }
 
-    // An edit that comes while the run goes, then is looked at from another canvas and back: an empty selection reset is no edit.
+    // Another canvas looked at and this one again: the view empties the selection, which is nobody's edit, whatever was selected. What the
+    // person makes after that is.
+    void lookingAtAnotherCanvasAndBackIsNoEdit_data() {
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<QString>("after");
+        QTest::addColumn<bool>("lands");
+        QTest::newRow("nothing") << "" << "" << true;
+        QTest::newRow("painted") << "paint" << "" << true;
+        QTest::newRow("a rectangle") << "rectangle" << "" << true;
+        QTest::newRow("a Region's rectangle, back too") << "rectangle" << "same rectangle" << true;
+        QTest::newRow("painted after") << "paint" << "paint" << false;
+        QTest::newRow("a rectangle after") << "" << "rectangle" << false;
+    }
     void lookingAtAnotherCanvasAndBackIsNoEdit() {
+        QFETCH(QString, before);
+        QFETCH(QString, after);
+        QFETCH(bool, lands);
         View v(m_rig->actions.get(), m_canvas);
+        connect(&v.data, &CanvasViewModel::canvasChanged, &v.selection, [&] { // as the view does
+            v.selection.setRectangle({});
+            v.selection.reset();
+        });
+        const auto select = [&](const QString &how, int from) {
+            if (how == "paint")
+                paintColumns(v, from, from + 10);
+            else if (!how.isEmpty())
+                v.selection.setRectangle(QRectF(how == "same rectangle" ? 0 : from, 0, 10, kSide));
+        };
+        select(before, 0);
         v.landing.expect("run", "replace");
         v.data.setCanvasId({});
-        v.selection.reset();
         v.data.setCanvasId(m_canvas);
-        v.selection.reset();
+        select(after, 70);
         made(columns(20, 60));
-        QCOMPARE(v.landed, 1);
-        QVERIFY(v.refused.isEmpty());
+        QCOMPARE(v.landed, lands ? 1 : 0);
+        QCOMPARE(v.refused.size(), lands ? 0 : 1);
+    }
+
+    // A selection taken away by the person is an edit, though nothing is left of it.
+    void aDeselectSinceIsAnEdit() {
+        View v(m_rig->actions.get(), m_canvas);
+        paintColumns(v, 0, 10);
+        v.landing.expect("run", "replace");
+        v.selection.clear();
+        made(columns(20, 60));
+        QCOMPARE(v.refused.size(), 1);
     }
 };
 

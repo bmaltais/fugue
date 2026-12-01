@@ -370,8 +370,11 @@ private slots:
         QCOMPARE(head(), m_head); // no layer, no revision
         QMetaObject::invokeMethod(view(r.app), "refresh"); // the store read again is no change: Ctrl+Z is still the selection's
         QTest::keyClick(r.app.window, Qt::Key_Z, Qt::ControlModifier);
-        QTRY_COMPARE(selectionOf(r.app)->valueAt(20, 20), 0);
-        QCOMPARE(selectionOf(r.app)->valueAt(200, 160), 255); // the area drawn before
+        QTRY_VERIFY(selectionOf(r.app)->isEmpty());
+        QVERIFY(view(r.app)->property("hasFreeRect").toBool()); // the rectangle drawn before, itself
+        QTest::keyClick(r.app.window, Qt::Key_Z, Qt::ControlModifier); // a second one takes nothing more of it
+        QTest::qWait(20);
+        QVERIFY(view(r.app)->property("hasFreeRect").toBool());
         QCOMPARE(head(), m_head);
         // By words.
         QVERIFY(!find(r.app.window, "canvasTaskSelectRow"));
@@ -397,9 +400,110 @@ private slots:
             QCOMPARE(f.submitted(f.jobs().at(1)).params.value("prompt").toString(), QStringLiteral("bevx q"));
             f.finish(f.jobs().at(1), {{"image.png", leftHalf()}});
         });
-        QTRY_COMPARE(selectionOf(r.app)->valueAt(200, 160), 0); // taken from the area (160 to 260)
-        QCOMPARE(selectionOf(r.app)->valueAt(258, 160), 255);
+        QTRY_COMPARE(selectionOf(r.app)->valueAt(258, 160), 255); // taken from the area (160 to 260)
+        QCOMPARE(selectionOf(r.app)->valueAt(200, 160), 0);
         QCOMPARE(textOf(r.app.window, "canvasTaskAction"), QStringLiteral("Select by words"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // What the Select menu cannot run it says: an action of a library that has the name and makes a picture never starts (with whatever
+    // prompt is in the field), a broken one says why, none says where templates come from. A notice over another has its own time.
+    void theSelectMenuSaysWhatItCannotRun() {
+        Rig r;
+        r.addTemplate("select-subject", kTestFill);
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app);
+        QTRY_VERIFY(taskBar(r.app));
+        chooseAction(r.app, indexOf(r, "test-fill"));
+        typePrompt(r.app, "a red umbrella");
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_VERIFY(textOf(r.app.window, "canvasViewSelectionNoticeText").contains("makes a picture"));
+        QVERIFY(!r.actions->busy());
+        QCOMPARE(r.jobs().size(), 0);
+        QCOMPARE(textOf(r.app.window, "canvasTaskAction"), QStringLiteral("Test fill"));
+        r.addTemplate("select-subject", QByteArray(kSelectAction).replace(R"("format": 1)", R"("format": 9)"));
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_COMPARE(textOf(r.app.window, "canvasViewSelectionNoticeText"), QStringLiteral("Needs a newer Fugue."));
+        viaMenu(r.app, "Select", "canvas-view.select-words");
+        QTRY_VERIFY(textOf(r.app.window, "canvasViewSelectionNoticeText").contains("does not have yet"));
+        QObject *timer = r.app.window->findChild<QObject *>("canvasViewSelectionNoticeTimer");
+        QVERIFY(timer);
+        const auto say = [&](const char *words) {
+            QMetaObject::invokeMethod(view(r.app), "selectionSays", Q_ARG(QVariant, words), Q_ARG(QVariant, true));
+        };
+        timer->setProperty("interval", 1000);
+        say("one");
+        QTest::qWait(700);
+        say("two");
+        QTest::qWait(500);
+        QCOMPARE(textOf(r.app.window, "canvasViewSelectionNoticeText"), QStringLiteral("two"));
+        QTRY_VERIFY(!find(r.app.window, "canvasViewSelectionNotice"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A result that comes while a rectangle is dragged says that it waits; the rectangle drawn then is the newer one and stays, and the words
+    // say so.
+    void aResultWaitsForADragAndSaysSo() {
+        Rig r;
+        r.addTemplate("select-subject", selectByModel("Select subject", false));
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        viaMenu(r.app, "Select", "canvas-view.select-subject");
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QQuickItem *picture = find(r.app.window, "canvasViewViewer");
+        const QPoint from = picture->mapToScene(QPointF(picture->width() / 3, picture->height() / 3)).toPoint();
+        QTest::mouseMove(r.app.window, from);
+        QTest::mousePress(r.app.window, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 4; ++i)
+            QTest::mouseMove(r.app.window, from + QPoint(10, 10) * i);
+        QTRY_VERIFY(view(r.app)->property("gesturing").toBool());
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+        QTRY_VERIFY(!r.actions->busy());
+        QTRY_VERIFY(textOf(r.app.window, "canvasViewSelectionNoticeText").startsWith("The selection is ready"));
+        QVERIFY(selectionOf(r.app)->isEmpty());
+        QTest::mouseRelease(r.app.window, Qt::LeftButton, {}, from + QPoint(40, 40));
+        QTRY_VERIFY(textOf(r.app.window, "canvasViewSelectionNoticeText").contains("yours was kept"));
+        QVERIFY(view(r.app)->property("hasFreeRect").toBool());
+        QVERIFY(selectionOf(r.app)->isEmpty());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Select by words from a Canvas area's header: the words go to the field, Enter runs, the result lands in that area's view. And the bar
+    // keeps every control inside itself however narrow the area is.
+    void selectByWordsWorksFromAnAreasHeaderAndTheBarFitsANarrowOne() {
+        Rig r;
+        r.addTemplate("select-words", selectByModel("Select by words", true));
+        QVERIFY(r.app.open());
+        QVERIFY(r.app.commands.trigger("area.split-row"));
+        QTRY_VERIFY(find(r.app.window, "canvasArea"));
+        QTRY_VERIFY(find(r.app.window, "canvasLayer-0"));
+        r.app.window->resize(1400, 800); // the header's titles, not its one Menu button
+        click(r.app, "canvasHeaderMenuTitle-Select");
+        click(r.app, "menuItem-canvas-view.select-words");
+        QTRY_VERIFY(find(r.app.window, "canvasTaskPrompt") && find(r.app.window, "canvasTaskPrompt")->hasActiveFocus());
+        typeInto(r.app.window, "mug");
+        QTest::keyClick(r.app.window, Qt::Key_Return);
+        QTRY_COMPARE(r.jobs().size(), 1);
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
+        QQuickItem *selection = find(r.app.window, "canvasArea")->findChild<QQuickItem *>("canvasViewSelection");
+        QVERIFY(selection);
+        QTRY_COMPARE(qobject_cast<MaskLayer *>(selection)->valueAt(20, 20), 255);
+        QCOMPARE(r.actions->error(), QString());
+        r.app.window->resize(960, 708); // the picture is too narrow for the bar: it docks across the area
+        QTRY_VERIFY(taskBar(r.app)->property("docked").toBool());
+        QQuickItem *box = find(r.app.window, "canvasTaskBox");
+        for (const int width : {500, 400, 380, 330, 250}) {
+            taskBar(r.app)->setProperty("roomWidth", width);
+            QTRY_COMPARE(box->width(), width - 8 * taskBar(r.app)->property("u").toReal());
+            for (const char *name : {"canvasTaskAction", "canvasTaskPrompt", "canvasTaskGenerate", "canvasTaskMore", "canvasTaskSelectMode-replace", "canvasTaskSelectMode-intersect"}) {
+                QQuickItem *item = nullptr;
+                QTRY_VERIFY2((item = find(r.app.window, name)), name);
+                QTRY_VERIFY2(item->mapToItem(box, QPointF(0, 0)).x() >= 0 && item->mapToItem(box, QPointF(item->width(), 0)).x() <= box->width(),
+                             qPrintable(QStringLiteral("%1 at %2: to %3 of %4").arg(name).arg(width).arg(item->mapToItem(box, QPointF(item->width(), 0)).x()).arg(box->width())));
+            }
+            QTRY_VERIFY(find(r.app.window, "canvasTaskPrompt")->width() >= 80); // room for words
+        }
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
@@ -598,6 +702,10 @@ private slots:
                 QTRY_VERIFY(taskBar(r.app));
                 taskBar(r.app)->setProperty("chosen", "select-words");
                 save(r.app, "area");
+                for (const int width : {330, 250}) {
+                    taskBar(r.app)->setProperty("roomWidth", width);
+                    save(r.app, QStringLiteral("area-%1").arg(width));
+                }
                 continue;
             }
             openDialog(r.app);
@@ -620,7 +728,7 @@ private slots:
             QTRY_VERIFY(!selectionOf(r.app)->isEmpty());
             save(r.app, "ants");
             QMetaObject::invokeMethod(view(r.app), "selectionSays",
-                                      Q_ARG(QVariant, "The selection was not put in: you changed the selection meanwhile. Run it again to replace it."), Q_ARG(QVariant, true));
+                                      Q_ARG(QVariant, "You changed the selection since, so yours was kept. Run it again to replace it."), Q_ARG(QVariant, true));
             save(r.app, "refused");
         }
     }

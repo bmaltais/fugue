@@ -175,14 +175,28 @@ QList<MissingModel> uncoveredModels(const QList<MissingModel> &absent, const Mod
     return out;
 }
 
-// The catalog's entry for a model handle (by its file name or its hash); null when the catalogs do not list it.
-const CatalogModel *catalogued(const QJsonObject &handle, const ModelCatalog &catalog) {
+// The catalogs' entries for a model handle: those of its hash. A name says nothing of what a file is (an untrusted pack's catalog can list
+// any), so a handle with a hash is never matched by it; one with none (nothing to check) is, by a name Fugue's first catalog has.
+QList<const CatalogModel *> catalogued(const QJsonObject &handle, const ModelCatalog &catalog) {
     const QString name = handle.value(QStringLiteral("name")).toString();
     const QString hash = handle.value(QStringLiteral("hash")).toString().section(QLatin1Char(':'), -1);
+    QList<const CatalogModel *> found;
     for (const CatalogModel &entry : catalog.all())
-        if (entry.file == name || (!hash.isEmpty() && entry.sha256 == hash))
-            return &entry;
-    return nullptr;
+        if (hash.isEmpty() ? entry.file == name && !name.isEmpty() && found.isEmpty() : entry.sha256 == hash)
+            found << &entry;
+    return found;
+}
+
+// What the catalogs say of a model's licence, each thing once: two that disagree are both shown, so one cannot hide the other. A catalog may
+// be a pack's: shown on one line, at most 60 characters each. With no entry it is said to be not stated.
+QStringList licenseLines(const QList<const CatalogModel *> &found) {
+    QStringList lines;
+    for (const CatalogModel *entry : found)
+        if (const QString line = sandbox::printable(licenseLine(*entry).left(1000)).simplified().left(60); !lines.contains(line))
+            lines << line;
+    if (lines.isEmpty())
+        lines << licenseLine(CatalogModel());
+    return lines;
 }
 
 // The rows of a template's details view: each model it uses, with its type ("diffusion model"), size and license
@@ -193,17 +207,17 @@ QVariantList modelRows(const QJsonArray &models, const QList<ModelPlaces> &place
     for (qsizetype i = 0; i < models.size(); ++i) {
         const QJsonObject handle = models.at(i).toObject();
         const QString name = handle.value(QStringLiteral("name")).toString();
-        const CatalogModel *found = catalogued(handle, catalog);
+        const QList<const CatalogModel *> found = catalogued(handle, catalog);
         const ModelPlaces place = placed.value(i);
         QString kind = handle.value(QStringLiteral("resource")).toString().section(QLatin1Char('/'), -1).replace(QLatin1Char('-'), QLatin1Char(' '));
         if (!kind.isEmpty())
             kind[0] = kind.at(0).toUpper();
         const qint64 size = handle.contains(QStringLiteral("size")) ? qint64(handle.value(QStringLiteral("size")).toDouble())
-                                                                    : found ? found->size : -1;
+                                                                    : !found.isEmpty() ? found.first()->size : -1;
         rows.append(QVariantMap{{"name", name},
                                 {"kind", kind},
                                 {"size", size > 0 ? ModelDownloads::sizeText(size) : QString()},
-                                {"license", found ? licenseLine(*found) : QString()},
+                                {"license", found.isEmpty() ? QString() : licenseLines(found).join(QStringLiteral("; "))},
                                 {"status", place.local ? QStringLiteral("disk") : !place.hosts.isEmpty() ? QStringLiteral("served")
                                                                                                          : QStringLiteral("missing")}});
     }
@@ -1348,9 +1362,12 @@ QString Workflows::licensesToDownload(const QJsonArray &models) const {
     const ModelCatalog catalog = ModelCatalog::load();
     QStringList lines;
     for (const MissingModel &model : library.missing(models, hashes))
-        if (const CatalogModel *found = catalogued(model.handle, catalog))
-            if (const QString line = licenseLine(*found); !lines.contains(line))
+        for (const QString &line : licenseLines(catalogued(model.handle, catalog)))
+            if (!lines.contains(line))
                 lines << line;
+    constexpr int most = 4; // a file can name any number of models: the line stays a line
+    if (lines.size() > most)
+        lines = lines.mid(0, most) << QString(QChar(0x2026));
     return lines.join(QStringLiteral("; "));
 }
 

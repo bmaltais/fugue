@@ -1004,7 +1004,7 @@ private slots:
         QVERIFY(transform && !transform->isEnabled());
         QVERIFY(!find(app.window, "menuPlanned-251-Modify selection…"));
         closeMenu(app);
-        // A rectangle: Contract paints it into the selection and takes 3 px off every side.
+        // A rectangle: Contract begins from it and takes 3 px off every side.
         const QVariant rect = QVariantMap{{"x", 20}, {"y", 30}, {"width", 100}, {"height", 80}};
         QVERIFY(QMetaObject::invokeMethod(view(app), "placeFree", Q_ARG(QVariant, rect)));
         QTRY_VERIFY(view(app)->property("hasFreeRect").toBool());
@@ -1028,9 +1028,11 @@ private slots:
         QCOMPARE(valueAt(23, 60), 255);
         QCOMPARE(valueAt(60, 32), 0);
         QCOMPARE(valueAt(60, 33), 255);
-        // One step: Undo gives the rectangle as painted.
+        // One step: Undo gives the rectangle itself.
         viaMenu(app, "Edit", "canvas-view.undo");
-        QTRY_COMPARE(valueAt(20, 60), 255);
+        QTRY_VERIFY(view(app)->property("hasFreeRect").toBool());
+        QVERIFY(!view(app)->property("maskSelected").toBool());
+        QCOMPARE(view(app)->property("freeRect").toMap().value("width").toInt(), 100);
         // Expand it again on the painted selection, with the dialog's Enter.
         QVERIFY(QMetaObject::invokeMethod(mask, "clear"));
         QVERIFY(QMetaObject::invokeMethod(mask, "fillRect", Q_ARG(double, 100), Q_ARG(double, 100), Q_ARG(double, 40), Q_ARG(double, 40), Q_ARG(bool, false)));

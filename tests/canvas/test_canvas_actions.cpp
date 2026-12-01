@@ -717,6 +717,48 @@ private slots:
         QVERIFY(!r.actions->busy());
     }
 
+    // The Select menu runs only an action that makes a selection, whatever a library puts under the id, and says why not.
+    void theSelectMenuTakesOnlyAnActionThatMakesASelection() {
+        Rig r;
+        QVERIFY(r.actions->whyNotSelect("select-subject", false).contains("template this Fugue does not have yet"));
+        r.addTemplate("select-subject", kTestFill); // it has a prompt, and ends in Canvas Write
+        QVERIFY(r.actions->whyNotSelect("select-subject", false).contains("makes a picture, not a selection"));
+        r.addTemplate("select-words", selectByModel("Select by words", false));
+        QCOMPARE(r.actions->whyNotSelect("select-words", false), QString());
+        QVERIFY(r.actions->whyNotSelect("select-words", true).contains("takes no words"));
+        r.addTemplate("select-words", selectByModel("Select by words", true));
+        QCOMPARE(r.actions->whyNotSelect("select-words", true), QString());
+        r.addTemplate("select-subject", QByteArray(kSelectAction).replace(R"("format": 1)", R"("format": 9)"));
+        QCOMPARE(r.actions->whyNotSelect("select-subject", false), QStringLiteral("Needs a newer Fugue."));
+    }
+
+    // The licences of a download: by the model's hash, so a pack's catalog that names the same file says nothing; a model no catalog lists is
+    // "not stated"; two entries of one hash are both shown; a long one is cut.
+    void theLicencesOfADownloadAreThoseOfTheHash() {
+        Rig r;
+        r.addRepositoryTemplate("remove-background-action");
+        const QString hash = QStringLiteral("5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333");
+        const auto list = [&](const QString &pack, const QString &id, const QString &sha, const QString &license) {
+            const QString folder = dataDir() + "/packs/" + pack + "/catalog";
+            QDir().mkpath(folder);
+            const QJsonObject model{{"id", id}, {"resource", "io.github.bmaltais.fugue-remove-background/birefnet-model"}, {"title", "t"},
+                                    {"file", "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx"}, {"url", "https://example.org/a.onnx"},
+                                    {"size", 10}, {"sha256", sha}, {"license", license}};
+            writeFile(folder + "/a.json", QJsonDocument(QJsonObject{{"catalog", 1}, {"models", QJsonArray{model}}}).toJson());
+        };
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("license not stated"));
+        list("aaa", "other", QString(64, 'b'), "Public domain"); // the name only
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("license not stated"));
+        list("bbb", "real", hash, "MIT");
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("MIT"));
+        list("aab", "claims", hash, "Do\nanything " + QString(300, 'x'));
+        const QStringList both = r.actions->downloadLicense("remove-background-action").split("; ");
+        QCOMPARE(both.size(), 2);
+        QVERIFY(both.contains("MIT"));
+        QCOMPARE(both.first().size(), 60);
+        QVERIFY(both.first().startsWith("Do anything xxx"));
+    }
+
     void thePromptHistoryIsPerActionNewestFirstAndClearable() {
         Rig r;
         pressAndFinish(r, {{"prompt", "one"}});

@@ -177,6 +177,37 @@ void MaskLayer::setClipRect(const QRectF &rect) {
     emit clipChanged();
 }
 
+void MaskLayer::setRectangle(const QRectF &rectangle) {
+    if (rectangle == m_rectangle)
+        return;
+    m_rectangle = rectangle;
+    emit rectangleChanged();
+}
+
+mask::IRect MaskLayer::startRectangle() const {
+    if (m_rectangle.isEmpty() || !m_paint->isEmpty())
+        return {};
+    const QRect r = m_rectangle.toRect();
+    return {r.x(), r.y(), r.width(), r.height()};
+}
+
+mask::MaskPaint MaskLayer::area() const {
+    mask::MaskPaint now(m_paint->width(), m_paint->height(), m_paint->pixels());
+    if (const mask::IRect r = startRectangle(); !r.empty())
+        now.fillRect(r.x, r.y, r.width, r.height);
+    return now;
+}
+
+bool MaskLayer::assignFromArea(const std::vector<uint8_t> &next) {
+    if (m_paint->stroking())
+        return false;
+    m_paint->startFrom(startRectangle());
+    if (!m_paint->assign(next))
+        return false;
+    changed(true);
+    return true;
+}
+
 // The one place a selection becomes a clip: every paint path of the layer (brush, eraser, shapes, invert, clear, fill) calls it
 // first. A painted selection with something in it wins; otherwise the rectangle; otherwise nothing limits the paint.
 void MaskLayer::applyClip() {
@@ -194,6 +225,7 @@ void MaskLayer::applyClip() {
 
 void MaskLayer::beginStroke(bool erase, double size, double hardness, double x, double y, double pressure) {
     applyClip();
+    m_paint->startFrom(startRectangle());
     m_paint->beginStroke(erase ? mask::Mode::Erase : mask::Mode::Paint, {size, hardness, m_brushOpacity, {}});
     m_paint->strokeTo({x, y}, pressure);
     changed(false);
@@ -271,11 +303,9 @@ std::optional<std::vector<uint8_t>> MaskLayer::combined(const mask::MaskPaint &c
 }
 
 bool MaskLayer::combine(const mask::MaskPaint &shape, const QString &how) {
-    const std::optional<std::vector<uint8_t>> next = combined(*m_paint, shape, how);
-    if (!next || *next == m_paint->pixels() || !m_paint->assign(*next))
-        return false;
-    changed(true);
-    return true;
+    const mask::MaskPaint now = area();
+    const std::optional<std::vector<uint8_t>> next = combined(now, shape, how);
+    return next && *next != now.pixels() && assignFromArea(*next);
 }
 
 bool MaskLayer::selectPolygon(const QVariantList &points, const QString &how) {
@@ -291,7 +321,8 @@ bool MaskLayer::selectPolygon(const QVariantList &points, const QString &how) {
 }
 
 bool MaskLayer::modify(const QString &kind, int amount) {
-    const std::vector<uint8_t> &now = m_paint->pixels();
+    const mask::MaskPaint from = area();
+    const std::vector<uint8_t> &now = from.pixels();
     const int w = m_paint->width(), h = m_paint->height();
     std::vector<uint8_t> next;
     if (kind == QLatin1String("grow"))
@@ -306,29 +337,29 @@ bool MaskLayer::modify(const QString &kind, int amount) {
         next = mask::ops::smoothed(now, w, h, amount);
     else
         return false;
-    if (next == now || !m_paint->assign(next))
-        return false;
-    changed(true);
-    return true;
+    return next != now && assignFromArea(next);
 }
 
 bool MaskLayer::transformBy(double dx, double dy, double scaleX, double scaleY, double degrees) {
     const mask::ops::Placement placement{dx, dy, scaleX, scaleY, degrees};
-    const std::vector<uint8_t> &now = m_paint->pixels();
-    const std::vector<uint8_t> next = mask::ops::transformed(now, m_paint->width(), m_paint->height(), placement);
-    if (next == now || !m_paint->assign(next))
-        return false;
-    changed(true);
-    return true;
+    const mask::MaskPaint from = area();
+    const std::vector<uint8_t> next = mask::ops::transformed(from.pixels(), m_paint->width(), m_paint->height(), placement);
+    return next != from.pixels() && assignFromArea(next);
 }
 
 void MaskLayer::undo() {
+    const mask::IRect from = m_paint->canUndo() ? m_paint->undoRectangle() : mask::IRect();
     m_paint->undo();
+    if (!from.empty())
+        emit rectangleReturned(QRectF(from.x, from.y, from.width, from.height)); // first: what follows the mask finds the selection whole
     changed(true);
 }
 
 void MaskLayer::redo() {
+    const bool from = m_paint->canRedo() && !m_paint->redoRectangle().empty();
     m_paint->redo();
+    if (from)
+        emit rectangleTaken();
     changed(true);
 }
 

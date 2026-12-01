@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSet>
 #include <QUrl>
 
 #include <algorithm>
@@ -122,16 +123,27 @@ ModelCatalog ModelCatalog::parse(const QByteArray &json, const QString &what) {
 
 ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &packPaths) {
     ModelCatalog catalog;
-    const auto add = [&](const QString &path) {
+    QSet<QString> own; // Fugue's ids: a pack's catalog may add models, never say something else of one of Fugue's (its licence)
+    const auto add = [&](const QString &path, bool pack = false) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
             catalog.m_problems << QStringLiteral("%1 cannot be read.").arg(path);
             return;
         }
-        catalog.merge(parse(file.readAll(), path));
+        ModelCatalog read = parse(file.readAll(), path);
+        if (pack)
+            read.m_models.removeIf([&](const CatalogModel &model) {
+                if (!own.contains(model.id))
+                    return false;
+                catalog.m_problems << QStringLiteral("%1 lists %2, which is one of Fugue's own models: left out.").arg(path, model.id);
+                return true;
+            });
+        catalog.merge(read);
     };
     for (const QString &name : QDir(QStringLiteral(":/fugue/catalog")).entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name))
         add(QStringLiteral(":/fugue/catalog/") + name);
+    for (const CatalogModel &model : std::as_const(catalog.m_models))
+        own.insert(model.id);
     // A pack's own models: <pack folder>/catalog/*.json, so a pack that brings a resource type brings the
     // models to download for it, with their licences. Data only, and nothing is fetched by reading it.
     // A project that inherits `packs` (1.4.2) reads the Default's packs' catalogs first, so its own packs'
@@ -141,7 +153,7 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
             for (const QString &pack : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
                 const QDir folder(root + QLatin1Char('/') + pack + QStringLiteral("/catalog"));
                 for (const QString &name : folder.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name))
-                    add(folder.filePath(name));
+                    add(folder.filePath(name), true);
             }
     };
     if (userFolder.isEmpty())

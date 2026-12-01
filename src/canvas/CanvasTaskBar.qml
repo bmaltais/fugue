@@ -131,6 +131,8 @@ Item {
     readonly property bool docked: width - 8 * u < minWidth
     // Narrow: the action menu and Advanced fold to their glyphs, before the row has no room for the rest (Live and ⋯ stay inside the bar).
     readonly property bool narrow: box.width < 120 * u
+    // Tight: the field has a row of its own, and Live and Advanced are in the ⋯ menu.
+    readonly property bool tight: box.width < 90 * u
 
     // Live (#315, design 16): while on, a change of the canvas, the selection or the prompt re-runs the action as a preview in the
     // selection, once it has been still (App.canvasActions decides when: engine/live_link.h); Generate then keeps the preview.
@@ -138,6 +140,7 @@ Item {
     readonly property bool liveOn: liveMine && actions !== null && actions.live
     readonly property bool liveOther: actions !== null && actions.live && !liveMine
     property int maskTick: 0
+    readonly property bool liveOffered: !liveOther && (!selects || liveOn)
     readonly property bool liveReady: liveOn && blocker === "" && !busy && selection !== null && !boundsAction && !selects
     readonly property string liveKey: [canvasId, chosen, promptField.text, JSON.stringify(selection), maskTick, regionLayer, currentLayer].join("|")
     onLiveKeyChanged: reportLive()
@@ -201,13 +204,14 @@ Item {
     }
     // Select subject… and Select by words… of the Select menu: the select action `id`. One that looks for words becomes the chosen action
     // and the field takes them. Another runs at once, its result a new selection, and the chosen action stays as it was; one that cannot run
-    // now becomes the chosen one, and the bar says why and offers what is missing. False when there is no such action.
-    function startSelect(id) {
+    // now becomes the chosen one, and the bar says why and offers what is missing. The answer is why nothing was done, in words, or "".
+    function startSelect(id, words) {
         if (!actions || actions.busy)
-            return true // the row is off meanwhile
+            return "" // the row is off meanwhile
         actions.refresh()
-        if (!actionRows.some(row => row.id === id))
-            return false
+        const why = actions.whyNotSelect(id, words)
+        if (why !== "")
+            return why
         const before = chosen
         chosen = id
         if (namesIt) {
@@ -217,7 +221,7 @@ Item {
             if (busy)
                 chosen = before
         }
-        return true
+        return ""
     }
     // Escape while this bar's runs go ends them (the view asks; the prompt field too). True when it did.
     function cancelIfBusy() {
@@ -294,16 +298,21 @@ Item {
             workflowOpened()
     }
     function more() {
-        openMenu(moreButton, [{text: qsTr("Another preview"), value: "reroll", enabled: liveOn},
+        const folded = tight ? [{text: qsTr("Advanced"), value: "advanced"},
+                                {text: qsTr("Live"), value: "live", checked: liveOn, enabled: liveOffered},
+                                {separator: true, enabled: false}] : []
+        openMenu(moreButton, folded.concat([{text: qsTr("Another preview"), value: "reroll", enabled: liveOn},
                               {text: qsTr("Clear prompt history…"), value: "clear", enabled: history.length > 0},
                               {separator: true, enabled: false},
                               {text: qsTr("Pin position"), value: "pin", checked: spot.pinned, enabled: spot.hasPlace},
-                              {text: qsTr("Reset position"), value: "resetPlace", enabled: spot.hasPlace}],
+                              {text: qsTr("Reset position"), value: "resetPlace", enabled: spot.hasPlace}]),
                  value => {
                      if (value === "clear") clearAsk.open()
                      else if (value === "reroll") actions.liveReroll()
                      else if (value === "pin") spot.pinned = !spot.pinned
                      else if (value === "resetPlace") spot.reset()
+                     else if (value === "advanced") advancedPopover.openFor(moreButton)
+                     else if (value === "live") setLive(!liveOn)
                  }, 48, "canvasTaskMoreMenu")
     }
     function advanced() {
@@ -396,13 +405,18 @@ Item {
             y: box.inset
             width: box.width - 2 * box.inset
             spacing: bar.u
-            RowLayout {
+            GridLayout {
+                objectName: "canvasTaskMainRow"
                 Layout.fillWidth: true
-                spacing: bar.u
+                columnSpacing: bar.u
+                rowSpacing: bar.u
                 // The grip (#381): drag to move the bar anywhere over the picture; kept, and held inside the area.
                 Item {
                     id: gripBox
                     objectName: "canvasTaskGripBox"
+                    Layout.row: 0
+                    Layout.column: 0
+                    visible: !bar.tight // docked there: it stays where it is
                     Layout.preferredWidth: 4 * bar.u
                     Layout.preferredHeight: 7 * bar.u
                     HoverHandler { id: gripHover }
@@ -438,6 +452,8 @@ Item {
                 ViewButton {
                     id: actionButton
                     objectName: "canvasTaskAction"
+                    Layout.row: 0
+                    Layout.column: 1
                     look: bar.look
                     glyph: bar.chosen === "auto" ? "wand-sparkles" : (bar.current.glyph ?? "sparkles")
                     text: bar.narrow ? "" : bar.chosen === "auto" ? qsTr("Auto") : (bar.current.name ?? "")
@@ -445,12 +461,23 @@ Item {
                     tip: bar.chosen === "auto" ? qsTr("Auto: picks the action from the selection and the prompt") : (bar.current.description ?? "")
                     onTapped: bar.chooseAction()
                 }
+                Item { // the room between the action and the rest, the field's own when it is in this row
+                    Layout.row: 0
+                    Layout.column: 2
+                    Layout.fillWidth: true
+                    Layout.horizontalStretchFactor: 1
+                    visible: bar.tight
+                }
                 ThemedTextField {
                     id: promptField
                     objectName: "canvasTaskPrompt"
+                    Layout.row: bar.tight ? 1 : 0
+                    Layout.column: bar.tight ? 0 : 2
+                    Layout.columnSpan: bar.tight ? 8 : 1
                     Layout.fillWidth: true
                     Layout.preferredHeight: 7 * bar.u
-                    Layout.minimumWidth: 24 * bar.u
+                    Layout.minimumWidth: bar.tight ? 0 : 24 * bar.u // alone in its row it has the row's width
+                    Layout.preferredWidth: bar.tight ? 0 : -1
                     padding: bar.u
                     leftPadding: box.LayoutMirroring.enabled ? historyButton.width + bar.u : 2 * bar.u // the history button is at the field's end
                     rightPadding: box.LayoutMirroring.enabled ? 2 * bar.u : historyButton.width + bar.u
@@ -505,6 +532,8 @@ Item {
                 ViewButton {
                     id: generateButton
                     objectName: "canvasTaskGenerate"
+                    Layout.row: 0
+                    Layout.column: 3
                     look: bar.look
                     visible: !bar.busy
                     primary: true
@@ -515,6 +544,8 @@ Item {
                 }
                 ViewButton {
                     objectName: "canvasTaskCancel"
+                    Layout.row: 0
+                    Layout.column: 4
                     danger: true
                     look: bar.look
                     visible: bar.busy
@@ -525,6 +556,9 @@ Item {
                 ViewButton {
                     id: advancedButton
                     objectName: "canvasTaskAdvancedButton"
+                    Layout.row: 0
+                    Layout.column: 5
+                    visible: !bar.tight
                     look: bar.look
                     glyph: bar.narrow ? "settings" : ""
                     text: bar.narrow ? "" : qsTr("Advanced")
@@ -536,12 +570,15 @@ Item {
                 }
                 ViewButton {
                     objectName: "canvasTaskLive"
+                    Layout.row: 0
+                    Layout.column: 6
                     look: bar.look
                     text: qsTr("Live")
                     flat: true
                     checkable: true
                     current: bar.liveOn
-                    enabled: !bar.liveOther && (!bar.selects || bar.liveOn)
+                    visible: !bar.tight
+                    enabled: bar.liveOffered
                     tip: bar.selects && !bar.liveOn ? qsTr("A selection has no picture to preview")
                          : bar.liveOther ? qsTr("Live is on in another canvas")
                          : bar.liveOn ? qsTr("Live is on: the preview follows your changes. Generate keeps it, Live again stops it")
@@ -551,6 +588,8 @@ Item {
                 ViewButton {
                     id: moreButton
                     objectName: "canvasTaskMore"
+                    Layout.row: 0
+                    Layout.column: 7
                     look: bar.look
                     glyph: "ellipsis"
                     flat: true
@@ -559,7 +598,7 @@ Item {
                 }
             }
             // A select action: how its result is put into the selection, the one chosen in the quiet marking.
-            RowLayout {
+            Flow {
                 objectName: "canvasTaskSelectRow"
                 readonly property string kitTone: "sea" // the Canvas view's: the mode that holds is in it, as the tools are (KitTone.js)
                 Layout.fillWidth: true
@@ -567,6 +606,8 @@ Item {
                 spacing: bar.u
                 Text {
                     visible: !bar.narrow
+                    height: 7 * bar.u
+                    verticalAlignment: Text.AlignVCenter
                     color: bar.look.label
                     font.pixelSize: bar.look.labelSize
                     text: qsTr("Selection")
@@ -588,7 +629,6 @@ Item {
                         onTapped: bar.selectMode = modelData.mode
                     }
                 }
-                Item { Layout.fillWidth: true }
             }
             // Expand: which side the canvas grows on and by how much of the picture's side (one side per run).
             RowLayout {

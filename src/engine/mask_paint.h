@@ -126,6 +126,14 @@ public:
     // tiles that differ are kept, so a modify of a small selection costs its own size (mask_ops.h makes such a result).
     bool assign(const std::vector<uint8_t> &pixels);
 
+    // The next step begins from this rectangle instead of from what is here (a selection that was a rectangle, not yet painted): the
+    // operation finds it painted, and the step it makes remembers it. Undo goes back to the pixels before the rectangle, and
+    // undoRectangle() says, before it does, which rectangle that was; redoRectangle() the same for a redo. An empty rectangle: no such
+    // thing. It holds for one step; a stroke, an assign or another operation takes it.
+    void startFrom(const IRect &rectangle) { m_from = rectangle; }
+    IRect undoRectangle() const { return m_undo.empty() ? IRect() : m_undo.back().from; }
+    IRect redoRectangle() const { return m_redo.empty() ? IRect() : m_redo.back().from; }
+
     bool canUndo() const { return !m_undo.empty() && !m_stroking; }
     bool canRedo() const { return !m_redo.empty() && !m_stroking; }
     void undo();
@@ -178,6 +186,7 @@ public:
 private:
     struct Step {
         std::map<int, std::vector<uint8_t>> tiles; // tile index -> its pixels (the other state)
+        IRect from;                                // the rectangle it began from (startFrom), else empty
     };
     size_t offset(int x, int y) const { return (size_t(y) * size_t(m_width) + size_t(x)) * size_t(m_channels); }
     int tilesAcross() const { return (m_width + tileSize - 1) / tileSize; }
@@ -203,6 +212,7 @@ private:
     size_t m_undoBytes = 0;
     size_t m_redoBytes = 0;
     Step m_pending;
+    IRect m_from;
     bool m_stepOpen = false;
     bool m_stroking = false;
     Mode m_mode = Mode::Paint;
