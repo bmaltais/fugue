@@ -145,6 +145,8 @@ Popup {
                 Item {
                     visible: !entry.isChoice
                     anchors.fill: parent
+                    LayoutMirroring.enabled: false // the widget is a node face's, which never mirrors, and its label sits over its left part
+                    LayoutMirroring.childrenInherit: true
                     InputWidget {
                         objectName: "canvasTaskAdvancedWidget-" + entry.modelData.key
                         anchors.fill: parent

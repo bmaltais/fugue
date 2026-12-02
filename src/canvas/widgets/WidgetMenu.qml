@@ -102,7 +102,8 @@ Popup {
         height: menu.searchHeight
         Glyph {
             id: searchGlyph
-            x: 8
+            anchors.left: parent.left // anchors, not x: the list mirrors right to left (the overlay's mirroring, kit/KitOverlayMirror.qml)
+            anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             name: "search"
             look: menu.look
@@ -112,8 +113,9 @@ Popup {
         TextInput {
             id: field
             objectName: "widgetMenuSearch"
-            x: searchGlyph.x + searchGlyph.width + 6
-            width: parent.width - x - 8
+            anchors.left: searchGlyph.right
+            anchors.leftMargin: 6
+            width: parent.width - 8 - searchGlyph.width - 6 - 8
             anchors.verticalCenter: parent.verticalCenter
             clip: true
             focus: menu.searchable
@@ -188,6 +190,9 @@ Popup {
             // An entry that cannot be chosen is drawn as off; a heading, a line and a message are not entries and keep full contrast.
             readonly property bool dimmed: !usable && !heading && !separator && !message
             width: ListView.view.width - list.edge // the highlight stays out of the scroll bar's gutter
+            x: LayoutMirroring.enabled ? list.edge : 0 // the gutter is at the left edge right to left
+            // Where the row's text starts, from its start edge (the left, the right right to left).
+            readonly property real textStart: hasThumbnail ? height + 4 : heading ? 8 : 8 + 12 + 6
             readonly property bool hasThumbnail: modelData.thumbnail !== undefined
             readonly property bool heading: modelData.heading === true
             readonly property bool separator: modelData.separator === true
@@ -208,7 +213,8 @@ Popup {
             }
             Glyph {
                 id: check
-                x: 8
+                anchors.left: parent.left
+                anchors.leftMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 objectName: "widgetMenuCheck"
                 visible: entry.modelData.checked === true
@@ -221,7 +227,8 @@ Popup {
             // Decoded small and only as the row scrolls into view.
             Image {
                 visible: entry.hasThumbnail
-                x: 8
+                anchors.left: parent.left
+                anchors.leftMargin: 8
                 y: 3
                 width: parent.height - 6
                 height: width
@@ -235,8 +242,9 @@ Popup {
                 id: label
                 objectName: "widgetMenuText"
                 visible: !entry.separator
-                x: entry.hasThumbnail ? parent.height + 4 : entry.heading ? 8 : 8 + 12 + 6
-                width: parent.width - x - 8 - detail.width - (placeBadge.visible ? placeBadge.width + 4 : 0)
+                anchors.left: parent.left
+                anchors.leftMargin: entry.textStart
+                width: parent.width - entry.textStart - 8 - detail.width - (placeBadge.visible ? placeBadge.width + 4 : 0)
                 height: entry.hasThumbnail ? parent.height : menu.rowHeight
                 verticalAlignment: entry.heading ? Text.AlignBottom : Text.AlignVCenter
                 bottomPadding: entry.heading ? 2 : 0
@@ -254,9 +262,10 @@ Popup {
                 id: noteText
                 objectName: "widgetMenuNote"
                 visible: entry.note !== ""
-                x: 8 + 12 + 6
+                anchors.left: parent.left
+                anchors.leftMargin: 8 + 12 + 6
                 y: menu.rowHeight - 4
-                width: parent.width - x - 8
+                width: parent.width - (8 + 12 + 6) - 8
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: entry.note
