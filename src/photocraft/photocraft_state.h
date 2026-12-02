@@ -20,7 +20,11 @@
 //   Ready         Generate may go: a selection, or an action that needs     FillStart, Status, ActionChanged
 //                 none
 //   Running       a fill is going (hand out, generate, hand back)           FillEnd; Cancel keeps the phase until it ends
-//   Finished      the fill ended: done, failed or cancelled                 Status (read again at once)
+//   Choosing      a fill made variations (a count above 1) and they wait   Settle (a pick, Keep, Keep all, Discard), Status
+//                 in PhotoCraft as one group: the strip shows them
+//   Settling      a pick, a keep or a discard is being done                 Settled (the companion's answer)
+//   Finished      the fill ended: done, failed or cancelled; or the          Status (read again at once)
+//                 variations were kept, discarded or refused
 //
 // What a selection means to the chosen action (`need`, the companion's `selection`) is part of the state, and a change of action is an event
 // (ActionChanged): the same status is NoSelection for Fill and Ready for Cut out, decided in one place (phaseOfStatus).
@@ -41,7 +45,7 @@ enum class Need { None, Optional, Required };
 // What an action brings back: one layer, a canvas grown on a side, or another picture opened in PhotoCraft.
 enum class ResultKind { Layer, Grow, Document };
 
-enum class Phase { Checking, Unavailable, NotRunning, Starting, NoDocument, NoSelection, Ready, Running, Finished };
+enum class Phase { Checking, Unavailable, NotRunning, Starting, NoDocument, NoSelection, Ready, Running, Choosing, Settling, Finished };
 
 struct DocumentInfo {
     QString name;
@@ -80,6 +84,45 @@ struct FillSeconds {
 
 enum class Outcome { None, Done, Failed, Cancelled };
 
+// One of the variations a fill made (`--count` above 1), as the companion's `done` line lists them: its number from 1, the layer's name, the picture of
+// PhotoCraft's canvas with only that variation shown (a file; empty: the companion could not make one) and the seed it was made with (-1: not said).
+struct Variation {
+    int index = 0;
+    QString layer;
+    QString preview;
+    qint64 seed = -1;
+};
+
+// The variations waiting for a choice: the companion's `job`, which one is shown now (1 at first) and `items` in order. `problem` is the companion's
+// plain words for the last pick, keep or discard it refused and left alone (the strip stays), empty: none.
+struct Variations {
+    QString job;
+    int visible = 1;
+    QList<Variation> items;
+    QString problem;
+};
+
+// What is asked of the variations: show one, keep the shown one, keep them all, discard them. `index` (from 1) for a pick and a keep.
+enum class SettleKind { Pick, Keep, KeepAll, Discard };
+struct SettleAsk {
+    SettleKind kind = SettleKind::Pick;
+    int index = 0;
+};
+
+// The companion's answer to it (`picked`, `kept`, `discarded`, or `failed` with a `code`).
+struct SettleAnswer {
+    enum class Kind { Picked, Kept, Discarded, Refused };
+    Kind kind = Kind::Refused;
+    int visible = 0;         // Picked: the shown variation
+    QList<int> kept;         // Kept: the variations kept
+    QString layer;           // Kept: the layer's name (the group's for all of them)
+    QString reason;          // Refused: plain words
+    // Refused: the companion's code. `moved` and `unknown_job` end the variations (the document is not as the job left it, or the job is gone): the
+    // strip goes. Any other leaves them as they were.
+    QString code;
+    bool endsJob() const { return code == QLatin1String("moved") || code == QLatin1String("unknown_job"); }
+};
+
 // A choice of one input of the action, as it is sent (`--input name=value`).
 struct InputChoice {
     QString name;
@@ -92,7 +135,11 @@ struct Request {
     QString action;
     ResultKind result = ResultKind::Layer;
     QList<InputChoice> inputs;
+    int count = 1; // how many variations (`--count`); 1: one result, as before
 };
+
+// What a result says when it is the end of variations and not of a run.
+enum class Settled { None, Kept, KeptAll, Discarded };
 
 // How the last fill ended. `layer`, `document` and `seconds` for Done (a null name is empty); `reason` and `savedTo` (where the result was kept
 // when it could not be pasted back) for Failed; `request` is what the run was.
@@ -104,12 +151,18 @@ struct FillResult {
     FillSeconds seconds;
     QString reason;
     QString savedTo;
+    Variations variations; // Done with a count above 1: what waits for a choice (Choosing); moved out of the result when it ends
+    Settled settled = Settled::None; // Done after Choosing: kept, kept all or discarded
+    int keptCount = 0;               // Settled::Kept and KeptAll: how many variations stay
+    int keptIndex = 0;               // Settled::Kept: which one
 };
 
 // The fill that is going. `at` and `of` are the sampler's step (0 and 0 before the first); `preview` is the newest preview picture's file.
 // `problem` is the last line of the companion that could not be read: the fill goes on, the window says it.
 struct Running {
     Step step = Step::HandingOut;
+    int variation = 0;  // with a count above 1: which variation the sampler is on (from 1) and how many there are; 0 and 0 before the first
+    int variations = 0;
     int at = 0;
     int of = 0;
     QString preview;
@@ -128,6 +181,7 @@ struct State {
     Need need = Need::Required; // what the chosen action asks of a selection (ActionChanged): decides NoSelection or Ready
     Request request;    // the run that is going, or that went last (FillStart)
     Running run;        // while Phase::Running
+    SettleAsk settle;   // while Phase::Settling: what is being done to the variations
     FillResult last;        // the last fill's result: kept through the phases that follow it, until the next fill starts
 };
 
@@ -145,6 +199,8 @@ enum class Ev {
     FillEnd,      // done, failed or cancelled: `result`
     CancelAsked,  // Cancel or Escape while a fill runs
     ActionChanged, // another action was chosen, or the list was read: `need` (what it asks of a selection)
+    Settle,       // a pick, Keep, Keep all or Discard was pressed: `ask`
+    Settled,      // the companion answered it: `answer`
 };
 
 struct Event {
@@ -158,12 +214,20 @@ struct Event {
     FillResult result;
     Need need = Need::Required;
     Request request;
+    int variation = 0; // FillProgress: which variation, and of how many (0: none)
+    int variations = 0;
+    SettleAsk ask;
+    SettleAnswer answer;
 
     static Event ofStatus(StatusReply reply) { Event e; e.kind = Ev::Status; e.status = std::move(reply); return e; }
     static Event ofText(Ev kind, QString text) { Event e; e.kind = kind; e.text = std::move(text); return e; }
     static Event plain(Ev kind) { Event e; e.kind = kind; return e; }
     static Event ofStep(Step step) { Event e; e.kind = Ev::FillStep; e.step = step; return e; }
-    static Event ofProgress(int at, int of, QString preview) { Event e; e.kind = Ev::FillProgress; e.at = at; e.of = of; e.preview = std::move(preview); return e; }
+    static Event ofProgress(int at, int of, QString preview, int variation = 0, int variations = 0) {
+        Event e; e.kind = Ev::FillProgress; e.at = at; e.of = of; e.preview = std::move(preview); e.variation = variation; e.variations = variations; return e;
+    }
+    static Event ofAsk(SettleAsk ask) { Event e; e.kind = Ev::Settle; e.ask = ask; return e; }
+    static Event ofAnswer(SettleAnswer answer) { Event e; e.kind = Ev::Settled; e.answer = std::move(answer); return e; }
     static Event ofResult(FillResult result) { Event e; e.kind = Ev::FillEnd; e.result = std::move(result); return e; }
     static Event ofNeed(Need need) { Event e; e.kind = Ev::ActionChanged; e.need = need; return e; }
     static Event ofRequest(Request request) { Event e; e.kind = Ev::FillStart; e.request = std::move(request); return e; }

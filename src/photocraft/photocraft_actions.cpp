@@ -1,5 +1,7 @@
 #include "photocraft/photocraft_actions.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 
 namespace fugue::photocraft {
@@ -30,6 +32,7 @@ constexpr InputWords kInputs[] = {
     {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Grow by")},
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
     {"method", QT_TRANSLATE_NOOP("PhotoCraft", "Method")},
+    {"repaint_margin", QT_TRANSLATE_NOOP("PhotoCraft", "Repaint margin")}, // the name of Fugue's own input: the Canvas task bar's Advanced popover says it too
 };
 
 struct ChoiceWords {
@@ -91,6 +94,17 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
             ShownInput made;
             made.name = input.name;
             made.label = said(label->label);
+            made.advanced = input.advanced;
+            if (input.numeric) {
+                made.numeric = true;
+                made.low = input.low;
+                made.high = input.high;
+                bool ok = false;
+                const int def = input.def.toInt(&ok);
+                made.def = QString::number(ok ? std::clamp(def, input.low, input.high) : input.low);
+                shown.inputs.append(made);
+                continue;
+            }
             for (const QString &choice : input.choices)
                 if (const QString text = wordsOfChoice(input.name, choice); !text.isEmpty())
                     made.choices.append({choice, text});

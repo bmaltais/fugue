@@ -10,6 +10,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <tuple>
+
 #include "../test_paths.h"
 #include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
@@ -117,10 +119,14 @@ private slots:
             {Phase::NoSelection, look},
             {Phase::Ready, look + QList<Ev>{Ev::FillStart}},
             {Phase::Running, {Ev::FillStep, Ev::FillProgress, Ev::FillBadLine, Ev::FillEnd, Ev::CancelAsked}},
+            // The variations wait for a choice: PhotoCraft is still read (the strip stays), another fill is not started, one answer to ask for is taken.
+            {Phase::Choosing, {Ev::Status, Ev::StatusFailed, Ev::NoCompanion, Ev::ActionChanged, Ev::Settle}},
+            {Phase::Settling, {Ev::ActionChanged, Ev::Settled}},
             {Phase::Finished, look},
         };
         const QList<Ev> all{Ev::Status, Ev::StatusFailed, Ev::NoCompanion, Ev::Launch, Ev::Launched, Ev::LaunchFailed,
-                            Ev::FillStart, Ev::FillStep, Ev::FillProgress, Ev::FillBadLine, Ev::FillEnd, Ev::CancelAsked, Ev::ActionChanged};
+                            Ev::FillStart, Ev::FillStep, Ev::FillProgress, Ev::FillBadLine, Ev::FillEnd, Ev::CancelAsked, Ev::ActionChanged,
+                            Ev::Settle, Ev::Settled};
         for (const auto &[phase, taken] : expected)
             for (Ev kind : all) {
                 QVERIFY2(takes(phase, kind) == taken.contains(kind), qPrintable(QStringLiteral("phase %1, event %2").arg(int(phase)).arg(int(kind))));
@@ -258,6 +264,104 @@ private slots:
         QCOMPARE(state.last.outcome, Outcome::Done); // still shown
     }
 
+    // A done line that made 3 variations, as the state sees it.
+    static FillResult threeVariations() {
+        FillResult done;
+        done.outcome = Outcome::Done;
+        done.layer = QStringLiteral("Generative Fill");
+        done.variations.job = QStringLiteral("3fa9c1");
+        for (int i = 1; i <= 3; ++i)
+            done.variations.items.append({i, QStringLiteral("Fill 1 (%1 of 3)").arg(i), QStringLiteral("/p/preview-%1.png").arg(i), 6 + i});
+        return done;
+    }
+
+    void aRunWithVariationsEndsInAChoiceAndEachAnswerSettlesIt() {
+        State start = transition(inPhase(Phase::Checking), Event::ofStatus(ready()));
+        Request asked;
+        asked.action = QStringLiteral("fill");
+        asked.count = 3;
+        start = transition(start, Event::ofRequest(asked));
+        QCOMPARE(start.phase, Phase::Running);
+        // The progress says which variation the sampler is on.
+        State state = transition(start, Event::ofProgress(2, 4, QString(), 2, 3));
+        QCOMPARE(state.run.variation, 2);
+        QCOMPARE(state.run.variations, 3);
+        state = transition(state, Event::ofProgress(1, 4, QString())); // a line that says none keeps the pair
+        QCOMPARE(state.run.variation, 2);
+        // A done line with variations is a choice; one without (or with one) is the end, as before.
+        State choosing = transition(state, Event::ofResult(threeVariations()));
+        QCOMPARE(choosing.phase, Phase::Choosing);
+        QCOMPARE(choosing.last.variations.items.size(), 3);
+        QCOMPARE(choosing.last.variations.visible, 1);
+        QCOMPARE(choosing.last.request.count, 3);
+        FillResult plain = threeVariations();
+        plain.variations.items.resize(1);
+        QCOMPARE(transition(state, Event::ofResult(plain)).phase, Phase::Finished);
+        FillResult failed;
+        failed.outcome = Outcome::Failed;
+        failed.variations = threeVariations().variations; // a failure is never a choice
+        QCOMPARE(transition(state, Event::ofResult(failed)).phase, Phase::Finished);
+        // While they wait: PhotoCraft is still read and the strip stays; another fill does not start.
+        State read = transition(choosing, Event::ofStatus(StatusReply()));
+        QCOMPARE(read.phase, Phase::Choosing);
+        QVERIFY(!read.status.connected);
+        QVERIFY(sameState(transition(choosing, Event::plain(Ev::FillStart)), choosing));
+        // A pick: Settling, and the answer shows the other one.
+        State settling = transition(choosing, Event::ofAsk({SettleKind::Pick, 2}));
+        QCOMPARE(settling.phase, Phase::Settling);
+        QCOMPARE(settling.settle.index, 2);
+        SettleAnswer picked;
+        picked.kind = SettleAnswer::Kind::Picked;
+        picked.visible = 2;
+        State again = transition(settling, Event::ofAnswer(picked));
+        QCOMPARE(again.phase, Phase::Choosing);
+        QCOMPARE(again.last.variations.visible, 2);
+        // Keep one: the end, with what stays.
+        SettleAnswer kept;
+        kept.kind = SettleAnswer::Kind::Kept;
+        kept.kept = {2};
+        kept.layer = QStringLiteral("Fill 1");
+        State end = transition(transition(again, Event::ofAsk({SettleKind::Keep, 2})), Event::ofAnswer(kept));
+        QCOMPARE(end.phase, Phase::Finished);
+        QCOMPARE(end.last.settled, Settled::Kept);
+        QCOMPARE(end.last.keptIndex, 2);
+        QCOMPARE(end.last.layer, QStringLiteral("Fill 1"));
+        QVERIFY(end.last.variations.items.isEmpty());
+        QCOMPARE(transition(end, Event::ofStatus(ready())).phase, Phase::Ready);
+        // Keep all and Discard.
+        kept.kept = {1, 2, 3};
+        kept.layer = QStringLiteral("Generative Fill");
+        end = transition(transition(choosing, Event::ofAsk({SettleKind::KeepAll, 0})), Event::ofAnswer(kept));
+        QCOMPARE(end.last.settled, Settled::KeptAll);
+        QCOMPARE(end.last.keptCount, 3);
+        SettleAnswer discarded;
+        discarded.kind = SettleAnswer::Kind::Discarded;
+        end = transition(transition(choosing, Event::ofAsk({SettleKind::Discard, 0})), Event::ofAnswer(discarded));
+        QCOMPARE(end.phase, Phase::Finished);
+        QCOMPARE(end.last.settled, Settled::Discarded);
+        // A refusal that says the document moved (or the job is gone) ends them with its words; any other leaves them as they were, with its words.
+        SettleAnswer moved;
+        moved.reason = QStringLiteral("The document changed since the fill.");
+        moved.code = QStringLiteral("moved");
+        end = transition(transition(choosing, Event::ofAsk({SettleKind::Keep, 1})), Event::ofAnswer(moved));
+        QCOMPARE(end.phase, Phase::Finished);
+        QCOMPARE(end.last.outcome, Outcome::Failed);
+        QCOMPARE(end.last.reason, moved.reason);
+        QVERIFY(end.last.variations.items.isEmpty());
+        moved.code = QStringLiteral("unknown_job");
+        QCOMPARE(transition(transition(choosing, Event::ofAsk({SettleKind::Discard, 0})), Event::ofAnswer(moved)).phase, Phase::Finished);
+        SettleAnswer odd;
+        odd.reason = QStringLiteral("There is no variation 9.");
+        odd.code = QStringLiteral("bad_index");
+        State left = transition(transition(choosing, Event::ofAsk({SettleKind::Pick, 2})), Event::ofAnswer(odd));
+        QCOMPARE(left.phase, Phase::Choosing);
+        QCOMPARE(left.last.variations.items.size(), 3);
+        QCOMPARE(left.last.variations.problem, odd.reason);
+        QVERIFY(transition(left, Event::ofAsk({SettleKind::Pick, 3})).last.variations.problem.isEmpty()); // the next ask clears it
+        // The next fill, once it can start, clears it all.
+        QVERIFY(transition(transition(end, Event::ofStatus(ready())), Event::ofRequest(asked)).last.variations.items.isEmpty());
+    }
+
     // --- what the companion prints ------------------------------------------------------------------------------------------------
 
     void aStatusIsReadStrictly() {
@@ -340,6 +444,97 @@ private slots:
             QVERIFY2(line.kind == FillLine::Kind::Bad && !line.why.isEmpty(), bad);
         }
         QVERIFY(read("Traceback (most recent call last):").why.contains(QStringLiteral("Traceback")));
+    }
+
+    void aDoneLineWithVariationsListsThemAndAProgressLineSaysWhichOne() {
+        const auto read = [](const char *line) { return parseFillLine(line); };
+        FillLine line = read(R"({"event": "progress", "variation": 2, "variations": 3, "step": 1, "of": 4, "preview": "/p.png"})");
+        QCOMPARE(line.event.variation, 2);
+        QCOMPARE(line.event.variations, 3);
+        QCOMPARE(line.event.at, 1);
+        line = read(R"({"event": "progress", "variation": 4, "variations": 3, "step": 1, "of": 4, "preview": null})"); // a pair out of order is none
+        QCOMPARE(line.kind, FillLine::Kind::Event);
+        QCOMPARE(line.event.variations, 0);
+        line = read(R"j({"event": "done", "layer": "Generative Fill", "document": null, "seconds": {"out": 0.7, "fugue": 31.2, "back": 0.9}, "job": "3fa9c1", "visible": 1,
+            "variations": [{"index": 1, "layer": "Fill 1 (1 of 3)", "preview": "/c/preview-1.png", "seed": 7},
+                           {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": null, "seed": 8},
+                           {"index": 3, "layer": "Fill 1 (3 of 3)", "preview": "/c/preview-3.png", "seed": null}]})j");
+        QCOMPARE(line.kind, FillLine::Kind::Event);
+        const Variations &variations = line.event.result.variations;
+        QCOMPARE(variations.job, QStringLiteral("3fa9c1"));
+        QCOMPARE(variations.visible, 1);
+        QCOMPARE(variations.items.size(), 3);
+        QCOMPARE(variations.items.at(0).preview, QStringLiteral("/c/preview-1.png"));
+        QCOMPARE(variations.items.at(0).seed, qint64(7));
+        QVERIFY(variations.items.at(1).preview.isEmpty()); // a picture Fugue could not make
+        QCOMPARE(variations.items.at(2).seed, qint64(-1));
+        QCOMPARE(line.event.result.layer, QStringLiteral("Generative Fill"));
+        // A list that is not whole is no list: the run is done all the same (its layers are in PhotoCraft).
+        for (const char *bad : {R"("job": "j", "variations": "none")", R"("job": "", "variations": [{"index": 1, "layer": "a"}, {"index": 2, "layer": "b"}])",
+                                R"("job": "j", "variations": [{"index": 1, "layer": "a"}, {"index": 3, "layer": "b"}])",
+                                R"("job": "j", "variations": [{"index": 1, "layer": "a"}, {"index": 2, "layer": 5}])",
+                                R"("job": "j", "variations": [{"index": 1, "layer": "a"}])", R"("variations": [{"index": 1, "layer": "a"}, {"index": 2, "layer": "b"}])"}) {
+            line = read((QByteArray(R"({"event": "done", "layer": "G", "seconds": {}, )") + bad + "}").constData());
+            QVERIFY2(line.kind == FillLine::Kind::Event && line.event.result.outcome == Outcome::Done && line.event.result.variations.items.isEmpty(), bad);
+        }
+    }
+
+    void whatPickKeepAndDiscardPrintIsAnAnswerOrAReasonInWords() {
+        SettleAnswer answer = parseSettle(R"({"event": "picked", "job": "j", "visible": 2})", 0, {});
+        QCOMPARE(answer.kind, SettleAnswer::Kind::Picked);
+        QCOMPARE(answer.visible, 2);
+        answer = parseSettle(R"({"event": "kept", "job": "j", "kept": [1, 2, 3], "layer": "Generative Fill"})", 0, {});
+        QCOMPARE(answer.kind, SettleAnswer::Kind::Kept);
+        QCOMPARE(answer.kept, (QList<int>{1, 2, 3}));
+        QCOMPARE(answer.layer, QStringLiteral("Generative Fill"));
+        QCOMPARE(parseSettle(R"({"event": "discarded", "job": "j"})", 0, {}).kind, SettleAnswer::Kind::Discarded);
+        answer = parseSettle(R"({"event": "failed", "reason": "The picture was changed in PhotoCraft.", "code": "moved"})", 1, {});
+        QCOMPARE(answer.kind, SettleAnswer::Kind::Refused);
+        QCOMPARE(answer.reason, QStringLiteral("The picture was changed in PhotoCraft."));
+        QCOMPARE(answer.code, QStringLiteral("moved"));
+        QVERIFY(answer.endsJob());
+        QVERIFY(parseSettle(R"({"event": "failed", "reason": "x", "code": "unknown_job"})", 1, {}).endsJob());
+        QVERIFY(!parseSettle(R"({"event": "failed", "reason": "x", "code": "bad_index"})", 1, {}).endsJob());
+        QVERIFY(!parseSettle(R"({"event": "failed", "reason": "x", "code": "failed"})", 1, {}).endsJob());
+        // Never nothing: what cannot be read is a refusal that leaves the variations as they were.
+        for (const auto &[out, code, err] : {std::tuple<const char *, int, const char *>{"", 1, "Traceback: boom\n"}, {"", 0, ""}, {"kept", 0, ""},
+                                             {R"({"event": "picked"})", 0, ""}, {R"({"event": "kept", "kept": []})", 0, ""},
+                                             {R"({"event": "dancing"})", 0, ""}, {R"({"event": "picked", "visible": 2})", 3, ""}}) {
+            answer = parseSettle(out, code, QString::fromLatin1(err));
+            QVERIFY2(answer.kind == SettleAnswer::Kind::Refused && !answer.reason.isEmpty() && !answer.endsJob(), out);
+        }
+        QCOMPARE(parseSettle("", 1, QStringLiteral("Traceback: boom")).reason, QStringLiteral("Traceback: boom"));
+    }
+
+    void aRowThatTakesACountAndAnInputThatIsANumberAreRead() {
+        QString why;
+        auto rows = parseActions(R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "result": "layer", "count": {"max": 4},
+             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
+            {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "inputs": [], "result": "layer"},
+            {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "document", "count": {"max": 1}}])", &why);
+        QVERIFY2(rows, qPrintable(why));
+        QCOMPARE(rows->at(0).countMax, 4);
+        QCOMPARE(rows->at(1).countMax, 1); // no count key: the row makes one result
+        QCOMPARE(rows->at(2).countMax, 1); // a maximum of 1 is no count
+        const ActionInput &margin = rows->at(0).inputs.at(0);
+        QVERIFY(margin.numeric && margin.advanced);
+        QCOMPARE(margin.low, 0);
+        QCOMPARE(margin.high, 50);
+        const QList<ShownAction> shown = shownActions(*rows);
+        QCOMPARE(shown.at(0).inputs.size(), 1);
+        QCOMPARE(shown.at(0).inputs.at(0).label, QStringLiteral("Repaint margin"));
+        QCOMPARE(shown.at(0).inputs.at(0).def, QStringLiteral("0"));
+        QVERIFY(shown.at(0).inputs.at(0).numeric && shown.at(0).inputs.at(0).advanced && shown.at(0).inputs.at(0).choices.isEmpty());
+        for (const char *bad : {R"("range": {"min": 5, "max": 1})", R"("range": {"min": 0})", R"("range": 5)", R"("advanced": "yes")"}) {
+            QVERIFY2(!parseActions((QByteArray(R"([{"name": "fill", "fugue_action": "g", "selection": "required", "prompt": "none", "seed": true, "result": "layer",
+                    "inputs": [{"name": "repaint_margin", "choices": [], )") + bad + "}]}]").constData(), &why), bad);
+        }
+        // An input that has no words here is left out, even a number (a newer companion may offer more).
+        rows = parseActions(R"([{"name": "fill", "fugue_action": "g", "selection": "required", "prompt": "none", "seed": true, "result": "layer",
+            "inputs": [{"name": "feather", "choices": [], "default": "6", "range": {"min": 0, "max": 50}}]}])", &why);
+        QVERIFY2(rows, qPrintable(why));
+        QVERIFY(shownActions(*rows).at(0).inputs.isEmpty());
     }
 
     void theListOfActionsIsReadStrictlyAndAWordItDoesNotKnowLeavesOneOut() {
@@ -781,6 +976,249 @@ sleep 0.25
                  qPrintable(m_scene->started("run").first()));
     }
 
+    // A run of three variations as the companion prints it: each variation's frames, then the done line with the job and the pictures.
+    QStringList makeThreeVariations(bool slow = false) {
+        QStringList previews;
+        for (int i = 1; i <= 3; ++i) {
+            QImage picture(80, 60, QImage::Format_RGB32);
+            picture.fill(QColor::fromHsv(i * 100, 200, 200));
+            const QString file = m_scene->dir.filePath(QStringLiteral("preview-%1.png").arg(i));
+            if (!picture.save(file))
+                QTest::qFail("a picture was not saved", __FILE__, __LINE__);
+            previews << file;
+        }
+        // `slow` holds each variation's frame long enough for a test to read the words of it.
+        const QString pause = slow ? QStringLiteral("sleep 0.3\n") : QString();
+        m_scene->write("fill.script", QStringLiteral(R"j({"event": "state", "state": "generating"}
+{"event": "progress", "variation": 1, "variations": 3, "step": 1, "of": 2, "preview": null}
+)j") + pause + QStringLiteral(R"j({"event": "progress", "variation": 2, "variations": 3, "step": 1, "of": 2, "preview": null}
+)j") + pause + QStringLiteral(R"j({"event": "progress", "variation": 3, "variations": 3, "step": 2, "of": 2, "preview": null}
+)j") + pause + QStringLiteral(R"j({"event": "state", "state": "handing_back"}
+{"event": "done", "layer": "Generative Fill", "document": null, "seconds": {"out": 0.7, "fugue": 31.2, "back": 0.9}, "job": "3fa9c1", "visible": 1, "variations": [{"index": 1, "layer": "Fill 1 (1 of 3)", "preview": "%1", "seed": 7}, {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": "%2", "seed": 8}, {"index": 3, "layer": "Fill 1 (3 of 3)", "preview": "%3", "seed": 9}]}
+)j").arg(previews.at(0), previews.at(1), previews.at(2)));
+        return previews;
+    }
+
+    // The panel after a 3-variation run of Fill, waiting for a choice.
+    void runThreeVariations(PhotoCraftPanel &panel) {
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a tall potted fern"));
+        panel.setVariationCount(3);
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+    }
+
+    void onlyARowThatTakesACountOffersVariationsAndTheCountIsSentWhenAboveOne() {
+        makeThreeVariations();
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.showsVariations());
+        QCOMPARE(panel.variationCount(), 1); // one, as before, until it is changed
+        panel.setVariationCount(5); // not a count the row takes
+        panel.setVariationCount(0);
+        QCOMPARE(panel.variationCount(), 1);
+        panel.setVariationCount(3);
+        QCOMPARE(panel.variationCount(), 3);
+        panel.selectAction(QStringLiteral("remove"));
+        QVERIFY(!panel.showsVariations());
+        QCOMPARE(panel.variationCount(), 1); // another row has none, whatever was chosen for Fill
+        panel.setVariationCount(2);
+        QCOMPARE(panel.variationCount(), 1);
+        panel.selectAction(QStringLiteral("fill"));
+        QCOMPARE(panel.variationCount(), 3); // and Fill has what was chosen
+        panel.setPrompt(QStringLiteral("a fern"));
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --count 3 --json ")), qPrintable(m_scene->started("run").first()));
+    }
+
+    void aSingleResultIsAsItWasWhateverTheCountOfAnotherRowOrWithoutCount() {
+        m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no choice, no strip
+        QVERIFY(!panel.deciding() && panel.variationRows().isEmpty());
+        QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --json ")), qPrintable(m_scene->started("run").first())); // no --count
+        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.0 s").arg(isolated(QStringLiteral("Fill"))));
+    }
+
+    void theRepaintMarginIsSentOnlyWhenItIsNotTheDefaultAndOnlyAsANumberInRange() {
+        m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        const auto margin = [&panel] { return panel.inputs().at(0).toMap().value("current").toString(); };
+        QCOMPARE(margin(), QStringLiteral("0"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("51")); // out of range
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("-1"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("2.5"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("lots"));
+        QCOMPARE(margin(), QStringLiteral("0"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("20"));
+        QCOMPARE(margin(), QStringLiteral("20"));
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run fill --prompt a fern --input repaint_margin=20 --json ")), qPrintable(m_scene->started("run").last()));
+        // Remove has it too, with its own value; back to the default sends nothing.
+        panel.selectAction(QStringLiteral("remove"));
+        QCOMPARE(margin(), QStringLiteral("0"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("50"));
+        m_scene->write("remove.script", R"({"event": "done", "layer": "Removed", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--input repaint_margin=50 --json")), qPrintable(m_scene->started("run").last()));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("0"));
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("repaint_margin")), qPrintable(m_scene->started("run").last()));
+    }
+
+    void aRunOfVariationsSaysWhichOneItIsOnAndEndsInAStripOfThem() {
+        const QStringList previews = makeThreeVariations(true);
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a tall potted fern"));
+        panel.setVariationCount(3);
+        QSignalSpy ended(&panel, &PhotoCraftPanel::finished);
+        QVERIFY(panel.generate());
+        QTRY_COMPARE(panel.runWords(), QStringLiteral("Variation 1 of 3 · step 1 of 2"));
+        QCOMPARE(panel.progress(), qreal(0.5 / 3)); // the share of all three, so the bar never goes back
+        QTRY_COMPARE(panel.runWords(), QStringLiteral("Variation 2 of 3 · step 1 of 2"));
+        QCOMPARE(panel.progress(), qreal(1.5 / 3));
+        QTRY_COMPARE(panel.runWords(), QStringLiteral("Variation 3 of 3 · step 2 of 2"));
+        QCOMPARE(panel.progress(), qreal(1));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        QCOMPARE(ended.count(), 1);
+        QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
+        // The strip: three pictures (copies, so the companion's own files going does not matter), the first shown, the seeds in the tips.
+        QVERIFY(panel.deciding() && !panel.settling() && !panel.running());
+        QCOMPARE(panel.resultKind(), QString()); // the strip says it
+        QCOMPARE(panel.variationsTitle(), QStringLiteral("Variation 1 of 3"));
+        const QVariantList rows = panel.variationRows();
+        QCOMPARE(rows.size(), 3);
+        for (int i = 0; i < 3; ++i) {
+            const QVariantMap row = rows.at(i).toMap();
+            QCOMPARE(row.value("index").toInt(), i + 1);
+            QCOMPARE(row.value("shown").toBool(), i == 0);
+            QCOMPARE(row.value("tip").toString(), QStringLiteral("Variation %1 of 3 · seed %2").arg(i + 1).arg(7 + i));
+            const QString copy = row.value("preview").toUrl().toLocalFile();
+            QVERIFY(!copy.isEmpty() && copy != previews.at(i));
+            QCOMPARE(QImage(copy).pixel(5, 5), QImage(previews.at(i)).pixel(5, 5));
+        }
+        QCOMPARE(rows.at(0).toMap().value("name").toString(), QStringLiteral("Variation 1 of 3, shown"));
+        // Generate waits for the choice, in words, and the form does not start another run.
+        QVERIFY(!panel.canGenerate());
+        QCOMPARE(panel.blocker(), QStringLiteral("Keep or discard the variations first."));
+        QVERIFY(!panel.generate());
+        QCOMPARE(m_scene->started("run").size(), 1);
+        // PhotoCraft is still read while they wait (the poll runs while the window is shown), and the strip stays through it.
+        panel.setActive(true);
+        const int statuses = m_scene->started("status").size();
+        QTRY_VERIFY(m_scene->started("status").size() > statuses);
+        QCOMPARE(panel.phaseName(), QStringLiteral("choosing"));
+    }
+
+    void aClickPicksKeepsOneKeepsAllOrDiscardsAndEachEndsTheStripButAPick() {
+        makeThreeVariations();
+        PhotoCraftPanel panel;
+        tune(panel);
+        runThreeVariations(panel);
+        QStringList pictures;
+        for (const QVariant &row : panel.variationRows())
+            pictures << row.toMap().value("preview").toUrl().toLocalFile();
+        // A pick shows the other one in PhotoCraft; the strip stays and marks it.
+        panel.pickVariation(2);
+        QCOMPARE(panel.phaseName(), QStringLiteral("settling"));
+        QCOMPARE(panel.settleWords(), QStringLiteral("Showing variation 2…"));
+        QCOMPARE(panel.blocker(), QStringLiteral("Working on the variations…"));
+        panel.pickVariation(3); // one at a time
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        QCOMPARE(m_scene->started("pick").size(), 1);
+        QVERIFY2(m_scene->started("pick").first().startsWith(QStringLiteral("pick 3fa9c1 2 --json ")), qPrintable(m_scene->started("pick").first()));
+        QCOMPARE(panel.variationsTitle(), QStringLiteral("Variation 2 of 3"));
+        QVERIFY(panel.variationRows().at(1).toMap().value("shown").toBool() && !panel.variationRows().at(0).toMap().value("shown").toBool());
+        panel.pickVariation(2); // the one shown: nothing to ask
+        panel.pickVariation(7); // none
+        QCOMPARE(m_scene->started("pick").size(), 1);
+        // Keep keeps the shown one: one layer, said in words, and the pictures go.
+        panel.keepVariation();
+        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        QVERIFY2(m_scene->started("keep").first().startsWith(QStringLiteral("keep 3fa9c1 2 --json ")), qPrintable(m_scene->started("keep").first()));
+        QCOMPARE(panel.resultKind(), QStringLiteral("done"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Kept variation 2 as the layer “%1”.").arg(isolated(QStringLiteral("Fill 1"))));
+        QVERIFY(!panel.deciding() && panel.variationRows().isEmpty() && panel.variationsTitle().isEmpty());
+        for (const QString &file : pictures)
+            QVERIFY(!QFileInfo::exists(file));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready")); // read again; the result stays
+        QCOMPARE(panel.resultKind(), QStringLiteral("done"));
+        // Keep all.
+        runThreeVariations(panel);
+        panel.keepAllVariations();
+        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        QVERIFY2(m_scene->started("keep").last().startsWith(QStringLiteral("keep 3fa9c1 all --json ")), qPrintable(m_scene->started("keep").last()));
+        QCOMPARE(panel.resultText(), QStringLiteral("Kept all 3 variations in the group “%1”.").arg(isolated(QStringLiteral("Generative Fill"))));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        // Discard.
+        runThreeVariations(panel);
+        panel.discardVariations();
+        QCOMPARE(panel.settleWords(), QStringLiteral("Discarding the variations…"));
+        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        QVERIFY2(m_scene->started("discard").first().startsWith(QStringLiteral("discard 3fa9c1 --json ")), qPrintable(m_scene->started("discard").first()));
+        QCOMPARE(panel.resultText(), QStringLiteral("Discarded the variations. The picture is as it was."));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        // And with the strip gone, a new run starts.
+        QVERIFY(panel.canGenerate());
+    }
+
+    void aRefusalBecauseThePictureMovedEndsTheStripInWordsAndAnyOtherLeavesItAsItWas() {
+        makeThreeVariations();
+        PhotoCraftPanel panel;
+        tune(panel);
+        runThreeVariations(panel);
+        // Not a variation the companion has: its words, the strip stays and can still be used.
+        m_scene->write("pick.json", R"({"event": "failed", "reason": "There is no variation 9.", "code": "bad_index"})");
+        m_scene->write("pick.exit", "1");
+        panel.pickVariation(2);
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        QCOMPARE(panel.variationsProblem(), QStringLiteral("There is no variation 9."));
+        QCOMPARE(panel.variationsTitle(), QStringLiteral("Variation 1 of 3")); // nothing was shown
+        QCOMPARE(panel.variationRows().size(), 3);
+        // The picture was changed in PhotoCraft: the same words on the result, no strip, and Generate goes on.
+        m_scene->write("keep.json", R"({"event": "failed", "reason": "The picture was changed since the fill, so Fugue leaves it alone.", "code": "moved"})");
+        m_scene->write("keep.exit", "1");
+        panel.keepVariation();
+        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        QCOMPARE(panel.resultKind(), QStringLiteral("failed"));
+        QCOMPARE(panel.resultText(), QStringLiteral("The picture was changed since the fill, so Fugue leaves it alone."));
+        QVERIFY(!panel.deciding() && panel.variationRows().isEmpty() && panel.variationsProblem().isEmpty());
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.canGenerate());
+        // The job is gone (ended or a day old): the same.
+        m_scene->remove("keep.json");
+        m_scene->remove("keep.exit");
+        runThreeVariations(panel);
+        m_scene->write("discard.json", R"({"event": "failed", "reason": "There is no job 3fa9c1.", "code": "unknown_job"})");
+        m_scene->write("discard.exit", "1");
+        panel.discardVariations();
+        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        QCOMPARE(panel.resultText(), QStringLiteral("There is no job 3fa9c1."));
+    }
+
     void aFixedSeedIsSentAndTheNextFillClearsTheLastResult() {
         m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
 )");
@@ -1084,16 +1522,21 @@ wait
                 names << input.toMap().value("name").toString();
             return names;
         };
-        // Fill: a prompt that is needed, a seed, no inputs.
-        QVERIFY(panel.showsPrompt() && panel.showsSeed() && panel.inputs().isEmpty());
+        // Fill: a prompt that is needed, a seed, a count (it makes variations), and the one input of both Fill and Remove, an advanced number.
+        QVERIFY(panel.showsPrompt() && panel.showsSeed());
+        QCOMPARE(inputNames(), (QStringList{"repaint_margin"}));
+        QVERIFY(panel.inputs().at(0).toMap().value("numeric").toBool() && panel.inputs().at(0).toMap().value("advanced").toBool());
+        QVERIFY(panel.showsVariations());
+        QCOMPARE(panel.variationsMax(), 4);
         QCOMPARE(panel.blocker(), QStringLiteral("Describe what to put in the selection."));
         QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection"));
         panel.selectAction(QStringLiteral("remove")); // a prompt that is optional: no blocker with none
         QCOMPARE(panel.promptLabel(), QStringLiteral("Describe it (optional)"));
         QVERIFY(panel.showsPrompt() && panel.showsSeed());
+        QVERIFY(!panel.showsVariations()); // Remove's row has no count
         QVERIFY(panel.canGenerate());
         panel.selectAction(QStringLiteral("expand"));
-        QVERIFY(!panel.showsPrompt() && panel.showsSeed());
+        QVERIFY(!panel.showsPrompt() && panel.showsSeed() && !panel.showsVariations());
         QCOMPARE(inputNames(), (QStringList{"side", "amount"}));
         const QVariantMap side = panel.inputs().at(0).toMap();
         QCOMPARE(side.value("current").toString(), QStringLiteral("right")); // the companion's default

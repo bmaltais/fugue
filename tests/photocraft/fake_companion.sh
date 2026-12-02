@@ -1,7 +1,7 @@
 #!/bin/sh
 # A fake PhotoCraft companion, `fugue-photocraft`, for tests/photocraft and for driving the panel by hand (docs/photocraft-panel.md). It speaks
-# the same commands as the real one (`status --json`, `launch --json`, `actions --json`, `run NAME [--prompt TEXT] [--seed N] [--input k=v]... --json`,
-# and `fill`, which is `run fill`) and does what the files in $FAKE_PC_DIR say, so a test sets the scene by writing files and reads what happened
+# the same commands as the real one (`status --json`, `launch --json`, `actions --json`, `run NAME [--prompt TEXT] [--seed N] [--count N] [--input k=v]... --json`,
+# and `fill`, which is `run fill`; for a run that made variations also `pick JOB N`, `keep JOB [N|all]` and `discard JOB`, each `--json`) and does what the files in $FAKE_PC_DIR say, so a test sets the scene by writing files and reads what happened
 # from `calls`:
 #
 #   status.json   what `status` prints (default: PhotoCraft 0.23.1 with nook.jpg and a 200 x 330 selection); status.delay seconds before it
@@ -11,6 +11,9 @@
 #   actions.json  what `actions` prints (default: the five rows fill, remove, expand, upscale and cutout); actions.delay, actions.exit, actions.err
 #   fill.script   what `run` and `fill` do, one line at a time (`<name>.script` first when there is one, so each action may do its own): `sleep N`, `stderr TEXT`, `exit N`, `rm FILE`, `wait` (until it is interrupted), or any
 #                 other line printed as it is (a JSON line, or a line that is not JSON)
+#   pick.json, keep.json, discard.json   what that command prints (default: {"event": "picked", "job": JOB, "visible": N}, {"event": "kept", "job": JOB,
+#                 "kept": [N] or [1, 2, 3] for all, "layer": "Fill 1" or "Generative Fill"} and {"event": "discarded", "job": JOB}); <command>.exit its
+#                 exit code (a refusal is {"event": "failed", "reason": "...", "code": "moved"} with exit 1); <command>.delay seconds before it answers
 #   calls         one line per call: "<time> start|end <command> <arguments> FUGUE_BIN=<value>", and "interrupted" when SIGINT came
 #
 # On SIGINT a fill prints {"event":"cancelled"} and exits 130, as the real one does. Standard library of the shell only.
@@ -40,14 +43,33 @@ launch)
     [ -f "$dir/launch.exit" ] && code=$(cat "$dir/launch.exit")
     [ "$code" = 0 ] && rm -f "$dir/down"
     ;;
+pick|keep|discard)
+    [ -f "$dir/$command.delay" ] && sleep "$(cat "$dir/$command.delay")"
+    if [ -f "$dir/$command.json" ]; then
+        cat "$dir/$command.json"
+    else
+        job=${1:-}
+        case $command in
+        pick) printf '{"event": "picked", "job": "%s", "visible": %s}\n' "$job" "${2:-1}" ;;
+        keep)
+            if [ "${2:-all}" = all ]; then
+                printf '{"event": "kept", "job": "%s", "kept": [1, 2, 3], "layer": "Generative Fill"}\n' "$job"
+            else
+                printf '{"event": "kept", "job": "%s", "kept": [%s], "layer": "Fill 1"}\n' "$job" "$2"
+            fi ;;
+        discard) printf '{"event": "discarded", "job": "%s"}\n' "$job" ;;
+        esac
+    fi
+    [ -f "$dir/$command.exit" ] && code=$(cat "$dir/$command.exit")
+    ;;
 actions)
     [ -f "$dir/actions.delay" ] && sleep "$(cat "$dir/actions.delay")"
     [ -f "$dir/actions.err" ] && cat "$dir/actions.err" >&2
     if [ -f "$dir/actions.json" ]; then
         cat "$dir/actions.json"
     else
-        printf '%s\n' '[{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "inputs": [], "result": "layer"},
- {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"},
+        printf '%s\n' '[{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}], "result": "layer", "count": {"max": 4}},
+ {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "optional", "seed": true, "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}], "result": "layer"},
  {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "none", "seed": true, "inputs": [{"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right"}, {"name": "amount", "choices": ["25%", "50%"], "default": "25%"}], "result": "grow"},
  {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}}, {"name": "scale", "choices": ["2x", "4x"], "default": "2x", "depends_on": {"input": "method", "choices": {"fast": ["2x", "4x"], "best": ["2x", "3x"]}}}], "result": "document"},
  {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}]'

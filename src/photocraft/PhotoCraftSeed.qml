@@ -18,7 +18,7 @@ ColumnLayout {
     readonly property bool narrow: number.width > 0 && number.width < 47 * look.unit // not room for the number, − and + and the dice on one line
     readonly property var modes: ["random", "fixed"]
     spacing: look.unit
-    enabled: !panel.running
+    enabled: !panel.running && !panel.deciding
 
     RowLayout {
         Layout.fillWidth: true
