@@ -28,10 +28,17 @@ namespace fugue::photocraft {
 //  - `fugueActions`: the Fugue action each choice runs, for an input that picks the method. The row's `fugue_action` is the default choice's.
 //  - `follows` and `choicesBy`: the choices depend on another input's value (Best detail offers 2× and 3×, Fast 2× and 4×); `choices` is what
 //    the default value offers, so an older panel that reads neither still sends a valid choice.
+//  - `numeric`, `low` and `high` (the companion's `range`): a whole number from `low` to `high` instead of a choice (Repaint margin, 0 to 50 percent);
+//    `choices` is then empty, so an older panel that does not know `range` finds an input it has no words for and leaves it out.
+//  - `advanced`: the companion says a program should show it apart from the everyday inputs (the panel's Advanced fold).
 struct ActionInput {
     QString name;
     QStringList choices;
     QString def;
+    bool numeric = false;
+    int low = 0;
+    int high = 0;
+    bool advanced = false;
     QMap<QString, QString> fugueActions;
     QString follows;
     QMap<QString, QStringList> choicesBy;
@@ -46,6 +53,7 @@ struct ActionRow {
     bool seed = false;
     QList<ActionInput> inputs;
     ResultKind result = ResultKind::Layer;
+    int countMax = 1; // how many variations one run can make (the row's `count: {max}`); 1: the row takes none and the window shows no count
 };
 
 // The list, or nothing with `*why` set when it is not a list of rows. A row with a value this version does not know (a `selection` or a
@@ -61,8 +69,12 @@ struct ShownChoice {
 struct ShownInput {
     QString name;
     QString label;
-    QList<ShownChoice> choices; // only the choices Fugue has words for; never empty
-    QString def;                // one of `choices`' values: the companion's default, else the first
+    QList<ShownChoice> choices; // only the choices Fugue has words for; never empty, except for a numeric input, which has none
+    QString def;                // one of `choices`' values: the companion's default, else the first; for a numeric input a number in its range
+    bool numeric = false;       // a whole number from `low` to `high`, not a choice
+    int low = 0;
+    int high = 0;
+    bool advanced = false;      // shown under the Advanced fold
     QMap<QString, QString> fugueActions;               // choice -> the Fugue action it runs (a method); empty for any other input
     QString follows;                                   // the input whose value picks the choices below; empty: always `choices`
     QMap<QString, QList<ShownChoice>> choicesBy;       // that input's value -> the choices to show (only those Fugue has words for)

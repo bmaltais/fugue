@@ -71,8 +71,16 @@ ApplicationWindow {
     // The choosers are rebuilt only when what they list changes, not at each change of the panel (a keystroke in the prompt, a status).
     readonly property string actionRowsKey: win.panel ? JSON.stringify(win.panel.actionOptions) : "[]"
     readonly property var actionRows: JSON.parse(actionRowsKey)
-    readonly property string inputRowsKey: win.panel ? JSON.stringify(win.panel.inputs.map(row => ({name: row.name, label: row.label, options: row.options}))) : "[]"
-    readonly property var inputRows: JSON.parse(inputRowsKey)
+    readonly property string inputRowsKey: win.panel ? JSON.stringify(win.panel.inputs.map(row => ({name: row.name, label: row.label, options: row.options, numeric: row.numeric, low: row.low, high: row.high, advanced: row.advanced}))) : "[]"
+    readonly property var allInputRows: JSON.parse(inputRowsKey)
+    readonly property var inputRows: allInputRows.filter(row => !row.advanced) // the choosers
+    readonly property var advancedRows: allInputRows.filter(row => row.advanced) // under the Advanced fold
+    property bool advancedOpen: false // closed at first, and again each time the window opens
+    // The strip of the variations that wait for a choice: rebuilt when what it lists changes (a pick moves the mark).
+    readonly property string variationRowsKey: win.panel ? JSON.stringify(win.panel.variationRows) : "[]"
+    readonly property var variationRows: JSON.parse(variationRowsKey)
+    // The form waits while a run goes and while variations wait for a choice.
+    readonly property bool busy: win.panel !== null && (win.panel.running || win.panel.deciding)
     readonly property string phase: win.panel ? win.panel.phase : "checking"
     readonly property bool problemPhase: phase === "unavailable" || phase === "not-running" || phase === "starting"
     // The form has something to run on: PhotoCraft has answered, and its list of actions is read.
@@ -124,7 +132,7 @@ ApplicationWindow {
             Text { // measures the widest label; never seen
                 id: labelMeasure
                 visible: false
-                text: win.inputRows.map(row => row.label).concat([qsTr("Seed")]).join("\n")
+                text: win.allInputRows.map(row => row.label).concat([qsTr("Seed"), qsTr("Variations")]).join("\n")
                 font.pixelSize: win.look.labelSize
                 textFormat: Text.PlainText
             }
@@ -186,7 +194,7 @@ ApplicationWindow {
                     markCurrent: true
                     options: win.actionRows
                     current: win.panel ? win.panel.action : ""
-                    enabled: win.panel !== null && !win.panel.running
+                    enabled: !win.busy
                     opacity: enabled ? 1 : 0.6
                     onPicked: value => win.panel.selectAction(value)
                 }
@@ -258,7 +266,7 @@ ApplicationWindow {
                 objectName: "photoCraftForm"
                 Layout.fillWidth: true
                 // An action with nothing to ask (Remove background) has no form: no empty chunk and its gaps.
-                visible: win.formShown && win.panel !== null && (win.panel.showsPrompt || win.panel.showsSeed || win.inputRows.length > 0)
+                visible: win.formShown && win.panel !== null && (win.panel.showsPrompt || win.panel.showsSeed || win.panel.showsVariations || win.allInputRows.length > 0)
                 spacing: win.u
 
                 // 4. What the chosen action takes: the prompt (its words in the field, as the task bar's), a chooser for each input, the seed.
@@ -272,7 +280,7 @@ ApplicationWindow {
                     placeholder: win.panel ? win.panel.promptLabel : ""
                     minLines: 2
                     enterAccepts: true
-                    enabled: win.panel !== null && !win.panel.running
+                    enabled: !win.busy
                     opacity: enabled ? 1 : 0.6
                     text: win.panel ? win.panel.prompt : ""
                     onEdited: value => { if (win.panel) win.panel.prompt = value }
@@ -308,9 +316,37 @@ ApplicationWindow {
                             optionNames: chooser.modelData.options.map(o => "photoCraftInput-" + chooser.modelData.name + "-" + o.value)
                             currentIndex: Math.max(0, chooser.modelData.options.findIndex(o => o.value === chooser.current))
                             text: chooser.modelData.label
-                            enabled: win.panel !== null && !win.panel.running
+                            enabled: !win.busy
                             onMoved: index => win.panel.setInput(chooser.modelData.name, chooser.modelData.options[index].value)
                         }
+                    }
+                }
+                // How many variations one Generate makes: only for an action whose row takes a count (Fill).
+                RowLayout {
+                    objectName: "photoCraftVariationsRow"
+                    Layout.fillWidth: true
+                    visible: win.panel !== null && win.panel.showsVariations
+                    spacing: 2 * win.u
+                    Text {
+                        horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                        Layout.preferredWidth: win.labelWidth
+                        text: qsTr("Variations")
+                        color: win.look.label
+                        font.pixelSize: win.look.labelSize
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    KitSegmented {
+                        objectName: "photoCraftVariations"
+                        look: win.look
+                        Layout.fillWidth: true
+                        readonly property var counts: win.panel ? Array.from({length: win.panel.variationsMax}, (_, i) => i + 1) : []
+                        options: counts.map(n => String(n))
+                        optionNames: counts.map(n => "photoCraftVariations-" + n)
+                        currentIndex: win.panel ? Math.max(0, win.panel.variationCount - 1) : 0
+                        text: qsTr("Variations")
+                        enabled: !win.busy
+                        onMoved: index => win.panel.setVariationCount(index + 1)
                     }
                 }
                 PhotoCraftSeed {
@@ -321,12 +357,63 @@ ApplicationWindow {
                     look: win.look
                     labelWidth: win.labelWidth
                 }
+                // The inputs the companion calls advanced (Repaint margin, for Fill and Remove) wait under a fold, closed at first.
+                ViewButton {
+                    objectName: "photoCraftAdvanced"
+                    look: win.look
+                    visible: win.advancedRows.length > 0
+                    flat: true
+                    compact: true
+                    Layout.alignment: Qt.AlignLeft
+                    glyph: win.advancedOpen ? "chevron-up" : "chevron-down"
+                    text: qsTr("Advanced")
+                    tip: win.advancedOpen ? qsTr("Hide the advanced settings") : qsTr("Show the advanced settings")
+                    onTapped: win.advancedOpen = !win.advancedOpen
+                }
+                Repeater {
+                    model: win.advancedOpen ? win.advancedRows : []
+                    delegate: RowLayout {
+                        id: advanced
+                        required property var modelData
+                        objectName: "photoCraftInputRow-" + modelData.name
+                        Layout.fillWidth: true
+                        spacing: 2 * win.u
+                        readonly property string current: {
+                            const rows = win.panel ? win.panel.inputs : []
+                            const row = rows.find(r => r.name === advanced.modelData.name)
+                            return row ? row.current : ""
+                        }
+                        Text {
+                            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                            Layout.preferredWidth: win.labelWidth
+                            text: advanced.modelData.label
+                            color: win.look.label
+                            font.pixelSize: win.look.labelSize
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+                        KitSlider {
+                            objectName: "photoCraftInput-" + advanced.modelData.name
+                            look: win.look
+                            Layout.fillWidth: true
+                            from: advanced.modelData.low
+                            to: advanced.modelData.high
+                            stepSize: 1
+                            showValue: true
+                            suffix: "%"
+                            value: Number(advanced.current)
+                            text: advanced.modelData.label
+                            enabled: !win.busy
+                            onMoved: v => win.panel.setInput(advanced.modelData.name, String(Math.round(v)))
+                        }
+                    }
+                }
             }
 
             RowLayout {
                 id: generateRow
                 Layout.fillWidth: true
-                visible: win.formShown && !win.panel.running
+                visible: win.formShown && !win.panel.running && !win.panel.deciding
                 spacing: 2 * win.u
                 Text {
                     horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
@@ -422,6 +509,136 @@ ApplicationWindow {
                 body: win.panel ? win.panel.problem : ""
                 dismissible: false
                 copyText: win.panel ? win.panel.problem : ""
+            }
+
+            // 5b. A run with a count above 1 left variations to choose from: one tile each, the shown one marked, a click shows another in PhotoCraft; Keep keeps
+            // the shown one, Keep all the whole group, Discard takes them all back. Generate is not offered meanwhile, and Keep is the one primary.
+            ColumnLayout {
+                id: strip
+                objectName: "photoCraftVariationsStrip"
+                Layout.fillWidth: true
+                visible: win.panel !== null && win.panel.deciding
+                spacing: win.u
+                Text {
+                    horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                    objectName: "photoCraftVariationsTitle"
+                    Layout.fillWidth: true
+                    text: win.panel ? (win.panel.settling ? win.panel.settleWords : win.panel.variationsTitle) : ""
+                    color: win.look.text
+                    font.pixelSize: win.look.textSize
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                RowLayout {
+                    id: tiles
+                    Layout.fillWidth: true
+                    spacing: win.u
+                    Repeater {
+                        model: win.variationRows
+                        delegate: Item {
+                            id: tile
+                            required property var modelData
+                            objectName: "photoCraftVariation-" + modelData.index
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.preferredHeight: width
+                            Layout.maximumHeight: 24 * win.u
+                            opacity: win.panel !== null && win.panel.settling ? 0.6 : 1
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: tile.modelData.name
+                            Accessible.onPressAction: tile.pick()
+                            function pick() { if (win.panel && !win.panel.settling) win.panel.pickVariation(tile.modelData.index) }
+                            Keys.onReturnPressed: tile.pick()
+                            Keys.onEnterPressed: tile.pick()
+                            Keys.onSpacePressed: tile.pick()
+                            KitWell { look: win.look }
+                            Image {
+                                objectName: "photoCraftVariationPicture-" + tile.modelData.index
+                                anchors { fill: parent; margins: win.u }
+                                source: tile.modelData.preview
+                                fillMode: Image.PreserveAspectFit
+                                cache: false
+                                asynchronous: true
+                                mirror: false
+                                visible: status === Image.Ready
+                            }
+                            Text { // its number: the only picture of a variation the companion could not make
+                                anchors { left: parent.left; bottom: parent.bottom; margins: 2 * win.u }
+                                text: tile.modelData.text
+                                color: win.look.text
+                                font.pixelSize: win.look.labelSize
+                                font.features: { "tnum": 1 }
+                                textFormat: Text.PlainText
+                            }
+                            Rectangle { // the shown one is marked: a ring in the text colour (the accent is Keep's), a hair on the others
+                                anchors.fill: parent
+                                radius: win.look.params.cornerWell * win.u
+                                color: "transparent"
+                                border.width: tile.modelData.shown ? 2 : 0
+                                border.color: win.look.text
+                            }
+                            Rectangle { // keyboard focus, the accent's ring as the buttons have it
+                                anchors { fill: parent; margins: -1 }
+                                radius: win.look.params.cornerWell * win.u
+                                color: "transparent"
+                                border.width: 2
+                                border.color: win.look.accent
+                                visible: tile.activeFocus && FocusInput.keyboard
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                hoverEnabled: true
+                                onClicked: tile.pick()
+                            }
+                            ToolTip.visible: tipArea.containsMouse && tile.modelData.tip !== ""
+                            ToolTip.text: tile.modelData.tip
+                            HoverHandler { id: tipArea; readonly property bool containsMouse: hovered }
+                        }
+                    }
+                }
+                KitNotice {
+                    objectName: "photoCraftVariationsProblem"
+                    Layout.fillWidth: true
+                    visible: win.panel !== null && win.panel.variationsProblem !== ""
+                    look: win.look
+                    tone: "error"
+                    title: win.panel ? win.panel.variationsProblem : ""
+                    dismissible: false
+                    copyText: win.panel ? win.panel.variationsProblem : ""
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 2 * win.u
+                    enabled: win.panel !== null && !win.panel.settling
+                    ViewButton {
+                        objectName: "photoCraftDiscard"
+                        look: win.look
+                        danger: true
+                        text: qsTr("Discard")
+                        tip: qsTr("Take all the variations back: the picture is as it was")
+                        onTapped: win.panel.discardVariations()
+                    }
+                    Item { Layout.fillWidth: true }
+                    ViewButton {
+                        objectName: "photoCraftKeepAll"
+                        look: win.look
+                        text: qsTr("Keep all")
+                        tip: qsTr("Keep every variation as a group of layers")
+                        onTapped: win.panel.keepAllVariations()
+                    }
+                    ViewButton {
+                        objectName: "photoCraftKeep"
+                        look: win.look
+                        primary: true
+                        text: qsTr("Keep")
+                        tip: qsTr("Keep the shown variation as one layer")
+                        onTapped: win.panel.keepVariation()
+                    }
+                }
             }
 
             // 6. The last result.

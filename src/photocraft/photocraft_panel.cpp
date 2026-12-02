@@ -25,6 +25,7 @@ namespace {
 
 constexpr int kStartGraceMs = 20000; // how long PhotoCraft may take to answer after `launch` has answered
 constexpr int kFrameBox = 512;       // the largest side of a kept preview frame
+constexpr int kThumbBox = 240;       // the largest side of a kept variation picture (the strip shows them under 25u, about 100 px)
 
 // A name or a file that is the person's or the companion's, kept in place inside a sentence of another direction (first strong isolate).
 QString isolated(const QString &text) { return QString(QChar(0x2068)) + text + QString(QChar(0x2069)); }
@@ -121,7 +122,7 @@ PhotoCraftPanel::~PhotoCraftPanel() {
             }
         }
     }
-    for (QProcess *process : {m_statusProcess, m_launchProcess, m_actionsProcess})
+    for (QProcess *process : {m_statusProcess, m_launchProcess, m_actionsProcess, m_settleProcess})
         if (process) {
             process->disconnect(this);
             process->kill();
@@ -172,6 +173,8 @@ QString PhotoCraftPanel::phaseName() const {
     case Phase::NoSelection: return QStringLiteral("no-selection");
     case Phase::Ready: return QStringLiteral("ready");
     case Phase::Running: return QStringLiteral("running");
+    case Phase::Choosing: return QStringLiteral("choosing");
+    case Phase::Settling: return QStringLiteral("settling");
     case Phase::Finished: return QStringLiteral("finished");
     }
     return {};
@@ -206,6 +209,8 @@ QString PhotoCraftPanel::statusLine() const {
     case Phase::NoSelection:
     case Phase::Ready:
     case Phase::Running:
+    case Phase::Choosing:
+    case Phase::Settling:
     case Phase::Finished:
         break;
     }
@@ -283,6 +288,8 @@ QString PhotoCraftPanel::blocker() const {
     case Phase::NoDocument: return tr("Open a picture in PhotoCraft.");
     case Phase::NoSelection: return tr("Select an area in PhotoCraft.");
     case Phase::Running: return tr("A run is going.");
+    case Phase::Choosing: return tr("Keep or discard the variations first.");
+    case Phase::Settling: return tr("Working on the variations…");
     case Phase::Finished: return tr("Reading PhotoCraft again…");
     case Phase::Ready: break;
     }
@@ -331,7 +338,11 @@ QString PhotoCraftPanel::runWords() const {
     switch (run.step) {
     case Step::HandingOut: return tr("Sending the picture…");
     case Step::Generating:
-        // The companion's count is an estimate and may be missing: a step is said only with its total.
+        // The companion's count is an estimate and may be missing: a step is said only with its total. With variations it says which one it is on
+        // ("Variation 2 of 3", as the strip names them), and the step is that variation's.
+        if (run.variations > 1)
+            return run.of > 0 && run.at > 0 ? tr("Variation %1 of %2 · step %3 of %4").arg(run.variation).arg(run.variations).arg(run.at).arg(run.of)
+                                            : tr("Variation %1 of %2…").arg(run.variation).arg(run.variations);
         return run.of > 0 && run.at > 0 ? tr("Fugue is working · step %1 of %2").arg(run.at).arg(run.of) : tr("Fugue is working…");
     case Step::HandingBack: return tr("Placing the result…");
     }
@@ -341,7 +352,11 @@ QString PhotoCraftPanel::runWords() const {
 qreal PhotoCraftPanel::progress() const {
     if (!running() || m_state.run.step != Step::Generating || m_state.run.of <= 0)
         return -1;
-    return qBound<qreal>(0, qreal(m_state.run.at) / m_state.run.of, 1);
+    const qreal within = qBound<qreal>(0, qreal(m_state.run.at) / m_state.run.of, 1);
+    // The steps count one variation's frames and begin again with the next: the bar is the share of all of them, so it never goes back.
+    if (m_state.run.variations > 1)
+        return qBound<qreal>(0, (m_state.run.variation - 1 + within) / m_state.run.variations, 1);
+    return within;
 }
 
 QUrl PhotoCraftPanel::preview() const {
@@ -349,6 +364,8 @@ QUrl PhotoCraftPanel::preview() const {
 }
 
 QString PhotoCraftPanel::resultKind() const {
+    if (deciding())
+        return {}; // the strip says it
     switch (m_state.last.outcome) {
     case Outcome::None: return {};
     case Outcome::Done: return QStringLiteral("done");
@@ -376,6 +393,12 @@ QString PhotoCraftPanel::resultText() const {
 // What a finished run says, by how its action answers (a layer, a grown canvas, another picture) and by what was asked, with the time.
 QString PhotoCraftPanel::resultWords() const {
     const FillResult &last = m_state.last;
+    switch (last.settled) {
+    case Settled::Kept: return tr("Kept variation %1 as the layer “%2”.").arg(last.keptIndex).arg(isolated(last.layer));
+    case Settled::KeptAll: return tr("Kept all %n variations in the group “%1”.", "", last.keptCount).arg(isolated(last.layer));
+    case Settled::Discarded: return tr("Discarded the variations. The picture is as it was.");
+    case Settled::None: break;
+    }
     const QString seconds = QString::number(last.seconds.total(), 'f', 1);
     switch (last.request.result) {
     case ResultKind::Layer:
@@ -443,11 +466,19 @@ void PhotoCraftPanel::dispatch(const Event &event) {
         return;
     m_state = next;
     emit changed();
-    if (before.phase == Phase::Running && next.phase == Phase::Finished) {
-        emit finished(resultKind());
+    if (before.phase == Phase::Running && (next.phase == Phase::Finished || next.phase == Phase::Choosing)) {
+        emit finished(next.phase == Phase::Choosing ? QStringLiteral("done") : resultKind());
         // PhotoCraft is read again at once: the picture and the selection may have changed under the fill.
         QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus);
     }
+    if (before.phase == Phase::Settling && next.phase == Phase::Finished) {
+        emit finished(resultKind());
+        QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus);
+    }
+    if (before.phase == Phase::Settling && next.phase == Phase::Choosing)
+        QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus); // the polls waited while the companion worked
+    if (!deciding())
+        dropThumbnails(); // the variations are over: their pictures go
 }
 
 void PhotoCraftPanel::setActive(bool active) {
@@ -465,7 +496,7 @@ void PhotoCraftPanel::setActive(bool active) {
 }
 
 void PhotoCraftPanel::refresh() {
-    if (m_statusProcess || m_launchProcess || m_actionsProcess || running())
+    if (m_statusProcess || m_launchProcess || m_actionsProcess || m_settleProcess || running())
         return;
     requestStatus();
 }
@@ -508,7 +539,7 @@ void PhotoCraftPanel::abortStatus() {
 }
 
 void PhotoCraftPanel::requestStatus() {
-    if (m_statusProcess || m_launchProcess || m_actionsProcess || running())
+    if (m_statusProcess || m_launchProcess || m_actionsProcess || m_settleProcess || running())
         return;
     if (!askFor())
         return;
@@ -614,6 +645,7 @@ bool PhotoCraftPanel::generate() {
     if (!canGenerate())
         return false;
     abortStatus();
+    dropThumbnails();
     if (!askFor())
         return false;
     const ShownAction &action = *selected();
@@ -625,8 +657,14 @@ bool PhotoCraftPanel::generate() {
         arguments << QStringLiteral("--prompt") << m_prompt.trimmed();
     if (action.row.seed && m_seedFixed)
         arguments << QStringLiteral("--seed") << QString::number(m_seed);
+    if (showsVariations() && variationCount() > 1) {
+        arguments << QStringLiteral("--count") << QString::number(variationCount());
+        request.count = variationCount();
+    }
     for (const ShownInput &input : action.inputs) {
         const QString value = choiceOf(action, input);
+        if (input.numeric && value == input.def)
+            continue; // the companion's own default: nothing is said, as when the row has no such input
         arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
         request.inputs.append({input.name, value});
     }
@@ -691,7 +729,33 @@ void PhotoCraftPanel::handleFillLine(const QByteArray &line) {
     // The frame is read now: the companion takes its preview files away when the fill ends, so a later read of a path may find nothing.
     if (parsed.event.kind == Ev::FillProgress && !parsed.event.preview.isEmpty())
         keepFrame(parsed.event.preview);
-    dispatch(parsed.event);
+    Event event = parsed.event;
+    // The variations' pictures are the companion's, kept until a keep or a discard: copies are taken so the strip never shows a file that is gone.
+    if (event.kind == Ev::FillEnd && event.result.variations.items.size() > 1)
+        keepThumbnails(event.result.variations);
+    dispatch(event);
+}
+
+void PhotoCraftPanel::keepThumbnails(Variations &variations) {
+    for (Variation &item : variations.items) {
+        QImage image(item.preview);
+        item.preview.clear(); // none unless a copy is made: the strip shows the number alone
+        if (image.isNull() || !m_frames.isValid())
+            continue;
+        if (image.width() > kThumbBox || image.height() > kThumbBox)
+            image = image.scaled(kThumbBox, kThumbBox, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        const QString file = m_frames.filePath(QStringLiteral("variation-%1.png").arg(++m_thumbCount));
+        if (!image.save(file, "PNG"))
+            continue;
+        item.preview = file;
+        m_thumbnails.append(file);
+    }
+}
+
+void PhotoCraftPanel::dropThumbnails() {
+    for (const QString &file : std::as_const(m_thumbnails))
+        QFile::remove(file);
+    m_thumbnails.clear();
 }
 
 void PhotoCraftPanel::keepFrame(const QString &path) {
@@ -768,6 +832,94 @@ void PhotoCraftPanel::showSavedFile() {
         QDesktopServices::openUrl(folder);
 }
 
+// --- the variations ---------------------------------------------------------------------------------------------------
+
+void PhotoCraftPanel::pickVariation(int index) {
+    const Variations &variations = m_state.last.variations;
+    if (m_state.phase != Phase::Choosing || index < 1 || index > variations.items.size() || index == variations.visible)
+        return;
+    settle({SettleKind::Pick, index});
+}
+
+void PhotoCraftPanel::keepVariation(int index) {
+    const Variations &variations = m_state.last.variations;
+    if (index == 0)
+        index = variations.visible;
+    if (m_state.phase != Phase::Choosing || index < 1 || index > variations.items.size())
+        return;
+    settle({SettleKind::Keep, index});
+}
+
+void PhotoCraftPanel::keepAllVariations() {
+    if (m_state.phase == Phase::Choosing)
+        settle({SettleKind::KeepAll, 0});
+}
+
+void PhotoCraftPanel::discardVariations() {
+    if (m_state.phase == Phase::Choosing)
+        settle({SettleKind::Discard, 0});
+}
+
+void PhotoCraftPanel::settle(const SettleAsk &ask) {
+    if (m_state.phase != Phase::Choosing || m_settleProcess)
+        return;
+    abortStatus();
+    const QString job = m_state.last.variations.job;
+    dispatch(Event::ofAsk(ask));
+    if (!askFor()) { // the companion is gone: the variations stay, and the window says so
+        SettleAnswer answer;
+        answer.reason = whyNotFound(m_lookup);
+        answer.code = QStringLiteral("failed");
+        dispatch(Event::ofAnswer(answer));
+        return;
+    }
+    QStringList arguments;
+    switch (ask.kind) {
+    case SettleKind::Pick: arguments = {QStringLiteral("pick"), job, QString::number(ask.index)}; break;
+    case SettleKind::Keep: arguments = {QStringLiteral("keep"), job, QString::number(ask.index)}; break;
+    case SettleKind::KeepAll: arguments = {QStringLiteral("keep"), job, QStringLiteral("all")}; break;
+    case SettleKind::Discard: arguments = {QStringLiteral("discard"), job}; break;
+    }
+    arguments << QStringLiteral("--json");
+    m_settleOut.clear();
+    m_settleErr.clear();
+    QProcess *process = makeProcess(false);
+    m_settleProcess = process;
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, process] { if (process == m_settleProcess) m_settleOut += process->readAllStandardOutput(); });
+    connect(process, &QProcess::readyReadStandardError, this, [this, process] { if (process == m_settleProcess) m_settleErr += process->readAllStandardError(); });
+    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus how) {
+        if (process == m_settleProcess)
+            endSettle(code, how);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || process != m_settleProcess)
+            return;
+        SettleAnswer answer;
+        answer.reason = tr("The companion could not be started: %1").arg(process->errorString());
+        answer.code = QStringLiteral("failed");
+        dropSettle();
+        dispatch(Event::ofAnswer(answer));
+    });
+    process->start(m_lookup.argv.first(), m_lookup.argv.mid(1) + arguments);
+}
+
+void PhotoCraftPanel::dropSettle() { dropProcess(m_settleProcess); }
+
+void PhotoCraftPanel::endSettle(int exitCode, QProcess::ExitStatus how) {
+    QProcess *process = m_settleProcess;
+    m_settleOut += process->readAllStandardOutput();
+    m_settleErr += process->readAllStandardError();
+    dropSettle();
+    SettleAnswer answer;
+    if (how != QProcess::NormalExit) {
+        answer.reason = tr("The companion stopped without an answer.");
+        answer.code = QStringLiteral("failed");
+    } else {
+        answer = parseSettle(m_settleOut, exitCode, oneLineOf(m_settleErr));
+    }
+    dispatch(Event::ofAnswer(answer));
+}
+
 // --- the actions ----------------------------------------------------------------------------------------------------
 
 const ShownAction *PhotoCraftPanel::selected() const {
@@ -817,6 +969,11 @@ QString PhotoCraftPanel::generateTip() const {
 
 QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &input) const {
     const QString chosen = m_choices.value(action.row.name + QLatin1Char('/') + input.name);
+    if (input.numeric) {
+        bool ok = false;
+        const int number = chosen.toInt(&ok);
+        return ok && number >= input.low && number <= input.high ? QString::number(number) : input.def;
+    }
     const QList<ShownChoice> offered = choicesOf(action, input);
     for (const ShownChoice &choice : offered)
         if (choice.value == chosen)
@@ -828,6 +985,8 @@ QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &i
 }
 
 QList<ShownChoice> PhotoCraftPanel::choicesOf(const ShownAction &action, const ShownInput &input) const {
+    if (input.numeric)
+        return {};
     if (input.follows.isEmpty())
         return input.choices;
     for (const ShownInput &other : action.inputs)
@@ -852,9 +1011,59 @@ QVariantList PhotoCraftPanel::inputs() const {
         QVariantList options;
         for (const ShownChoice &choice : choicesOf(*action, input))
             options.append(QVariantMap{{"value", choice.value}, {"text", choice.text}});
-        out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", choiceOf(*action, input)}});
+        out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", choiceOf(*action, input)},
+                               {"numeric", input.numeric}, {"low", input.low}, {"high", input.high}, {"advanced", input.advanced}});
     }
     return out;
+}
+
+bool PhotoCraftPanel::showsVariations() const { return selected() && selected()->row.countMax > 1; }
+int PhotoCraftPanel::variationsMax() const { return selected() ? selected()->row.countMax : 1; }
+int PhotoCraftPanel::variationCount() const { return showsVariations() ? qBound(1, m_variationCount, variationsMax()) : 1; }
+
+void PhotoCraftPanel::setVariationCount(int count) {
+    if (!showsVariations() || running() || deciding() || count < 1 || count > variationsMax() || count == m_variationCount)
+        return;
+    m_variationCount = count;
+    emit changed();
+}
+
+QVariantList PhotoCraftPanel::variationRows() const {
+    QVariantList rows;
+    if (!deciding())
+        return rows;
+    const Variations &variations = m_state.last.variations;
+    for (const Variation &item : variations.items) {
+        const bool shown = item.index == variations.visible;
+        const QString tip = item.seed >= 0 ? tr("Variation %1 of %2 · seed %3").arg(item.index).arg(variations.items.size()).arg(item.seed)
+                                           : tr("Variation %1 of %2").arg(item.index).arg(variations.items.size());
+        rows.append(QVariantMap{{"index", item.index},
+                                {"preview", item.preview.isEmpty() ? QUrl() : QUrl::fromLocalFile(item.preview)},
+                                {"shown", shown},
+                                {"text", QString::number(item.index)},
+                                {"tip", tip},
+                                {"name", shown ? tr("Variation %1 of %2, shown").arg(item.index).arg(variations.items.size()) : tip}});
+    }
+    return rows;
+}
+
+QString PhotoCraftPanel::variationsTitle() const {
+    if (!deciding())
+        return {};
+    const Variations &variations = m_state.last.variations;
+    return tr("Variation %1 of %2").arg(variations.visible).arg(variations.items.size());
+}
+
+QString PhotoCraftPanel::settleWords() const {
+    if (!settling())
+        return {};
+    switch (m_state.settle.kind) {
+    case SettleKind::Pick: return tr("Showing variation %1…").arg(m_state.settle.index);
+    case SettleKind::Keep: return tr("Keeping variation %1…").arg(m_state.settle.index);
+    case SettleKind::KeepAll: return tr("Keeping all the variations…");
+    case SettleKind::Discard: return tr("Discarding the variations…");
+    }
+    return {};
 }
 
 // What the chosen action asks of a selection is told to the state; the models of the action are asked again.
@@ -865,7 +1074,7 @@ void PhotoCraftPanel::actionChanged() {
 }
 
 void PhotoCraftPanel::selectAction(const QString &name) {
-    if (running() || name == action())
+    if (running() || deciding() || name == action())
         return;
     for (const ShownAction &candidate : m_actions)
         if (candidate.row.name == name) {
@@ -878,11 +1087,20 @@ void PhotoCraftPanel::selectAction(const QString &name) {
 
 void PhotoCraftPanel::setInput(const QString &name, const QString &value) {
     const ShownAction *action = selected();
-    if (!action || running())
+    if (!action || running() || deciding())
         return;
     for (const ShownInput &input : action->inputs) {
         if (input.name != name)
             continue;
+        if (input.numeric) {
+            bool ok = false;
+            const int number = value.trimmed().toInt(&ok);
+            if (!ok || number < input.low || number > input.high)
+                return; // not a number in range: the field keeps what it had
+            m_choices.insert(action->row.name + QLatin1Char('/') + name, QString::number(number));
+            emit changed();
+            return;
+        }
         for (const ShownChoice &choice : choicesOf(*action, input))
             if (choice.value == value) {
                 m_choices.insert(action->row.name + QLatin1Char('/') + name, value);

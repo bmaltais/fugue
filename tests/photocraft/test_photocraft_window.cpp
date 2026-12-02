@@ -32,7 +32,15 @@ QQuickItem *shown(QQuickItem *from, const QString &name) {
 
 QQuickItem *find(QQuickWindow *window, const QString &name) { return shown(window->contentItem(), name); }
 
+// A tap lands where the button is now: wait until a layout that is still moving (a row that appeared, a section that opened) has stopped.
 void tap(QQuickWindow *window, QQuickItem *button) {
+    QPointF last = button->mapToScene(QPointF());
+    for (int still = 0, spins = 0; still < 3 && spins < 100; ++spins) {
+        QTest::qWait(10);
+        const QPointF now = button->mapToScene(QPointF());
+        still = now == last ? still + 1 : 0;
+        last = now;
+    }
     QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
 }
 
@@ -129,6 +137,109 @@ private slots:
         pick("fill");
         QTRY_VERIFY(panel.action() == QStringLiteral("fill"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-selection"));
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A run of three variations ends in a strip of them: a click shows one in PhotoCraft, Keep keeps it, and the refusals are in words. The count is
+    // chosen in the form (only Fill has it) and the Repaint margin waits under a fold that is closed at first.
+    void variationsAreChosenInTheWindow() {
+        QTemporaryDir scene;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        QStringList previews;
+        for (int i = 1; i <= 3; ++i) {
+            QImage picture(80, 60, QImage::Format_RGB32);
+            picture.fill(QColor::fromHsv(i * 100, 200, 200));
+            previews << scene.filePath(QStringLiteral("preview-%1.png").arg(i));
+            QVERIFY(picture.save(previews.last()));
+        }
+        write(scene.filePath("fill.script"), QStringLiteral("{\"event\": \"state\", \"state\": \"generating\"}\n"
+                                                           "{\"event\": \"done\", \"layer\": \"Generative Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}, "
+                                                           "\"job\": \"3fa9c1\", \"visible\": 1, \"variations\": ["
+                                                           "{\"index\": 1, \"layer\": \"Fill 1 (1 of 3)\", \"preview\": \"%1\", \"seed\": 7}, "
+                                                           "{\"index\": 2, \"layer\": \"Fill 1 (2 of 3)\", \"preview\": \"%2\", \"seed\": 8}, "
+                                                           "{\"index\": 3, \"layer\": \"Fill 1 (3 of 3)\", \"preview\": null, \"seed\": 9}]}\n")
+                                                    .arg(previews.at(0), previews.at(1)));
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setBundledFolder({});
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+
+        // Fill has the count (one, as before) and the fold; the margin is not shown until the fold is opened, and Remove has no count.
+        QTRY_VERIFY(find(window, "photoCraftVariations"));
+        QVERIFY(find(window, "photoCraftVariations-1") && find(window, "photoCraftVariations-4") && !find(window, "photoCraftVariations-5"));
+        QCOMPARE(panel.variationCount(), 1);
+        QVERIFY(find(window, "photoCraftAdvanced"));
+        QVERIFY(!find(window, "photoCraftInput-repaint_margin"));
+        tap(window, find(window, "photoCraftAdvanced"));
+        QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("20"));
+        QTRY_COMPARE(find(window, "photoCraftInput-repaint_margin")->property("value").toDouble(), 20.0);
+        QCOMPARE(find(window, "photoCraftInput-repaint_margin")->property("valueText").toString(), QStringLiteral("20%"));
+        tap(window, find(window, "photoCraftAction-remove"));
+        QTRY_VERIFY(!find(window, "photoCraftVariations"));
+        QVERIFY(find(window, "photoCraftAdvanced")); // Remove has the margin too
+        tap(window, find(window, "photoCraftAction-fill"));
+        QTRY_VERIFY(find(window, "photoCraftVariations-3"));
+        tap(window, find(window, "photoCraftVariations-3"));
+        QTRY_COMPARE(panel.variationCount(), 3);
+
+        // Generate: the strip of three, the first marked, and no Generate under it; Keep is the one primary.
+        panel.setPrompt(QStringLiteral("a tall potted fern"));
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftVariationsStrip"));
+        QCOMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 1 of 3"));
+        QVERIFY(find(window, "photoCraftVariation-1") && find(window, "photoCraftVariation-2") && find(window, "photoCraftVariation-3") && !find(window, "photoCraftVariation-4"));
+        QTRY_VERIFY(find(window, "photoCraftVariationPicture-1") && find(window, "photoCraftVariationPicture-2")); // a picture for each that has one
+        QVERIFY(!find(window, "photoCraftVariationPicture-3"));                                                     // the third has its number alone
+        QVERIFY(!find(window, "photoCraftGenerate") && !find(window, "photoCraftRun") && !find(window, "photoCraftResult"));
+        QVERIFY(find(window, "photoCraftKeep")->property("primary").toBool());
+        QVERIFY(find(window, "photoCraftKeepAll") && find(window, "photoCraftDiscard"));
+        QVERIFY(!find(window, "photoCraftPrompt-edit")->isEnabled()); // the form waits for the choice
+
+        // A click shows another one in PhotoCraft and moves the mark.
+        tap(window, find(window, "photoCraftVariation-2"));
+        QTRY_COMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 2 of 3"));
+        QFile calls(scene.filePath("calls"));
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("start pick 3fa9c1 2 --json")));
+
+        // Keep keeps the shown one: the strip goes, the words say which, Generate is back.
+        tap(window, find(window, "photoCraftKeep"));
+        QTRY_VERIFY(!find(window, "photoCraftVariationsStrip"));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftResult"), QStringLiteral("Kept variation 2 as the layer “\u2068Fill 1\u2069”."));
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        QVERIFY(find(window, "photoCraftPrompt-edit")->isEnabled());
+
+        // Another run, and PhotoCraft's picture was changed meanwhile: the refusal in words, no strip, nothing kept.
+        write(scene.filePath("keep.json"), R"({"event": "failed", "reason": "The picture was changed since the fill, so Fugue leaves it alone.", "code": "moved"})");
+        write(scene.filePath("keep.exit"), "1");
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftVariationsStrip"));
+        tap(window, find(window, "photoCraftKeepAll"));
+        QTRY_VERIFY(!find(window, "photoCraftVariationsStrip"));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftResult"), QStringLiteral("The picture was changed since the fill, so Fugue leaves it alone."));
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+
+        // A refusal that leaves them as they were: the strip stays, with the words, and Discard still ends it.
+        write(scene.filePath("pick.json"), R"({"event": "failed", "reason": "Fugue could not show that variation.", "code": "failed"})");
+        write(scene.filePath("pick.exit"), "1");
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftVariationsStrip"));
+        tap(window, find(window, "photoCraftVariation-3"));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftVariationsProblem"), QStringLiteral("Fugue could not show that variation."));
+        QCOMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 1 of 3"));
+        tap(window, find(window, "photoCraftDiscard"));
+        QTRY_VERIFY(!find(window, "photoCraftVariationsStrip"));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftResult"), QStringLiteral("Discarded the variations. The picture is as it was."));
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }

@@ -1,5 +1,6 @@
 #include "photocraft/photocraft_json.h"
 
+#include <algorithm>
 #include <cmath>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -193,6 +194,11 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
         row.name = name.toString();
         row.fugueAction = fugueAction.toString();
         row.seed = seed.toBool();
+        // `count: {max: N}` is there for a row that makes variations; a row without it makes one result. A count that is not a whole number
+        // from 2 up is no count (a newer companion may say more).
+        if (const QJsonValue count = object.value(QLatin1String("count")); count.isObject())
+            if (const auto max = wholeNumber(count.toObject().value(QLatin1String("max"))); max && *max >= 2)
+                row.countMax = std::min(*max, 4);
         for (const QJsonValue &inputValue : inputs.toArray()) {
             const QJsonObject input = inputValue.toObject();
             const QJsonValue inputName = input.value(QLatin1String("name"));
@@ -241,6 +247,24 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                     made.choicesBy.insert(it.key(), offered);
                 }
             }
+            // A number instead of choices (`range`, the Repaint margin), and an input a program shows apart (`advanced`).
+            const QJsonValue rangeValue = input.value(QLatin1String("range"));
+            if (!rangeValue.isUndefined() && !rangeValue.isNull()) {
+                const QJsonObject range = rangeValue.toObject();
+                const auto low = wholeNumber(range.value(QLatin1String("min")));
+                const auto high = wholeNumber(range.value(QLatin1String("max")));
+                if (!rangeValue.isObject() || !low || !high || *low > *high)
+                    return bad(QStringLiteral("has an input whose range has no min and max"));
+                made.numeric = true;
+                made.low = *low;
+                made.high = *high;
+            }
+            const QJsonValue advancedValue = input.value(QLatin1String("advanced"));
+            if (!advancedValue.isUndefined() && !advancedValue.isNull()) {
+                if (!advancedValue.isBool())
+                    return bad(QStringLiteral("has an input whose advanced is not true or false"));
+                made.advanced = advancedValue.toBool();
+            }
             row.inputs.append(made);
         }
         // A word this version has no meaning for leaves the row out, as an action it has no words for: a newer companion may say more.
@@ -257,6 +281,35 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
     }
     return rows;
 }
+
+namespace {
+
+// The variations a `done` line lists, or none. A `done` that says a job and a list that is not whole (a wrong type, a number out of order) has no
+// variations here: the layers are in PhotoCraft all the same, and the window says the run is done as it does for one result.
+Variations variationsOf(const QJsonObject &done) {
+    const QJsonValue job = done.value(QLatin1String("job"));
+    const QJsonValue list = done.value(QLatin1String("variations"));
+    if (!job.isString() || job.toString().isEmpty() || !list.isArray())
+        return {};
+    Variations out;
+    out.job = job.toString();
+    for (const QJsonValue &value : list.toArray()) {
+        const QJsonObject item = value.toObject();
+        const auto index = wholeNumber(item.value(QLatin1String("index")));
+        const QJsonValue layer = item.value(QLatin1String("layer"));
+        const QJsonValue preview = item.value(QLatin1String("preview"));
+        const QJsonValue seed = item.value(QLatin1String("seed"));
+        if (!value.isObject() || !index || *index != out.items.size() + 1 || !layer.isString() || (!preview.isNull() && !preview.isUndefined() && !preview.isString())
+            || (!seed.isNull() && !seed.isUndefined() && !wholeNumber(seed)))
+            return {};
+        out.items.append({*index, layer.toString(), preview.toString(), wholeNumber(seed).value_or(-1)});
+    }
+    const auto visible = wholeNumber(done.value(QLatin1String("visible")));
+    out.visible = visible && *visible >= 1 && *visible <= out.items.size() ? *visible : 1;
+    return out.items.size() > 1 ? out : Variations();
+}
+
+} // namespace
 
 FillLine parseFillLine(const QByteArray &line) {
     FillLine out;
@@ -294,7 +347,11 @@ FillLine parseFillLine(const QByteArray &line) {
             out.why = QStringLiteral("A progress event needs a step, an of that is a number or null, and a preview that is a file or null. It said: %1").arg(shortened(line));
             return out;
         }
-        out.event = Event::ofProgress(*at, *of, *preview);
+        // With a count above 1 the line says which variation it is for; a missing or odd pair is none (the line is still a frame).
+        const auto variation = wholeNumber(object->value(QLatin1String("variation")));
+        const auto variations = wholeNumber(object->value(QLatin1String("variations")));
+        const bool known = variation && variations && *variation >= 1 && *variations >= *variation;
+        out.event = Event::ofProgress(*at, *of, *preview, known ? *variation : 0, known ? *variations : 0);
     } else if (event == QLatin1String("done")) {
         FillResult result;
         result.outcome = Outcome::Done;
@@ -303,6 +360,7 @@ FillLine parseFillLine(const QByteArray &line) {
         const QJsonObject seconds = object->value(QLatin1String("seconds")).toObject();
         result.seconds = {seconds.value(QLatin1String("out")).toDouble(), seconds.value(QLatin1String("fugue")).toDouble(),
                           seconds.value(QLatin1String("back")).toDouble()};
+        result.variations = variationsOf(*object);
         out.event = Event::ofResult(result);
     } else if (event == QLatin1String("failed")) {
         FillResult result;
@@ -320,6 +378,52 @@ FillLine parseFillLine(const QByteArray &line) {
     }
     out.kind = FillLine::Kind::Event;
     return out;
+}
+
+SettleAnswer parseSettle(const QByteArray &out, int exitCode, const QString &stderrTail) {
+    const auto refused = [](const QString &reason, const QString &code) {
+        SettleAnswer answer;
+        answer.kind = SettleAnswer::Kind::Refused;
+        answer.reason = reason;
+        answer.code = code;
+        return answer;
+    };
+    QString why;
+    const auto object = objectOf(out.trimmed(), QStringLiteral("The companion's answer"), &why);
+    const QString event = object ? object->value(QLatin1String("event")).toString() : QString();
+    if (event == QLatin1String("failed") || exitCode != 0) {
+        const QString reason = object ? object->value(QLatin1String("reason")).toString() : QString();
+        const QString code = object ? object->value(QLatin1String("code")).toString() : QString();
+        if (!reason.isEmpty())
+            return refused(reason, code.isEmpty() ? QStringLiteral("failed") : code);
+        return refused(!stderrTail.trimmed().isEmpty() ? stderrTail.trimmed() : QStringLiteral("The companion ended with code %1 and said nothing.").arg(exitCode),
+                       QStringLiteral("failed"));
+    }
+    SettleAnswer answer;
+    if (event == QLatin1String("picked")) {
+        const auto visible = wholeNumber(object->value(QLatin1String("visible")));
+        if (!visible || *visible < 1)
+            return refused(QStringLiteral("The companion's answer to the pick has no variation. It said: %1").arg(shortened(out)), QStringLiteral("failed"));
+        answer.kind = SettleAnswer::Kind::Picked;
+        answer.visible = *visible;
+        return answer;
+    }
+    if (event == QLatin1String("kept")) {
+        answer.kind = SettleAnswer::Kind::Kept;
+        for (const QJsonValue &value : object->value(QLatin1String("kept")).toArray())
+            if (const auto index = wholeNumber(value))
+                answer.kept.append(*index);
+        answer.layer = object->value(QLatin1String("layer")).toString();
+        if (answer.kept.isEmpty())
+            return refused(QStringLiteral("The companion's answer to the keep names no variation. It said: %1").arg(shortened(out)), QStringLiteral("failed"));
+        return answer;
+    }
+    if (event == QLatin1String("discarded")) {
+        answer.kind = SettleAnswer::Kind::Discarded;
+        return answer;
+    }
+    return refused(object ? QStringLiteral("The companion said something Fugue cannot read. It said: %1").arg(shortened(out)) : why + QLatin1Char(' ') + QStringLiteral("It said: %1").arg(shortened(out)),
+                   QStringLiteral("failed"));
 }
 
 } // namespace fugue::photocraft

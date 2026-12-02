@@ -11,9 +11,13 @@
 //  - `launch --json`: Start PhotoCraft. Its answer is a pid and a port; the state then reads PhotoCraft's own status.
 //  - `actions --json`: what the companion can do (photocraft_actions.h). Read when the companion is first found and again when it changes or
 //    on `refreshActions()`, before the first status; the form is built from that table and from nothing else.
-//  - `run NAME [--prompt TEXT] [--seed N] [--input k=v]... --json`: Generate. JSON lines on stdout become events; a line that cannot be read is said (`problem`) and the
+//  - `run NAME [--prompt TEXT] [--seed N] [--count N] [--input k=v]... --json`: Generate. JSON lines on stdout become events; a line that cannot be read is said (`problem`) and the
 //    fill goes on. Cancel (Escape) sends SIGINT to the companion's whole process group, as Ctrl+C in a terminal does, so a wrapper (`uv run`)
 //    passes it on; a companion that has not ended 10 seconds later is killed.
+//
+//  - `pick JOB N`, `keep JOB [N|all]` and `discard JOB` (each `--json`, one answer line): what a run with a count above 1 leaves to choose from, one
+//    process at a time and only from the Choosing phase. The companion refuses any of them in plain words when PhotoCraft's document is no longer as the
+//    run left it (`moved`), and the variations are then over.
 //
 // Every process gets `FUGUE_BIN` set to this program, so the companion uses this Fugue and not an older one on PATH. The companion is found by
 // photocraft_companion.h each time it is run, so installing it while the window is open is enough.
@@ -64,7 +68,7 @@ class PhotoCraftPanel : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App")
-    // The phase by its name: checking, unavailable, not-running, starting, no-document, no-selection, ready, running, finished.
+    // The phase by its name: checking, unavailable, not-running, starting, no-document, no-selection, ready, running, choosing, settling, finished.
     Q_PROPERTY(QString phase READ phaseName NOTIFY changed)
     // The actions: "loading" (not read yet), "ready" (the form is built from them), "failed" (`actionsProblem` says why) or "none" (the companion
     // lists none Fugue has words for). `actionOptions` is {value, text} for the picker, `action` the chosen one's name (empty: none).
@@ -79,6 +83,19 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString promptLabel READ promptLabel NOTIFY changed) // what the prompt is for: said by whether the action needs it
     Q_PROPERTY(bool showsSeed READ showsSeed NOTIFY changed)
     Q_PROPERTY(QVariantList inputs READ inputs NOTIFY changed)
+    // How many variations one Generate makes: only for an action whose row takes a count (`showsVariations`), 1 to `variationsMax`, 1 at first.
+    Q_PROPERTY(bool showsVariations READ showsVariations NOTIFY changed)
+    Q_PROPERTY(int variationsMax READ variationsMax NOTIFY changed)
+    Q_PROPERTY(int variationCount READ variationCount NOTIFY changed)
+    // The variations that wait for a choice (Choosing, and Settling while one is being done): `deciding` is either of them; the rows are {index,
+    // preview (a picture file's url, empty: none), shown, text (its number), tip, name}; the title says which is shown ("Variation 2 of 3"); `settleWords` is
+    // what is being done; `variationsProblem` what the companion refused and left as it was.
+    Q_PROPERTY(bool deciding READ deciding NOTIFY changed)
+    Q_PROPERTY(bool settling READ settling NOTIFY changed)
+    Q_PROPERTY(QVariantList variationRows READ variationRows NOTIFY changed)
+    Q_PROPERTY(QString variationsTitle READ variationsTitle NOTIFY changed)
+    Q_PROPERTY(QString settleWords READ settleWords NOTIFY changed)
+    Q_PROPERTY(QString variationsProblem READ variationsProblem NOTIFY changed)
     // The first line of the window: "PhotoCraft 0.23.1 · nook.jpg · selection 200 × 330", or the reason there is none.
     Q_PROPERTY(QString statusLine READ statusLine NOTIFY changed)
     // The status line is a problem to fix (no companion, a status that cannot be read, PhotoCraft not running), not a fact.
@@ -159,6 +176,15 @@ public:
     QString promptLabel() const;
     bool showsSeed() const;
     QVariantList inputs() const;
+    bool showsVariations() const;
+    int variationsMax() const;
+    int variationCount() const;
+    bool deciding() const { return m_state.phase == photocraft::Phase::Choosing || m_state.phase == photocraft::Phase::Settling; }
+    bool settling() const { return m_state.phase == photocraft::Phase::Settling; }
+    QVariantList variationRows() const;
+    QString variationsTitle() const;
+    QString settleWords() const;
+    QString variationsProblem() const { return deciding() ? m_state.last.variations.problem : QString(); }
     QString prompt() const { return m_prompt; }
     void setPrompt(const QString &text);
     QString seedMode() const { return m_seedFixed ? QStringLiteral("fixed") : QStringLiteral("random"); }
@@ -191,8 +217,16 @@ public:
     Q_INVOKABLE void cancel();
     // Another action, by the companion's name (not while a run goes, and only one the list shows); kept for the next time the panel opens.
     Q_INVOKABLE void selectAction(const QString &name);
-    // A choice of one input of the chosen action (a value it lists); kept while the panel is open.
+    // A choice of one input of the chosen action (a value it lists, or a whole number in range for a numeric input); kept while the panel is open.
     Q_INVOKABLE void setInput(const QString &name, const QString &value);
+    // How many variations the next Generate makes (kept while the panel is open; clamped to the chosen row's most).
+    Q_INVOKABLE void setVariationCount(int count);
+    // The variations of a finished run (only while they wait for a choice): show variation `index` (from 1), keep the shown one or one by its number,
+    // keep them all, discard them. Each runs the companion once; the answer ends the variations or leaves them as they were.
+    Q_INVOKABLE void pickVariation(int index);
+    Q_INVOKABLE void keepVariation(int index = 0); // 0: the shown one
+    Q_INVOKABLE void keepAllVariations();
+    Q_INVOKABLE void discardVariations();
     // Read the companion's actions again (after a failure, or a companion updated in place).
     Q_INVOKABLE void refreshActions();
     // Get ready: download the models the chosen action lacks, through the same download the task bar uses.
@@ -235,6 +269,11 @@ private:
     void readFillOutput();
     void endFill(int exitCode, QProcess::ExitStatus how);
     void handleFillLine(const QByteArray &line);
+    void settle(const photocraft::SettleAsk &ask);
+    void endSettle(int exitCode, QProcess::ExitStatus how);
+    void dropSettle();
+    void keepThumbnails(photocraft::Variations &variations);
+    void dropThumbnails();
     void keepFrame(const QString &path);
     void dropFrames();
     QProcess *makeProcess(bool ownGroup);
@@ -272,6 +311,7 @@ private:
     QString m_wanted;
     QString m_choicePath;
     QMap<QString, QString> m_choices;
+    int m_variationCount = 1;
 
     // One process per command: a status, a launch and a fill, made when they start and dropped when they end.
     QProcess *m_statusProcess = nullptr;
@@ -279,6 +319,9 @@ private:
     QProcess *m_launchProcess = nullptr;
     QTimer m_launchLimit;
     QProcess *m_fillProcess = nullptr;
+    QProcess *m_settleProcess = nullptr; // a pick, a keep or a discard
+    QByteArray m_settleOut, m_settleErr;
+    QStringList m_thumbnails; // copies of the variations' pictures, taken when the run ends (the companion's own files go with a keep or a discard)
     QByteArray m_launchOut, m_launchErr;
     QByteArray m_fillBuffer, m_fillErr;
     QElapsedTimer m_startedAt; // since `launch` answered: PhotoCraft may take a while to open its control channel
@@ -286,6 +329,7 @@ private:
     QTemporaryDir m_frames;
     QString m_frameFile;
     int m_frameCount = 0;
+    int m_thumbCount = 0;
     bool m_fillEnded = false;      // a done, failed or cancelled line was read
     bool m_cancelAsked = false;
     QTimer m_cancelLimit;

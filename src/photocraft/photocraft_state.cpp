@@ -7,24 +7,28 @@ namespace fugue::photocraft {
 namespace {
 
 // Where an event takes a phase. `No`: the phase does not take it (nothing changes). `Keep`: the phase stays, the event's data is applied.
-enum class Go { No, Keep, Unavailable, NotRunning, Starting, ByStatus, Running, Finished };
+// `ByResult` and `BySettled` are decided by what the event carries: a done line with variations ends in Choosing, any other ending in Finished;
+// a pick answered stays in Choosing, a keep or a discard answered, or a refusal that ends the job, is Finished, any other refusal is Choosing again.
+enum class Go { No, Keep, Unavailable, NotRunning, Starting, ByStatus, Running, ByResult, Settling, BySettled };
 
-constexpr int kPhases = 9;
-constexpr int kEvents = 13;
+constexpr int kPhases = 11;
+constexpr int kEvents = 15;
 
 // Rows are Phase in enum order, columns Ev in enum order. Read across: what a phase does with each event.
 //
-//                  Status  StatusFailed NoCompanion Launch   Launched LaunchFailed FillStart FillStep FillProgress FillBadLine FillEnd  CancelAsked ActionChanged
+//                  Status  StatusFailed NoCompanion Launch   Launched LaunchFailed FillStart FillStep FillProgress FillBadLine FillEnd     CancelAsked ActionChanged Settle      Settled
 constexpr std::array<std::array<Go, kEvents>, kPhases> kTable{{
-    /* Checking    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
-    /* Unavailable */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
-    /* NotRunning  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::Starting, Go::No,  Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
-    /* Starting    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::Keep, Go::NotRunning, Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
-    /* NoDocument  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus},
-    /* NoSelection */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus},
-    /* Ready       */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::Running, Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus},
-    /* Running     */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::Keep, Go::Keep,     Go::Keep,    Go::Finished, Go::Keep, Go::No},
-    /* Finished    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
+    /* Checking    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
+    /* Unavailable */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
+    /* NotRunning  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::Starting, Go::No,  Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
+    /* Starting    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::Keep, Go::NotRunning, Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
+    /* NoDocument  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No},
+    /* NoSelection */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No},
+    /* Ready       */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::Running, Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No},
+    /* Running     */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::Keep, Go::Keep,     Go::Keep,    Go::ByResult, Go::Keep, Go::No,       Go::No,       Go::No},
+    /* Choosing    */ {Go::Keep,     Go::Keep,        Go::Keep,        Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::Settling, Go::No},
+    /* Settling    */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::BySettled},
+    /* Finished    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
 }};
 
 Go cell(Phase phase, Ev kind) { return kTable[size_t(phase)][size_t(kind)]; }
@@ -46,11 +50,11 @@ Phase phaseOfStatus(const StatusReply &status, Need need) {
 namespace {
 
 bool sameRun(const Running &a, const Running &b) {
-    return a.step == b.step && a.at == b.at && a.of == b.of && a.preview == b.preview && a.cancelling == b.cancelling && a.problem == b.problem;
+    return a.step == b.step && a.variation == b.variation && a.variations == b.variations && a.at == b.at && a.of == b.of && a.preview == b.preview && a.cancelling == b.cancelling && a.problem == b.problem;
 }
 
 bool sameRequest(const Request &a, const Request &b) {
-    if (a.action != b.action || a.result != b.result || a.inputs.size() != b.inputs.size())
+    if (a.action != b.action || a.result != b.result || a.count != b.count || a.inputs.size() != b.inputs.size())
         return false;
     for (qsizetype i = 0; i < a.inputs.size(); ++i)
         if (a.inputs.at(i).name != b.inputs.at(i).name || a.inputs.at(i).value != b.inputs.at(i).value)
@@ -58,8 +62,18 @@ bool sameRequest(const Request &a, const Request &b) {
     return true;
 }
 
+bool sameVariations(const Variations &a, const Variations &b) {
+    if (a.job != b.job || a.visible != b.visible || a.problem != b.problem || a.items.size() != b.items.size())
+        return false;
+    for (qsizetype i = 0; i < a.items.size(); ++i)
+        if (a.items.at(i).index != b.items.at(i).index || a.items.at(i).layer != b.items.at(i).layer || a.items.at(i).preview != b.items.at(i).preview
+            || a.items.at(i).seed != b.items.at(i).seed)
+            return false;
+    return true;
+}
+
 bool sameResult(const FillResult &a, const FillResult &b) {
-    return a.outcome == b.outcome && a.layer == b.layer && a.document == b.document && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
+    return a.outcome == b.outcome && a.settled == b.settled && a.keptCount == b.keptCount && a.keptIndex == b.keptIndex && sameVariations(a.variations, b.variations) && a.layer == b.layer && a.document == b.document && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
            && a.seconds.fugue == b.seconds.fugue && a.seconds.back == b.seconds.back;
 }
 
@@ -82,8 +96,44 @@ bool sameStatus(const StatusReply &a, const StatusReply &b) {
 
 bool sameState(const State &a, const State &b) {
     return a.phase == b.phase && a.reason == b.reason && a.launchError == b.launchError && sameStatus(a.status, b.status) && a.need == b.need
-           && sameRequest(a.request, b.request) && sameRun(a.run, b.run) && sameResult(a.last, b.last);
+           && sameRequest(a.request, b.request) && sameRun(a.run, b.run) && a.settle.kind == b.settle.kind && a.settle.index == b.settle.index
+           && sameResult(a.last, b.last);
 }
+
+namespace {
+
+// What the companion's answer to a pick, a keep or a discard does to the variations and to the result (the phase is the table's).
+void settled(State &next, const State &before, const SettleAnswer &answer) {
+    FillResult result;
+    result.request = before.request;
+    switch (answer.kind) {
+    case SettleAnswer::Kind::Picked:
+        next.last.variations.visible = answer.visible;
+        return;
+    case SettleAnswer::Kind::Refused:
+        if (!answer.endsJob()) {
+            next.last.variations.problem = answer.reason;
+            return;
+        }
+        result.outcome = Outcome::Failed;
+        result.reason = answer.reason;
+        break;
+    case SettleAnswer::Kind::Kept:
+        result.outcome = Outcome::Done;
+        result.settled = before.settle.kind == SettleKind::KeepAll ? Settled::KeptAll : Settled::Kept;
+        result.keptCount = int(answer.kept.size());
+        result.keptIndex = answer.kept.first();
+        result.layer = answer.layer;
+        break;
+    case SettleAnswer::Kind::Discarded:
+        result.outcome = Outcome::Done;
+        result.settled = Settled::Discarded;
+        break;
+    }
+    next.last = result; // the variations are gone with the job
+}
+
+} // namespace
 
 State transition(const State &state, const Event &event) {
     const Go go = cell(state.phase, event.kind);
@@ -111,8 +161,17 @@ State transition(const State &state, const Event &event) {
     case Go::Running:
         next.phase = Phase::Running;
         break;
-    case Go::Finished:
-        next.phase = Phase::Finished;
+    case Go::ByResult:
+        next.phase = event.result.outcome == Outcome::Done && event.result.variations.items.size() > 1 ? Phase::Choosing : Phase::Finished;
+        break;
+    case Go::Settling:
+        next.phase = Phase::Settling;
+        break;
+    case Go::BySettled:
+        // A pick, or a refusal that left the variations as they were, goes back to the choice; a keep, a discard and a refusal that ends the job end it.
+        next.phase = event.answer.kind == SettleAnswer::Kind::Picked || (event.answer.kind == SettleAnswer::Kind::Refused && !event.answer.endsJob())
+                         ? Phase::Choosing
+                         : Phase::Finished;
         break;
     }
     // The data the event carries, by the event.
@@ -148,6 +207,10 @@ State transition(const State &state, const Event &event) {
     case Ev::FillProgress:
         next.run.at = event.at;
         next.run.of = event.of;
+        if (event.variations > 0) {
+            next.run.variation = event.variation;
+            next.run.variations = event.variations;
+        }
         if (!event.preview.isEmpty())
             next.run.preview = event.preview; // a null preview keeps the last frame: there was one
         break;
@@ -164,6 +227,14 @@ State transition(const State &state, const Event &event) {
         break;
     case Ev::ActionChanged:
         next.need = event.need;
+        break;
+    case Ev::Settle:
+        next.settle = event.ask;
+        next.last.variations.problem.clear();
+        break;
+    case Ev::Settled:
+        next.settle = SettleAsk();
+        settled(next, state, event.answer);
         break;
     }
     return next;
