@@ -35,6 +35,8 @@ struct FakeHelper {
     QHash<QString, QJsonObject> results; // job -> outputs
     QHash<QString, QByteArray> files;    // job -> its output file's bytes
     bool loseLatentOnce = false;         // the first decode finds the latent gone (its lease ended, room was made)
+    int dropAfterKeeps = 0;              // after this many blob_keep answers the host loses every blob (room was made): what comes after finds none
+    int keeps = 0;
 
     FakeHelper() {
         server.listen();
@@ -84,6 +86,8 @@ struct FakeHelper {
             QJsonArray have, missing;
             for (const QJsonValue &blob : body.value("blobs").toArray())
                 (blobs.contains(blob.toString()) ? have : missing).append(blob);
+            if (dropAfterKeeps > 0 && ++keeps >= dropAfterKeeps)
+                blobs.clear();
             return compact({{"have", have}, {"missing", missing}});
         });
         for (int job = 1; job <= 12; ++job) // the handlers are made before any request: none is added while one runs
@@ -335,6 +339,57 @@ private slots:
         for (const Error &error : ran.outcome.errors)
             warned = warned || (error.code == QLatin1String("kept_result_missing") && error.node == QLatin1String("sample"));
         QVERIFY(warned);
+    }
+
+    // A run in the lane of one instance (RunOptions::onlyInstance, #849): what the host lost is made again only where the run may go.
+    // The lane is the host's own: the Sampler runs again, as in any run.
+    void aLaneRunMakesAKeptResultItsHostLostAgainOnThatHost() {
+        QCOMPARE(m_world->run(chain()).outcome.status, RunStatus::Ok);
+        m_host->blobs.remove(shaHex("L(C(a fox))"));
+        RunOptions lane;
+        lane.onlyInstance = QStringLiteral("gx10");
+        const Ran ran = m_world->run(chain(QStringLiteral("again")), lane);
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(m_host->capabilities().mid(3), (QStringList{"latent.sample", "latent.decode"}));
+        m_host->loseLatentOnce = true; // and a file gone mid-run is made again in the run, as ever
+        const Ran midRun = m_world->run(chain(QStringLiteral("once more")), lane);
+        QCOMPARE(midRun.outcome.status, RunStatus::Ok);
+    }
+
+    // The lane is another instance's: the cached Sampler whose file the host lost would run again on the host, so it ends in an error
+    // before anything is sent, and what reads it is skipped.
+    void aLaneRunDoesNotMakeAKeptResultAgainOnAnotherHost() {
+        QCOMPARE(m_world->run(chain()).outcome.status, RunStatus::Ok);
+        const int submits = int(m_host->submits.size());
+        m_host->blobs.remove(shaHex("L(C(a fox))"));
+        RunOptions lane;
+        lane.onlyInstance = QStringLiteral("pod");
+        const Ran ran = m_world->run(chain(QStringLiteral("again")), lane);
+        QCOMPARE(ran.outcome.status, RunStatus::Failed);
+        QCOMPARE(int(m_host->submits.size()), submits);
+        QCOMPARE(ran.outcome.states.value("sample"), NodeState::Error);
+        bool refused = false;
+        for (const Error &error : ran.outcome.errors)
+            refused = refused || (error.code == QLatin1String("placed_elsewhere") && error.node == QLatin1String("sample"));
+        QVERIFY(refused);
+    }
+
+    // The file is lost after the host said it had it, as a node here reads it: the node that made it (a cached one, whose result no lane
+    // check has seen) is not made again on a host the lane does not go to.
+    void aLaneRunDoesNotRemakeWhatAHostLostWhileALocalNodeReadsIt() {
+        QCOMPARE(m_world->run(chain()).outcome.status, RunStatus::Ok);
+        m_host->serveBlobs();
+        const int submits = int(m_host->submits.size());
+        m_host->dropAfterKeeps = 2; // the Encode's file and the Sampler's are found; the Sampler's goes before the Read node here asks for it
+        RunOptions lane;
+        lane.onlyInstance = QStringLiteral("pod");
+        const Ran ran = m_world->run(chain({}, true), lane);
+        QCOMPARE(int(m_host->submits.size()), submits); // nothing was sent again
+        QCOMPARE(ran.outcome.status, RunStatus::Failed);
+        bool refused = false;
+        for (const Error &error : ran.outcome.errors)
+            refused = refused || (error.code == QLatin1String("placed_elsewhere") && error.node == QLatin1String("sample"));
+        QVERIFY2(refused, qPrintable(World::dump(ran.outcome.errors)));
     }
 
     // What reads a kept file keeps its cache key: the content hash is the blob's, the same as a downloaded file's.

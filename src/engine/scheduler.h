@@ -147,6 +147,11 @@ struct RunOptions {
     // The off-machine provider instances (remote_consent.h) the person has allowed, by name. A node that would run on another
     // one fails with consent_needed before anything is sent (8.2, #404).
     QSet<QString> remoteAllowed;
+    // For a run in the lane of one provider instance (engine/run_lane.h, spec 9.8): the instance's name. The run holds no lock of the local
+    // GPU, so a node that would use it, or run on another instance, ends in an error (`placed_elsewhere`) before it runs and is never
+    // sent elsewhere: a provider node whose instance is another, and a node that declares `needs.gpu`. A cached result is served as ever
+    // (nothing runs); a result made again (a kept file the host lost) is as a node that runs. Empty: no limit.
+    QString onlyInstance;
 };
 
 // The state of a node (10.3).
