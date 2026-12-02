@@ -16,10 +16,10 @@ set -euo pipefail
 #    passive grab, so the press goes on to the handlers under it as well, a modal popup notwithstanding: a Templates card
 #    also opened the shelf's app under it (owner, 2026-11-26). WithinBounds (or ReleaseWithinBounds) keeps the press for the
 #    one control; DragThreshold, named, is for a handler that shares its press on purpose (a row that is also dragged).
-# 5. Question text alignment: a Label, Text or DetailLabel inside a `Question { }` that wraps or fills the width names its
+# 4. Question text alignment: a Label, Text or DetailLabel inside a `Question { }` that wraps or fills the width names its
 #    horizontalAlignment. An implicit one follows the words' own direction, not the window's, so right to left an English line stayed at
 #    the left edge of a mirrored question (about 15 of them, #403 part 4 review). Text.AlignLeft is the start edge: a mirrored layout flips it.
-# 4. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
+# 5. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
 #    shard ignores FUGUE_TEST_SHARD and runs the whole program: test_canvas_group_window, sharded in two, ran twice (#796).
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
