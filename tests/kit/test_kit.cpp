@@ -777,6 +777,48 @@ Window { id: win; width: 480; height: 270; visible: true
         delete window;
     }
 
+    // A drop-down's list hangs from the field's start edge: its left edge on the field's, and right to left its right edge on the field's
+    // (the field sits at the window's right there; hung from its left edge the list would be flipped to the field's other side).
+    void aDropDownsListHangsFromItsStartEdge_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void aDropDownsListHangsFromItsStartEdge() {
+        QFETCH(bool, mirrored);
+        Shell shell(dir.filePath("dropDown"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import QtQuick.Controls
+import Fugue
+import "qrc:/kit"
+import "qrc:/canvas"
+ApplicationWindow { id: win; width: 600; height: 300; visible: true
+    KitOverlayMirror { window: win }
+    Item { anchors.fill: parent; LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft; LayoutMirroring.childrenInherit: true
+        ThemedDropDown { objectName: "drop"; x: mirrored ? parent.width - width - 40 : 40; y: 20 // at the start side of the window, where the list has room to hang
+            readonly property bool mirrored: Application.layoutDirection === Qt.RightToLeft
+            options: [{value: 1, text: "All sources"}, {value: 2, text: "A much longer name than the field is wide, to make the list wider"}]; value: 1 } } })",
+                                    QUrl("qrc:/test_kit_drop_down.qml"));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        auto *drop = window->findChild<QQuickItem *>("drop");
+        auto *menu = window->findChild<QObject *>("dropDownMenu");
+        QVERIFY(drop && menu);
+        QVERIFY(QMetaObject::invokeMethod(drop, "open"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        const QRectF field(drop->mapToScene(QPointF(0, 0)), QSizeF(drop->width(), drop->height()));
+        const auto list = [&] { return QRectF(menu->property("x").toReal(), menu->property("y").toReal(), menu->property("width").toReal(), menu->property("height").toReal()); };
+        QVERIFY2(list().width() > field.width(), "the fixture's list is wider than its field");
+        if (mirrored)
+            QTRY_VERIFY2(qAbs(list().right() - field.right()) < 1, qPrintable(QStringLiteral("list %1..%2 field %3..%4").arg(list().left()).arg(list().right()).arg(field.left()).arg(field.right())));
+        else
+            QTRY_VERIFY2(qAbs(list().left() - field.left()) < 1, qPrintable(QStringLiteral("list %1..%2 field %3..%4").arg(list().left()).arg(list().right()).arg(field.left()).arg(field.right())));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aMovingPictureOnlyPlaysWhileItIsWanted() {
         const QString clip = (fugueSourceDir() + QStringLiteral("/templates/remove-background/preview.webm"));
         if (!QFileInfo::exists(clip))

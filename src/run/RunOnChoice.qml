@@ -31,11 +31,7 @@ KitDropdown {
     onTapped: chip.show()
     function show() {
         chip.aboutToOpen()
-        const at = chip.mapToItem(Overlay.overlay, 0, chip.height)
-        menu.wantX = at.x
-        menu.wantY = at.y
-        menu.anchorHeight = chip.height
-        menu.open()
+        menu.openUnder(chip)
     }
     HoverHandler { id: tipHover }
     ToolTip.visible: tipHover.hovered && !chip.open

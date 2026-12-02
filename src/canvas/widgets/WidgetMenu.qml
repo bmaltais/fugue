@@ -77,6 +77,15 @@ Popup {
     property real wantY: 0
     property real anchorHeight: 0
     readonly property Item overlay: Overlay.overlay
+    // Opens hanging under `anchor` (a drop-down, a chip): its start edge on the anchor's, the left, and right to left its right edge on the
+    // anchor's, as it is at least as wide (`anchorWidth`).
+    function openUnder(anchor: Item) {
+        const at = anchor.mapToItem(overlay, 0, anchor.height)
+        wantX = Application.layoutDirection === Qt.RightToLeft ? at.x + anchor.width - width : at.x
+        wantY = at.y
+        anchorHeight = anchor.height
+        open()
+    }
     margins: Placement.margin
     height: Math.min(Math.min(list.contentHeight, rowHeight * maxRows) + searchHeight + 2 * padding,
                      overlay ? Placement.maxExtent(overlay.height) : Infinity)

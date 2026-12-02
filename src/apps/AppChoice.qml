@@ -25,11 +25,7 @@ KitDropdown {
     Accessible.name: label
     onTapped: chip.show()
     function show() {
-        const at = chip.mapToItem(Overlay.overlay, 0, chip.height)
-        menu.wantX = at.x
-        menu.wantY = at.y
-        menu.anchorHeight = chip.height
-        menu.open()
+        menu.openUnder(chip)
     }
     WidgetMenu {
         id: menu
