@@ -804,7 +804,7 @@ ApplicationWindow { id: win; width: 600; height: 300; visible: true
         if (mirrored)
             QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         auto *drop = window->findChild<QQuickItem *>("drop");
-        auto *menu = window->findChild<QObject *>("dropDownMenu");
+        auto *menu = drop ? drop->findChild<QObject *>("widgetMenu") : nullptr; // the list is the drop-down's own child, whatever overlay it is drawn in
         QVERIFY(drop && menu);
         QVERIFY(QMetaObject::invokeMethod(drop, "open"));
         QTRY_VERIFY(menu->property("opened").toBool());

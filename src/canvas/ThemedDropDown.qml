@@ -72,7 +72,6 @@ Rectangle {
 
     WidgetMenu {
         id: menu
-        objectName: "dropDownMenu"
         look: drop.look
         parent: Overlay.overlay
         searchable: drop.searchable

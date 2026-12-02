@@ -10,6 +10,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 import QtQuick.Templates as T
+import QtQuick.Window
 import QtCore
 import QtMultimedia
 
