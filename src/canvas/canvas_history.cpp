@@ -317,6 +317,7 @@ bool CanvasHistory::picture(const QString &revision, QUrl *url, QSize *size) {
     }
     QFile file(path);
     if (!m_folder.isValid() || !file.open(QIODevice::WriteOnly) || file.write(png.value()) != png->size()) {
+        file.remove(); // a cut-short file has a whole header, so the next call would take it for made
         fail({makeError(QStringLiteral("io_error"), tr("The picture of revision %1 could not be written.").arg(shortOf(revision)))});
         return false;
     }
