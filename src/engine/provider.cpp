@@ -153,6 +153,14 @@ Description parseDescription(const QJsonObject &reply, const QString &defaultEng
     return description;
 }
 
+QJsonArray inputPicturesOf(const QJsonObject &inputs) {
+    QJsonArray pictures;
+    const QJsonArray images = inputs.value(QStringLiteral("images")).toArray();
+    for (qsizetype i = 0; i < images.size() + (inputs.contains(QStringLiteral("image")) ? 1 : 0); ++i)
+        pictures.append(QJsonObject());
+    return pictures;
+}
+
 bool JobStatus::isTerminal() const {
     return state == QLatin1String("done") || state == QLatin1String("error") ||
            state == QLatin1String("cancelled");

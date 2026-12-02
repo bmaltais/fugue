@@ -207,7 +207,10 @@ private slots:
         QVERIFY(!generated.body.contains("name=\"steps\"")); // klein runs 4 steps, always
 
         const QJsonObject image = fixture.picture("in.png");
-        QCOMPARE(run(*provider, fixture.request("image.edit", kKlein, {{"prompt", "make it blue"}}, {{"image", image}, {"images", QJsonArray{image}}})).state, QStringLiteral("done"));
+        JobResult edit;
+        QCOMPARE(run(*provider, fixture.request("image.edit", kKlein, {{"prompt", "make it blue"}}, {{"image", image}, {"images", QJsonArray{image}}}), &edit).state, QStringLiteral("done"));
+        // The pictures as sent, which the cost of the job counts (#403): two, each within 511 x 511 (this one is 1 x 1, never enlarged).
+        QCOMPARE(edit.used.value("input_pictures").toArray(), (QJsonArray{QJsonObject{{"width", 1}, {"height", 1}}, QJsonObject{{"width", 1}, {"height", 1}}}));
         const HttpRequest edited = fixture.api.requestsTo("POST", runPath(kKlein).toLatin1()).last();
         QVERIFY(edited.body.contains("name=\"input_image_0\"; filename=\"input_image_0.png\""));
         QVERIFY(edited.body.contains("name=\"input_image_1\""));
@@ -230,12 +233,14 @@ private slots:
         wide.write_to_file(fixture.dir.filePath("wide.png").toUtf8().constData());
         auto provider = fixture.provider();
         const QJsonObject image{{"path", fixture.dir.filePath("wide.png")}, {"format", "png"}};
-        QCOMPARE(run(*provider, fixture.request("image.edit", kKlein, {{"prompt", "x"}}, {{"image", image}})).state, QStringLiteral("done"));
+        JobResult big;
+        QCOMPARE(run(*provider, fixture.request("image.edit", kKlein, {{"prompt", "x"}}, {{"image", image}}), &big).state, QStringLiteral("done"));
         const QByteArray body = fixture.api.requestsTo("POST", runPath(kKlein).toLatin1()).last().body;
         const qsizetype start = body.indexOf("\x89PNG");
         QVERIFY(start > 0);
         const QSize size = serverapi::pngSize(body.mid(start, body.indexOf("\r\n--", start) - start));
         QCOMPARE(size, QSize(511, 256));
+        QCOMPARE(big.used.value("input_pictures").toArray(), (QJsonArray{QJsonObject{{"width", 511}, {"height", 256}}})); // what the cost of the job counts (#403)
         // The size the cost estimate counts (price.h) is the one libvips makes, for sizes of every shape.
         for (const QSize shape : {QSize(1024, 768), QSize(768, 1024), QSize(1344, 768), QSize(700, 1400), QSize(300, 200), QSize(512, 512),
                                   QSize(1280, 832), QSize(2048, 1024), QSize(1, 1000), QSize(1000, 3)}) {

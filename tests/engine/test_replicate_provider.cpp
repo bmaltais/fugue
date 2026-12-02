@@ -207,6 +207,7 @@ private slots:
         QCOMPARE(input.value("prompt").toString(), QStringLiteral("a dot"));
         QCOMPARE(input.value("aspect_ratio").toString(), QStringLiteral("16:9")); // the nearest the model has
         QCOMPARE(input.value("megapixels").toString(), QStringLiteral("1"));
+        QCOMPARE(result.used.value("megapixels").toDouble(), 1.0); // what Replicate bills the picture by (#403)
         QCOMPARE(input.value("seed").toInt(), 7);
         QCOMPARE(input.value("num_inference_steps").toInt(), 4); // cut to the model's 4
         QCOMPARE(input.value("output_format").toString(), QStringLiteral("png"));
@@ -379,6 +380,7 @@ private slots:
             fixture.finished = json({{"status", "failed"}, {"error", "runner crashed " + QString::fromLatin1(kKey)}});
             auto provider = fixture.provider();
             const JobStatus status = run(*provider, fixture.request("image.generate", kSchnell, {{"prompt", "x"}}));
+            QVERIFY(status.notBilled); // Replicate does not bill a prediction that failed (#403)
             QCOMPARE(status.error.code, QStringLiteral("node_failed"));
             QVERIFY(status.error.message.contains("runner crashed"));
             QVERIFY(!status.error.message.contains("secretsecret"));

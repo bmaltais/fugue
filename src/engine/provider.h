@@ -111,6 +111,11 @@ struct Description {
 // else `defaultEngine`, with "@host" added when the reply names its host.
 Description parseDescription(const QJsonObject &reply, const QString &defaultEngine, const QString &filesTitle);
 
+// The pictures a request sends, as `used.input_pictures` says (#403): one entry for each, `{"width", "height"}` when the provider knows the size
+// it sends it at, `{}` when not. The cost of a job counts them (an input the price does not cover makes the figure "at least"). The mask is no input
+// picture here, as in the estimate.
+QJsonArray inputPicturesOf(const QJsonObject &inputs);
+
 // The request of submit (8.8), plus where to put the results.
 struct JobRequest {
     QString capability; // empty (kernel-only, ProviderKernel::request): no job, the node goes straight to next() and outputs()
@@ -145,6 +150,9 @@ struct JobStatus {
     bool reasoned = false; // the model's thinking came apart from `text` (a reasoning field of its own), so none of it is in `text`
     static constexpr qsizetype kMaxText = 256 * 1024;
     Error error;        // set when state is error
+    // An error the service does not bill (#403): fal's 5xx, a Replicate prediction that failed, Gemini's 4xx and 5xx and its answers with no candidate.
+    // Any other job that ends in error or cancelled after it was sent has a cost nobody knows (recorded unknown, never zero).
+    bool notBilled = false;
 
     bool isTerminal() const;
 };

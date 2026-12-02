@@ -144,6 +144,7 @@ struct GeminiProvider::Job {
     qint64 endedAt = 0;
     QPointer<QNetworkReply> reply;
     QJsonObject sent; // the generationConfig sent, for the values used
+    QJsonObject usage; // the answer's usageMetadata as {prompt_tokens, output_tokens, thinking_tokens, total_tokens}: kept beside the cost, not priced (#403)
 };
 
 GeminiProvider::GeminiProvider(ProviderInstance instance, QObject *parent) : Provider(parent), m_instance(std::move(instance)) {
@@ -301,10 +302,11 @@ void GeminiProvider::change(const QString &id, const JobStatus &status) {
     emit statusChanged(id, status);
 }
 
-void GeminiProvider::fail(const QString &id, const Error &error) {
+void GeminiProvider::fail(const QString &id, const Error &error, bool notBilled) {
     JobStatus status;
     status.state = QStringLiteral("error");
     status.error = error;
+    status.notBilled = notBilled;
     change(id, status);
 }
 
@@ -447,7 +449,7 @@ void GeminiProvider::finish(const QString &id, QNetworkReply *reply) {
     const int code = remote::statusOf(reply);
     const QJsonObject answer = reply->isOpen() ? jsonBody(reply) : QJsonObject{};
     if (code != 200)
-        return fail(id, failure(reply, answer));
+        return fail(id, failure(reply, answer), code >= 400 && code < 600); // Google does not bill a request it refused or could not serve (#403)
     // A body cut off after the 200 is no answer.
     if (reply->error() != QNetworkReply::NoError)
         return fail(id, makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1's answer broke off (%2).").arg(m_instance.name, clean(reply->errorString())),
@@ -456,7 +458,17 @@ void GeminiProvider::finish(const QString &id, QNetworkReply *reply) {
     const QString blocked = answer.value("promptFeedback").toObject().value("blockReason").toString();
     if (!blocked.isEmpty())
         return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1 refused the prompt or the pictures under its safety rules (%2).").arg(who, clean(blocked)),
-                                  QStringLiteral("Change the prompt or the pictures and run the node again.")));
+                                  QStringLiteral("Change the prompt or the pictures and run the node again.")),
+                    true); // no candidate: not billed (#403)
+    const QJsonObject usageMetadata = answer.value("usageMetadata").toObject();
+    if (const auto found = m_jobs.value(id); found && !usageMetadata.isEmpty()) {
+        QJsonObject usage;
+        for (const auto &[from, to] : {std::pair{"promptTokenCount", "prompt_tokens"}, std::pair{"candidatesTokenCount", "output_tokens"},
+                                       std::pair{"thoughtsTokenCount", "thinking_tokens"}, std::pair{"totalTokenCount", "total_tokens"}})
+            if (usageMetadata.value(QLatin1String(from)).isDouble())
+                usage.insert(QLatin1String(to), usageMetadata.value(QLatin1String(from)));
+        found->usage = usage;
+    }
     const QJsonObject candidate = firstObject(answer.value("candidates").toArray());
     const QString reason = clean(candidate.value("finishReason").toString());
     QByteArray picture;
@@ -473,16 +485,19 @@ void GeminiProvider::finish(const QString &id, QNetworkReply *reply) {
             texts.append(part.value("text").toString());
     }
     if (picture.isEmpty()) {
+        const bool noCandidate = answer.value("candidates").toArray().isEmpty(); // nothing was made: not billed (#403)
         static const QStringList refused{QStringLiteral("SAFETY"), QStringLiteral("IMAGE_SAFETY"), QStringLiteral("PROHIBITED_CONTENT"), QStringLiteral("IMAGE_PROHIBITED_CONTENT"),
                                          QStringLiteral("BLOCKLIST"), QStringLiteral("SPII"), QStringLiteral("IMAGE_RECITATION"), QStringLiteral("RECITATION")};
         if (refused.contains(reason))
             return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1 held back the picture under its safety rules (%2).").arg(who, reason),
-                                      QStringLiteral("Change the prompt or the pictures and run the node again.")));
+                                      QStringLiteral("Change the prompt or the pictures and run the node again.")),
+                        noCandidate);
         const QString said = clean(texts.join(QLatin1Char(' ')));
         return fail(id, makeError(QStringLiteral("node_failed"),
                                   said.isEmpty() ? QStringLiteral("%1 made no picture%2.").arg(who, reason.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(reason))
                                                  : QStringLiteral("%1 made no picture, it answered: %2").arg(who, said),
-                                  QStringLiteral("Say in the prompt that you want a picture, or change the prompt, and run the node again.")));
+                                  QStringLiteral("Say in the prompt that you want a picture, or change the prompt, and run the node again.")),
+                    noCandidate);
     }
     if (formatOf(picture).isEmpty())
         return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1 sent a file that is not a picture.").arg(who)));
@@ -510,7 +525,9 @@ void GeminiProvider::saveImage(const QString &id, const QByteArray &bytes) {
             if (job->request.params.contains(QLatin1String(key)))
                 used.insert(QLatin1String(key), job->request.params.value(QLatin1String(key)));
     }
-    job->result = JobResult{QJsonObject{{"image", QJsonObject{{"path", path}, {"format", format}}}}, used};
+    used.insert("input_pictures", inputPicturesOf(job->request.inputs));
+    job->result = JobResult{QJsonObject{{"image", QJsonObject{{"path", path}, {"format", format}}}}, used,
+                            job->usage.isEmpty() ? QJsonObject() : QJsonObject{{"usage", job->usage}}};
     JobStatus status;
     status.state = QStringLiteral("done");
     status.progress = 1;
