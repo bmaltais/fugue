@@ -266,7 +266,7 @@ and any Advanced input (`--set steps=8`, `--set strength=Light`, `--set model=Re
 model folders and hashed once like the picker's pick, or a whole resource handle; a name no folder has is a plain `usage` error listing the names). Without `--wait` the runs are queued and the command returns; with
 `--wait` it blocks, prints progress on stderr (Ctrl+C cancels the runs), and says the new head and the new layers (or, for Upscale,
 the new canvas). An action that ends in Canvas Select makes a selection instead of a picture: `--wait` prints its hash (`selection` in
-`--json`), the canvas stays as it is, and the next `act` takes it with `--selection sha256:...`; Count above 1 and `canvas batch` are
+`--json`), the canvas stays as it is, and the next `act` takes it with `--selection sha256:...`; `--selection-out mask.png` also writes it as a picture the size of the canvas (white is selected, gray partly), for a program that takes it to another application (a file already there is refused before the run, never replaced); Count above 1 and `canvas batch` are
 refused, and one that finds nothing says so ("Nothing matched “mug”. Try fewer words.", and with `--rect` or `--selection` "Nothing matched “mug” in the area. Try fewer words, or look in the whole picture."). A missing model or pack is refused before anything changes, saying what to fetch; a model whose same weights are in another file on disk runs with that file, said on stderr and
 as `on_disk` in `--json` (`--no-use-on-disk` opts out, `--use-on-disk` forces it when the setting is Ask me; `canvas batch` takes both). `fugue canvas actions` lists the
 actions and what each needs. This is the way for a script or an agent to run the whole bar path, headless, on the GPU or on a

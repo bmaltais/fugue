@@ -408,6 +408,10 @@ QString PhotoCraftPanel::resultWords() const {
             return tr("Opened %n pictures in PhotoCraft · %1 s", "", last.documents).arg(seconds);
         return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1 s").arg(seconds)
                                        : tr("Opened “%1” in PhotoCraft · %2 s").arg(isolated(last.document), seconds);
+    case ResultKind::Selection:
+        // Select by words says what was asked for; Select subject has no words.
+        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1 s").arg(seconds)
+                                             : tr("Selected “%1” · %2 s").arg(isolated(last.request.prompt), seconds);
     case ResultKind::Grow: {
         QString side, amount;
         for (const InputChoice &input : last.request.inputs) {
@@ -654,6 +658,7 @@ bool PhotoCraftPanel::generate() {
     QStringList arguments{QStringLiteral("run"), action.row.name};
     Request request;
     request.action = action.row.name;
+    request.prompt = action.row.prompt != Need::None ? m_prompt.trimmed() : QString();
     request.result = resultOf(action);
     if (action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
         arguments << QStringLiteral("--prompt") << m_prompt.trimmed();
@@ -963,6 +968,18 @@ QString PhotoCraftPanel::promptLabel() const {
     return selected() && selected()->row.prompt == Need::Optional ? tr("Describe it (optional)") : tr("What to put in the selection");
 }
 bool PhotoCraftPanel::showsSeed() const { return selected() && selected()->row.seed; }
+
+// Where an action that makes a selection looks: Select by words in the area when there is one (the PhotoCraft selection), else the whole picture;
+// Select subject always the whole picture. Empty for any other action.
+QString PhotoCraftPanel::scopeHint() const {
+    const ShownAction *action = selected();
+    if (!action || resultOf(*action) != ResultKind::Selection)
+        return {};
+    if (action->row.selection == Need::None)
+        return tr("Looks at the whole picture. The selection there is replaced.");
+    return m_state.status.selection ? tr("Looks only in the selection. What it finds replaces the selection.")
+                                    : tr("Looks in the whole picture. Select an area first to look only there.");
+}
 
 QString PhotoCraftPanel::generateTip() const {
     if (!canGenerate())

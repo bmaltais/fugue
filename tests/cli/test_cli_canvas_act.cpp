@@ -619,6 +619,48 @@ private slots:
         write("square.png", square.toPng().value());
         const Outcome same = fugue({"canvas", "act", canvas(), select, "--prompt", "mug", "--selection", path("work/square.png"), "--wait", "--json"});
         QCOMPARE(same.data().value("selection").toString(), part.data().value("selection").toString());
+        // --selection-out: the same selection as a picture, for a program that takes it elsewhere (white is selected).
+        const QString out = path("work/out.png");
+        const Outcome written = fugue({"canvas", "act", canvas(), select, "--prompt", "mug", "--selection", path("work/square.png"), "--selection-out", out, "--wait", "--json"});
+        QVERIFY2(written.exitCode == 0, written.out + written.err);
+        QCOMPARE(written.data().value("selection").toString(), part.data().value("selection").toString());
+        QCOMPARE(written.data().value("selection_file").toString(), out);
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto got = fugue::mask::MaskPaint::fromPng(file.readAll());
+        QVERIFY(got);
+        QCOMPARE(got->width(), 64);
+        QCOMPARE(got->height(), 64);
+        QCOMPARE(got->pixels(), square.pixels());
+    }
+
+    void aSelectionFileIsForASelectActionThatWaits() {
+        const QString id = canvas();
+        const QString select = write("select.fugue", kSelect);
+        const QString out = path("work/refused.png");
+        const Outcome later = fugue({"canvas", "act", id, select, "--prompt", "mug", "--selection-out", out, "--json"});
+        QCOMPARE(later.errorCode(), QString("usage"));
+        QVERIFY2(later.error().value("message").toString().contains("add --wait"), later.out);
+        QCOMPARE(fugue({"canvas", "act", id, select, "--prompt", "mug", "--selection-out", path("work/refused.jpg"), "--wait", "--json"}).errorCode(), QString("usage"));
+        const Outcome fill = fugue({"canvas", "act", id, write("fill.fugue", kFill), "--selection-out", out, "--prompt", "a hat", "--rect", "8,8,16,16", "--wait", "--json"});
+        QCOMPARE(fill.errorCode(), QString("usage"));
+        QVERIFY2(fill.error().value("message").toString().contains("makes a picture, not a selection"), fill.out);
+        QVERIFY(!QFileInfo::exists(out));
+        // A file already there is refused before anything runs, and never replaced (as `canvas export`).
+        const QString taken = write("taken.png", "keep me");
+        const Outcome there = fugue({"canvas", "act", id, select, "--prompt", "mug", "--selection-out", taken, "--wait", "--json"});
+        QCOMPARE(there.errorCode(), QString("permission_denied"));
+        QVERIFY2(there.error().value("message").toString().contains("is there already"), there.out);
+        QFile kept(taken);
+        QVERIFY(kept.open(QIODevice::ReadOnly));
+        QCOMPARE(kept.readAll(), QByteArray("keep me"));
+        // A select action that finds nothing writes no file.
+        QByteArray nothing = kSelect;
+        nothing.replace("\"channel\": \"red\"}},", "\"channel\": \"red\"}},\n   \"flip\": {\"type\": \"fugue/invert-mask\", \"version\": \"1.0.0\", \"inputs\": {\"mask\": {\"from\": \"mask.mask\"}}},")
+            .replace("{\"from\": \"mask.mask\"}, \"stitch\"", "{\"from\": \"flip.mask\"}, \"stitch\"");
+        const Outcome none = fugue({"canvas", "act", id, write("nothing.fugue", nothing), "--prompt", "a red mug", "--selection-out", out, "--wait", "--json"});
+        QCOMPARE(none.errorCode(), QString("selection_nothing"));
+        QVERIFY(!QFileInfo::exists(out));
     }
 
     void aSelectActionThatFindsNothingOrCannotRunSaysWhy() {

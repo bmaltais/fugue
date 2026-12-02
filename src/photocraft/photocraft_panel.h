@@ -82,6 +82,7 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(bool showsPrompt READ showsPrompt NOTIFY changed)
     Q_PROPERTY(QString promptLabel READ promptLabel NOTIFY changed) // what the prompt is for: said by whether the action needs it
     Q_PROPERTY(bool showsSeed READ showsSeed NOTIFY changed)
+    Q_PROPERTY(QString scopeHint READ scopeHint NOTIFY changed) // where an action that makes a selection looks; empty for any other
     Q_PROPERTY(QVariantList inputs READ inputs NOTIFY changed)
     // How many variations one Generate makes: only for an action whose row takes a count (`showsVariations`), 1 to `variationsMax`, 1 at first.
     Q_PROPERTY(bool showsVariations READ showsVariations NOTIFY changed)
@@ -175,6 +176,7 @@ public:
     bool showsPrompt() const;
     QString promptLabel() const;
     bool showsSeed() const;
+    QString scopeHint() const;
     QVariantList inputs() const;
     bool showsVariations() const;
     int variationsMax() const;

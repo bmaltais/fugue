@@ -410,6 +410,21 @@ ApplicationWindow {
                 }
             }
 
+            // Where a select action looks: in the selection when there is one, else the whole picture.
+            Text {
+                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                objectName: "photoCraftScope"
+                Layout.fillWidth: true
+                visible: win.formShown && win.panel !== null && win.panel.scopeHint !== ""
+                text: win.panel ? win.panel.scopeHint : ""
+                color: win.look.label
+                font.pixelSize: win.look.labelSize
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+
             RowLayout {
                 id: generateRow
                 Layout.fillWidth: true

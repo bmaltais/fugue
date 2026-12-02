@@ -153,6 +153,19 @@ std::optional<Need> needOf(const QJsonValue &value) {
     return std::nullopt;
 }
 
+// What a `result` word means, or nothing for one this version does not know.
+std::optional<ResultKind> resultKindOf(const QString &word) {
+    if (word == QLatin1String("layer"))
+        return ResultKind::Layer;
+    if (word == QLatin1String("grow"))
+        return ResultKind::Grow;
+    if (word == QLatin1String("document"))
+        return ResultKind::Document;
+    if (word == QLatin1String("selection"))
+        return ResultKind::Selection;
+    return std::nullopt;
+}
+
 } // namespace
 
 std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *why) {
@@ -234,13 +247,8 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                     return bad(QStringLiteral("has an input whose results is not an object"));
                 const QJsonObject byChoice = resultsValue.toObject();
                 for (auto it = byChoice.begin(); it != byChoice.end(); ++it) {
-                    const QString word = it.value().toString();
-                    if (word == QLatin1String("layer"))
-                        made.results.insert(it.key(), ResultKind::Layer);
-                    else if (word == QLatin1String("grow"))
-                        made.results.insert(it.key(), ResultKind::Grow);
-                    else if (word == QLatin1String("document"))
-                        made.results.insert(it.key(), ResultKind::Document);
+                    if (const auto kind = resultKindOf(it.value().toString()))
+                        made.results.insert(it.key(), *kind);
                     else
                         unknownResult = true;
                 }
@@ -289,13 +297,12 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
         // A word this version has no meaning for leaves the row out, as an action it has no words for: a newer companion may say more.
         const auto needSelection = needOf(selection);
         const auto needPrompt = needOf(prompt);
-        const QString resultWord = result.toString();
-        const bool knownResult = resultWord == QLatin1String("layer") || resultWord == QLatin1String("grow") || resultWord == QLatin1String("document");
-        if (!needSelection || !needPrompt || !knownResult || unknownResult)
+        const auto resultKind = resultKindOf(result.toString());
+        if (!needSelection || !needPrompt || !resultKind || unknownResult)
             continue;
         row.selection = *needSelection;
         row.prompt = *needPrompt;
-        row.result = resultWord == QLatin1String("layer") ? ResultKind::Layer : resultWord == QLatin1String("grow") ? ResultKind::Grow : ResultKind::Document;
+        row.result = *resultKind;
         rows.append(row);
     }
     return rows;
