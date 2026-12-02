@@ -50,28 +50,6 @@ Error named(const QString &id, Error error) {
     return error;
 }
 
-// Text from a template.json or a workflow, which the feed can fill with anything, as one plain line: control and format characters
-// (bidi controls, ESC) are dropped, a line break or a tab is a space, runs of white space are one space, and at most `limit` characters
-// are kept (0: no limit). Every word a template shows about itself goes through it.
-QString cleanText(const QString &text, int limit = 0) {
-    QString out;
-    out.reserve(text.size());
-    for (const QChar c : text) {
-        if (c == QLatin1Char('\n') || c == QLatin1Char('\r') || c == QLatin1Char('\t'))
-            out += QLatin1Char(' ');
-        else if (c.category() != QChar::Other_Control && c.category() != QChar::Other_Format)
-            out += c;
-    }
-    out = out.simplified();
-    if (limit > 0 && out.size() > limit) {
-        out.truncate(limit);
-        if (out.at(out.size() - 1).isHighSurrogate())
-            out.chop(1);
-        out = out.trimmed();
-    }
-    return out;
-}
-
 // template.json's `source` (#369): the strings of name, author, url and note that are there. What is not
 // as 11.10 says (not an object, a field that is not text, a url that is not http or https) is left out
 // and said in `problems`, so a template with a bad link is still listed, with no link.
@@ -324,6 +302,28 @@ QList<CarriedPack> carriedPacksOf(const QString &templateId, const QString &fold
 
 } // namespace
 
+// Text from a template.json or a workflow, which the feed can fill with anything, as one plain line: control and format characters
+// (bidi controls, ESC) are dropped, a line break or a tab is a space, runs of white space are one space, and at most `limit` characters
+// are kept (0: no limit). Every word a template shows about itself goes through it.
+QString cleanText(const QString &text, int limit) {
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : text) {
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\r') || c == QLatin1Char('\t'))
+            out += QLatin1Char(' ');
+        else if (c.category() != QChar::Other_Control && c.category() != QChar::Other_Format)
+            out += c;
+    }
+    out = out.simplified();
+    if (limit > 0 && out.size() > limit) {
+        out.truncate(limit);
+        if (out.at(out.size() - 1).isHighSurrogate())
+            out.chop(1);
+        out = out.trimmed();
+    }
+    return out;
+}
+
 QString TemplateCommunity::issueUrl() const {
     return issue > 0 ? QStringLiteral("https://github.com/bmaltais/fugue-workflows/issues/%1").arg(issue) : QString();
 }
@@ -411,13 +411,18 @@ QList<TemplateRoot> TemplateLibrary::standardRoots() {
     return roots;
 }
 
-QString TemplateLibrary::modelsFolder() {
-    for (const TemplateRoot &root : standardRoots()) {
+QString TemplateLibrary::modelsFolder() { return modelsFolderOf(standardRoots()); }
+
+QString TemplateLibrary::modelsFolderOf(const QList<TemplateRoot> &roots) {
+    for (const TemplateRoot &root : roots) {
         if (root.own)
             continue;
         const QString path = root.online && root.path.isEmpty() ? TemplateFeed::currentRoot() : root.path;
-        if (!path.isEmpty() && QFileInfo(path + QStringLiteral("/models")).isDir())
-            return path + QStringLiteral("/models");
+        if (path.isEmpty())
+            continue; // no fetched copy yet: the next root is where the templates come from
+        // The first root the templates come from decides, with models/ or without: a fetched copy that no longer has one retracts it.
+        const QString models = path + QStringLiteral("/models");
+        return QFileInfo(models).isDir() ? models : QString();
     }
     return {};
 }
