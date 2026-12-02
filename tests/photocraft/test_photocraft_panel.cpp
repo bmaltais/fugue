@@ -1440,6 +1440,54 @@ wait
         QCOMPARE(parseFillLine(R"({"event": "done", "layer": null, "document": "a barn", "seconds": {}})").event.result.documents, 0);
     }
 
+    // Expand to a shape (#847): the companion's `only_when` says which inputs matter. The form shows the ratio, the orientation only for a
+    // shape that has two ways round, and the side and amount only for one side; what is not shown is not sent; the result says the shape.
+    void expandToAShapeShowsOnlyTheInputsThatMatterAndSendsOnlyThose() {
+        m_scene->write("actions.json", R"([{"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "optional", "seed": true, "result": "grow",
+            "inputs": [{"name": "ratio", "choices": ["none", "original", "1:1", "5:4", "4:3", "3:2", "16:9"], "default": "none"},
+                       {"name": "orientation", "choices": ["landscape", "portrait"], "default": "landscape", "only_when": {"input": "ratio", "choices": ["5:4", "4:3", "3:2", "16:9"]}},
+                       {"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right", "only_when": {"input": "ratio", "choices": ["none"]}},
+                       {"name": "amount", "choices": ["25%", "50%"], "default": "25%", "only_when": {"input": "ratio", "choices": ["none"]}}]}])"
+                                      "\n");
+        m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "nook.jpg", "width": 1024, "height": 1024}, "selection": null, "reason": null, "code": null})"
+                                      "\n");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        const auto inputNames = [&panel] {
+            QStringList names;
+            for (const QVariant &input : panel.inputs())
+                names << input.toMap().value("name").toString();
+            return names;
+        };
+        QCOMPARE(inputNames(), (QStringList{"ratio", "side", "amount"})); // one side: the way round is not shown
+        const QVariantMap ratio = panel.inputs().at(0).toMap();
+        QCOMPARE(ratio.value("label").toString(), QStringLiteral("Grow the canvas to"));
+        QCOMPARE(ratio.value("options").toList().at(0).toMap().value("text").toString(), QStringLiteral("One side"));
+        QCOMPARE(ratio.value("options").toList().at(6).toMap().value("text").toString(), QStringLiteral("16:9"));
+        panel.setInput(QStringLiteral("ratio"), QStringLiteral("16:9"));
+        QCOMPARE(inputNames(), (QStringList{"ratio", "orientation"})); // a shape that has two ways round
+        panel.setInput(QStringLiteral("orientation"), QStringLiteral("portrait"));
+        m_scene->write("expand.script", R"({"event": "done", "layer": "Expand", "document": null, "seconds": {"out": 0.1, "fugue": 5, "back": 1}})" "\n");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --input ratio=16:9 --input orientation=portrait --json ")), qPrintable(m_scene->started("run").last()));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded to 16:9, portrait · 6.1 s"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setInput(QStringLiteral("ratio"), QStringLiteral("original")); // one way round: no orientation
+        QCOMPARE(inputNames(), (QStringList{"ratio"}));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --input ratio=original --json ")), qPrintable(m_scene->started("run").last()));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded to the original shape · 6.1 s"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setInput(QStringLiteral("ratio"), QStringLiteral("none")); // back to one side: the side and the amount are sent again
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --input ratio=none --input side=right --input amount=25% --json ")), qPrintable(m_scene->started("run").last()));
+    }
+
     void createRunsWithNoSelectionAsANewImageOrALayerAndSaysWhichInItsResult() {
         m_scene->write("actions.json", QString::fromUtf8(createRows()) + "\n");
         m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "nook.jpg", "width": 1024, "height": 1024}, "selection": null, "reason": null, "code": null})"

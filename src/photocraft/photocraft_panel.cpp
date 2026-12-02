@@ -413,13 +413,19 @@ QString PhotoCraftPanel::resultWords() const {
         return last.request.prompt.isEmpty() ? tr("Selected the subject · %1 s").arg(seconds)
                                              : tr("Selected “%1” · %2 s").arg(isolated(last.request.prompt), seconds);
     case ResultKind::Grow: {
-        QString side, amount;
+        QString side, amount, shape, way;
         for (const InputChoice &input : last.request.inputs) {
             if (input.name == QLatin1String("side"))
                 side = wordsOfChoice(input.name, input.value, true);
             else if (input.name == QLatin1String("amount"))
                 amount = wordsOfChoice(input.name, input.value, true);
+            else if (input.name == QLatin1String("ratio") && input.value != QLatin1String("none"))
+                shape = wordsOfChoice(input.name, input.value, true);
+            else if (input.name == QLatin1String("orientation"))
+                way = wordsOfChoice(input.name, input.value, true);
         }
+        if (!shape.isEmpty()) // only the inputs that were sent are here, so a way round is there only for a shape that has two
+            return way.isEmpty() ? tr("Expanded to %1 · %2 s").arg(shape, seconds) : tr("Expanded to %1, %2 · %3 s").arg(shape, way, seconds);
         return side.isEmpty() || amount.isEmpty() ? tr("Expanded the canvas · %1 s").arg(seconds)
                                                   : tr("Expanded %1 by %2 · %3 s").arg(side, amount, seconds);
     }
@@ -669,6 +675,8 @@ bool PhotoCraftPanel::generate() {
         request.count = variationCount();
     }
     for (const ShownInput &input : action.inputs) {
+        if (!appliesNow(action, input))
+            continue; // the companion sends nothing for it either
         const QString value = choiceOf(action, input);
         if (input.numeric && value == input.def)
             continue; // the companion's own default: nothing is said, as when the row has no such input
@@ -1005,6 +1013,15 @@ QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &i
     return offered.first().value; // the default is not offered here (another method): the first is
 }
 
+bool PhotoCraftPanel::appliesNow(const ShownAction &action, const ShownInput &input) const {
+    if (input.onlyWhen.isEmpty())
+        return true;
+    for (const ShownInput &other : action.inputs)
+        if (other.name == input.onlyWhen)
+            return input.onlyWhenChoices.contains(choiceOf(action, other));
+    return true; // the input it waits on has no words here: the companion's defaults stand, so this one is shown
+}
+
 QList<ShownChoice> PhotoCraftPanel::choicesOf(const ShownAction &action, const ShownInput &input) const {
     if (input.numeric)
         return {};
@@ -1037,6 +1054,8 @@ QVariantList PhotoCraftPanel::inputs() const {
     if (!action)
         return out;
     for (const ShownInput &input : action->inputs) {
+        if (!appliesNow(*action, input))
+            continue;
         QVariantList options;
         for (const ShownChoice &choice : choicesOf(*action, input))
             options.append(QVariantMap{{"value", choice.value}, {"text", choice.text}});
