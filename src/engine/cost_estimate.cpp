@@ -9,12 +9,14 @@
 
 #include "engine/compiler.h"
 #include "engine/list_map.h"
+#include "engine/media.h"
 #include "engine/picture_fit.h"
 #include "engine/provider.h"
 #include "engine/registry.h"
 #include "engine/remote_consent.h"
 #include "engine/run_times.h"
 #include "engine/scheduler.h"
+#include "engine/value.h"
 
 namespace fugue {
 
@@ -354,6 +356,59 @@ JobCost costOfJob(const Price &price, const QJsonObject &defaults, const QJsonOb
     pictures.sizes = sent;
     const ItemCost cost = costOfItem(price, made, steps, pictures, sent);
     JobCost job;
+    if (cost.nano)
+        job.nano = held(*cost.nano);
+    job.inputsUnpriced = cost.nano && cost.inputsUnpriced;
+    job.approximate = price.approximate;
+    return job;
+}
+
+namespace {
+
+// A number the node has now: nothing (not set), a number, or something that is no number or out of bounds.
+Written writtenValue(const QMap<QString, Value> &inputs, const QString &name, int most) {
+    const auto found = inputs.constFind(name);
+    if (found == inputs.cend() || found->isEmpty())
+        return {};
+    if (found->kind() != Value::Kind::Json || !found->json().isDouble())
+        return {Written::How::Unknown, 0};
+    const double number = found->number();
+    if (!std::isfinite(number) || number > most || number < -most)
+        return {Written::How::Unknown, 0};
+    return {Written::How::Known, std::trunc(number)};
+}
+
+void addPicture(const Value &value, Pictures &out) {
+    if (value.isList()) {
+        for (const Value &item : value.items())
+            addPicture(item, out);
+    } else if (value.isMedia()) {
+        out.sizes.append(value.media().width() > 0 && value.media().height() > 0 ? saneOr(QSize(value.media().width(), value.media().height())) : std::nullopt);
+    } else if (!value.isEmpty()) {
+        out.sizes.append(std::nullopt);
+    }
+}
+
+} // namespace
+
+JobCost costOfNodeItem(const OfferedModel &model, const NodeType &type, const QMap<QString, Value> &inputs) {
+    JobCost job;
+    if (!model.price)
+        return job;
+    const Price &price = *model.price;
+    Pictures pictures;
+    for (const InputSpec &spec : type.inputs)
+        if (spec.type.type.id == QLatin1String("image") && spec.role != QLatin1String("mask") && inputs.contains(spec.name))
+            addPicture(inputs.value(spec.name), pictures);
+    const bool edit = editsPictures(type);
+    const Written width = writtenValue(inputs, QStringLiteral("width"), kMostSide);
+    const Written height = writtenValue(inputs, QStringLiteral("height"), kMostSide);
+    Written steps = writtenValue(inputs, QStringLiteral("steps"), kMostSteps);
+    if (steps.how == Written::How::Absent)
+        steps = defaultOf(model, QStringLiteral("steps"), kMostSteps);
+    const std::optional<int> stepCount = steps.how == Written::How::Known && steps.number > 0 ? std::optional<int>(int(steps.number)) : std::nullopt;
+    const std::optional<QSize> asked = askedSize(width, height, edit, pictures, model);
+    const ItemCost cost = costOfItem(price, madeOf(asked, pictures, price), stepCount, pictures, sentPictures(pictures, edit, asked, price));
     if (cost.nano)
         job.nano = held(*cost.nano);
     job.inputsUnpriced = cost.nano && cost.inputsUnpriced;

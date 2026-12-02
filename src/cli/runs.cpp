@@ -245,7 +245,8 @@ Plan graphToRun(const Command &command, Context &context) {
 } // namespace
 
 Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonObject &document, const QString &file, bool first, Context &context,
-                                   const QJsonObject &allowRemote, const QStringList &alsoRead, const Errors &notes, bool laneAllowed) {
+                                   const QJsonObject &allowRemote, const QStringList &alsoRead, const Errors &notes, bool laneAllowed,
+                                   const QStringList &overBudget) {
     const Result<RunFolder> folder = RunFolder::create(context.runsRoot);
     if (!folder)
         return folder.errors();
@@ -264,6 +265,8 @@ Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonOb
     written += folder->writeRoots(roots);
     if (!allowRemote.isEmpty())
         written += folder->writeRemoteAllowed(allowRemote);
+    if (!overBudget.isEmpty())
+        written += folder->writeOverBudget(overBudget);
     if (hasErrors(written)) {
         folder->finish(RunStatus::Failed, written, utcNow());
         return written;
@@ -321,6 +324,9 @@ Reply startRun(const Command &command, Context &context) {
     const Result<QJsonObject> allowRemote = allowRemoteFingerprints(command.options.value("allow-remote"), context);
     if (!allowRemote)
         return Reply::failure(allowRemote.errors());
+    const Result<QStringList> overBudget = overBudgetNames(command.options.value("over-budget"), context);
+    if (!overBudget)
+        return Reply::failure(overBudget.errors());
     FetchMissing fetchMissing;
     fetchMissing.offered = true;
     fetchMissing.allowed = command.has("fetch-missing");
@@ -335,9 +341,15 @@ Reply startRun(const Command &command, Context &context) {
     CostEstimate estimate;
     if (command.json && !command.has("wait"))
         fetchMissing.cost = &estimate;
+    // The month's budget of each paid service the run uses (#403 part 4): decided with the estimate, before the consent, any download or upload and
+    // the run folder; the worker keeps to it again at each node.
+    BudgetCheck budgetCheck{BudgetLeave::both(*overBudget), BudgetWay::Flag, {}};
+    if (anyBudget(registeredInstances(context.registry)))
+        fetchMissing.budget = &budgetCheck;
     fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records
     if (const Errors refused = remoteConsentProblems(*compilation, context, file, *allowRemote, fetchMissing); !refused.isEmpty())
         return Reply::failure(refused);
+    const BudgetVerdict &budget = budgetCheck.verdict;
     Compilation ran = compilation;
     QJsonObject ranDocument = plan.document;
     if (!replacements.isEmpty()) {
@@ -351,12 +363,12 @@ Reply startRun(const Command &command, Context &context) {
             return Reply::failure(ran.errors());
         ranDocument = changed.toJson();
     }
-    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote, {}, hostNotes, true);
+    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote, {}, hostNotes, true, *overBudget);
     if (!folder)
         return Reply::failure(folder.errors());
 
     if (command.has("wait")) {
-        for (const Error &note : plan.notes)
+        for (const Error &note : plan.notes + budget.warnings)
             context.log(note.message + QLatin1Char(' ') + note.hint);
         Reply reply;
         reply.streamed = true;
@@ -364,10 +376,12 @@ Reply startRun(const Command &command, Context &context) {
         return reply;
     }
     QJsonObject queued{{"run", folder->id()}, {"status", runStatusName(RunStatus::Queued)}, {"lane", folder->state().value("lane").toString()}};
-    if (estimate.hasEstimate()) // what the run will cost, before it does; the record after it is run.json's `cost` (spec 8.12). The text stays the run id alone: scripts capture it.
+    if (command.json && estimate.hasEstimate()) // what the run will cost, before it does; the record after it is run.json's `cost` (spec 8.12). The text stays the run id alone: scripts capture it.
         queued.insert("cost", estimate.toJson());
+    if (!budget.figures.isEmpty()) // what is left of each budget the run touches, with this run's estimate
+        queued.insert("budget", budget.toJson());
     Reply reply = Reply::success(queued, folder->id());
-    reply.errors = plan.notes + hostNotes; // warnings only
+    reply.errors = plan.notes + hostNotes + budget.warnings; // warnings only
     return reply;
 }
 
@@ -524,6 +538,10 @@ int work(const QString &runId, Context &context) {
         const QList<ProviderInstance> instances = registeredInstances(context.registry);
         options.remoteAllowed = RemoteConsent().allowedNames(instances);
         options.remoteAllowed += RemoteConsent::matching(folder->remoteAllowed(), instances);
+        for (const QString &name : folder->overBudget()) { // `--over-budget` is a yes to both kinds
+            options.overBudget.insert(name);
+            options.unpricedBudget.insert(name);
+        }
     }
     // An SSH host's helper lives only as long as this process's session (8.7): the files a run reads there by name and size are asked to be
     // hashed from here too, so the host hashes them while the job runs (`fugue run`'s own ask ended with its process). #814

@@ -38,8 +38,11 @@ namespace fugue {
 struct CompiledGraph;
 struct Description;
 struct GraphCheck;
+struct NodeType;
+struct OfferedModel;
 struct ProviderInstance;
 class Registry;
+class Value;
 
 // A service that bills for its models (the one test of the estimate and of the record): an instance that runs off this machine (placementOf: a
 // provider on the internet, a module at an address out there), or one whose describe states a price (a module that runs here and charges, or
@@ -62,6 +65,12 @@ struct JobCost {
     bool approximate = false;    // the price is not confirmed on the vendor's page
 };
 JobCost costOfJob(const Price &price, const QJsonObject &defaults, const QJsonObject &used);
+
+// What one item of a node costs when the run is about to send it (#403 part 4, the monthly budget's last line): the estimate's own sums for the
+// values the node has now, `inputs` as the run resolved them (a number a link brought is a number, a picture has its size), where the check
+// before the run only had what was written. A model with no price, or a size or step count its price needs that is not there (no default of
+// the model's, no size the vendor names), has no figure. The node's own `request()` is the rule for what is sent (engine/picture_fit.h).
+JobCost costOfNodeItem(const OfferedModel &model, const NodeType &type, const QMap<QString, Value> &inputs);
 
 // "$0.042" from nano-dollars: four decimals (the prices have that many), cents from ten dollars up. Up for a figure that is exact or about, down for
 // an "at least" one, so it is never on the wrong side of the bill.

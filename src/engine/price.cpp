@@ -80,8 +80,6 @@ std::optional<NanoUsd> nanoOf(const QJsonValue &value, QString *why) {
     return nano;
 }
 
-double usdOf(NanoUsd nano) { return double(nano) / double(kNanoPerUsd); }
-
 QString tierWords(const QList<QString> &labels) {
     if (labels.size() == 1)
         return labels.first();
@@ -121,6 +119,8 @@ QString termText(const PriceTerm &term) {
 }
 
 } // namespace
+
+double usdOf(NanoUsd nano) { return double(nano) / double(kNanoPerUsd); }
 
 QString amountText(NanoUsd amount) {
     const bool negative = amount < 0;

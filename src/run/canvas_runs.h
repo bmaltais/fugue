@@ -64,6 +64,9 @@ class CanvasRuns : public QObject {
     // RunPod pod or a paired helper beside one on this computer, spec 9.2): the pill, the toolbar's Cancel and its progress are those of
     // the shown tab's run; a tab with none going shows the first run going in the window.
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    // A run waits for the person's answer to a question (the off-machine service's, the monthly budget's, the models to download): the run pill says
+    // so, not that it waits for the GPU.
+    Q_PROPERTY(bool asking READ asking NOTIFY askingChanged)
     Q_PROPERTY(bool running READ running NOTIFY changed)      // the one the pill shows is active
     Q_PROPERTY(int count READ count NOTIFY changed)           // waiting and active, of every tab
     Q_PROPERTY(int otherRuns READ otherRuns NOTIFY changed)   // of those, the ones of the tabs that are not shown
@@ -95,6 +98,10 @@ class CanvasRuns : public QObject {
     // The question a run waits on before it sends data to a service off this machine (8.2, #404): {run, services: [{instance, host,
     // text}]} (text: "pictures and prompts"), empty when none waits. The window shows it as a Question; answerRemote answers it.
     Q_PROPERTY(QVariantMap remoteQuestion READ remoteQuestion NOTIFY remoteQuestionChanged)
+    // The question a run waits on when it would take a paid service past its monthly budget, or send a node nobody can price to a service that has
+    // one (#403 part 4, spec 8.10): {run, title, services: [{instance, text}], advice}, empty when none waits. The window shows it as a Question;
+    // answerBudget answers it.
+    Q_PROPERTY(QVariantMap budgetQuestion READ budgetQuestion NOTIFY budgetQuestionChanged)
     // The question a run waits on when its host lacks models (spec 8.3, download on run): {run, models: [{model, size, source_host, host,
     // downloadable, why}], hosts, bytes, downloadable, downloading, index, count, stage, model, host, received, total}; empty when none waits.
     // `downloading` is set once the person said yes: the fields after it say how far the fetches are. downloadable false: some model has no
@@ -126,6 +133,7 @@ public:
     Q_INVOKABLE void toggleFreeze();
 
     bool busy() const { return !m_order.isEmpty(); }
+    bool asking() const { return !m_remoteAsks.isEmpty() || !m_budgetAsks.isEmpty() || !m_downloadAsks.isEmpty(); }
     bool running() const { return pillRun() != nullptr; }
     int count() const { return int(m_order.size()); }
     // A run of any tab is going (what `running` meant before the pill was the shown tab's): the Escape key's reading of "a graph run goes".
@@ -152,8 +160,10 @@ public:
     QVariantMap runCost() const;
     // What the window says of a check's cost estimate (CostEstimate::toJson): {} when no paid node would run (a cached one costs nothing), else
     // {"text": "about $0.04" | "at least $0.13" | "$0.042" | "price unknown", "tip": the reasons, "services": [{"name", "text", "tip"}]}: the same
-    // words for each paid service, for what that service alone would charge.
-    static QVariantMap runCostView(const QJsonObject &cost);
+    // words for each paid service, for what that service alone would charge. `runs`: a click of Run starts that many runs alike, and the figure is
+    // theirs together ("$0.12 for 3 runs"). With a monthly budget (#403 part 4) the text goes on with "80% of budget", "over budget", "budget can't be kept"
+    // or "budget can't be read" (the ledger's own words in the tip), and "tone" is "" | "warn" | "error" (the memory readout's own).
+    static QVariantMap runCostView(const QJsonObject &cost, int runs = 1);
     // What the run toolbar says of a check's estimate (engine/gpu_estimate.h gpuEstimateJson): {} when it has no place, else
     // {"text": "19 / 24 GB", "tone": "" | "warn" | "error", "tip": a sentence a place, "node": the path of the stage to show}.
     // The place shown is the one that fits worst. `title` names a node by its path.
@@ -192,11 +202,14 @@ public:
     static QString tookText(double seconds);
     QString lastStatus() const;
     QVariantMap remoteQuestion() const;
+    QVariantMap budgetQuestion() const;
     QVariantMap downloadQuestion() const;
     // The services off this machine the shown workflow's nodes are routed to, "<service> (<host>)" each, joined by ", " (#404); empty for none.
     QString runsOn() const;
     // Yes keeps the answer for the services asked about and the run goes on; no cancels it. The next waiting question, if any, shows.
     Q_INVOKABLE void answerRemote(bool allow);
+    // Yes lets the run go past the budgets the question named, for that run alone; no cancels it. The next waiting question, if any, shows.
+    Q_INVOKABLE void answerBudget(bool allow);
     // Yes has the hosts fetch the models and then starts the run; no, or a cancel while they download, stops them and ends the run.
     Q_INVOKABLE void answerDownload(bool allow);
     // Chooses the version of model `item` of the question to download (models[item].variants[variant]); the question says it again.
@@ -272,6 +285,8 @@ signals:
     void runTimeChanged();
     void runCostChanged();
     void remoteQuestionChanged();
+    void askingChanged();
+    void budgetQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();
     void finished(const QString &run, const QString &status);
@@ -382,7 +397,7 @@ private:
     QString startRun(const QString &target, bool first, const QString &from = {}, const QList<fugue::InputOverride> &extra = {},
                      const QJsonObject &resolved = {}, bool once = false);
     QString startOne(const QString &tab, const QString &target, bool first, const QString &from,
-                     const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {});
+                     const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {}, const QString &batch = {}, int batchRuns = 1);
     // The hashes picked on a waiting node, read from its `picks` input.
     QStringList picksOf(const QString &row) const;
     int m_waitingTold = 0;
@@ -480,6 +495,13 @@ private:
         int revision = 0; // of the question as shown, given back with the answer
     };
     QList<RemoteAsk> m_remoteAsks; // runs waiting for the off-machine question (#404), oldest first
+    struct BudgetAsk {
+        QString run;
+        QJsonArray services; // BudgetFigure::toJson of each service asked about
+        int revision = 0;    // of the question as shown, given back with the answer
+    };
+    QList<BudgetAsk> m_budgetAsks; // runs waiting for the budget question (#403 part 4), oldest first
+    QHash<QString, int> m_answeredBudget; // run -> the budget question revision answered here, until its run.done (a late copy is dropped)
     struct DownloadAsk {
         QString run;
         QJsonObject plan;

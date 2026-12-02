@@ -104,6 +104,7 @@ Question {
                 ThemedButton { objectName: "canvasBatchChooseIn"; text: qsTr("Choose folder…"); onClicked: root.chooseFolder(true) }
                 Label {
                     objectName: "canvasBatchInLabel"
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
                     color: root.look.label
@@ -120,6 +121,7 @@ Question {
                 ThemedButton { objectName: "canvasBatchChooseOut"; text: qsTr("Choose folder…"); onClicked: root.chooseFolder(false) }
                 Label {
                     objectName: "canvasBatchOutLabel"
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
                     color: root.look.label
@@ -146,6 +148,7 @@ Question {
 
         Label {
             objectName: "canvasBatchNote"
+            horizontalAlignment: Text.AlignLeft
             visible: !root.showsResults
             Layout.fillWidth: true
             color: root.look.label
@@ -167,6 +170,7 @@ Question {
         }
         Label {
             objectName: "canvasBatchSummary"
+            horizontalAlignment: Text.AlignLeft
             visible: root.showsResults
             Layout.fillWidth: true
             text: root.batch && root.batch.finished ? root.batch.summary : qsTr("%1 of %2 pictures…").arg(root.batch ? root.batch.done : 0).arg(root.batch ? root.batch.total : 0)
@@ -189,7 +193,7 @@ Question {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 2 * root.look.unit
-                    Label { text: resultRow.modelData.name; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                    Label { text: resultRow.modelData.name; elide: Text.ElideMiddle; Layout.fillWidth: true ; horizontalAlignment: Text.AlignLeft }
                     Label {
                         objectName: "canvasBatchStatus"
                         text: resultRow.modelData.status === "ok" ? qsTr("Done")
@@ -205,6 +209,7 @@ Question {
                     spacing: 2 * root.look.unit
                     Label {
                         id: errLabel
+                        horizontalAlignment: Text.AlignLeft
                         Layout.fillWidth: true
                         visible: text !== ""
                         text: resultRow.modelData.error
@@ -228,6 +233,7 @@ Question {
             spacing: 2 * root.look.unit
             Label {
                 id: errLabelAll
+                horizontalAlignment: Text.AlignLeft
                 objectName: "canvasBatchError"
                 Layout.fillWidth: true
                 visible: text !== ""

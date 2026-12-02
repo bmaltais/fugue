@@ -183,6 +183,7 @@ Item {
             spacing: 4 * root.u
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("Share “%1” as a package that opens in Fugue. With its history, the person can step back through every change; without, they get the layers as they are now.").arg(root.canvasName)
             }
@@ -227,6 +228,7 @@ Item {
             spacing: 4 * root.u
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("Clear “%1”? Every layer is replaced by one empty layer. Undo brings them back.").arg(root.canvasName)
             }
@@ -259,6 +261,7 @@ Item {
             spacing: 4 * root.u
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("Delete “%1” for good? Its layers and its whole history are removed. This cannot be undone.").arg(root.canvasName)
             }

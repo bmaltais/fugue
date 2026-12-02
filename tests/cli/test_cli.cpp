@@ -922,7 +922,7 @@ private slots:
 
     void laterMilestoneCommandsAreParsedAndSayNotAvailable() {
         for (const QStringList &args : QList<QStringList>{
-                 {"provider", "list"}, {"providers", "list"}, {"command", "list"},
+                 {"command", "list"}, // provider list is built (#403 part 4); the plural alias of it is test_cli_budget's
              }) {
             const Outcome o = fugue(args + QStringList{"--json"});
             QVERIFY2(o.exitCode == 1, qPrintable(args.join(' ')));

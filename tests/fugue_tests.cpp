@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSet>
 #include "test_home_sweep.h"
 #include <QTemporaryDir>
 #include <QTimer>
@@ -687,6 +688,30 @@ private slots:
         for (const QString &key : english.keys())
             if (!used.contains(key))
                 problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    // QJsonObject keeps one of two equal keys and says nothing, so the English test above never saw "%n runs" twice: the later one is a string
+    // nobody reads, and a translator may translate either. Each top-level key (two spaces in, a quote) is in a catalog once.
+    void everyCatalogHasEachKeyOnce() {
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            QFile catalog(file.absoluteFilePath());
+            QVERIFY(catalog.open(QIODevice::ReadOnly));
+            QSet<QString> seen;
+            for (const QString &line : QString::fromUtf8(catalog.readAll()).split('\n')) {
+                if (!line.startsWith(QLatin1String("  \"")))
+                    continue;
+                qsizetype end = 3;
+                while (end < line.size() && !(line.at(end) == '"' && line.at(end - 1) != '\\'))
+                    ++end;
+                const QString key = line.mid(3, end - 3);
+                if (seen.contains(key))
+                    problems << file.fileName() + " has " + key + " twice";
+                seen.insert(key);
+            }
+        }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 

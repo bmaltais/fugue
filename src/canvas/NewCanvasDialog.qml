@@ -148,6 +148,7 @@ Question {
                 Label { text: qsTr("px"); color: root.look.label }
                 Label {
                     objectName: "newCanvasSourceLine"
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     Layout.leftMargin: 2 * root.look.unit
                     visible: backend.source !== "blank"
@@ -228,6 +229,7 @@ Question {
             }
             Label {
                 objectName: "newCanvasSummary"
+                horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
                 text: backend.summary
                 color: root.look.label
@@ -242,6 +244,7 @@ Question {
             spacing: 2 * root.look.unit
             Label {
                 id: errLabel
+                horizontalAlignment: Text.AlignLeft
                 objectName: "newCanvasProblem"
                 Layout.fillWidth: true
                 visible: text !== ""

@@ -27,6 +27,11 @@ public:
     void result(const QString &job, Reply<JobResult> reply) override;
     void shutdown(Reply<Nothing> reply) override;
 
+    // From now on submit() makes the job as it did (it is in `jobs()`) and keeps the reply instead of delivering it, as a provider that has taken
+    // the request and not yet said so; `releaseSubmitReplies` delivers them. A run closed in between never hears.
+    void holdSubmitReplies(bool hold) { m_holdSubmits = hold; }
+    void releaseSubmitReplies();
+
     // What the engine sent for a job, and every job id in submission order.
     JobRequest submitted(const QString &job) const;
     QStringList jobs() const;
@@ -60,6 +65,8 @@ private:
     QHash<QString, Job> m_jobs;
     QStringList m_order;
     int m_shutdowns = 0;
+    bool m_holdSubmits = false;
+    QList<std::function<void()>> m_heldSubmits;
 };
 
 } // namespace fugue

@@ -117,6 +117,9 @@ Reply runpodDataCenters(const Command &command, Context &context);
 Reply runpodStart(const Command &command, Context &context);
 Reply runpodStop(const Command &command, Context &context);
 
+// providers.cpp: `provider list`, the configured provider instances with where each runs and, for a paid service, its monthly budget and this month's spend (#403 part 4).
+Reply providerList(const Command &command, Context &context);
+
 // settings.cpp: `settings list`, each setting in effect with where its value comes from (1.4.2).
 Reply settingsList(const Command &command, Context &context);
 

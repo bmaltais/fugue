@@ -1080,6 +1080,7 @@
   "View: %1": "View: %1",
   "Waiting for its turn…": "Waiting for its turn…",
   "Waiting for the GPU": "Waiting for the GPU",
+  "Waiting for your answer": "Waiting for your answer",
   "Waiting, %1": "Waiting, %1",
   "What links and the command line use": "What links and the command line use",
   "What this app needs": "What this app needs",
@@ -1247,10 +1248,6 @@
   "%n results": {
     "one": "%n result",
     "other": "%n results"
-  },
-  "%n runs": {
-    "one": "%n run",
-    "other": "%n runs"
   },
   "1 GB": "1 GB",
   "10 GB": "10 GB",
@@ -3147,5 +3144,54 @@
   "A picture that goes in, or the prompt's tokens, may be billed besides.": "A picture that goes in, or the prompt's tokens, may be billed besides.",
   "What each paid service would charge:": "What each paid service would charge:",
   "%1 would charge %2": "%1 would charge %2",
-  "Cost of the run": "Cost of the run"
+  "Cost of the run": "Cost of the run",
+  "%1: this run costs %2, and %3 of the %4 budget for %5 is already spent or held.": "%1: this run costs %2, and %3 of the %4 budget for %5 is already spent or held.",
+  "%1: the %n runs of this batch cost %2 together, and %3 of the %4 budget for %5 is already spent or held.": {
+    "one": "%1: the %n run of this batch costs %2, and %3 of the %4 budget for %5 is already spent or held.",
+    "other": "%1: the %n runs of this batch cost %2 together, and %3 of the %4 budget for %5 is already spent or held."
+  },
+  "%1: some nodes of these %n runs cannot be priced, so they cannot be kept to the %2 budget for %3.": {
+    "one": "%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.",
+    "other": "%1: some nodes of these %n runs cannot be priced, so they cannot be kept to the %2 budget for %3."
+  },
+  "These %n runs would go past a monthly budget": {
+    "one": "This run would go past a monthly budget",
+    "other": "These %n runs would go past a monthly budget"
+  },
+  "These %n runs have a job nobody can price": {
+    "one": "This run has a job nobody can price",
+    "other": "These %n runs have a job nobody can price"
+  },
+  "Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is.": {
+    "one": "Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.",
+    "other": "Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is."
+  },
+  "%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.": "%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.",
+  "%1: %2 of the %3 budget for %4 is spent or held; with these %n runs %5%.": {
+    "one": "%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.",
+    "other": "%1: %2 of the %3 budget for %4 is spent or held; with these %n runs %5%."
+  },
+  "over budget": "over budget",
+  "budget can't be kept": "budget can't be kept",
+  "budget can't be read": "budget can't be read",
+  "%1 for %n runs": {
+    "one": "%1 for %n run",
+    "other": "%1 for %n runs"
+  },
+  "The figure is for the %n runs of one click of Run; one run costs %1.": {
+    "one": "The figure is for the %n run of one click of Run; it costs %1.",
+    "other": "The figure is for the %n runs of one click of Run; one run costs %1."
+  },
+  "%1% of budget": "%1% of budget",
+  "Run anyway": "Run anyway",
+  "Monthly budget (USD)": "Monthly budget (USD)",
+  "%1 of %2 spent in %3": "%1 of %2 spent in %3",
+  "%1 spent in %2": "%1 spent in %2",
+  "%1 is held by runs going": "%1 is held by runs going",
+  "%1 does not bill per job, so it has no monthly budget.": "%1 does not bill per job, so it has no monthly budget.",
+  "Type an amount in dollars, such as 5 or 5.50.": "Type an amount in dollars, such as 5 or 5.50.",
+  "%n jobs of unknown cost, counted at their estimate where there was one": {
+    "one": "%n job of unknown cost, counted at its estimate where there was one",
+    "other": "%n jobs of unknown cost, counted at their estimate where there was one"
+  }
 }

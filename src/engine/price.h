@@ -115,6 +115,9 @@ QSize withinSide(const QSize &picture, int side);
 // is not known.
 std::optional<NanoUsd> imageAmount(const PriceTerm &term, const std::optional<QSize> &size);
 
+// Nano-dollars as the dollars a JSON figure holds (`..._usd`): divided once, never summed as doubles.
+double usdOf(NanoUsd nano);
+
 // An amount as a person reads it: "$0.04", "$0.0006", "$12.50"; nano-dollars to the digit, never through a double.
 QString amountText(NanoUsd amount);
 

@@ -38,7 +38,9 @@
 #include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
+#include "engine/budget_check.h"
 #include "engine/cost_estimate.h"
+#include "engine/spend_ledger.h"
 #include "engine/run_times.h"
 #include "engine/cache_manager.h"
 #include "engine/queue.h"
@@ -204,6 +206,10 @@ public:
             for (const Parked &run : asking.runs)
                 emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
         m_askings.clear();
+        for (const BudgetAsking &asking : std::as_const(m_budgetAskings))
+            for (const Parked &run : asking.runs)
+                emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+        m_budgetAskings.clear();
         for (Downloading &down : m_downloads) {
             for (const Parked &run : std::as_const(down.runs))
                 emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
@@ -280,20 +286,33 @@ public:
     };
 
     // `consented`: the person has said yes to what the run sends off this machine (answerRemote), so it is not asked again.
-    void start(const QString &id, const RunRequest &request, bool consented = false) {
+    void start(const QString &id, const RunRequest &asked, bool consented = false) {
         Q_ASSERT(m_lane.isLocal()); // a lane thread is given runs that went through all this (startInLane)
         if (m_quitting)
             return;
-        noteArrival(id, request);
+        noteArrival(id, asked);
         // checkGraph waits on providers with an event loop of its own, which delivers what is
         // queued here meanwhile: a start then waits for the check to end (compiling would
         // replace the providers the check is using), which it ends at once. A check waits
         // on describe() (a paired host: up to its transfer timeout); a run does not.
         if (m_checking) {
-            m_parked.append({id, request, consented}); // a yes given meanwhile is not asked for again
+            m_parked.append({id, asked, consented}); // a yes given meanwhile is not asked for again
             if (m_checkAbort)
                 m_checkAbort->abort();
             return;
+        }
+        RunRequest request = asked;
+        if (const auto answer = m_batchBudgets.constFind(request.batch); answer != m_batchBudgets.cend()) { // an earlier run of its click was decided: so is this one
+            if (answer->cancelled) {
+                emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                return;
+            }
+            for (const QString &name : answer->over)
+                if (!request.overBudget.contains(name))
+                    request.overBudget << name;
+            for (const QString &name : answer->unpriced)
+                if (!request.unpricedBudget.contains(name))
+                    request.unpricedBudget << name;
         }
         const Compilation compilation = compileRequest(request);
         if (!compilation.ok()) {
@@ -456,6 +475,9 @@ public:
         waiting.options.workflow = request.workflow;
         waiting.options.document = request.document.toJson();
         waiting.options.roots = m_setup.roots;
+        waiting.options.overBudget = QSet<QString>(request.overBudget.cbegin(), request.overBudget.cend());
+        waiting.options.unpricedBudget = QSet<QString>(request.unpricedBudget.cbegin(), request.unpricedBudget.cend());
+        waiting.options.spendPath = m_setup.spendPath;
         waiting.options.warnings = compilation.problems() + notes;
         m_waiting.append(waiting);
         m_poll->start();
@@ -469,12 +491,16 @@ public:
     // for answerRemote and is the same run (its id) afterwards; a run of the same batch that needs the same answer joins the
     // question instead of asking again. Again: another start or a run's turn cut the check short, so the request goes back to
     // the front of the parked ones and is checked again; it is never queued unasked.
+    // The monthly budget (#403 part 4) is the first question: decided with the estimate, before the consent and before any model is looked for, planned
+    // for download or sent, so a run the person turns down for its budget has moved nothing. A run they say "Run anyway" to starts again, and its
+    // other questions follow.
     Consent askRemote(const QString &id, const RunRequest &request, const CompiledGraph &graph) {
         Q_ASSERT(m_lane.isLocal()); // a lane thread never checks
         const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
+        const bool budgeted = !request.live && cli::anyBudget(instances);
         // A node a person placed (a pin, or the workflow's Run on) is checked too: a target that is gone refuses the run here, before it queues (#405).
         // A live preview never waits for it: a target that is down fails the run at its node, with the reason.
-        if (!anyOffMachine(instances) && (request.live || !placedElsewhere(graph, instances)))
+        if (!anyOffMachine(instances) && (request.live || !placedElsewhere(graph, instances)) && !budgeted)
             return Consent::Go;
         RemoteConsent consent(consentPath());
         consent.prune(instances);
@@ -488,6 +514,13 @@ public:
         m_checkAbort = &abort;
         m_checkingRun = id;
         const GraphCheck check = checkGraph(graph, environment, options, &abort);
+        // What the month's budget has to say of the run: from the estimate, as soon as the check is made.
+        BudgetNeed budget;
+        if (budgeted && !check.aborted && !m_quitting && !m_batchBudgets.contains(request.batch)) {
+            budget = budgetNeed(graph, check, request, instances);
+            if (budget.none()) // the runs of its click that are checked after this one need not look again: the month then holds this click's first runs
+                rememberBatch(request.batch, {});
+        }
         // The models a placed node needs are looked up in its host's list, asked once when it is unknown: still part of the check, so
         // a start that comes meanwhile waits for it as it does for checkGraph.
         Errors refused;
@@ -498,7 +531,7 @@ public:
         // Where the models the hosts lack come from: still part of the check, because it may hash a file here for a minute, and a Cancel or a quit
         // must stop that (the hash polls the events and the abort), as they stop checkGraph's wait.
         HostDownloadPlan downloads;
-        if (!lacking.isEmpty() && refused.isEmpty() && !abort.wasAborted() && !m_quitting) {
+        if (!lacking.isEmpty() && refused.isEmpty() && budget.none() && !abort.wasAborted() && !m_quitting) { // a run that waits on its budget plans nothing
             SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.recordedModels())
                                                        : defaultSourceLookup(&m_compileRegistry, request.document.recordedModels(), &m_process->hashes);
             lookup.readers = modelReaders(graph, m_compileRegistry, check.pins, check.states); // a file replaces another only where every reader of it runs
@@ -553,6 +586,12 @@ public:
             emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)}, {"errors", toJson(refused)}});
             return Consent::Refused;
         }
+        if (!budget.refused.isEmpty()) { // the ledger that keeps the month cannot be used: no paid job is started on a guess
+            emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)}, {"errors", toJson(budget.refused)}});
+            return Consent::Refused;
+        }
+        if (!budget.asks.isEmpty())
+            return askBudget(id, request, budget.asks);
         QSet<QString> runs;
         for (auto it = check.states.cbegin(); it != check.states.cend(); ++it)
             if (it.value() == NodeState::Stale)
@@ -598,6 +637,156 @@ public:
         return Consent::Asked;
     }
 
+    SpendLedger spendLedger() const { return m_setup.spendPath.isEmpty() ? SpendLedger() : SpendLedger(m_setup.spendPath); }
+
+    // What the monthly budget needs of the person for a run (#403 part 4, engine/budget_check.h), from its estimate and the ledger: `asks` are the
+    // figures of the services the run would take past their budget, or send a node nobody can price to, that the request does not already cover
+    // (`asks_over`, `asks_unpriced` say which); `refused` is the ledger that does not read, which no yes covers here (`--over-budget` does at the
+    // command line). The runs of a batch are alike, so its figure is the batch's: the estimate as many times as it has runs (the ledger holds
+    // nothing for them yet, so each would otherwise be looked at alone).
+    struct BudgetNeed {
+        QList<BudgetFigure> asks;
+        Errors refused;
+        bool none() const { return asks.isEmpty() && refused.isEmpty(); }
+    };
+    BudgetNeed budgetNeed(const CompiledGraph &graph, const GraphCheck &check, const RunRequest &request, const QList<ProviderInstance> &instances) {
+        BudgetNeed need;
+        const CostEstimate estimate = estimateCost(graph, check, m_compileRegistry, check.described);
+        const SpendLedger ledger = spendLedger();
+        const QList<BudgetFigure> figures = budgetFigures(estimate, instances, ledger, std::max(1, request.batchRuns));
+        const BudgetLeave leave{QSet<QString>(request.overBudget.cbegin(), request.overBudget.cend()),
+                                QSet<QString>(request.unpricedBudget.cbegin(), request.unpricedBudget.cend())};
+        if (const QString problem = figures.isEmpty() ? QString() : ledger.problem(); !problem.isEmpty()) {
+            need.refused = budgetRefusals(figures, leave, estimate, BudgetWay::Settings, problem); // no month is kept: nothing to ask about
+            return need;
+        }
+        for (BudgetFigure figure : figures)
+            if ((figure.over() && !leave.over.contains(figure.instance)) || (figure.unpriced && !leave.unpriced.contains(figure.instance))) {
+                figure.asksOver = figure.over() && !leave.over.contains(figure.instance);
+                figure.asksUnpriced = figure.unpriced && !leave.unpriced.contains(figure.instance);
+                need.asks.append(figure);
+            }
+        return need;
+    }
+
+    // What was decided of the month's budget for the runs of one click of Run (a batch id), for the runs of it that are checked later: the first run
+    // looked at the batch's figure (the estimate times its runs), so a later one that looked again would count the jobs the click's own earlier runs
+    // already hold and ask a question the click does not need, and a no would be asked again. `cancelled`: the person said no; else the instances
+    // the person said yes for (a click that fits has none). The node's hold, at its turn, stays the real limit.
+    struct BatchBudget {
+        bool cancelled = false;
+        QStringList over;
+        QStringList unpriced;
+    };
+    QHash<QString, BatchBudget> m_batchBudgets;
+    void rememberBatch(const QString &batch, const BatchBudget &answer) {
+        if (batch.isEmpty())
+            return;
+        if (m_batchBudgets.size() >= 32 && !m_batchBudgets.contains(batch))
+            m_batchBudgets.clear(); // the runs of a click are checked within moments of each other: an old click's answer is never read again
+        m_batchBudgets.insert(batch, answer);
+    }
+
+    // Asks the person, or joins the question of the run's batch: the runs of one Run click are alike, so the one yes covers them all. A run
+    // that is not of a batch (nothing in `request.batch`) is a question of its own. A run that joins and needs more than the question shows (the
+    // month moved meanwhile) widens it, and the question is a new revision: a yes to the old one starts nothing and asks again.
+    Consent askBudget(const QString &id, const RunRequest &request, const QList<BudgetFigure> &asks) {
+        if (!request.batch.isEmpty()) {
+            for (BudgetAsking &asking : m_budgetAskings) {
+                if (asking.batch != request.batch)
+                    continue;
+                asking.runs.append({id, request});
+                if (widen(asking.figures, asks)) {
+                    asking.revision = ++m_budgetRevision;
+                    emit budgetQuestionNeeded(asking.runs.first().id, budgetServices(asking.figures), asking.revision);
+                }
+                return Consent::Asked;
+            }
+        }
+        m_budgetAskings.append(BudgetAsking{request.batch, {{id, request}}, asks, ++m_budgetRevision});
+        emit budgetQuestionNeeded(id, budgetServices(asks), m_budgetAskings.last().revision);
+        return Consent::Asked;
+    }
+
+    static QJsonArray budgetServices(const QList<BudgetFigure> &figures) {
+        QJsonArray services;
+        for (const BudgetFigure &figure : figures)
+            services.append(figure.toJson());
+        return services;
+    }
+
+    // Takes into `have` what `more` asks that it does not: a service not in it, a bigger estimate or month taken, a kind asked. True when it changed.
+    static bool widen(QList<BudgetFigure> &have, const QList<BudgetFigure> &more) {
+        bool changed = false;
+        for (const BudgetFigure &added : more) {
+            const auto found = std::find_if(have.begin(), have.end(), [&](const BudgetFigure &each) { return each.instance == added.instance; });
+            if (found == have.end()) {
+                have.append(added);
+                changed = true;
+                continue;
+            }
+            BudgetFigure wider = *found; // each field keeps the larger of the two: the question never says less than a run needs
+            wider.estimate = std::max(wider.estimate, added.estimate);
+            if (added.spend.taken() > wider.spend.taken())
+                wider.spend = added.spend;
+            wider.atLeast = wider.atLeast || added.atLeast;
+            wider.approximate = wider.approximate || added.approximate;
+            wider.nodes = std::max(wider.nodes, added.nodes);
+            wider.runs = std::max(wider.runs, added.runs);
+            wider.unpriced = wider.unpriced || added.unpriced;
+            wider.asksOver = wider.asksOver || added.asksOver;
+            wider.asksUnpriced = wider.asksUnpriced || added.asksUnpriced;
+            if (wider.estimate != found->estimate || wider.spend.taken() != found->spend.taken() || wider.asksOver != found->asksOver ||
+                wider.asksUnpriced != found->asksUnpriced) {
+                *found = wider;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    // The person's answer: yes lets every run of the question go past what it asked, for that run alone, in the order they were started; no ends
+    // them as cancelled. `revision` is the question's as the person saw it: a yes to an older one (a run joined and widened it after it was shown)
+    // starts nothing and asks again as it is now. A no is always honoured.
+    void answerBudget(const QString &id, bool allow, int revision) {
+        for (int i = 0; i < m_budgetAskings.size(); ++i) {
+            const bool mine = std::any_of(m_budgetAskings.at(i).runs.cbegin(), m_budgetAskings.at(i).runs.cend(), [&](const Parked &run) { return run.id == id; });
+            if (!mine)
+                continue;
+            if (allow && m_budgetAskings.at(i).revision != revision) {
+                const BudgetAsking &now = m_budgetAskings.at(i);
+                emit budgetQuestionNeeded(now.runs.first().id, budgetServices(now.figures), now.revision);
+                return;
+            }
+            const BudgetAsking asking = m_budgetAskings.takeAt(i);
+            BatchBudget answer; // the runs of its click that are checked after this are decided the same way
+            answer.cancelled = !allow;
+            for (const BudgetFigure &figure : asking.figures) {
+                if (allow && figure.asksOver)
+                    answer.over << figure.instance;
+                if (allow && figure.asksUnpriced)
+                    answer.unpriced << figure.instance;
+            }
+            rememberBatch(asking.batch, answer);
+            QList<Parked> runs = asking.runs;
+            std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
+            for (Parked &run : runs) {
+                if (!allow) {
+                    emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                    continue;
+                }
+                for (const BudgetFigure &figure : asking.figures) { // only the kinds that were asked
+                    if (figure.asksOver && !run.request.overBudget.contains(figure.instance))
+                        run.request.overBudget << figure.instance;
+                    if (figure.asksUnpriced && !run.request.unpricedBudget.contains(figure.instance))
+                        run.request.unpricedBudget << figure.instance;
+                }
+                start(run.id, run.request);
+            }
+            return;
+        }
+    }
+
     // Adds to `have` the kinds of data `more` sends to each service (same instances), in the order first met, and says its text again.
     // True when anything was added.
     static bool unionOfSends(QJsonArray &have, const QJsonArray &more) {
@@ -633,10 +822,12 @@ public:
 
     int deferredRuns() const { return int(m_deferred.size()); }
 
-    // How many runs wait on an off-machine question now (tests: every run has joined before the answer).
+    // How many runs wait on an off-machine question or a monthly budget's now (tests: every run has joined before the answer).
     int askedRuns() const {
         int count = 0;
         for (const Asking &asking : m_askings)
+            count += int(asking.runs.size());
+        for (const BudgetAsking &asking : m_budgetAskings)
             count += int(asking.runs.size());
         return count;
     }
@@ -1020,6 +1211,21 @@ public:
                 return;
             }
         }
+        for (int i = 0; i < m_budgetAskings.size(); ++i) {
+            BudgetAsking &asking = m_budgetAskings[i];
+            for (int j = 0; j < asking.runs.size(); ++j) {
+                if (asking.runs.at(j).id != id)
+                    continue;
+                asking.runs.removeAt(j);
+                const BudgetAsking left = asking;
+                if (left.runs.isEmpty())
+                    m_budgetAskings.removeAt(i);
+                emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                if (j == 0 && !left.runs.isEmpty()) // the question is the next run's now
+                    emit budgetQuestionNeeded(left.runs.first().id, budgetServices(left.figures), left.revision);
+                return;
+            }
+        }
         for (int i = 0; i < m_parked.size(); ++i) {
             if (m_parked.at(i).id == id) {
                 m_parked.removeAt(i);
@@ -1124,6 +1330,7 @@ signals:
     // A run would send data to off-machine services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits for answerRemote.
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
+    void budgetQuestionNeeded(const QString &run, const QJsonArray &services, int revision);
     void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
 
 private:
@@ -1487,8 +1694,20 @@ private:
                                           {"uncounted", QJsonArray::fromStringList(time.uncounted)}};
                 // The same check, so the figure follows every edit as the time does; made here for a run with no service off this machine too.
                 const CostEstimate estimate = estimateCost(*compilation, graphCheck, m_compileRegistry, graphCheck.described);
-                if (estimate.hasEstimate())
+                if (estimate.hasEstimate()) {
                     cost = estimate.toJson();
+                    // What the month's budget of each such service has left, for the toolbar's figure (#403 part 4).
+                    const SpendLedger ledger = spendLedger();
+                    QJsonArray budget;
+                    for (const BudgetFigure &figure : budgetFigures(estimate, instances, ledger))
+                        budget.append(figure.toJson());
+                    if (!budget.isEmpty()) {
+                        if (const QString problem = ledger.problem(); !problem.isEmpty())
+                            cost.insert("budget_problem", problem); // no month is kept: the figures would be a guess, so the toolbar says why instead
+                        else
+                            cost.insert("budget", budget);
+                    }
+                }
             }
         }
         m_checking = false;
@@ -1557,6 +1776,16 @@ private:
         QList<ProviderInstance> instances; // the instances as they were when the question was made
     };
     QList<Asking> m_askings;
+    // The budget question (#403 part 4) and the runs of one batch that wait for its answer, oldest first; the first is its lead.
+    struct BudgetAsking {
+        QString batch;
+        QList<Parked> runs;
+        QList<BudgetFigure> figures; // what is asked, per service: the batch's own sum
+        int revision = 0;
+    };
+    QList<BudgetAsking> m_budgetAskings;
+    int m_budgetRevision = 0; // counts every question and every change of one, so a new question is never taken for an old one answered
+
     // The end of a fetch thread, which the state shares with the thread: waited for at shutdown, up to a time.
     struct FetchThread {
         std::mutex mutex;
@@ -1629,6 +1858,7 @@ RunService::RunService(RunSetup setup, QObject *parent)
     connect(m_worker, &RunThread::checked, this, &RunService::checked);
     connect(m_worker, &RunThread::filePreviewed, this, &RunService::filePreviewed);
     connect(m_worker, &RunThread::remoteConsentNeeded, this, &RunService::remoteConsentNeeded);
+    connect(m_worker, &RunThread::budgetQuestionNeeded, this, &RunService::budgetQuestionNeeded);
     connect(m_worker, &RunThread::hostDownloadsNeeded, this, &RunService::hostDownloadsNeeded);
     m_worker->m_handOver = [this](const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver) {
         // From the local thread: the lane's thread is made, and spoken to, on this one.
@@ -1739,6 +1969,10 @@ void RunService::cancel(const QString &run) {
 
 void RunService::answerRemote(const QString &run, bool allow, int revision) {
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerRemote(run, allow, revision); }, Qt::QueuedConnection);
+}
+
+void RunService::answerBudget(const QString &run, bool allow, int revision) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerBudget(run, allow, revision); }, Qt::QueuedConnection);
 }
 
 void RunService::answerHostDownloads(const QString &run, bool allow, int revision) {

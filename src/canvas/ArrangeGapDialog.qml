@@ -68,6 +68,7 @@ Question {
         }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             opacity: 0.7
             text: qsTr("The room Tidy and Distribute leave between nodes, in all of this workflow, its groups included. Tidy leaves at least 96 between columns. With none set, Tidy leaves 24 between rows and Distribute spreads the nodes over the room they take.")

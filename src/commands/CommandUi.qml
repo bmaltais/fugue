@@ -149,12 +149,14 @@ Item {
             KeyShortcuts { awake: quitAsk.opened; only: ["app.quit"] }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: quitAsk.pod ? qsTr("%1 Stop it before you quit, or keep it running?").arg(quitAsk.podText) : qsTr("There is unsaved work. Quit anyway?")
                 color: root.look.text
             }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 visible: quitAsk.pod && quitAsk.stopError !== ""
                 wrapMode: Text.Wrap
                 text: quitAsk.stopError

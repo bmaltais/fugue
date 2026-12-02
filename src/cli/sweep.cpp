@@ -44,11 +44,11 @@ QString pictureOf(const RunFolder &folder, const QString &node) {
 }
 
 CellOutcome runCell(const Document &bound, const QString &workflow, const QString &to, const CompileSettings &settings,
-                    const QJsonObject &allowRemote, Context &context) {
+                    const QJsonObject &allowRemote, const QStringList &overBudget, Context &context) {
     CellOutcome outcome;
     if (stopRequested())
         return {QStringLiteral("cancelled"), {}, QStringLiteral("Cancelled."), {}, {}};
-    const Result<RunFolder> folder = startBoundRun(bound, workflow, context, allowRemote, settings);
+    const Result<RunFolder> folder = startBoundRun(bound, workflow, context, allowRemote, settings, {}, overBudget, BudgetWay::Flag);
     if (!folder)
         return {QStringLiteral("failed"), folder.errors().first().code, folder.errors().first().message, {}, {}};
     const canvas::BatchRunResult result = waitForRun(*folder, context);
@@ -96,6 +96,9 @@ Reply sweepRun(const Command &command, Context &context) {
     const Result<QJsonObject> allowRemote = allowRemoteFingerprints(command.options.value("allow-remote"), context);
     if (!allowRemote)
         return Reply::failure(allowRemote.errors());
+    const Result<QStringList> overBudget = overBudgetNames(command.options.value("over-budget"), context);
+    if (!overBudget)
+        return Reply::failure(overBudget.errors());
 
     installStopHandlers();
     const CompileSettings settings{to, command.value("provider"), command.value("on"), command.pauses()};
@@ -140,7 +143,7 @@ Reply sweepRun(const Command &command, Context &context) {
     for (qsizetype i = 0; i < plan->cells.size(); ++i) {
         const SweepCell &cell = plan->cells.at(i);
         context.log(QStringLiteral("[%1/%2] %3 ...").arg(i + 1).arg(plan->cells.size()).arg(cell.label));
-        const CellOutcome outcome = runCell(cell.bound, file, to, settings, *allowRemote, context);
+        const CellOutcome outcome = runCell(cell.bound, file, to, settings, *allowRemote, *overBudget, context);
         context.log(QStringLiteral("[%1/%2] %3: %4").arg(i + 1).arg(plan->cells.size()).arg(cell.label,
                     outcome.status == QLatin1String("ok") ? QStringLiteral("ok") : QStringLiteral("%1: %2").arg(outcome.status, outcome.message)));
         outcomes << outcome;

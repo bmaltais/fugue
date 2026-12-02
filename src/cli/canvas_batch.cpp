@@ -81,13 +81,19 @@ void installStopHandlers() {
 bool stopRequested() { return g_stop.load(); }
 
 Result<RunFolder> startBoundRun(const Document &bound, const QString &workflow, Context &context, const QJsonObject &allowRemote,
-                                const CompileSettings &settings, const QStringList &alsoRead) {
+                                const CompileSettings &settings, const QStringList &alsoRead, const QStringList &overBudget, BudgetWay way) {
     const Compilation compilation = compileDocument(bound, context.registry, settings);
     if (!compilation.ok())
         return compilation.errors();
-    if (const Errors refused = remoteConsentProblems(*compilation, context, workflow, allowRemote); !refused.isEmpty())
+    FetchMissing fetchMissing;
+    BudgetCheck budget{BudgetLeave::both(overBudget), way, {}};
+    if (anyBudget(registeredInstances(context.registry)))
+        fetchMissing.budget = &budget; // a monthly budget is decided first, with the estimate (#403 part 4)
+    if (const Errors refused = remoteConsentProblems(*compilation, context, workflow, allowRemote, fetchMissing); !refused.isEmpty())
         return refused;
-    return startCompiledRun(compilation, bound.toJson(), workflow, false, context, allowRemote, alsoRead);
+    for (const Error &warning : budget.verdict.warnings)
+        context.log(warning.message);
+    return startCompiledRun(compilation, bound.toJson(), workflow, false, context, allowRemote, alsoRead, {}, false, overBudget);
 }
 
 canvas::BatchRunResult waitForRun(const RunFolder &folder, Context &context, const std::function<void(const QJsonObject &)> &onEvent) {

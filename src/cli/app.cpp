@@ -558,8 +558,11 @@ Reply appRun(const Command &command, Context &context) {
     const Result<QJsonObject> allowRemote = allowRemoteFingerprints(command.options.value("allow-remote"), context);
     if (!allowRemote)
         return Reply::failure(allowRemote.errors());
+    const Result<QStringList> overBudget = overBudgetNames(command.options.value("over-budget"), context);
+    if (!overBudget)
+        return Reply::failure(overBudget.errors());
     installStopHandlers();
-    const Result<RunFolder> folder = startBoundRun(*bound, loaded->file, context, *allowRemote, CompileSettings{{}, {}, {}, command.pauses()});
+    const Result<RunFolder> folder = startBoundRun(*bound, loaded->file, context, *allowRemote, CompileSettings{{}, {}, {}, command.pauses()}, {}, *overBudget, BudgetWay::Flag);
     if (!folder)
         return Reply::failure(folder.errors());
     const canvas::BatchRunResult result = waitForRun(*folder, context, [&context](const QJsonObject &event) {

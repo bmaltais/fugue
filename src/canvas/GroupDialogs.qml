@@ -116,6 +116,7 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("A group never writes files or shows previews from inside. Leave %1 outside the group, wired to its output?")
                           .arg(sinksAsk.sinks.join(", "))
@@ -156,6 +157,7 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 font.bold: true
                 text: (updateAsk.major ? qsTr("Move %1 from %2 to %3?") : qsTr("Update %1 from %2 to %3?"))
@@ -164,6 +166,7 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: [updateAsk.line(qsTr("New inputs: %1"), updateAsk.changes.addedInputs),
                        updateAsk.line(qsTr("Inputs that go: %1"), updateAsk.changes.removedInputs),
@@ -174,6 +177,7 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 color: root.look.label
                 text: updateAsk.major
@@ -218,6 +222,7 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("%1 is in the library. Rename it there too, as \u201c%2\u201d?").arg(libraryAsk.libraryId, libraryAsk.name)
             }
@@ -461,6 +466,7 @@ Item {
         // A quiet line under a section or a row.
         component Quiet: Text {
             textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             color: root.look.label
             font.pixelSize: root.look.labelSize
@@ -967,6 +973,7 @@ Item {
                 spacing: 2 * root.look.unit
                 Text {
                     Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     color: root.look.error

@@ -855,6 +855,7 @@ Item {
             spacing: 4 * bar.u
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("Clear the prompt history of this project? The prompts you typed in the task bar are forgotten.")
             }

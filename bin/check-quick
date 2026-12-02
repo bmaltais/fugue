@@ -16,7 +16,10 @@ set -euo pipefail
 #    passive grab, so the press goes on to the handlers under it as well, a modal popup notwithstanding: a Templates card
 #    also opened the shelf's app under it (owner, 2026-11-26). WithinBounds (or ReleaseWithinBounds) keeps the press for the
 #    one control; DragThreshold, named, is for a handler that shares its press on purpose (a row that is also dragged).
-# 4. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
+# 4. Question text alignment: a Label, Text or DetailLabel inside a `Question { }` that wraps or fills the width names its
+#    horizontalAlignment. An implicit one follows the words' own direction, not the window's, so right to left an English line stayed at
+#    the left edge of a mirrored question (about 15 of them, #403 part 4 review). Text.AlignLeft is the start edge: a mirrored layout flips it.
+# 5. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
 #    shard ignores FUGUE_TEST_SHARD and runs the whole program: test_canvas_group_window, sharded in two, ran twice (#796).
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -78,6 +81,29 @@ if ((${#qml[@]})); then
     echo "bin/check-quick: a TapHandler with no gesturePolicy (the default passes the press on to what is under it too):" >&2
     echo "  ${hits//$'\n'/$'\n'  }" >&2
     echo "  Name it: TapHandler.WithinBounds for a control, TapHandler.DragThreshold only to share the press on purpose." >&2
+    failed=1
+  fi
+fi
+
+if ((${#qml[@]})); then
+  hits=$(perl -0777 -ne '
+    sub close_of { my ($t, $i) = @_; my $d = 1; while ($d && $i < length $t) { my $c = substr($t, $i++, 1); $d++ if $c eq "{"; $d-- if $c eq "}"; } return $i; }
+    while (/\bQuestion\s*\{/g) {
+      my ($qs, $qe) = (pos($_), close_of($_, pos($_)));
+      my $inside = substr($_, $qs, $qe - $qs);
+      while ($inside =~ /\b(?:Label|Text|DetailLabel)\s*\{/g) {
+        my $start = $-[0]; my $end = close_of($inside, pos($inside));
+        my $body = substr($inside, $start, $end - $start);
+        next unless $body =~ /wrapMode\s*:|Layout\.fillWidth\s*:\s*true/;
+        next if $body =~ /horizontalAlignment\s*:/;
+        print "$ARGV:", 1 + (substr($_, 0, $qs + $start) =~ tr/\n//), "\n";
+      }
+      pos($_) = $qs;
+    }' "${qml[@]}" 2>/dev/null || true)
+  if [[ -n $hits ]]; then
+    echo "bin/check-quick: a Label or Text of a Question that wraps or fills the width and names no horizontalAlignment (right to left it stays at the left edge):" >&2
+    echo "  ${hits//$'\n'/$'\n'  }" >&2
+    echo "  Add horizontalAlignment: Text.AlignLeft (the start edge: a mirrored layout flips it)." >&2
     failed=1
   fi
 fi

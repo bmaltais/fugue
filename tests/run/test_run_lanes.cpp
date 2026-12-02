@@ -239,7 +239,7 @@ private slots:
         r.finishHere(kHere, 0);
         QTRY_COMPARE(r.status(first), QString("ok"));
         QTRY_COMPARE(r.jobsInLane(kRemote).size(), 1); // the second goes now, in its lane
-        QVERIFY(r.has(second, "run.started"));
+        QTRY_VERIFY(r.has(second, "run.started")); // its event comes from the lane's thread: it can be behind the job (it failed once under load, and passed alone)
         QCOMPARE(r.jobsHere(kHere).size(), 1);          // and the third still waits for it
         QCOMPARE(r.service->deferredRuns(), 1);
         QVERIFY(!r.has(third, "run.queued"));

@@ -50,7 +50,7 @@ Item {
     property var memory: ({})
     // How long the run takes (CanvasRuns::runTimeView): {"text", "tip"}; empty: no readout.
     property var runTime: ({})
-    // What the paid services would charge (CanvasRuns::runCostView): {"text", "tip", "services": [{"name", "text"}]}; empty: no readout and no list.
+    // What the paid services would charge (CanvasRuns::runCostView): {"text", "tip", "tone" ("" | "warn" | "error", for a monthly budget), "services": [{"name", "text"}]}; empty: no readout and no list.
     property var cost: ({})
     readonly property real u: look.unit
 
@@ -109,14 +109,19 @@ Item {
         color: bar.look.popup
         border.width: 1
         border.color: bar.look.hairline
+        // It floats over the canvas, which is never mirrored (a graph flows left to right in every language), so the bar takes the window's direction itself:
+        // right to left the grip is at the right and Cancel and the queue at the left.
+        LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
 
         Row {
             id: row
             anchors.centerIn: parent
             spacing: 3 * bar.u
-            // Left and Right move along the controls once one has the focus (Tab is the window's own key).
-            Keys.onLeftPressed: bar.step(false)
-            Keys.onRightPressed: bar.step(true)
+            // Left and Right move along the controls once one has the focus (Tab is the window's own key): to the next one on screen, so the other
+            // way round when the bar is mirrored.
+            Keys.onLeftPressed: bar.step(box.LayoutMirroring.enabled)
+            Keys.onRightPressed: bar.step(!box.LayoutMirroring.enabled)
 
             // Chunk 1: the grip.
             MoveGrip {
@@ -251,6 +256,8 @@ Item {
                     flat: true
                     text: bar.cost.text ?? ""
                     tip: bar.cost.tip ?? ""
+                    glyph: (bar.cost.tone ?? "") !== "" ? "triangle-alert" : "" // near a monthly budget (the glyph), or past it (the error ink too)
+                    warning: bar.cost.tone === "error"
                 }
             }
 

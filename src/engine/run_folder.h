@@ -78,6 +78,10 @@ public:
     // Empty when the run was started without. The worker adds the answers kept in remote-consent.json.
     Errors writeRemoteAllowed(const QJsonObject &fingerprints) const;
     QJsonObject remoteAllowed() const;
+    // The instances `--over-budget` let this run go past their monthly budget (over-budget.json, #403 part 4), by name: a list. Empty when the
+    // run was started without. A name that is no instance any more allows nothing.
+    Errors writeOverBudget(const QStringList &instances) const;
+    QStringList overBudget() const;
 
     // What whoever queues the run writes (9.8): run.json with the status `queued`, and
     // the workflow's path when there is one, then the run.queued event.

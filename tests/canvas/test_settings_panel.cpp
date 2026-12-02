@@ -20,6 +20,7 @@
 #include "engine/providers.h"
 #include "engine/result_cache.h"
 #include "engine/runpod.h"
+#include "engine/spend_ledger.h"
 #include "settings/runpod_dc_picker.h"
 #include "settings/runpod_gpu_picker.h"
 #include "../engine/fake_http.h"
@@ -215,10 +216,16 @@ class TestSettingsPanel : public QObject {
 private slots:
     void initTestCase() {
         qputenv("XDG_CONFIG_HOME", m_config.filePath("config").toUtf8());
+        // The state folder is the test's own too, gone with it: the month's spend ledger (#403 part 4) is kept there, and one left in ctest's
+        // home by an earlier run made "$1.20 spent" read "$4.80" the second time.
+        qputenv("XDG_STATE_HOME", m_config.filePath("state").toUtf8());
     }
 
-    // The size a window of an earlier test was left at is not this one's (the window remembers its size, #748).
-    void init() { QFile::remove(fugue::stateDir() + "/settings-window.json"); }
+    // The size a window of an earlier test was left at is not this one's (the window remembers its size, #748), nor the spend of an earlier test.
+    void init() {
+        QFile::remove(fugue::stateDir() + "/settings-window.json");
+        QFile::remove(fugue::SpendLedger::defaultPath());
+    }
 
     // The window by keys alone (#464, the owner's keyboard rule): opening puts the focus on the current page, Tab walks the page list and
     // then the page's controls in reading order, Space flips a switch, Escape closes it and the main window keeps its focus item.
@@ -688,6 +695,81 @@ private slots:
         click(app, NEED("providerEnabled-0"));
         QTRY_COMPARE(fugue::loadProviderInstances(providers).value().first().enabled, false);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // #403 part 4: a service that bills per job has a "Monthly budget" field in its card, with the month's spend as its hint; a model server of this
+    // computer has none. What is typed is kept as a number in dollars, empty removes it, and a word is refused with the panel's error line.
+    void theBudgetFieldIsInTheCardOfAPaidServiceOnly() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        const QString providers = app.settings.providersPath();
+        QCOMPARE(app.settings.addPreset("fal"), QString());
+        const int fal = app.settings.providers().size() - 1;
+        // A dollar and twenty cents spent this month, as the ledger has it (the test's own state folder).
+        fugue::SpendLedger ledger;
+        const QString token = ledger.reserve("fal.ai", 1200000000, std::nullopt, false)->token;
+        ledger.settle(token, 1200000000, false);
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        click(app, NEED("providerRow-0")); // the model server of this computer
+        QVERIFY(!find(sw(app), "providerBudget-0"));
+        QVERIFY(app.settings.providers().at(0).toMap().value("paid").toBool() == false);
+        click(app, NEED(QStringLiteral("providerRow-%1").arg(fal)));
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(fal)));
+        QQuickItem *field = NEED(QStringLiteral("providerBudget-%1").arg(fal));
+        QCOMPARE(field->property("value").toString(), QString());
+        QCOMPARE(app.settings.providers().at(fal).toMap().value("spendLine").toString().left(8), QStringLiteral("$1.20 sp"));
+        type(app, field, "5.50");
+        QTRY_COMPARE(fugue::loadProviderInstances(providers).value().last().settings.value("monthly_budget_usd").toDouble(), 5.5);
+        QTRY_COMPARE(NEED(QStringLiteral("providerBudget-%1").arg(fal))->property("value").toString(), QStringLiteral("5.50"));
+        QVERIFY2(!find(sw(app), QStringLiteral("providerField-%1-monthly_budget_usd").arg(fal)), "the budget is also shown as a raw field of the module");
+        for (const QVariant &field : app.settings.providers().at(fal).toMap().value("fields").toList())
+            QVERIFY2(field.toMap().value("name").toString() != QLatin1String("monthly_budget_usd"), "the budget is one of the module's fields");
+        QVERIFY2(app.settings.providers().at(fal).toMap().value("spendLine").toString().startsWith("$1.20 of $5.50 spent in "),
+                 qPrintable(app.settings.providers().at(fal).toMap().value("spendLine").toString()));
+        // "$7" is 7; a word is refused and nothing changes.
+        type(app, NEED(QStringLiteral("providerBudget-%1").arg(fal)), "$7");
+        QTRY_COMPARE(fugue::loadProviderInstances(providers).value().last().settings.value("monthly_budget_usd").toDouble(), 7.0);
+        type(app, NEED(QStringLiteral("providerBudget-%1").arg(fal)), "plenty");
+        QTRY_VERIFY(find(sw(app), "settingsError"));
+        QCOMPARE(fugue::loadProviderInstances(providers).value().last().settings.value("monthly_budget_usd").toDouble(), 7.0);
+        // Empty is no limit.
+        type(app, NEED(QStringLiteral("providerBudget-%1").arg(fal)), "");
+        QTRY_VERIFY(!fugue::loadProviderInstances(providers).value().last().settings.contains("monthly_budget_usd"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SETTINGS_SHOTS=<dir>: the card of a paid service with a budget, in the dark and the light look and right to left (FUGUE_SHOT_THEME, FUGUE_SHOT_TAG).
+    void pictureOfTheBudgetField() {
+        const QString out = qEnvironmentVariable("FUGUE_SETTINGS_SHOTS");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SETTINGS_SHOTS to a folder to write the pictures there.");
+        App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        QVERIFY(app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (qEnvironmentVariable("FUGUE_SHOT_TAG").contains("rtl"))
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        QCOMPARE(app.settings.addPreset("fal"), QString());
+        const int fal = app.settings.providers().size() - 1;
+        QCOMPARE(app.settings.setProviderField(fal, "key", "fal-test-key-0123456789abcdef"), QString());
+        QCOMPARE(app.settings.setProviderField(fal, "monthly_budget_usd", "5"), QString());
+        fugue::SpendLedger ledger;
+        const QString token = ledger.reserve("fal.ai", 4120000000, std::nullopt, false)->token; // $4.12 of $5: past the warning
+        ledger.settle(token, 4120000000, false);
+        const QString held = ledger.reserve("fal.ai", 250000000, std::nullopt, false)->token; // and a job going: $0.25 held
+        Q_UNUSED(held);
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(sw(app)));
+        sw(app)->resize(900, 760);
+        click(app, NEED("settingsPage-providers"));
+        const QString rowName = QStringLiteral("providerRow-%1").arg(fal);
+        click(app, NEED(rowName));
+        QTRY_VERIFY(openAndGrown(sw(app), rowName));
+        scrollIntoView(NEED(QStringLiteral("providerBudget-%1").arg(fal)));
+        QDir().mkpath(out);
+        QTest::qWait(500);
+        QVERIFY(test_support::grab(sw(app)).save(QStringLiteral("%1/budget-field-%2.png").arg(out, qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("dark")))));
     }
 
     // The search and the catalogue, by keyboard alone: typing filters the list and opens the catalogue (a query nothing answers says so and

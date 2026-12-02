@@ -18,6 +18,7 @@ Question {
         spacing: 3 * ask.look.unit
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             objectName: "downloadAskTitle"
             text: qsTr("Download %1?").arg(ask.info.title)
             font.bold: true
@@ -25,6 +26,7 @@ Question {
         }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             visible: ask.info.description !== ""
             text: ask.info.description
             color: ask.look.label
@@ -38,6 +40,7 @@ Question {
             Label { text: qsTr("License"); color: ask.look.label }
             Label {
                 objectName: "downloadAskLicense"
+                horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
                 text: ask.info.licenseLine
                 // Not for commercial use is the one thing to notice: the error color, and the words stay.
@@ -45,16 +48,17 @@ Question {
                 wrapMode: Text.Wrap
             }
             Label { text: qsTr("Made by"); color: ask.look.label; visible: ask.info.author !== "" }
-            Label { text: ask.info.author; Layout.fillWidth: true; wrapMode: Text.Wrap; visible: ask.info.author !== "" }
+            Label { text: ask.info.author; Layout.fillWidth: true; wrapMode: Text.Wrap; visible: ask.info.author !== "" ; horizontalAlignment: Text.AlignLeft }
             Label { text: qsTr("Size"); color: ask.look.label }
             Label { objectName: "downloadAskSize"; text: ask.info.sizeText }
             Label { text: qsTr("From"); color: ask.look.label }
-            Label { objectName: "downloadAskHost"; text: ask.info.host; Layout.fillWidth: true; elide: Text.ElideMiddle }
+            Label { objectName: "downloadAskHost"; text: ask.info.host; Layout.fillWidth: true; elide: Text.ElideMiddle ; horizontalAlignment: Text.AlignLeft }
             Label { text: qsTr("Saved in"); color: ask.look.label }
-            Label { objectName: "downloadAskFolder"; text: ask.info.folder; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+            Label { objectName: "downloadAskFolder"; text: ask.info.folder; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere ; horizontalAlignment: Text.AlignLeft }
         }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             text: qsTr("The file is kept only if its SHA-256 is the one Fugue lists for it.")
             color: ask.look.label
             font.pixelSize: ask.look.captionSize
