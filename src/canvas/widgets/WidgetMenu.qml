@@ -183,6 +183,7 @@ Popup {
             required property var modelData
             required property int index
             readonly property bool usable: modelData.enabled !== false
+            readonly property bool dimmed: !usable && !heading // drawn as off (a heading or a line is not an entry)
             width: ListView.view.width - list.edge // the highlight stays out of the scroll bar's gutter
             readonly property bool hasThumbnail: modelData.thumbnail !== undefined
             readonly property bool heading: modelData.heading === true
@@ -238,8 +239,9 @@ Popup {
                 textFormat: Text.PlainText
                 text: entry.modelData.text ?? "" // a separator has none
                 color: entry.usable && entry.modelData.dim !== true ? menu.look.text : menu.look.label
-                // Fainter still: the label color alone reads close to the text's in a dark theme.
-                opacity: entry.modelData.dim === true ? 0.55 : 1
+                // Fainter still: the label color alone reads close to the text's in a dark theme, and in a light one an entry that cannot
+                // be chosen read as one that can (#848: Open folder on a host's file). Its note, the why, stays legible.
+                opacity: entry.modelData.dim === true ? 0.55 : entry.dimmed ? 0.5 : 1
                 font.pixelSize: entry.heading ? menu.look.captionSize : menu.look.labelSize
                 font.weight: entry.heading ? Font.DemiBold : Font.Normal
             }
@@ -280,6 +282,7 @@ Popup {
                 textFormat: Text.PlainText
                 text: entry.modelData.detail !== undefined ? entry.modelData.detail : ""
                 color: menu.look.label
+                opacity: entry.dimmed ? 0.5 : 1
                 font.pixelSize: menu.look.labelSize
             }
             // A row cut short (the list at its widest, the window narrow) shows its whole text on hover; a `tip` (a model's whole file
