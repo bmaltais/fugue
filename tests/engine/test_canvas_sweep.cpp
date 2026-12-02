@@ -1,0 +1,660 @@
+// CanvasStore::sweep (spec 14.5): the pictures no canvas names are taken back, and nothing a canvas (or a stored selection) names ever is.
+// Safety is the whole point, so every test that sweeps compares what a kept canvas exports before and after, revision by revision, and
+// the refusals compare the whole folder. Seam: engine/canvas_store.h with a folder of the test's own; file ages are set by hand
+// (the sweep reads the real clock's mtimes).
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <set>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+
+#include "engine/canvas_layer_ops.h"
+#include "engine/canvas_store.h"
+#include "engine/hash.h"
+#include "engine/paint_file.h"
+
+using namespace fugue;
+using namespace fugue::canvas;
+using namespace fugue::mask;
+
+namespace {
+
+constexpr qint64 day = 86400;
+
+MaskPaint solid(int w, int h, Rgba c) {
+    MaskPaint m(w, h, 4);
+    m.fill(c);
+    return m;
+}
+
+// A picture whose tiles all differ from each other and from any other seed's: the third channel carries the tile and the seed.
+MaskPaint ramp(int w, int h, int seed) {
+    std::vector<uint8_t> px;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (uint8_t v : {uint8_t((x * 7 + seed) % 256), uint8_t((y * 13 + seed * 3) % 256), uint8_t((x / 256 + 2 * (y / 256) + seed * 11) % 256), uint8_t(255)})
+                px.push_back(v);
+    return MaskPaint(w, h, px, 4);
+}
+
+MaskPaint grayBlock(int w, int h, int x0, int y0, int side, int seed) {
+    std::vector<uint8_t> px(size_t(w) * h, 0);
+    for (int y = y0; y < y0 + side && y < h; ++y)
+        for (int x = x0; x < x0 + side && x < w; ++x)
+            px[size_t(y) * w + x] = uint8_t(100 + seed);
+    return MaskPaint(w, h, px, 1);
+}
+
+bool setAge(const QString &path, qint64 secondsAgo) {
+    const timespec when{time_t(QDateTime::currentSecsSinceEpoch() - secondsAgo), 0};
+    const timespec times[2] = {when, when};
+    return utimensat(AT_FDCWD, QFile::encodeName(path).constData(), times, 0) == 0;
+}
+
+qint64 modified(const QString &path) { return QFileInfo(path).lastModified().toMSecsSinceEpoch(); }
+
+QStringList filesUnder(const QString &root, const QString &folder) {
+    QStringList found;
+    QDirIterator it(root + QLatin1Char('/') + folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        found << it.next();
+    found.sort();
+    return found;
+}
+
+// Every file of the store, with its size: what a refused sweep must leave exactly as it was.
+QStringList listing(const QString &root) {
+    QStringList found;
+    QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        found << it.filePath().mid(root.size()) + QLatin1Char(':') + QString::number(it.fileInfo().size());
+    }
+    found.sort();
+    return found;
+}
+
+QString commitsOf(const QString &root, const QString &canvas) { return root + "/canvases/" + canvas + "/commits"; }
+
+QStringList revisionsOf(const QString &root, const QString &canvas) {
+    QStringList ids;
+    for (const QString &file : QDir(commitsOf(root, canvas)).entryList({"*.json"}, QDir::Files))
+        ids << QStringLiteral("sha256:") + file.chopped(5);
+    ids.sort();
+    return ids;
+}
+
+} // namespace
+
+class TestCanvasSweep : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    int m_tick = 0;
+    Clock clock() { return [this] { return QDateTime(QDate(2026, 12, 2), QTime(12, 0, 0), QTimeZone::utc()).addSecs(m_tick++); }; }
+    CanvasStore store() { return CanvasStore(m_dir.path(), clock()); }
+    QString root() const { return m_dir.path(); }
+
+    struct Made {
+        QString id;
+        QString head;
+        QString tree;
+    };
+    // A canvas of two layers: "Common" (the same pixels in every canvas, so its tile is shared) and "Own" (tiles no other seed has).
+    Made make(CanvasStore &s, int seed, int size = 512) {
+        PaintDocument d(size, size);
+        d.loadLayer(LayerKind::Paint, "Common", true, 1, solid(size, size, {9, 9, 9, 255}));
+        d.loadLayer(LayerKind::Paint, "Own", true, 1, ramp(size, size, seed));
+        const Result<CanvasInfo> info = s.create(QStringLiteral("canvas %1").arg(seed), d, "test");
+        if (!info) {
+            QTest::qFail("create failed", __FILE__, __LINE__);
+            return {};
+        }
+        return {info->id, info->head, s.revision(info->id, info->head)->tree};
+    }
+    std::set<QString> tilesOfTree(CanvasStore &s, const QString &treeHash) { return tileHashesOf(s.tree(treeHash).value()); }
+
+    // Every revision of every canvas, exported (an .ora), and every tile its tree names read back (present and the pixels it is named for).
+    void exportAll(CanvasStore &s, QMap<QString, QByteArray> *out) {
+        for (const CanvasInfo &canvas : s.list()) {
+            for (const QString &id : revisionsOf(root(), canvas.id)) {
+                const Result<PaintDocument> doc = s.load(canvas.id, id);
+                QVERIFY2(doc, qPrintable(canvas.id + " " + id + ": " + doc.error().message));
+                const Result<QByteArray> ora = paintToOra(doc.value());
+                QVERIFY(ora);
+                out->insert(canvas.id + "@" + id, ora.value());
+                const Tree tree = s.loadTree(canvas.id, id).value();
+                for (const QString &hash : tileHashesOf(tree))
+                    QVERIFY2(QFileInfo::exists(s.blobFile(hash)), qPrintable(hash));
+            }
+        }
+    }
+    void ageAll(qint64 secondsAgo = 10 * day) {
+        for (const char *folder : {"blobs", "trees", "selections"})
+            for (const QString &file : filesUnder(root(), folder))
+                QVERIFY(setAge(file, secondsAgo));
+    }
+    QString treeFile(const QString &hash) { return root() + "/trees/" + hash.mid(7) + ".json"; }
+
+private slots:
+    void init() {
+        QVERIFY(m_dir.isValid());
+        m_tick = 0;
+    }
+    void cleanup() { QDir(m_dir.path()).removeRecursively(); }
+
+    void aDeletedCanvasPicturesGoAndAKeptOnesStay() {
+        CanvasStore s = store();
+        const Made kept = make(s, 1), gone = make(s, 2);
+        const std::set<QString> keptTiles = tilesOfTree(s, kept.tree), goneTiles = tilesOfTree(s, gone.tree);
+        std::set<QString> shared, own;
+        std::set_intersection(keptTiles.begin(), keptTiles.end(), goneTiles.begin(), goneTiles.end(), std::inserter(shared, shared.end()));
+        std::set_difference(goneTiles.begin(), goneTiles.end(), keptTiles.begin(), keptTiles.end(), std::inserter(own, own.end()));
+        QCOMPARE(shared.size(), size_t(1)); // the Common layer: one tile, content-addressed, in both canvases
+        QCOMPARE(own.size(), size_t(4));
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        // What remove() leaves: the deleted canvas's tiles and tree are still there.
+        for (const QString &hash : own)
+            QVERIFY(QFileInfo::exists(s.blobFile(hash)));
+        QVERIFY(QFileInfo::exists(treeFile(gone.tree)));
+
+        QMap<QString, QByteArray> before;
+        exportAll(s, &before);
+        QCOMPARE(before.size(), 1);
+        QSet<QString> expected;
+        qint64 expectedBytes = 0;
+        for (const QString &hash : own) {
+            expected << "blobs/" + hash.mid(7, 2) + "/" + hash.mid(7) + ".png";
+            expectedBytes += QFileInfo(s.blobFile(hash)).size();
+        }
+        expected << "trees/" + gone.tree.mid(7) + ".json";
+        expectedBytes += QFileInfo(treeFile(gone.tree)).size();
+
+        const QStringList filesBefore = listing(root());
+        const Result<SweepReport> dry = s.sweep(day, true);
+        QVERIFY2(dry, qPrintable(dry.error().message));
+        QCOMPARE(listing(root()), filesBefore); // a dry run removes nothing
+        QVERIFY(dry->dryRun);
+        QSet<QString> listed;
+        for (const SweptFile &file : dry->files)
+            listed << file.path;
+        QCOMPARE(listed, expected);
+        QCOMPARE(dry->bytes(), expectedBytes);
+        QCOMPARE(dry->canvases, 1);
+        QCOMPARE(dry->revisions, 1);
+
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QVERIFY(done->problems.isEmpty());
+        QCOMPARE(done->bytes(), expectedBytes);
+        QCOMPARE(done->blobs(), 4);
+        QCOMPARE(done->treeFiles(), 1);
+        for (const QString &path : expected)
+            QVERIFY2(!QFileInfo::exists(root() + "/" + path), qPrintable(path));
+        for (const QString &hash : keptTiles)
+            QVERIFY(QFileInfo::exists(s.blobFile(hash))); // the shared tile stays: the kept canvas names it too
+        QVERIFY(QFileInfo::exists(treeFile(kept.tree)));
+        QMap<QString, QByteArray> after;
+        exportAll(s, &after);
+        QCOMPARE(after, before);
+        // Nothing is left to take.
+        QCOMPARE(s.sweep(day, false)->files.size(), size_t(0));
+    }
+
+    void candidatesDroppedAndUndoneRevisionsKeepTheirPictures() {
+        CanvasStore s = store();
+        const Made c = make(s, 1);
+        const auto doc = [](int seed) {
+            PaintDocument d(512, 512);
+            d.loadLayer(LayerKind::Paint, "Own", true, 1, ramp(512, 512, seed));
+            return d;
+        };
+        const Result<Revision> candidate = s.addRevision(c.id, doc(20), c.head, "candidate");
+        const Result<Revision> dropped = s.addRevision(c.id, doc(21), c.head, "dropped");
+        QVERIFY(candidate && dropped);
+        QVERIFY(s.drop(c.id, dropped->id));
+        const Result<Commit> edit = s.commit(c.id, doc(22), c.head, "edit");
+        QVERIFY(edit && edit->move.moved);
+        QVERIFY(s.undo(c.id, edit->revision.id)->moved); // the head is back on the first revision; the edit is `undone`
+        QCOMPARE(s.info(c.id)->head, c.head);
+        QCOMPARE(revisionsOf(root(), c.id).size(), 4);
+        // Each of the four has a tile of its own that no head's history names.
+        QCOMPARE(s.candidates(c.id, true)->size(), size_t(2));
+        ageAll();
+        QMap<QString, QByteArray> before;
+        exportAll(s, &before);
+        QCOMPARE(before.size(), 4);
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QCOMPARE(done->files.size(), size_t(0));
+        QCOMPARE(done->revisions, 4);
+        QMap<QString, QByteArray> after;
+        exportAll(s, &after);
+        QCOMPARE(after, before);
+        // And accepting the candidate still works on the swept store.
+        QVERIFY(s.accept(c.id, candidate->id)->moved);
+    }
+
+    void sourceMaskGroupAndSelectionPicturesSurvive() {
+        CanvasStore s = store();
+        const Made kept = make(s, 1), gone = make(s, 2);
+        // The kept canvas: a pasted picture bigger than the canvas (its source tiles), a layer mask, then a group of two layers.
+        const auto grow = [&](const Made &canvas, int seed) -> QString {
+            const Result<Commit> pasted = s.pasteLayer(canvas.id, canvas.head, ramp(700, 700, seed + 30), 256, 256, -1, "Photo", "test");
+            if (!pasted) {
+                QTest::qFail("paste failed", __FILE__, __LINE__);
+                return {};
+            }
+            const Result<Commit> masked = s.setLayerMask(canvas.id, pasted->revision.id, 1, grayBlock(512, 512, 0, 0, 300, seed), "test");
+            LayerEdit group;
+            group.op = LayerOp::Group;
+            group.layers = {0, 1};
+            const Result<Commit> grouped = s.editLayers(canvas.id, masked->revision.id, group, "test");
+            return grouped->revision.id;
+        };
+        const QString keptHead = grow(kept, 1);
+        grow(gone, 2);
+        const Tree headTree = s.loadTree(kept.id, keptHead).value();
+        // The test is only worth something if the pixels hide in the places it means to protect.
+        QCOMPARE(headTree.layers.size(), size_t(2)); // the group, and the pasted picture
+        QVERIFY(headTree.layers[0].group);
+        QCOMPARE(headTree.layers[0].children.size(), size_t(2));
+        QVERIFY(headTree.layers[1].source.has_value());
+        std::set<QString> shown; // tiles a layer shows, a group's children included
+        std::function<void(const LayerRecord &)> shownBy = [&](const LayerRecord &layer) {
+            for (const auto &entry : layer.tiles)
+                shown.insert(entry.second);
+            for (const auto &entry : layer.maskTiles)
+                shown.insert(entry.second);
+            for (const LayerRecord &child : layer.children)
+                shownBy(child);
+        };
+        for (const LayerRecord &layer : headTree.layers)
+            shownBy(layer);
+        std::set<QString> onlyInSource;
+        for (const auto &entry : headTree.layers[1].source->tiles)
+            if (!shown.count(entry.second))
+                onlyInSource.insert(entry.second);
+        QVERIFY(onlyInSource.size() >= 4);
+        QVERIFY(headTree.layers[0].children[1].hasMask && !headTree.layers[0].children[1].maskTiles.empty()); // the layer mask, inside the group
+        // A selection nothing but a workflow names, of each canvas.
+        const QString keptSelection = s.storeSelection(grayBlock(512, 512, 40, 40, 200, 1)).value();
+        const QString goneSelection = s.storeSelection(grayBlock(512, 512, 90, 90, 200, 2)).value();
+        // A canvas whose first revision is already a group: nothing but the group's children names their tiles.
+        PaintDocument two(512, 512);
+        two.loadLayer(LayerKind::Paint, "A", true, 1, ramp(512, 512, 41));
+        two.loadLayer(LayerKind::Paint, "B", true, 1, ramp(512, 512, 42));
+        LayerEdit firstGroup;
+        firstGroup.op = LayerOp::Group;
+        firstGroup.layers = {0, 1};
+        const Result<CanvasInfo> grouped = s.createWithEdits("grouped", two, {firstGroup}, "test");
+        QVERIFY(grouped);
+        QVERIFY(s.loadTree(grouped->id, grouped->head)->layers[0].group);
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+
+        QMap<QString, QByteArray> before;
+        exportAll(s, &before);
+        QCOMPARE(before.size(), 4 + 1); // the kept canvas's four revisions and the grouped canvas's one
+        QVERIFY(s.selection(keptSelection));
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QVERIFY(done->bytes() > 0); // the deleted canvas's pictures went
+        QCOMPARE(done->selections, 2);
+        for (const QString &hash : onlyInSource)
+            QVERIFY2(QFileInfo::exists(s.blobFile(hash)), qPrintable(hash));
+        QMap<QString, QByteArray> after;
+        exportAll(s, &after);
+        QCOMPARE(after, before);
+        // Selections are named by workflows, not canvases: every one stays, tiles and all.
+        QVERIFY(s.selection(keptSelection));
+        QVERIFY(s.selection(goneSelection));
+    }
+
+    void aFileYoungerThanTheAgeStays() {
+        CanvasStore s = store();
+        const Made kept = make(s, 1);
+        const Made gone = make(s, 2);
+        const std::set<QString> keptTiles = tilesOfTree(s, kept.tree), goneTiles = tilesOfTree(s, gone.tree);
+        std::set<QString> tiles; // the deleted canvas's own: the shared one is the kept canvas's too
+        std::set_difference(goneTiles.begin(), goneTiles.end(), keptTiles.begin(), keptTiles.end(), std::inserter(tiles, tiles.end()));
+        QCOMPARE(tiles.size(), size_t(4));
+        QVERIFY(s.remove(gone.id));
+        // Everything was written a moment ago: a day's grace keeps all of it, and says how much.
+        const Result<SweepReport> fresh = s.sweep(day, false);
+        QVERIFY(fresh);
+        QCOMPARE(fresh->files.size(), size_t(0));
+        QCOMPARE(fresh->young, 5); // four tiles and the tree
+        QVERIFY(fresh->youngBytes > 0);
+        // One tile of it older: only that one goes.
+        const QString old = *tiles.begin();
+        QVERIFY(setAge(s.blobFile(old), 3 * day));
+        const Result<SweepReport> one = s.sweep(day, false);
+        QVERIFY(one);
+        QCOMPARE(one->files.size(), size_t(1));
+        QVERIFY(!QFileInfo::exists(s.blobFile(old)));
+        for (const QString &hash : tiles)
+            if (hash != old)
+                QVERIFY(QFileInfo::exists(s.blobFile(hash)));
+        // A file from the future (a clock that was set wrong) is young too.
+        const QString later = *tiles.rbegin();
+        QVERIFY(setAge(s.blobFile(later), -3 * day));
+        QCOMPARE(s.sweep(day, false)->files.size(), size_t(0));
+        QVERIFY(QFileInfo::exists(s.blobFile(later)));
+        // The age is the caller's: an hour is enough for a file that is two hours old.
+        QVERIFY(setAge(s.blobFile(later), 2 * 3600));
+        QCOMPARE(s.sweep(day, true)->files.size(), size_t(0));
+        QCOMPARE(s.sweep(3600, true)->files.size(), size_t(1));
+    }
+
+    void aWriterThatReusesAnOldPictureTouchesIt() {
+        CanvasStore s = store();
+        const Made gone = make(s, 2);
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        // Tiles stored again before any revision names them (a revision being written: the tiles come first).
+        const Result<TileMap> again = s.storeLayerTiles(ramp(512, 512, 2));
+        QVERIFY(again);
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QCOMPARE(done->blobs(), 1); // the Common tile, which this writer did not store again
+        QCOMPARE(done->treeFiles(), 1);
+        for (const auto &entry : again.value())
+            QVERIFY(QFileInfo::exists(s.blobFile(entry.second)));
+        // The revision that follows them lands whole.
+        const Made kept = make(s, 3);
+        LayerRecord layer;
+        layer.name = "Late";
+        layer.tiles = again.value();
+        const Result<Revision> late = s.addLayerRevision(kept.id, kept.head, layer, "late");
+        QVERIFY(late);
+        QVERIFY(s.load(kept.id, late->id));
+    }
+
+    void aWriterThatReusesAnOldTreeTouchesTheTreeAndItsTiles() {
+        CanvasStore s = store();
+        const Made gone = make(s, 2);
+        const std::set<QString> tiles = tilesOfTree(s, gone.tree);
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        const qint64 recent = QDateTime::currentMSecsSinceEpoch() - day * 1000 / 2;
+        QVERIFY(modified(treeFile(gone.tree)) < recent);
+        const Made twin = make(s, 2); // the same pixels: a canvas made of the same tree and the same tiles
+        QCOMPARE(twin.tree, gone.tree);
+        QVERIFY(modified(treeFile(twin.tree)) > recent);
+        for (const QString &hash : tiles)
+            QVERIFY(modified(s.blobFile(hash)) > recent);
+    }
+
+    void aSelectionStoredAgainTouchesItsTiles() {
+        CanvasStore s = store();
+        const MaskPaint mask = grayBlock(512, 512, 10, 10, 100, 5);
+        const QString selection = s.storeSelection(mask).value();
+        ageAll();
+        QStringList blobs = filesUnder(root(), "blobs");
+        QCOMPARE(blobs.size(), 1);
+        const qint64 oldMs = modified(blobs.first());
+        QCOMPARE(s.storeSelection(mask).value(), selection);
+        QVERIFY(modified(blobs.first()) > oldMs + day * 1000 / 2);
+    }
+
+    void anImportOfPicturesThatAreThereTouchesThem() {
+        CanvasStore s = store();
+        const Made c = make(s, 4);
+        const Revision revision = s.revision(c.id, c.head).value();
+        const auto tree = std::make_shared<const Tree>(s.tree(c.tree).value());
+        QVERIFY(s.remove(c.id));
+        ageAll();
+        const TileFetch refuse = [](const QString &, int, int, int) -> Result<MaskPaint> { return makeError("test", "no tile should be fetched"); };
+        const Result<CanvasInfo> back = s.importCanvas({}, "back", {ImportedRevision{revision, tree}}, refuse);
+        QVERIFY2(back, qPrintable(back.error().message));
+        for (const QString &hash : tileHashesOf(*tree))
+            QVERIFY(modified(s.blobFile(hash)) > QDateTime::currentMSecsSinceEpoch() - day * 1000 / 2);
+        QCOMPARE(s.sweep(day, false)->files.size(), size_t(0));
+    }
+
+    void aDryRunRemovesNothing() {
+        CanvasStore s = store();
+        make(s, 1);
+        const Made gone = make(s, 2);
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        const QStringList before = listing(root());
+        const Result<SweepReport> first = s.sweep(day, true), second = s.sweep(day, true);
+        QVERIFY(first && second);
+        QVERIFY(first->files.size() > 0);
+        QCOMPARE(listing(root()), before);
+        QCOMPARE(second->files.size(), first->files.size());
+        QCOMPARE(second->bytes(), first->bytes());
+    }
+
+    void anAgeUnderOneSecondIsRefused() {
+        CanvasStore s = store();
+        const Made gone = make(s, 2);
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        const QStringList before = listing(root());
+        for (const qint64 age : {qint64(0), qint64(-5)}) {
+            const Result<SweepReport> refused = s.sweep(age, false);
+            QVERIFY(!refused);
+            QCOMPARE(refused.error().code, QString("input_invalid"));
+        }
+        QCOMPARE(listing(root()), before);
+    }
+
+    void aFolderWithoutCanvasJsonIsNotACanvas() {
+        CanvasStore s = store();
+        make(s, 1);
+        const Made cut = make(s, 2);
+        // remove() takes canvas.json first: a removal that stopped after that leaves a folder that is no canvas, and its pictures are unused.
+        QVERIFY(QFile::remove(root() + "/canvases/" + cut.id + "/canvas.json"));
+        ageAll();
+        QMap<QString, QByteArray> before;
+        exportAll(s, &before);
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QCOMPARE(done->canvases, 1);
+        QCOMPARE(done->blobs(), 4);
+        QMap<QString, QByteArray> after;
+        exportAll(s, &after);
+        QCOMPARE(after, before);
+    }
+
+    void onlyFilesNamedAsTheStoreNamesThemAreRemoved() {
+        CanvasStore s = store();
+        make(s, 1);
+        const Made gone = make(s, 2);
+        const QString hash = *tilesOfTree(s, gone.tree).begin();
+        QVERIFY(s.remove(gone.id));
+        const QString hex = hash.mid(7);
+        const QString outside = m_dir.path() + "-outside.png";
+        QVERIFY(QFile(outside).open(QIODevice::WriteOnly));
+        const QStringList strays = {root() + "/blobs/notes.txt", root() + "/blobs/ab/readme", root() + "/trees/" + hex + ".json.part", root() + "/trees/.hidden.part",
+                                    root() + "/blobs/zz/" + hex + ".png", // a hash in a folder that is not its own
+                                    root() + "/trees/" + hex.left(63) + ".json"};
+        for (const QString &path : strays) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        // A link named like an object is never removed, and never followed.
+        const QString linkHex = QString("ab").repeated(32);
+        const QString linked = root() + "/blobs/ab/" + linkHex + ".png";
+        QDir().mkpath(root() + "/blobs/ab");
+        QVERIFY(QFile::link(outside, linked));
+        ageAll();
+        QVERIFY(setAge(outside, 10 * day));
+        for (const QString &path : strays)
+            QVERIFY(setAge(path, 10 * day));
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QVERIFY(done->files.size() > 0);
+        for (const QString &path : strays)
+            QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+        QVERIFY(QFileInfo(linked).isSymLink());
+        QVERIFY(QFileInfo::exists(outside));
+        QFile::remove(outside);
+    }
+
+    void aFileSetAsideByAnEarlierSweepIsPutBackOrCleared() {
+        CanvasStore s = store();
+        const Made kept = make(s, 1), gone = make(s, 2);
+        const std::set<QString> keptTiles = tilesOfTree(s, kept.tree), goneTiles = tilesOfTree(s, gone.tree);
+        std::set<QString> keptOwn, goneOwn;
+        std::set_difference(keptTiles.begin(), keptTiles.end(), goneTiles.begin(), goneTiles.end(), std::inserter(keptOwn, keptOwn.end()));
+        std::set_difference(goneTiles.begin(), goneTiles.end(), keptTiles.begin(), keptTiles.end(), std::inserter(goneOwn, goneOwn.end()));
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        QMap<QString, QByteArray> before;
+        exportAll(s, &before);
+        // A crash between the rename and the delete: a tile a canvas names under the set-aside name, and a garbage tile.
+        const QString live = *keptOwn.begin(), garbage = *goneOwn.begin();
+        QVERIFY(QFile::rename(s.blobFile(live), s.blobFile(live) + ".sweep"));
+        QVERIFY(QFile::rename(s.blobFile(garbage), s.blobFile(garbage) + ".sweep"));
+        // A dry run changes nothing and says it would put the tile back.
+        const QStringList files = listing(root());
+        const Result<SweepReport> dry = s.sweep(day, true);
+        QVERIFY(dry);
+        QCOMPARE(listing(root()), files);
+        QVERIFY(!dry->problems.isEmpty());
+        const Result<SweepReport> done = s.sweep(day, false);
+        QVERIFY2(done, qPrintable(done.error().message));
+        QVERIFY(QFileInfo::exists(s.blobFile(live)));
+        QVERIFY(!QFileInfo::exists(s.blobFile(live) + ".sweep"));
+        QVERIFY(!QFileInfo::exists(s.blobFile(garbage) + ".sweep"));
+        QMap<QString, QByteArray> after;
+        exportAll(s, &after);
+        QCOMPARE(after, before);
+    }
+
+    void aStoreWithPicturesButNoCanvasFolderIsNotSwept() {
+        CanvasStore s = store();
+        make(s, 1);
+        ageAll();
+        QVERIFY(QDir(root() + "/canvases").removeRecursively());
+        const QStringList before = listing(root());
+        const Result<SweepReport> refused = s.sweep(day, false);
+        QVERIFY(!refused);
+        QCOMPARE(refused.error().code, QString("canvas_corrupt"));
+        QCOMPARE(listing(root()), before);
+        // An empty store is nothing to sweep, not an error.
+        QTemporaryDir empty;
+        QCOMPARE(CanvasStore(empty.path()).sweep(day, false)->files.size(), size_t(0));
+    }
+
+    // Anything the mark cannot read stops the sweep with every file where it was.
+    void aDamagedStoreIsNeverSwept_data() {
+        QTest::addColumn<QString>("damage");
+        for (const char *name : {"a commit that is not its name", "a tree that is not its name", "a head that names no revision", "a missing parent revision", "a canvas.json that is not the canvas's",
+                                 "a folder with a canvas.json and a bad name", "a stored selection that is not its name", "a commit file named as no revision", "a commits folder that cannot be listed",
+                                 "a canvas folder that cannot be opened"})
+            QTest::newRow(name) << QString(name);
+    }
+    void aDamagedStoreIsNeverSwept() {
+        QFETCH(QString, damage);
+        CanvasStore s = store();
+        const Made kept = make(s, 1), gone = make(s, 2);
+        // Two revisions, so a revision has a parent to lose.
+        PaintDocument next(512, 512);
+        next.loadLayer(LayerKind::Paint, "Own", true, 1, ramp(512, 512, 7));
+        const Result<Commit> second = s.commit(kept.id, next, kept.head, "edit");
+        QVERIFY(second && second->move.moved);
+        const QString selection = s.storeSelection(grayBlock(512, 512, 10, 10, 100, 5)).value();
+        QVERIFY(s.remove(gone.id));
+        ageAll();
+        const QStringList pristine = listing(root());
+        const QString dir = root() + "/canvases/" + kept.id;
+        const auto overwrite = [](const QString &path, const QByteArray &bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+        };
+        bool restorePermissions = false;
+        QString folderToRestore;
+        if (damage == "a commit that is not its name")
+            QVERIFY(overwrite(commitsOf(root(), kept.id) + "/" + second->revision.id.mid(7) + ".json", "{\"format\":1}"));
+        else if (damage == "a tree that is not its name")
+            QVERIFY(overwrite(treeFile(second->revision.tree), "{\"format\":1}"));
+        else if (damage == "a head that names no revision")
+            QVERIFY(overwrite(dir + "/head", QByteArray("sha256:") + QByteArray(64, 'a') + "\n"));
+        else if (damage == "a missing parent revision")
+            QVERIFY(QFile::remove(commitsOf(root(), kept.id) + "/" + kept.head.mid(7) + ".json"));
+        else if (damage == "a canvas.json that is not the canvas's")
+            QVERIFY(overwrite(dir + "/canvas.json", "{\"id\":\"canvas-other\"}"));
+        else if (damage == "a folder with a canvas.json and a bad name") {
+            QVERIFY(QDir().mkpath(root() + "/canvases/Backup copy"));
+            QVERIFY(QFile::copy(dir + "/canvas.json", root() + "/canvases/Backup copy/canvas.json"));
+        } else if (damage == "a stored selection that is not its name")
+            QVERIFY(overwrite(root() + "/selections/" + selection.mid(7) + ".json", "{\"format\":1}"));
+        else if (damage == "a commit file named as no revision")
+            QVERIFY(overwrite(commitsOf(root(), kept.id) + "/notes.json", "{}"));
+        else if (damage == "a commits folder that cannot be listed") {
+            folderToRestore = commitsOf(root(), kept.id);
+            QVERIFY(QFile::setPermissions(folderToRestore, QFileDevice::Permissions()));
+            restorePermissions = true;
+        } else if (damage == "a canvas folder that cannot be opened") {
+            folderToRestore = dir;
+            QVERIFY(QFile::setPermissions(folderToRestore, QFileDevice::Permissions()));
+            restorePermissions = true;
+        }
+        if (restorePermissions && QDir(folderToRestore).isReadable()) {
+            QFile::setPermissions(folderToRestore, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            QSKIP("this user can read a folder with no permissions (root)");
+        }
+        const QStringList before = restorePermissions ? pristine : listing(root()); // a folder with no permissions cannot be listed
+        const Result<SweepReport> refused = s.sweep(day, false);
+        const Result<SweepReport> dry = s.sweep(day, true);
+        if (restorePermissions)
+            QFile::setPermissions(folderToRestore, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QVERIFY2(!refused, "the sweep went on over a store it could not read");
+        QVERIFY(!dry);
+        QCOMPARE(refused.error().code, QString("canvas_corrupt"));
+        QVERIFY2(refused.error().message.startsWith("Nothing was removed"), qPrintable(refused.error().message));
+        QCOMPARE(listing(root()), before); // every file is where it was, the deleted canvas's pictures included
+    }
+
+    // The mark covers each field that holds a tile hash: a tree built with all of them names every one (a field added to Tree and left
+    // out of tileHashesOf would make a sweep take pictures a canvas needs).
+    void tileHashesOfNamesEveryTileField() {
+        const auto hash = [](char c) { return QStringLiteral("sha256:") + QString(64, QLatin1Char(c)); };
+        const auto one = [](const QString &h) { return TileMap{{TileKey{0, 0}, h}}; };
+        Tree tree;
+        tree.width = tree.height = 256;
+        LayerRecord layer;
+        layer.tiles = one(hash('1'));
+        layer.hasMask = true;
+        layer.maskTiles = one(hash('2'));
+        LayerSource source;
+        source.width = source.height = 256;
+        source.tiles = one(hash('3'));
+        source.hasMask = true;
+        source.maskTiles = one(hash('4'));
+        layer.source = source;
+        LayerRecord group;
+        group.group = true;
+        LayerRecord child;
+        child.tiles = one(hash('5'));
+        child.hasMask = true;
+        child.maskTiles = one(hash('6'));
+        group.children = {child};
+        tree.layers = {layer, group};
+        QCOMPARE(tileHashesOf(tree).size(), size_t(6));
+        for (char c : {'1', '2', '3', '4', '5', '6'})
+            QVERIFY(tileHashesOf(tree).count(hash(c)));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCanvasSweep)
+#include "test_canvas_sweep.moc"

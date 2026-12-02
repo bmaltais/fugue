@@ -11,7 +11,9 @@
 
 #include "cli/commands.h"
 #include "engine/cache_manager.h"
+#include "engine/canvas_store.h"
 #include "engine/model_download.h"
+#include "engine/queue.h"
 
 namespace fugue::cli {
 
@@ -70,6 +72,32 @@ QString kindLine(const KindUsage &usage) {
     return line;
 }
 
+// `--kind canvas` (spec 14.5): the pictures no canvas names, taken back by CanvasStore::sweep. Not a cache kind: nothing here can be
+// made again, so it is never part of `all` and never the default, and the cache manager does not know it.
+constexpr qint64 canvasDefaultAgeSeconds = 86400;
+
+// "1d", "12h", "90m" or "45s": an age as `--older-than` is written.
+QString ageText(qint64 seconds) {
+    if (seconds % 86400 == 0)
+        return QStringLiteral("%1d").arg(seconds / 86400);
+    if (seconds % 3600 == 0)
+        return QStringLiteral("%1h").arg(seconds / 3600);
+    if (seconds % 60 == 0)
+        return QStringLiteral("%1m").arg(seconds / 60);
+    return QStringLiteral("%1s").arg(seconds);
+}
+
+QString canvasLine(const canvas::SweepReport &report) {
+    QString line = QStringLiteral("%1 canvas: %2 removed, %3").arg(report.dryRun ? QStringLiteral("Would clear") : QStringLiteral("Cleared")).arg(report.files.size()).arg(sizeText(report.bytes()));
+    if (report.young > 0)
+        line += QStringLiteral(", %1 kept (newer than %2)").arg(report.young).arg(ageText(report.olderThanSeconds));
+    line += QStringLiteral("; %1 pictures in use by %2 canvases and %3 revisions").arg(report.named).arg(report.canvases).arg(report.revisions);
+    if (report.dryRun)
+        for (const canvas::SweptFile &file : report.files)
+            line += QStringLiteral("\n  %1  %2").arg(file.path, sizeText(file.bytes));
+    return line;
+}
+
 } // namespace
 
 Reply cacheStatus(const Command &, Context &context) {
@@ -94,7 +122,13 @@ Reply cacheStatus(const Command &, Context &context) {
 
 Reply cacheClear(const Command &command, Context &context) {
     ClearRequest request;
+    bool sweepCanvas = false, otherKinds = false;
     for (const QString &name : command.options.value("kind")) {
+        if (name == QLatin1String("canvas")) {
+            sweepCanvas = true;
+            continue;
+        }
+        otherKinds = true;
         if (name == QLatin1String("all")) {
             request.kinds = allCacheKinds();
             continue;
@@ -102,13 +136,16 @@ Reply cacheClear(const Command &command, Context &context) {
         const std::optional<CacheKind> kind = parseCacheKind(name);
         if (!kind) {
             Error error = makeError("usage", QStringLiteral("\"%1\" is not a kind of cache.").arg(name),
-                                    "Use results, thumbnails, runs or all; with no --kind, results.");
-            error.valid = QJsonArray{"results", "thumbnails", "runs", "all"};
+                                    "Use results, thumbnails, runs, all or canvas (the pictures no canvas names; never part of all); with no --kind, results.");
+            error.valid = QJsonArray{"results", "thumbnails", "runs", "all", "canvas"};
             return Reply::failure(error);
         }
         if (!request.kinds.contains(*kind))
             request.kinds.append(*kind);
     }
+    if (sweepCanvas && (command.has("workflow") || command.has("node")))
+        return Reply::failure(makeError("usage", "--workflow and --node narrow results and runs; the canvas store is swept whole.",
+                                        "Leave them out with --kind canvas, or clear the canvas pictures in a command of its own."));
     if (command.has("workflow")) {
         // The result cache and run.json hold the workflow's absolute path.
         const QFileInfo info(command.value("workflow"));
@@ -125,13 +162,39 @@ Reply cacheClear(const Command &command, Context &context) {
     }
     request.dryRun = command.has("dry-run");
 
-    const Result<ClearReport> done = CacheManager(folders(context)).clear(request);
-    if (!done)
-        return Reply::failure(done.errors());
-    const ClearReport &report = done.value();
-
     Errors warnings;
     QStringList lines;
+    QJsonObject canvasJson;
+    // The canvas pictures first: a sweep that cannot be sure what a canvas names stops the command before anything else is cleared.
+    if (sweepCanvas) {
+        // A run going may be writing a revision (its tiles come before its head): as for results, it is left alone, with its lock.
+        const QString lockPath = folders(context).lock;
+        Lock lock(lockPath);
+        if (!request.dryRun && !lockPath.isEmpty() && !lock.tryAcquire()) {
+            Error busy = makeError("cache_busy", "The canvas pictures were left alone: a run is going.", "Clear them when the run has ended.");
+            busy.severity = Error::Severity::Warning;
+            warnings << busy;
+        } else {
+            canvas::CanvasStore store = canvas::CanvasStore::forSession();
+            const Result<canvas::SweepReport> swept = store.sweep(request.olderThanSeconds > 0 ? request.olderThanSeconds : canvasDefaultAgeSeconds, request.dryRun);
+            if (!swept)
+                return Reply::failure(swept.errors());
+            warnings << swept->problems;
+            lines << canvasLine(swept.value());
+            canvasJson = swept->toJson();
+        }
+    }
+
+    ClearReport report;
+    report.dryRun = request.dryRun;
+    if (otherKinds || !sweepCanvas) {
+        const Result<ClearReport> done = CacheManager(folders(context)).clear(request);
+        if (!done)
+            return Reply::failure(done.errors());
+        report = done.value();
+    }
+
+    QStringList kindLines;
     for (const KindOutcome &outcome : report.kinds) {
         if (!outcome.skipped.isEmpty()) {
             Error warning = makeError("cache_busy",
@@ -150,9 +213,18 @@ Reply cacheClear(const Command &command, Context &context) {
             line += QStringLiteral(", %1 kept (%2)")
                         .arg(outcome.kept)
                         .arg(outcome.kind == CacheKind::Results ? QStringLiteral("frozen") : QStringLiteral("going or queued"));
-        lines << line;
+        kindLines << line;
     }
-    Reply reply = Reply::success(report.toJson(), lines.join('\n'));
+    lines = kindLines + lines;
+    QJsonObject data = report.toJson();
+    if (!canvasJson.isEmpty()) {
+        QJsonArray kinds = data.value("kinds").toArray();
+        kinds.append(canvasJson);
+        data.insert("kinds", kinds);
+        data.insert("bytes", report.bytes() + canvasJson.value("bytes").toInteger());
+        data.insert("removed", report.removed() + canvasJson.value("removed").toInt());
+    }
+    Reply reply = Reply::success(data, lines.join('\n'));
     reply.errors = warnings;
     return reply;
 }

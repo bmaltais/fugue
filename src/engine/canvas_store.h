@@ -42,6 +42,11 @@
 //
 // Picture layers are placeholders, as in an .ora (engine/paint_file.h): the picture is a node's
 // input, never part of a revision.
+//
+// Nothing is deleted while a canvas lives: a revision, a candidate, an undone or dropped one all stay. remove() takes a canvas's own
+// folder and nothing else, so its pictures stay in the shared folders (blobs/, trees/) where another canvas may name them too.
+// sweep() is what takes those back, only when a person asks (`fugue cache clear --kind canvas`): a mark and sweep, with this class
+// the one owner of what names what (see sweep()).
 
 #include <QDateTime>
 #include <QJsonObject>
@@ -51,6 +56,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "engine/canvas_guides.h"
@@ -158,6 +164,30 @@ using TileFetch = std::function<Result<mask::MaskPaint>(const QString &hash, int
 
 struct LayerEdit; // engine/canvas_layer_ops.h
 
+// What sweep() read and did. `files` are the ones removed (or, in a dry run, that would be), paths relative to the store's root.
+struct SweptFile {
+    QString path;
+    qint64 bytes = 0;
+};
+struct SweepReport {
+    bool dryRun = false;
+    qint64 olderThanSeconds = 0;
+    int canvases = 0;   // read by the mark
+    int revisions = 0;
+    int trees = 0;      // distinct trees they name
+    int tiles = 0;      // distinct tiles the trees and selections name
+    int selections = 0;
+    int named = 0;      // files of blobs/ and trees/ that a canvas or selection names: kept
+    std::vector<SweptFile> files;
+    int young = 0;      // files nothing names but that are newer than the age: kept
+    qint64 youngBytes = 0;
+    Errors problems;    // warnings: a file that could not be removed
+    qint64 bytes() const;
+    int blobs() const;  // of `files`
+    int treeFiles() const;
+    QJsonObject toJson() const;
+};
+
 bool isCanvasId(const QString &text); // [a-z0-9][a-z0-9_-]{0,63}
 
 class CanvasStore {
@@ -184,8 +214,8 @@ public:
     // A copy of the canvas with its whole history, head and resolutions, under a new id and `name` (a blank name is "<name> copy").
     // The tiles are shared (the blobs are the store's, by content).
     Result<CanvasInfo> duplicate(const QString &canvasId, const QString &name);
-    // Deletes the canvas for good: its revisions, head and candidates. The tiles in blobs/ stay (nothing in the store is
-    // deleted by content yet). canvas_not_found for an id this store lacks.
+    // Deletes the canvas for good: its revisions, head and candidates. The tiles in blobs/ and the trees stay, as another
+    // canvas may name them: sweep() takes back what none does. canvas_not_found for an id this store lacks.
     Result<QString> remove(const QString &canvasId);
     // Empties the canvas: ONE new revision of the head, which must be `expected`, that has the same size and one empty
     // transparent layer; Undo takes it back. {moved: false, head: <the head>} when the head is not `expected`.
@@ -304,6 +334,26 @@ public:
 
     // Where a stored tile's PNG is (it may not be there: readable only after tilePixels has checked it).
     QString blobFile(const QString &hash) const { return blobPath(hash); }
+
+    // ---- taking back what no canvas names (mark and sweep) ----
+    // Removes the tiles (blobs/) and trees (trees/) that no canvas of this store names, the pictures of canvases that were
+    // deleted. The mark reads EVERY revision of EVERY canvas (the head's history, candidates, dropped, undone and lost ones: all
+    // that is in commits/), each revision's tree through tree(), and every tile hash a tree names (tileHashesOf: layer and mask tiles,
+    // a placed layer's source tiles and masks, a group's children), plus every stored selection and its tiles (selections/ are
+    // named by a workflow's Canvas Region, not by a canvas, so they are kept and never removed). It is complete or there is no
+    // sweep: a canvas, a revision, a tree or a selection that cannot be read stops the call, canvas_corrupt naming it, with
+    // nothing removed. A folder of canvases/ is a canvas when it holds a canvas.json (remove() takes that first, and an import
+    // writes it last), and then it must be readable whole.
+    //
+    // Only a file older than `olderThanSeconds` (its mtime; at least 1) goes, so a revision being written (its tiles are
+    // stored before the head moves) is never taken; a writer that reuses a tile that is already there touches it
+    // (touching it is what storeBlob and the like do, instead of leaving it). A file is set aside by a rename before it is
+    // deleted and put back when it was touched meanwhile, so a writer never loses a tile to the gap between looking and deleting.
+    // Only files named as the store names its objects, and regular files, are ever removed; anything else in the folders is left.
+    //
+    // `dryRun` removes nothing and lists what would go. The head lock is not taken: the mark reads only files that are written
+    // once, by a rename, and the head is a ref the mark only checks.
+    Result<SweepReport> sweep(qint64 olderThanSeconds, bool dryRun);
     // The tree hash a document would have, with nothing written.
     static Result<QString> treeHashOf(const mask::PaintDocument &document);
     // The revision with these fields and the hash its commit record is named by (what addRevision stores).
@@ -327,6 +377,16 @@ private:
     // "" for an open one, else "accepted" or "dropped".
     QString resolution(const QString &canvasId, const QString &revisionId) const;
     Result<QStringList> historyOfHead(const QString &canvasId, QString *head) const;
+    // The size and tiles of a stored selection, checked against its name (selection() reads the pixels too).
+    struct SelectionRecord {
+        int width = 0;
+        int height = 0;
+        TileMap tiles;
+    };
+    Result<SelectionRecord> selectionRecord(const QString &hash) const;
+    // What sweep() keeps (canvas_sweep.cpp).
+    struct LiveObjects;
+    Result<LiveObjects> liveObjects() const;
     Result<QString> storeTree(const mask::PaintDocument &document);
     Result<QString> storeTreeRecord(const Tree &tree);
     Result<Revision> addCommit(const QString &canvasId, const QString &treeHash, const QString &parent, const QString &producer);
@@ -341,6 +401,10 @@ private:
     QString m_root;
     Clock m_clock;
 };
+
+// Every tile hash a tree names: the layers' and their masks', a placed layer's source tiles and source mask tiles, a group's
+// children's. A new field that holds a tile hash must be added here, or a sweep would take its tiles.
+std::set<QString> tileHashesOf(const Tree &tree);
 
 // How many groups deep a group goes (0 for a layer that is none); a tree holds at most maxGroupDepth.
 inline constexpr int maxGroupDepth = 8;
