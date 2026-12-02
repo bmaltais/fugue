@@ -214,6 +214,36 @@ private slots:
         QCOMPARE(image.width(), 32);
         QCOMPARE(int(image.extract_band(3).avg() + 0.5), 100);
     }
+    // A working picture as the pixel nodes and Canvas Region make it (#867): float, 0 to 1, straight
+    // alpha, in memory. The helper gets its colour as 8 bits and the alpha comes back at its level.
+    MediaHandle workingPicture(int w, int h) {
+        std::vector<float> data(size_t(w) * h * 4);
+        for (size_t i = 0; i < data.size(); ++i)
+            data[i] = i % 4 == 3 ? 1.0f : 0.4f;
+        return MediaHandle::fromImage(vips::VImage::new_from_memory_copy(data.data(), data.size() * sizeof(float), w, h, 4,
+                                                                         VIPS_FORMAT_FLOAT))
+            .value();
+    }
+    void upscaleWithModelReadsAWorkingPicture() {
+        const QJsonObject model = modelFile("RealESRGAN_x4plus.safetensors");
+        const MediaHandle working = workingPicture(8, 6);
+        NodeContext c = context("fugue/upscale-with-model", {{"image", Value(working)}, {"model", Value(model)}});
+        const Result<JobRequest> request = m_kernels.provider("fugue/upscale-with-model")->request(c, selection());
+        QVERIFY2(request.ok(), qPrintable(request.errors().value(0).message));
+        const vips::VImage sent = vips::VImage::new_from_file(QFile::encodeName(request->inputs.value("image").toObject().value("path").toString()).constData());
+        QCOMPARE(sent.bands(), 3);
+        QCOMPARE(int(sent.avg() + 0.5), 102); // 0.4 of 255, not black
+
+        const QString result = m_dir.filePath("helper-working.png");
+        (vips::VImage::black(32, 24, vips::VImage::option()->set("bands", 3)) + 102).cast(VIPS_FORMAT_UCHAR).write_to_file(QFile::encodeName(result).constData());
+        JobResult job;
+        job.outputs = QJsonObject{{"image", QJsonObject{{"path", result}}}};
+        const Result<Values> out = m_kernels.provider("fugue/upscale-with-model")->outputs(c, selection(), job);
+        QVERIFY2(out.ok(), qPrintable(out.errors().value(0).message));
+        const vips::VImage image = out.value().value("image").media().image().value();
+        QCOMPARE(image.bands(), 4);
+        QCOMPARE(int(image.extract_band(3).avg() + 0.5), 255); // opaque stays opaque
+    }
     // ---- Upscale Video with Model: chunks through a job each, joined at the end ----
 
     // What the helper does to a job's frames, as the real one does it: every PNG of the folder, the
