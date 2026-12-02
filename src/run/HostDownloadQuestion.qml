@@ -50,6 +50,7 @@ Question {
         LayoutMirroring.childrenInherit: true
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             font.bold: true
             textFormat: Text.PlainText
@@ -73,6 +74,7 @@ Question {
                 spacing: 0
                 Label {
                     Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
                     wrapMode: Text.WrapAnywhere
                     textFormat: Text.PlainText
                     font.bold: true
@@ -80,6 +82,7 @@ Question {
                 }
                 Label {
                     Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     color: line.modelData.downloadable ? ask.look.label : ask.look.error
@@ -89,6 +92,7 @@ Question {
                 }
                 Label {
                     // No source is known, the file is here and the host takes it (#756): what leaves this computer, how big, how long.
+                    horizontalAlignment: Text.AlignLeft
                     objectName: "hostDownloadUpload"
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
@@ -99,6 +103,7 @@ Question {
                 }
                 Label {
                     objectName: "hostDownloadUploadFile"
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     wrapMode: Text.WrapAnywhere
                     textFormat: Text.PlainText
@@ -108,6 +113,7 @@ Question {
                 }
                 Label {
                     objectName: "hostDownloadUploadKept"
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -117,6 +123,7 @@ Question {
                 }
                 Label {
                     // The host has a file of this name and another size (#814): asked once, in place of a download.
+                    horizontalAlignment: Text.AlignLeft
                     objectName: "hostDownloadSameName"
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
@@ -129,6 +136,7 @@ Question {
                 }
                 Label {
                     // The person's own file stands in for the workflow's: the host gets the workflow's, this computer keeps its own.
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -152,6 +160,7 @@ Question {
                 }
                 Label {
                     objectName: "hostDownloadVersionNote"
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -162,6 +171,7 @@ Question {
                 }
                 Label {
                     // The licence of the version that will be downloaded (the chosen one), read before the download.
+                    horizontalAlignment: Text.AlignLeft
                     objectName: "hostDownloadLicense"
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
@@ -172,6 +182,7 @@ Question {
                 }
                 Label {
                     // Another reason a host cannot get it (no room, no cache, a source it does not allow): the plain words of the check.
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -183,6 +194,7 @@ Question {
         }
         Label {
             visible: !ask.downloading
+            horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
@@ -199,6 +211,7 @@ Question {
             spacing: App.theme.look.unit
             Label {
                 objectName: "hostDownloadStatus"
+                horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
                 wrapMode: Text.WrapAnywhere
                 textFormat: Text.PlainText

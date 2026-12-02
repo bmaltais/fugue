@@ -224,6 +224,7 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("Save the changes to %1 before closing?").arg(closeAsk.title)
             }
@@ -262,6 +263,7 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("%n tabs have unsaved changes. Close all tabs anyway?", "", closeAllAsk.unsavedTabs)
             }
@@ -326,12 +328,14 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 font.bold: true
                 text: qsTr("This workflow uses nodes from packs you have not allowed")
             }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("A command node is a program. A pack's programs run in a sandbox, with only what the pack declares. Nothing from these packs runs until you allow it.")
             }
@@ -339,6 +343,7 @@ Item {
                 model: App.workflows.pendingTrust
                 delegate: Label {
                     required property var modelData
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: modelData.id + (modelData.version ? " " + modelData.version : "")
@@ -379,6 +384,7 @@ Item {
             LayoutMirroring.childrenInherit: true
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 font.bold: true
                 text: qsTr("Fugue closed with unsaved work. Recover it?")
@@ -387,6 +393,7 @@ Item {
                 model: App.workflows.recoverable
                 delegate: Label {
                     required property var modelData
+                    horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
                     text: modelData.title + (modelData.path ? "  " + modelData.path : "")

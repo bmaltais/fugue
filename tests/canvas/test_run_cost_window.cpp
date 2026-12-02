@@ -871,6 +871,30 @@ private slots:
         QTRY_VERIFY(!r.runs->busy());
     }
 
+    // The text of a question starts at the start edge: right to left at the right. A label with no alignment of its own keeps the words' direction, not
+    // the window's, so an English line stayed at the left of a mirrored question (the off-machine consent's, one of about fifteen).
+    void aQuestionsTextStartsAtTheStartEdge_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void aQuestionsTextStartsAtTheStartEdge() {
+        QFETCH(bool, mirrored);
+        Rig r(graphOf({generated(0, "flat")}), {}, -1, "https://paid.example.com/v1");
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        r.runs->start(false);
+        QTRY_VERIFY(!r.runs->remoteQuestion().isEmpty());
+        QQuickItem *service = nullptr;
+        QTRY_VERIFY((service = r.itemNamed("remoteConsentService")) && service->isVisible());
+        QTRY_COMPARE(service->property("effectiveHorizontalAlignment").toInt(), int(mirrored ? Qt::AlignRight : Qt::AlignLeft));
+        r.runs->answerRemote(false);
+        QTRY_VERIFY(!r.runs->busy());
+    }
+
     // The run toolbar floats over the canvas, which is never mirrored, and so was not mirrored itself: right to left its grip is at the right and the
     // queue at the left, and the arrow keys go to the next control on screen.
     void theToolbarMirrorsRightToLeft_data() {

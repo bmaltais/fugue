@@ -244,6 +244,7 @@ Item {
                     spacing: 2 * root.look.unit
                     Text {
                         Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
                         text: qsTr("Sets %1").arg(row.modelData.titles.join(", "))
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
@@ -430,6 +431,7 @@ Item {
                         Item { width: 1; height: root.look.unit }
                         Text {
                             visible: root.builder.inputs.length === 0
+                            horizontalAlignment: Text.AlignLeft
                             width: parent.width
                             leftPadding: 2 * root.look.unit
                             bottomPadding: root.look.unit
@@ -503,6 +505,7 @@ Item {
                             width: previewScroll.availableWidth - (previewScroll.ScrollBar.vertical as FugueScrollBar).inset
                             Text {
                                 width: parent.width
+                                horizontalAlignment: Text.AlignLeft
                                 leftPadding: 2 * root.look.unit
                                 bottomPadding: root.look.unit
                                 text: root.builder.title
@@ -514,6 +517,7 @@ Item {
                             }
                             Text {
                                 visible: text !== ""
+                                horizontalAlignment: Text.AlignLeft
                                 width: parent.width
                                 leftPadding: 2 * root.look.unit
                                 rightPadding: 2 * root.look.unit
@@ -539,6 +543,7 @@ Item {
                             }
                             Text {
                                 visible: previewScroll.fields.length === 0
+                                horizontalAlignment: Text.AlignLeft
                                 width: parent.width
                                 leftPadding: 2 * root.look.unit
                                 wrapMode: Text.Wrap
@@ -548,6 +553,7 @@ Item {
                             }
                             Text {
                                 visible: root.builder.outputs.length > 0
+                                horizontalAlignment: Text.AlignLeft
                                 width: parent.width
                                 topPadding: 2 * root.look.unit
                                 leftPadding: 2 * root.look.unit
@@ -564,6 +570,7 @@ Item {
             // Why Apply is off, and what the last pick said.
             Text {
                 objectName: "builderProblems"
+                horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
                 visible: text !== ""
                 wrapMode: Text.Wrap
@@ -573,6 +580,7 @@ Item {
             }
             Text {
                 objectName: "builderNotice"
+                horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
                 visible: text !== "" && !root.builder.picking
                 wrapMode: Text.Wrap

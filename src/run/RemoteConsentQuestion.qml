@@ -30,6 +30,7 @@ Question {
         LayoutMirroring.childrenInherit: true
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             font.bold: true
             text: qsTr("This run sends data to a service off this machine")
@@ -38,6 +39,7 @@ Question {
             model: ask.services
             delegate: Label {
                 required property var modelData
+                horizontalAlignment: Text.AlignLeft
                 objectName: "remoteConsentService"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
@@ -47,6 +49,7 @@ Question {
         }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             text: qsTr("Yes is remembered for each service until you remove it or change its address.")
         }

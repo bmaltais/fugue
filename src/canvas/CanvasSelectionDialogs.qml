@@ -103,6 +103,7 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 opacity: 0.7
                 text: root.info.hint
@@ -204,6 +205,7 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 opacity: 0.7
                 text: qsTr("Scales and turns about the selection's center, then moves it. What leaves the picture is lost.")

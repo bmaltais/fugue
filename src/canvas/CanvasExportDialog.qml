@@ -262,12 +262,13 @@ Question {
                 required property var modelData
                 width: fileList.width - (fileList.ScrollBar.vertical as FugueScrollBar).inset
                 spacing: 2 * root.look.unit
-                Label { text: fileRow.modelData.fileName; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                Label { text: fileRow.modelData.fileName; elide: Text.ElideMiddle; Layout.fillWidth: true ; horizontalAlignment: Text.AlignLeft }
                 Label { text: fileRow.modelData.size; color: root.look.label }
             }
         }
         Label {
             objectName: "canvasExportSkipped"
+            horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
             visible: backend.skipped !== ""
             text: root.layers ? qsTr("Left out, a selection is not a picture: %1").arg(backend.skipped) : backend.skipped
@@ -278,6 +279,7 @@ Question {
 
         Label {
             objectName: "canvasExportEstimate"
+            horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
             text: backend.problem !== "" ? backend.problem : backend.busy ? qsTr("Working…") : backend.estimate
             color: backend.problem !== "" ? root.look.error : root.look.label
@@ -289,6 +291,7 @@ Question {
             spacing: 2 * root.look.unit
             Label {
                 id: errLabel
+                horizontalAlignment: Text.AlignLeft
                 objectName: "canvasExportError"
                 Layout.fillWidth: true
                 visible: text !== ""

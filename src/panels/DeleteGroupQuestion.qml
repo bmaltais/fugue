@@ -46,6 +46,7 @@ Question {
         spacing: 3 * root.look.unit
         Label {
             objectName: "deleteGroupTitle"
+            horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             font.bold: true
@@ -53,6 +54,7 @@ Question {
         }
         Label {
             objectName: "deleteGroupDetail"
+            horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             color: root.look.label

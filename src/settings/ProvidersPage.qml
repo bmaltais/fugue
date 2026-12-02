@@ -866,6 +866,7 @@ ColumnLayout {
             spacing: 3 * page.u
             Label {
                 Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 text: qsTr("Remove %1? Its saved key is deleted from providers.json.").arg(removeAsk.instance ? removeAsk.instance.name : "")
             }
