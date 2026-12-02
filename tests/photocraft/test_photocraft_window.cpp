@@ -143,6 +143,41 @@ private slots:
 
     // A run of three variations ends in a strip of them: a click shows one in PhotoCraft, Keep keeps it, and the refusals are in words. The count is
     // chosen in the form (only Fill has it) and the Repaint margin waits under a fold that is closed at first.
+    // Expand's seven shapes do not fit side by side in the panel's width: one button with a menu, and only the rows that matter (#847).
+    void aShapeChooserWithManyChoicesIsAMenuAndTheRowsThatDoNotMatterAreNotDrawn() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("status.json"), R"({"connected": true, "version": "0.24.0", "document": {"name": "nook.jpg", "width": 9, "height": 9}, "selection": null, "reason": null, "code": "no_selection"})");
+        write(scene.filePath("actions.json"), R"([{"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "optional", "seed": true, "result": "grow",
+            "inputs": [{"name": "ratio", "choices": ["none", "original", "1:1", "5:4", "4:3", "3:2", "16:9"], "default": "none"},
+                       {"name": "orientation", "choices": ["landscape", "portrait"], "default": "landscape", "only_when": {"input": "ratio", "choices": ["5:4", "4:3", "3:2", "16:9"]}},
+                       {"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right", "only_when": {"input": "ratio", "choices": ["none"]}},
+                       {"name": "amount", "choices": ["25%", "50%"], "default": "25%", "only_when": {"input": "ratio", "choices": ["none"]}}]}])");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(find(window, "photoCraftInputMenuButton-ratio"));
+        QVERIFY(!find(window, "photoCraftInput-ratio")); // not seven stacked segments
+        QCOMPARE(textOf(window, "photoCraftInputMenuButton-ratio"), QStringLiteral("One side"));
+        QVERIFY(find(window, "photoCraftInput-side-left") && find(window, "photoCraftInput-amount-50%") && !find(window, "photoCraftInput-orientation-portrait"));
+        tap(window, find(window, "photoCraftInputMenuButton-ratio"));
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = window->findChild<QObject *>("photoCraftInputMenu-ratio")) && menu->property("opened").toBool());
+        QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 6)); // 16:9
+        QTRY_COMPARE(panel.inputs().at(0).toMap().value("current").toString(), QStringLiteral("16:9"));
+        QTRY_VERIFY(find(window, "photoCraftInput-orientation-portrait"));
+        QVERIFY(!find(window, "photoCraftInput-side-left") && !find(window, "photoCraftInput-amount-50%"));
+        QCOMPARE(textOf(window, "photoCraftInputMenuButton-ratio"), QStringLiteral("16:9"));
+    }
+
     void variationsAreChosenInTheWindow() {
         QTemporaryDir scene;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
