@@ -615,8 +615,9 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   that one case go). **Create layer** adds the picture as a layer: in the selection's box when there is one (the selection's shape is the layer's mask, no blend),
   else over the whole picture. The picture is made at Size and fitted to **cover** the area, what overflows cut from the middle,
   so the area is always filled and never has empty bands; the box carries the room of 16 px Canvas Region always leaves round
-  a selection, which the mask cuts away, so an edge of the picture is not shown. Count (1 to 4) makes variations, as for a fill. Create layer is an `optional` picture action: the
-  router decides nothing for it, so its Region keeps the workflow's own padding and scale, as a select action's does.
+  a selection, which the mask cuts away, so an edge of the picture is not shown. Count (1 to 4) makes variations, as for a fill. Create layer never reads the picture under the
+  selection, so the router decides nothing for it (its room and scale are for a redraw of what is there, as Harmonize's): its
+  Region keeps the workflow's own padding and scale, as a select action's does.
 
 ### Advanced and Count
 

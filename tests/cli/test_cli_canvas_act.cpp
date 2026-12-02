@@ -57,7 +57,8 @@ const char *kCreate = R"({"fugue": 1,
    "solid": {"type": "fugue/solid-mask", "version": "1.0.1", "inputs": {"value": 0.5, "width": 24, "height": 24}},
    "new": {"type": "fugue/canvas-new", "version": "1.0.0", "inputs": {"image": {"from": "solid.mask"}, "name": "Create"}}}}})";
 
-// Create layer: the selection's box, else the whole picture, at the Region's own padding (the router decides nothing for an `optional` picture action).
+// Create layer: a new picture in the selection's box, else the whole picture. It never reads the picture under the selection (Region's image),
+// so the Region keeps its own padding and scale: the router's room is for a redraw that continues what is there.
 const char *kCreateLayer = R"({"fugue": 1,
  "action": {"format": 1, "name": "Stand-in create layer", "selection": "optional", "region": "region",
             "inputs": [{"role": "prompt", "targets": ["said.text"]}, {"role": "seed", "targets": ["roll.value"]}]},
@@ -65,8 +66,19 @@ const char *kCreateLayer = R"({"fugue": 1,
    "said": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
    "roll": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
    "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 0, "height": 0, "padding": 0, "scale": 1, "multiple": 1}},
+   "solid": {"type": "fugue/solid-mask", "version": "1.0.1", "inputs": {"value": 0.5, "width": {"from": "region.width"}, "height": {"from": "region.height"}}},
+   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "solid.mask"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Create"}}}}})";
+
+// Harmonize's shape: `optional` too, but it redraws the picture under the selection, so the router gives it room round the selection.
+const char *kRedrawOptional = R"({"fugue": 1,
+ "action": {"format": 1, "name": "Stand-in harmonize", "selection": "optional", "region": "region",
+            "inputs": [{"role": "prompt", "targets": ["said.text"]}, {"role": "seed", "targets": ["roll.value"]}]},
+ "graph": {"nodes": {
+   "said": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
+   "roll": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
+   "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 0, "height": 0, "padding": 0, "scale": 1, "multiple": 1}},
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
-   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Create"}}}}})";
+   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Harmonized"}}}}})";
 
 // The same on the canvas bounds, as Expand: the canvas grows first, then the strip is written.
 const char *kGrow = R"({"fugue": 1,
@@ -517,11 +529,12 @@ private slots:
         QCOMPARE(fugue({"canvas", "show", selected.data().value("canvases").toArray().at(0).toString(), "--json"}).data().value("width").toInt(), 24);
     }
 
-    // Create layer (#847): an `optional` picture action works in the selection's box with the Region's own padding (not the router's room
-    // round it) and on the whole picture without one; a Count lands one layer for each, the others hidden.
+    // Create layer (#847): an action that does not read the picture under the selection works in the selection's box with the Region's own
+    // padding (not the router's room round it) and on the whole picture without one; a Count lands one layer for each, the others hidden.
+    // An `optional` action that redraws the picture (Harmonize) still gets the router's room.
     void anOptionalPictureActionWorksInTheSelectionsBoxOrTheWholePicture() {
-        const auto region = [&](const QStringList &more) {
-            const Outcome ran = fugue(QStringList{"canvas", "act", canvas(), write("layer.fugue", kCreateLayer), "--prompt", "a barn", "--wait", "--json"} + more);
+        const auto region = [&](const QStringList &more, const char *workflow = kCreateLayer) {
+            const Outcome ran = fugue(QStringList{"canvas", "act", canvas(), write("layer.fugue", workflow), "--prompt", "a barn", "--wait", "--json"} + more);
             if (ran.exitCode != 0)
                 return QJsonObject{{"failed", QString::fromUtf8(ran.out + ran.err)}};
             const QString run = ran.data().value("runs").toArray().at(0).toObject().value("run").toString();
@@ -537,6 +550,7 @@ private slots:
         QCOMPARE(region({"--rect", "20,20,16,12"}).value("width").toInt(), 48);
         QCOMPARE(region({"--rect", "20,20,16,12"}).value("height").toInt(), 44);
         QCOMPARE(region({}).value("width").toInt(), 64); // no selection: the whole picture
+        QCOMPARE(region({"--rect", "20,20,16,12"}, kRedrawOptional).value("width").toInt(), 256); // the router's room (all of the canvas) and its scale (4)
         fugue::mask::MaskPaint square(64, 64);
         square.fillRect(8, 8, 20, 10);
         write("square.png", square.toPng().value());
