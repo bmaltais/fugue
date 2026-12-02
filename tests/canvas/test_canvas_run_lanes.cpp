@@ -229,7 +229,7 @@ private slots:
         QCOMPARE(r.stateOf(0), QString("running"));
         QCOMPARE(r.runs->count(), 2);
         QCOMPARE(r.runs->otherRuns(), 1);
-        QVERIFY(r.runs->running());
+        QTRY_VERIFY(r.runs->running()); // run.started comes from the lane's thread, queued: it can be behind the job
 
         // Each run's progress is its own: the same node path in both tabs, and the pill is of the tab shown.
         r.onFake(kRemote, true, [&](FakeProvider &f) { f.progress(f.jobs().at(0), 0.25, "sampling"); });
@@ -430,7 +430,7 @@ private slots:
         r.app.workflows.setCurrent(1);
         QVERIFY(r.app.commands.run("run.start")); // a lane run: goes at once, beside the other
         QTRY_COMPARE(r.jobs(kRemote, true).size(), 1);
-        QVERIFY(r.pill().contains("Running"));
+        QTRY_VERIFY(r.pill().contains("Running")); // run.started comes from the lane's thread, queued: it can be behind the job
         QVERIFY(!r.pill().contains("50%")); // tab B's, not tab A's
         QVERIFY(r.runs->running());
         r.runs->cancel();

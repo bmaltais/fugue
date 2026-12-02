@@ -196,7 +196,7 @@ private slots:
         const QString lane = r.service->start(r.request(kRemote, "there", "B"));
         QTRY_COMPARE(r.service->laneThreads(), QStringList{kRemote});
         QTRY_COMPARE(r.jobsInLane(kRemote).size(), 1); // the lane's job is on its own thread's fake, the local run still holds the GPU
-        QVERIFY(r.has(lane, "run.started"));
+        QTRY_VERIFY(r.has(lane, "run.started")); // its event comes from the lane's thread: it can be behind the job
         QVERIFY(QFile::exists(r.dir.filePath("queue/lanes/" + instanceLane(kRemote, r.dir.filePath("queue"), r.dir.filePath("engine.lock")).id + "/lane.json")));
         r.finishInLane(kRemote, 0);
         QTRY_COMPARE(r.status(lane), QString("ok"));
