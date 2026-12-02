@@ -43,4 +43,9 @@ struct Process {
 // store alone, once, so while a run goes on another lane it does nothing and is tried again at the next call.
 void collectGarbageIfDue(const Context &context, const QString &resultsRoot);
 
+// What a run in an instance's lane meets before it starts (run_lane.h): the file `evict.due` of a store that a run that ended while another
+// held it left far over its limit (ResultCache::evictAtRunEnd). Takes the store alone, once, evicts to the limit of the settings and
+// removes the file: true. False when another holds the store: the run waits and tries again. True at once without the file.
+bool settleEvictionDue(const QString &resultsRoot);
+
 } // namespace fugue::cli

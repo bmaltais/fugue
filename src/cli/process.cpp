@@ -83,6 +83,12 @@ Process::Process(const Context &context, const QString &cacheRoot, const QString
     environment.gpuProcesses = [] { return fugue::gpuProcesses(); };
 }
 
+bool settleEvictionDue(const QString &resultsRoot) {
+    ResultCache cache(resultsRoot);
+    cache.setLimit(CachePolicy::current().resultsBytes);
+    return cache.settleEvictDue();
+}
+
 void collectGarbageIfDue(const Context &context, const QString &resultsRoot) {
     const QString stamp = stampPath();
     const QFileInfo info(stamp);

@@ -446,6 +446,46 @@ private slots:
         QVERIFY(QFile::exists(w.cache->evictDuePath()));
     }
 
+    // A lane's run that is to start meets the marker: it evicts once and alone and removes it, or, with another run holding the store, is
+    // held back and changes nothing. With no marker it asks nothing of the lock at all.
+    void aRunThatMeetsTheEvictionMarkerSettlesItOrWaits() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        RwLock other(RwLock::storePathFor(w.root));
+        QVERIFY(other.tryShared()); // a run of another lane goes
+        QVERIFY(w.cache->settleEvictDue()); // no marker: nothing to do, the other run is no hindrance
+        QCOMPARE(w.cache->size(), qint64(20));
+        QFile marker(w.cache->evictDuePath());
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(!w.cache->settleEvictDue()); // held back
+        QCOMPARE(w.cache->size(), qint64(20));
+        QVERIFY(QFile::exists(w.cache->evictDuePath()));
+        other.release();
+        QVERIFY(w.cache->settleEvictDue());
+        QCOMPARE(w.cache->size(), qint64(10));
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        // A marker a refused run wrote after the last run evicted (the store fits): settled all the same.
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(w.cache->settleEvictDue());
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        RwLock probe(RwLock::storePathFor(w.root));
+        QVERIFY(probe.tryExclusive()); // the store was let go
+        probe.release();
+        // Frozen results keep the store over its limit however it is evicted: nothing more can go, so the marker goes all the same
+        // (a run that waited for it would otherwise wait for good).
+        storeData(w, key(5), "e", "eeeeeeeeeeeeeeee");
+        QVERIFY(w.cache->hold(key(5), Holder{"holder", "kept"}));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(w.cache->settleEvictDue());
+        QVERIFY(w.cache->size() > 12);
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+    }
+
     void aBlobTwoRecordsShareStaysWhileOneOfThemDoes() {
         World w = world(5);
         const QString blob = storeData(w, key(1), "a", "shared-ten");

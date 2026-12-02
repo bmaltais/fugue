@@ -22,6 +22,7 @@
 #include "cli/run_text.h"
 #include "engine/queue.h"
 #include "engine/run_lane.h"
+#include "engine/run_lane_choice.h"
 #include "engine/rw_lock.h"
 #include "engine/document.h"
 #include "engine/input_binding.h"
@@ -244,7 +245,7 @@ Plan graphToRun(const Command &command, Context &context) {
 } // namespace
 
 Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonObject &document, const QString &file, bool first, Context &context,
-                                   const QJsonObject &allowRemote, const QStringList &alsoRead, const Errors &notes) {
+                                   const QJsonObject &allowRemote, const QStringList &alsoRead, const Errors &notes, bool laneAllowed) {
     const Result<RunFolder> folder = RunFolder::create(context.runsRoot);
     if (!folder)
         return folder.errors();
@@ -267,17 +268,24 @@ Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonOb
         folder->finish(RunStatus::Failed, written, utcNow());
         return written;
     }
+    // The lane (run_lane.h): the one instance every node that may run is placed on, else the local queue. Nothing is asked of a host.
+    RunLane lane = localLane(context.queueDir, context.lockPath);
+    if (laneAllowed)
+        if (const QString instance = laneInstanceFor(*compilation, context.registry, context.kernels, registeredInstances(context.registry)); !instance.isEmpty())
+            lane = instanceLane(instance, context.queueDir, context.lockPath);
     folder->queued(workflow);
-    if (!notes.isEmpty()) { // before the queue entry: the worker reads them when it starts
+    { // before the queue entry: the worker reads the notes when it starts, and a caller reads the lane
         QJsonObject state = folder->state();
-        state.insert("notes", toJson(notes));
+        if (!notes.isEmpty())
+            state.insert("notes", toJson(notes));
+        state.insert("lane", lane.name());
         folder->writeState(state);
     }
 
-    const Queue queue(context.queueDir);
-    if (!queue.enqueue(folder->id(), workflow, first)) {
+    const Queue queue = lane.queue();
+    if (!ensureLane(lane) || !queue.enqueue(folder->id(), workflow, first)) {
         folder->finish(RunStatus::Failed, {}, utcNow());
-        return makeError("internal", "The run queue could not be written.", "Check " + context.queueDir);
+        return makeError("internal", "The run queue could not be written.", "Check " + lane.queueDir);
     }
     QProcess worker;
     worker.setProgram(QCoreApplication::applicationFilePath());
@@ -338,7 +346,7 @@ Reply startRun(const Command &command, Context &context) {
             return Reply::failure(ran.errors());
         ranDocument = changed.toJson();
     }
-    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote, {}, hostNotes);
+    const Result<RunFolder> folder = startCompiledRun(ran, ranDocument, file, command.has("first"), context, *allowRemote, {}, hostNotes, true);
     if (!folder)
         return Reply::failure(folder.errors());
 
@@ -350,7 +358,8 @@ Reply startRun(const Command &command, Context &context) {
         reply.exitCode = streamEvents(*folder, context, true) == RunStatus::Ok ? 0 : 1;
         return reply;
     }
-    Reply reply = Reply::success(QJsonObject{{"run", folder->id()}, {"status", runStatusName(RunStatus::Queued)}}, folder->id());
+    Reply reply = Reply::success(QJsonObject{{"run", folder->id()}, {"status", runStatusName(RunStatus::Queued)},
+                                             {"lane", folder->state().value("lane").toString()}}, folder->id());
     reply.errors = plan.notes + hostNotes; // warnings only
     return reply;
 }
@@ -434,6 +443,12 @@ int work(const QString &runId, Context &context) {
         return 1;
     const RunLane lane = placed->lane;
     const Queue queue = lane.queue();
+    if (!lane.isLocal() && lane.instance.isEmpty()) {
+        // The lane's name is gone (its lane.json was removed): the run cannot be told where it may go, and never runs on the local GPU by mistake.
+        queue.remove(runId);
+        folder->finish(RunStatus::Failed, {makeError("internal", "The lane of this run has lost its name, so the run cannot go anywhere.", "Start the run again with `fugue run`.")}, utcNow());
+        return 1;
+    }
     Lock lock = lane.makeLock();
     // The result store's lock (rw_lock.h), shared for the run's life, taken after the engine lock (the order there says).
     const QString resultsRoot = ResultCache::defaultRoot();
@@ -459,7 +474,10 @@ int work(const QString &runId, Context &context) {
             // The cleaning that wants the store alone comes first, then the shared hold, once and without waiting: a clear
             // that holds the store lets go of the engine lock only after it, so the lock goes back and the next pass tries again.
             collectGarbageIfDue(context, resultsRoot);
-            if (store.tryShared() && queue.activate(runId))
+            // A lane's run adds to a store that is waiting for an eviction only when the eviction was done: a store far over its limit
+            // that a refused run left behind (`evict.due`) is evicted now, once and alone, and only a refusal holds this run back.
+            const bool settled = lane.isLocal() || settleEvictionDue(resultsRoot);
+            if (settled && store.tryShared() && queue.activate(runId))
                 break;
             if (!store.sharedHeld())
                 lock.release();
@@ -481,6 +499,7 @@ int work(const QString &runId, Context &context) {
     Process process(context);
     RunOptions options;
     options.warnings = providerProblems;
+    options.onlyInstance = lane.instance; // empty for the local lane
     for (const QJsonValue &note : folder->state().value("notes").toArray()) // what `fugue run` found the run says of itself (startCompiledRun)
         options.warnings << Error::fromJson(note.toObject());
     options.workflow = folder->state().value("workflow").toObject().value("path").toString();

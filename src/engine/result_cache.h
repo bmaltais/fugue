@@ -177,6 +177,11 @@ public:
     // leaves the file `evict.due` beside the store's lock, for what decides whether another run may start.
     // Returns the keys removed.
     QStringList evictAtRunEnd(RwLock &store);
+    // What a run in an instance's lane meets before it starts (run_lane.h): the marker of a store left over its limit. With no marker: true, and
+    // nothing is touched. With one: takes the store alone, once (rw_lock.h), evicts to the limit, removes the marker and lets go: true. Another
+    // holds the store: false, nothing is changed, and the run waits and asks again; a marker a refused run wrote after the last run evicted
+    // is settled the same way, whatever the size now.
+    bool settleEvictDue();
     // The marker file: `<the folder holding the results folder>/evict.due`. It goes wherever the store is brought under its limit
     // (evict, clearing, garbage collection); one that stays (a refused run wrote it after the last run had evicted) is settled by
     // the next run that meets it (evictAtRunEnd takes the store alone, tries once, and removes it).

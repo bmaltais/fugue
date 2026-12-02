@@ -672,6 +672,17 @@ QStringList ResultCache::evictAtRunEnd(RwLock &store) {
     return removed;
 }
 
+bool ResultCache::settleEvictDue() {
+    if (!QFile::exists(evictDuePath()))
+        return true;
+    RwLock alone(RwLock::storePathFor(m_root));
+    if (!alone.tryExclusive())
+        return false;
+    evict();
+    QFile::remove(evictDuePath()); // whether or not it brought the store under its limit: nothing more can be evicted now
+    return true;
+}
+
 QStringList ResultCache::clear(const QString &workflow, const QString &node) {
     return clearMatching(ClearFilter{workflow, node, {}}, false).keys;
 }

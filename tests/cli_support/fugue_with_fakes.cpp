@@ -14,6 +14,9 @@
 //                   is unset), or the run is cancelled; then text "released"
 //   fugue/boom   -> fails with node_failed
 //   fugue/gen    -> a provider node (capability image.generate), never reached by a run
+//   fugue/stage  -> a provider node of a helper's stage (capability latent.sample): its job, with its `text` input, goes to the host it is
+//                   placed on, which a test runs (a fake paired helper); text "staged"
+//   fugue/gpu-note -> text "hello"; its manifest declares needs.gpu, so a run that holds it is never in a lane
 
 #include <QDirIterator>
 #include <QFile>
@@ -27,6 +30,8 @@
 #include "cli/runs.h"
 #include "engine/fugue_home.h"
 #include "engine/json.h"
+#include "engine/remote_helper_provider.h"
+#include "engine/run_lane_choice.h"
 
 using namespace fugue;
 
@@ -54,6 +59,23 @@ public:
     Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &) override {
         return makeError(QStringLiteral("internal"), QStringLiteral("not used"));
     }
+};
+
+// A node of a helper's stage: the job is sent to the host the node is placed on and its answer is a text.
+class Stage : public ProviderKernel {
+public:
+    Requirement requirement(const NodeType &, const Values &) const override {
+        Requirement requirement;
+        requirement.capability = QStringLiteral("latent.sample");
+        return requirement;
+    }
+    Result<JobRequest> request(const NodeContext &context, const Selection &) override {
+        JobRequest request;
+        request.capability = QStringLiteral("latent.sample");
+        request.params = QJsonObject{{"node", context.node}, {"text", context.input("text").text()}};
+        return request;
+    }
+    Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &) override { return Values{{"text", "staged"}}; }
 };
 
 void addManifestFolder(Registry &registry, const QString &folder) {
@@ -107,11 +129,20 @@ int main(int argc, char **argv) {
                         return makeError(QStringLiteral("node_failed"), QStringLiteral("It always fails."));
                     }));
         kernels.add("fugue/gen", std::make_shared<Gen>());
+        kernels.add("fugue/stage", std::make_shared<Stage>());
+        kernels.add("fugue/gpu-note", std::make_shared<Fn>([](const NodeContext &) -> Result<Values> { return Values{{"text", "hello"}}; }));
     };
     if (!cli::wantsCli(argc, argv))
         return 2;
     // FUGUE_TEST_WAIT_ANNOUNCE_MS=100: a run that waits for another says so after 100 ms (with nobody to name, after 500 ms), not 1 s and 5 s.
     if (const int announce = qEnvironmentVariableIntValue("FUGUE_TEST_WAIT_ANNOUNCE_MS"); announce > 0)
         cli::setRunWaitingTimingForTest(announce, announce * 5);
+    // FUGUE_TEST_HOST_POLL_MS=50: a paired helper's jobs are asked about every 50 ms, not 500.
+    if (const int poll = qEnvironmentVariableIntValue("FUGUE_TEST_HOST_POLL_MS"); poll > 0)
+        RemoteHelperProvider::setTimingForTest(poll, poll);
+    // FUGUE_TEST_FAKE_HOSTS_ARE_OTHER_MACHINES=1: a paired helper at an address of this computer is another machine (a test serves its fake host on
+    // one of its own interfaces, which a run's lane would otherwise take for this machine).
+    if (qEnvironmentVariableIntValue("FUGUE_TEST_FAKE_HOSTS_ARE_OTHER_MACHINES") == 1)
+        setThisComputerForTest([](const QString &) { return false; });
     return cli::run(argc, argv, hooks);
 }
