@@ -10,6 +10,7 @@
 
 #include "../psd_raw.h"
 #include "canvas/canvas_view_model.h"
+#include "engine/canvas_layer_ops.h"
 #include "engine/canvas_store.h"
 #include "engine/psd_file.h"
 
@@ -66,6 +67,7 @@ class TestCanvasViewEditIn : public QObject {
         CanvasViewModel view;
         QString root, canvas, head;
         QStringList launched;
+        EditorFailed failed;
     };
     std::unique_ptr<Rig> rig(const QStringList &editorNames) {
         auto r = std::make_unique<Rig>();
@@ -75,8 +77,9 @@ class TestCanvasViewEditIn : public QObject {
             entry(data, name == "PhotoCraft" ? "ai.storyteller.photocraft" : name.toLower(), name);
         r->sessions.setDataDirs({data});
         Rig *raw = r.get();
-        r->sessions.setLauncher([raw](const ExternalEditor &, const QString &file) {
+        r->sessions.setLauncher([raw](const ExternalEditor &, const QString &file, const EditorFailed &failed) {
             raw->launched << file;
+            raw->failed = failed;
             return QString();
         });
         r->root = base + "/store";
@@ -131,7 +134,7 @@ private slots:
         auto r = rig({"PhotoCraft"});
         QVERIFY(!r->view.startEditIn("nope"));
         QVERIFY(!r->view.error().isEmpty());
-        r->sessions.setLauncher([](const ExternalEditor &editor, const QString &) { return editor.name + " could not be started."; });
+        r->sessions.setLauncher([](const ExternalEditor &editor, const QString &, const EditorFailed &) { return editor.name + " could not be started."; });
         QVERIFY(!r->view.startEditIn("ai.storyteller.photocraft"));
         QCOMPARE(r->view.error(), QString("PhotoCraft could not be started."));
         QVERIFY(!r->view.editIn().value("active").toBool());
@@ -176,6 +179,73 @@ private slots:
         r->view.answerEditIn("keep");
         QVERIFY(!r->view.editIn().value("asking").toBool());
         QCOMPARE(r->view.head(), head);
+    }
+
+    void noEditorNamedIsTheFirstOneAsFromThePaletteOrAShortcut() {
+        auto r = rig({"Krita", "PhotoCraft"});
+        QVERIFY(r->view.startEditIn(""));
+        QCOMPARE(r->view.editIn().value("editor").toString(), QString("PhotoCraft"));
+    }
+
+    void editInAgainWhileTheQuestionWaitsShowsItAgainAndStartsNothing() {
+        auto r = rig({"PhotoCraft"});
+        QVERIFY(r->view.startEditIn("ai.storyteller.photocraft"));
+        r->sessions.find(r->root, r->canvas)->setSettle(15);
+        write(r->launched[0], savedWithLoss());
+        QTRY_VERIFY(r->view.editIn().value("asking").toBool());
+        QSignalSpy asked(&r->view, &CanvasViewModel::editInQuestion);
+        QVERIFY(r->view.startEditIn("ai.storyteller.photocraft"));
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(r->launched.size(), 1); // no second editor start, no new file
+        QVERIFY(r->view.editIn().value("asking").toBool());
+        // asking for another editor's start shows the same question too
+        QVERIFY(r->view.startEditIn(""));
+        QCOMPARE(asked.count(), 2);
+        QCOMPARE(r->view.editIn().value("editor").toString(), QString("PhotoCraft"));
+    }
+
+    void anEditorThatFailsLaterIsAnErrorAndTheLineGoes() {
+        auto r = rig({"PhotoCraft"});
+        QVERIFY(r->view.startEditIn("ai.storyteller.photocraft"));
+        QVERIFY(r->view.editIn().value("active").toBool());
+        r->failed("PhotoCraft could not be started: no such application");
+        QTRY_VERIFY(!r->view.editIn().value("active").toBool());
+        QCOMPARE(r->view.error(), QString("PhotoCraft could not be started: no such application"));
+    }
+
+    void anotherRevisionSaysThatSavesToTheEarlierFileNoLongerComeBack() {
+        auto r = rig({"PhotoCraft"});
+        QVERIFY(r->view.startEditIn("ai.storyteller.photocraft"));
+        QVERIFY(!r->view.editIn().value("status").toString().contains("earlier"));
+        canvas::CanvasStore store(r->root);
+        canvas::LayerEdit hide;
+        hide.op = canvas::LayerOp::Visible;
+        hide.layers = {0};
+        hide.flag = false;
+        const auto edit = store.editLayers(r->canvas, r->head, hide, "test");
+        QVERIFY(edit && edit->move.moved);
+        r->view.refresh();
+        QCOMPARE(r->view.revisionB(), edit->revision.id);
+        QVERIFY(r->view.startEditIn("ai.storyteller.photocraft"));
+        QCOMPARE(r->launched.size(), 2);
+        QVERIFY(r->launched[1] != r->launched[0]);
+        QVERIFY(r->view.editIn().value("status").toString().contains("earlier file"));
+    }
+
+    void aSaveWhoseLayersCannotBeReadAsksWithTheLayersOffered() {
+        auto r = rig({"PhotoCraft"});
+        QVERIFY(r->view.startEditIn("ai.storyteller.photocraft"));
+        r->sessions.find(r->root, r->canvas)->setSettle(15);
+        RawLayer bad;
+        bad.name = "Bad", bad.zip = QByteArray("not a zlib stream");
+        write(r->launched[0], rawPsd({bad}));
+        QTRY_VERIFY(r->view.editIn().value("asking").toBool());
+        const QVariantMap ask = r->view.editIn();
+        QVERIFY(ask.value("hasMerged").toBool());
+        QVERIFY(!ask.value("layersReadable").toBool());
+        QVERIFY(ask.value("losses").toStringList().first().contains("cannot be brought back"));
+        r->view.answerEditIn("picture");
+        QVERIFY(r->view.head() != r->head);
     }
 
     void theSessionOutlivesTheViewShowingAnotherCanvasAndComesBack() {

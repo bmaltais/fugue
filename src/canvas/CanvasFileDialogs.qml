@@ -301,6 +301,8 @@ Item {
                 editInAsk.close()
             root.editInWasAsking = asking
         }
+        // Edit in again while a question waits: the question is shown again, nothing else starts.
+        function onEditInQuestion() { if (root.editIn.asking === true && !editInAsk.opened) editInAsk.open() }
     }
     Question {
         id: editInAsk
@@ -323,7 +325,7 @@ Item {
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
                 visible: (root.editIn.losses ?? []).length > 0
-                text: qsTr("Fugue cannot keep everything in this file. If its layers come back:")
+                text: root.editIn.layersReadable === false ? qsTr("Fugue cannot read the layers of this file:") : qsTr("Fugue cannot keep everything in this file. If its layers come back:")
             }
             Repeater {
                 model: root.editIn.losses ?? []
@@ -358,6 +360,8 @@ Item {
                 ThemedButton {
                     objectName: "canvasEditInLayers"
                     text: qsTr("Bring back the layers")
+                    enabled: root.editIn.layersReadable !== false
+                    tip: enabled ? "" : qsTr("Fugue cannot read this file's layers")
                     onClicked: { editInAsk.close(); root.view.backend.answerEditIn("layers") }
                 }
                 ThemedButton {

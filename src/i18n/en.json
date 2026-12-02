@@ -3371,5 +3371,14 @@
     "one": "%n layer reaches past the canvas and is cut off",
     "other": "%n layers reach past the canvas and are cut off"
   },
+  " · saves to the earlier file no longer come back": " · saves to the earlier file no longer come back",
+  "%1 could not be started: %2": "%1 could not be started: %2",
+  "Fugue cannot read the layers of this file:": "Fugue cannot read the layers of this file:",
+  "Fugue cannot read this file's layers": "Fugue cannot read this file's layers",
+  "Fugue cannot watch the editor's file, so saves may not come back. Stop, then Edit in again.": "Fugue cannot watch the editor's file, so saves may not come back. Stop, then Edit in again.",
+  "Fugue cannot watch the editor's folder, so saves will not come back. Stop, then Edit in again.": "Fugue cannot watch the editor's folder, so saves will not come back. Stop, then Edit in again.",
+  "No image editor that opens a Photoshop file is installed.": "No image editor that opens a Photoshop file is installed.",
+  "The layers cannot be brought back: %1": "The layers cannot be brought back: %1",
+  "gio stopped with the code %1": "gio stopped with the code %1",
   "The last save is larger than a canvas can take.": "The last save is larger than a canvas can take."
 }

@@ -2,6 +2,7 @@
 // folders as the desktop reads them. Seam: canvas/external_editors.h with temp folders; nothing is started.
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -89,6 +90,53 @@ private slots:
         const std::vector<ExternalEditor> found = editorsFor(psdMimeTypes(), {dir.path()});
         QCOMPARE(found.size(), size_t(1));
         QCOMPARE(found[0].id, QString("kde-krita"));
+    }
+
+    // A gio of the test's own first on the PATH: it says what the body says, and the launcher does what it should with that.
+    static QString fakeGio(const QTemporaryDir &bin, const QString &body) {
+        QFile f(bin.path() + "/gio");
+        if (!f.open(QIODevice::WriteOnly))
+            return {};
+        f.write(("#!/bin/sh\n" + body + "\n").toUtf8());
+        f.close();
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        return bin.path();
+    }
+
+    void aGioThatFailsIsToldLaterInWordsAndTheCallDoesNotWait() {
+        QTemporaryDir bin;
+        const QByteArray was = qgetenv("PATH");
+        qputenv("PATH", fakeGio(bin, "/usr/bin/sleep 0.3; echo 'Failed to launch: no such application' >&2; exit 3").toUtf8());
+        const ExternalEditor editor{"x", "PhotoCraft", "/nonexistent/x.desktop", ""};
+        QStringList told;
+        QElapsedTimer timer;
+        timer.start();
+        const QString now = launchWithGio(editor, "/tmp/a.psd", [&told](const QString &why) { told << why; });
+        QVERIFY(timer.elapsed() < 250); // gio had not finished: the window was not held up
+        QCOMPARE(now, QString());
+        QTRY_COMPARE_WITH_TIMEOUT(told.size(), 1, 5000);
+        QCOMPARE(told[0], QString("PhotoCraft could not be started: Failed to launch: no such application"));
+        qputenv("PATH", was);
+    }
+
+    void aGioThatSucceedsSaysNothingAndOneThatCannotRunIsToldToo() {
+        QTemporaryDir bin, marks;
+        const QByteArray was = qgetenv("PATH");
+        qputenv("PATH", fakeGio(bin, "echo \"$@\" > " + marks.path() + "/args").toUtf8());
+        const ExternalEditor editor{"x", "PhotoCraft", "/usr/share/applications/x.desktop", ""};
+        QStringList told;
+        QCOMPARE(launchWithGio(editor, "/tmp/a.psd", [&told](const QString &why) { told << why; }), QString());
+        QTRY_VERIFY(QFileInfo::exists(marks.path() + "/args"));
+        QTest::qWait(100); // it exited with 0: nothing to tell
+        QVERIFY(told.isEmpty());
+        QFile args(marks.path() + "/args");
+        QVERIFY(args.open(QIODevice::ReadOnly));
+        QCOMPARE(args.readAll().trimmed(), QByteArray("launch /usr/share/applications/x.desktop /tmp/a.psd"));
+        // no gio at all: said at once
+        QTemporaryDir empty;
+        qputenv("PATH", empty.path().toUtf8());
+        QVERIFY(launchWithGio(editor, "/tmp/a.psd", [&told](const QString &why) { told << why; }).contains("gio"));
+        qputenv("PATH", was);
     }
 
     void theDataFoldersFollowTheEnvironment() {

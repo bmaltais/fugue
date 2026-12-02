@@ -1153,7 +1153,7 @@ private slots:
         EditInSessions &sessions = EditInSessions::shared();
         QStringList launched;
         sessions.setDataDirs({apps});
-        sessions.setLauncher([&launched](const ExternalEditor &, const QString &file) {
+        sessions.setLauncher([&launched](const ExternalEditor &, const QString &file, const EditorFailed &) {
             launched << file;
             return QString();
         });

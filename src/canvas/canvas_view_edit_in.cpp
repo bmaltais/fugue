@@ -13,6 +13,7 @@ void CanvasViewModel::setEditIn(EditInSessions *sessions) {
     m_editIn = sessions;
     connect(m_editIn, &EditInSessions::changed, this, &CanvasViewModel::editInChanged);
     connect(m_editIn, &EditInSessions::landed, this, &CanvasViewModel::editInLanded);
+    connect(m_editIn, &EditInSessions::failed, this, &CanvasViewModel::editInFailed);
     emit editInChanged();
 }
 
@@ -29,14 +30,18 @@ QVariantMap CanvasViewModel::editIn() const {
         return {{"active", false}, {"asking", false}};
     const QString name = session->editor().name;
     const bool asking = session->state() == EditInSession::State::Asking;
+    QString status = asking ? tr("%1 saved a change that needs your answer").arg(name) : tr("Editing in %1 · each save comes back as a revision").arg(name);
+    if (session->left()) // Edit in was asked for another revision: its file is the one watched now
+        status += tr(" · saves to the earlier file no longer come back");
     return {{"active", true},
             {"asking", asking},
             {"editor", name},
             {"editorId", session->editor().id},
-            {"status", asking ? tr("%1 saved a change that needs your answer").arg(name) : tr("Editing in %1 · each save comes back as a revision").arg(name)},
+            {"status", status},
             {"movedOn", asking && session->movedOn()},
             {"losses", asking ? session->lossLines() : QStringList()},
             {"hasMerged", session->preview().hasMerged},
+            {"layersReadable", session->preview().layersReadable},
             {"problem", session->problem()}};
 }
 
@@ -51,6 +56,8 @@ bool CanvasViewModel::startEditIn(const QString &editorId) {
         return false;
     }
     emit editInChanged();
+    if (const EditInSession *session = m_editIn->find(storeRoot(), canvasId()); session && session->state() == EditInSession::State::Asking)
+        emit editInQuestion(); // nothing was started: the save that waits for an answer is asked about again
     return true;
 }
 
@@ -83,6 +90,11 @@ void CanvasViewModel::editInLanded(const QString &root, const QString &canvas, c
     } else {
         showNotice(notice);
     }
+}
+
+void CanvasViewModel::editInFailed(const QString &root, const QString &canvas, const QString &why) {
+    if (root == storeRoot() && canvas == canvasId())
+        showError(why);
 }
 
 } // namespace fugue

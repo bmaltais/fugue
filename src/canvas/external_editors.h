@@ -32,9 +32,14 @@ QStringList xdgDataDirs();
 // (`fugue.desktop`, `fugue-app-*.desktop`). PhotoCraft (`ai.storyteller.photocraft`) is first, the rest by name.
 std::vector<ExternalEditor> editorsFor(const QStringList &mimeTypes, const QStringList &dataDirs);
 
-// Starts `editor` with `file` (its desktop entry's Exec, field codes filled in). Returns why it could not, or empty.
-using EditorLauncher = std::function<QString(const ExternalEditor &editor, const QString &file)>;
-// `gio launch <desktop file> <file>`: it starts the program and does not wait for it.
-QString launchWithGio(const ExternalEditor &editor, const QString &file);
+// Called later, once, when the program was started and then failed (the launcher's own failure, in words).
+using EditorFailed = std::function<void(const QString &why)>;
+// Starts `editor` with `file` (its desktop entry's Exec, field codes filled in). Returns why it could not at once, or empty; a failure
+// that comes only when the launcher has run (the program is not found, exits with an error) is given to `failed` instead, from the
+// event loop, once.
+using EditorLauncher = std::function<QString(const ExternalEditor &editor, const QString &file, const EditorFailed &failed)>;
+// `gio launch <desktop file> <file>`, run without blocking the window: it starts the program and does not wait for it. When gio itself
+// cannot run or exits with an error, `failed` gets what it said.
+QString launchWithGio(const ExternalEditor &editor, const QString &file, const EditorFailed &failed);
 
 } // namespace fugue

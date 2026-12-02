@@ -1,5 +1,6 @@
 #include "canvas/external_editors.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -107,12 +108,31 @@ std::vector<ExternalEditor> editorsFor(const QStringList &mimeTypes, const QStri
     return found;
 }
 
-QString launchWithGio(const ExternalEditor &editor, const QString &file) {
+QString launchWithGio(const ExternalEditor &editor, const QString &file, const EditorFailed &failed) {
     const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
     if (gio.isEmpty())
         return QObject::tr("Opening %1 needs the gio program (the glib tools), which is not installed.").arg(editor.name);
-    if (!QProcess::startDetached(gio, {QStringLiteral("launch"), editor.desktopFile, file}))
-        return QObject::tr("%1 could not be started.").arg(editor.name);
+    // Owned by the application and deleted when it ends; gio returns as soon as the editor is started, so it lives a moment.
+    auto *process = new QProcess(QCoreApplication::instance());
+    const QString name = editor.name;
+    const auto fail = [process, failed, name](const QString &said) {
+        if (failed)
+            failed(said.isEmpty() ? QObject::tr("%1 could not be started.").arg(name) : QObject::tr("%1 could not be started: %2").arg(name, said));
+        process->deleteLater();
+    };
+    QObject::connect(process, &QProcess::errorOccurred, process, [process, fail](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            fail(process->errorString());
+    });
+    QObject::connect(process, &QProcess::finished, process, [process, fail](int code, QProcess::ExitStatus status) {
+        if (status == QProcess::NormalExit && code == 0) {
+            process->deleteLater();
+            return;
+        }
+        const QString said = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+        fail(said.isEmpty() ? QObject::tr("gio stopped with the code %1").arg(code) : said);
+    });
+    process->start(gio, {QStringLiteral("launch"), editor.desktopFile, file});
     return {};
 }
 

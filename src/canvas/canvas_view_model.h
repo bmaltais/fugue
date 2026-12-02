@@ -113,8 +113,9 @@ class CanvasViewModel : public CanvasHistory {
     Q_PROPERTY(QVariantList blendModes READ blendModes CONSTANT)
     // Edit in an external editor (#847, slice 8, canvas/edit_in_session.h): `editors` are the installed programs that open a Photoshop
     // file, [{id, name, icon}], PhotoCraft first (empty: the menu hides the row). `editIn` is the canvas's session now: {active, asking,
-    // editor, editorId, status (the line to show while it waits), movedOn, losses (lines, counted), hasMerged, problem}; {active: false}
-    // when there is none. Asking is the question of a save that would lose something or replace what changed in Fugue meanwhile.
+    // editor, editorId, status (the line to show while it waits), movedOn, losses (lines, counted), hasMerged, layersReadable, problem};
+    // {active: false} when there is none. Asking is the question of a save that would lose something, whose layers cannot be read, or
+    // that would replace what changed in Fugue meanwhile.
     Q_PROPERTY(QVariantList editors READ editors NOTIFY editInChanged)
     Q_PROPERTY(QVariantMap editIn READ editIn NOTIFY editInChanged)
 
@@ -296,8 +297,9 @@ public:
     // ---- Edit in (#847, slice 8) ----
     QVariantList editors() const;
     QVariantMap editIn() const;
-    // Opens the shown revision as a .psd in the editor `editorId` (one of `editors`) and brings each save back as one revision of
-    // the Head. False, with `error` in words, when it could not be started.
+    // Opens the shown revision as a .psd in the editor `editorId` (one of `editors`; empty: the first, PhotoCraft when installed) and
+    // brings each save back as one revision of the Head. While a question is waiting it is shown again (`editInQuestion`) and nothing
+    // else happens. False, with `error` in words, when it could not be started.
     Q_INVOKABLE bool startEditIn(const QString &editorId);
     // Ends the session of this canvas; its file stays.
     Q_INVOKABLE void stopEditIn();
@@ -317,6 +319,8 @@ signals:
     void maskChanged();
     void transformChanged();
     void editInChanged();
+    // Edit in was asked for while the question of a save is waiting: the window shows it again.
+    void editInQuestion();
 
 private:
     // Stores the edit on the shown head and moves the view to it, with `select` as the selection there.
@@ -353,6 +357,7 @@ private:
     void updateRegion();
     void watch();
     void editInLanded(const QString &root, const QString &canvas, const QString &notice, bool moved);
+    void editInFailed(const QString &root, const QString &canvas, const QString &why);
 
     WidgetEdit *m_edits = nullptr;
     QString m_follow;
