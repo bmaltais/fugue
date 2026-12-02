@@ -110,7 +110,7 @@ public:
     // Opens it when shouldOffer(); true when it did.
     Q_INVOKABLE bool maybeOffer();
     // Opens the consent screen. `firstRun` makes Skip and Done write `models_setup`; a rerun (false) never does. `where` is the window
-    // that shows the sheet (where, above).
+    // that shows the sheet (where, above); asked while it is open from the other window, the sheet moves there.
     Q_INVOKABLE void show(bool firstRun, const QString &where = QString());
     Q_INVOKABLE void setLocationChecked(const QString &id, bool checked);
     // Starts the search of the ticked places. Nothing else is touched.

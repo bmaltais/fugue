@@ -182,6 +182,22 @@ private slots:
         QVERIFY(!app.settingsWindow()->isVisible());
     }
 
+    // The model folder setup of Settings goes when Settings is closed in any way, and a request from the main window then opens it there.
+    void closingSettingsEndsItsModelSetupAndGetReadyAsksAgainInTheMainWindow() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(shown(app));
+        app.settings.modelSetup()->show(false, "settings");
+        QTRY_VERIFY(app.settingsWindow()->findChild<QObject *>("modelSetupSheet"));
+        app.settingsWindow()->close(); // as the window manager does (Super+W)
+        QTRY_VERIFY(!app.settings.modelSetup()->isOpen());
+        app.settings.modelSetup()->show(false);
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("modelSetupSheet")) && sheet->property("opened").toBool());
+        app.settings.modelSetup()->skip();
+    }
+
     // Not only the questions: any modal popup that opens in the main window (here the model folder setup of Get ready) closes Settings first.
     void aModalPopupOfTheMainWindowClosesSettingsFirst() {
         App app(load(emptyDoc));

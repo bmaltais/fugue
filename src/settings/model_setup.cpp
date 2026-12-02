@@ -152,8 +152,14 @@ bool ModelSetup::maybeOffer() {
 QString ModelSetup::ownRoot() const { return m_open ? m_ownRoot : ModelLibrary::roots(currentSettings()).value(0); }
 
 void ModelSetup::show(bool firstRun, const QString &where) {
-    if (m_open)
+    if (m_open) {
+        // Asked from the other window: the sheet moves there as it is (what it found stays), so the ask is never dead (#748).
+        if (where != m_where) {
+            m_where = where;
+            emit changed();
+        }
         return;
+    }
     m_where = where;
     m_generation++;
     *m_cancel = true;

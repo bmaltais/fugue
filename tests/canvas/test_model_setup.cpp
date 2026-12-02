@@ -216,6 +216,24 @@ private slots:
         QVERIFY(settings.modelSetup()->isOpen());
     }
 
+    // The sheet shows in the window that asked (#748). Asked again from the other window while it is open, it moves there with what it has
+    // found, so a "Find model folders…" is never dead; asked again from the same window it stays as it is.
+    void aRequestFromTheOtherWindowTakesTheOpenSheetOver() {
+        SettingsModel settings;
+        settings.attach(nullptr, nullptr, &m_registry);
+        ModelSetup &setup = *settings.modelSetup();
+        setup.show(false); // Get ready's, in the main window
+        QCOMPARE(setup.where(), QString());
+        setup.show(false, "settings"); // Settings > Folders
+        QVERIFY(setup.isOpen());
+        QCOMPARE(setup.where(), QStringLiteral("settings"));
+        setup.show(false, "settings");
+        QCOMPARE(setup.where(), QStringLiteral("settings"));
+        setup.show(false); // and back
+        QCOMPARE(setup.where(), QString());
+        setup.skip();
+    }
+
     // Check 8: Skip writes only "skipped"; a rerun's Escape writes nothing; Done with nothing found writes only "done".
     void skipAndDoneWriteOnlyTheirKey() {
         SettingsModel settings;

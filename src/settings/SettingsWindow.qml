@@ -72,8 +72,12 @@ ApplicationWindow {
     onVisibleChanged: {
         if (visible)
             panel.begin()
-        else
+        else {
             flushSize()
+            // Closed in any way (its close, Escape, the window manager's), its sheet goes with it: it would be asked for in this window, which is gone.
+            if (App.settings && App.settings.modelSetup.open && App.settings.modelSetup.where === "settings")
+                App.settings.modelSetup.skip()
+        }
     }
 
     // The size is kept a moment after the last resize, and when the window closes.
