@@ -404,7 +404,7 @@ endforeach()
 
 # A stand-in for fugue-helper that speaks its protocol without inference (test_helper_provider).
 add_executable(fake_fugue_helper tests/helper_support/fake_fugue_helper.cpp)
-target_link_libraries(fake_fugue_helper PRIVATE Qt6::Core)
+target_link_libraries(fake_fugue_helper PRIVATE Qt6::Core Qt6::Network)
 target_compile_options(fake_fugue_helper PRIVATE -Wall -Wextra)
 
 # A tiny third-party provider speaking the provider protocol over stdio or http, for the tests of

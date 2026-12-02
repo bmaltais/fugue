@@ -8,15 +8,20 @@
 #include <QJsonDocument>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPointer>
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <csignal>
 
 #include "engine/gpu_peaks.h"
 #include "engine/model_speed.h"
 #include "engine/paths.h"
+#include "engine/sandbox.h"
 #include "engine/settings.h"
+#include "engine/shared_helper.h"
 
 namespace fugue {
 
@@ -54,6 +59,21 @@ bool endsOutOfMemory(const QStringList &log) {
 bool executable(const QString &path) {
     const QFileInfo info(path);
     return info.isFile() && info.isExecutable();
+}
+
+std::atomic<bool> g_sharedWithNextCommand{false};
+
+// Why the command line has no shared helper this time, said once per process and reason: the call goes on with a helper of its own.
+void noteNotShared(const QString &why) {
+    static QMutex mutex;
+    static QStringList said;
+    const QMutexLocker lock(&mutex);
+    if (said.contains(why))
+        return;
+    said.append(why);
+    const QByteArray text = sandbox::printable(QStringLiteral("fugue: no helper to share (%1); this call starts its own, which loads the models again.").arg(why), true).toUtf8();
+    std::fprintf(stderr, "%s\n", text.constData());
+    std::fflush(stderr);
 }
 
 } // namespace
@@ -223,6 +243,17 @@ QHash<const void *, qint64> &heldByHelper() {
 
 } // namespace
 
+void HelperProvider::setSharedWithNextCommand(bool on) { g_sharedWithNextCommand = on; }
+bool HelperProvider::sharedWithNextCommand() { return g_sharedWithNextCommand; }
+
+qint64 HelperProvider::heldByHelpersMb(const QList<GpuProcess> &processes) {
+    qint64 listed = 0;
+    for (const GpuProcess &process : processes)
+        if (process.name.startsWith(QLatin1String("fugue-helper")) && process.usedMb)
+            listed += *process.usedMb;
+    return std::max(listed, heldOnThisMachineMb());
+}
+
 qint64 HelperProvider::heldOnThisMachineMb() {
     const QMutexLocker lock(&heldLock());
     qint64 total = 0;
@@ -243,6 +274,11 @@ void HelperProvider::noteHeld(qint64 mb) {
 
 HelperProvider::~HelperProvider() {
     noteHeld(0);
+    if (m_socket) { // the shared helper goes on without this provider: the hang-up ends what it was given, its models stay
+        m_socket->disconnect();
+        m_socket->abort();
+        return;
+    }
     if (!m_process)
         return;
     m_process->disconnect();
@@ -251,7 +287,14 @@ HelperProvider::~HelperProvider() {
 }
 
 qint64 HelperProvider::pid() const {
+    if (m_socket)
+        return m_socket->state() == QLocalSocket::ConnectedState ? m_peerPid : 0;
     return m_process && m_process->state() == QProcess::Running ? m_process->processId() : 0;
+}
+
+bool HelperProvider::sharesHelper() const {
+    return g_sharedWithNextCommand && !perProcessHelperRequested() && !m_launch.describeOverProtocol && m_idleMs > 0 &&
+           !m_program.isEmpty() && m_launch.arguments == QStringList{QStringLiteral("--serve")};
 }
 
 Error HelperProvider::unreachable(const QString &why) const {
@@ -297,7 +340,7 @@ void HelperProvider::describe(Reply<Description> reply) {
 void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     if (m_program.isEmpty())
         return later(std::move(reply), Result<QString>(unreachable()));
-    if (!m_process) {
+    if (!up()) {
         const QString why = start();
         if (!why.isEmpty()) // it failed at once (a file that is not a program)
             return later(std::move(reply), Result<QString>(unreachable(why)));
@@ -348,7 +391,7 @@ void HelperProvider::cancel(const QString &job, Reply<QString> reply) {
     if (found == m_jobs.end())
         return later(std::move(reply),
                      Result<QString>(makeError(QStringLiteral("unknown_run"), QStringLiteral("No job %1.").arg(job))));
-    if (found->status.isTerminal() || found->generation != m_generation || !m_process)
+    if (found->status.isTerminal() || found->generation != m_generation || !up())
         return later(std::move(reply), Result<QString>(found->status.state));
     found->cancelled = true;
     send(QJsonObject{{"op", "cancel"}, {"job", found->helperJob}}, [this, job, reply](const Result<QJsonObject> &) {
@@ -357,9 +400,16 @@ void HelperProvider::cancel(const QString &job, Reply<QString> reply) {
     // A job that does not stop within the grace period is ended with the helper (9.6).
     const int generation = m_generation;
     QTimer::singleShot(m_graceMs, this, [this, job, generation] {
-        if (m_process && m_generation == generation && !m_jobs.value(job).status.isTerminal())
-            m_process->kill();
+        if (up() && m_generation == generation && !m_jobs.value(job).status.isTerminal())
+            killHelper();
     });
+}
+
+void HelperProvider::killHelper() {
+    if (m_process)
+        m_process->kill();
+    else if (m_socket && m_peerPid > 0)
+        ::kill(pid_t(m_peerPid), SIGKILL);
 }
 
 void HelperProvider::result(const QString &job, Reply<JobResult> reply) {
@@ -373,9 +423,25 @@ void HelperProvider::result(const QString &job, Reply<JobResult> reply) {
 void HelperProvider::shutdown(Reply<Nothing> reply) {
     // Returns once the helper is gone, so the memory is back when the caller measures again
     // (the scheduler makes room this way, 9.3).
-    if (QProcess *process = stop(); process && !process->waitForFinished(m_graceMs)) {
-        process->kill();
-        process->waitForFinished(1000);
+    if (!up() && sharesHelper()) { // let go of between jobs, the shared helper is still warm: it is asked to end too
+        auto *socket = new QLocalSocket(this);
+        if (connectRunningSharedHelper(*socket, m_program))
+            adoptSocket(socket);
+        else
+            delete socket;
+    }
+    const Ending ending = stop();
+    if (ending.process && !ending.process->waitForFinished(m_graceMs)) {
+        ending.process->kill();
+        ending.process->waitForFinished(1000);
+    } else if (ending.socket) {
+        // The shared helper is not this process's child: its socket closing says it is going, and its process ending says the memory is back.
+        if (ending.socket->state() != QLocalSocket::UnconnectedState)
+            ending.socket->waitForDisconnected(m_graceMs);
+        if (!waitForProcessEnd(ending.pid, m_graceMs) && ending.pid > 0) {
+            ::kill(pid_t(ending.pid), SIGKILL);
+            waitForProcessEnd(ending.pid, 1000);
+        }
     }
     later(std::move(reply), Result<Nothing>(Nothing{}));
 }
@@ -389,6 +455,12 @@ QString HelperProvider::start() {
     // The jobs of earlier helpers are over (abandon), their results taken.
     for (auto it = m_jobs.begin(); it != m_jobs.end();)
         it = it->status.isTerminal() ? m_jobs.erase(it) : std::next(it);
+    if (sharesHelper()) {
+        const QString why = startShared();
+        if (why.isEmpty())
+            return {};
+        noteNotShared(why);
+    }
     m_process = new QProcess(this);
     QProcess *process = m_process;
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
@@ -421,6 +493,31 @@ QString HelperProvider::start() {
     if (!m_process) // finished() ran inside start()
         return m_startError;
     return {};
+}
+
+QString HelperProvider::startShared() {
+    auto *socket = new QLocalSocket(this);
+    const QString why = connectSharedHelper(*socket, m_program, int(std::ceil(m_idleMs / 1000.0)));
+    if (!why.isEmpty()) {
+        delete socket;
+        return why;
+    }
+    adoptSocket(socket);
+    return {};
+}
+
+void HelperProvider::adoptSocket(QLocalSocket *socket) {
+    m_socket = socket;
+    m_peerPid = peerProcessId(*socket);
+    m_sharedLog = sharedHelperPlace(m_program).log;
+    connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
+        if (socket == m_socket)
+            readOutput(socket);
+    });
+    connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+        if (socket == m_socket)
+            connectionLost();
+    });
 }
 
 // The helper's preview mode for a job (settings.json's step_preview): "fast" is the helper's cheap
@@ -505,20 +602,24 @@ QList<QByteArray> HelperProvider::takeLines(QByteArray &buffer) {
 }
 
 void HelperProvider::send(QJsonObject message, Answer answer) {
-    if (!m_process) // it stopped while a reply was being read
+    if (!up()) // it stopped while a reply was being read
         return answer(Result<QJsonObject>(stopped(m_launch.label + QStringLiteral(" stopped."))));
     const QString id = QString::number(++m_nextId);
     message.insert("id", id);
     m_waiting.insert(id, std::move(answer));
     m_idle.stop();
     m_yield.stop();
-    m_process->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+    const QByteArray line = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+    if (m_process)
+        m_process->write(line);
+    else
+        m_socket->write(line);
 }
 
 Error HelperProvider::stopped(const QString &why) { return makeError(QStringLiteral("node_failed"), why); }
 
-void HelperProvider::readOutput(QProcess *process) {
-    m_out += process->readAllStandardOutput();
+void HelperProvider::readOutput(QIODevice *device) {
+    m_out += device->readAll();
     for (const QByteArray &text : takeLines(m_out)) {
         const QJsonDocument document = QJsonDocument::fromJson(text);
         if (document.isObject())
@@ -611,6 +712,30 @@ void HelperProvider::finished() {
                                      : stopped(why));
 }
 
+void HelperProvider::connectionLost() {
+    noteHeld(0); // its memory is back
+    QLocalSocket *socket = std::exchange(m_socket, nullptr);
+    m_peerPid = 0;
+    readOutput(socket);
+    socket->deleteLater();
+    // Its stderr is the file the starter gave it, truncated at each start: what it says is this helper's own.
+    m_log = tailOfFile(m_sharedLog, kLogLines);
+    QString why = m_launch.label + QStringLiteral(" stopped while running this node; it starts again on the next run.");
+    if (!m_log.isEmpty())
+        why += QStringLiteral(" Its log ends:\n") + lastLog();
+    abandon(endsOutOfMemory(m_log) ? makeError(QStringLiteral("out_of_memory"), why) : stopped(why));
+}
+
+void HelperProvider::releaseShared() {
+    m_idle.stop();
+    m_yield.stop();
+    QLocalSocket *socket = std::exchange(m_socket, nullptr);
+    m_peerPid = 0;
+    socket->disconnect(this);
+    socket->disconnectFromServer(); // the helper forgets what it had of this client (nothing: no job is left) and waits for the next
+    socket->deleteLater();
+}
+
 void HelperProvider::abandon(const Error &why) {
     m_idle.stop();
     m_yield.stop();
@@ -634,9 +759,27 @@ void HelperProvider::abandon(const Error &why) {
     m_byHelperJob.clear();
 }
 
-QProcess *HelperProvider::stop() {
+HelperProvider::Ending HelperProvider::stop() {
+    Ending ending;
+    if (m_socket) {
+        // The shared helper ends itself when asked, and takes its socket with it; killed when it is not out within the grace period.
+        ending.socket = std::exchange(m_socket, nullptr);
+        ending.pid = std::exchange(m_peerPid, 0);
+        ending.socket->disconnect(this);
+        connect(ending.socket, &QLocalSocket::disconnected, ending.socket, &QObject::deleteLater);
+        ending.socket->write(QJsonDocument(QJsonObject{{"op", "shutdown"}, {"id", QString::number(++m_nextId)}})
+                                 .toJson(QJsonDocument::Compact) +
+                             '\n');
+        const qint64 pid = ending.pid;
+        QTimer::singleShot(m_graceMs, ending.socket, [socket = QPointer<QLocalSocket>(ending.socket), pid] {
+            if (socket && socket->state() != QLocalSocket::UnconnectedState && pid > 0)
+                ::kill(pid_t(pid), SIGKILL);
+        });
+        abandon(stopped(m_launch.label + QStringLiteral(" was stopped while running this node.")));
+        return ending;
+    }
     if (!m_process)
-        return nullptr;
+        return ending;
     // Let go of it now, so a job submitted meanwhile starts a new one; it is asked to stop, and
     // killed when it is not out within the grace period (8.10: the memory goes back either way).
     QProcess *process = std::exchange(m_process, nullptr);
@@ -653,7 +796,8 @@ QProcess *HelperProvider::stop() {
         QTimer::singleShot(m_graceMs, process, [process] { process->kill(); });
     }
     abandon(stopped(m_launch.label + QStringLiteral(" was stopped while running this node.")));
-    return process;
+    ending.process = process;
+    return ending;
 }
 
 void HelperProvider::setYieldProbe(std::function<bool()> probe) {
@@ -663,7 +807,7 @@ void HelperProvider::setYieldProbe(std::function<bool()> probe) {
 
 void HelperProvider::updateIdle() {
     const auto busy = [this] {
-        if (!m_process || !m_waiting.isEmpty())
+        if (!up() || !m_waiting.isEmpty())
             return true;
         for (const Job &job : std::as_const(m_jobs))
             if (job.generation == m_generation && !job.status.isTerminal())
@@ -676,14 +820,19 @@ void HelperProvider::updateIdle() {
         return;
     }
     // No job: a run of another root that waits for the GPU gets the memory now, not at the idle timeout.
-    if (m_yieldProbe) {
-        if (m_yieldProbe()) {
-            m_yield.stop();
-            stop();
-            return;
-        }
-        m_yield.start();
+    if (m_yieldProbe && m_yieldProbe()) {
+        m_yield.stop();
+        stop();
+        return;
     }
+    // The shared helper keeps its own idle timeout (--idle-exit): this provider only lets go of it, so the next call (or the next job
+    // of this one) reaches it at once, and a call that waits for it is not held up by one that has nothing to ask.
+    if (m_socket) {
+        releaseShared();
+        return;
+    }
+    if (m_yieldProbe)
+        m_yield.start();
     if (m_idleMs <= 0)
         m_idle.stop();
     else

@@ -124,6 +124,9 @@ void isolateFromTheDesktop() {
     // unless a test names one (empty FUGUE_HELPER: no helper, engine/helper_provider.h).
     if (!qEnvironmentVariableIsSet("FUGUE_HELPER"))
         qputenv("FUGUE_HELPER", "");
+    // A command-line call leaves its helper running for the next call (spec 8.10, engine/shared_helper.h). No test leaves one behind:
+    // the helper of a call stays its child, as it was. The tests of the shared helper itself clear this.
+    qputenv("FUGUE_HELPER_PER_PROCESS", "1");
     isolateFromTheOwnersFiles();
 }
 

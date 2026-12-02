@@ -13,6 +13,7 @@
 #include "cli/process.h"
 #include "engine/gpu_memory.h"
 #include "engine/gpu_peaks.h"
+#include "engine/helper_provider.h"
 #include "engine/model_download.h"
 #include "engine/input_use.h"
 #include "engine/compile_for_run.h"
@@ -79,14 +80,10 @@ Validation validateDocument(const Document &document, Context &context, const QS
     gpu.probe = &process.gpu;
     gpu.recordedModels = document.recordedModels();
     gpu.peaks = &GpuPeaks::shared();
-    // No helper of this process holds anything; another Fugue process's may (a window's, warm): what nvidia-smi says they hold.
-    gpu.heldHereMb = [] {
-        qint64 held = 0;
-        for (const GpuProcess &process : gpuProcesses())
-            if (process.name.startsWith(QLatin1String("fugue-helper")) && process.usedMb)
-                held += *process.usedMb;
-        return held;
-    };
+    // This process has met no helper yet, but one may be warm: a window's, or the shared one an earlier command left (spec 8.10), which
+    // this process's provider is about to use and is not another program's. What the driver says the Fugue helpers hold is counted
+    // as free, as the window counts its own; where the driver tells nothing per process (the GB10), what this process's providers heard.
+    gpu.heldHereMb = [] { return HelperProvider::heldByHelpersMb(gpuProcesses()); };
     validation.gpu = estimateCheck(*compilation, check, gpu);
     validation.runTime = estimateRunTime(*compilation, check, context.registry, process.times); // #603
     validation.cost = estimateCost(*compilation, check, context.registry, check.described); // #403

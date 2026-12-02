@@ -3,6 +3,10 @@
 //
 //   fugue-helper <request.json>     one operation, then exit
 //   fugue-helper --serve            the provider protocol over stdio (8.8), for HelperProvider
+//   fugue-helper --serve --socket PATH [--idle-exit SECONDS]
+//                                   the same protocol on a Unix socket (0600, in a folder of yours that is mode 0700), one client
+//                                   at a time, for a helper that outlives the command-line process that started it and is
+//                                   found again by the socket (spec 8.10); it ends after SECONDS with no client and no job
 //   fugue-helper --inspect FILE...  what each model file is, read from its header alone: one JSON line per file,
 //                                   {"path", "recognised", and if so "version", "id", "is_dit", "video", "inpaint",
 //                                   "latent_channels", "vae_kind"} or {"path", "error"}; exit 0. No backend, no GPU,
@@ -69,7 +73,7 @@
 // The one-shot reply is one JSON line on stdout, {"outputs": [...]} or {"error": {"code",
 // "message"}}; the library's log goes to stderr.
 //
-// --serve reads one JSON line per operation on stdin, each with an "id" its reply echoes:
+// --serve reads one JSON line per operation on stdin (or from the client of --socket), each with an "id" its reply echoes:
 //
 //   {"op": "submit", "capability", "params", "inputs", "output_dir", "preview"?}  -> {"job"}
 //   {"op": "status", "job"}    -> {"state", "progress", "stage", "error"?, "held_vram_mb"? (once it ended, as stats)}
@@ -77,7 +81,7 @@
 //   {"op": "result", "job"}    -> {"outputs": {NAME: {"path"} or a list of them}, "used", "stats"?}
 //                                 (stats: {"peak_vram_mb", "held_vram_mb", "seconds"}: the device memory it held at its peak, and what its
 //                                 loaded models took when it ended, peak_memory.h)
-//   {"op": "shutdown"}         -> {}, then it exits; so does it when stdin closes
+//   {"op": "shutdown"}         -> {}, then it exits; so does it when stdin closes (with --socket, when a client hangs up, only its jobs end)
 //
 // The capability is the operation: text.encode (encode), latent.sample (sample),
 // latent.decode (decode), latent.encode (vae_encode), image.upscale (upscale), image.restore (restore), image.reconstruct
@@ -2110,12 +2114,11 @@ public:
         return false;
     }
 
-    int serve() {
-        sd_set_progress_callback(&Server::progressed, this);
-        std::thread worker([this] { work(); });
-        worker.detach(); // ended with the process (_Exit): a running job is not waited for
+    // One client's conversation: a JSON line per operation from `next` (false: the client hung up), a reply to each. True when the
+    // client asked for shutdown.
+    bool converse(const std::function<bool(std::string &)> &next) {
         std::string line;
-        while (std::getline(std::cin, line)) {
+        while (next(line)) {
             if (line.empty())
                 continue;
             const json message = json::parse(line, nullptr, false);
@@ -2125,15 +2128,85 @@ public:
             }
             if (message.value("op", "") == "shutdown") {
                 say({{"id", message.value("id", json())}});
-                break;
+                return true;
             }
             json reply = handle(message);
             reply["id"] = message.value("id", json());
             say(reply);
         }
+        return false;
+    }
+
+    int serve() {
+        sd_set_progress_callback(&Server::progressed, this);
+        std::thread worker([this] { work(); });
+        worker.detach(); // ended with the process (_Exit): a running job is not waited for
+        converse([](std::string &line) { return static_cast<bool>(std::getline(std::cin, line)); });
         // Without the exit-time teardown, as the one-shot run (main()).
         std::fflush(stdout);
         std::_Exit(0);
+    }
+
+    // --serve --socket PATH [--idle-exit SECONDS]: the same protocol on a Unix socket, for a helper that outlives the process that
+    // started it (the command line's: the next call finds it by the socket, its models still loaded). One client at a time, as the
+    // helper runs one job at a time; a client that connects meanwhile waits in the socket's backlog. When a client hangs up its jobs
+    // are cancelled and forgotten; the loaded models stay. The helper ends, and removes the socket, after SECONDS with no client and
+    // no job, on SIGINT or SIGTERM, or when a client asks for shutdown.
+    int serveSocket(const std::string &path, long idleSeconds) {
+        std::string why;
+        if (!fugue_helper::checkSocketPath(path, why)) {
+            std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+            return 1;
+        }
+        std::signal(SIGPIPE, SIG_IGN); // a client that hangs up mid-write is an error return, never a signal
+        m_onSocket = true;
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGINT);
+        sigaddset(&signals, SIGTERM);
+        pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+        const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        std::memcpy(address.sun_path, path.c_str(), path.size() + 1); // checkSocketPath: it fits
+        // The folder is mode 0700 (checkSocketPath), so no one else reaches the socket before the chmod.
+        if (listener < 0 || ::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
+            std::fprintf(stderr, "fugue-helper: cannot listen on %s\n", path.c_str());
+            return 1;
+        }
+        if (::chmod(path.c_str(), 0600) != 0 || ::listen(listener, 16) != 0) {
+            ::unlink(path.c_str());
+            std::fprintf(stderr, "fugue-helper: cannot listen on %s\n", path.c_str());
+            return 1;
+        }
+        const auto finish = [path] {
+            ::unlink(path.c_str());
+            std::_Exit(0);
+        };
+        std::thread([signals, finish]() mutable {
+            int received = 0;
+            sigwait(&signals, &received);
+            finish();
+        }).detach();
+        sd_set_progress_callback(&Server::progressed, this);
+        std::thread worker([this] { work(); });
+        worker.detach();
+        if (idleSeconds > 0) {
+            // Never freed: its thread looks at it until the process ends.
+            auto *idleExit = new fugue_helper::IdleExit(std::chrono::seconds(idleSeconds), [this] { return clientHere() || active(); });
+            idleExit->start(std::chrono::milliseconds(500), finish);
+        }
+        std::fprintf(stderr, "fugue-helper: serving unix:%s\n", path.c_str());
+        for (;;) {
+            const int client = ::accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+            if (client < 0) {
+                if (errno != EINTR && errno != ECONNABORTED)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // not a spin on a failing accept
+                continue;
+            }
+            if (serveClient(client))
+                finish();
+        }
     }
 
     // A listener that could not be made ends the process at once: returning from main would wait for the worker thread, so a session's
@@ -2290,6 +2363,7 @@ private:
         std::optional<size_t> heldBytes; // what the helper's loaded models took when it ended (HeldMemory), when it could be told
         uint64_t finishedSeq = 0;
         std::chrono::steady_clock::time_point finishedAt;
+        bool abandoned = false; // --socket: its client hung up while it ran; dropped when it ends, whatever the outcome
         std::string stage;
         std::string state = "queued";
         json outputs = json::object();
@@ -2665,8 +2739,88 @@ private:
             return; // over HTTP, state is asked for
         const std::string text = message.dump() + "\n";
         std::lock_guard<std::mutex> lock(m_out);
-        std::fwrite(text.data(), 1, text.size(), stdout);
-        std::fflush(stdout);
+        if (!m_onSocket) {
+            std::fwrite(text.data(), 1, text.size(), stdout);
+            std::fflush(stdout);
+            return;
+        }
+        // On the socket: to the client that is there, nowhere when none is (a cancelled job of one that left says its end to no one).
+        for (size_t sent = 0; m_client >= 0 && sent < text.size();) {
+            const ssize_t put = ::send(m_client, text.data() + sent, text.size() - sent, MSG_NOSIGNAL);
+            if (put > 0)
+                sent += static_cast<size_t>(put);
+            else if (put < 0 && errno != EINTR)
+                break; // it hung up: the read loop sees it
+        }
+    }
+
+    // A client is connected (--socket).
+    bool clientHere() {
+        std::lock_guard<std::mutex> lock(m_out);
+        return m_client >= 0;
+    }
+
+    // A job is queued or running, or not yet forgotten.
+    bool active() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[id, job] : m_jobs)
+            if (job.state == "queued" || job.state == "running")
+                return true;
+        return false;
+    }
+
+    // One client of the socket, to its end: true when it asked for shutdown.
+    bool serveClient(int client) {
+        {
+            std::lock_guard<std::mutex> lock(m_out);
+            m_client = client;
+        }
+        std::string pending;
+        const bool asked = converse([&](std::string &line) {
+            for (;;) {
+                if (const size_t end = pending.find('\n'); end != std::string::npos) {
+                    line = pending.substr(0, end);
+                    pending.erase(0, end + 1);
+                    return true;
+                }
+                char chunk[65536];
+                const ssize_t got = ::read(client, chunk, sizeof chunk);
+                if (got > 0)
+                    pending.append(chunk, static_cast<size_t>(got));
+                else if (got == 0 || errno != EINTR)
+                    return false;
+            }
+        });
+        {
+            std::lock_guard<std::mutex> lock(m_out);
+            m_client = -1;
+        }
+        ::close(client);
+        forgetJobs();
+        return asked;
+    }
+
+    // The client is gone: what it queued is cancelled and what it left is dropped, so the next client's jobs wait for none of it. The
+    // running job is told to stop (as `cancel` does); it is dropped when it ends.
+    void forgetJobs() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto it = m_jobs.begin(); it != m_jobs.end();) {
+            Job &job = it->second;
+            if (job.state == "running") {
+                job.cancel = true;
+                job.abandoned = true;
+                if (m_running)
+                    sd_cancel_generation(m_running, SD_CANCEL_ALL);
+                if (m_runningDgl)
+                    sd_dgl_ctx_cancel(m_runningDgl);
+                if (m_runningStop)
+                    m_runningStop();
+                ++it;
+            } else {
+                m_progress.erase(it->first); // queued: work() passes over an id it no longer has
+                it = m_jobs.erase(it);
+            }
+        }
     }
 
     // Under m_mutex.
@@ -3001,7 +3155,7 @@ private:
                 purge();
             }
             say(statusOf(id, job));
-            if (job.state != "done" && !m_models) { // Fugue asks nothing more of it (over HTTP it polls, and purge() ends it)
+            if ((job.state != "done" || job.abandoned) && !m_models) { // Fugue asks nothing more of it (over HTTP it polls, and purge() ends it)
                 m_progress.erase(id);
                 m_jobs.erase(id);
             }
@@ -3026,7 +3180,9 @@ private:
         self->say(self->statusOf(self->m_current, self->m_jobs[self->m_current]));
     }
 
-    std::mutex m_out; // stdout, written by both threads
+    std::mutex m_out; // stdout, written by both threads; and with it m_client
+    bool m_onSocket = false; // --socket: the protocol goes to m_client, not to stdout
+    int m_client = -1;       // the client of the socket that is being served, or -1
     std::mutex m_mutex;
     std::condition_variable m_wake;
     std::map<std::string, Job> m_jobs;
@@ -3328,6 +3484,39 @@ static int inspectFiles(int argc, char **argv) {
     return 0;
 }
 
+// --serve --socket PATH [--idle-exit SECONDS]: the provider protocol on a Unix socket (Server::serveSocket).
+int serveOnSocket(int argc, char **argv) {
+    std::string socketPath;
+    long idleExitSeconds = 0;
+    for (int i = 2; i < argc; ++i) {
+        const std::string flag = argv[i];
+        if (i + 1 >= argc) {
+            std::fprintf(stderr, "fugue-helper: %s needs a value\n", flag.c_str());
+            return 2;
+        }
+        const std::string value = argv[++i];
+        if (flag == "--socket") {
+            socketPath = value;
+        } else if (flag == "--idle-exit") {
+            char *end = nullptr;
+            errno = 0;
+            idleExitSeconds = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end != '\0' || errno != 0 || idleExitSeconds < 1 || idleExitSeconds > 31536000) {
+                std::fprintf(stderr, "fugue-helper: --idle-exit needs a whole number of seconds from 1 to 31536000, not \"%s\"\n", value.c_str());
+                return 2;
+            }
+        } else {
+            std::fprintf(stderr, "fugue-helper: unknown option %s\n", flag.c_str());
+            return 2;
+        }
+    }
+    if (socketPath.empty()) {
+        std::fprintf(stderr, "usage: fugue-helper --serve --socket PATH [--idle-exit SECONDS]\n");
+        return 2;
+    }
+    return Server().serveSocket(socketPath, idleExitSeconds);
+}
+
 int main(int argc, char **argv) {
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
     fugue_helper::initTls(); // before any OpenSSL use (tls_trust.h: the portable build reads no openssl.cnf)
@@ -3340,8 +3529,12 @@ int main(int argc, char **argv) {
         sd_set_log_callback(logToStderr, nullptr);
         return serveHttp(argc, argv);
     }
+    if (argc > 2 && std::string(argv[1]) == "--serve") {
+        sd_set_log_callback(logToStderr, nullptr);
+        return serveOnSocket(argc, argv);
+    }
     if (argc != 2) {
-        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
+        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve [--socket PATH [--idle-exit SECONDS]] | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
     }
     sd_set_log_callback(logToStderr, nullptr);
