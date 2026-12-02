@@ -533,6 +533,8 @@ Item {
         case "canvas-view.group": return {enabled: canvasData.layersEditable && chosenRows.length > 0 && chosenRows.every(r => r.kind !== "picture")}
         case "canvas-view.ungroup": return {enabled: canvasData.layersEditable && chosenRows.length > 0 && chosenRows.every(r => r.kind === "group")}
         case "canvas-view.merge-down": return {enabled: mergeable}
+        case "canvas-view.duplicate-layer": return {enabled: canvasData.layersEditable && chosenRows.length > 0}
+        case "canvas-view.delete-layer": return {enabled: canvasData.layersEditable && chosenRows.length > 0 && !layersPanel.lockedIn(layersPanel.chosen)}
         case "canvas-view.layer-properties": return {enabled: canvasData.layersEditable && layersPanel.current !== null}
         case "canvas-view.undo": return {enabled: !selectionUndoes || selectionLayer.canUndo}
         case "canvas-view.redo": return {enabled: !selectionUndoes || selectionLayer.canRedo}
@@ -609,6 +611,9 @@ Item {
         case "canvas-view.add-mask": addMaskToCurrent(); break
         case "canvas-view.new-layer": canvasData.newLayer(); break
         case "canvas-view.merge-down": if (mergeable) canvasData.mergeDown(layersPanel.current.position); break
+        // The layers panel's own Duplicate and Delete, on its selection (the Layer menu's rows).
+        case "canvas-view.duplicate-layer": layersPanel.run("canvas-layers.duplicate"); break
+        case "canvas-view.delete-layer": if (!layersPanel.lockedIn(layersPanel.chosen)) layersPanel.run("canvas-layers.delete"); break
         case "canvas-view.flatten": canvasData.flatten(); break
         case "canvas-view.group": canvasData.groupLayers(layersPanel.chosen); break
         case "canvas-view.ungroup": canvasData.ungroup(layersPanel.chosen); break
