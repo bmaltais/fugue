@@ -496,6 +496,10 @@
     "one": "%n error",
     "other": "%n errors"
   },
+  "%n runs": {
+    "one": "%n run",
+    "other": "%n runs"
+  },
   "+%1 lines": "+%1 lines",
   "+%n lines": {
     "one": "+%n line",

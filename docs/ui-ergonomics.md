@@ -2382,3 +2382,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Why: a swap is never silent, and it is known before Generate. No Undo: the run's copy has the file, nothing is edited.
 - Rules met: Words (the file and the tier), Primary (no control added), Stable layout (the line the bar has).
 - Not checked by a person: right to left, and a real read of several GB.
+
+### 2026-12-01 Runs of two tabs at once: the pill, Cancel and the Queue area name a lane (#849 slice 3; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: the run pill (`runPillText`, `runPillCount`), the toolbar's Cancel (`runCancelButton`) and the Queue area's rows (`queueDetail`). No control added.
+- Old: one run went at a time, so the pill, Cancel and the Queue area were of "the" run.
+- New: a tab whose nodes are all on one RunPod instance or paired helper runs beside another tab's run on this computer. The pill and Cancel are of the shown tab's run; a tab with no run shows the first one going; a tab whose runs only wait says "Waiting for the GPU". The pill's count says "3 runs" once runs of other tabs are going or waiting, "1 of 3" for one tab's batch as before. In the Queue area each lane is numbered by itself, and when more than one lane has a row each row's second line begins with its lane ("This computer · Waiting, from the window", "gx10 · Sampler 40% · from the window").
+- Why: the shown tab's run is the one a person looks at and means by Cancel (Fitts: no new control to reach); the lane is named only when it is news, so the usual single-lane window reads as before.
+- Rules met: Primary (nothing added), Words (the lane's name is the instance's own), Stable layout (the pill grows by its count only), Right to left (the lane leads the line as the node did).
+- Not checked by a person: a real remote run beside a local one, and the pictures on a real display.

@@ -4737,6 +4737,23 @@ they add no queue of their own.
   other run it does what `fugue runs cancel` does, so both ways end a run the same way. Move to
   front renames a waiting entry into class 3 ahead of the other waiting ones (9.8); it never goes
   ahead of the run going.
+- **Lanes in the window** (#849, [9.2](#92-scheduling), [9.8](#98-runs-across-processes)). A run of a tab or of the App view
+  whose nodes are all placed on one RunPod instance or one paired helper is queued in that instance's lane, so it goes while a
+  run of this computer goes, and the window shows both. The classifier is the command line's (`laneInstanceFor`), asked after
+  the questions before a run (consent, models a host lacks), which stay on the window's first run thread; a Generate, a Batch's
+  runs and a Continue ask for a lane, a canvas action and a live preview never do. Each lane has a run thread of its own, made
+  when first needed, with its own providers and result cache, which never checks. **A tab never has two runs going**: a run of a
+  tab is not queued while an earlier run of that tab is in another lane (or not yet placed in one); it shows as waiting (the
+  tab's mark, the pill) and goes when that run ends, and Cancel, Run first and closing the window work on it as on a queued
+  run. Two runs of one tab in one lane queue at once, in order. The runs of different tabs overlap. *The pill and Cancel are of
+  the shown tab*: its going run's node, progress, clock and time left; a tab with runs that only wait says "Waiting for the
+  GPU"; a tab with no run shows the first run going in the window; the toolbar's Cancel ends the shown tab's run (the going
+  one, else its last waiting one), else that first run. A progress or node event is of its run (by the run's id), never of
+  another run that is on a node of the same path. When runs of other tabs are going or waiting too, the pill's count says
+  "3 runs" in place of "1 of 3" (a batch of one tab). In the Queue area each lane's runs are numbered in that lane (the one
+  going, then 1, 2 …), and once more than one lane has a row each row's second line begins with its lane: "This computer", or the
+  instance's name. Closing the window cancels every lane's run, all at once, then waits for them. A lane run is asked again at
+  its turn whether its instance is still a lane (9.8): one that is not ends as failed with `placed_elsewhere`.
 - The panel and the toolbar are made only when shown, and the window keeps its item budget.
   The panel reads the queue folder (a file watch, nothing at idle); only while it is open does it
   read the going run's events once a second and list the history.

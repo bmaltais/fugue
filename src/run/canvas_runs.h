@@ -60,10 +60,13 @@ class CanvasRuns : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App")
-    // The run pill (docs/canvas-look.md 11): any run of the window waiting or active.
+    // The run pill (docs/canvas-look.md 11): any run of the window waiting or active. Runs of different tabs may go at once (a run on a
+    // RunPod pod or a paired helper beside one on this computer, spec 9.2): the pill, the toolbar's Cancel and its progress are those of
+    // the shown tab's run; a tab with none going shows the first run going in the window.
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
-    Q_PROPERTY(bool running READ running NOTIFY changed)      // one is active
-    Q_PROPERTY(int count READ count NOTIFY changed)           // waiting and active
+    Q_PROPERTY(bool running READ running NOTIFY changed)      // the one the pill shows is active
+    Q_PROPERTY(int count READ count NOTIFY changed)           // waiting and active, of every tab
+    Q_PROPERTY(int otherRuns READ otherRuns NOTIFY changed)   // of those, the ones of the tabs that are not shown
     Q_PROPERTY(QString activeNode READ activeNode NOTIFY progressChanged) // its running node's title
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)       // that node's, or -1
     // A mapped node running (2.7): the item it is making (0-based) and how many it has, else -1 and 0. The run pill says "item 2 of 4".
@@ -120,13 +123,14 @@ public:
     Q_INVOKABLE void toggleFreeze();
 
     bool busy() const { return !m_order.isEmpty(); }
-    bool running() const { return !m_active.isEmpty(); }
+    bool running() const { return pillRun() != nullptr; }
     int count() const { return int(m_order.size()); }
-    QString activeNode() const { return m_activeNode; }
-    qreal progress() const { return m_activeProgress; }
-    int activeItem() const { return m_activeItem; }
-    int activeItems() const { return m_activeItems; }
-    QString activeMessage() const { return m_activeMessage; }
+    int otherRuns() const;
+    QString activeNode() const { return pillRun() ? pillRun()->node : QString(); }
+    qreal progress() const { return pillRun() ? pillRun()->progress : -1; }
+    int activeItem() const { return pillRun() ? pillRun()->item : -1; }
+    int activeItems() const { return pillRun() ? pillRun()->items : 0; }
+    QString activeMessage() const { return pillRun() ? pillRun()->message : QString(); }
     QStringList runningNodes() const;
     int waitingCount() const;
     QString clockTime() const { return m_tabs.value(m_shownTab).clock.running() ? m_tabs.value(m_shownTab).clock.time() : QString(); }
@@ -191,8 +195,11 @@ public:
     int batch() const { return m_batch; }
     void setBatch(int batch);
 
-    // The run ids started here, waiting or active, in queue order.
+    // The run ids started here, waiting or active, in the order they were started (a run started first goes ahead of the waiting ones).
     QStringList runs() const { return m_order; }
+    // The run the pill and Cancel are about now: the shown tab's going run, else (the shown tab having no run at all) the first going; empty
+    // for none.
+    QString pillRunId() const { return pillRun() ? pillRun()->run : QString(); }
 
     Q_INVOKABLE QString start(bool first = false);
     Q_INVOKABLE QString runToSelected();
@@ -475,13 +482,25 @@ private:
     QStringList m_order;
     QSet<QString> m_first; // the waiting runs started ahead of the queue (they keep their order)
     int m_batch = 1;
-    QString m_active;
-    QString m_activeNode;
-    QString m_activeNodePath;
-    qreal m_activeProgress = -1;
-    int m_activeItem = -1;
-    int m_activeItems = 0;
-    QString m_activeMessage;
+    // A run that started (run.started) and has not ended: what it is doing now. One for each run going, whatever its lane, found by
+    // the run's id: an event of one run never changes another's, whatever the nodes' path ids.
+    struct Going {
+        QString run;
+        QString tab;
+        QString node;     // the title of its running node
+        QString nodePath; // and its path id
+        qreal progress = -1;
+        int item = -1;
+        int items = 0;
+        QString message;
+    };
+    QList<Going> m_going; // in the order they started
+    Going *goingOf(const QString &run);
+    const Going *goingOfTab(const QString &tab) const;
+    // What the pill shows: the shown tab's run when it has one going; else, when the shown tab has runs waiting, none (they wait: nothing
+    // of another tab's progress is theirs); else the first going of the window.
+    const Going *pillRun() const;
+    bool hasRuns(const QString &tab) const;
     QString m_shownTab;
     QTimer m_checkTimer;
     QSet<QString> m_countdown; // the runs whose time left counts down: plain full runs of the graph the shown estimate was checked on (#603)
