@@ -32,7 +32,8 @@ bool isHex64(const QString &text) {
 
 QJsonObject HostModel::toJson() const {
     return QJsonObject{{"name", name}, {"size", double(size)}, {"sha256", sha256.isEmpty() ? QJsonValue() : QJsonValue(sha256)},
-                       {"folder", folder}, {"family", family.isEmpty() ? QJsonValue() : QJsonValue(family)}};
+                       {"folder", folder}, {"family", family.isEmpty() ? QJsonValue() : QJsonValue(family)},
+                       {"root", root.isEmpty() ? QJsonValue() : QJsonValue(root)}};
 }
 
 namespace {
@@ -48,6 +49,18 @@ bool safeName(const QString &name) {
         if (part == QLatin1String("..") || part == QLatin1String("."))
             return false;
     return true;
+}
+// A root as a host says it: an absolute path with no step out of it and no control character, else "" (not said).
+QString safeRoot(const QString &root) {
+    if (!root.startsWith(QLatin1Char('/')) || root.size() > 1024 || root.contains(QLatin1Char('\\')))
+        return {};
+    for (const QChar c : root)
+        if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+            return {};
+    for (const QString &part : root.split(QLatin1Char('/')))
+        if (part == QLatin1String("..") || part == QLatin1String("."))
+            return {};
+    return root;
 }
 QString plain(QString text, int most) {
     QString out;
@@ -73,6 +86,7 @@ HostModel HostModel::fromJson(const QJsonObject &object) {
     model.sha256 = isHex64(sha) ? sha : QString();
     model.folder = model.name.contains(QLatin1Char('/')) ? model.name.section(QLatin1Char('/'), 0, 0) : QString(); // from the name, not the host's say
     model.family = plain(object.value("family").toString(), 80);
+    model.root = safeRoot(object.value("root").toString());
     return model;
 }
 

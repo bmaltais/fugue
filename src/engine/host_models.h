@@ -30,6 +30,7 @@ struct HostModel {
     QString sha256; // lower-case hex; empty until the host has hashed the file
     QString folder; // the first part of `name` ("" for a file straight in a root)
     QString family; // the engine's name for it when the host could tell
+    QString root;   // the host's model folder that holds it, an absolute path there; "" when the helper did not say (one built before it)
 
     // "sha256:<hex>" as a model handle's `hash` has it; empty while the host has not hashed the file.
     QString handleHash() const { return sha256.isEmpty() ? QString() : QStringLiteral("sha256:") + sha256; }
