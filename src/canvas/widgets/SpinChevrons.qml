@@ -11,10 +11,12 @@ Item {
     visible: mouse.containsMouse && !host.editingText
     z: 1
 
+    // The step down at the start edge, the step up at the end; right to left the arrows turn to point outward too.
     Glyph {
-        x: 2
+        anchors.left: parent.left
+        anchors.leftMargin: 2
         anchors.verticalCenter: parent.verticalCenter
-        name: "chevron-left"
+        name: chevrons.host.mirrored ? "chevron-right" : "chevron-left"
         look: chevrons.host.look
         color: chevrons.host.look.label
         font.pixelSize: 12
@@ -23,7 +25,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 2
         anchors.verticalCenter: parent.verticalCenter
-        name: "chevron-right"
+        name: chevrons.host.mirrored ? "chevron-left" : "chevron-right"
         look: chevrons.host.look
         color: chevrons.host.look.label
         font.pixelSize: 12

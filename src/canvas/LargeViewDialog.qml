@@ -11,8 +11,8 @@ import Fugue
 // Fit and 100%. Keys (one keymap with the Graph, docs/ui-ergonomics.md D5): Home or 0 Fit, 1 100%, + and - zoom about
 // the middle, Escape closes (Popup's policy), and `confirm` is Enter. `showBar: false` is for a body with a bar of its
 // own (the Canvas view, which then holds Fit, 100% and the close at the end of its tools: one bar, as the Mask
-// editor). Right to left the bar and the footer mirror, as Settings and Projects do; the body does not, so a picture
-// is never mirrored (a body with controls of its own mirrors them itself).
+// editor). Right to left the whole dialog mirrors with the window's overlay (kit/KitOverlayMirror.qml): the bar, the footer and the body's controls (the
+// player's bar and its tracks); a body that is a picture, or places by x, unmirrors itself (`LayoutMirroring.enabled: false`), so a picture is never mirrored.
 //
 // `name` prefixes the objectNames of the bar and its buttons ("compare": compareBar, compareZoom-fit,
 // compareZoom-actual, compareClose), so a caller's tests find them.

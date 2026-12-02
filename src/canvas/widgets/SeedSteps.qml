@@ -20,8 +20,9 @@ Item {
         required property string mark
         objectName: direction < 0 ? "seedLess" : "seedMore"
         readonly property bool usable: direction < 0 ? host.seedSteps.down : host.seedSteps.up
-        // Left of the dice's zone: − first, + next to the dice.
-        x: host.width - host.glyphZone - (direction < 0 ? 2 : 1) * host.stepSize
+        // Before the dice's zone (its left; right to left its right): − first, + next to the dice.
+        anchors.right: parent.right
+        anchors.rightMargin: host.glyphZone + (direction < 0 ? 1 : 0) * host.stepSize
         y: Math.round((host.height - height) / 2)
         width: host.stepSize
         height: host.stepSize

@@ -225,6 +225,54 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Up);
         QTRY_VERIFY(visibleIn(control(app, "modelSetupToggle-18")));
     }
+
+    // The sheet's rows start at the start edge and keep clear of the scroll bar on its side, and the two chips under a result (Search again,
+    // Add a folder) stand at the start edge too, as the text above them (a Column does not mirror, a bar does): left to right, then right to left.
+    void theRowsAndTheChipsStartAtTheStartEdge_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theRowsAndTheChipsStartAtTheStartEdge() {
+        QFETCH(bool, mirrored);
+        QDir().mkpath(QDir::homePath() + "/ComfyUI/models");
+        App app(load(emptyDoc));
+        fugue::ModelSetup &setup = *app.settings.modelSetup();
+        setup.setEnv(env());
+        QVERIFY(app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
+        setup.setFinder([](const fugue::ModelSetup::FinderJob &, const std::function<void(const fugue::FoundFolder &)> &) {
+            fugue::FindResult result;
+            result.capped = true; // nothing found, and it says it stopped early: Search again is shown
+            return result;
+        }, true);
+        setup.show(true);
+        QTRY_VERIFY(sheet(app)->property("visible").toBool());
+        QQuickItem *list = control(app, "modelSetupList");
+        const auto edges = [&](QQuickItem *item) { // the item's left and right, from the list's
+            const qreal left = item->mapToItem(list, QPointF(0, 0)).x();
+            return QPair<qreal, qreal>(left, left + item->width());
+        };
+        // The consent's text keeps 4u from the list's start edge and the scroll bar's breadth more at the other side (the bar is at the
+        // right left to right, at the left right to left). Re-read until the sheet has laid out.
+        QQuickItem *why = control(app, "modelSetupWhy");
+        const auto margins = [&] {
+            const auto at = edges(why);
+            return mirrored ? QPair<qreal, qreal>(list->width() - at.second, at.first) : QPair<qreal, qreal>(at.first, list->width() - at.second);
+        };
+        QTRY_VERIFY2(margins().first > 0 && margins().second > margins().first + 1,
+                     qPrintable(QStringLiteral("start %1, end %2").arg(margins().first).arg(margins().second)));
+        setup.search();
+        QTRY_VERIFY(setup.searchCapped());
+        QQuickItem *capped = control(app, "modelSetupCapped");
+        for (const char *name : {"modelSetupSearchAgain", "modelSetupAdd"}) {
+            QQuickItem *chip = control(app, name);
+            // At the column's start edge: its left edge on the column's left, right to left its right edge on the column's right.
+            QTRY_VERIFY2(mirrored ? qAbs(edges(chip).second - edges(capped).second) < 0.5 : qAbs(edges(chip).first - edges(capped).first) < 0.5, name);
+        }
+    }
 };
 
 QTEST_MAIN(TestModelSetupSheet)

@@ -66,6 +66,7 @@ ApplicationWindow {
     HelperNotice { id: helperNotice }
     // The width, place and delay of every tooltip in the window (canvas/ToolTipStyle.qml).
     ToolTipStyle { look: App.theme.look; windowWidth: win.width }
+    KitOverlayMirror { window: win } // popups, menus and tooltips mirror right to left (kit/KitOverlayMirror.qml)
 
     // Which bars and panels are shown (#129, panels/chrome_visibility.h). A window without the
     // registry (a test window) shows them all.

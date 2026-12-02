@@ -44,8 +44,6 @@ Question {
     ColumnLayout {
         anchors.fill: parent
         spacing: 3 * root.look.unit
-        LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
-        LayoutMirroring.childrenInherit: true
         Label {
             objectName: "deleteGroupTitle"
             Layout.fillWidth: true

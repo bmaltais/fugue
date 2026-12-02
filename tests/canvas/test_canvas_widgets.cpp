@@ -1392,6 +1392,70 @@ private slots:
 
     // #84: a long ComfyUI folder is filtered by typing. Every word must be in the file's name
     // or its folder; a heading with no match under it is left out; Escape empties the field first.
+    // The menu is the left to right one mirrored: the search glyph, then the query with its hint at the field's start; a row's check, then its text;
+    // and the scroll bar's gutter at the end of the rows where the bar is (the left right to left). Left to right nothing moves.
+    void theMenuMirrorsRightToLeft_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theMenuMirrorsRightToLeft() {
+        QFETCH(bool, mirrored);
+        QTemporaryDir models;
+        for (int i = 0; i < 16; ++i) // more rows than the menu shows, so it scrolls and keeps its gutter clear of the bar
+            QVERIFY(test::writeFixtureFile(models.filePath(QStringLiteral("image-model/m-%1.gguf").arg(i, 2, 10, QLatin1Char('0'))), "weights"));
+        WidgetApp app;
+        app.model.widgets()->setModelRoots({models.path()});
+        app.model.widgets()->setModelSource([](const QString &, const QStringList &,
+                                               std::function<void(QList<WidgetEdit::Model>)> done) { done({}); });
+        QVERIFY(app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
+        const auto find = [&](const char *name) { return canvas_test::item(app.window->contentItem(), name); };
+        const auto box = [](QQuickItem *item) { return QRectF(item->mapToScene(QPointF(0, 0)), QSizeF(item->width(), item->height())); };
+        // Pick a file, so the next opening has a checked row.
+        app.click(app.in("all", "model"));
+        QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
+        app.type("m-07");
+        app.key(Qt::Key_Return);
+        QTRY_VERIFY(!app.menuOpen());
+        app.click(app.in("all", "model"));
+        QTRY_VERIFY(app.menuOpen());
+        QQuickItem *glyph = nullptr, *field = nullptr, *hint = nullptr, *check = nullptr, *list = nullptr;
+        QTRY_VERIFY((glyph = find("widgetMenuSearchGlyph")) && (field = find("widgetMenuSearch")) && (hint = find("widgetMenuSearchHint"))
+                    && (check = find("widgetMenuCheck")) && (list = find("widgetMenuList")));
+        app.window->grabWindow(); // lays the rows out
+        QQuickItem *row = check->parentItem();
+        QQuickItem *own = nullptr; // the checked row's own text
+        for (QQuickItem *child : row->childItems())
+            if (child->objectName() == "widgetMenuText")
+                own = child;
+        QVERIFY(own);
+        const auto near = [](qreal a, qreal b) { return qAbs(a - b) < 0.5; };
+        // All of it read again until the menu has been laid out (its width and the gutter settle as it opens); what is wrong, else empty.
+        const auto problem = [&]() -> QString {
+            const QRectF g = box(glyph), f = box(field), h = box(hint), c = box(check), l = box(list), r = box(row), text = box(own);
+            const qreal gutter = l.width() - r.width(); // the scroll bar's, kept clear
+            if (field->property("effectiveHorizontalAlignment").toInt() != (mirrored ? int(Qt::AlignRight) : int(Qt::AlignLeft)))
+                return QStringLiteral("the query is not aligned to the start edge");
+            const QString where = QStringLiteral(" glyph %1..%2 field %3..%4 hint %5..%6 check %7..%8 text %9..%10 list %11..%12 row %13..%14")
+                                      .arg(g.left()).arg(g.right()).arg(f.left()).arg(f.right()).arg(h.left()).arg(h.right()).arg(c.left()).arg(c.right())
+                                      .arg(text.left()).arg(text.right()).arg(l.left()).arg(l.right()).arg(r.left()).arg(r.right());
+            if (gutter < 1)
+                return "no gutter" + where;
+            const bool ok = mirrored ? g.left() >= f.right() - 0.5 && near(h.right(), f.right()) && c.left() >= text.right() - 0.5 // glyph, query; check, then text
+                                       && near(r.right(), l.right()) && near(r.left(), l.left() + gutter)
+                                     : g.right() <= f.left() + 0.5 && near(h.left(), f.left()) && c.right() <= text.left() + 0.5
+                                       && near(r.left(), l.left()) && near(r.right(), l.right() - gutter);
+            return ok ? QString() : "misplaced" + where;
+        };
+        QTRY_VERIFY2(problem().isEmpty(), qPrintable(problem()));
+        app.key(Qt::Key_Escape); // empties nothing (the field is empty), then closes
+        QTRY_VERIFY(!app.menuOpen());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void typingInTheModelPickerFiltersTheModels() {
         QTemporaryDir models;
         for (const char *file : {"image-model/z-image-turbo-Q8_0.gguf", "image-model/flux-2-klein-4b-Q8_0.gguf",

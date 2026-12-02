@@ -31,6 +31,11 @@ Rectangle {
     // slider fills with the tone, text is the 12px interface size. The model, the gestures and the edits are the Flat widget's.
     property bool compact: false
     readonly property int labelPx: compact ? look.textSize : look.labelSize
+    // Right to left (a form that borrows this widget, as the task bar's Advanced popup does; a node's face never mirrors) the row is the face
+    // mirrored: the label and the value's well start at the right, the value, its glyph and a spin's, seed's or toggle's controls end at the
+    // left. Items sit by anchors (which mirror), a pointer reads `fromStart(x)`: its distance from the start edge.
+    readonly property bool mirrored: LayoutMirroring.enabled
+    function fromStart(x) { return mirrored ? width - x : x }
     readonly property color toneColor: look.params.controlColour === "accent" ? look.accent : look.tone("dusk").glass
     readonly property bool hasWell: !compact || kind !== "toggle"
 
@@ -177,10 +182,11 @@ Rectangle {
         id: valueLabel
         objectName: "widgetValue"
         visible: !root.editingText && !(root.compact && root.kind === "toggle" && root.editable)
-        x: root.valueX
+        anchors.left: parent.left
+        anchors.leftMargin: root.valueX
         y: root.tall ? Math.round(1.5 * root.look.unit) + 16 : 0 // under the caption line (#74)
         z: 1
-        width: root.width - x - root.pad - root.decorWidth - (glyphMark.visible ? glyphMark.width + root.look.unit : 0) - root.stepsWidth
+        width: root.width - root.valueX - root.pad - root.decorWidth - (glyphMark.visible ? glyphMark.width + root.look.unit : 0) - root.stepsWidth
         // Under the caption line, 1.5u above the bottom (as above the caption).
         height: root.tall ? root.height - y - Math.round(1.5 * root.look.unit) : root.height
         verticalAlignment: root.tall ? Text.AlignTop : Text.AlignVCenter
@@ -219,7 +225,8 @@ Rectangle {
     Glyph {
         id: glyphMark
         visible: root.glyph !== "" && !root.editingText
-        x: root.width - root.pad - root.decorWidth - width
+        anchors.right: parent.right
+        anchors.rightMargin: root.pad + root.decorWidth
         anchors.verticalCenter: parent.verticalCenter
         z: 1
         name: root.glyph
@@ -236,7 +243,7 @@ Rectangle {
         sourceComponent: Rectangle {
             objectName: "pasteImageButton"
             visible: !root.editingText
-            x: root.width - root.pad - width
+            x: root.mirrored ? root.pad : root.width - root.pad - width
             y: 2
             width: root.pasteWidth
             height: root.height - 4
@@ -328,11 +335,11 @@ Rectangle {
                 dragging = true
                 root.edits.begin(root.nodeId, root.name)
             }
-            if (root.kind === "spin") // scrub: a step per 6 units
+            if (root.kind === "spin") // scrub: a step per 6 units, towards the end raising it
                 root.edits.previewValue(root.edits.stepped(root.nodeId, root.name, startNumber,
-                                                           Math.round((event.x - pressX) / 6)))
+                                                           Math.round((root.fromStart(event.x) - root.fromStart(pressX)) / 6)))
             else
-                root.edits.previewValue(root.edits.valueAt(root.nodeId, root.name, event.x / root.width))
+                root.edits.previewValue(root.edits.valueAt(root.nodeId, root.name, root.fromStart(event.x) / root.width))
         }
         onReleased: event => {
             if (dragging) {
@@ -357,10 +364,11 @@ Rectangle {
             return
         }
         const buttons = pasteable ? pasteWidth + pad : 0
-        const atEnd = x > width - glyphZone - buttons && x <= width - buttons
+        const along = fromStart(x) // from the start edge: the left, the right right to left
+        const atEnd = along > width - glyphZone - buttons && along <= width - buttons
         switch (kind) {
         case "spin":
-            if (x < glyphZone)
+            if (along < glyphZone)
                 return edits.setValue(nodeId, name, edits.stepped(nodeId, name, number, -1))
             if (atEnd)
                 return edits.setValue(nodeId, name, edits.stepped(nodeId, name, number, 1))

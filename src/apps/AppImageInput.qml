@@ -101,11 +101,7 @@ ColumnLayout {
             function show() {
                 root.recents = root.appView.recentImages()
                 root.results = root.appView.resultPictures()
-                const at = drop.mapToItem(Overlay.overlay, 0, drop.height)
-                menu.wantX = at.x
-                menu.wantY = at.y
-                menu.anchorHeight = drop.height
-                menu.open()
+                menu.openUnder(drop)
             }
             WidgetMenu {
                 id: menu

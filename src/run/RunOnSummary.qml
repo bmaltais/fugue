@@ -141,7 +141,8 @@ Item {
                         }
                         Glyph {
                             look: summary.look
-                            name: "chevron-right"
+                            // Points from the node to where it runs: the other way right to left.
+                            name: Application.layoutDirection === Qt.RightToLeft ? "chevron-left" : "chevron-right"
                             color: summary.look.label
                         }
                         Glyph {

@@ -74,6 +74,30 @@ QObject *repeaterIn(QQuickItem *from) {
     return nullptr;
 }
 
+// The first visible item named `name` below `from` (a menu's rows, a Repeater's delegates, the overlay's popups).
+QQuickItem *visibleNamed(QQuickItem *from, const QString &name) {
+    for (QQuickItem *child : from->childItems()) {
+        if (!child->isVisible())
+            continue;
+        if (child->objectName() == name)
+            return child;
+        if (QQuickItem *found = visibleNamed(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// The first drop-down (ThemedDropDown) below `from`.
+QQuickItem *firstDropDown(QQuickItem *from) {
+    for (QQuickItem *child : from->childItems()) {
+        if (child->isVisible() && QString::fromLatin1(child->metaObject()->className()).startsWith("ThemedDropDown"))
+            return child;
+        if (QQuickItem *found = firstDropDown(child))
+            return found;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 class TestDialogShots : public QObject {
@@ -103,6 +127,11 @@ class TestDialogShots : public QObject {
         save(app, file);
         QVERIFY(QMetaObject::invokeMethod(box, "close"));
         QTRY_VERIFY(!box->property("visible").toBool());
+    }
+    // Whether the menu made by a menu bar or a context menu (a popup that has no property of its own in the window) is showing.
+    bool openPopup(App &app, const char *name) const {
+        const QObject *menu = app.window->findChild<QObject *>(name);
+        return menu && menu->property("visible").toBool();
     }
     // A settings page's inline question, made visible over whatever the page asks.
     void inlineQuestion(App &app, const QString &page, const char *name, const QString &file) {
@@ -264,6 +293,38 @@ private slots:
         QTRY_VERIFY(!named(app, "canvasExportDialog")->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(named(app, "canvasViewDialog"), "close"));
         QTRY_VERIFY(!named(app, "canvasViewDialog")->property("visible").toBool());
+
+        // Templates (a Popup of the window), a drop-down's list over Templates, then the bar's menu and a context menu: surfaces that
+        // set no mirroring of their own, so they follow the window's overlay (kit/KitOverlayMirror.qml).
+        {
+            QVERIFY(app.commands.trigger("file.templates"));
+            QObject *templates = nullptr;
+            QTRY_VERIFY((templates = named(app, "templatesDialog")) && templates->property("opened").toBool());
+            save(app, "templates");
+            QQuickItem *drop = nullptr;
+            QTRY_VERIFY((drop = firstDropDown(app.window->contentItem())));
+            QVERIFY(QMetaObject::invokeMethod(drop, "open"));
+            QTRY_VERIFY(visibleNamed(app.window->contentItem(), "widgetMenuList"));
+            save(app, "templates-dropdown");
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!visibleNamed(app.window->contentItem(), "widgetMenuList"));
+            QVERIFY(QMetaObject::invokeMethod(templates, "close")); // the Apps window has its own pictures (test_app_shelf_window)
+            QTRY_VERIFY(!templates->property("visible").toBool());
+        }
+        {
+            QQuickItem *title = nullptr;
+            QTRY_VERIFY((title = visibleNamed(app.window->contentItem(), "menuTitle-0")));
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, title->mapToScene(QPointF(title->width() / 2, title->height() / 2)).toPoint());
+            QTRY_VERIFY(openPopup(app, "menuDropdown"));
+            save(app, "bar-menu");
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!openPopup(app, "menuDropdown"));
+            QTest::mouseClick(app.window, Qt::RightButton, {}, QPoint(400, 500)); // empty canvas
+            QTRY_VERIFY(openPopup(app, "contextMenuPopup"));
+            save(app, "context-menu");
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!openPopup(app, "contextMenuPopup"));
+        }
 
         // Template details over the Templates dialog.
         QVERIFY(app.commands.trigger("file.templates"));

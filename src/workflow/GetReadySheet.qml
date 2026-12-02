@@ -156,8 +156,8 @@ Popup {
 
                 Column {
                     id: rows
-                    x: 4 * sheet.look.unit
-                    y: 0
+                    anchors.left: parent.left // anchors, not x: right to left the bar is at the left and the rows start at the right
+                    anchors.leftMargin: 4 * sheet.look.unit
                     width: list.width - 8 * sheet.look.unit - (list.ScrollBar.vertical as FugueScrollBar).breadth
 
                     // Where the workflow runs (#405): the models are counted by it, each on the targets its nodes go to.

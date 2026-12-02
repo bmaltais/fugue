@@ -21,7 +21,7 @@ Rectangle {
     border.width: compact && !host.on ? 1 : 0
     border.color: Qt.rgba(0, 0, 0, host.look.light ? 0.1 : 0.25)
     Rectangle {
-        x: track.host.on ? track.width - width - (track.compact ? 2 : 2) : 2
+        x: track.host.on !== track.host.mirrored ? track.width - width - 2 : 2 // on is towards the end: the left right to left
         y: 2
         width: track.compact ? 14 : 8
         height: width

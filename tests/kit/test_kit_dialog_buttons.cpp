@@ -39,6 +39,7 @@ Window {
     id: root
     property string answered: ""
     property bool withField: false
+    KitOverlayMirror { window: root } // as every window of the program: the question's content mirrors with the overlay
     Question {
         id: ask
         objectName: "ask"

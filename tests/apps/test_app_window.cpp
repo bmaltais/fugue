@@ -311,6 +311,11 @@ private slots:
 
         tap(app.window, find(app.window, "sideTab-results"));
         QTRY_VERIFY(app.window->findChild<QObject *>("appLibrary")->property("visible").toBool());
+        if (const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR"); !shots.isEmpty()) { // the results library's picture, light or right to left per the shot variables
+            QTest::qWait(400);
+            QDir().mkpath(shots);
+            QVERIFY(test_support::grab(app.window).save(shots + "/app-library-" + qEnvironmentVariable("FUGUE_SHOT_TAG", "dark") + ".png"));
+        }
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!app.window->findChild<QObject *>("appLibrary")->property("visible").toBool());
 

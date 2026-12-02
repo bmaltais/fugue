@@ -142,7 +142,7 @@ Rectangle {
             Glyph {
                 // Reserved even when the row has nothing to open, so every size sits on one edge.
                 look: row.look
-                name: row.open ? "chevron-down" : "chevron-right"
+                name: row.open ? "chevron-down" : LayoutMirroring.enabled ? "chevron-left" : "chevron-right" // shut, it points to the end edge
                 visible: row.expandable
                 color: row.hovered || row.activeFocus ? row.look.text : row.look.label
                 Layout.alignment: Qt.AlignVCenter

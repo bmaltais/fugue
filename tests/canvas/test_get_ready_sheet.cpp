@@ -201,6 +201,45 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The rows start at the start edge, 4u in, and keep clear of the scroll bar on its side: the bar is at the right left to right and at the left
+    // right to left, so the rows' margin is the larger at the end the bar is.
+    void theRowsKeepClearOfTheScrollBarOnItsSide_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theRowsKeepClearOfTheScrollBarOnItsSide() {
+        QFETCH(bool, mirrored);
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
+        app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("getReadySheet")));
+        FakeSheet fake;
+        fake.view = bigView();
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = find(app.window, "getReadyPack-segment")));
+        QQuickItem *list = find(app.window, "getReadyList");
+        QVERIFY(list);
+        const auto margins = [&] { // from the list's start edge, then its end edge (re-read: the sheet lays out as it shows)
+            const qreal left = row->mapToItem(list, QPointF(0, 0)).x(), right = left + row->width();
+            return mirrored ? QPair<qreal, qreal>(list->width() - right, left) : QPair<qreal, qreal>(left, list->width() - right);
+        };
+        QTRY_VERIFY2(margins().first > 0 && margins().second > margins().first + 1,
+                     qPrintable(QStringLiteral("start %1, end %2").arg(margins().first).arg(margins().second)));
+        // The shut row's chevron points to the end edge, as the row reads.
+        QString chevron;
+        for (QQuickItem *child : row->findChildren<QQuickItem *>())
+            if (child->property("name").toString().startsWith("chevron-"))
+                chevron = child->property("name").toString();
+        QCOMPARE(chevron, QString(mirrored ? "chevron-left" : "chevron-right"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join("\n")));
+    }
+
     // #616 (UI design 2026-11-26): a model with a file of its own has a segmented choice on "Use my file"; the primary reads "Use my file"
     // and has the focus, Enter runs it, Tab reaches the choice, Left and Right choose, Enter on the choice runs the primary too.
     void theChoiceIsOneTabStopAndEnterGoesToThePrimary() {

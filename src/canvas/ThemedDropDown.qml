@@ -40,11 +40,7 @@ Rectangle {
     Keys.onDownPressed: open()
 
     function open() {
-        const at = drop.mapToItem(Overlay.overlay, 0, drop.height)
-        menu.wantX = at.x
-        menu.wantY = at.y
-        menu.anchorHeight = drop.height
-        menu.open()
+        menu.openUnder(drop)
     }
 
     TextMetrics { id: textWidth; font.pixelSize: drop.look.textSize; text: drop.currentText }

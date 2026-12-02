@@ -869,6 +869,96 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // Right to left the whole popover is the left to right one mirrored: a row's label at the start and its value or words at the end, a slider's
+    // fill growing from the start edge with the drag measured from it, Count's label and buttons in the other order, and the popover hung from
+    // the button's other edge. Left to right nothing moves.
+    void theAdvancedPopoverMirrorsRightToLeft_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theAdvancedPopoverMirrorsRightToLeft() {
+        QFETCH(bool, mirrored);
+        Rig r;
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
+        openDialog(r.app);
+        drawRectangle(r.app, 80);
+        QTRY_VERIFY(taskBar(r.app));
+        chooseAction(r.app, indexOf(r, "test-advanced"));
+        r.actions->setVariations("test-advanced", 1);
+        click(r.app, "canvasTaskAdvancedButton");
+        QObject *popover = nullptr;
+        QTRY_VERIFY((popover = r.app.window->findChild<QObject *>("canvasTaskAdvanced")) && popover->property("opened").toBool());
+        QQuickItem *widget = nullptr;
+        QTRY_VERIFY((widget = find(r.app.window, "canvasTaskAdvancedWidget-strength")));
+        const auto box = [](QQuickItem *item) { return QRectF(item->mapToScene(QPointF(0, 0)), QSizeF(item->width(), item->height())); };
+        // Which edge is the start: a thing is "before" another when it is nearer the start edge.
+        const auto before = [&](qreal a, qreal b) { return mirrored ? a > b : a < b; };
+        QQuickItem *label = find(r.app.window, "canvasTaskAdvancedLabel-strength");
+        QQuickItem *value = widget->findChild<QQuickItem *>("widgetValue");
+        QQuickItem *words = find(r.app.window, "canvasTaskAdvancedChoice-style-Restyle");
+        QQuickItem *count = find(r.app.window, "canvasTaskCountLabel");
+        QVERIFY(label && value && words && count && find(r.app.window, "canvasTaskAdvancedLabel-style"));
+        const auto x = [&](const char *name) { return box(find(r.app.window, name)).center().x(); };
+        // A slider row: the label at the start, the value at the end. A choice's row: its label, then its words in the order written.
+        // Count: its label, then 1 2 3 4 from the start. Read again until the popover has laid out as it opens.
+        QTRY_VERIFY(before(box(label).center().x(), box(value).center().x())
+                    && before(x("canvasTaskAdvancedLabel-style"), x("canvasTaskAdvancedChoice-style-Light"))
+                    && before(x("canvasTaskAdvancedChoice-style-Light"), x("canvasTaskAdvancedChoice-style-Default"))
+                    && before(x("canvasTaskAdvancedChoice-style-Default"), box(words).center().x())
+                    && before(box(count).center().x(), x("canvasTaskCount-1")) && before(x("canvasTaskCount-1"), x("canvasTaskCount-4")));
+        // The labels hug the start edge of their boxes (an implicit alignment follows the text, which may be English in a mirrored popup).
+        for (const char *name : {"canvasTaskAdvancedLabel-strength", "canvasTaskAdvancedLabel-style", "canvasTaskCountLabel"})
+            QCOMPARE(find(r.app.window, name)->property("effectiveHorizontalAlignment").toInt(), mirrored ? int(Qt::AlignRight) : int(Qt::AlignLeft));
+        // Hung from the Advanced button by its end edge: the right left to right, the left right to left.
+        const QRectF popup(popover->property("x").toReal(), 0, popover->property("width").toReal(), 0), // in the overlay: the window's coordinates
+                     button = box(find(r.app.window, "canvasTaskAdvancedButton"));
+        if (mirrored)
+            QVERIFY2(qAbs(popup.left() - button.left()) < 1 || popup.left() <= 4, qPrintable(QStringLiteral("%1 %2").arg(popup.left()).arg(button.left())));
+        else
+            QVERIFY2(qAbs(popup.right() - button.right()) < 1 || popup.right() >= r.app.window->width() - 4,
+                     qPrintable(QStringLiteral("%1 %2").arg(popup.right()).arg(button.right())));
+        // The fill grows from the start edge, and a drag towards the end raises the value, whichever way that is on the screen.
+        QQuickItem *fill = widget->findChild<QQuickItem *>("widgetSliderFill");
+        QVERIFY(fill);
+        const QRectF well = box(widget);
+        QTRY_VERIFY(box(fill).width() > 1);
+        if (mirrored)
+            QCOMPARE(box(fill).right(), well.right());
+        else
+            QCOMPARE(box(fill).left(), well.left());
+        const auto at = [&](qreal fromStart) { // a point at that share of the well, from its start edge
+            return QPoint(int(mirrored ? well.right() - fromStart * well.width() : well.left() + fromStart * well.width()), int(well.center().y()));
+        };
+        const auto dragTo = [&](qreal fromStart) {
+            QTest::mouseMove(r.app.window, at(0.5));
+            QTest::mousePress(r.app.window, Qt::LeftButton, {}, at(0.5));
+            for (int i = 1; i <= 6; ++i)
+                QTest::mouseMove(r.app.window, at(0.5 + (fromStart - 0.5) * i / 6));
+            QTest::mouseRelease(r.app.window, Qt::LeftButton, {}, at(fromStart));
+            return widget->property("number").toDouble();
+        };
+        const qreal low = dragTo(0.15);
+        const qreal high = dragTo(0.9);
+        QVERIFY2(low < high, qPrintable(QStringLiteral("%1 then %2").arg(low).arg(high))); // 0.1 to 1: the end of the well is the top of the range
+        QVERIFY(high > 0.8);
+        if (const QByteArray shots = qgetenv("FUGUE_SHOT_DIR"); !shots.isEmpty()) { // FUGUE_SHOT_DIR=<folder>: the popover, then with the pointer over Steps (its chevrons)
+            const QString tag = mirrored ? QStringLiteral("rtl") : QStringLiteral("ltr");
+            QTest::mouseMove(r.app.window, QPoint(1, 1));
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/advanced-popover-%2.png").arg(QString::fromLocal8Bit(shots), tag)));
+            QQuickItem *steps = find(r.app.window, "canvasTaskAdvancedWidget-steps");
+            QVERIFY(steps);
+            QTest::mouseMove(r.app.window, centerOf(steps));
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/advanced-popover-steps-%2.png").arg(QString::fromLocal8Bit(shots), tag)));
+        }
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // In the dialog, which hides the Graph, Edit workflow closes it.
     void editWorkflowClosesTheDialog() {
         Rig r;
