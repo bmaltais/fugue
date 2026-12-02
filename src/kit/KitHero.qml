@@ -7,7 +7,7 @@ import "../canvas"
 // The header of a Drift-style card (docs/canvas-look.md "Drift kit"): a picture, or with none the "dusk" blend (the
 // brand default: lilac, rose and blue blobs on a dark violet-grey), a serif title and a one-line subtitle at the top
 // left, a darkening gradient toward the foot so they read on any picture, an optional status pill and an optional
-// round close button at the top right. It is compact: its height is the title, the subtitle and modest padding (about
+// round close button at the top right (right to left all of it mirrors: `mirrored`). It is compact: its height is the title, the subtitle and modest padding (about
 // 84px for a 32px title at text size 12), never a tall empty band; `minHeight` makes room when a page wants more
 // picture (the Fugue header, 45u). Its top corners follow the card (`cornerRadius`); the foot is square, so a group can
 // start right under it.
@@ -45,6 +45,11 @@ Item {
     signal statusTapped
     signal closed
 
+    // Right to left the header mirrors, whatever its host does (a popup lives outside the window's mirrored root): the title at the right, the
+    // close button, the actions and the pill at the left; the picture does not. The actions inherit it.
+    LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
+    LayoutMirroring.childrenInherit: true
+    readonly property bool mirrored: LayoutMirroring.enabled
     readonly property bool rounded: cornerRadius > 0 && GraphicsInfo.api !== GraphicsInfo.Software
     readonly property color ink: "white"
     // The white title keeps 4.5:1 on a pale picture: the mean luminance of the picture (PictureLuma, read once from a small
@@ -167,7 +172,8 @@ Item {
     Rectangle {
         id: pill
         visible: hero.status !== ""
-        x: close.visible ? close.x - width - 2 * hero.look.unit : hero.width - width - hero.edge
+        x: close.visible ? (hero.mirrored ? close.x + close.width + 2 * hero.look.unit : close.x - width - 2 * hero.look.unit)
+                         : (hero.mirrored ? hero.edge : hero.width - width - hero.edge)
         y: 3 * hero.look.unit
         height: 6 * hero.look.unit
         width: pillRow.implicitWidth + 4 * hero.look.unit
@@ -224,7 +230,7 @@ Item {
         id: close
         objectName: "heroClose"
         visible: hero.showClose
-        x: hero.width - width - hero.edge
+        x: hero.mirrored ? hero.edge : hero.width - width - hero.edge
         y: 3 * hero.look.unit
         width: 6 * hero.look.unit
         height: width
@@ -264,15 +270,17 @@ Item {
     }
     Row {
         id: actionRow
-        x: (hero.showClose ? close.x - hero.look.unit : hero.width - hero.edge) - width
+        x: hero.mirrored ? (hero.showClose ? close.x + close.width + hero.look.unit : hero.edge)
+                         : (hero.showClose ? close.x - hero.look.unit : hero.width - hero.edge) - width
         y: 3 * hero.look.unit
         spacing: hero.look.unit
     }
     Column {
         id: titleBlock
-        x: 5 * hero.look.unit
+        readonly property real pad: 5 * hero.look.unit
+        x: hero.mirrored ? hero.width - pad - width : pad
         y: 4 * hero.look.unit
-        width: hero.width - 2 * x - hero.cluster
+        width: hero.width - 2 * pad - hero.cluster
         spacing: 0.5 * hero.look.unit
         Text {
             width: parent.width
@@ -282,6 +290,7 @@ Item {
             wrapMode: hero.titleLines > 1 ? Text.Wrap : Text.NoWrap
             maximumLineCount: hero.titleLines
             elide: Text.ElideRight
+            horizontalAlignment: Text.AlignLeft // mirrored with the layout: the title starts at the right edge right to left
             color: hero.ink
             readonly property bool serif: hero.look.params.titleFont === "serif"
             font.family: serif ? (hero.look.serifFont !== "" ? hero.look.serifFont : "Noto Serif") : Application.font.family
@@ -297,6 +306,7 @@ Item {
             text: hero.subtitle
             textFormat: Text.PlainText
             elide: Text.ElideRight
+            horizontalAlignment: Text.AlignLeft
             color: Qt.rgba(1, 1, 1, 0.88)
             font.pixelSize: hero.look.textSize
         }

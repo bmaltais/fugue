@@ -244,6 +244,8 @@ struct App {
             return false;
         canvas = item(window->contentItem(), "canvas");
         world = item(window->contentItem(), "world");
+        if (qEnvironmentVariable("FUGUE_SHOT_RTL") == "1") // the pictures of every window test, right to left (the translator sets the language's direction)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         return (canvas && world) || windowUrl != QUrl("qrc:/Main.qml");
     }
 

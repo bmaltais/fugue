@@ -63,8 +63,6 @@ Popup {
                 title: question.heading
                 subtitle: question.subheading
                 showClose: question.heroClose
-                LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
-                LayoutMirroring.childrenInherit: true
                 onClosed: question.close()
             }
         }

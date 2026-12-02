@@ -928,7 +928,7 @@ A dialog is a `KitPanel`; so is each side panel.
 
 Built: compact height (title + subtitle + padding, about 84px = 21u for a 32px title at text size 12), the five tones, the
 picture or the blend, Fraunces at weight 420 (`font.variableAxes`), white title and 88% white subtitle, `PictureLuma` legible
-shade (white title at 4.5:1 on a pale picture), the frosted status pill and close (6u), `actions`. **To change:**
+shade (white title at 4.5:1 on a pale picture), the frosted status pill and close (6u), `actions`. **Right to left** the header mirrors by itself (`LayoutMirroring.enabled` follows the application's layout direction, so a hero in a popup, outside the window's mirrored root, mirrors too): the title and subtitle start at the right edge, the close button is at the left edge, the actions and the pill beside it, the title eliding before them; the picture does not mirror. **To change:**
 
 | Part | Recipe |
 | --- | --- |
