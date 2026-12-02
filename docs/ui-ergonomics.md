@@ -118,6 +118,14 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-02 A chooser's thumb is neutral, never the accent (owner: "yes, use the neutral tone for choosers"; colour decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/kit/KitSegmented.qml` (`neutral`, `toneColor`), every chooser in every window (Seed, Run again, App | Graph, Settings, the PhotoCraft panel).
+- Old: with no tone to take (the Flat look, whose `controlColour` is `accent`, or no panel above) the thumb was the accent fill, the same blue as Generate (D7: one accent fill per area, the primary's).
+- New: the thumb is the neutral raised white of the knob (`kitKnob`, as the toggle's), the chosen label `#17171b` on it (about 17:1). A look with a tone keeps its translucent tone glass. The chips form (`Choices`, `KitChip.current`) already used the quiet selection fill, no accent.
+- Why white: it is the one raised neutral lighter than the recessed track in dark and light (a chip's fill is darker than the track in dark, so it would read as a hole), and it is the kit's own thumb colour ("a white knob and thumb on every theme").
+- Rules met: Primary (D7), Contrast (4.5:1 or more on the thumb).
+
 ### 2026-12-02 The PhotoCraft panel's layout, reviewed against the Canvas task bar (owner: "our helper layout is not great ... review things and improve them"; the agent's details, confidence per point, the owner's to overturn)
 
 - Control: `src/photocraft/PhotoCraftWindow.qml`, `PhotoCraftSeed.qml`, `src/settings/Choices.qml` (`markCurrent`), `src/apps/AppTextArea.qml` (`placeholder`), `photocraft_actions.{h,cpp}` and `photocraft_panel.{h,cpp}` (the per-action `verb` is gone). The ranked review, with a picture of every state before and after: `~/.cache/fugue-verify/2026-12-02-panel-review/` (`review.md`, `sheet-*.png`; not kept in the repository).
@@ -126,7 +134,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Convention: Photoshop's Contextual Task Bar and Fugue's own (prompt, one Generate, nothing said when there is nothing to say); the task bar keeps the seed behind Advanced, which a window with room does not need, so the seed is one quiet row.
 - Taken without the owner (each to confirm): the button is Generate for every action, as the task bar's (the Words rule: the same action, the same verb; the old Cut out against Remove background was the mismatch; high); a check before the chosen chip, in `Choices` as an option so the Settings window is as it was (medium-high); the models line is silent when ready (high); the form is hidden, not dimmed, while PhotoCraft cannot be reached (medium-high); the seed row stays in the form and is not moved behind an Advanced button (medium); chips stay as the picker, not the task bar's action menu, because a switch is one press and the panel has room (the earlier decision stands; medium).
 - Rules met: Floor (Generate is 62px wide and 28 high, the chips 28, the choosers 28 high, their options 22 as the Settings window's are), Primary (Generate or Start PhotoCraft, never both), Gaps (1u inside a chunk, 3u between chunks, a label at its own chooser), Components (`Choices`, `KitSegmented`, `AppTextArea`, `KitNotice`, `ViewButton`, no private copy), Words (Generate, the same everywhere), No technical text around the work (the models line only when there is something to do).
-- Open for the owner: the segmented chooser's thumb is the accent fill in the Flat look in every Fugue window, the same blue as the primary (D7 against the Flat chooser); a look-wide question, not changed here.
+- The segmented chooser's thumb in Flat was the accent blue, as the primary: answered 2026-12-02 (below, the chooser's neutral thumb).
 - Not checked by a person: Hyprland, a real GPU look, text sizes above 12 in the fixed width, right to left by eye (the window test covers it), a translated catalog.
 
 ### 2026-12-02 Edit in: Canvas > Edit in, a status line and one question (#847 slice 8; owner: "start slice 8"; details decided by the agent, confidence per point, the owner's to overturn)
