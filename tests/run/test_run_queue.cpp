@@ -149,6 +149,40 @@ private slots:
         QVERIFY(nothing.value("label").toString().isEmpty());
     }
 
+    // #403: a run that sent paid jobs has its recorded total in run.json; the row says which kind of figure it is and the figure, as the
+    // run's recorder rounded it (up when it is exact or about, down when it is a floor); a run with no cost has none.
+    void aFinishedRowCarriesWhatItsPaidJobsCost() {
+        const auto withCost = [&](const QString &id, const QJsonObject &cost) {
+            ended(id, RunStatus::Ok, "/w/c.fugue");
+            const RunFolder folder = RunFolder::open(m_dir.filePath("runs"), id).value();
+            QJsonObject state = folder.state();
+            if (!cost.isEmpty())
+                state.insert("cost", cost);
+            QVERIFY(folder.writeState(state));
+        };
+        withCost("20261121-120000-000-aaaa", {{"usd", 0.0423}, {"estimated", true}, {"approximate", false}, {"at_least", false}, {"unknown", false}});
+        withCost("20261121-120001-000-aaaa", {{"usd", 0.05}, {"estimated", true}, {"approximate", true}, {"at_least", false}, {"unknown", false}});
+        withCost("20261121-120002-000-aaaa", {{"usd", 0.04239}, {"estimated", true}, {"approximate", true}, {"at_least", true}, {"unknown", false}});
+        withCost("20261121-120003-000-aaaa", {{"usd", 0.0}, {"estimated", true}, {"approximate", false}, {"at_least", true}, {"unknown", true}});
+        withCost("20261121-120004-000-aaaa", {});
+        RunQueue list(paths());
+        list.setWatching(true);
+        const auto row = [&](int index) { return list.history().at(index).toMap(); };
+        QCOMPARE(row(4).value("costKind").toString(), QStringLiteral("exact"));
+        QCOMPARE(row(4).value("costAmount").toString(), QStringLiteral("$0.0423"));
+        QCOMPARE(row(3).value("costKind").toString(), QStringLiteral("about"));
+        QCOMPARE(row(3).value("costAmount").toString(), QStringLiteral("$0.05"));
+        QCOMPARE(row(2).value("costKind").toString(), QStringLiteral("at_least"));
+        QCOMPARE(row(2).value("costAmount").toString(), QStringLiteral("$0.0423")); // down: a floor is never above
+        QCOMPARE(row(1).value("costKind").toString(), QStringLiteral("unknown"));
+        QVERIFY(row(1).value("costAmount").toString().isEmpty()); // never "$0"
+        // The run that recorded none says nothing of it: its row is there (the newest, with the key the others have), and the key is empty.
+        QCOMPARE(row(0).value("run").toString(), QStringLiteral("20261121-120004-000-aaaa"));
+        QVERIFY(row(0).contains("costKind") && row(0).contains("costAmount"));
+        QVERIFY(row(0).value("costKind").toString().isEmpty());
+        QVERIFY(row(0).value("costAmount").toString().isEmpty());
+    }
+
     void theHistoryIsTheLastEightEndedRunsNewestFirstAndOnlyWhileWatching() {
         for (int i = 1; i <= 10; ++i)
             ended(QStringLiteral("20261121-1000%1-000-aaaa").arg(i, 2, 10, QLatin1Char('0')),

@@ -1069,6 +1069,26 @@ private slots:
         QCOMPARE(o.json().value("data").toObject().value("outputs").toObject().keys(), (QStringList{"b"}));
     }
 
+    // #403: `runs result` lists each node's recorded cost so that they add up to the run's total: a node that failed after it sent a paid job is
+    // one of them (its cost is on its node.error), though it made no output.
+    void runsResultCostsEveryNodeThatSentAJobTheFailedOnesToo() {
+        auto folder = RunFolder::create(runsRoot(), "20261121-100001-000-dddd");
+        QVERIFY(folder.ok());
+        folder->writeState(QJsonObject{{"status", "failed"}});
+        const QJsonObject node{{"type", "fugue/show"}, {"version", "1.0.0"}, {"inputs", QJsonObject()}, {"sink", true}};
+        folder->writeCompiled(QJsonObject{{"fugue-compiled", 1}, {"source", "sha256:" + QString(64, '0')},
+                                          {"nodes", QJsonObject{{"a", node}, {"b", node}}}, {"skipped", QJsonObject()}});
+        const QJsonObject paid{{"usd", 0.025}, {"estimated", true}, {"approximate", false}, {"at_least", false}, {"unknown", false}};
+        const QJsonObject lost{{"usd", 0.0}, {"estimated", true}, {"approximate", false}, {"at_least", true}, {"unknown", true}};
+        const QJsonObject total{{"usd", 0.025}, {"estimated", true}, {"approximate", false}, {"at_least", true}, {"unknown", false}};
+        folder->appendEvent(QJsonObject{{"event", "node.done"}, {"node", "a"}, {"outputs", QJsonObject{{"text", "a"}}}, {"seconds", 0.1}, {"cost", paid}});
+        folder->appendEvent(QJsonObject{{"event", "node.error"}, {"node", "b"}, {"error", QJsonObject{{"code", "node_failed"}, {"message", "it broke"}}}, {"cost", lost}});
+        folder->appendEvent(QJsonObject{{"event", "run.done"}, {"status", "failed"}, {"errors", QJsonArray()}, {"cost", total}});
+        const QJsonObject data = fugue({"runs", "result", "20261121-100001-000-dddd", "--json"}).json().value("data").toObject();
+        QCOMPARE(data.value("cost").toObject(), total);
+        QCOMPARE(data.value("node_cost").toObject(), (QJsonObject{{"a", paid}, {"b", lost}}));
+    }
+
     // Run to here on a group's card (3.4): the target is the instance, and its result is what the nodes inside it made.
     void runsResultOfAGroupCardTargetListsTheNodesInsideIt() {
         auto folder = RunFolder::create(runsRoot(), "20261123-100000-000-ffff");

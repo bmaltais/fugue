@@ -38,7 +38,31 @@ namespace fugue {
 struct CompiledGraph;
 struct Description;
 struct GraphCheck;
+struct ProviderInstance;
 class Registry;
+
+// A service that bills for its models (the one test of the estimate and of the record): an instance that runs off this machine (placementOf: a
+// provider on the internet, a module at an address out there), or one whose describe states a price (a module that runs here and charges, or
+// gave a price that was refused: it bills, and its node is unknown). A module that runs here and states no price is free. This computer's own
+// models (omarchy, and a host paired with it), a model server at an address, the Fugue helper, an ssh host and RunPod (its own cost row stays)
+// are never in it. `description` is what the instance said of itself; null when it did not answer.
+bool billsPerJob(const ProviderInstance &instance, const Description *description);
+
+// What one job cost, once it came back (#403, the record; the estimate before a run is the same sum made from what the check knows): the price
+// applied to what the provider says it used, `used` of the job's result (spec 8.1): the size of the picture it made (`width`, `height`; none: the
+// vendor's own size, the price's `unset_size`), `steps` (none: the model's default in `defaults`), the megapixels it sent (`megapixels`, Replicate), and
+// the pictures that went in at the size they were sent at (`input_pictures`, as inputPicturesOf says). One function with the estimate's: a figure
+// before and after a run differ only where the run did.
+struct JobCost {
+    std::optional<NanoUsd> nano; // nothing: a size or a step count the price needs is not in `used`, and the model has no default
+    bool inputsUnpriced = false; // the figure is a floor: an input picture the price does not cover, or the prompt's tokens
+    bool approximate = false;    // the price is not confirmed on the vendor's page
+};
+JobCost costOfJob(const Price &price, const QJsonObject &defaults, const QJsonObject &used);
+
+// "$0.042" from nano-dollars: four decimals (the prices have that many), cents from ten dollars up. Up for a figure that is exact or about, down for
+// an "at least" one, so it is never on the wrong side of the bill.
+QString roughAmount(NanoUsd nano, bool up);
 
 struct CostEstimate {
     NanoUsd nano = 0;             // the nodes that would run and could be priced, added (each times its items)

@@ -11,93 +11,11 @@
 
 #include <limits>
 
-#include "engine/cloudflare_provider.h"
-#include "engine/cost_estimate.h"
-#include "engine/fal_provider.h"
-#include "engine/gemini_provider.h"
-#include "engine/replicate_provider.h"
-#include "scheduler_support.h"
+#include "cost_support.h"
 
 using namespace fugue;
 using namespace fugue::test;
 
-namespace {
-
-template <typename Model> OfferedModel offered(const Model &model, const QJsonObject &defaults) {
-    OfferedModel offer = offeredModel(model.id);
-    offer.price = model.price.price;
-    offer.defaults = defaults;
-    return offer;
-}
-
-Description pricedDescription() {
-    Description description;
-    description.engine = QStringLiteral("cloud");
-    CapabilityOffer offer;
-    offer.capability = QStringLiteral("image.generate");
-    for (const FalModel &model : falShippedModels())
-        offer.models.append(offered(model, model.defaults));
-    for (const ReplicateModel &model : replicateShippedModels())
-        offer.models.append(offered(model, model.defaults));
-    for (const CloudflareModel &model : cloudflareShippedModels())
-        offer.models.append(offered(model, model.defaults));
-    for (const GeminiModel &model : geminiShippedModels())
-        offer.models.append(offered(model, {}));
-    offer.models.append(offeredModel(QStringLiteral("my-org/my-model"))); // one the person added: no price
-    OfferedModel broken = offeredModel(QStringLiteral("acme/broken"));
-    broken.priceRefused = QStringLiteral("The price of acme/broken is not usable: the amount of term 1: it is not a number.");
-    offer.models.append(broken);
-    description.capabilities.append(offer);
-    return description;
-}
-
-const char *kCloudflare9b = "@cf/black-forest-labs/flux-2-klein-9b";
-
-class Bench {
-public:
-    // `type` is the instance's provider type: a service on the internet by default (the world's own are omarchy, this computer's).
-    explicit Bench(const QString &type = QStringLiteral("fal")) {
-        world.type("fugue/paid",
-                   "'capabilities': ['image.generate'], 'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'model', 'type': 'fugue/image-model', 'optional': true},"
-                   " {'name': 'width', 'type': 'number', 'optional': true, 'integer': true}, {'name': 'height', 'type': 'number', 'optional': true, 'integer': true},"
-                   " {'name': 'steps', 'type': 'number', 'optional': true, 'integer': true}, {'name': 'image', 'type': 'image', 'optional': true},"
-                   " {'name': 'images', 'type': 'image', 'list': true, 'optional': true}],"
-                   "'outputs': [{'name': 'image', 'type': 'image'}, {'name': 'text', 'type': 'text'}]",
-                   nullptr);
-        world.kernels.add("fugue/paid", std::make_shared<FakeGenerateKernel>());
-        const auto none = [](const NodeContext &) -> Result<Values> { return Values{}; };
-        world.type("fugue/photo", "'inputs': [], 'outputs': [{'name': 'pic', 'type': 'image'}]", none);
-        world.type("fugue/captions", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]", none);
-        cloud = world.provider("cloud", {});
-        world.providers.last().instance.type = type;
-        cloud->setDescription(pricedDescription());
-    }
-
-    // A paid node `g` on `model` with `extra` inputs ("'width': 2048, ..."), a sink after it, and what else the graph holds.
-    static QByteArray node(const QString &id, const QString &model, const QString &extra = {}) {
-        return QStringLiteral("'%1': {'type': 'fugue/paid', 'inputs': {'prompt': 'x', 'model': {'resource': 'fugue/image-model', 'name': '%2'}%3}},"
-                              " 's%1': {'type': 'fugue/save', 'inputs': {'value': {'from': '%1.image'}}},")
-            .arg(id, model, extra.isEmpty() ? QString() : QStringLiteral(", ") + extra)
-            .toUtf8();
-    }
-
-    // Checks the graph (`nodes` without its braces), lets `edit` change the check, and estimates.
-    CostEstimate cost(QByteArray nodes, const std::function<void(GraphCheck &)> &edit = {}) {
-        nodes.chop(1); // the last comma
-        graph = world.graph("{" + nodes + "}");
-        check = checkGraph(graph, world.environment(), {});
-        if (edit)
-            edit(check);
-        return estimateCost(graph, check, world.registry, check.described);
-    }
-
-    World world;
-    std::shared_ptr<FakeProvider> cloud;
-    CompiledGraph graph;
-    GraphCheck check;
-};
-
-} // namespace
 
 class TestCostEstimate : public QObject {
     Q_OBJECT
@@ -285,16 +203,28 @@ private slots:
         }
     }
 
-    // A provider module is a service that may bill: with no price at all its nodes are unknown (never skipped, as free), and with a price for
-    // some of its models, the others are. This computer's own types stay out (above).
+    // A provider module off this machine is a service that may bill: with no price at all its nodes are unknown (never skipped, as free), and with a
+    // price for some of its models, the others are. One that runs here and states no price is free and not counted (test_run_cost has the record's
+    // side of it); one that runs here and states a price is. This computer's own types stay out (above).
     void aModuleThatGivesNoPriceMakesItsNodesUnknown() {
         Bench bench("acme-images");
+        bench.world.providers.last().instance.address = QStringLiteral("https://images.example.com/v1");
         bench.cloud->setDescription(imageDescription({"acme/model"}));
         const CostEstimate none = bench.cost(Bench::node("g", "acme/model", "'width': 1024, 'height': 1024"));
         QCOMPARE(none.nodes, 1);
         QCOMPARE(none.unknown, QStringList{"g"});
         QCOMPARE(none.line(), QStringLiteral("unknown: 1 node cannot be priced"));
         // One that has a price is priced.
+        bench.cloud->setDescription(pricedDescription());
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
+        // The same module here, with no price: free, nothing to pay and nothing unknown.
+        bench.world.providers.last().instance.address.clear();
+        bench.cloud->setDescription(imageDescription({"acme/model"}));
+        const CostEstimate free = bench.cost(Bench::node("g", "acme/model", "'width': 1024, 'height': 1024"));
+        QVERIFY(!free.hasEstimate());
+        QCOMPARE(free.nodes, 0);
+        QVERIFY(free.unknown.isEmpty());
+        // With a price it bills, here or not.
         bench.cloud->setDescription(pricedDescription());
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
     }

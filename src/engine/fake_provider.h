@@ -39,9 +39,12 @@ public:
     void preview(const QString &job, const QByteArray &frame);
     // Writes each file (name -> bytes) into outputDir; each becomes an output named by the
     // file's base name, e.g. image.png -> outputs.image.
+    // `used` is the result's values used (8.1: width, height, steps, megapixels, input_pictures: what the cost of the job is worked out from, #403)
+    // and `stats` what the provider measured (usage: Gemini's tokens).
     void finish(const QString &job, const QMap<QString, QByteArray> &files,
-                const QJsonObject &used = {});
-    void fail(const QString &job, const Error &error);
+                const QJsonObject &used = {}, const QJsonObject &stats = {});
+    // `notBilled`: a failure the vendor does not bill (JobStatus::notBilled).
+    void fail(const QString &job, const Error &error, bool notBilled = false);
 
 private:
     struct Job {

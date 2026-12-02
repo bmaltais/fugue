@@ -403,10 +403,11 @@ void FalProvider::change(const QString &id, const JobStatus &status) {
     emit statusChanged(id, status);
 }
 
-void FalProvider::fail(const QString &id, const Error &error) {
+void FalProvider::fail(const QString &id, const Error &error, bool notBilled) {
     JobStatus status;
     status.state = QStringLiteral("error");
     status.error = error;
+    status.notBilled = notBilled;
     change(id, status);
 }
 
@@ -536,7 +537,7 @@ void FalProvider::uploadNext(const QString &id) {
              const int code = statusOf(initiated);
              const QJsonObject answer = answerOf(initiated);
              if (code != 200)
-                 return fail(id, failure(initiated, answer));
+                 return fail(id, failure(initiated, answer), statusOf(initiated) >= 500);
              const QUrl fileUrl(answer.value("file_url").toString());
              const QUrl uploadUrl(answer.value("upload_url").toString());
              if (!downloadUrlAllowed(fileUrl, host()) || !downloadUrlAllowed(uploadUrl, host()))
@@ -547,7 +548,7 @@ void FalProvider::uploadNext(const QString &id) {
              call(id, send(uploadUrl, "PUT", upload.bytes, upload.type.toUtf8(), false, kJsonCap), [this, id, job, fileUrl](QNetworkReply *put) {
                  const int status = statusOf(put);
                  if (status == 0)
-                     return fail(id, failure(put, {}));
+                     return fail(id, failure(put, {}), statusOf(put) >= 500);
                  if (status < 200 || status >= 300)
                      return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1's storage refused the picture (HTTP %2).").arg(m_instance.name).arg(status),
                                                QStringLiteral("Run the node again.")));
@@ -625,7 +626,7 @@ void FalProvider::sendJob(const QString &id) {
              const QString cancelUrl = answer.value("cancel_url").toString();
              if (code != 200 && code != 201 && code != 202) {
                  if (!job->status.isTerminal())
-                     fail(id, failure(posted, answer, true));
+                     fail(id, failure(posted, answer, true), statusOf(posted) >= 500);
                  return;
              }
              // Only the URLs the service returned are used, and only when they are on fal's own hosts: the key goes with them.
@@ -808,6 +809,7 @@ void FalProvider::saveImage(const QString &id, const QByteArray &bytes) {
         used.insert("steps", job->sent.value(job->spec.stepsField));
     if (!job->spec.guidanceField.isEmpty() && job->sent.contains(job->spec.guidanceField))
         used.insert("guidance", job->sent.value(job->spec.guidanceField));
+    used.insert("input_pictures", inputPicturesOf(job->request.inputs)); // the cost of the job counts them (#403)
     job->result = JobResult{QJsonObject{{"image", QJsonObject{{"path", path}, {"format", format}}}}, used};
     JobStatus status;
     status.state = QStringLiteral("done");

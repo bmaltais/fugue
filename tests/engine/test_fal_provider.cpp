@@ -12,6 +12,8 @@
 #include <QTimer>
 #include <QtTest>
 
+#include <functional>
+
 #include "engine/fal_provider.h"
 #include "engine/providers.h"
 #include "fake_http.h"
@@ -240,6 +242,7 @@ private slots:
         QCOMPARE(result.used.value("engine").toString(), QStringLiteral("fal@fal-ai/flux/dev"));
         QCOMPARE(result.used.value("model").toObject().value("name").toString(), QString(kDev));
         QCOMPARE(result.used.value("steps").toInt(), 20);
+        QVERIFY(result.used.value("input_pictures").toArray().isEmpty()); // the cost of the job counts the pictures that went in (#403): none
 
         // The key reached the queue (every call) and nothing else.
         QVERIFY(!fixture.api.requests().isEmpty());
@@ -445,12 +448,41 @@ private slots:
             auto provider = fixture.provider();
             const JobStatus status = run(*provider, fixture.request("image.generate", kDev, {{"prompt", "x"}}));
             QVERIFY2(status.state == QLatin1String("error"), row.name);
+            // fal does not bill a job that ended in a 5xx (#403); every other failure after the job was sent has a cost nobody knows.
+            QVERIFY2(status.notBilled == (QStringLiteral("500 oom 502 504").split(' ').contains(QLatin1String(row.name))), row.name);
             QVERIFY2(status.error.code == row.code, qPrintable(QStringLiteral("%1: %2 (%3)").arg(row.name, status.error.code, status.error.message)));
             QVERIFY2(status.error.message.contains(row.says, Qt::CaseInsensitive), qPrintable(QStringLiteral("%1: %2").arg(row.name, status.error.message)));
             const QByteArray said = json(status.error.toJson());
             QVERIFY2(!said.contains(kKey) && !said.contains("secretsecret"), row.name);
             if (QLatin1String(row.name) == QLatin1String("401"))
                 QVERIFY(status.error.hint.contains("Settings > Providers"));
+        }
+    }
+
+    // fal does not bill a job its queue refused (a 5xx to the submit), but a poll or the result's fetch that fails comes after fal took the job: it
+    // may well be billed, so the failure is not "not billed" and the record says unknown, never $0 (#403).
+    void aServerErrorAfterTheJobWasTakenIsNotFree() {
+        struct Row {
+            const char *name;
+            bool notBilled;
+            std::function<void(Fixture &)> arrange;
+        };
+        const HttpResponse down{500, json({{"detail", "boom"}})};
+        const QList<Row> rows{
+            {"submit", true, [&](Fixture &f) { f.api.on("POST", "/fal-ai/flux/dev", [&](const HttpRequest &) { return down; }); }},
+            {"poll that keeps failing", false, [&](Fixture &f) { f.api.on("GET", "/fal-ai/flux/requests/r1/status", [&](const HttpRequest &) { return down; }); }},
+            {"poll refused outright", false,
+             [&](Fixture &f) { f.api.on("GET", "/fal-ai/flux/requests/r1/status", [](const HttpRequest &) { return HttpResponse{501, "{}"}; }); }},
+            {"result fetch", false, [&](Fixture &f) { f.result = down; }},
+            {"picture download", false, [](Fixture &f) { f.cdn.on("GET", "/files/out.png", [](const HttpRequest &) { return HttpResponse{500, "{}"}; }); }},
+        };
+        for (const Row &row : rows) {
+            Fixture fixture;
+            row.arrange(fixture);
+            auto provider = fixture.provider();
+            const JobStatus status = run(*provider, fixture.request("image.generate", kDev, {{"prompt", "x"}}));
+            QVERIFY2(status.state == QLatin1String("error"), row.name);
+            QVERIFY2(status.notBilled == row.notBilled, row.name);
         }
     }
 

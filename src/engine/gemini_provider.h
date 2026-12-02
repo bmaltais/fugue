@@ -72,7 +72,8 @@ private:
     void finish(const QString &id, QNetworkReply *reply);
     void saveImage(const QString &id, const QByteArray &bytes);
     void change(const QString &id, const JobStatus &status);
-    void fail(const QString &id, const Error &error);
+    // `notBilled`: Google does not bill the job (a refused request, an answer with no candidate, #403).
+    void fail(const QString &id, const Error &error, bool notBilled = false);
     void forgetOldJobs();
 
     ProviderInstance m_instance;

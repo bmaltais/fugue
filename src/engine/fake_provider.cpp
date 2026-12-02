@@ -90,7 +90,7 @@ void FakeProvider::preview(const QString &job, const QByteArray &frame) {
 }
 
 void FakeProvider::finish(const QString &job, const QMap<QString, QByteArray> &files,
-                          const QJsonObject &used) {
+                          const QJsonObject &used, const QJsonObject &stats) {
     if (!m_jobs.contains(job))
         return;
     const QDir dir(m_jobs[job].request.outputDir);
@@ -105,17 +105,18 @@ void FakeProvider::finish(const QString &job, const QMap<QString, QByteArray> &f
         outputs.insert(info.completeBaseName(),
                        QJsonObject{{"path", info.absoluteFilePath()}, {"format", info.suffix()}});
     }
-    m_jobs[job].result = JobResult{outputs, used};
+    m_jobs[job].result = JobResult{outputs, used, stats};
     JobStatus done;
     done.state = QStringLiteral("done");
     done.progress = 1;
     change(job, done);
 }
 
-void FakeProvider::fail(const QString &job, const Error &error) {
+void FakeProvider::fail(const QString &job, const Error &error, bool notBilled) {
     JobStatus failed;
     failed.state = QStringLiteral("error");
     failed.error = error;
+    failed.notBilled = notBilled;
     change(job, failed);
 }
 

@@ -28,12 +28,14 @@
 #include <QUrl>
 
 #include "engine/canonical.h"
+#include "engine/cost_estimate.h"
 #include "engine/file_hashes.h"
 #include "engine/freeze.h"
 #include "engine/list_map.h"
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/ids.h"
+#include "engine/run_cost.h"
 #include "engine/run_targets.h"
 #include "engine/run_times.h"
 #include "engine/model_library.h"
@@ -132,6 +134,7 @@ struct ItemRun {
     double seconds = 0;
     QDateTime started;
     QString job;                 // its job on the host, once submitted (what an early job of a reader names)
+    CostRecord cost;             // what its paid jobs cost (#403): nothing for an item the cache served
 };
 
 QString itemStateName(ItemState state) {
@@ -209,6 +212,8 @@ struct NodeRun {
     // Linked jobs: the early submit of this node (Phase::Linked, or Waiting/Ready/Running until its job is taken over or dropped), what its
     // kernel says it will make (so the nodes after it can be sent too), and the seeds drawn for the early request, which the real one reuses.
     std::optional<Link> link;
+    CostRecord cost;           // what its paid jobs cost (#403): every item's, and the jobs that failed; not reset when the node is prepared again, a job that was billed stays
+    bool costOpen = false;     // a job was sent and has not been recorded yet: run.json counts it as unknown until it is, so a run closed from outside says "at least"
     double jobSeconds = 0;     // the sum of its jobs' own times on the worker (`stats.seconds`), when every job gave one (#603)
     bool jobSecondsMissing = false; // a job of it gave none (an older helper, or another kind of provider)
     bool sentEarly = false; // its job was sent before the node's own start and not dropped: its time from that start is not the job's (#603)
@@ -274,6 +279,13 @@ template <typename T, typename Call> Result<T> guarded(Call call) {
 QJsonObject withShown(QJsonObject record, const QJsonObject &shown) {
     if (!shown.isEmpty())
         record.insert("shown", shown);
+    return record;
+}
+
+// `record` with what the node's paid jobs cost (#403), when it had any: a cache hit has none.
+QJsonObject withCost(QJsonObject record, const CostRecord &cost) {
+    if (cost.any())
+        record.insert("cost", cost.toJson());
     return record;
 }
 
@@ -571,6 +583,7 @@ private:
         QJsonObject autos;
         QJsonObject providers;
         QJsonObject nodes;
+        CostRecord total;
         for (const QString &path : std::as_const(m_order)) {
             const NodeRun &n = m_nodes[path];
             if (!n.autoValues.isEmpty())
@@ -596,6 +609,9 @@ private:
                     QJsonObject entry{{"key", item.key}, {"state", running ? QStringLiteral("running") : itemStateName(item.state)}};
                     if (item.seed)
                         entry.insert("seed", double(*item.seed));
+                    const CostRecord itemCost = costShown(n, item.cost, i == n.cursor);
+                    if (itemCost.any())
+                        entry.insert("cost", itemCost.toJson());
                     QJsonObject from;
                     for (auto it = item.from.begin(); it != item.from.end(); ++it)
                         from.insert(it.key(), it.value());
@@ -615,8 +631,15 @@ private:
                 node.insert("held", n.held);
             if (n.state == NodeState::Error)
                 node.insert("error", n.error.toJson());
+            const CostRecord cost = costShown(n, n.cost, true);
+            if (cost.any()) {
+                node.insert("cost", cost.toJson());
+                total.add(cost);
+            }
             nodes.insert(path, node);
         }
+        if (total.any())
+            state.insert("cost", total.toJson()); // the run's, run.done carries it too (RunFolder::finish)
         state.insert("auto", autos);
         state.insert("providers", providers);
         state.insert("nodes", nodes);
@@ -1414,7 +1437,7 @@ private:
                           {"key", item.key}};
         if (item.state != ItemState::Cached)
             event.insert("seconds", item.seconds);
-        return withShown(event, item.shown);
+        return withCost(withShown(event, item.shown), item.cost);
     }
 
     // The items served from the cache are told first (9.4), once.
@@ -3102,7 +3125,7 @@ private:
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
         recordTime(n, seconds, early);
-        emitEvent(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key), n.shown));
+        emitEvent(withCost(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key), n.shown), n.cost));
         advance();
     }
 
@@ -3263,7 +3286,7 @@ private:
         // A kernel with nothing to ask the provider for (Detail Regions with no box) says so with
         // no capability: its next() and outputs() follow at once, as after a job that finished.
         if (request.capability.isEmpty())
-            return jobResult(path, JobResult({}, {}, QJsonObject{{"seconds", 0.0}})); // a step with no job takes no time on a worker
+            return jobResult(path, JobResult({}, {}, QJsonObject{{"seconds", 0.0}}), false); // a step with no job takes no time on a worker and costs nothing
         const QPointer<Scheduler> self(this);
         m_providers.at(n.instance).provider->submit(request, [self, path](const Result<QString> &job) {
             if (self)
@@ -3297,6 +3320,7 @@ private:
         if (!job)
             return failed(n, job.error());
         n.job = job.value();
+        n.costOpen = true;
         if (n.mapped && n.cursor >= 0)
             n.items[n.cursor].job = n.job;
         const QString id = jobId(n.instance, n.job);
@@ -3348,6 +3372,8 @@ private:
         }
         n.jobOver = true;
         m_jobs.remove(id);
+        if (status.state == QLatin1String("error") || status.state == QLatin1String("cancelled"))
+            recordCost(n, status.notBilled ? CostRecord::free() : CostRecord::unknownJob()); // sent, and it did not come back: unknown unless the vendor does not bill it
         if (status.state == QLatin1String("error")) {
             Error error = status.error;
             if (error.code.isEmpty())
@@ -3363,14 +3389,55 @@ private:
         });
     }
 
-    void jobResult(const QString &path, const Result<JobResult> &result) {
+    // Whether the node's provider bills for its jobs (billsPerJob, the estimate's test): this computer's own models, a host, the helper, RunPod and a
+    // module that runs here and states no price bill nothing.
+    bool bills(const NodeRun &n) const {
+        if (n.instance < 0)
+            return false;
+        const Result<Description> &said = m_candidates.at(n.instance).description;
+        return billsPerJob(m_providers.at(n.instance).instance, said.ok() ? &said.value() : nullptr);
+    }
+
+    // `cost` as run.json says it: a job sent and not recorded yet (`open`) counts as unknown, so a run whose worker dies with a paid job in flight,
+    // closed from outside (RunFolder::finish copies run.json's total), says "at least", never too little with no word of it.
+    CostRecord costShown(const NodeRun &n, CostRecord cost, bool open) const {
+        if (open && n.costOpen && bills(n))
+            cost.add(CostRecord::unknownJob());
+        return cost;
+    }
+
+    // A paid job's cost goes to its node and, for a mapped node, to the item in flight (#403). Nothing for a node that bills nothing here.
+    // Never called for a cache hit: no job went out.
+    void recordCost(NodeRun &n, const CostRecord &cost) {
+        n.costOpen = false;
+        if (!bills(n))
+            return;
+        n.cost.add(cost);
+        if (n.mapped && n.cursor >= 0 && n.cursor < n.items.size())
+            n.items[n.cursor].cost.add(cost);
+    }
+
+    // The cost of a job that came back: the price of its model applied to what it used (costOfJob); a model with no price is unknown, never zero.
+    CostRecord costOfResult(const NodeRun &n, const JobResult &job) const {
+        if (!n.selection || !n.selection->model.price)
+            return CostRecord::unknownJob();
+        return CostRecord::ofJob(costOfJob(*n.selection->model.price, n.selection->model.defaults, job.used), job.stats.value(QStringLiteral("usage")).toObject());
+    }
+
+    // `paid`: the result of a job that went out; false for a step that had nothing to ask a provider for.
+    void jobResult(const QString &path, const Result<JobResult> &result, bool paid = true) {
         NodeRun &n = m_nodes[path];
-        if (!result)
+        if (!result) {
+            if (paid)
+                recordCost(n, CostRecord::unknownJob()); // the job ended and its result did not come: it may well be billed
             return failed(n, result.error());
+        }
         const auto kernel = n.providerKernel;
         const NodeContext context = contextFor(n, n.mapped ? n.cursor : -1);
         const Selection selection = *n.selection;
         const JobResult job = result.value();
+        if (paid)
+            recordCost(n, costOfResult(n, job));
         if (job.stats.value(QStringLiteral("seconds")).isDouble())
             n.jobSeconds += job.stats.value(QStringLiteral("seconds")).toDouble();
         else
@@ -3464,8 +3531,9 @@ private:
         m_outcome.ran.append(n.path);
         const double seconds = n.started.msecsTo(now()) / 1000.0;
         recordTime(n, seconds, n.sentEarly);
-        emitEvent(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key),
-                            n.shown));
+        emitEvent(withCost(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key),
+                                     n.shown),
+                           n.cost));
         advance();
     }
 
@@ -3648,7 +3716,7 @@ private:
         n.state = NodeState::Error;
         n.error = error;
         m_outcome.errors.append(error);
-        emitEvent({{"event", "node.error"}, {"node", n.path}, {"error", error.toJson()}});
+        emitEvent(withCost({{"event", "node.error"}, {"node", n.path}, {"error", error.toJson()}}, n.cost));
     }
 
     void skip(NodeRun &n, const QString &reason) {

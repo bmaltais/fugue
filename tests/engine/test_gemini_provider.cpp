@@ -157,6 +157,10 @@ private slots:
         Fixture fixture;
         // Gemini 3 Pro shows interim pictures as thoughts: the result is the first one that is not.
         fixture.reply = answer({imagePart("thought-picture", true), QJsonObject{{"text", "ok"}}, imagePart(kPng)});
+        // Google's usage is kept beside the cost of the job, not priced (#403).
+        QJsonObject withUsage = QJsonDocument::fromJson(fixture.reply.body).object();
+        withUsage.insert("usageMetadata", QJsonObject{{"promptTokenCount", 12}, {"candidatesTokenCount", 1290}, {"thoughtsTokenCount", 80}, {"totalTokenCount", 1382}});
+        fixture.reply = HttpResponse{200, json(withUsage)};
         auto provider = fixture.provider();
         JobResult result;
         const JobStatus status = run(*provider, fixture.request("image.generate", {{"prompt", "a dot"}, {"width", 1920}, {"height", 1080}, {"seed", 5000000000.0}}), &result);
@@ -176,6 +180,8 @@ private slots:
         QCOMPARE(result.used.value("engine").toString(), QStringLiteral("gemini@gemini-3.1-flash-image"));
         QCOMPARE(result.used.value("seed").toInt(), 705032704); // what was sent
         QCOMPARE(result.used.value("width").toInt(), 1); // the picture's own size
+        QCOMPARE(result.stats.value("usage").toObject(),
+                 (QJsonObject{{"prompt_tokens", 12}, {"output_tokens", 1290}, {"thinking_tokens", 80}, {"total_tokens", 1382}}));
 
         // The key is in the header of the one call, and in no URL, body, result or error.
         const QList<HttpRequest> requests = fixture.api.requests();
@@ -216,10 +222,15 @@ private slots:
         JobStatus status = run(*provider, job);
         QCOMPARE(status.error.code, QStringLiteral("node_failed"));
         QVERIFY(status.error.message.contains("safety rules") && status.error.message.contains("PROHIBITED_CONTENT"));
+        QVERIFY(status.notBilled); // no candidate: Google does not bill it (#403)
+
+        fixture.reply = HttpResponse{200, json({{"candidates", QJsonArray{}}})};
+        QVERIFY(run(*provider, job).notBilled);
 
         fixture.reply = answer({}, "IMAGE_SAFETY");
         status = run(*provider, job);
         QVERIFY(status.error.message.contains("safety rules") && status.error.message.contains("IMAGE_SAFETY"));
+        QVERIFY(!status.notBilled); // a candidate was made: its tokens are billed, nobody knows what
 
         fixture.reply = answer({QJsonObject{{"text", "I can only describe that picture."}}});
         status = run(*provider, job);
@@ -248,6 +259,7 @@ private slots:
         auto provider = fixture.provider();
         fixture.reply = error(403, "PERMISSION_DENIED", "Key " + QString::fromLatin1(kKey) + " is blocked");
         status = run(*provider, job);
+        QVERIFY(status.notBilled); // a 4xx or a 5xx is not billed (#403)
         QCOMPARE(status.error.code, QStringLiteral("provider_unreachable"));
         QVERIFY(!json(status.error.toJson()).contains(kKey));
         QVERIFY(status.error.message.contains("***"));

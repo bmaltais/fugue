@@ -723,6 +723,46 @@ private slots:
         QCOMPARE(fugue({"run", path("gen.fugue"), "--json"}).firstCode(), QString("consent_needed"));
     }
 
+    // #403, spec 8.12: `run --json` says what the run will cost, and the run records what it did cost: in run.json, run.done and `runs result`.
+    // The toy provider module is priced $0.02 an image; nothing here reaches a network.
+    void aRunSaysWhatItWillCostAndThenRecordsWhatItCost() {
+        m_dataHome = path("data");
+        const QString module = m_dataHome + "/fugue/providers/io.example.toy";
+        QDir().mkpath(module);
+        QVERIFY(QFile::copy(fugueFakeModuleProvider(), module + "/toy"));
+        QFile(module + "/toy").setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        write(module + "/provider.json", "{\"manifest\": 1, \"id\": \"io.example.toy\", \"version\": \"0.1.0\", \"name\": \"Toy\", \"transport\": \"stdio\", \"start\": {\"command\": [\"./toy\", \"--stdio\"]}, \"capabilities\": [\"image.generate\"]}");
+        write(path("config/fugue/providers.json"),
+              "{\"providers\": [{\"name\": \"Cloud\", \"type\": \"io.example.toy\", \"address\": \"https://cloud.example.com/v1\"}]}");
+        write(path("paid.fugue"),
+              "{\"fugue\": 1, \"graph\": {\"nodes\": {\"g\": {\"type\": \"fugue/generate-image\", \"version\": \"1.1.0\", \"inputs\": {\"prompt\": \"a dot\", \"width\": 64, \"height\": 64,"
+              " \"model\": {\"resource\": \"fugue/image-model\", \"name\": \"toy\"}}}, \"out\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"g.image\"}}}}}}");
+
+        const Outcome started = fugue({"run", path("paid.fugue"), "--allow-remote", "Cloud", "--json"}, fugueBinary());
+        QVERIFY2(started.exitCode == 0, started.out.constData());
+        const QString id = started.data().value("run").toString();
+        QVERIFY(!id.isEmpty());
+        const QJsonObject before = started.data().value("cost").toObject(); // beside the run id: the figure before the run
+        QCOMPARE(before.value("usd").toDouble(), 0.02);
+        QVERIFY(!before.value("at_least").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(id), QString("ok"), 90000);
+
+        const QJsonObject recorded = RunFolder::open(runsRoot(), id)->state().value("cost").toObject();
+        QCOMPARE(recorded.value("usd").toDouble(), before.value("usd").toDouble()); // nothing changed in between: the same figure
+        QVERIFY(recorded.value("estimated").toBool());
+        const QJsonObject result = fugue({"runs", "result", id, "--json"}, fugueBinary()).data();
+        QCOMPARE(result.value("cost").toObject(), recorded);
+        QCOMPARE(result.value("node_cost").toObject().value("g").toObject(), recorded);
+        const QJsonObject status = fugue({"runs", "status", id, "--json"}, fugueBinary()).data();
+        QCOMPARE(status.value("nodes").toObject().value("g").toObject().value("cost").toObject(), recorded);
+        QCOMPARE(status.value("cost").toObject(), recorded);
+        // The same run again is served from the cache: nothing to pay, nothing recorded.
+        const QString again = fugue({"run", path("paid.fugue"), "--allow-remote", "Cloud", "--json"}, fugueBinary()).data().value("run").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(again), QString("ok"), 90000);
+        QVERIFY(!RunFolder::open(runsRoot(), again)->state().contains("cost"));
+        QVERIFY(!fugue({"runs", "result", again, "--json"}, fugueBinary()).data().contains("cost"));
+    }
+
     void validateWarnsWhenNoProviderCanServeANode() {
         write(path("config/fugue/providers.json"), "{\"providers\": [{\"name\": \"off\", \"type\": \"omarchy\", \"enabled\": false}]}");
         const Outcome o = fugue({"validate", path("gen.fugue"), "--json"});

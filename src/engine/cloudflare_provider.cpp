@@ -122,6 +122,7 @@ struct CloudflareProvider::Job {
     qint64 endedAt = 0;
     QPointer<QNetworkReply> reply;
     QJsonObject sent; // the values sent, for the values used
+    QJsonArray pictures; // the input pictures as sent ({"width", "height"} each, within 511 x 511), for the cost of the job (#403)
 };
 
 CloudflareProvider::CloudflareProvider(ProviderInstance instance, QObject *parent) : Provider(parent), m_instance(std::move(instance)) {}
@@ -383,6 +384,7 @@ void CloudflareProvider::submit(const JobRequest &request, Reply<QString> reply)
         QByteArray bytes;
         QString type;
         QString name;
+        QSize size; // as sent
     };
     QList<Picture> pictures;
     Errors errors;
@@ -410,6 +412,7 @@ void CloudflareProvider::submit(const JobRequest &request, Reply<QString> reply)
             size_t length = 0;
             small.write_to_buffer(".png", &memory, &length);
             Picture picture;
+            picture.size = QSize(small.width(), small.height());
             picture.bytes = QByteArray(static_cast<const char *>(memory), qsizetype(length));
             g_free(memory);
             picture.type = QStringLiteral("image/png");
@@ -427,6 +430,8 @@ void CloudflareProvider::submit(const JobRequest &request, Reply<QString> reply)
     job->handle = handle;
     job->spec = spec;
     job->sent = sent;
+    for (const Picture &picture : pictures)
+        job->pictures.append(QJsonObject{{"width", picture.size.width()}, {"height", picture.size.height()}});
     const QString id = QStringLiteral("cloudflare/%1").arg(++m_count);
     job->status.state = QStringLiteral("running");
     job->status.stage = QStringLiteral("running");
@@ -538,6 +543,7 @@ void CloudflareProvider::saveImage(const QString &id, const QByteArray &bytes) {
             if (job->sent.contains(QLatin1String(key)))
                 used.insert(QLatin1String(key), job->sent.value(QLatin1String(key)));
     }
+    used.insert("input_pictures", job->pictures);
     job->result = JobResult{QJsonObject{{"image", QJsonObject{{"path", path}, {"format", format}}}}, used};
     JobStatus status;
     status.state = QStringLiteral("done");

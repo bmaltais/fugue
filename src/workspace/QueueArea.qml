@@ -15,7 +15,8 @@ import "../media"
 //     queued, "move to front" (waiting runs but the first) and "cancel"
 //   history: how it ended, a thumbnail of the first thing it made (a glyph for a video or a sound),
 //     what to call it (its prompt, else the first output's file name, else the workflow's name), how
-//     it ended, how long it took, when and the workflow's name, "show results" (a click on the row
+//     it ended, how long it took, what its paid jobs cost (as the run recorded it: "about", "at least" or unknown, never lower than
+//     the bill without saying so, #403), when and the workflow's name, "show results" (a click on the row
 //     too: the media browser opens on that run) and "open the run folder"
 AreaView {
     id: panel
@@ -47,7 +48,7 @@ AreaView {
     // more than one lane has a row; "local" is this computer, any other is the name of the instance.
     readonly property bool lanesShown: App.runQueue ? App.runQueue.laneCount > 1 : false
     function laneName(lane) { return lane === "local" ? qsTr("This computer") : lane }
-    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, lane: "local", held: false, source: "cli", label: "", lead: "", leadKind: "",
+    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, lane: "local", held: false, source: "cli", label: "", lead: "", leadKind: "", costKind: "", costAmount: "",
                                    since: 0, node: "", progress: -1, seconds: -1, ended: 0})
     readonly property real u: look.unit
     // Milliseconds since the epoch, read each second while the panel is shown.
@@ -64,6 +65,17 @@ AreaView {
         step(true)
     }
 
+    // What a finished run's paid jobs cost, as the run recorded it (#403), with the " · " that joins it to the line, or nothing for a run with none.
+    // The record is an estimate: "about" where a price is not confirmed, "at least" where the bill may be more, "cost unknown" where nothing could be worked out.
+    function costText(m) {
+        switch (m.costKind) {
+        case "exact": return " · " + m.costAmount
+        case "about": return " · " + qsTr("about %1").arg(m.costAmount)
+        case "at_least": return " · " + qsTr("at least %1").arg(m.costAmount)
+        case "unknown": return " · " + qsTr("cost unknown")
+        default: return ""
+        }
+    }
     // m:ss, and h:mm:ss from an hour on: one function, C++ (RunClock::format), which the run pill and the App view use too.
     function clock(seconds) { return App.runQueue ? App.runQueue.clock(seconds) : "" }
     function ago(ms) {
@@ -361,7 +373,7 @@ AreaView {
                             text: {
                                 const m = done.row
                                 const how = m.status === "ok" ? qsTr("Done") : m.status === "failed" ? qsTr("Failed") : qsTr("Cancelled")
-                                return how + (m.seconds >= 0 ? " · " + panel.clock(m.seconds) : "") + " · " + panel.ago(m.ended)
+                                return how + (m.seconds >= 0 ? " · " + panel.clock(m.seconds) : "") + panel.costText(m) + " · " + panel.ago(m.ended)
                                        + (m.label !== "" ? " · " + m.name : "")
                             }
                         }

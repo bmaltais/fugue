@@ -2393,3 +2393,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Also (a bug the right-to-left picture showed, older than this change): the Queue area's rows were placed by absolute `x`, so in a mirrored window the buttons lay over the name and the spinner. They are anchored now (`mark`, the text, the time, the buttons, the progress line; the history rows too), so the whole row mirrors, the progress line growing from the start edge.
 - Rules met: Primary (nothing added), Words (the lane's name is the instance's own), Stable layout (the pill grows by its count only), Right to left (the rows mirror; the lane leads the line as the node does).
 - Not checked by a person: a real remote run beside a local one, and the pictures on a real display. Pictures (dark, light, right to left, a run here and a run on the helper going) are in `~/.cache/fugue-verify/2026-12-01-run-lanes/pictures/` (not kept in the repository).
+
+### 2026-12-01 The Queue area's History row says what the run cost (#403 part 2; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: the Queue area's history rows (`historyDetail`). No control added.
+- Old: the row's second line said how the run ended, how long it took and when.
+- New: after the time, what the run's paid jobs cost as run.json recorded it: "$0.0423", "about $0.05", "at least $0.134", "cost unknown"; nothing for a run that sent no paid job (a local run's row reads as before). It is an estimate that is never lower than the bill without saying so: "about" where a price is not confirmed, "at least" where a job's cost is not known or the vendor bills more than the price counts (Gemini's prompt), "cost unknown" where no job could be priced (never "$0").
+- Why: the total is the news a person looks for after a paid run, and it belongs with the time (the figures of one line), where the eye already reads; no control, no new line, so the row keeps its height.
+- Rules met: Primary (nothing added), Words (three phrases of the Run toolbar's time estimate reused: "about %1", "at least %1"; one new, "cost unknown"), Stable layout (the row's height is 9u as before; the line elides at its end, the name and the thumbnail keep their places), Right to left (pictures below: the row mirrors, the text is the language's own).
+- Not checked by a person: the pictures on a real display. Pictures (dark, light, right to left) are in `~/.cache/fugue-verify/2026-12-01-costs-record/pictures/` (not kept in the repository).

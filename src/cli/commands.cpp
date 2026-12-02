@@ -62,7 +62,10 @@ QJsonObject foldNodes(const QList<QJsonObject> &events) {
         QJsonObject entry = nodes.value(node).toObject();
         if (kind == "node.item") { // an item of a mapped node (2.7): listed, and the node's own state is the next event's
             QJsonArray items = entry.value("items").toArray();
-            items.append(QJsonObject{{"item", event.value("item")}, {"cached", event.value("cached")}, {"key", event.value("key")}});
+            QJsonObject item{{"item", event.value("item")}, {"cached", event.value("cached")}, {"key", event.value("key")}};
+            if (event.value("cost").isObject())
+                item.insert("cost", event.value("cost")); // #403
+            items.append(item);
             entry.insert("items", items);
             nodes.insert(node, entry);
             continue;
@@ -77,6 +80,8 @@ QJsonObject foldNodes(const QList<QJsonObject> &events) {
         } else if (kind == "node.error") {
             entry.insert("error", event.value("error"));
         }
+        if (event.value("cost").isObject()) // what its paid jobs cost (#403)
+            entry.insert("cost", event.value("cost"));
         if (kind == "node.done" || kind == "node.cached") {
             entry.remove("value");
             entry.remove("item"); // the item a progress named is not the node's once it has ended
@@ -346,9 +351,13 @@ Reply runsResult(const Command &command, Context &context) {
         return false;
     };
     QJsonObject outputs;
+    QJsonObject nodeCosts; // what each node's paid jobs cost (#403): only the nodes that ran one
+    QJsonValue cost;       // and the run's total
     QJsonArray errors;
     for (const QJsonObject &event : events) {
         const QString kind = event.value("event").toString();
+        if ((kind == "node.done" || kind == "node.error") && event.value("cost").isObject()) // every node's, not only the sinks' and not only those that ended well: the run's total is the sum of them
+            nodeCosts.insert(event.value("node").toString(), event.value("cost"));
         if (kind == "node.done" || kind == "node.cached") {
             if (!filter || isWanted(event.value("node").toString())) {
                 // A sink with no outputs (Preview) reports what it shows as `shown`: its inputs
@@ -359,12 +368,18 @@ Reply runsResult(const Command &command, Context &context) {
                     values.insert(it.key(), it.value());
                 outputs.insert(event.value("node").toString(), values);
             }
-        } else if (kind == "run.done")
+        } else if (kind == "run.done") {
             errors = event.value("errors").toArray();
+            cost = event.value("cost");
+        }
     }
     QJsonObject data{{"id", folder->id()}, {"status", runStatusName(folder->status(events))}, {"outputs", outputs}};
     if (!errors.isEmpty())
         data.insert("errors", errors);
+    if (cost.isObject()) { // never lower than the bill without saying so: `at_least`, `unknown` and `approximate` are in it (spec 8.12)
+        data.insert("cost", cost);
+        data.insert("node_cost", nodeCosts);
+    }
     return Reply::success(data, QString::fromUtf8(terminalSafe(writeJson(outputs))));
 }
 

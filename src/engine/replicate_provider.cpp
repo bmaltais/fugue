@@ -433,10 +433,11 @@ void ReplicateProvider::change(const QString &id, const JobStatus &status) {
     emit statusChanged(id, status);
 }
 
-void ReplicateProvider::fail(const QString &id, const Error &error) {
+void ReplicateProvider::fail(const QString &id, const Error &error, bool notBilled) {
     JobStatus status;
     status.state = QStringLiteral("error");
     status.error = error;
+    status.notBilled = notBilled;
     change(id, status);
 }
 
@@ -716,7 +717,7 @@ void ReplicateProvider::pollNow(const QString &id) {
             return download(id, QUrl(url));
         }
         if (state == QLatin1String("failed"))
-            return fail(id, failureOfJob(answer));
+            return fail(id, failureOfJob(answer), true); // Replicate does not bill a prediction that failed (#403)
         if (state == QLatin1String("canceled") || state == QLatin1String("aborted"))
             return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1 stopped the job (%2).").arg(m_instance.name, state),
                                       QStringLiteral("Run the node again.")));
@@ -803,6 +804,10 @@ void ReplicateProvider::saveImage(const QString &id, const QByteArray &bytes) {
         used.insert("steps", job->sent.value(job->spec.stepsField));
     if (!job->spec.guidanceField.isEmpty() && job->sent.contains(job->spec.guidanceField))
         used.insert("guidance", job->sent.value(job->spec.guidanceField));
+    // The megapixels sent (a text, "1"): what Replicate bills the picture by (#403).
+    if (!job->spec.megapixelsField.isEmpty() && job->sent.contains(job->spec.megapixelsField))
+        used.insert("megapixels", job->sent.value(job->spec.megapixelsField).toString().toDouble());
+    used.insert("input_pictures", inputPicturesOf(job->request.inputs));
     job->result = JobResult{QJsonObject{{"image", QJsonObject{{"path", path}, {"format", format}}}}, used};
     JobStatus status;
     status.state = QStringLiteral("done");
