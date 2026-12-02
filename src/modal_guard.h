@@ -32,6 +32,10 @@ class ModalGuard : public QObject {
 public:
     static void install();
 
+    // Whether a modal popup is open in the window (its overlay holds a visible one that is modal). Main.qml asks it when the overlay's
+    // children change: a modal popup of the main window opening while Settings is shown closes Settings first (#748).
+    static bool modalPopupOpen(const QQuickWindow *window);
+
     // The containment mask's one method: nothing is in it.
     Q_INVOKABLE bool contains(const QPointF &) const { return false; }
 

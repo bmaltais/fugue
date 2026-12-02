@@ -168,8 +168,9 @@ private slots:
         QVERIFY(!app.settingsWindow()->isVisible());
     }
 
-    // A question of the main window, asked while Settings has the keyboard, brings the main window forward.
-    void aQuestionOfTheMainWindowBringsItForward() {
+    // A question of the main window never opens behind Settings (a floating transient window stays over the tiled main window): Settings
+    // closes first. Any such question does it, the quit one here, asked by the command (the key of Settings runs the same command).
+    void aQuestionOfTheMainWindowClosesSettingsFirst() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
@@ -178,11 +179,23 @@ private slots:
         app.commands.setUnsavedWork(true);
         app.commands.trigger("app.quit");
         QTRY_VERIFY(find(app.window, "quitKeep"));
-        QTRY_COMPARE(QGuiApplication::focusWindow(), app.window); // QWindow::isActive counts a transient child too
-        QVERIFY(app.settingsWindow()->isVisible());
+        QVERIFY(!app.settingsWindow()->isVisible());
     }
 
-    // Ctrl+Q in Settings is the quit command; its question is the main window's, so Settings steps aside for it.
+    // Not only the questions: any modal popup that opens in the main window (here the model folder setup of Get ready) closes Settings first.
+    void aModalPopupOfTheMainWindowClosesSettingsFirst() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(shown(app));
+        app.settings.modelSetup()->show(false); // the main window's: Get ready's "Find model folders…"
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("modelSetupSheet")) && sheet->property("opened").toBool());
+        QTRY_VERIFY(!app.settingsWindow()->isVisible());
+        app.settings.modelSetup()->skip();
+    }
+
+    // Ctrl+Q in Settings is the quit command: the window does nothing of its own, the question closes it.
     void quitFromSettingsAsksInTheMainWindowAndSettingsStepsAside() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
@@ -193,6 +206,16 @@ private slots:
         QTest::keyClick(app.settingsWindow(), Qt::Key_Q, Qt::ControlModifier);
         QTRY_VERIFY(find(app.window, "quitKeep"));
         QTRY_VERIFY(!app.settingsWindow()->isVisible());
+    }
+
+    // A question of Settings' own stays in Settings: the window is not closed under it.
+    void aQuestionOfSettingsItselfLeavesItOpen() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("cache.clear-previews"); // Settings > Cache asks about the previews
+        QTRY_VERIFY(shown(app));
+        QTRY_VERIFY(find(app.settingsWindow(), "cacheQuestion"));
+        QVERIFY(app.settingsWindow()->isVisible());
     }
 
     // What Settings opens shows in Settings: the model folder setup asked from Folders is not behind it, and the main window's own is there.

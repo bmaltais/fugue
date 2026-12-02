@@ -6,6 +6,7 @@
 // engine.load(). A test window may leave settings, runs and imageActions out; QML reads them as null.
 
 #include <QObject>
+#include <QQuickWindow>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "apps/app_launcher.h" // a QML type (AppLauncher, Add to launcher and Open in Fugue, #398): the module registers it from here
@@ -165,6 +166,8 @@ public:
 
     // Puts `text` on the system clipboard as plain text (KitCopyButton: an error message a person pastes into a bug report).
     Q_INVOKABLE void copyText(const QString &text) const;
+    // Whether a modal popup is open in `window` (ModalGuard::modalPopupOpen).
+    Q_INVOKABLE bool modalPopupOpen(QQuickWindow *window) const;
 
 private:
     AppObjects m_objects;

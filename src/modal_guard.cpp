@@ -59,6 +59,21 @@ QList<QQuickItem *> rootsBehind(const QQuickWindow *window, const QPointF &scene
 
 } // namespace
 
+bool ModalGuard::modalPopupOpen(const QQuickWindow *window) {
+    if (!window || !window->contentItem())
+        return false;
+    for (const QQuickItem *child : window->contentItem()->childItems()) {
+        if (!child->inherits("QQuickOverlay") || !child->isVisible())
+            continue;
+        for (const QQuickItem *item : child->childItems()) {
+            const QObject *popup = item->parent();
+            if (item->isVisible() && popup && popup->inherits("QQuickPopup") && popup->property("modal").toBool() && popup->property("visible").toBool())
+                return true;
+        }
+    }
+    return false;
+}
+
 void ModalGuard::install() {
     static QPointer<ModalGuard> guard;
     if (guard || !QCoreApplication::instance())

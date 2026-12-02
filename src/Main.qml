@@ -525,6 +525,17 @@ ApplicationWindow {
     }
     // One window, kept: asked again it comes forward, at `page` ("" keeps the page it shows).
     property var settingsWindow: null
+    // Nothing of this window is ever hidden behind Settings (#748): a floating window stays over a tiled one in sway and Hyprland, so a modal
+    // popup that opens here (a question, the model setup, Templates, Projects, Get ready) closes Settings first. One place for all of them: the
+    // overlay's children change when a popup opens, and the popup is looked at once it is shown. Ctrl+, brings Settings back.
+    Connections {
+        target: win.contentItem.Overlay.overlay
+        function onChildrenChanged() { Qt.callLater(win.closeSettingsUnderModal) }
+    }
+    function closeSettingsUnderModal() {
+        if (win.settingsWindow && win.settingsWindow.visible && App.modalPopupOpen(win))
+            win.settingsWindow.close()
+    }
     function openSettings(page: string) {
         if (!win.appSettingsModel)
             return

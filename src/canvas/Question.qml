@@ -37,8 +37,8 @@ Popup {
     width: Math.min((Overlay.overlay ? Overlay.overlay.width : 520) - 12 * App.theme.look.unit, 520)
     exit: null
     Overlay.modal: Rectangle { color: App.theme.look.scrim }
-    // A question is asked in its own window. When the person is in another of Fugue's windows (Settings beside the canvas, #748, and the
-    // quit asked from it), that window comes forward first, so the question is never behind one.
+    // A question is asked in its own window. When the person is in another of Fugue's windows (an Apps window), that window comes forward
+    // first, so the question is never behind one. (A question of the main window closes Settings: Main.qml, for every modal popup.)
     onAboutToShow: {
         const window = parent ? parent.Window.window : null
         // (`active` is true for the parent of the window that has the keyboard; the focus item is what says it is not this one.)
