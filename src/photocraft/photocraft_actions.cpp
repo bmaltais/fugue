@@ -25,6 +25,9 @@ constexpr ActionWords kActions[] = {
     {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background")},
     {"create", QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture"),
      QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture.")},
+    {"select", QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"), QT_TRANSLATE_NOOP("PhotoCraft", "What to select"),
+     QT_TRANSLATE_NOOP("PhotoCraft", "Say what to select.")},
+    {"select-subject", QT_TRANSLATE_NOOP("PhotoCraft", "Select subject")},
 };
 
 struct InputWords {

@@ -42,8 +42,9 @@ namespace fugue::photocraft {
 // `Required` it cannot run without one.
 enum class Need { None, Optional, Required };
 
-// What an action brings back: one layer, a canvas grown on a side, or another picture opened in PhotoCraft.
-enum class ResultKind { Layer, Grow, Document };
+// What an action brings back: one layer, a canvas grown on a side, another picture opened in PhotoCraft, or PhotoCraft's own selection (Select by
+// words, Select subject: no layer, no pixel changes).
+enum class ResultKind { Layer, Grow, Document, Selection };
 
 enum class Phase { Checking, Unavailable, NotRunning, Starting, NoDocument, NoSelection, Ready, Running, Choosing, Settling, Finished };
 
@@ -133,6 +134,7 @@ struct InputChoice {
 // result, so the words of the result (“Expanded right by 25%”) follow what was asked and not what the form shows by then.
 struct Request {
     QString action;
+    QString prompt; // the words that were sent (trimmed), for a result that says them (“Selected “the left flower pot””); empty: none
     ResultKind result = ResultKind::Layer;
     QList<InputChoice> inputs;
     int count = 1; // how many variations (`--count`); 1: one result, as before

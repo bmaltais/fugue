@@ -2,7 +2,8 @@
 
 // The actions the companion offers, and the words Fugue has for them (#847, docs/photocraft-panel.md).
 //
-// `fugue-photocraft actions --json` lists what the companion can do: Fill, Remove, Expand, Upscale, Cut out. Each row says what the action asks
+// `fugue-photocraft actions --json` lists what the companion can do: Fill, Remove, Expand, Upscale, Cut out, Create, Select by words,
+// Select subject. Each row says what the action asks
 // of a selection and of a prompt, whether it takes a seed, which choices it has (a side, an amount, a scale) and how it answers (a layer, a
 // grown canvas, another picture). The window is built from that table and holds no branch per action: the prompt shows when `prompt` is not
 // None, the seed when `seed`, a chooser for each input.
@@ -31,7 +32,7 @@ namespace fugue::photocraft {
 //  - `numeric`, `low` and `high` (the companion's `range`): a whole number from `low` to `high` instead of a choice (Repaint margin, 0 to 50 percent);
 //    `choices` is then empty, so an older panel that does not know `range` finds an input it has no words for and leaves it out.
 //  - `advanced`: the companion says a program should show it apart from the everyday inputs (the panel's Advanced fold).
-//  - `results`: how each choice answers (`layer`, `grow` or `document`), for an input that picks the result (Create's Result as). The row's `result`
+//  - `results`: how each choice answers (`layer`, `grow`, `document` or `selection`), for an input that picks the result (Create's Result as). The row's `result`
 //    is the default choice's; a panel that does not know `results` words the run by the row's.
 struct ActionInput {
     QString name;

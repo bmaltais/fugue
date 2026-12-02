@@ -1483,6 +1483,78 @@ wait
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
 
+    // Select by words and Select subject (#847 slice 4): the result is PhotoCraft's own selection, no layer and no picture.
+    static QByteArray selectRows() {
+        return R"([{"name": "select", "fugue_action": "select-words", "selection": "optional", "prompt": "required", "seed": false, "inputs": [], "result": "selection"},
+                   {"name": "select-subject", "fugue_action": "select-subject", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "selection"}])";
+    }
+
+    void theSelectRowsAreWordedByFugueAndAnUnknownResultStillHidesARow() {
+        QString why;
+        const auto rows = parseActions(selectRows(), &why);
+        QVERIFY2(rows, qPrintable(why));
+        QCOMPARE(rows->at(0).result, ResultKind::Selection);
+        QCOMPARE(rows->at(1).selection, Need::None);
+        const QList<ShownAction> shown = shownActions(*rows);
+        QCOMPARE(shown.size(), 2);
+        QCOMPARE(shown.at(0).label, QStringLiteral("Select by words"));
+        QCOMPARE(shown.at(0).promptLabel, QStringLiteral("What to select"));
+        QCOMPARE(shown.at(0).promptBlocker, QStringLiteral("Say what to select."));
+        QCOMPARE(shown.at(1).label, QStringLiteral("Select subject"));
+        QVERIFY(shown.at(1).promptLabel.isEmpty() && shown.at(1).inputs.isEmpty());
+        // `selection` as an input's result is meant too, and a word still unknown leaves the row out.
+        QVERIFY(parseActions(QByteArray(R"([{"name": "select", "fugue_action": "s", "selection": "optional", "prompt": "required", "seed": false, "result": "document",
+                    "inputs": [{"name": "x", "choices": ["a", "b"], "results": {"a": "selection", "b": "document"}}]}])"), &why)->size() == 1);
+        QCOMPARE(parseActions(QByteArray(R"([{"name": "select", "fugue_action": "s", "selection": "optional", "prompt": "required", "seed": false, "result": "mask", "inputs": []}])"), &why)->size(), 0);
+        const FillLine line = parseFillLine(R"({"event": "done", "layer": null, "document": null, "selection": true, "seconds": {"out": 0.5, "fugue": 6, "back": 0.5}})");
+        QVERIFY(line.kind == FillLine::Kind::Event && line.event.result.layer.isEmpty() && line.event.result.document.isEmpty());
+    }
+
+    void selectByWordsRunsWithAndWithoutASelectionAndSaysWhatItSelected() {
+        m_scene->write("actions.json", QString::fromUtf8(selectRows()) + "\n");
+        m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "pots.png", "width": 1152, "height": 896}, "selection": null, "reason": null, "code": null})"
+                                      "\n");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        panel.setActive(true); // the status is read again each poll
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no selection, and none is needed: the whole picture is searched
+        QCOMPARE(panel.action(), QStringLiteral("select"));
+        QCOMPARE(panel.promptLabel(), QStringLiteral("What to select"));
+        QVERIFY(panel.showsPrompt() && !panel.showsSeed() && !panel.showsVariations() && panel.inputs().isEmpty());
+        QCOMPARE(panel.scopeHint(), QStringLiteral("Looks in the whole picture. Select an area first to look only there."));
+        QVERIFY(!panel.canGenerate());
+        QCOMPARE(panel.blocker(), QStringLiteral("Say what to select."));
+        panel.setPrompt(QStringLiteral("  the left flower pot "));
+        QVERIFY(panel.canGenerate());
+        QCOMPARE(panel.generateTip(), QStringLiteral("Select by words in PhotoCraft (Enter)"));
+        m_scene->write("select.script", R"({"event": "done", "layer": null, "document": null, "selection": true, "seconds": {"out": 0.5, "fugue": 6, "back": 0.5}})"
+                                        "\n");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Selected “%1” · 7.0 s").arg(isolated(QStringLiteral("the left flower pot"))));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run select --prompt the left flower pot --json ")), qPrintable(m_scene->started("run").last()));
+        // With a selection it is the area to look in, and the form says so.
+        m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "pots.png", "width": 1152, "height": 896}, "selection": {"x": 45, "y": 565, "width": 137, "height": 207}, "reason": null, "code": null})"
+                                      "\n");
+        SOON_COMPARE(panel.scopeHint(), QStringLiteral("Looks only in the selection. What it finds replaces the selection."));
+        QVERIFY(panel.canGenerate());
+        // Select subject takes no words and no area, and says the subject.
+        panel.selectAction(QStringLiteral("select-subject"));
+        QVERIFY(!panel.showsPrompt() && panel.canGenerate());
+        QCOMPARE(panel.scopeHint(), QStringLiteral("Looks at the whole picture. The selection there is replaced."));
+        QCOMPARE(panel.generateTip(), QStringLiteral("Select subject in PhotoCraft"));
+        m_scene->write("select-subject.script", R"({"event": "done", "layer": null, "document": null, "selection": true, "seconds": {"out": 0.5, "fugue": 18, "back": 0.5}})"
+                                                "\n");
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Selected the subject · 19.0 s"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run select-subject --json ")), qPrintable(m_scene->started("run").last()));
+        // Any other action has nothing to say about where it looks.
+        panel.selectAction(QStringLiteral("select"));
+        QVERIFY(!panel.scopeHint().isEmpty());
+    }
+
     void theModelsOfTheFillGateGenerateAndGetReadyDownloadsThem() {
         PhotoCraftPanel panel;
         tune(panel);

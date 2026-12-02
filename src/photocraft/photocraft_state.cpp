@@ -54,7 +54,7 @@ bool sameRun(const Running &a, const Running &b) {
 }
 
 bool sameRequest(const Request &a, const Request &b) {
-    if (a.action != b.action || a.result != b.result || a.count != b.count || a.inputs.size() != b.inputs.size())
+    if (a.action != b.action || a.prompt != b.prompt || a.result != b.result || a.count != b.count || a.inputs.size() != b.inputs.size())
         return false;
     for (qsizetype i = 0; i < a.inputs.size(); ++i)
         if (a.inputs.at(i).name != b.inputs.at(i).name || a.inputs.at(i).value != b.inputs.at(i).value)
