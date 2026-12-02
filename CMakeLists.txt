@@ -526,6 +526,9 @@ endforeach()
 # A `fugue` run from the build folder finds the bundled templates beside it, as an installed one
 # finds share/fugue/templates (engine/templates.h).
 file(CREATE_LINK ${CMAKE_SOURCE_DIR}/templates ${CMAKE_BINARY_DIR}/templates SYMBOLIC)
+# The same for the PhotoCraft companion, the `photocraft` submodule: the package is photocraft/src/fugue_photocraft there, an install has it
+# in share/fugue/photocraft (photocraft/photocraft_companion.h).
+file(CREATE_LINK ${CMAKE_SOURCE_DIR}/photocraft ${CMAKE_BINARY_DIR}/photocraft SYMBOLIC)
 
 # Workflow tests: each tests/workflow/<name>.cpp is its own QtTest executable with the app's
 # code, the real Main.qml and the built-in node types. fugueSourceDir() (tests/test_paths.h) finds examples/ and the
@@ -654,6 +657,16 @@ install(FILES examples/demo.fugue DESTINATION ${CMAKE_INSTALL_DATADIR}/fugue/exa
 # commit this release pins. Its folders and categories.json; not its README, check script or CI.
 install(DIRECTORY templates/ DESTINATION ${CMAKE_INSTALL_DATADIR}/fugue/templates
         PATTERN ".*" EXCLUDE PATTERN "bin" EXCLUDE PATTERN "README.md" EXCLUDE)
+# The PhotoCraft companion (docs/photocraft-panel.md): the `photocraft` submodule, bmaltais/fugue-photocraft (Python standard library only,
+# Apache-2.0) at the commit this release pins. Fugue starts it itself with python3 (photocraft/photocraft_companion.cpp), so only the package
+# goes in, with its licence and notice beside it; no launcher in bin/.
+file(GLOB fugue_photocraft_modules CONFIGURE_DEPENDS photocraft/src/fugue_photocraft/*.py)
+if(fugue_photocraft_modules)
+  install(FILES ${fugue_photocraft_modules} DESTINATION ${CMAKE_INSTALL_DATADIR}/fugue/photocraft/fugue_photocraft)
+  install(FILES photocraft/LICENSE photocraft/NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/fugue/photocraft)
+else()
+  message(WARNING "the photocraft submodule is empty: this install has no PhotoCraft companion (git submodule update --init photocraft)")
+endif()
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fugue)
 
 # Tests that count timer, socket or file-watch events with margins of tens of milliseconds. `bin/test` runs the

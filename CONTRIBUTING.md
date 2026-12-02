@@ -38,7 +38,7 @@ bin/test                 # builds, then runs every test (arguments go to ctest)
 bin/test --changed       # only the tests your change can affect (what to run while you work)
 ```
 
-The `templates/` submodule must be checked out: with it empty, six tests fail.
+The `templates/` submodule must be checked out: with it empty, six tests fail. `photocraft/` (the PhotoCraft companion, shipped as is) is only needed to install.
 `bin/build` and `bin/test` take a machine-wide lock, so a second build waits quietly for the first to finish.
 
 On another distro, the AppImage ([docs/appimage.md](docs/appimage.md)) runs Fugue but does not build it. The Qt

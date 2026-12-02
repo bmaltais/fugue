@@ -58,9 +58,9 @@
 // | start_with       | "graph", "apps" or "templates": what a   | "graph"                  |
 // |                  | start with nothing open shows (12.17)     |                          |
 // | photocraft_companion | the command line of the PhotoCraft       | absent: fugue-photocraft |
-// |                  | companion, a program and its arguments     | on PATH                  |
-// |                  | (docs/photocraft-panel.md, #847); the      |                          |
-// |                  | environment variable FUGUE_PHOTOCRAFT wins |                          |
+// |                  | companion, a program and its arguments     | on PATH, else the one    |
+// |                  | (docs/photocraft-panel.md, #847); the      | Fugue ships (python3     |
+// |                  | environment variable FUGUE_PHOTOCRAFT wins | 3.11 or newer runs it)   |
 // | fetch_templates  | true or false: fetch new templates from   | true                     |
 // |                  | fugue-workflows on its own (11.10, #699); |                          |
 // |                  | off: bundled and your own only            |                          |

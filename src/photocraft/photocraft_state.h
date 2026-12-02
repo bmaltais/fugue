@@ -63,7 +63,7 @@ struct StatusReply {
     std::optional<DocumentInfo> document;
     std::optional<SelectionInfo> selection;
     QString reason; // the companion's own words for what is missing; empty: none
-    // The companion's stable name for it: not_launched, not_answering, unsupported_version, no_document, no_selection, refused; empty: none, or
+    // The companion's stable name for it: not_launched, not_answering, unsupported_version, no_document, no_selection, refused, agent_link_off; empty: none, or
     // an older companion that says none. The window words each code itself and never matches `reason`.
     QString code;
 };

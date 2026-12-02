@@ -23,6 +23,7 @@
 // panel keeps no list of models. The chosen action is kept across opens in a small state file (`setChoicePath`).
 
 #include <functional>
+#include <optional>
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QMap>
@@ -128,6 +129,8 @@ public:
     // the PATH the companion is looked up on (empty: this process's), and what is set as FUGUE_BIN (empty: this program).
     void setSettingCommand(std::function<QString()> setting) { m_setting = std::move(setting); }
     void setSearchPaths(const QStringList &paths) { m_searchPaths = paths; }
+    // The folder of the companion Fugue ships (bundledCompanionFolder(), the default); empty: none, as in a test that looks for none.
+    void setBundledFolder(const QString &folder) { m_bundledFolder = folder; }
     void setFugueBinary(const QString &path) { m_fugueBin = path; }
     void setPollInterval(int ms);
     // Opens a file's folder (Show file); the default is the desktop's.
@@ -251,6 +254,7 @@ private:
     QTimer m_poll;
     std::function<QString()> m_setting;
     QStringList m_searchPaths;
+    std::optional<QString> m_bundledFolder; // unset: the one beside this program
     QString m_fugueBin;
     std::function<void(const QUrl &)> m_opener;
     std::function<ModelsReadiness(const QString &)> m_readModels;

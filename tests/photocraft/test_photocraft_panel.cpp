@@ -87,6 +87,7 @@ class TestPhotoCraftPanel : public QObject {
     void tune(PhotoCraftPanel &panel) {
         panel.setPollInterval(30);
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setBundledFolder({}); // the companion Fugue ships is not what these tests look for
         panel.setOpener([](const QUrl &) {});
     }
 
@@ -457,6 +458,74 @@ private slots:
         QVERIFY(!findCompanion({}, {}, {QTemporaryDir().path()}).found());
     }
 
+    // The companion Fugue ships comes last, run by python3 of the search paths when that is 3.11 or newer.
+    void theBundledCompanionComesLastAndNeedsPython311() {
+        const auto python = [](const QString &folder, const char *says) { // a python3 that says its version and is nothing else
+            QFile file(folder + QStringLiteral("/python3"));
+            [&] { QVERIFY(file.open(QIODevice::WriteOnly)); }();
+            file.write(QByteArray("#!/bin/sh\necho ") + says + "\n");
+            file.close();
+            file.setPermissions(file.permissions() | QFile::ExeUser);
+        };
+        const QString bundled = QStringLiteral("/opt/fugue/share/fugue/photocraft");
+        QTemporaryDir bin;
+        // No python3: said, not found.
+        Lookup found = findCompanion({}, {}, {bin.path()}, bundled);
+        QVERIFY(!found.found());
+        QCOMPARE(found.source, Source::Bundled);
+        QCOMPARE(found.problem, Problem::NoPython);
+        // Nothing shipped here: the lookup ends at PATH, as it did.
+        QCOMPARE(findCompanion({}, {}, {bin.path()}, {}).source, Source::Path);
+        // Too old: which one it is.
+        python(bin.path(), "3 9");
+        found = findCompanion({}, {}, {bin.path()}, bundled);
+        QVERIFY(!found.found());
+        QCOMPARE(found.problem, Problem::OldPython);
+        QCOMPARE(found.pythonVersion, QStringLiteral("3.9"));
+        // Not asked again while the program is as it was: a file that changed is asked.
+        QTest::qWait(20);
+        python(bin.path(), "3 11");
+        found = findCompanion({}, {}, {bin.path()}, bundled);
+        QVERIFY(found.found());
+        QCOMPARE(found.source, Source::Bundled);
+        QCOMPARE(found.problem, Problem::None);
+        QCOMPARE(found.argv.mid(0, 2), (QStringList{bin.filePath("python3"), QStringLiteral("-I")}));
+        QCOMPARE(found.argv.mid(4), (QStringList{bundled, QStringLiteral("fugue_photocraft.cli")})); // the folder, then the module: the one line to change
+        QTest::qWait(20);
+        python(bin.path(), "3 14");
+        QVERIFY(findCompanion({}, {}, {bin.path()}, bundled).found());
+        // Every other choice beats it, a companion on PATH included.
+        const QString onPath = bin.filePath("fugue-photocraft");
+        QVERIFY(QFile::copy(fake(), onPath));
+        QVERIFY(QFile::setPermissions(onPath, QFile::permissions(onPath) | QFile::ExeUser));
+        found = findCompanion({}, {}, {bin.path()}, bundled);
+        QCOMPARE(found.source, Source::Path);
+        QCOMPARE(found.argv, QStringList{onPath});
+        QCOMPARE(findCompanion({}, fake(), {bin.path()}, bundled).source, Source::Setting);
+    }
+
+    void aMissingOrOldPythonIsSaidInOnePlainLine() {
+        qunsetenv("FUGUE_PHOTOCRAFT");
+        QTemporaryDir bin;
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setSearchPaths({bin.path()});
+        panel.setBundledFolder(QStringLiteral("/opt/fugue/share/fugue/photocraft"));
+        panel.setActive(true);
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
+        QCOMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.11 or newer, and python3 was not found."));
+        QVERIFY(panel.statusHint().contains(QStringLiteral("Python 3.11")));
+        QVERIFY(panel.statusHint().contains(QStringLiteral("photocraft_companion")));
+        QVERIFY(!panel.canStart());
+        QFile python(bin.filePath("python3"));
+        QVERIFY(python.open(QIODevice::WriteOnly));
+        python.write("#!/bin/sh\necho 3 8\n");
+        python.close();
+        python.setPermissions(python.permissions() | QFile::ExeUser);
+        panel.refresh();
+        QTRY_COMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.11 or newer, and python3 here is 3.8."));
+    }
+
     // --- the panel and a companion -----------------------------------------------------------------------------------------------
 
     void aReadyPictureIsNamedAndFugueIsToldWhichFugueItIs() {
@@ -590,6 +659,9 @@ private slots:
         answer(QStringLiteral("refused"), QStringLiteral("PhotoCraft refused the control token: bad."));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft refused the request."));
         QCOMPARE(panel.statusHint(), QStringLiteral("PhotoCraft refused the control token: bad."));
+        answer(QStringLiteral("agent_link_off"), QStringLiteral("Turn on Settings > Agents > Let agents in, then start PhotoCraft again."));
+        QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft does not let Fugue in yet."));
+        QCOMPARE(panel.statusHint(), QStringLiteral("Turn on Settings > Agents > Let agents in, then start PhotoCraft again."));
         // An unknown code, or none (an older companion), shows the reason as it is, and nothing under it.
         answer(QStringLiteral("something_new"), QStringLiteral("A thing this Fugue has no words for."));
         QCOMPARE(panel.statusLine(), QStringLiteral("A thing this Fugue has no words for."));

@@ -66,10 +66,12 @@ _src=${FUGUE_SRC:+file://$FUGUE_SRC}
 _src=${_src:-$url.git}
 source=("$pkgbase::git+$_src${FUGUE_REF:+#$FUGUE_REF}"
         "fugue-workflows::git+https://github.com/bmaltais/fugue-workflows.git"
+        "fugue-photocraft::git+https://github.com/bmaltais/fugue-photocraft.git"
         "sdcpp-$_sdcpp.tar.gz::https://github.com/bmaltais/stable-diffusion.cpp/archive/$_sdcpp.tar.gz"
         "ggml-$_ggml.tar.gz::https://github.com/leejet/ggml/archive/$_ggml.tar.gz"
         "cutlass-$_cutlass.tar.gz::https://github.com/NVIDIA/cutlass/archive/$_cutlass.tar.gz")
 sha256sums=('SKIP'
+            'SKIP'
             'SKIP'
             '6107d9794d00990c2cb40ad913b68dbb046ebc536e43faff068b217291f55452'
             '4e744805dd0616741e3a131548f8756f2dffea1ca0bf37b0be14635725f8f3e1'
@@ -92,6 +94,10 @@ prepare() {
   git submodule init templates
   git config submodule.templates.url "$srcdir/fugue-workflows"
   git -c protocol.file.allow=always submodule update templates
+  # The PhotoCraft companion (python3 runs it; the package depends on no Python module), at the commit of the `photocraft` submodule.
+  git submodule init photocraft
+  git config submodule.photocraft.url "$srcdir/fugue-photocraft"
+  git -c protocol.file.allow=always submodule update photocraft
 }
 
 # The helper for one backend, from the sources above rather than a download.
