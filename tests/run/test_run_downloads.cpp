@@ -192,11 +192,11 @@ class TestRunDownloads : public QObject {
             };
             setup.fetchOnHost = [self](const ProviderInstance &, const HostFetchJob &job, const std::function<void(qint64, qint64)> &progress,
                                        const std::function<bool()> &cancelled) -> Errors {
-                ++self->fetchCalls;
                 {
                     std::lock_guard<std::mutex> lock(self->mutex);
                     self->fetched.append(QJsonObject{{"name", job.name}, {"sha256", job.sha256}, {"size", double(job.size)}, {"source", job.source.toString()}});
                 }
+                ++self->fetchCalls; // after the append: a test that waits for the count then reads `fetched` (it crashed reading an empty list)
                 progress(job.size / 2, job.size);
                 if (self->onFetch)
                     return self->onFetch(job, cancelled);
