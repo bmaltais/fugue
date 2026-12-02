@@ -77,7 +77,7 @@ struct Held {
 // A process that is the worker of `run` as far as /proc says (isRunWorker: `__worker <run>` among its arguments), doing nothing.
 struct FakeWorker {
     explicit FakeWorker(const QString &run) {
-        process.start("sh", {"-c", "sleep 120; :", "__worker", run});
+        process.start("sh", {"-c", "read -r line; :", "__worker", run}); // waits on its stdin (a pipe nobody writes), no child process to leave behind
         started = process.waitForStarted();
     }
     ~FakeWorker() {
