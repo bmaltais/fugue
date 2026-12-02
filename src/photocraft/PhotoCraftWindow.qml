@@ -13,7 +13,11 @@ import "../settings"
 // says. Everything it shows is PhotoCraftPanel's (photocraft/photocraft_panel.h): the status line, the action picker, the models, the run's
 // words, the last result. This file draws that and sends what the person does: Start PhotoCraft, a choice of action, Get ready, Generate
 // (Enter in the prompt), Cancel (Escape). The form follows the chosen action's row of the companion's list and holds no branch per action:
-// the prompt, the seed and one chooser for each input show or not as the row says, and Generate takes the action's verb.
+// the prompt, the seed and one chooser for each input show or not as the row says. The look is the Canvas task bar's (docs/canvas-look.md, the
+// task bar's own comment): the Canvas view's tone for the choosers (`kitTone`, so the accent is Generate's alone), one gap inside a chunk and
+// more between chunks, a prompt that names itself in its own field, and nothing said when there is nothing to say (models that are here).
+// While PhotoCraft cannot be reached (checking, not running, starting, unavailable) the window is that one notice and its Start PhotoCraft:
+// a form with nothing to run on says the same thing three times.
 //
 // Made by `fugue photocraft` (main.cpp, alone: closing it ends the program) and by File > PhotoCraft panel… of the full window (Main.qml,
 // kept, a transient child of it as Settings is). About 90u wide (360px at text size 12), fixed in width and as tall as its parts: a window of
@@ -35,7 +39,7 @@ ApplicationWindow {
     width: Math.round(90 * u)
     minimumWidth: width
     maximumWidth: width
-    minimumHeight: Math.round(50 * u)
+    minimumHeight: Math.round(12 * u) // the notice alone is short: no empty room under it
     height: Math.min(availableHeight, Math.max(minimumHeight, Math.ceil(content.implicitHeight + 2 * pad)))
     readonly property real pad: 3 * u
 
@@ -69,9 +73,12 @@ ApplicationWindow {
     readonly property var actionRows: JSON.parse(actionRowsKey)
     readonly property string inputRowsKey: win.panel ? JSON.stringify(win.panel.inputs.map(row => ({name: row.name, label: row.label, options: row.options}))) : "[]"
     readonly property var inputRows: JSON.parse(inputRowsKey)
-    readonly property bool formShown: win.panel !== null && win.panel.actionsKind === "ready"
     readonly property string phase: win.panel ? win.panel.phase : "checking"
     readonly property bool problemPhase: phase === "unavailable" || phase === "not-running" || phase === "starting"
+    // The form has something to run on: PhotoCraft has answered, and its list of actions is read.
+    readonly property bool formShown: win.panel !== null && win.panel.actionsKind === "ready" && !problemPhase && phase !== "checking"
+    // The form's labels stand at the left of their choosers, all as wide as the widest (a share of the width at most), so the choosers line up.
+    readonly property real labelWidth: Math.min(labelMeasure.implicitWidth, 0.4 * content.width)
 
     Rectangle {
         anchors.fill: parent
@@ -108,202 +115,214 @@ ApplicationWindow {
             x: win.pad
             y: win.pad
             width: parent.width - 2 * win.pad
-            spacing: 2 * win.u
+            spacing: 3 * win.u // between chunks; inside one it is 1u, as the task bar's rows
+            // The Canvas view's tone: the chosen action and the choosers' thumbs are in it, and the accent stays Generate's (ui-ergonomics D7, KitTone.js).
+            readonly property string kitTone: "sea"
             LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
             LayoutMirroring.childrenInherit: true
 
-            // 1. The status line, or the reason there is none, and Start PhotoCraft.
-            KitNotice {
-                id: problem
-                objectName: "photoCraftProblem"
-                Layout.fillWidth: true
-                visible: win.problemPhase
-                look: win.look
-                tone: win.phase === "unavailable" ? "attention" : "info"
-                title: win.panel ? win.panel.statusLine : ""
-                body: win.panel ? win.panel.statusHint : ""
-                dismissible: false
-                copyText: win.phase === "unavailable" && win.panel ? win.panel.statusLine : ""
-                // Only while PhotoCraft can be started: an empty slot takes no room from the words.
-                actions: win.panel !== null && win.panel.canStart ? startButton : null
-            }
-            Component {
-                id: startButton
-                ViewButton {
-                    objectName: "photoCraftStart"
-                    look: win.look
-                    enabled: win.panel !== null && !win.panel.starting
-                    primary: true
-                    glyph: "play"
-                    text: win.panel && win.panel.starting ? qsTr("Starting…") : qsTr("Start PhotoCraft")
-                    tip: qsTr("Start PhotoCraft with its control channel on, for Fugue")
-                    onTapped: win.panel.start()
-                }
-            }
-            Text {
-                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-                objectName: "photoCraftStatus"
-                Layout.fillWidth: true
-                visible: !win.problemPhase
-                text: win.panel ? win.panel.statusLine : ""
-                color: win.look.text
-                font.pixelSize: win.look.textSize
-                wrapMode: Text.Wrap
+            Text { // measures the widest label; never seen
+                id: labelMeasure
+                visible: false
+                text: win.inputRows.map(row => row.label).concat([qsTr("Seed")]).join("\n")
+                font.pixelSize: win.look.labelSize
                 textFormat: Text.PlainText
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
             }
 
-            // 2. The action: the companion's list as the Settings window shows a choice (a few short texts a segmented chooser, more of them raised
-            // chips that wrap): one press, every action in sight. A companion that offers one action shows no picker.
-            Choices {
-                id: picker
-                objectName: "photoCraftActions"
+            ColumnLayout {
                 Layout.fillWidth: true
-                visible: win.formShown && win.actionRows.length > 1
-                name: "photoCraftAction"
-                options: win.actionRows
-                current: win.panel ? win.panel.action : ""
-                enabled: win.panel !== null && !win.panel.running
-                opacity: enabled ? 1 : 0.6
-                onPicked: value => win.panel.selectAction(value)
-            }
-            KitNotice {
-                id: actionsProblem
-                objectName: "photoCraftActionsProblem"
-                Layout.fillWidth: true
-                visible: win.panel !== null && (win.panel.actionsKind === "failed" || win.panel.actionsKind === "none")
-                look: win.look
-                tone: "attention"
-                title: win.panel ? win.panel.actionsProblem : ""
-                dismissible: false
-                copyText: win.panel ? win.panel.actionsProblem : ""
-                actions: win.panel !== null && win.panel.actionsKind === "failed" ? tryAgain : null
-            }
-            Component {
-                id: tryAgain
-                ViewButton {
-                    objectName: "photoCraftActionsAgain"
+                spacing: win.u
+
+                // 1. The status line, or the reason there is none, and Start PhotoCraft.
+                KitNotice {
+                    id: problem
+                    objectName: "photoCraftProblem"
+                    Layout.fillWidth: true
+                    visible: win.problemPhase
                     look: win.look
-                    compact: true
-                    glyph: "refresh-cw"
-                    text: qsTr("Try again")
-                    tip: qsTr("Read what the companion can do again")
-                    onTapped: win.panel.refreshActions()
+                    tone: win.phase === "unavailable" ? "attention" : "info"
+                    title: win.panel ? win.panel.statusLine : ""
+                    body: win.panel ? win.panel.statusHint : ""
+                    dismissible: false
+                    copyText: win.phase === "unavailable" && win.panel ? win.panel.statusLine : ""
+                    // Only while PhotoCraft can be started: an empty slot takes no room from the words.
+                    actions: win.panel !== null && win.panel.canStart ? startButton : null
                 }
-            }
-
-            // 3. The models of the chosen action and Get ready.
-            RowLayout {
-                id: models
-                objectName: "photoCraftModels"
-                Layout.fillWidth: true
-                visible: win.panel !== null && win.panel.modelsKind !== "unknown"
-                spacing: 2 * win.u
-                Glyph {
-                    look: win.look
-                    name: win.panel && win.panel.modelsKind === "ready" ? "check" : win.panel && win.panel.modelsKind === "downloading" ? "download" : "triangle-alert"
-                    color: win.panel && win.panel.modelsKind === "ready" ? win.look.label : win.panel && win.panel.modelsKind === "broken" ? win.look.error : win.look.text
-                    Layout.alignment: Qt.AlignTop
+                Component {
+                    id: startButton
+                    ViewButton {
+                        objectName: "photoCraftStart"
+                        look: win.look
+                        enabled: win.panel !== null && !win.panel.starting
+                        primary: true
+                        glyph: "play"
+                        text: win.panel && win.panel.starting ? qsTr("Starting…") : qsTr("Start PhotoCraft")
+                        tip: qsTr("Start PhotoCraft with its control channel on, for Fugue")
+                        onTapped: win.panel.start()
+                    }
                 }
                 Text {
                     horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-                    objectName: "photoCraftModelsText"
+                    objectName: "photoCraftStatus"
                     Layout.fillWidth: true
-                    text: win.panel ? win.panel.modelsText : ""
-                    color: win.panel && win.panel.modelsKind === "broken" ? win.look.error : win.look.label
-                    font.pixelSize: win.look.labelSize
+                    visible: !win.problemPhase
+                    text: win.panel ? win.panel.statusLine : ""
+                    color: win.look.text
+                    font.pixelSize: win.look.textSize
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                 }
-                ViewButton {
-                    objectName: "photoCraftGetReady"
-                    look: win.look
-                    compact: true
-                    Layout.alignment: Qt.AlignTop
-                    visible: win.panel !== null && win.panel.canGetReady
-                    glyph: "download"
-                    text: qsTr("Get ready")
-                    tip: qsTr("Download the models this action needs")
-                    onTapped: win.panel.getReady()
-                }
-            }
 
-            // 4. What the chosen action takes: the prompt, a chooser for each input, the seed, and Generate with the action's verb.
-            Text {
-                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-                Layout.fillWidth: true
-                visible: win.panel !== null && win.panel.showsPrompt
-                text: win.panel ? win.panel.promptLabel : ""
-                color: win.look.label
-                font.pixelSize: win.look.labelSize
-                textFormat: Text.PlainText
-            }
-            AppTextArea {
-                id: prompt
-                objectName: "photoCraftPrompt"
-                Layout.fillWidth: true
-                visible: win.panel !== null && win.panel.showsPrompt
-                look: win.look
-                label: qsTr("Prompt")
-                minLines: 3
-                enterAccepts: true
-                enabled: win.panel !== null && !win.panel.running
-                opacity: enabled ? 1 : 0.6
-                text: win.panel ? win.panel.prompt : ""
-                onEdited: value => { if (win.panel) win.panel.prompt = value }
-                onAccepted: win.generate()
-            }
-            Repeater {
-                model: win.inputRows
-                delegate: ColumnLayout {
-                    id: chooser
-                    required property var modelData
-                    objectName: "photoCraftInputRow-" + modelData.name
+                // 2. The action: the companion's list as the Settings window shows a choice (a few short texts a segmented chooser, more of them raised
+                // chips that wrap): one press, every action in sight. A companion that offers one action shows no picker.
+                Choices {
+                    id: picker
+                    objectName: "photoCraftActions"
                     Layout.fillWidth: true
+                    visible: win.formShown && win.actionRows.length > 1
+                    name: "photoCraftAction"
+                    markCurrent: true
+                    options: win.actionRows
+                    current: win.panel ? win.panel.action : ""
+                    enabled: win.panel !== null && !win.panel.running
+                    opacity: enabled ? 1 : 0.6
+                    onPicked: value => win.panel.selectAction(value)
+                }
+                KitNotice {
+                    id: actionsProblem
+                    objectName: "photoCraftActionsProblem"
+                    Layout.fillWidth: true
+                    visible: win.panel !== null && (win.panel.actionsKind === "failed" || win.panel.actionsKind === "none")
+                    look: win.look
+                    tone: "attention"
+                    title: win.panel ? win.panel.actionsProblem : ""
+                    dismissible: false
+                    copyText: win.panel ? win.panel.actionsProblem : ""
+                    actions: win.panel !== null && win.panel.actionsKind === "failed" ? tryAgain : null
+                }
+                Component {
+                    id: tryAgain
+                    ViewButton {
+                        objectName: "photoCraftActionsAgain"
+                        look: win.look
+                        compact: true
+                        glyph: "refresh-cw"
+                        text: qsTr("Try again")
+                        tip: qsTr("Read what the companion can do again")
+                        onTapped: win.panel.refreshActions()
+                    }
+                }
+
+                // 3. The models of the chosen action and Get ready.
+                RowLayout {
+                    id: models
+                    objectName: "photoCraftModels"
+                    Layout.fillWidth: true
+                    // Nothing when they are here: the task bar says nothing then either.
+                    visible: win.formShown && win.panel !== null && win.panel.modelsKind !== "unknown" && win.panel.modelsKind !== "ready"
                     spacing: win.u
-                    readonly property string current: {
-                        const rows = win.panel ? win.panel.inputs : []
-                        const row = rows.find(r => r.name === chooser.modelData.name)
-                        return row ? row.current : ""
+                    Glyph {
+                        look: win.look
+                        name: win.panel && win.panel.modelsKind === "downloading" ? "download" : "triangle-alert"
+                        color: win.panel && win.panel.modelsKind === "broken" ? win.look.error : win.look.text
+                        Layout.alignment: Qt.AlignTop
                     }
                     Text {
                         horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                        objectName: "photoCraftModelsText"
                         Layout.fillWidth: true
-                        text: chooser.modelData.label
-                        color: win.look.label
+                        text: win.panel ? win.panel.modelsText : ""
+                        color: win.panel && win.panel.modelsKind === "broken" ? win.look.error : win.look.label
                         font.pixelSize: win.look.labelSize
+                        wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                     }
-                    KitSegmented {
-                        objectName: "photoCraftInput-" + chooser.modelData.name
+                    ViewButton {
+                        objectName: "photoCraftGetReady"
                         look: win.look
-                        Layout.fillWidth: true
-                        options: chooser.modelData.options.map(o => o.text)
-                        optionNames: chooser.modelData.options.map(o => "photoCraftInput-" + chooser.modelData.name + "-" + o.value)
-                        currentIndex: Math.max(0, chooser.modelData.options.findIndex(o => o.value === chooser.current))
-                        text: chooser.modelData.label
-                        enabled: win.panel !== null && !win.panel.running
-                        onMoved: index => win.panel.setInput(chooser.modelData.name, chooser.modelData.options[index].value)
+                        compact: true
+                        Layout.alignment: Qt.AlignTop
+                        visible: win.panel !== null && win.panel.canGetReady
+                        glyph: "download"
+                        text: qsTr("Get ready")
+                        tip: qsTr("Download the models this action needs")
+                        onTapped: win.panel.getReady()
                     }
                 }
+
             }
-            Text {
-                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+
+            ColumnLayout {
+                objectName: "photoCraftForm"
                 Layout.fillWidth: true
-                visible: win.panel !== null && win.panel.showsSeed
-                text: qsTr("Seed")
-                color: win.look.label
-                font.pixelSize: win.look.labelSize
-                textFormat: Text.PlainText
+                // An action with nothing to ask (Remove background) has no form: no empty chunk and its gaps.
+                visible: win.formShown && win.panel !== null && (win.panel.showsPrompt || win.panel.showsSeed || win.inputRows.length > 0)
+                spacing: win.u
+
+                // 4. What the chosen action takes: the prompt (its words in the field, as the task bar's), a chooser for each input, the seed.
+                AppTextArea {
+                    id: prompt
+                    objectName: "photoCraftPrompt"
+                    Layout.fillWidth: true
+                    visible: win.panel !== null && win.panel.showsPrompt
+                    look: win.look
+                    label: qsTr("Prompt")
+                    placeholder: win.panel ? win.panel.promptLabel : ""
+                    minLines: 2
+                    enterAccepts: true
+                    enabled: win.panel !== null && !win.panel.running
+                    opacity: enabled ? 1 : 0.6
+                    text: win.panel ? win.panel.prompt : ""
+                    onEdited: value => { if (win.panel) win.panel.prompt = value }
+                    onAccepted: win.generate()
+                }
+                Repeater {
+                    model: win.inputRows
+                    delegate: RowLayout {
+                        id: chooser
+                        required property var modelData
+                        objectName: "photoCraftInputRow-" + modelData.name
+                        Layout.fillWidth: true
+                        spacing: 2 * win.u
+                        readonly property string current: {
+                            const rows = win.panel ? win.panel.inputs : []
+                            const row = rows.find(r => r.name === chooser.modelData.name)
+                            return row ? row.current : ""
+                        }
+                        Text {
+                            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                            Layout.preferredWidth: win.labelWidth
+                            text: chooser.modelData.label
+                            color: win.look.label
+                            font.pixelSize: win.look.labelSize
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+                        KitSegmented {
+                            objectName: "photoCraftInput-" + chooser.modelData.name
+                            look: win.look
+                            Layout.fillWidth: true
+                            options: chooser.modelData.options.map(o => o.text)
+                            optionNames: chooser.modelData.options.map(o => "photoCraftInput-" + chooser.modelData.name + "-" + o.value)
+                            currentIndex: Math.max(0, chooser.modelData.options.findIndex(o => o.value === chooser.current))
+                            text: chooser.modelData.label
+                            enabled: win.panel !== null && !win.panel.running
+                            onMoved: index => win.panel.setInput(chooser.modelData.name, chooser.modelData.options[index].value)
+                        }
+                    }
+                }
+                PhotoCraftSeed {
+                    objectName: "photoCraftSeedRow"
+                    Layout.fillWidth: true
+                    visible: win.panel !== null && win.panel.showsSeed
+                    panel: win.panel
+                    look: win.look
+                    labelWidth: win.labelWidth
+                }
             }
-            PhotoCraftSeed {
-                objectName: "photoCraftSeedRow"
-                Layout.fillWidth: true
-                visible: win.panel !== null && win.panel.showsSeed
-                panel: win.panel
-                look: win.look
-            }
+
             RowLayout {
                 id: generateRow
                 Layout.fillWidth: true
@@ -327,7 +346,7 @@ ApplicationWindow {
                     // The surface's one primary follows the state: Start PhotoCraft while PhotoCraft is not running, Generate once it can go.
                     primary: win.panel !== null && win.panel.canGenerate
                     enabled: win.panel !== null && win.panel.canGenerate
-                    text: win.panel ? win.panel.verb : ""
+                    text: qsTr("Generate")
                     tip: win.panel ? win.panel.generateTip : ""
                     onTapped: win.generate()
                 }
@@ -341,8 +360,8 @@ ApplicationWindow {
                 visible: win.panel !== null && win.panel.running
                 spacing: 3 * win.u
                 Rectangle {
-                    Layout.preferredWidth: 24 * win.u
-                    Layout.preferredHeight: 24 * win.u
+                    Layout.preferredWidth: 32 * win.u
+                    Layout.preferredHeight: 32 * win.u
                     radius: win.look.params.cornerWell * win.u
                     color: "transparent"
                     KitWell { look: win.look }

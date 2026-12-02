@@ -72,9 +72,8 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString actionsProblem READ actionsProblem NOTIFY changed)
     Q_PROPERTY(QVariantList actionOptions READ actionOptions NOTIFY changed)
     Q_PROPERTY(QString action READ action NOTIFY changed)
-    // The form of the chosen action, from its row: Generate's verb and tip, whether the prompt shows (and is needed), whether the seed shows, and
+    // The form of the chosen action, from its row: Generate's tip, whether the prompt shows (and is needed), whether the seed shows, and
     // one chooser for each input: {name, label, options: [{value, text}], current}.
-    Q_PROPERTY(QString verb READ verb NOTIFY changed)
     Q_PROPERTY(QString generateTip READ generateTip NOTIFY changed)
     Q_PROPERTY(bool showsPrompt READ showsPrompt NOTIFY changed)
     Q_PROPERTY(QString promptLabel READ promptLabel NOTIFY changed) // what the prompt is for: said by whether the action needs it
@@ -155,7 +154,6 @@ public:
     QString actionsProblem() const;
     QVariantList actionOptions() const;
     QString action() const;
-    QString verb() const;
     QString generateTip() const;
     bool showsPrompt() const;
     QString promptLabel() const;
