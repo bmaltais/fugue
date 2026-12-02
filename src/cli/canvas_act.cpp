@@ -17,6 +17,7 @@
 #include "cli/commands.h"
 #include "cli/runs.h"
 #include "cli/use_on_disk.h"
+#include "engine/atomic_file.h"
 #include "engine/canvas_act.h"
 #include "engine/canvas_act_outcome.h"
 #include "engine/canvas_store.h"
@@ -358,15 +359,19 @@ Reply canvasAct(const Command &command, Context &context) {
         request.rect = canvas::RouteRect{left, top, right - left + 1, bottom - top + 1};
     }
     // --selection-out <file.png>: where a select action's selection is also written, as a picture (white is selected, gray partly),
-    // for a program that takes the selection to another application. Refused before anything runs when there would be nothing to write.
-    const QString selectionOut = command.value("selection-out");
+    // for a program that takes the selection to another application. Refused before anything runs when there would be nothing to write,
+    // or when the file is there already: like `canvas export`, it never replaces one.
+    const QString selectionOut = command.has("selection-out") ? QFileInfo(command.value("selection-out")).absoluteFilePath() : QString();
     if (command.has("selection-out")) {
         if (!chosen->graph.makesSelection())
             return Reply::failure(usageProblem(QStringLiteral("%1 makes a picture, not a selection: --selection-out is for a select action.").arg(action.name)));
         if (!command.has("wait"))
             return Reply::failure(usageProblem(QStringLiteral("--selection-out writes the selection when the run ends: add --wait.")));
-        if (selectionOut.isEmpty() || QFileInfo(selectionOut).suffix().compare(QLatin1String("png"), Qt::CaseInsensitive) != 0)
-            return Reply::failure(usageProblem(QStringLiteral("--selection-out names a .png file."), selectionOut));
+        if (command.value("selection-out").isEmpty() || QFileInfo(command.value("selection-out")).suffix().compare(QLatin1String("png"), Qt::CaseInsensitive) != 0)
+            return Reply::failure(usageProblem(QStringLiteral("--selection-out names a .png file."), command.value("selection-out")));
+        if (const QFileInfo there(selectionOut); there.exists() || there.isSymLink())
+            return Reply::failure(makeError(QStringLiteral("permission_denied"), QStringLiteral("%1 is there already; Fugue does not replace it.").arg(selectionOut),
+                                            QStringLiteral("Pick another name.")));
     }
     // --point x,y (repeatable: several points of ONE object), in canvas pixels. planAct checks them against the canvas and the action; here only their shape.
     static const QRegularExpression pointPattern(QStringLiteral("^(-?[0-9]{1,6}),(-?[0-9]{1,6})$"));
@@ -608,11 +613,10 @@ Reply canvasAct(const Command &command, Context &context) {
         // The stored selection as a picture: read back by its hash, so the file is what `--selection <hash>` would use.
         const Result<mask::MaskPaint> stored = store.selection(selection);
         const Result<QByteArray> png = stored ? stored->toPng() : Result<QByteArray>(stored.errors());
-        QFile file(selectionOut);
         if (!png)
             return Reply::failure(png.errors());
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(png.value()) != png->size())
-            return Reply::failure(makeError(QStringLiteral("internal"), QStringLiteral("Cannot write %1.").arg(selectionOut)));
+        if (const Errors written = createFile(selectionOut, png.value(), QStringLiteral("the selection")); hasErrors(written))
+            return Reply::failure(written);
         data.insert("selection_file", selectionOut);
     }
     if (status != QLatin1String("ok")) {

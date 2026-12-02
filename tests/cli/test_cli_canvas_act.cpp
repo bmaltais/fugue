@@ -646,6 +646,14 @@ private slots:
         QCOMPARE(fill.errorCode(), QString("usage"));
         QVERIFY2(fill.error().value("message").toString().contains("makes a picture, not a selection"), fill.out);
         QVERIFY(!QFileInfo::exists(out));
+        // A file already there is refused before anything runs, and never replaced (as `canvas export`).
+        const QString taken = write("taken.png", "keep me");
+        const Outcome there = fugue({"canvas", "act", id, select, "--prompt", "mug", "--selection-out", taken, "--wait", "--json"});
+        QCOMPARE(there.errorCode(), QString("permission_denied"));
+        QVERIFY2(there.error().value("message").toString().contains("is there already"), there.out);
+        QFile kept(taken);
+        QVERIFY(kept.open(QIODevice::ReadOnly));
+        QCOMPARE(kept.readAll(), QByteArray("keep me"));
         // A select action that finds nothing writes no file.
         QByteArray nothing = kSelect;
         nothing.replace("\"channel\": \"red\"}},", "\"channel\": \"red\"}},\n   \"flip\": {\"type\": \"fugue/invert-mask\", \"version\": \"1.0.0\", \"inputs\": {\"mask\": {\"from\": \"mask.mask\"}}},")
