@@ -11,7 +11,7 @@
       {
         "role": "prompt",
         "targets": [
-          "encode.prompt"
+          "wrap.a"
         ],
         "label": "Prompt",
         "optional": false
@@ -96,10 +96,12 @@
           "model": {
             "from": "models.model"
           },
-          "prompt": "A potted fern on the floor, in the same light.",
+          "prompt": {
+            "from": "wrap.text"
+          },
           "references": [
             {
-              "from": "region.image"
+              "from": "prefill.image"
             }
           ]
         }
@@ -174,6 +176,27 @@
             "from": "decode.image"
           }
         }
+      },
+      "wrap": {
+        "type": "fugue/text-template",
+        "version": "1.0.0",
+        "inputs": {
+          "template": "Add {a} in the middle of the area to be filled, smaller than that area and with space left around it, so that it fits entirely inside and is not cut off.",
+          "a": "A potted fern on the floor, in the same light."
+        }
+      },
+      "prefill": {
+        "type": "fugue/fill-masked",
+        "version": "1.0.0",
+        "inputs": {
+          "image": {
+            "from": "region.image"
+          },
+          "mask": {
+            "from": "region.mask"
+          },
+          "mode": "blur"
+        }
       }
     }
   },
@@ -225,6 +248,18 @@
         "pos": [
           2660,
           0
+        ]
+      },
+      "wrap": {
+        "pos": [
+          760,
+          400
+        ]
+      },
+      "prefill": {
+        "pos": [
+          570,
+          400
         ]
       }
     }

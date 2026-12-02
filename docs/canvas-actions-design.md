@@ -60,7 +60,7 @@ Write is a sink.
   "selection": "required",
   "region": "region",
   "inputs": [
-    {"role": "prompt",   "targets": ["encode.prompt"], "label": "Prompt", "optional": true},
+    {"role": "prompt",   "targets": ["wrap.a"], "label": "Prompt", "optional": true},
     {"role": "seed",     "targets": ["sample.seed"]},
     {"role": "strength", "targets": ["sample.denoise"], "default": 1, "min": 0.05, "max": 1, "section": "Advanced"},
     {"role": "model",    "targets": ["models.diffusion_model"], "section": "Advanced"},
@@ -136,7 +136,7 @@ existing layer.
 
 | Action | Selection | Workflow (nodes) | Lands as | What exists today | Missing |
 | --- | --- | --- | --- | --- | --- |
-| **Generative fill** | required | Region, then Text Encode (refs: the region), VAE Encode (image + mask), Sampler (FLUX.2 Klein, 4 steps), VAE Decode, Write | a layer named from the prompt, with the feathered selection as its layer mask (#226) | template `generative-fill`, verified on the 3090 | the `action` block; Write `candidate` off (#229) |
+| **Generative fill** | required | Region, Fill Masked (`blur`) on the region's picture, Text Template (the prompt wrapped as "Add {a} in the middle of the area to be filled, smaller than that area and with space left around it, so that it fits entirely inside and is not cut off."), Text Encode (refs: the pre-filled picture), VAE Encode (image + mask), Sampler (FLUX.2 Klein, 4 steps), VAE Decode, Write | a layer named from the prompt, with the feathered selection as its layer mask (#226) | template `generative-fill`, verified on the 3090 | the `action` block; Write `candidate` off (#229) |
 | **Refine** | required | the same graph, with strength bound to the Sampler's `denoise` (default 0.7, a noise level on a flow model; light 0.55, restyle 0.9; values differ from ComfyUI's `denoise`, a step fraction: see the release note in inpaint-outpaint-research.md 4.7) and no full redraw | a layer | the Fill graph | its own template file. Krita's split of Fill (100%) and Refine (below 100%) is the model here (spec Appendix A, masking research). |
 | **Harmonize** | optional (none: the whole picture) | the Refine graph with a seam map built from the selection's edge (Grow Mask out and in, Combine Masks), the seam softened in the reference (Blur, Composite Masked), the Sampler's soft mask on, strength 1 (below 1 the softened seam stays as a frosted ring, verified on the GPU), then Color Match to the picture | a layer "Harmonized" | template `harmonize` and its flat sibling `harmonize-image`, measured once on a made-up collage (canvas.md, Harmonize) | nothing; the seam width is in picture pixels, not relative |
 | **Remove** | required | Region (padding 128), Fill Masked (`blur`), VAE Encode with mask, Sampler with a fixed hidden prompt ("the empty background, continued"), Decode, Write | a layer "Remove" | the nodes, Fill Masked included | template. Quality without LaMa or MAT is **[U]** and must be checked on the 3090 (the LaMa variant is `inpaint-workflows/remove-lama`, the Remove Object pack, #245: the action may use it when the pack is installed, Fill Masked otherwise). Fallback: an inpaint-model variant. |
