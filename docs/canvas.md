@@ -598,10 +598,10 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   so the corners are one piece and the old picture stays as it is. The prompt is optional (a description of the whole scene
   helps). **A big jump is rounds**: no side grows by more than about half the picture's size in a round, so 16:9 from a portrait
   picture is two rounds (each grows, then fills), the bar says "1 of 2", "2 of 2", and Count makes its variations in the last
-  round. It is one growth: if any round fails or is cancelled the whole growth is taken back (the head moves back to the revision
+  round. It is one growth: if any round fails, is cancelled or its result is not placed, the whole growth is taken back (the head moves back to the revision
   before the first round, as Undo does, and the bar says "The canvas is back to its size: Expand was cancelled."; Redo brings the
-  growth back, a round at a time). When the canvas changed meanwhile (a variation of Count landed, you edited it) it is left as it
-  is. `fugue canvas act` does the same and says so in its error. Nothing crops: a negative margin is refused (a crop is the crop
+  growth back, a round at a time). When the canvas changed meanwhile (a variation of Count landed, you edited it, even under a
+  round's layer) it is left as it is. `fugue canvas act` does the same and says so in its error. Nothing crops: a negative margin is refused (a crop is the crop
   tool's). Measured on FLUX.2 Klein 4B (2026-12-02, 2 pictures, 2 seeds, 16:9 from a portrait picture): one pass per side took about 38 s and left a smeared strip in three of four; one ring in one pass took 9 s but was blurrier (the whole canvas is redrawn at about 1 megapixel); a ring in rounds kept the picture's resolution and gave four clean results in about 20 s.
 
 - **Upscale** makes the whole picture (every visible layer, flattened, as it looks now) 2 or 4 times bigger and puts it on

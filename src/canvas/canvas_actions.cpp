@@ -380,7 +380,7 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
     const QStringList started = launch(requests, models, found);
     // The rounds after this one (an Expand that grows a side by more than about half): planned from this request, one after the other.
     m_roundPlan = *plan;
-    m_roundAction = id;
+    m_roundEntry = *chosen; // every round runs the workflow the first did, even if the library is read again meanwhile
     m_roundRequest = act;
     m_roundRequest.models = nullptr; // it held this call's locals; the next round is not asked again
     m_roundModels = models;
@@ -425,9 +425,8 @@ void CanvasActions::trackRuns(const Entry &chosen, const canvas::ActPlan &plan, 
 // The round that follows the one that just ended ok: planned on the head its Write left, queued at once, so the bar never sees an idle moment
 // between two rounds. When it cannot be planned the whole growth goes back (planNextRound) and the bar says why.
 void CanvasActions::nextRound() {
-    const Entry *chosen = entry(m_roundAction);
-    const Result<canvas::ActPlan> next = chosen ? canvas::planNextRound(*chosen, m_roundRequest, m_roundPlan)
-                                                : Result<canvas::ActPlan>(makeError(QStringLiteral("action_invalid"), tr("%1 is not there any more.").arg(m_actionName)));
+    const Entry *chosen = &m_roundEntry;
+    const Result<canvas::ActPlan> next = canvas::planNextRound(*chosen, m_roundRequest, m_roundPlan, m_outcome.landed());
     if (!next) {
         // planNextRound took the growth back when it could; the head is the one before the first round when it did.
         const Result<canvas::CanvasInfo> now = canvas::CanvasStore::forSession().info(m_roundPlan.canvas);
@@ -622,14 +621,11 @@ void CanvasActions::endRun(const QString &run, const QString &status) {
         const QString back = m_outcome.finish();
         if (!back.isEmpty())
             m_notice = back;
-        const bool landed = status == QLatin1String("ok") && !end.error;
-        if (landed && !m_roundPlan.later.isEmpty()) {
+        // A round that landed is followed by the next; one that did not had the whole growth taken back by finish().
+        if (status == QLatin1String("ok") && !end.error && !m_roundPlan.later.isEmpty())
             nextRound();
-        } else {
-            if (!landed && !m_roundPlan.later.isEmpty() && back.isEmpty() && canvas::takeBackGrowth(m_roundPlan))
-                m_notice = canvas::growthTakenBack(m_actionName, status == QLatin1String("cancelled")); // its result was not placed: the rounds go back too
+        else
             m_roundPlan = {};
-        }
     }
     emit stateChanged();
     emit progressChanged();

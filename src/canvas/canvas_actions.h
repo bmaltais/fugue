@@ -356,7 +356,7 @@ private:
     void trackRuns(const Entry &chosen, const canvas::ActPlan &plan, const QStringList &started);
     canvas::ActRequest m_roundRequest;
     canvas::ActPlan m_roundPlan;
-    QString m_roundAction;
+    Entry m_roundEntry;
     QJsonArray m_roundModels;
     int m_before = 0; // runs of the rounds before this one, and the runs still to come after it (runNumber and runTotal count the whole growth)
     int m_ahead = 0;

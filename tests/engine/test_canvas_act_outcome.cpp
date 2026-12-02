@@ -64,6 +64,26 @@ ActOutcome secondRound(const QString &canvas, const QString &base, const QString
     return ActOutcome(graph, plan, "Expand");
 }
 
+// The first of two rounds of an Expand: it grew the canvas to 80 x 64, and a round is left after it.
+ActOutcome firstRound(const QString &canvas, const QString &base, const QString &grown) {
+    ActionGraph graph;
+    graph.region = "region";
+    graph.sources << "region";
+    graph.writes << "write";
+    ActPlan plan;
+    plan.canvas = canvas;
+    plan.revision = grown;
+    plan.width = 80;
+    plan.height = 64;
+    plan.grew = true;
+    plan.growRevision = grown;
+    plan.rounds = 2;
+    plan.base = base;
+    plan.chain = {grown};
+    plan.later = {Margins{0, 0, 16, 0}};
+    return ActOutcome(graph, plan, "Expand");
+}
+
 // The run reads the canvas's head as it is now (64 x 64, or 80 x 64 once Expand grew it).
 ActOutcome outcomeFor(const QString &canvas, const QString &growRevision = {}) {
     ActionGraph graph;
@@ -447,6 +467,42 @@ private slots:
         outcome.endRun("second", "failed");
         QVERIFY(outcome.finish().isEmpty());
         QCOMPARE(head(canvas), variation);
+    }
+
+    // A round with a round after it whose run ends cancelled or failed after its Write landed: that Write is part of the growth, which goes
+    // back whole, never half grown.
+    void aRoundThatEndsAfterItsWriteLandedTakesTheWholeGrowthBack() {
+        const QString canvas = makeCanvas(), before = head(canvas);
+        ActOutcome outcome = firstRound(canvas, before, grow(canvas));
+        const QString written = land(canvas);
+        QCOMPARE(outcome.note("r", result("node.done", "write", canvas, written)), written);
+        QCOMPARE(outcome.landed(), written);
+        outcome.endRun("r", "cancelled");
+        QVERIFY(outcome.finish().contains("was cancelled"));
+        QCOMPARE(head(canvas), before);
+        QCOMPARE(outcome.landed(), written); // still there for planNextRound after finish()
+    }
+
+    // A person's edit under the round's Write (the Write was put on top of it): nothing is taken back, not even the Write above the edit.
+    void aRoundsWriteOnAPersonsEditTakesNothingBack() {
+        const QString canvas = makeCanvas(), before = head(canvas);
+        ActOutcome outcome = firstRound(canvas, before, grow(canvas));
+        const QString edited = land(canvas), written = land(canvas);
+        outcome.note("r", result("node.done", "write", canvas, written));
+        outcome.endRun("r", "failed");
+        QVERIFY(outcome.finish().isEmpty());
+        QCOMPARE(head(canvas), written);
+        QCOMPARE(CanvasStore::forSession().revision(canvas, written)->parent, edited);
+    }
+
+    // An ok run whose result is not placed (it wrote another canvas) has added nothing: the strip it grew goes back.
+    void anOkExpandWhoseResultIsNotPlacedTakesTheGrowthBack() {
+        const QString canvas = makeCanvas(), before = head(canvas), other = makeCanvas();
+        ActOutcome outcome = outcomeFor(canvas, grow(canvas));
+        outcome.note("r", result("node.done", "write", other, head(other)));
+        QVERIFY(outcome.endRun("r", "ok").error);
+        QVERIFY(outcome.finish().contains("did not finish"));
+        QCOMPARE(head(canvas), before);
     }
 
     void anOkExpandKeepsTheGrowth() {

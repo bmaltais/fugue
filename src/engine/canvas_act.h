@@ -179,15 +179,17 @@ inline constexpr int maxActVariations = 4;
 Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request);
 
 // The next round of a growth in rounds: `done` is the plan of the round whose run just ended ok, `request` the one it was planned from.
-// The round's Write must be the head, on the round's own growth (else the canvas changed meanwhile, `canvas_head_moved`, or the round
-// landed nothing, `action_invalid`: the growth is taken back, as for any failure). The new plan carries the same chain, base and models.
-Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &request, const ActPlan &done);
+// `written` is the revision the round's Write reported landing (ActOutcome::landed()): it must be the head, on the round's own growth
+// (else the canvas changed meanwhile, `canvas_head_moved`, or the round landed nothing, `action_invalid`: the growth is taken back, as
+// for any failure). The new plan carries the same chain, base and models.
+Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &request, const ActPlan &done, const QString &written);
 
 // Expand grew the canvas before its runs; a run that was cancelled or failed leaves the empty strip (#310, design: Expand). Takes
-// the growth back when nothing else has changed the canvas since: the head is one the growth made (`plan.chain`), so it moves back,
-// revision by revision, to the one before the first round, as the bar's Undo does (the growth's revisions stay in the history, and
-// Redo can bring them back). Nothing when the plan did not grow, or the head moved meanwhile (a Count N variation landed on the last
-// round, a person edited): that canvas is left alone. True when the head was moved back to the start.
+// the growth back when nothing else has changed the canvas since: every revision from the head back to `plan.base` is one the growth
+// made (`plan.chain`), so the head moves back, revision by revision, to the one before the first round, as the bar's Undo does (the
+// growth's revisions stay in the history, and Redo can bring them back). Nothing when the plan did not grow, or any revision on the way
+// is not the growth's (a Count N variation landed on the last round, a person edited, even under a round's Write): that canvas is left
+// alone. True when the head was moved back to the start.
 bool takeBackGrowth(const ActPlan &plan);
 // The line that says so: "The canvas is back to its size: Expand was cancelled." / "... did not finish."
 QString growthTakenBack(const QString &actionName, bool cancelled);

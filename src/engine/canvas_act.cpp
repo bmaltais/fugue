@@ -232,18 +232,28 @@ bool takeBackGrowth(const ActPlan &plan) {
         return false;
     CanvasStore store = CanvasStore::forSession();
     const Result<CanvasInfo> info = store.info(plan.canvas);
-    // Only while the head is one the growth made: a variation that landed on the last round, or a person's edit, is not ours to undo.
-    if (!info || !plan.chain.contains(info->head))
+    if (!info)
         return false;
+    // Only when every revision from the head back to the base is one the growth made: a variation that landed on the last round, or a
+    // person's edit (also one a round's Write was put on top of), is not ours to undo. Checked whole before anything moves.
+    qsizetype steps = 0;
+    for (QString at = info->head; at != plan.base; ++steps) {
+        if (!plan.chain.contains(at) || steps > plan.chain.size())
+            return false;
+        const Result<Revision> revision = store.revision(plan.canvas, at);
+        if (!revision)
+            return false;
+        at = revision->parent;
+    }
     QString head = info->head;
     // undo() is a compare-and-swap on the head: it moves only when the head is still `head`. One step for each revision of the growth.
-    for (qsizetype step = 0; step <= plan.chain.size() && head != plan.base; ++step) {
+    for (qsizetype step = 0; step < steps; ++step) {
         const Result<HeadMove> undone = store.undo(plan.canvas, head);
         if (!undone || !undone->moved)
             return false;
         head = undone->head;
     }
-    return head == plan.base;
+    return steps > 0 && head == plan.base;
 }
 
 QString growthTakenBack(const QString &actionName, bool cancelled) {
@@ -479,7 +489,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     return plan;
 }
 
-Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &request, const ActPlan &done) {
+Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &request, const ActPlan &done, const QString &written) {
     const QString name = entry.action ? entry.action->name : entry.id;
     if (done.later.isEmpty())
         return makeError(QStringLiteral("action_invalid"), QCoreApplication::translate("CanvasActions", "%1 has no round left.").arg(name));
@@ -487,19 +497,20 @@ Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &reques
     const Result<CanvasInfo> info = store.info(done.canvas);
     if (!info)
         return info.errors();
-    const QString head = info->head;
-    const Result<Revision> landed = store.revision(done.canvas, head);
-    // The round's Write is the head and a child of the round's own growth. Else it landed nothing, or the canvas changed meanwhile.
+    // The round's Write, as its run reported it, is the head and a child of the round's own growth. Else it landed nothing, or the canvas
+    // changed meanwhile (a person's edit is never taken for the round's Write: it is not what the Write reported).
     ActPlan so = done;
-    if (head == done.growRevision || !landed || landed->parent != done.growRevision) {
-        const bool nothing = head == done.growRevision;
-        takeBackGrowth(done); // when the head is still the growth's own (nothing landed), the canvas goes back to what it was
+    const bool nothing = written.isEmpty() || written == done.growRevision;
+    if (!nothing)
+        so.chain << written;
+    const Result<Revision> landed = store.revision(done.canvas, info->head);
+    if (nothing || info->head != written || !landed || landed->parent != done.growRevision) {
+        takeBackGrowth(so); // when nothing but the growth is on the canvas, it goes back to what it was; a person's change stays
         return nothing ? makeError(QStringLiteral("action_invalid"), QCoreApplication::translate("CanvasActions", "%1 did not add anything to the canvas.").arg(name))
                        : makeError(QStringLiteral("canvas_head_moved"), QCoreApplication::translate("CanvasActions", "The canvas changed while %1 was working.").arg(name));
     }
-    so.chain << head;
     ActRequest next = request;
-    next.revision = head;
+    next.revision = written;
     next.rect.reset();
     next.selection.clear();
     next.models = nullptr;

@@ -623,12 +623,12 @@ Reply canvasAct(const Command &command, Context &context) {
             status = QStringLiteral("failed");
             failure = *notPlaced;
         }
-        // An Expand that was cancelled or failed after the canvas grew: the empty strip is taken back when nothing else changed the canvas
-        // (#310; the growth stays in the history, Redo brings it back). In rounds, the rounds that landed before it go back too.
+        // An Expand that was cancelled or failed after the canvas grew, or whose result was not placed: the empty strip is taken back when
+        // nothing else changed the canvas (#310; the growth stays in the history, Redo brings it back). In rounds, the rounds before it too.
         growthNotice = outcome.finish();
         if (status != QLatin1String("ok") || plan.later.isEmpty())
             break;
-        const Result<canvas::ActPlan> next = canvas::planNextRound(*chosen, request, plan);
+        const Result<canvas::ActPlan> next = canvas::planNextRound(*chosen, request, plan, outcome.landed());
         if (!next) {
             status = QStringLiteral("failed");
             failure = next.error();

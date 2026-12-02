@@ -69,6 +69,7 @@ ActOutcome::ActOutcome(const ActionGraph &graph, const ActPlan &plan, const QStr
     m_growth.growRevision = plan.growRevision;
     m_growth.base = plan.base;
     m_growth.chain = plan.chain;
+    m_growth.later = plan.later;
 }
 
 QString ActOutcome::note(const QString &run, const QJsonObject &event) {
@@ -95,6 +96,12 @@ QString ActOutcome::note(const QString &run, const QJsonObject &event) {
                 if (canvas == m_canvas)
                     landed = revision;
             }
+        }
+        if (!landed.isEmpty()) {
+            m_landed = landed;
+            // A round with rounds after it: its Write is part of the growth, taken back with it if the run then ends cancelled or failed.
+            if (m_growth.grew && !m_growth.later.isEmpty() && !m_growth.chain.contains(landed))
+                m_growth.chain << landed;
         }
         return landed;
     } else if (kind == QLatin1String("node.error")) {
@@ -131,6 +138,14 @@ Error ActOutcome::notTheShown() const {
 }
 
 ActOutcome::RunEnd ActOutcome::endRun(const QString &run, const QString &status, const Errors &errors) {
+    RunEnd end = settle(run, status, errors);
+    // An ok run whose result is not placed has landed nothing of its own either: Expand's growth goes back as after a failed run.
+    if (end.error && m_firstNotOk.isEmpty())
+        m_firstNotOk = QStringLiteral("failed");
+    return end;
+}
+
+ActOutcome::RunEnd ActOutcome::settle(const QString &run, const QString &status, const Errors &errors) {
     const QList<Written> writes = m_writes.take(run);
     const QStringList made = m_made.take(run);
     const QList<Selected> selected = m_selected.take(run);
