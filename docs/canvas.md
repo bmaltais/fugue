@@ -145,7 +145,7 @@ The size, background and color of the last canvas you made are there the next ti
 
 ## Fill a region
 
-A fill lands on the canvas at once. The `generative-fill` template (File > Browse templates, or
+A fill lands on the canvas at once. The `generative-fill` template (File > Templates…, or
 `fugue workflow new fill.fugue --template generative-fill`) is Canvas Region, a FLUX.2 Klein redraw
 and Canvas Write. Put your canvas's id and the rectangle in Canvas Region and run it.
 
@@ -156,7 +156,7 @@ photograph: one light direction, colour grade, shadows, sharpness and grain, wit
 pasted parts and press Generate (or select nothing to treat the whole picture as pasted); the result is a layer called
 **Harmonized**. Its prompt only adds to a built-in instruction ("make this one photograph: blend any pasted part into the
 scene and remove hard edges and halos ..."). For a flat picture made elsewhere (a Photoshop collage as a jpg or png), the
-`harmonize-image` template (File > Browse templates, Image editing) does the same from a Load Image with a painted mask of
+`harmonize-image` template (File > Templates…, Image editing) does the same from a Load Image with a painted mask of
 the pasted parts and saves the result at the original size; paint nothing for a mild whole-picture pass.
 In `harmonize-image` the painted mask is resized (Resize, node `mask_work`) to the size of the working picture (Resize to
 Megapixels, node `work`) before the seam map is built, so the VAE Encode gets a picture and a map of one size for any
@@ -331,8 +331,8 @@ an eye:
 - Double-click a name (or F2) to rename it; drag a layer up or down to reorder; **Duplicate**, the
   arrows and **Delete** are under the list, and a right click on a layer opens the same with their
   keys.
-- While the pointer is over the panel: H hides or shows, X or Delete deletes, Ctrl+D duplicates,
-  `]` and `[` move up and down, F2 renames, Ctrl+Z and Ctrl+Shift+Z undo and redo. Elsewhere those
+- While the pointer is over the panel: H hides or shows, X or Delete deletes, Ctrl+J duplicates,
+  Ctrl+`]` and Ctrl+`[` move up and down (Ctrl+D is Deselect and `[` and `]` are the brush size, as in Photoshop), F2 renames, Ctrl+Z and Ctrl+Shift+Z undo and redo. Elsewhere those
   keys keep their meaning in the graph.
 - Each change is a new revision of the head and shows at once; **Undo** and **Redo** at the top of
   the panel go back and forward. Layers are changed on the head only: on an older revision the list is there to look at.
@@ -447,7 +447,7 @@ the view is a row of a menu, with its key beside it; what does not apply to the 
   Escape when nothing is being dragged or run: it clears the free rectangle, sets the Canvas Region node's area back to 0, 0, 0, 0 = the
   whole canvas as one undo step, and clears a painted selection), Inverse (Ctrl+Shift+I, the painted selection), Quick Mask
   and Use selection, **Modify** and **Transform selection** (below).
-- **Layer**: Add layer mask, Invert mask, Mask overlay, Reveal all, Hide all. The layers panel keeps its own rows.
+- **Layer**: New layer, Duplicate layer (Ctrl+J), Delete layer, Layer properties…, a **Layer mask** submenu (Add layer mask, Reveal all, Hide all, Invert mask, Mask overlay, Mask alone), Group, Ungroup, Merge down, Flatten. The layers panel keeps its own rows (rename, order, the eye and the lock).
 - **View**: Fit, 100%, Zoom in, Zoom out, History, Layers, Compare, Advanced details, Snap region, and
   **Tools** (Hand, Zoom, Rectangle region, Mask brush, Mask eraser, swap, brush size); then the rulers, grid and guides below.
 
@@ -501,7 +501,7 @@ sized, with the layer's mask; the original stays in Fugue (and in a `.fuguepack`
 the placement produced: a layer painted on, or given another mask, since then no longer matches it, and its next transform starts
 from the layer as it is then (Photoshop's rasterise-on-paint).
 
-**Transforming a layer (#236).** Layer > **Transform** has Flip horizontal, Flip vertical, Rotate 90° clockwise and Rotate 90° counterclockwise for the
+**Transforming a layer (#236).** Edit > **Transform** has Flip horizontal, Flip vertical, Rotate 90° clockwise and Rotate 90° counterclockwise for the
 current paint layer (a group, a mask layer and a picture layer say in words that they cannot be moved or transformed: transform the group's layers, or
 merge it into one layer first). A layer is drawn from its **original**: a pasted picture's own pixels; for a plain layer, the first transform takes
 the smallest rectangle that holds every pixel that is not transparent (Photoshop's Free Transform box) as the original and draws it again, its
@@ -522,7 +522,7 @@ layer is drawn at its new place while the canvas under it has the layer left out
 Shift holds one axis. The arrow keys nudge it one pixel, with Shift ten, each a revision, while the picture has the focus. **Edit > Free transform**
 (Ctrl+T, any tool) opens the layer's box: eight handles (a corner or an edge scales from the opposite one, the box's own edges when it is turned), a drag
 inside moves it, and a drag just outside a corner turns it about its center. **Shift** keeps the proportions (and turns by 15° steps, and moves along one
-axis), **Alt** works from the center, and the size never goes under 1 px or flips (Layer > Transform flips). The options bar has X and Y (the center),
+axis), **Alt** works from the center, and the size never goes under 1 px or flips (Edit > Transform flips). The options bar has X and Y (the center),
 W and H (with a **Link** toggle that scales the other side along when one is typed), Angle, the resampling (Lanczos, Bicubic, Nearest) and Apply and
 Cancel; the numbers and the drag are the same box. **Enter** or Apply keeps it as ONE revision, **Escape** or Cancel leaves the layer as it was; another
 tool picked, or Apply with nothing changed, writes nothing extra (a box nobody changed makes no revision), and another layer or canvas ends the box.

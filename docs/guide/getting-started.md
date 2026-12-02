@@ -47,7 +47,7 @@ You can run it again from **Settings > Folders > Extra model folders > Find mode
 
 ## Open a template
 
-**File > Browse templates** shows the workflows that come with Fugue, each with a picture and what it needs.
+**File > Templates…** shows the workflows that come with Fugue, each with a picture and what it needs.
 
 - The search box and the **Model family** and **Source** lists narrow the list. **Ready to run** shows only the
   templates whose models you already have. **Apps** shows the ones that open as one simple screen
@@ -104,7 +104,7 @@ downloads; a stopped download shows as **Paused**, and **Resume** continues it.
 - **Add a node:** Tab, Shift+A or a double-click on empty canvas opens the node search. The node library (N) lists
   every node to drag in, and the model library (M) every model file: drag one in for its loader, or onto a node's model row. Once a paired helper, an SSH host or RunPod has models, the library lists theirs too: chips under the search (All, This computer, each host with its count) keep one place, and the details say where a model is, by name or by hash. A model that is only on a host has a server mark and cannot be added: it is not a file on this computer.
 - **Wire:** drag from an output port to an input port.
-- **Groups:** select nodes and press Ctrl+Shift+E (**Node > Make a group**). The group becomes one reusable node
+- **Groups:** select nodes and press Ctrl+Shift+E (**Node > Group > Make group**). The group becomes one reusable node
   with the inputs and outputs you choose. Inside a group, an input the group sets shows its value as
   "Group: <value>". **Frames** (Ctrl+G) are colored boxes that only organize the canvas.
 - **Freeze:** right-click a node and choose **Freeze** to keep the result it shows: it is never removed from the cache and

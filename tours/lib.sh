@@ -74,16 +74,18 @@ tour_fail() {
   exit 1
 }
 
-# menu_command COMMAND [pause] [TITLE]: open the menu that holds the command and click it. Menu titles are found by
+# menu_command COMMAND [pause] [TITLE] [SUBMENU]: open the menu that holds the command and click it (a command in a submenu, as Node > Group: name the
+# submenu, as it is in the objectName subMenu-<name>). Menu titles are found by
 # objectName (the window's bar is menuTitle-N, a view's own bar, as the Graph's View, Select, Add and Node, is
 # <view>MenuTitle-<name>). TITLE is an objectName pattern of the title to try first (menuTitle-0, *MenuTitle-View), so the pointer goes straight there; when the
 # command is not in it, every title is opened in turn until one holds it. The devkit sends no key chords.
 menu_command() {
-  local command=$1 pause=${2:-1.2} first="" title end=$((SECONDS + 20))
+  local command=$1 pause=${2:-1.2} first="" title end=$((SECONDS + 20)) submenu=${4:-}
   [[ -n ${3:-} ]] && first=$(probe_all "$3" | head -n 1 | cut -d' ' -f1)
   while ((SECONDS < end)); do
     for title in $first $({ probe_all "menuTitle-*"; probe_all "*MenuTitle-*"; } | cut -d' ' -f1); do
       PROBE_WAIT=5 click_on "$title" 0.6 || return 1
+      if [[ -n $submenu ]] && probe_all "subMenu-$submenu" | grep -q .; then click_on "subMenu-$submenu" 0.6; fi
       if probe_all "menuItem-$command" | grep -q .; then
         click_on "menuItem-$command" "$pause"
         return
@@ -113,7 +115,7 @@ probe_count() {
   grep -c . <<<"$found" || true
 }
 
-# template_open ID: File > Browse templates, type the template's id in the search (it matches ids, so one card is left),
+# template_open ID: File > Templates…, type the template's id in the search (it matches ids, so one card is left),
 # check that this card is the only match, and open it with Return. (A click on the card also lands its release on whatever
 # the closing dialog uncovers, so the keyboard opens it.)
 template_open() {

@@ -17,7 +17,7 @@ Fugue is at v0.1, a test release. Join the [Discord](https://discord.gg/BFv8Qz6N
 
 ## What you can do
 
-- **Start from a template.** File > Browse templates lists ready-to-run workflows: pictures from a prompt, edits,
+- **Start from a template.** File > Templates… lists ready-to-run workflows: pictures from a prompt, edits,
   inpainting and outpainting, upscaling, video and songs. New templates arrive online without a new release, and
   community templates submitted by users are marked as such.
 - **Get ready in one step.** A template's models and packs are listed on one sheet, with sizes and where they go,
@@ -77,14 +77,14 @@ alone catches a damaged download, not a replaced one: [docs/release.md](docs/rel
 1. Start Fugue from the launcher, or run `fugue`.
 2. On the first start Fugue offers to look for model folders you already have. It lists the places it would look,
    reads only folder names and file sizes, and searches only when you press **Search**. **Skip** is fine.
-3. Open **File > Browse templates**, and click **FLUX.2 Klein 4B** (a quick text-to-image model).
+3. Open **File > Templates…**, and click **FLUX.2 Klein 4B** (a quick text-to-image model).
 4. The **Get ready** sheet opens because the models are missing (about 8.7 GB). It shows each file, its size and
    the folder it goes to. Press **Install**.
 5. When the downloads are done, press **Run** on the run bar (Ctrl+Enter).
 6. The picture shows on the Preview node, and Save Image writes it to `~/Pictures/Fugue`. Change the prompt and
    run again.
 
-<p align="center"><picture><img alt="File > Browse templates, FLUX.2 Klein 4B opens, Run: the picture shows on the nodes" src="docs/images/tour-run-template.avif" width="720"></picture></p>
+<p align="center"><picture><img alt="File > Templates…, FLUX.2 Klein 4B opens, Run: the picture shows on the nodes" src="docs/images/tour-run-template.avif" width="720"></picture></p>
 
 The [getting started guide](docs/guide/getting-started.md) goes further: the queue, results, editing, groups,
 projects, packs and the command line.

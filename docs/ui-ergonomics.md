@@ -118,6 +118,83 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-02 Every menu organised the standard and logical way (owner: "review all menu elements and make sure they are organised in the most logical and standard manner"; phase 1 review approved with six habit decisions; details decided by the agent, confidence per point, the owner's to overturn)
+
+The ranked review, its sources (Microsoft's menu guidelines, GNOME's and KDE's HIGs, Qt's standard keys, Photoshop's and Krita's menus) and the phase-1 proposal: the workbench's `fugue/menus-review.md`. Each decision below is one entry; **Learned place** (a reorder waits for **Open**) is met by the owner's own request, and the **Not scheduled** row "Delete in the node menu" is unchanged (the node's context menu keeps Delete last, ComfyUI's order). No command is removed from the menus but Edit's "Clear image preview cache…" (Settings > Cache has it); rows move, and the six decisions below are the owner's.
+
+- **Owner's six habit decisions (2026-12-02, "go with your recommendations"):** F1 stays the shortcuts overlay (Documentation keeps its row, no key); no Ctrl+Shift+A Deselect on the canvas (Ctrl+D deselects, All apps keeps Ctrl+Shift+A); App view stays in the Graph's View menu, moved to the bottom; Layers panel keys Ctrl+J, Ctrl+] and Ctrl+[; "Close workflow" kept, the others "Close other workflows" and "Close all workflows"; access keys only on the rows of the window bar's five menus.
+- Rules met by all of them: Floor (no row or control resized), Destructive (Delete is its own group and never last in the Layers panel's menu; Quit is alone and last in File, the owner's File), Words (see the labels entry), Keys (each new key checked against the registry: Alt+A and Ctrl+I in the Graph's `canvas` context, Ctrl+J in `canvas-view`, Ctrl+] and Ctrl+[ in `canvas-layers`).
+- Not checked by a person: Hyprland, a real display, a translated catalog beyond the strings the owner's list names, right to left by eye.
+
+### 2026-12-02 The window's Edit > Undo and Redo follow the active area (menus review finding 1; the agent, confidence high)
+
+- Control: `src/workspace/workspace.cpp` (`registerCommands`: a menu route for `edit.undo` and `edit.redo`), `src/commands/command_registry.{h,cpp}` (`setMenuRoute`), `src/workspace/CanvasArea.qml` (answers `Workspace::canvasEditRequested`).
+- Old: Edit > Undo showed Ctrl+Z and always undid the Graph's step, while Ctrl+Z over a Canvas view is that view's own undo (a mask stroke, the selection): the row took back a step nobody saw.
+- New: with a Canvas area the active one (last pressed or given the keyboard), the two rows ask that area's view, which runs the same `canvas-view.undo` and `canvas-view.redo` its own Edit menu runs; with the Graph's area active they are the Graph's, as before. A key is not routed: Ctrl+Z still goes to the view under the pointer (Blender's hover rule). The row is on while a Canvas area is active (the view says no step to take by doing nothing).
+- Why: Microsoft, "Don't assign different meanings to well-known shortcut keys"; the alternative (naming the row "Undo graph edit") would leave Canvas users with no window Undo.
+- Rules met: Keys (the row does what its key does over that area), Same surface.
+- Not checked by a person: that a pointer over the Graph while a Canvas area is the active one reads naturally (the key is the Graph's, the row is the Canvas's).
+
+### 2026-12-02 A menu row shows the standard key first (menus review finding 2; the agent, confidence high)
+
+- Control: `src/commands/default_commands.cpp` (key order of `app.quit`, `edit.redo`, `view.zoom-in`, `view.zoom-out`, `view.fit`).
+- Old: the row shows a command's first key: Quit showed **Q**, Redo **Ctrl+Y**, Zoom in **Alt+=**, Fit **.**.
+- New: Ctrl+Q, Ctrl+Shift+Z (the Canvas's Redo already), Ctrl+= and Ctrl+-, Home. Every other key stays bound, in the same context (the bare Q, Ctrl+Y, Alt+=, `.` and `+`/`-`).
+- Why: Qt's standard keys on KDE and GNOME (Quit, Redo, Zoom in and out); one meaning of a key on screen.
+- Rules met: Keys, Learned place (nothing is unbound).
+
+### 2026-12-02 File regrouped, Quit alone and last; Edit and Window slimmed (menus review findings 4, 5, 10, 16; the agent, confidence medium-high)
+
+- Control: `src/menu/menus.cpp` (`bar()`, `windowMenu()`), `src/commands/default_commands.cpp` and `menu_commands.cpp` (labels).
+- Old: File had 25 rows with 12 unrelated ones in the first group, and Quit shared a group with the Close rows; Edit held Clear image preview cache…; Window had 21 rows, three of them "Toggle the node library", "Toggle the workflows panel", "Toggle the model library" as check rows.
+- New: **File** in groups: New workflow, Open…, Open from clipboard — Templates…, All apps…, Projects… — New canvas…, Paste as new canvas, Canvas…, PhotoCraft panel… — Save, Save as…, Rename…, Duplicate, Make app… (Edit app…), Export for sharing…, Export compiled graph… — Close workflow, Close other workflows, Close all workflows — **Quit**. **Edit**: Undo, Redo — Copy, Paste, Paste with connections (from the Graph's Add) — Clear workflow — Settings…; the cache row is Settings > Cache's (its command and the CLI listing stay). **Window**: App view, App inputs — **Bars** (a submenu: the seven bars, Reset bars and panels) — **Node library**, **Workflows**, **Model library**, **Run queue** (nouns with a check, as the left bar names them) — Focus mode — Split side by side, Split top and bottom, Close area — Graph, Canvas, Reset layout: 14 rows, so the Window menu is under its budget with room.
+- Why: Microsoft's and KDE's File menus (Exit alone at the end, groups of seven or fewer), GNOME (verbs for commands, adjectives or nouns for settings), Microsoft's "avoid menu categories with only one or two items".
+- Recorded decisions kept: the PhotoCraft panel stays in File (2026-12-02, #847); Settings stays in Edit (as Blender's).
+- Rules met: Learned place (the owner asked), Destructive (Quit alone), Gaps (groups), Words.
+- Not checked by a person: the narrow window's one Menu button with the new submenu (the test opens it).
+
+### 2026-12-02 The Graph's menus: Select none and Invert, the Node menu in the context menu's order (menus review findings 3, 6; the agent, confidence medium-high)
+
+- Control: `src/menu/menus.cpp` (`graph()`, `groupMenu()`, `node()`), `src/canvas/canvas_model.{h}` (`selectNone`, `invertSelection`) and `canvas_commands.cpp` (`edit.select-none`, `edit.select-invert`).
+- Old: Select held one row (Select all), Add two; the header's Node menu put Colors, Clone and Delete after Rename (Delete inside the first group) and ended with Move to newer version and Run on stuck onto the group rows, and its order differed from the node's right-click menu.
+- New: **View**: Zoom in, Zoom out, Fit — Show links, Picture ▸ — App view (last; a recorded decision keeps it in View). **Select**: Select all, **Select none** (Alt+A), **Invert** (Ctrl+I) — Jump along the link, Jump back (they select the node at the other end). **Add**: Add node… — Node library. **Node**, the node's right-click order with a separator between its kinds: Rename, Edit text… — Bypass, Mute, Freeze, Collapse, Pin — pictures — Colors — Tidy, Align, Distribute — Open image, Copy image, Save image… — Clone — Frame selection, **Group ▸** (Make group, Ungroup, Enter group, Leave group, Make unique, Group inputs and outputs…, Save to library, Update group…) — Move to newer version…, Run on… — **Delete** (alone, last). The right-click menu keeps its order and gets the same separators; its group rows stay flat in the place people learned.
+- Keys: Alt+A is Blender's Select none (Ctrl+Shift+A is All apps, the owner's decision); Ctrl+I is Invert. Both in context `canvas`, so over a Canvas view Ctrl+I is still Invert mask (`canvas-view`).
+- Convention: Blender's node editor Select menu (All, None, Invert, Linked), Microsoft's View order.
+- Taken without the owner (each to confirm): Colors after the pictures in the header, as in the right-click menu (the review's header sketch put it after Edit text; the stated aim was that the two agree) (medium-high); Node library in Add as well as Window, against 12.5's "listed at one level" (the review's alternative was a row in Node; the owner approved the proposal) (medium).
+- Rules met: Destructive (Delete its own group, last), Learned place (the right-click order kept), Keys.
+- Not checked by a person: the Graph header folded into its one Menu button.
+
+### 2026-12-02 The Canvas view's menus: Edit holds Transform, Select in Photoshop's order, Layer starts with the layer rows, View by kind (menus review findings 7, 8, 17, 18; the agent, confidence medium-high)
+
+- Control: `src/menu/menus.cpp` (`canvasView()`), `default_commands.cpp` (`canvas-view.duplicate-layer`, `canvas-view.delete-layer`), `src/canvas/CanvasView.qml` (`menuState`, `runTool`: the layers panel's Duplicate and Delete on its selection).
+- Old: Layer opened with six mask rows and had no Duplicate or Delete (they existed in the layers panel's menu only); Free transform was in Edit and Flip and Rotate in Layer > Transform; View mixed zoom, panels, modes and a Tools submenu of 14 rows; Select put Quick Mask second.
+- New: **Canvas**: New canvas…, Open canvas…, Import picture…, Place picture… — Export ▸, Share…, Automate ▸ — Rename canvas…, Duplicate canvas, Canvas size…, Edit in — Clear canvas…, Delete canvas… — Close canvas. **Edit**: Undo, Redo — Copy, Copy merged, Copy selection as mask, Paste as new layer, Paste as new canvas — Free transform, **Transform ▸** (Flip horizontal, Flip vertical, Rotate 90° both ways). **Select**: Select all, Deselect, Inverse — Select subject…, Select by words…, Object select — Modify ▸, Transform selection… — Quick Mask, Use selection. **Layer**: **New layer, Duplicate layer, Delete layer** — Layer properties… — **Layer mask ▸** (Add layer mask, Reveal all, Hide all, Invert mask, Mask overlay, Mask alone) — Group layers, Ungroup layers — Merge down, Flatten. **View**: Zoom in, Zoom out, Fit, 100% — Rulers, Grid, Guides, Clear guides, Snap region, Snap to guides and grid — Compare, Advanced details — History, Layers — **Tools ▸** (nine tools) and **Brush ▸** (swap, smaller, larger, softer, harder).
+- Convention: Photoshop (Edit > Free Transform and Transform, Select order, Layer > New, Duplicate, Delete and Layer Mask ▸) and Krita (the Layer menu opens with creation); Microsoft: no command left to a context menu alone (Duplicate and Delete are now rows).
+- Rules met: Learned place (Photoshop's), Destructive (Delete layer is not last, in its own group with New and Duplicate before it as Photoshop's), Words.
+
+### 2026-12-02 The Layers panel: keys that leave Deselect and the brush alone, and a row menu in the Layer menu's order (menus review findings 9, 11; owner's decision for the keys; the menu the agent's)
+
+- Control: `default_commands.cpp` (`canvas-layers.duplicate`, `.raise`, `.lower`), `src/canvas/CanvasLayersPanel.qml` (`openRowMenu`, `labelOf`).
+- Old: Duplicate was Ctrl+D (Deselect in the view and in Photoshop), Move up and down the bare `]` and `[` (the brush size, and Photoshop's); the row menu filed Duplicate under Arrange, New layer and Layer properties… under Combine, Delete under a heading of one, and read "Add mask", "Delete the mask", "Turn the mask off" where the menu says "Add layer mask".
+- New: **Ctrl+J**, **Ctrl+]**, **Ctrl+[** (Photoshop's, recalled). The panel's row menu: Layer properties…, Rename…, Hide or Show, Show this layer alone, Lock or Unlock, Generate reads this layer only — *New*: New layer, Duplicate — *Arrange*: Move up, Move down — *Combine*: Group layers, Ungroup layers, Merge down — *Remove*: Delete — *Selection* and *Layer mask* when they apply. The names of the layer operations are the registry's (`labelOf`), so the panel and the Layer menu cannot drift (the "private copy" finding of the Cohesion checklist). The mask rows read "Add layer mask", "Delete layer mask", "Turn the layer mask off".
+- Taken without the owner (each to confirm): Delete stays the one row under *Remove* above *Selection* and *Layer mask* so it is never last (the rule above); the panel's bare `[` and `]` are the brush's again over the view (high).
+- Rules met: Destructive, Keys (a clash gone), Components (the registry's labels).
+
+### 2026-12-02 Labels: nouns in Window, "Templates…", "Fit", sentence case, the ellipsis rule, and "workflows" for tabs (menus review findings 5, 12, 13, 14, 15; owner's decision for the Close rows; the rest the agent's)
+
+- Control: `default_commands.cpp`, `menu_commands.cpp`, `workflows.cpp` (the tab rows are registered twice: keep in step), `WorkflowDialogs.qml`, `src/i18n/en.json` and `da.json`.
+- Old and new: "Browse templates" is **Templates…** (a window to choose from takes an ellipsis; the left bar says Templates); "Fit the view" is **Fit** (as the Canvas's); "Make a group" is **Make group** (beside Frame selection and Enter group); "Back to where you jumped from" is **Jump back**; "Open Image", "Copy Image", "Save Image…" are **Open image**, **Copy image**, **Save image…** (sentence case; Quick Mask keeps Photoshop's own capital); "Close other tabs" and "Close all tabs…" are **Close other workflows** and **Close all workflows** (no ellipsis: Close workflow and Quit ask on the same condition without one; "Close workflow" is kept; the confirmation dialog says "workflows" too); the Window rows are nouns (above). The descriptions (the `?` overlay) keep their verbs ("Toggle the node library").
+- Danish (`da.json`): each new or changed string is translated (the catalog holds only the strings named so far, plus Quit); the others show in English until translated.
+- Rules met: Words (the same action, the same name; sentence case; an ellipsis only when a window or picker follows; one noun for what a tab holds).
+
+### 2026-12-02 Access keys on the rows of the window bar's menus (owner: only the five window bar menus; the letters decided by the agent, confidence medium-high)
+
+- Control: `src/commands/command_registry.cpp` (`assignAccess`, in `menu("bar")`), `src/menu/CommandMenu.qml` (`reachByLetter`), `CommandMenuItem.qml` (`access`, `styledName`).
+- Old: the five titles had Alt letters; no row had a letter (a submenu's `&` was drawn stripped).
+- New: with a window bar menu open, a letter runs the row that has it (a submenu's opens it); the letter is **underlined** in the row. Each row takes the first letter of its name (Save is S, Quit is Q), a row that lost it the first letter of another word (Save as… is A), then any free letter of its name, **in the language shown**, so a translation needs no catalog of letters and none repeats in a menu. A letter that two rows share is not possible; a row off does not run. The Graph's and the Canvas's header menus and every context menu have none (the owner's decision).
+- Rules met: Keys (no Alt chord; the bare keys of the window are asleep while a menu is open), Keyboard (every row reachable by a letter, Tab-free).
+- Not checked by a person: that the letters read well in every language the catalog will hold.
+
 ### 2026-12-02 A chooser's thumb is neutral, never the accent (owner: "yes, use the neutral tone for choosers"; colour decided by the agent, confidence medium-high, the owner's to overturn)
 
 - Control: `src/kit/KitSegmented.qml` (`neutral`, `toneColor`), every chooser in every window (Seed, Run again, App | Graph, Settings, the PhotoCraft panel).

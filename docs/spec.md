@@ -1055,7 +1055,7 @@ with an id and a version, and it appears in node search.
   on the group; Stop exposing undoes it). An exposed input keeps the inner input's type,
   default and constraints, and can get a display name and a narrowed range. Inside a group each
   exposed port is marked with the name it has on the face.
-- The interface editor (Node > Group inputs and outputs…) renames the group and its exposed inputs
+- The interface editor (Node > Group > Group inputs and outputs…) renames the group and its exposed inputs
   and outputs, sets labels, sections, ranges, defaults and choices (a subset of the inner input's),
   reorders them and adds inner inputs of the same type to an exposed input. Renaming an exposed
   input or output renames it on every instance, and in the face of every group around it.
@@ -4245,7 +4245,7 @@ first one (ComfyUI import, after v0.1) is a module.
 
 ### 11.10 Templates
 
-Ready-to-run workflows, listed by File > Browse templates (`file.templates`) and `fugue template
+Ready-to-run workflows, listed by File > Templates… (`file.templates`) and `fugue template
 list`, and copied out by opening one or by `fugue workflow new <file> --template <id>` (#83).
 
 - A template is a folder: `template.json` (title, description, category, tags, and optionally `source`), `workflow.fugue`,
@@ -4504,17 +4504,18 @@ and the `?` overlay marks each one.
 | `file.save` | Save | Ctrl+S | same |
 | `file.save-as` | Save as | Ctrl+Shift+S | added |
 | `file.close` | Close the workflow | Ctrl+W | Omarchy |
-| `app.quit` | Quit (asks if there is unsaved content) | Q, Ctrl+Q | Omarchy |
+| `app.quit` | Quit (asks if there is unsaved content) | Ctrl+Q, Q (a menu row shows the first key of a command, the standard one: Ctrl+Q) | Omarchy |
 | `app.shortcuts` | Shortcuts overlay | `?`, F1, Ctrl+? | Omarchy |
 | `app.settings` | Settings | Ctrl+, | same |
 | `edit.undo` | Undo | Ctrl+Z | same |
-| `edit.redo` | Redo | Ctrl+Y, Ctrl+Shift+Z | same |
+| `edit.redo` | Redo | Ctrl+Shift+Z, Ctrl+Y | same |
 | `edit.copy` | Copy | Ctrl+C | same |
 | `edit.paste` | Paste | Ctrl+V | same |
 | `edit.paste-connected` | Paste with connections | Ctrl+Shift+V | same |
 | `edit.clone` | Clone | Alt+drag, Ctrl+D | Ctrl+D added |
 | `edit.delete` | Delete | Delete, Backspace | same |
 | `edit.select-all` | Select all | Ctrl+A | same |
+| `edit.select-none`, `edit.select-invert` | Select none, Invert: the Graph's Select menu, as Blender's (none: every node deselected; invert: the selected nodes become the others, one selection step; context `canvas`) | Alt+A, Ctrl+I | added (2026-12-02) |
 | `edit.rename` | Rename | F2, double-click a node's title | F2 added |
 | `node.bypass` | Bypass | Ctrl+B | same |
 | `node.mute` | Mute | Ctrl+M | same |
@@ -4533,16 +4534,16 @@ and the `?` overlay marks each one.
 | `group.ungroup` | Ungroup | Ctrl+Shift+G | added |
 | `group.enter` | Enter the selected group | Tab, double-click the group's body | Tab added |
 | `group.leave` | Leave the group | Escape, the breadcrumb | same |
-| `view.fit` | Fit the view | `.`, Home (Home fits every picture view too, #228) | Home added |
-| `view.zoom-in`, `view.zoom-out` | Zoom | Alt+=, Alt+-, Ctrl+=, Ctrl+-, `+`, `-` | Ctrl added; `+` and `-` added (#228: the keys of every picture view, one keymap) |
+| `view.fit` | Fit the view (menu name "Fit") | Home, `.` (Home fits every picture view too, #228) | Home added |
+| `view.zoom-in`, `view.zoom-out` | Zoom | Ctrl+=, Ctrl+-, Alt+=, Alt+-, `+`, `-` | Ctrl added; `+` and `-` added (#228: the keys of every picture view, one keymap) |
 | `view.toggle-links` | Hide or show links | L | same |
 | `view.picture-smart`, `view.picture-sinks`, `view.picture-all` | The picture mode: Smart, Sinks and inputs only, All (View > Picture, checked; writes `picture_mode`, [12.7](#127-inspection)) | none | added (#263) |
 | `node.picture-show`, `node.picture-hide`, `node.picture-default` | A node's own picture choice, over the mode: Show picture, Hide picture, Default picture (the Node menu and the node's menu, left out where they would change nothing; one undo step) | none | added (#263) |
-| `panel.nodes`, `panel.workflows`, `panel.models` | Toggle the node library, the workflows panel, the model library | N, W, M (over the Canvas view M is its rectangle tool) | same |
+| `panel.nodes`, `panel.workflows`, `panel.models` | Toggle the node library, the workflows panel, the model library (the Window menu names them as the panels are called, with a check: Node library, Workflows, Model library) | N, W, M (over the Canvas view M is its rectangle tool) | same |
 | `panel.queue` | Toggle the Queue area: split one off the bottom of the active area, or close it (12.16); context `app` | Alt+Q | added (ComfyUI's `q` is Quit here) |
-| `view.toggle-menu-bar`, `view.toggle-tabs`, `view.toggle-run-toolbar`, `view.toggle-selection-toolbar`, `view.toggle-breadcrumb`, `view.toggle-run-status`, `view.toggle-zoom-readout` | Show or hide each bar | none (View > Bars and panels) | added |
+| `view.toggle-menu-bar`, `view.toggle-tabs`, `view.toggle-run-toolbar`, `view.toggle-selection-toolbar`, `view.toggle-breadcrumb`, `view.toggle-run-status`, `view.toggle-zoom-readout` | Show or hide each bar | none (Window > Bars) | added |
 | `view.focus-mode` | Hide all bars and panels; the same key brings them back as they were | H | added |
-| `view.reset-bars` | Every bar back, the panels closed | none (View > Bars and panels) | added |
+| `view.reset-bars` | Every bar back, the panels closed | none (Window > Bars) | added |
 | `view.toggle-app-inputs` | Show or hide the App view's inputs panel; kept between runs, focus mode hides it (12.17) | none (Window > App inputs) | added |
 | `view.toggle-app` | Do what the other of This app and This graph would: This graph from the App view or No app yet, This app from the graph (a plain graph: No app yet, never the builder), nothing on an empty tab, which has no app to show (12.17, #397) | Ctrl+Alt+A (Window and Graph View menus, the left bar's tips) | added |
 | `view.show-app`, `view.show-graph` | This app, This graph: the left bar's two views of the tab (12.14, 12.17) | none (the left bar) | added |
@@ -4565,8 +4566,8 @@ and the `?` overlay marks each one.
 | `canvas-layers.lock` | Lock or unlock the selected layers: a locked layer cannot be deleted, merged, transformed or have its layer mask changed (14.5, #226) | Ctrl+/, a click on the lock | added (Photoshop's key) |
 | `canvas-layers.use-in-region` | Generate (the task bar's run, Canvas Region's Layer input) reads this layer's own pixels instead of the whole picture; again, or the banner's x, goes back; a view state, not a revision (14.5, #226) | none (the layer's menu) | added |
 | `canvas-layers.rename` | Rename the layer | F2, double-click its name | added |
-| `canvas-layers.duplicate` | Duplicate the selected layers | Ctrl+D | added |
-| `canvas-layers.raise`, `canvas-layers.lower` | Move the selected layers up, down | `]`, `[`, drag a layer | added |
+| `canvas-layers.duplicate` | Duplicate the selected layers | Ctrl+J (Photoshop's and Krita's key; Ctrl+D is Deselect) | added |
+| `canvas-layers.raise`, `canvas-layers.lower` | Move the selected layers up, down | Ctrl+`]`, Ctrl+`[` (Photoshop's; the bare keys are the brush size), drag a layer | added |
 | `canvas-layers.delete` | Delete the selected layers | X, Delete | added |
 | `canvas-layers.mask` | Turn the layer mask off or on | none (Shift+click the mask) | added |
 | `canvas-layers.undo`, `canvas-layers.redo` | Undo, redo the last change to the canvas (the head back and forward) | Ctrl+Z; Ctrl+Shift+Z, Ctrl+Y | added |
@@ -4585,10 +4586,11 @@ and the `?` overlay marks each one.
 | `canvas-view.select-all`, `canvas-view.deselect`, `canvas-view.invert-selection` | Select all, Deselect (the free rectangle, the Region node's area set to 0, 0, 0, 0 as one undo step, the painted selection; Escape does it too when nothing is dragging or running), Inverse of the painted selection (#232) | Ctrl+A, Ctrl+D (Escape), Ctrl+Shift+I | Ctrl+A added: the view's own, over the Graph's select all |
 | `canvas-view.selection-expand`, `.selection-contract`, `.selection-feather`, `.selection-border`, `.selection-smooth`, `.selection-transform` | Select > Modify (each asks one pixel amount) and Transform selection (scale %, rotate, move): on the painted selection, or on the rectangle painted into it first; one step of the selection's undo (#251) | none | added |
 | `canvas-view.new`, `.open`, `.import`, `.export`, `.rename`, `.duplicate`, `.clear`, `.delete`, `.close` | The Canvas view's File menu: a canvas made, chosen, imported, exported (.png, .jpg, .webp, .ora), renamed, copied with its history, emptied (one undoable step), deleted for good, closed (#232) | none | added |
+| `canvas-view.duplicate-layer`, `canvas-view.delete-layer` | The Layer menu's Duplicate layer and Delete layer: the layers panel's own `canvas-layers.duplicate` and `canvas-layers.delete` on its selection, so a command is not left to a context menu alone (2026-12-02); Delete layer is refused for a locked layer, as the panel's | Ctrl+J; none | added |
 | `canvas-view.new-layer`, `.merge-down`, `.flatten`, `.group`, `.ungroup`, `.layer-properties` | The Layer menu's operations on the layers panel's selection (#252): an empty layer above the current one; the layer into the one under it; every shown layer made one; the selected layers in a new group, or the groups taken apart; the Layer properties dialog (name, opacity, blend, mask). One revision and one undo step each | Ctrl+Shift+N, Ctrl+E, none, Ctrl+G, Ctrl+Shift+G, none (Photoshop's keys) | added |
 | `canvas-view.copy`, `.copy-merged`, `.copy-mask` | Edit > Copy (the selected pixels of the current layer as a picture on the clipboard, the selection as its alpha, cut to its bounds; Ctrl+C while the Canvas view is the one in use, the Graph's Ctrl+C still copies nodes), Copy merged (every shown layer flattened) and Copy selection as mask (a gray picture of the canvas's size, white selected); nothing is stored; no selection is the whole layer (#327) | Ctrl+C; Ctrl+Shift+C; none | added (Photoshop's Copy and Copy Merged; Save selection as channel) |
 | `canvas-view.paste-layer`, `.paste-canvas`, `.place-picture` | Edit > Paste as new layer (the clipboard's picture as a layer above the current one, centered in the view, one revision; Ctrl+V while the Canvas view is the one in use, the Graph's Ctrl+V still pastes nodes), Paste as new canvas, and Canvas > Place picture… (a file as a layer); a picture file dropped on the picture does the same (#236) | Ctrl+V; none; none | added (Photoshop's Paste and Place) |
-| `canvas-view.flip-horizontal`, `.flip-vertical`, `.turn-clockwise`, `.turn-counterclockwise` | Layer > Transform: the current paint layer flipped about its center or turned a quarter turn, each one revision (#236) | none | added |
+| `canvas-view.flip-horizontal`, `.flip-vertical`, `.turn-clockwise`, `.turn-counterclockwise` | Edit > Transform: the current paint layer flipped about its center or turned a quarter turn, each one revision (#236) | none | added |
 | `canvas-view.mask-reveal` | Reveal the whole layer mask; in a mask window, clear the mask (nothing painted) | Shift+Delete | added |
 | `canvas-view.use-selection`, `.mask-hide`, `.fit`, `.actual-size`, `.zoom-in`, `.zoom-out`, `.history`, `.layers`, `.compare`, `.details`, `.snap` | The rest of the view's own menu bar: what its top bar and options bar had as buttons (#232). Fit, 100%, Zoom keep their keys by hand (Home or 0, 1, + and -), shown in the menu as text | none | added |
 
@@ -4630,7 +4632,7 @@ Tab enters a group when exactly one group is selected and opens node search othe
 group too. A command states the context it applies in, and the more specific context owns the key.
 The `canvas-layers` commands (#226) are in the most specific context, `canvas-layers`, which is on
 while the pointer is over a Canvas view's layers panel or the panel's list has the focus (Blender's
-rule: the keys go to the editor under the pointer), so over the panel H, X, Delete, Ctrl+D, F2 and
+rule: the keys go to the editor under the pointer), so over the panel H, X, Delete, Ctrl+J, F2 and
 Ctrl+Z are the canvas's and elsewhere the Graph's; the region drawn on the picture keeps the
 document's Ctrl+Z. The `cover` context is on while No app yet is the body (12.14): Escape is the way back there and never cancels the run
 of the workflow under it. The `canvas-view` commands (#230) are in the context just below it, `canvas-view`, on while the
@@ -4669,16 +4671,24 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
   settings panel and the CLI's listing all read the same registry.
 - Each key has one owner at a time in a given context (canvas, a selected group, a text field,
   a run in progress). Contexts belong to commands, not to the keymap file.
-- **The window's menus and the areas' menus (#262, Blender's model).** The window bar holds what is global: File, Edit (document
-  Undo and Redo, Copy, Paste, Clear, Settings), Run, Window (every bar and panel with a check, focus mode and the way back,
-  then the areas' split, close, view and reset) and Help. Each area has a header with its view-type menu, then its view's own
-  menus, then split and close. The Graph's are View (fit, zoom, links), Select (select all), Add (node search, paste connected)
-  and Node (rename, colors, clone, delete, bypass, mute, collapse, pin, align, distribute, images, frame, groups); the Canvas
-  view's are Canvas, Edit, Select, Layer and View (in the header of the area that shows it; in the File > Canvas… dialog, which
-  has no header, the view keeps its own bar of the same menus). Which menus a view type's header holds is `menus::viewMenus`.
-  A command is listed at one level only. The Graph's header is also above the graph while the window has one area; in a
-  header too narrow for the titles they fold into one Menu button. Only the window bar's menus have Alt letters (F, E, R, W,
-  H); the headers have none. **The workflow tabs (12.10) are in the window bar's row**, after its menus and before the
+- **The window's menus and the areas' menus (#262, Blender's model).** The window bar holds what is global: File (in groups: start
+  a workflow, template, app or project; the canvases; this workflow, to save, rename, make an app of or share; close; Quit last
+  and alone), Edit (document Undo and Redo, Copy, Paste and Paste with connections, Clear, Settings), Run, Window (the App view,
+  a Bars submenu, the panels as nouns with a check, focus mode and the areas' split, close, view and reset) and Help. Each area
+  has a header with its view-type menu, then its view's own menus, then split and close. The Graph's are View (zoom, fit, links,
+  pictures, the App view), Select (all, none, invert, jump along a link), Add (node search, the node library) and Node (names,
+  the toggles, pictures, colors, layout, image rows, clone, frame, a Group submenu, version and where it runs, Delete alone
+  at the end: the order of the node's context menu); the Canvas view's are Canvas, Edit (with Transform), Select, Layer (New,
+  Duplicate and Delete first, a Layer mask submenu) and View (zoom, guides, panels, Tools and Brush submenus), in the header of the
+  area that shows it; in the File > Canvas… dialog, which has no header, the view keeps its own bar of the same menus. Which menus
+  a view type's header holds is `menus::viewMenus`. A command is listed once in a menu, and not at two levels of one tree (App view
+  and Node library are also in a header beside the window's, as a view's own way to the same act). **Edit > Undo and Redo of the window
+  follow the active area** (2026-12-02): over a Canvas area they run the Canvas view's own step (`canvas-view.undo`), else the
+  Graph's; a key still goes to the view under the pointer. A menu row shows the **first key** of its command, the standard one
+  (Ctrl+Q, Ctrl+Shift+Z, Ctrl+= and Ctrl+-); the others stay bound. The Graph's header is also above the graph while the window has
+  one area; in a header too narrow for the titles they fold into one Menu button. Only the window bar's menus have Alt letters (F,
+  E, R, W, H) and **access keys on their rows** (a letter of each name, picked from the name in the language shown, underlined; a
+  letter pressed in an open menu runs the row or opens the submenu); the headers and the context menus have none. **The workflow tabs (12.10) are in the window bar's row**, after its menus and before the
   project chip and Close, as Blender's workspace tabs are in its top bar: a tab takes up to 36u and shrinks to 16u as they
   crowd, then the strip scrolls and keeps the current tab whole (`menus::tabWidth`, `menus::tabScroll`). Hiding the bar
   (12.15) hides them with it.
@@ -4855,7 +4865,7 @@ turning it on later never brings back an old session. Rules:
 - Two windows on one root keep whichever wrote last. Each tab's zoom and centre are those saved in
   its file ([11.2](#112-saving)), not kept separately.
 
-**The tab menu and tab gestures (#59).** A right click on a tab makes it current and opens its menu: Rename…, Duplicate, Tab color…, Save, Save as, Export for sharing, Close, Close other tabs (it keeps tabs with unsaved changes and says so) and **Close all tabs…** (`tab.close-all`, also in the File menu after Close other tabs; no default shortcut). Close all tabs closes every tab at once. With none unsaved it just closes; with some it asks one question, "N tabs have unsaved changes. Close all tabs anyway?", Cancel (the default) or Discard and close all, and Cancel closes nothing. It does not offer to save: an untitled tab needs its own Save as, so a tab to keep is saved first. The window is then as after closing the last tab: one new empty workflow, and the recovery copy of every closed tab is removed as a normal close does. A double click on a tab opens the same rename popup as Rename…; a single click makes the tab current, and the close button never renames.
+**The tab menu and tab gestures (#59).** A right click on a tab makes it current and opens its menu: Rename…, Duplicate, Tab color…, Save, Save as, Export for sharing, Close, Close other workflows (it keeps tabs with unsaved changes and says so) and **Close all workflows** (`tab.close-all`, also in the File menu after Close other workflows; no default shortcut; named workflows, not tabs, since 2026-12-02: a tab can hold an app or a template, and no ellipsis, as Close workflow and Quit ask on the same condition without one). Close all workflows closes every tab at once. With none unsaved it just closes; with some it asks one question, "N workflows have unsaved changes. Close all workflows anyway?", Cancel (the default) or Discard and close all, and Cancel closes nothing. It does not offer to save: an untitled tab needs its own Save as, so a tab to keep is saved first. The window is then as after closing the last tab: one new empty workflow, and the recovery copy of every closed tab is removed as a normal close does. A double click on a tab opens the same rename popup as Rename…; a single click makes the tab current, and the close button never renames.
 
 ### 12.11 Undo, look and language
 
@@ -4888,7 +4898,7 @@ they add no queue of their own.
   remembered with the batch count in `~/.local/state/fugue/run-bar.json` as fractions of the room
   the bar has (`place`: x and y, 0 to 1), so a resized window keeps it where it was relative to the
   edges; an older file's `dock` ("top" or "bottom") is read as the centered top or bottom place. `view.toggle-run-toolbar`
-  (View > Bars and panels) hides and shows it. A thin bar under it shows the progress of the node going.
+  (Window > Bars) hides and shows it. A thin bar under it shows the progress of the node going.
 - **Cost readout** (#403, part 3; `runCostReadout`): beside the time, a flat readout says what the paid services the nodes run on would charge, from
   the same check as the time and the memory, so it follows every edit with no run: "$0.04" when the prices are confirmed, "about $0.05" when a price
   is not confirmed on the vendor's page, "at least $0.04" when a node's cost is not known (no price, a size or number of items not written, a picture
@@ -4976,7 +4986,7 @@ they add no queue of their own.
 
 A dockable panel beside the graph (#56), as ComfyUI's sidebar, with three tabs: the **node library**
 (`panel.nodes`, N), the **model library** (`panel.models`, M) and the **workflows panel** (`panel.workflows`, W). One is open at a time: its key
-opens it, the same key closes it, another key replaces it. Each is a checked item in the View menu's Bars and panels submenu
+opens it, the same key closes it, another key replaces it. Each is a checked item in the Window menu
 while it is the open one. The graph gives up the panel's width; the panel is made only while open,
 and the window keeps its item budget.
 
@@ -4995,7 +5005,7 @@ and the window keeps its item budget.
   wash, a bar on the outer edge, a bold word); the tooltip says the name and its key ("Node library (N)"; This app and This graph show
   Ctrl+Alt+A); every row takes Tab focus, Up and Down (Home, End) move along the bar, Enter or Space press (each alone, with no Ctrl, Shift or Alt), and each is a button named
   by its word, checkable and checked while lit or open. It is always there, also with no panel open, except in focus mode (12.15) and
-  while View > Bars and panels hides it (registry id `side-tabs`; Ctrl+Alt+A and the commands still work). When the window is narrow the
+  while Window > Bars hides it (registry id `side-tabs`; Ctrl+Alt+A and the commands still work). When the window is narrow the
   panel gives way, never the bar: the body keeps at least 160 px; rows are 56 px tall, 44 px when the window is too short, and icons alone (26 px at least) when it is shorter still. The App page and
   "No app yet" show no panels beside them, and N, M and W do nothing: the tools are Results there, and the open panel comes back with the graph. A split window keeps
   its panels. **Apps** and **Templates** open their windows over any body, never lit, one at a time (12.17). **This app** on a plain graph is dimmed and works: it shows **No app yet** (what an app is and one
@@ -5176,17 +5186,19 @@ focus mode and the file all read that one place.
 | `side-tabs` | none | the left bar (12.14): shown by default, hidden by focus mode, no toggle of its own |
 | `node-library`, `model-library`, `workflows-panel` | `panel.nodes`, `panel.models`, `panel.workflows` | the side panels (12.14), one at a time (an exclusive group of the registry) |
 
-- **Bars and panels** (a submenu at the end of the View menu, after fit, zoom and links, with **Focus mode** under it): one row per bar with a check while it is shown, then the
-  panels (`panel.nodes`, `panel.workflows`, `panel.models`, `panel.queue`), then **Focus mode** and **Reset bars and
-  panels**. The same menu is a submenu of the graph's context menu, so a right click finds it even
-  with the menu bar hidden.
+- **Bars and panels** (2026-12-02: the Window menu, not a View menu: the window bar's View was Blender's Window menu from #262 on). The
+  **Window** menu holds a **Bars** submenu (one row per bar with a check while it is shown, then **Reset bars and panels**), then
+  the panels as nouns with a check (**Node library**, **Workflows**, **Model library**, **Run queue**; `panel.nodes`,
+  `panel.workflows`, `panel.models`, `panel.queue`), then **Focus mode**. The graph's context menu has the whole list as one **Bars
+  and panels** submenu (the bars, the panels, Focus mode, Reset bars and panels), so a right click finds it even with the menu bar
+  hidden.
 - **Focus mode** (`view.focus-mode`, **H** on the graph): hides every bar and panel; H again brings
   back exactly what was shown, no more and no less. Tab is not used: it already enters a group and opens
   node search (12.4). While it is on, what is asked for shows alone: a panel opened with N or W, the
   menu bar slid in with F10, which goes out again by itself (below). Focus mode is not
   remembered: a window always opens with its bars, so a window closed in focus mode loses nothing. A line
   at the bottom says how to leave it for four seconds.
-- **Auto-hide menu bar** (#160, `panels/AutoHide.qml`). Hiding the menu bar (View > Bars and panels > Menu bar,
+- **Auto-hide menu bar** (#160, `panels/AutoHide.qml`). Hiding the menu bar (Window > Bars > Menu bar,
   unchecked) does not remove it: it collapses to a slim hot edge, 4 px tall across the window's top edge, and a
   **handle** (a menu glyph, 36 x 28 px, hanging under the edge at the left after the side strip and panel; at the
   right in a right-to-left language) that stay drawn, so the way back needs no hidden knowledge. The bar waits just
@@ -5211,7 +5223,7 @@ focus mode and the file all read that one place.
     not exposed while it is out (F10 and the Alt keys are the keyboard way, as in every desktop menu bar).
 - **Nothing is lost.** The menu bar holds the commands that bring the others back, and it is never gone: the handle
   and the edge stay (except in focus mode, where H and the line at the bottom are the way out), F10 and the Alt keys
-  slide it in, the graph's context menu has the same Bars and panels submenu, and **Reset bars and panels** (a key
+  slide it in, the graph's context menu has a Bars and panels submenu, and **Reset bars and panels** (a key
   if the keymap file binds `view.reset-bars`) shows every bar, the menu bar pinned, and closes the panels. No notice
   is needed when hiding it. A newly hidden bar keeps its command in the keymap: any `view.toggle-...` can be bound in
   the keymap file (12.5).
@@ -5238,7 +5250,7 @@ The window's body, the place under the menu bar (the workflow tabs are in its ro
 the order of slices are [workspaces-research.md](workspaces-research.md)). Slice 0 (#220) built the container; slice 1
 splits, resizes, heads each area with a view-type menu and adds the **Canvas** view. Fugue serves hobbyists and film
 teams: the **default window stays one area showing the Graph**, item for item what it was before areas, with no
-header, border or file; areas are there for whoever asks for them (View > Areas, or a key).
+header, border or file; areas are there for whoever asks for them (Window, or a key).
 
 - **Names.** A *view type* is what an area can show. The node graph is the **Graph** view (`graph`; the code's older
   names keep "canvas" for it: `FugueCanvas`, `App.canvasModel`); the picture of a canvas (#216, #221) is the **Canvas**
@@ -5306,7 +5318,7 @@ header, border or file; areas are there for whoever asks for them (View > Areas,
   validate) gives the default window, is kept beside as **`workspaces.json.bad`** (replacing an older one), and the
   window's notice line says so once. A layout without the Graph stays without it (the Graph is hidden); a second Graph area shows a
   Canvas. The active area is not kept (the Graph's area, else the first, is active at start), nor focus mode.
-- **Commands** (context `app`; in **View > Areas**, a submenu after Focus mode):
+- **Commands** (context `app`; in the **Window** menu, after Focus mode):
 
   | Id | Menu | Key | What it does |
   | --- | --- | --- | --- |
@@ -5341,7 +5353,7 @@ header, border or file; areas are there for whoever asks for them (View > Areas,
   area trades the two. `panel.queue` (Alt+Q, context `app`, so it works with the Graph hidden) splits the active area along its
   bottom with the Queue in the new part (`Workspace::toggleQueue`: 30% of the area's height, never under the Queue's 120 px, refused
   with a line on the notice when the tree would not fit the body) and closes the Queue's area when there is one (an only area that
-  shows the Queue shows the Graph instead). Its menu row (View > Bars and panels) is checked while a Queue area exists. Closing it
+  shows the Queue shows the Graph instead). Its menu row (Window > Run queue) is checked while a Queue area exists. Closing it
   back to one Graph area is the default window again, with no file.
   **Place memory** (the Alt+Q bug of 2026-11-27): closing it remembers the axis, the side, its share of its and its neighbour's room,
   and the neighbour's area id (`queuePlace` in `workspaces.json`, written while the layout is not the default; for the default
@@ -7133,7 +7145,7 @@ Building M2 made these further choices.
 | No providers.json: the default instances are this machine and every host omarchy-local-ai's `network.json` says is paired, by host name at `https://<dns>`, the address the omarchy provider already matches a paired host's models by (so a file the settings write later holds the same entries). Offline paired hosts are kept, so their models show as offline and pins stay valid. Read wherever providers.json is read, never written; a file that exists wins entirely | 8.2 | medium-high |
 | The model picker lists models by instance for the node type's capabilities, titled by the provider's display name; a model that is not ready stays choosable (a run then says it is not running, 8.4) and shows why and the command that starts it; Up and Down skip the instance headings | 8.4, 2.5 | medium-high |
 | A paired host with no model to offer says why (offline, unreachable, or nothing shared running) instead of "not paired" | 8.7 | high |
-| Menu items and gaps from ComfyUI: export a share copy and the compiled graph (11.5, #54), Clear workflow, the help links and About are commands; templates are File > Browse templates (#83, 11.10); Clipspace, refresh node definitions, unload models, focus mode, theme switching, node shapes, properties panels and the Manager are not planned (Fugue has no Python node definitions, follows the Omarchy theme, and installs packs per 6.6); rename and pin (#55), the side panels (#56), a node's image actions (#57), align and distribute (#58) and the tab menu (#59) are later tickets | 12.5 | medium |
+| Menu items and gaps from ComfyUI: export a share copy and the compiled graph (11.5, #54), Clear workflow, the help links and About are commands; templates are File > Templates… (#83, 11.10; "Browse templates" until 2026-12-02); Clipspace, refresh node definitions, unload models, focus mode, theme switching, node shapes, properties panels and the Manager are not planned (Fugue has no Python node definitions, follows the Omarchy theme, and installs packs per 6.6); rename and pin (#55), the side panels (#56), a node's image actions (#57), align and distribute (#58) and the tab menu (#59) are later tickets | 12.5 | medium |
 | Settings window (#51, #748): a window of its own beside the canvas, one at a time, its size kept in `settings-window.json` of the state folder and its place the window manager's; closed by Escape, Ctrl+W, Ctrl+, and its close button, and with the main window; pages (Cache, Folders, General, Keymap, Models, Packs, Providers, Run, Theme: listed alphabetically by their translated title, locale-aware, and named in code by a stable id, never by position; it opens on General) instead of ComfyUI's category tree, since Fugue has about a dozen settings. Each change is written at once (no Apply), checked in C++; QML only asks | 1.4 | high |
 | Packs, trust, templates and prompts of a project (#204 step 2 slice 5, 2026-11-22): the Default's packs are a read-only base layer searched after the project's own, trust is honoured only for the exact inherited id and version, an own pack of the same id and major hides the inherited one, refusals name where to change it, and the pack's write risk is a stated warning, not enforced. Templates: only the Default's own folder, not Fugue's bundled ones (every project has those); prompts: an own file replaces. The cross-root wait is a time stamp, not a lock, so a dead waiter blocks nobody; the helper stops when it idles and a stamp is under 3 s old | 1.4.2 | medium |
 | Reusing the Default's remembered hashes (#204 step 2 slice 7, 2026-11-22; decided without the owner, each to confirm). (1) It is part of `models`, not a new inherits word: a project that shares the model folders shares the fact that those files were hashed, and a strict project (no `models`) reads nothing; (2) only entries under the inherited model roots, by canonical path with a `/` boundary, so inputs and pictures the Default saw stay private (this keeps the research's rule that `hashes.json` is not inherited, narrowed to model files); (3) the validity rule is the project's own (size and mtime in ns), so a changed file is never trusted; (4) nothing from the Default is copied into the project's store and the Default's file is never opened for writing (a test compares the Default's folders before and after); (5) the layering is in `FileHashes`' constructor over `defaultPath()`, so every caller (run, CLI, window, downloads) gets it with no change, and any other store (authoring's scratch) stands alone; (6) the helper's own `model-hashes.json` is not inherited (only the helper reads it; unchanged). Not verified: a real run in a project against a tens-of-GB Default store | 1.4.2 | medium-high |

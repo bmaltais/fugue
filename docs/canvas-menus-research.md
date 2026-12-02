@@ -43,7 +43,8 @@ is a **placeholder**: a greyed row, not a command (no handler, no key, nothing i
 |---|---|---|
 | Undo, Redo | built | `canvas-view.undo` and `redo` |
 | Cut, Copy, Copy merged, Paste (as layer or canvas) | placeholder, #236 | paste and place |
-| Fill…, Stroke…, Free Transform | placeholder, #236 | move and transform |
+| Fill…, Stroke… | placeholder, #236 | move and transform |
+| Free transform (Ctrl+T), Transform ▸ (Flip, Rotate 90°) | built (#236) | `Transform ▸` moved from Layer to Edit on 2026-12-02, beside Free transform, as Photoshop's Edit has them |
 | Preferences | skip | Settings is the window's |
 
 ## Select
@@ -61,9 +62,10 @@ is a **placeholder**: a greyed row, not a command (no handler, no key, nothing i
 
 | Item | Decision | Why |
 |---|---|---|
-| Add layer mask (Ctrl+Shift+M), Invert mask (Ctrl+I), Overlay (\\) | built | existing commands |
-| Reveal all, Hide all (mask) | built | `fillMask`, `clearMask` |
-| Duplicate, Delete, Rename, Raise, Lower, Show or hide | stay in the Layers panel | the panel has them with keys; doubling them is the follow-up |
+| Add layer mask (Ctrl+Shift+M), Invert mask (Ctrl+I), Overlay (\\), Mask alone | built | existing commands, in a **Layer mask ▸** submenu since 2026-12-02 (Photoshop's Layer > Layer Mask) |
+| Reveal all, Hide all (mask) | built | `fillMask`, `clearMask`, in Layer mask ▸ |
+| Duplicate layer (Ctrl+J), Delete layer | built (2026-12-02) | the Layers panel's own `canvas-layers.duplicate` and `canvas-layers.delete`, as rows (the follow-up of #252 done); the Layer menu opens with New layer, Duplicate layer, Delete layer, as Photoshop's and Krita's do |
+| Rename, Raise, Lower, Show or hide | stay in the Layers panel | the panel has them with keys (Ctrl+] and Ctrl+[ move since 2026-12-02) |
 | New layer (Ctrl+Shift+N), Merge down (Ctrl+E), Flatten, Group (Ctrl+G), Ungroup (Ctrl+Shift+G), Layer properties… | built, #252 | engine ops (`canvas_layer_ops`, `canvas_layer_merge`) and `fugue canvas layer new/merge/flatten/group/ungroup`; Photoshop's keys; a group is one row, its composite is what readers see |
 
 ## View

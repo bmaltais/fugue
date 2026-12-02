@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034
-# Making a group: open a template whose models this machine has, select two or three nodes with a rubber band, Node > Make a
+# Making a group: open a template whose models this machine has, select two or three nodes with a rubber band, Node > Group > Make
 # group. Targets are found by objectName (tours/lib.sh). The nodes to select are the ones this table names for the template
 # (a template that is ready but not in it fails with a message); TOUR_TEMPLATE picks one.
 TOUR_OUT=docs/images/tour-group.avif
@@ -58,7 +58,7 @@ tour_play() {
   glide "$x0" "$y0"
   drag $((x1 - x0)) $((y1 - y0))               # a rubber band round the nodes
   sleep 1.5
-  menu_command group.make 2 '*MenuTitle-Node'
+  menu_command group.make 2 '*MenuTitle-Node' Group
   sleep 1.5
   esc                                           # ends the name edit the new group starts
   sleep 2
