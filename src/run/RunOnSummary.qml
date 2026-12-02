@@ -4,7 +4,6 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Fugue
 import "../canvas"
-import "../canvas/widgets"
 import "../kit"
 
 // Where the workflow runs, as the run bar says it (docs/ui-ergonomics.md 2026-11-28 "Run on from the node's header"): a summary chip, not a rule

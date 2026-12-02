@@ -1506,7 +1506,9 @@ folder, a `.fuguepack` or `.fugueapp`, a run folder or a log:
   the list showed (another version, setup command or permissions: `pack_invalid`).
   **What the run will cost (#403, [8.10](#810-gpu-memory-and-the-helper))** is a row of the window's sheet while it is in review and a paid service is in the
   run: "Cost of the run", the figure of the run toolbar from the same check ("about $0.05", "at least $0.04", "price unknown"), with the reasons under
-  its chevron; none for a run that pays nothing. It follows the choice of where the workflow runs, made in the sheet.
+  its chevron; none for a run that pays nothing. It follows the choice of where the workflow runs, made in the sheet. **None while the App view runs
+  the workflow** (here or in an app's own window): the form's values (a Count of 4, a bigger size) are bound into a copy the window's check never
+  sees, so its figure could be lower than the bill, and a figure that low is worse than none; the App view has no check of its own to carry one.
   **Before the yes nothing is fetched or written**: a folder pack (carried, or a local source resolved against the workflow's own
   folder) is copied to a staging folder, read in full (it must load, hold no symbolic link, and be the id and major the workflow
   names), and the yes installs that same copy; a git pack's row shows only what the workflow records (id, version, source, pinned
@@ -3197,8 +3199,10 @@ it as a module folder and run it with no code of its own in Fugue.
   priced module that runs on this computer is estimated too:** `remoteConsentProblems` made the check only when some service was off this
   computer or a node was placed elsewhere, so a local module that states a price was recorded after the run but never estimated before it;
   with a registered instance that could bill (`mayBillPerJob`: not omarchy, a helper, an ssh host, a model server at an address or RunPod) it
-  now makes the check for the figure alone, and `fugue run --json` carries `cost` for it (an own-models-only run makes no check and has none). Not
-  done yet: a monthly budget.
+  now makes the check for the figure alone, and `fugue run --json` carries `cost` for it (an own-models-only run makes no check and has none).
+  That check is made only for `run --json` (the text is the run id, and `--wait` streams), and it describes only the enabled instances that may
+  bill (`RunOptions::describeOnly`): it never starts another stdio module nor opens an ssh session on a host (which would start a second helper on
+  its GPU). Not done yet: a monthly budget.
 - Out of memory is a typed error on the node (`out_of_memory`). A helper crash kills only the helper. When another process holds the GPU's memory (a second helper: the two clips of two roots, an
   idle helper of another window), stable-diffusion.cpp does not return an error for a failed device allocation: it asserts
   and aborts the helper (seen on the RTX 3090 with two helpers, #130: `cudaMalloc failed: out of memory`, then

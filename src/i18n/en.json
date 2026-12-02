@@ -3138,7 +3138,10 @@
   "cost unknown": "cost unknown",
   "price unknown": "price unknown",
   "No price is known for the paid nodes of this run, so it cannot be worked out. A node whose result is cached costs nothing.": "No price is known for the paid nodes of this run, so it cannot be worked out. A node whose result is cached costs nothing.",
-  "From the prices of the services the nodes run on: %1 of %2 paid nodes could be priced. A node whose result is cached costs nothing.": "From the prices of the services the nodes run on: %1 of %2 paid nodes could be priced. A node whose result is cached costs nothing.",
+  "From the prices of the services the nodes run on: %1 of %n paid nodes could be priced. A node whose result is cached costs nothing.": {
+    "one": "From the prices of the services the nodes run on: %1 of %n paid node could be priced. A node whose result is cached costs nothing.",
+    "other": "From the prices of the services the nodes run on: %1 of %n paid nodes could be priced. A node whose result is cached costs nothing."
+  },
   "A price used is not confirmed on the vendor's page, so the figure is about.": "A price used is not confirmed on the vendor's page, so the figure is about.",
   "How many items a node makes, or which of them run, is known only when the run starts: the least is counted.": "How many items a node makes, or which of them run, is known only when the run starts: the least is counted.",
   "A picture that goes in, or the prompt's tokens, may be billed besides.": "A picture that goes in, or the prompt's tokens, may be billed besides.",

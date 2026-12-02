@@ -2228,8 +2228,8 @@ QString costTip(const QJsonObject &cost) {
     QStringList lines;
     lines << (cost.value("kind").toString() == QLatin1String("unknown")
                   ? CanvasRuns::tr("No price is known for the paid nodes of this run, so it cannot be worked out. A node whose result is cached costs nothing.")
-                  : CanvasRuns::tr("From the prices of the services the nodes run on: %1 of %2 paid nodes could be priced. A node whose result is cached costs nothing.")
-                        .arg(cost.value("known").toInt()).arg(nodes));
+                  : CanvasRuns::tr("From the prices of the services the nodes run on: %1 of %n paid nodes could be priced. A node whose result is cached costs nothing.", nullptr, nodes)
+                        .arg(cost.value("known").toInt()));
     if (cost.value("approximate").toBool())
         lines << CanvasRuns::tr("A price used is not confirmed on the vendor's page, so the figure is about.");
     if (!cost.value("uncounted").toArray().isEmpty() || !cost.value("partial").toArray().isEmpty())
