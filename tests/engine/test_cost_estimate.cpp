@@ -117,11 +117,12 @@ private slots:
                                                [](GraphCheck &check) { check.sizes["p"] = PictureSizes{{"pic", QSize(1024, 1024)}}; });
         QCOMPARE(edited.nano, NanoUsd(17000000)); // 15 + 2
         QVERIFY(!edited.atLeast());
-        // A picture whose size is not known may cost more: at least.
+        // A start image is cut to the size the node asks for before it is sent, so its own size is not needed: 1024 x 1024 goes to
+        // Cloudflare within 511 x 511 (about a quarter of a megapixel, billed as one).
         const CostEstimate unread = bench.cost(Bench::node("g", kCloudflare9b, "'width': 1024, 'height': 1024, 'image': {'from': 'p.pic'}") + "'p': {'type': 'fugue/photo'},");
-        QCOMPARE(unread.nano, NanoUsd(15000000));
-        QCOMPARE(unread.inputsUnpriced, QStringList{"g"});
-        QCOMPARE(unread.line(), QStringLiteral("at least $0.015"));
+        QCOMPARE(unread.nano, NanoUsd(17000000));
+        QVERIFY(unread.inputsUnpriced.isEmpty());
+        QCOMPARE(unread.line(), QStringLiteral("about $0.017"));
     }
 
     // Gemini bills a picture by its size tier (ai.google.dev/gemini-api/docs/pricing, 2026-12-01): Nano Banana 2.1 at 4K is $0.113, not
@@ -138,9 +139,13 @@ private slots:
         // A model with one size needs none written; a model with several and no size written cannot be priced.
         QCOMPARE(bench.cost(Bench::node("g", "gemini-3.1-flash-lite-image")).nano, NanoUsd(34000000));
         const CostEstimate noSize = bench.cost(Bench::node("g", "gemini-3-pro-image"));
-        QCOMPARE(noSize.unknown, QStringList{"g"});
-        QCOMPARE(noSize.nano, NanoUsd(0));
-        QCOMPARE(noSize.line(), QStringLiteral("unknown: 1 node cannot be priced")); // never "$0"
+        QCOMPARE(noSize.nano, NanoUsd(134000000)); // Gemini 3 image models make 1K by default (unset_size)
+        QCOMPARE(noSize.line(), QStringLiteral("$0.134"));
+        // A model whose page names no default (Nano Banana 2.1) cannot be priced with no size written.
+        const CostEstimate noDefault = bench.cost(Bench::node("g", "gemini-nano-banana-2.1"));
+        QCOMPARE(noDefault.unknown, QStringList{"g"});
+        QCOMPARE(noDefault.nano, NanoUsd(0));
+        QCOMPARE(noDefault.line(), QStringLiteral("unknown: 1 node cannot be priced")); // never "$0"
         // A picture goes in and Google bills its tokens on top: at least.
         const CostEstimate edit = bench.cost(Bench::node("g", "gemini-3-pro-image", "'width': 2048, 'height': 2048, 'image': {'from': 'p.pic'}") + "'p': {'type': 'fugue/photo'},");
         QCOMPARE(edit.nano, NanoUsd(134000000));
@@ -155,12 +160,13 @@ private slots:
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1536")).nano, NanoUsd(50000000));
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1280, 'height': 720")).nano, NanoUsd(25000000));
-        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1536")).line(), QStringLiteral("$0.05"));
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1536")).line(), QStringLiteral("about $0.05")); // fal.ai does not say what a megapixel is
         // A fixed price per edit needs no size.
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux-pro/kontext")).nano, NanoUsd(40000000));
-        // A size nobody wrote is not guessed at.
-        const CostEstimate noSize = bench.cost(Bench::node("g", "fal-ai/flux/dev"));
-        QCOMPARE(noSize.unknown, QStringList{"g"});
+        // No size written: fal.ai's own default applies, landscape_4_3 (1024 x 768, under a megapixel: one).
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev")).nano, NanoUsd(25000000));
+        // A side written alone is no size sent either.
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 2048")).nano, NanoUsd(25000000));
         // The vendor does not state its rounding for z-image: rounded up and said to be about.
         const CostEstimate zImage = bench.cost(Bench::node("g", "fal-ai/z-image/turbo", "'width': 1024, 'height': 1536"));
         QCOMPARE(zImage.nano, NanoUsd(10000000));

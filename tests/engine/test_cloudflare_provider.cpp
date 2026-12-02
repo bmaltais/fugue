@@ -15,6 +15,7 @@
 #include "engine/cloudflare_provider.h"
 #include "engine/providers.h"
 #include "engine/server_api.h"
+#include "engine/price.h"
 #include "engine/vips.h"
 #include "fake_http.h"
 #include "../test_shard.h"
@@ -235,6 +236,13 @@ private slots:
         QVERIFY(start > 0);
         const QSize size = serverapi::pngSize(body.mid(start, body.indexOf("\r\n--", start) - start));
         QCOMPARE(size, QSize(511, 256));
+        // The size the cost estimate counts (price.h) is the one libvips makes, for sizes of every shape.
+        for (const QSize shape : {QSize(1024, 768), QSize(768, 1024), QSize(1344, 768), QSize(700, 1400), QSize(300, 200), QSize(512, 512),
+                                  QSize(1280, 832), QSize(2048, 1024), QSize(1, 1000), QSize(1000, 3)}) {
+            const vips::VImage thumb = vips::VImage::black(shape.width(), shape.height())
+                                           .thumbnail_image(511, vips::VImage::option()->set("height", 511)->set("size", VIPS_SIZE_DOWN));
+            QCOMPARE(withinSide(shape, 511), QSize(thumb.width(), thumb.height()));
+        }
         // A picture libvips cannot read is refused before anything is sent, and more pictures than the model takes are too.
         QFile bad(fixture.dir.filePath("bad.png"));
         QVERIFY(bad.open(QIODevice::WriteOnly));

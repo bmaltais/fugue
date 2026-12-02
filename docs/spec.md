@@ -3119,10 +3119,20 @@ it as a module folder and run it with no code of its own in Fugue.
   helper, a paired host and RunPod are not in it (RunPod's cost row, 8.12, stays, and its time is not summed in). A node that would run
   costs its price for one item times the items the check says would run (the cached ones are not counted, as the time's estimate has
   it); **a cached node, and a frozen one, costs nothing** (all of them cached: "nothing to pay"). The size of the picture a node makes
-  is the check's (`sizes`, port `image`), else the node's written `width` and `height` (both numbers), else, with neither written and no
-  picture going in, the model's default width and height; a size a link or the vendor's own default decides is not known before the run
-  (an Edit Image takes its first reference's shape, near a megapixel). Steps are the written ones, else the model's default. Input
-  pictures go into an `input_mp` term by their size, from the check's sizes of what feeds them.
+  is the check's (`sizes`, port `image`: Generate Image and Edit Image predict the size they would send, from the functions `request()`
+  uses, `engine/picture_fit.h`), else, for an Edit Image whose references are linked one by one (the check gives a node the size of a
+  whole-input link only), the first reference's own size by the same rule; else the node's written `width` and `height` (both numbers,
+  and with a start image only those, which it is fitted to), else the model's default for a side not written, with no picture going in;
+  else, when no size is sent (a side alone is none), the size the vendor makes: a price's `unset_size`, only where the vendor's own page
+  names it (fal.ai's model pages: landscape_4_3, 1024 x 768; Google: "Gemini 3 image models generate 1K images by default"; no page
+  read says it for the others, so their cost with no size is unknown). The size is then held to the range of the provider's own clamp
+  (`output_sides`: Cloudflare's 256 to 1920 a side). A size a link decides is not known before the run. Steps are the written ones, else the
+  model's default. Input pictures go into an `input_mp` term at the size they are sent at: a reference at its own size (as the node
+  sends it: near a megapixel, or as it is when it is an upright PNG a model works in), a start image at the size the node asks for, and
+  within `input_max_side` when the provider holds them to one (Cloudflare sends each within 511 x 511, the aspect kept, none enlarged,
+  and a model takes none of 512 or more); a size the check does not settle (a picture that would go as it is were it an upright PNG, and
+  is fitted otherwise) is "not known". **A megapixel** is 1024 x 1024 pixels, Fugue's own count: no fal.ai page says whether it is that or
+  1,000,000 (read 2026-12-01: the model pages, the pricing pages and the docs), so fal's per-megapixel prices are `approximate`.
   **The same shape as the time:** the total is `usd`, and it is **"at least"** when a node is `unknown` (no price, a price refused, or a
   size or step count its price needs is not known: it adds nothing, never zero), when `uncounted` (the number of items only a run
   knows: counted as one), or when `inputs_unpriced` (a picture goes in and the price does not cover it: the vendor bills input pictures and

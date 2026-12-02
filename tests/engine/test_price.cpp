@@ -77,6 +77,13 @@ private slots:
             {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'approximate': 'yes'}", "not true or false"},
             {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'checked': 'yesterday'}", "not a date"},
             {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'source': 7}", "not text"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'unset_size': {'width': 1024, 'height': 768}}", "the page that names them"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'unset_size': {'width': 0, 'height': 768, 'source': 'https://x.test'}}", "of 1 to 65536"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'unset_size': {'width': 1, 'height': 2, 'source': 'https://x.test', 'depth': 3}}", "no field \"depth\""},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'input_max_side': 511.5}", "whole number of pixels"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'input_max_side': 0}", "whole number of pixels"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_sides': {'min': 2000, 'max': 256}}", "\"output_sides\""},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_sides': {'min': 256}}", "\"output_sides\""},
         };
         for (const Bad &entry : bad) {
             QByteArray text = entry.price;
@@ -88,6 +95,35 @@ private slots:
             QVERIFY2(price.error().message.contains(entry.says), qPrintable(entry.says + " in " + price.error().message));
         }
         QVERIFY(parsePrice(priceOf("[{'per': 'image', 'amount_usd': 0}]"), "free").ok()); // an explicit zero is a price: free
+    }
+
+    // What the vendor does with the sizes a node sends: the size it makes when sent none, the side the pictures it is sent are held
+    // within, the range of the output's sides. Each is read, written back as it was read and refused when it is not usable.
+    void aPriceCarriesWhatTheVendorDoesWithTheSizes() {
+        const Result<Price> price = parsePrice(priceOf("[{'per': 'image', 'amount_usd': 0.04}]",
+                                                       "'unset_size': {'width': 1024, 'height': 768, 'source': 'https://fal.ai/models/x/api'},"
+                                                       " 'input_max_side': 511, 'output_sides': {'min': 256, 'max': 1920}"),
+                                               "toy");
+        QVERIFY2(price.ok(), qPrintable(price.error().message));
+        QCOMPARE(price->unsetSize->size, QSize(1024, 768));
+        QCOMPARE(price->unsetSize->source, QStringLiteral("https://fal.ai/models/x/api"));
+        QCOMPARE(*price->inputMaxSide, 511);
+        QCOMPARE(*price->outputSides, (std::pair<int, int>(256, 1920)));
+        const Result<Price> again = parsePrice(price->toJson(), "toy");
+        QVERIFY(again.ok());
+        QCOMPARE(again->toJson(), price->toJson());
+        QVERIFY(!parsePrice(priceOf("[{'per': 'image', 'amount_usd': 0.04}]"), "toy")->unsetSize); // none: unknown, never a guess
+    }
+
+    // A picture sent within a side keeps its aspect, is never enlarged, and has at least a pixel: a few of the sizes Cloudflare is sent.
+    void aPictureWithinASideKeepsItsAspect() {
+        QCOMPARE(withinSide(QSize(1024, 768), 511), QSize(511, 383));
+        QCOMPARE(withinSide(QSize(768, 1024), 511), QSize(383, 511));
+        QCOMPARE(withinSide(QSize(1344, 768), 511), QSize(511, 292));
+        QCOMPARE(withinSide(QSize(700, 1400), 511), QSize(256, 511)); // 255.5 is rounded up
+        QCOMPARE(withinSide(QSize(300, 200), 511), QSize(300, 200));
+        QCOMPARE(withinSide(QSize(512, 512), 511), QSize(511, 511));
+        QCOMPARE(withinSide(QSize(1, 1000), 511), QSize(1, 511));
     }
 
     // A module's describe: an absent price is unknown, a refused one says why and is unknown too, a good one is carried.
@@ -160,6 +196,33 @@ private slots:
         QCOMPARE(models, 9 + 6 + 4 + 5);
     }
 
+    // The shipped tables say what the providers really do: the side Cloudflare holds a width and a height to is the range its
+    // provider clamps to, and every vendor default names the page it comes from.
+    void theShippedSizeRulesAreTheProvidersOwn() {
+        int named = 0;
+        for (const CloudflareModel &model : cloudflareShippedModels()) {
+            if (model.size) {
+                QVERIFY2(model.price.price->outputSides, qPrintable(model.id));
+                QCOMPARE(*model.price.price->outputSides, (std::pair<int, int>(model.sizeMin, model.sizeMax)));
+            }
+            if (model.images > 0)
+                QCOMPARE(model.price.price->inputMaxSide, std::optional<int>(511));
+            else
+                QVERIFY(!model.price.price->inputMaxSide);
+        }
+        const auto sourced = [&named](const std::optional<Price> &price) {
+            if (price && price->unsetSize) {
+                ++named;
+                QVERIFY(price->unsetSize->source.startsWith("https://"));
+            }
+        };
+        for (const FalModel &model : falShippedModels())
+            sourced(model.price.price);
+        for (const GeminiModel &model : geminiShippedModels())
+            sourced(model.price.price);
+        QCOMPARE(named, 6 + 3); // the six fal.ai models that make a picture from words, the three Gemini 3 ones
+    }
+
     // A Gemini price with tiers has the model's own imageSize values, so the tier the node's size picks is the one Gemini is asked for.
     void geminiTiersAreTheImageSizesTheModelTakes() {
         for (const GeminiModel &model : geminiShippedModels()) {
@@ -176,9 +239,9 @@ private slots:
     // The titles the shipped prices make (the ones that changed from the old strings are named in the pull request).
     void theShippedTitlesAreMadeFromTheirPrices() {
         const auto fal = falShippedModels();
-        QCOMPARE(textOf(fal, "fal-ai/flux/schnell"), QStringLiteral("$0.003/MP"));
+        QCOMPARE(textOf(fal, "fal-ai/flux/schnell"), QStringLiteral("~$0.003/MP")); // no fal.ai page says what a megapixel is
         QCOMPARE(textOf(fal, "fal-ai/flux-pro/kontext"), QStringLiteral("$0.04/image"));
-        QCOMPARE(textOf(fal, "fal-ai/flux-pro/v1/fill"), QStringLiteral("$0.05/MP"));
+        QCOMPARE(textOf(fal, "fal-ai/flux-pro/v1/fill"), QStringLiteral("~$0.05/MP"));
         QCOMPARE(textOf(fal, "fal-ai/flux-2/klein/4b"), QStringLiteral("~$0.005/MP")); // the vendor does not say how it rounds
         const auto replicate = replicateShippedModels();
         QCOMPARE(textOf(replicate, "black-forest-labs/flux-schnell"), QStringLiteral("$0.003/image"));

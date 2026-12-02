@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "The Workers AI image models the `cloudflare` provider offers (spec 8.7). Per model: how the request is sent (json or multipart) and which of Fugue's standard parameters (8.1) the model takes. A field left out is not sent. Each `price` is worked out from Cloudflare's published neuron prices (developers.cloudflare.com/workers-ai/platform/pricing, 2026-12-01) at $0.011 per 1,000 neurons, for a 1024x1024 picture (4 tiles of 512x512), as engine/price.h terms; the model's title is made from it. The Workers Free plan allows 10,000 neurons a day.",
+  "note": "The Workers AI image models the `cloudflare` provider offers (spec 8.7). Per model: how the request is sent (json or multipart) and which of Fugue's standard parameters (8.1) the model takes. A field left out is not sent. Each `price` is worked out from Cloudflare's published neuron prices (developers.cloudflare.com/workers-ai/platform/pricing, 2026-12-01) at $0.011 per 1,000 neurons, for a 1024x1024 picture (4 tiles of 512x512), as engine/price.h terms; the model's title is made from it. The Workers Free plan allows 10,000 neurons a day. `input_max_side` is the side the provider sends each reference picture within (no model takes 512 or more); `output_sides` the range it holds the width and the height to.",
   "models": [
     {
       "id": "@cf/black-forest-labs/flux-1-schnell", "title": "FLUX.1 [schnell]", "format": "json",
@@ -10,17 +10,23 @@
     },
     {
       "id": "@cf/black-forest-labs/flux-2-klein-4b", "title": "FLUX.2 [klein] 4B", "format": "multipart",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.0012, "round": "unknown"}, {"per": "input_mp", "amount_usd": 0.000236, "round": "unknown"}], "approximate": true, "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.0012, "round": "unknown"}, {"per": "input_mp", "amount_usd": 0.000236, "round": "unknown"}], "approximate": true, "input_max_side": 511,
+        "output_sides": {"min": 256, "max": 1920},
+        "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
       "size": true, "size_min": 256, "size_max": 1920, "guidance": true, "seed": true, "images": 4
     },
     {
       "id": "@cf/black-forest-labs/flux-2-klein-9b", "title": "FLUX.2 [klein] 9B", "format": "multipart",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.002, "first": 0.015, "round": "unknown"}, {"per": "input_mp", "amount_usd": 0.002, "round": "unknown"}], "approximate": true, "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.002, "first": 0.015, "round": "unknown"}, {"per": "input_mp", "amount_usd": 0.002, "round": "unknown"}], "approximate": true, "input_max_side": 511,
+        "output_sides": {"min": 256, "max": 1920},
+        "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
       "size": true, "size_min": 256, "size_max": 1920, "guidance": true, "seed": true, "images": 4
     },
     {
       "id": "@cf/black-forest-labs/flux-2-dev", "title": "FLUX.2 [dev]", "format": "multipart",
-      "price": {"terms": [{"per": "step_mp", "amount_usd": 0.0016, "round": "unknown"}], "approximate": true, "input_unpriced": true, "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+      "price": {"terms": [{"per": "step_mp", "amount_usd": 0.0016, "round": "unknown"}], "approximate": true, "input_unpriced": true, "input_max_side": 511,
+        "output_sides": {"min": 256, "max": 1920},
+        "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
       "size": true, "size_min": 256, "size_max": 1920, "steps": true, "guidance": true, "seed": true, "images": 4,
       "defaults": {"steps": 25}
     }

@@ -14,6 +14,7 @@ namespace {
 constexpr double kMostUsd = 1000.0; // a price above this per unit is a typo, not a price
 constexpr int kMostTerms = 8;
 constexpr int kMostTiers = 8;
+constexpr int kMostSide = 65536; // a side of a picture above this is a typo
 
 struct PerName {
     PriceTerm::Per per;
@@ -158,6 +159,12 @@ QJsonObject Price::toJson() const {
         object.insert("checked", checked.toString(Qt::ISODate));
     if (!source.isEmpty())
         object.insert("source", source);
+    if (unsetSize)
+        object.insert("unset_size", QJsonObject{{"width", unsetSize->size.width()}, {"height", unsetSize->size.height()}, {"source", unsetSize->source}});
+    if (inputMaxSide)
+        object.insert("input_max_side", *inputMaxSide);
+    if (outputSides)
+        object.insert("output_sides", QJsonObject{{"min", outputSides->first}, {"max", outputSides->second}});
     return object;
 }
 
@@ -186,7 +193,7 @@ Result<Price> parsePrice(const QJsonValue &value, const QString &where) {
         return invalid(where, QStringLiteral("it is not an object"));
     const QJsonObject object = value.toObject();
     for (auto it = object.begin(); it != object.end(); ++it)
-        if (!QSet<QString>{"terms", "approximate", "input_unpriced", "checked", "source"}.contains(it.key()))
+        if (!QSet<QString>{"terms", "approximate", "input_unpriced", "checked", "source", "unset_size", "input_max_side", "output_sides"}.contains(it.key()))
             return invalid(where, QStringLiteral("\"%1\" is not a field of a price").arg(it.key()));
     Price price;
     if (!object.value("terms").isArray() || object.value("terms").toArray().isEmpty())
@@ -281,7 +288,40 @@ Result<Price> parsePrice(const QJsonValue &value, const QString &where) {
             return invalid(where, QStringLiteral("\"source\" is not text"));
         price.source = object.value("source").toString();
     }
+    if (object.contains("unset_size")) {
+        const QJsonObject unset = object.value("unset_size").toObject();
+        for (auto it = unset.begin(); it != unset.end(); ++it)
+            if (it.key() != QLatin1String("width") && it.key() != QLatin1String("height") && it.key() != QLatin1String("source"))
+                return invalid(where, QStringLiteral("\"unset_size\" has no field \"%1\"").arg(it.key()));
+        const int width = unset.value("width").toInt(), height = unset.value("height").toInt();
+        if (!object.value("unset_size").isObject() || !unset.value("width").isDouble() || !unset.value("height").isDouble() || width < 1 || height < 1 ||
+            width > kMostSide || height > kMostSide || unset.value("source").toString().isEmpty())
+            return invalid(where, QStringLiteral("\"unset_size\" is not a width and a height of 1 to %1 and the page that names them as \"source\"").arg(kMostSide));
+        price.unsetSize = UnsetSize{QSize(width, height), unset.value("source").toString()};
+    }
+    if (object.contains("input_max_side")) {
+        const QJsonValue side = object.value("input_max_side");
+        if (!side.isDouble() || side.toDouble() != std::floor(side.toDouble()) || side.toInt() < 1 || side.toInt() > kMostSide)
+            return invalid(where, QStringLiteral("\"input_max_side\" is not a whole number of pixels from 1 to %1").arg(kMostSide));
+        price.inputMaxSide = side.toInt();
+    }
+    if (object.contains("output_sides")) {
+        const QJsonObject sides = object.value("output_sides").toObject();
+        const int least = sides.value("min").toInt(), most = sides.value("max").toInt();
+        if (!object.value("output_sides").isObject() || sides.size() != 2 || !sides.value("min").isDouble() || !sides.value("max").isDouble() || least < 1 ||
+            most < least || most > kMostSide)
+            return invalid(where, QStringLiteral("\"output_sides\" is not {\"min\": a, \"max\": b} with 1 <= a <= b <= %1").arg(kMostSide));
+        price.outputSides = std::pair<int, int>(least, most);
+    }
     return price;
+}
+
+QSize withinSide(const QSize &picture, int side) {
+    const qint64 longer = std::max(picture.width(), picture.height());
+    if (longer <= side || picture.isEmpty())
+        return picture;
+    const auto shrunk = [&](int length) { return int(std::max<qint64>(1, (qint64(length) * side * 2 + longer) / (longer * 2))); };
+    return picture.width() >= picture.height() ? QSize(side, shrunk(picture.height())) : QSize(shrunk(picture.width()), side);
 }
 
 PriceField priceOfRow(const QJsonObject &row, const QString &where) {

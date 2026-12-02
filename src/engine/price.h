@@ -16,10 +16,12 @@
 //
 // `per`: image (one output picture; with `tiers`, by the picture's longer side), output_mp (each megapixel of the output), input_mp
 // (each megapixel of each input picture) or step_mp (each output megapixel for each step). A
-// megapixel is 1024 x 1024 pixels, as Fugue's Image Size and the vendors' own examples count it. `round` says how a megapixel count
+// megapixel is 1024 x 1024 pixels, as Fugue's Image Size counts it and Cloudflare's own tiles do: fal.ai, whose prices are per megapixel,
+// states none (1024 x 1024 or 1,000,000: read 2026-12-01), so its per-megapixel prices are `approximate`. `round` says how a megapixel count
 // is billed: up (a whole megapixel at a time, per picture), none, or unknown (the vendor does not say: taken as up). `approximate`:
 // not confirmed on a vendor's page, so an estimate made from it says "about". `input_unpriced`: the vendor bills input pictures
-// but the terms do not say how much, so a node that sends one costs "at least" what they add up to.
+// but the terms do not say how much, so a node that sends one costs "at least" what they add up to. `unset_size` and
+// `input_max_side` say what the vendor does with the size and the pictures a node sends (UnsetSize, Price::inputMaxSide).
 
 #include <QDate>
 #include <QJsonObject>
@@ -29,6 +31,7 @@
 #include <QString>
 
 #include <optional>
+#include <utility>
 
 #include "engine/result.h"
 
@@ -55,10 +58,24 @@ struct PriceTerm {
     Round round = Round::Unknown;
 };
 
+// The size a vendor makes when the node sends none, where the vendor's own page names it (`unset_size`: width, height and the page).
+// Gemini's "1K" is a longer side of 1024; a model whose page does not name one has none: its cost with no size is unknown.
+struct UnsetSize {
+    QSize size;
+    QString source;
+};
+
 struct Price {
     QList<PriceTerm> terms;
     bool approximate = false;
     bool inputUnpriced = false;
+    std::optional<UnsetSize> unsetSize;
+    // The longest side of an input picture as the provider sends it (`input_max_side`: Cloudflare takes none of 512 or more, so the
+    // provider sends each within 511 x 511, aspect kept, never enlarged): input pictures are priced at that size. None: sent as they are.
+    std::optional<int> inputMaxSide;
+    // The range each side of the output is held to by the provider (`output_sides`: {"min", "max"}; Cloudflare clamps a width and a
+    // height to 256..1920): the megapixels billed are those of the picture made, not of the size asked for.
+    std::optional<std::pair<int, int>> outputSides;
     QDate checked;                    // when the terms were read from the vendor; null when not said
     QString source;                   // where
 
@@ -79,6 +96,10 @@ struct PriceField {
     QString refused;
 };
 PriceField priceOfRow(const QJsonObject &row, const QString &where);
+
+// The size of a picture sent within `side` x `side`: the aspect kept, a smaller one not enlarged, the shorter side rounded to the
+// nearest pixel and at least one (libvips' thumbnail with size down, as the Cloudflare provider asks for it).
+QSize withinSide(const QSize &picture, int side);
 
 // What an image term charges for a picture of this size: its amount, or the amount of the tier nearest the picture's longer side
 // (on a log scale, as Gemini picks its imageSize). A term with one tier needs no size; nothing when there are several and the size

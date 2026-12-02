@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "engine/compiler.h"
+#include "engine/picture_fit.h"
 #include "engine/provider.h"
 #include "engine/registry.h"
 #include "engine/run_times.h"
@@ -110,21 +111,66 @@ std::optional<int> writtenInteger(const CompiledNode &node, const QString &name)
     return std::nullopt;
 }
 
-// The size of the picture a node makes (see the header).
-std::optional<QSize> outputSize(const CompiledNode &node, const QString &path, const GraphCheck &check, const OfferedModel &model, bool picturesGoIn) {
-    if (const auto size = sizeOf(check, PortRef{path, QStringLiteral("image")}))
-        return size;
-    const std::optional<int> width = writtenInteger(node, QStringLiteral("width"));
-    const std::optional<int> height = writtenInteger(node, QStringLiteral("height"));
-    if (width && height && *width > 0 && *height > 0)
-        return QSize(*width, *height);
-    if (!node.inputs.contains(QStringLiteral("width")) && !node.inputs.contains(QStringLiteral("height")) && !picturesGoIn) {
-        const int w = model.defaults.value(QStringLiteral("width")).toInt();
-        const int h = model.defaults.value(QStringLiteral("height")).toInt();
-        if (w > 0 && h > 0)
-            return QSize(w, h);
+// Whether the node edits pictures (Edit Image): its size is the first reference's, never its own sides.
+bool editsPictures(const NodeType &type) {
+    const QJsonArray capabilities = type.capabilities.toArray();
+    return capabilities.contains(QStringLiteral("image.edit"));
+}
+
+// A side written on the node (a number, nothing written or a link), or the model's default side: `known` is false when the side comes
+// by a link, which a run alone settles.
+struct Side {
+    bool known = true;
+    int length = 0; // 0: none
+};
+Side sideOf(const CompiledNode &node, const QString &name, const OfferedModel &model, bool withDefault) {
+    if (node.inputs.contains(name)) {
+        if (const std::optional<int> written = writtenInteger(node, name))
+            return {true, std::max(0, *written)};
+        return {node.inputs.value(name).isEmpty(), 0}; // written by a link or an auto value: not known before the run
     }
-    return std::nullopt;
+    return {true, withDefault ? std::max(0, model.defaults.value(name).toInt()) : 0};
+}
+
+// The size the node asks the service for, which the service makes (see the header): the check's prediction, which is request()'s own
+// (ImageKernel::outputSizes, engine/picture_fit.h); an Edit Image whose references are linked one by one, which the check gives a
+// node no size of, from the first reference's size by the same rule; else the sides written, with a start image only those (it is fitted
+// to them), without one the model's own defaults for a side not written; else the size the vendor makes when sent none (`unset_size`,
+// where its page names it).
+std::optional<QSize> outputSize(const CompiledNode &node, const QString &path, const GraphCheck &check, const OfferedModel &model, bool edit,
+                                const Pictures &pictures) {
+    std::optional<QSize> size = sizeOf(check, PortRef{path, QStringLiteral("image")});
+    if (!size && edit) {
+        if (!pictures.sizes.isEmpty() && pictures.sizes.first())
+            size = ownSentSize(*pictures.sizes.first(), std::nullopt);
+    } else if (!size) {
+        const bool pictured = !pictures.sizes.isEmpty() || !pictures.countKnown;
+        const Side width = sideOf(node, QStringLiteral("width"), model, !pictured);
+        const Side height = sideOf(node, QStringLiteral("height"), model, !pictured);
+        if (!width.known || !height.known)
+            return std::nullopt;
+        if (width.length > 0 && height.length > 0)
+            size = QSize(width.length, height.length);
+        else if (!pictured && model.price && model.price->unsetSize)
+            size = model.price->unsetSize->size; // a side not sent is no size: the vendor's own applies
+    }
+    if (size && model.price && model.price->outputSides)
+        size = QSize(std::clamp(size->width(), model.price->outputSides->first, model.price->outputSides->second),
+                     std::clamp(size->height(), model.price->outputSides->first, model.price->outputSides->second));
+    return size;
+}
+
+// The size each input picture is sent at (the price's `input_max_side` applied to what the node makes of it): a reference at its own
+// size (a start image's source is fitted to the size the node asks for), within the side a provider holds it to. Not known: nothing.
+QList<std::optional<QSize>> sentPictures(const Pictures &pictures, bool edit, const std::optional<QSize> &asked, const Price &price) {
+    QList<std::optional<QSize>> sent;
+    for (const std::optional<QSize> &source : pictures.sizes) {
+        std::optional<QSize> at = edit ? (source ? ownSentSize(*source, std::nullopt) : std::nullopt) : asked;
+        if (at && price.inputMaxSide)
+            at = withinSide(*at, *price.inputMaxSide);
+        sent.append(at);
+    }
+    return sent;
 }
 
 std::optional<int> stepsOf(const CompiledNode &node, const OfferedModel &model) {
@@ -142,7 +188,8 @@ struct ItemCost {
 };
 
 // What one item of the node costs.
-ItemCost costOfItem(const Price &price, const std::optional<QSize> &size, const std::optional<int> &steps, const Pictures &pictures) {
+ItemCost costOfItem(const Price &price, const std::optional<QSize> &size, const std::optional<int> &steps, const Pictures &pictures,
+                    const QList<std::optional<QSize>> &sent) {
     ItemCost cost;
     NanoUsd total = 0;
     bool inputTerm = false;
@@ -167,7 +214,7 @@ ItemCost costOfItem(const Price &price, const std::optional<QSize> &size, const 
             break;
         case PriceTerm::Per::InputMp:
             inputTerm = true;
-            for (const std::optional<QSize> &picture : pictures.sizes) {
+            for (const std::optional<QSize> &picture : sent) {
                 if (picture)
                     total += megapixelCost(term, pixelsOf(*picture));
                 else
@@ -224,8 +271,10 @@ CostEstimate estimateCost(const CompiledGraph &graph, const GraphCheck &check, c
         }
         const CompiledNode &node = graph.nodes.value(path);
         const Pictures pictures = picturesOf(graph, path, check, registry);
-        const ItemCost cost = costOfItem(*model->price, outputSize(node, path, check, *model, !pictures.sizes.isEmpty() || !pictures.countKnown),
-                                         stepsOf(node, *model), pictures);
+        const NodeType *type = registry.nodeType(node.type);
+        const bool edit = type && editsPictures(*type);
+        const std::optional<QSize> asked = outputSize(node, path, check, *model, edit, pictures);
+        const ItemCost cost = costOfItem(*model->price, asked, stepsOf(node, *model), pictures, sentPictures(pictures, edit, asked, *model->price));
         if (!cost.nano) {
             estimate.unknown << path;
             continue;

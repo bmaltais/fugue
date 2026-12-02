@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "The Google Gemini image models the `gemini` provider offers (spec 8.7). Each takes a text prompt and up to `max_images` pictures in one generateContent request, so each is both generate and edit. `aspects` are the aspect ratios the model accepts (the node's width and height pick the nearest); `sizes` are its `imageSize` values (the larger side picks the nearest); a model with no `sizes` makes 1024 px. Each `price` is Google's published one (engine/price.h), a tier per `imageSize` (the tiers are the model's `sizes`; a model with none has one price for 1K), with the day it was read and where; the model's title is made from it. No model has a free-tier quota on the API.",
+  "note": "The Google Gemini image models the `gemini` provider offers (spec 8.7). Each takes a text prompt and up to `max_images` pictures in one generateContent request, so each is both generate and edit. `aspects` are the aspect ratios the model accepts (the node's width and height pick the nearest); `sizes` are its `imageSize` values (the larger side picks the nearest); a model with no `sizes` makes 1024 px. Each `price` is Google's published one (engine/price.h), a tier per `imageSize` (the tiers are the model's `sizes`; a model with none has one price for 1K), with the day it was read and where; the model's title is made from it. `unset_size` is the size made when none is sent: \"Gemini 3 image models generate 1K images by default\" (a longer side of 1024; only that side picks the tier); the page names no default for Nano Banana 2.1, so it has none. No model has a free-tier quota on the API.",
   "models": [
     {
       "id": "gemini-nano-banana-2.1", "title": "Nano Banana 2.1", "max_images": 14,
@@ -10,18 +10,18 @@
     },
     {
       "id": "gemini-3.1-flash-image", "title": "Nano Banana 2", "max_images": 14,
-      "price": {"terms": [{"per": "image", "tiers": [{"size": "512", "amount_usd": 0.045}, {"size": "1K", "amount_usd": 0.067}, {"size": "2K", "amount_usd": 0.101}, {"size": "4K", "amount_usd": 0.151}]}], "input_unpriced": true, "checked": "2026-12-01", "source": "https://ai.google.dev/gemini-api/docs/pricing"},
+      "price": {"terms": [{"per": "image", "tiers": [{"size": "512", "amount_usd": 0.045}, {"size": "1K", "amount_usd": 0.067}, {"size": "2K", "amount_usd": 0.101}, {"size": "4K", "amount_usd": 0.151}]}], "input_unpriced": true, "unset_size": {"width": 1024, "height": 1024, "source": "https://aistudio.google.com/docs/image-generation"}, "checked": "2026-12-01", "source": "https://ai.google.dev/gemini-api/docs/pricing"},
       "aspects": ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"],
       "sizes": ["512", "1K", "2K", "4K"]
     },
     {
       "id": "gemini-3.1-flash-lite-image", "title": "Nano Banana 2 Lite", "max_images": 14,
-      "price": {"terms": [{"per": "image", "tiers": [{"size": "1K", "amount_usd": 0.034}]}], "input_unpriced": true, "checked": "2026-12-01", "source": "https://ai.google.dev/gemini-api/docs/pricing"},
+      "price": {"terms": [{"per": "image", "tiers": [{"size": "1K", "amount_usd": 0.034}]}], "input_unpriced": true, "unset_size": {"width": 1024, "height": 1024, "source": "https://aistudio.google.com/docs/image-generation"}, "checked": "2026-12-01", "source": "https://ai.google.dev/gemini-api/docs/pricing"},
       "aspects": ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
     },
     {
       "id": "gemini-3-pro-image", "title": "Nano Banana Pro", "max_images": 14,
-      "price": {"terms": [{"per": "image", "tiers": [{"size": "1K", "amount_usd": 0.134}, {"size": "2K", "amount_usd": 0.134}, {"size": "4K", "amount_usd": 0.24}]}], "input_unpriced": true, "checked": "2026-12-01", "source": "https://ai.google.dev/gemini-api/docs/pricing"},
+      "price": {"terms": [{"per": "image", "tiers": [{"size": "1K", "amount_usd": 0.134}, {"size": "2K", "amount_usd": 0.134}, {"size": "4K", "amount_usd": 0.24}]}], "input_unpriced": true, "unset_size": {"width": 1024, "height": 1024, "source": "https://aistudio.google.com/docs/image-generation"}, "checked": "2026-12-01", "source": "https://ai.google.dev/gemini-api/docs/pricing"},
       "aspects": ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
       "sizes": ["1K", "2K", "4K"]
     },

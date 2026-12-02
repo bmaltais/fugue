@@ -1,24 +1,24 @@
 {
   "version": 1,
-  "note": "The fal.ai endpoints the `fal` provider offers (spec 8.7). Per endpoint: how Fugue's standard parameters (8.1) map to the model's own input fields. A field left out is not sent. `fixed` is sent as it is. Each `price` is fal.ai's published one (engine/price.h): its terms, whether it is approximate, the day it was read and where; the model's title is made from it.",
+  "note": "The fal.ai endpoints the `fal` provider offers (spec 8.7). Per endpoint: how Fugue's standard parameters (8.1) map to the model's own input fields. A field left out is not sent. `fixed` is sent as it is. Each `price` is fal.ai's published one (engine/price.h): its terms, whether it is approximate, the day it was read and where; the model's title is made from it. A megapixel is not defined on any fal.ai page (1024 x 1024 or 1,000,000 pixels): Fugue counts 1024 x 1024, so a per-megapixel price is `approximate`. `unset_size` is the size the vendor makes when none is sent, where its model page names the default (landscape_4_3, 1024 x 768 in https://fal.ai/docs/documentation/model-apis/model-arguments); an edit endpoint with none follows its first input picture.",
   "models": [
     {
       "id": "fal-ai/flux/schnell", "title": "FLUX.1 [schnell]", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.003, "round": "up"}], "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux/schnell"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.003, "round": "up"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux/schnell", "unset_size": {"width": 1024, "height": 768, "source": "https://fal.ai/models/fal-ai/flux/schnell/api"}},
       "size": "image_size", "steps": "num_inference_steps", "steps_max": 4, "guidance": "guidance_scale", "seed": "seed",
       "defaults": {"steps": 4},
       "fixed": {"num_images": 1, "output_format": "png", "enable_safety_checker": true}
     },
     {
       "id": "fal-ai/flux/dev", "title": "FLUX.1 [dev]", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.025, "round": "up"}], "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux/dev"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.025, "round": "up"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux/dev", "unset_size": {"width": 1024, "height": 768, "source": "https://fal.ai/models/fal-ai/flux/dev/api"}},
       "size": "image_size", "steps": "num_inference_steps", "guidance": "guidance_scale", "seed": "seed",
       "defaults": {"steps": 28, "guidance": 3.5},
       "fixed": {"num_images": 1, "output_format": "png", "enable_safety_checker": true}
     },
     {
       "id": "fal-ai/flux-pro/v1.1", "title": "FLUX1.1 [pro]", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.04, "round": "up"}], "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux-pro/v1.1"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.04, "round": "up"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux-pro/v1.1", "unset_size": {"width": 1024, "height": 768, "source": "https://fal.ai/models/fal-ai/flux-pro/v1.1/api"}},
       "size": "image_size", "seed": "seed",
       "fixed": {"num_images": 1, "output_format": "png", "safety_tolerance": "2"}
     },
@@ -31,27 +31,27 @@
     },
     {
       "id": "fal-ai/flux-pro/v1/fill", "title": "FLUX.1 Fill [pro]", "capability": "inpaint",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.05, "round": "up"}], "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux-pro/v1/fill"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.05, "round": "up"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux-pro/v1/fill"},
       "seed": "seed", "image": "image_url", "mask": "mask_url",
       "fixed": {"num_images": 1, "output_format": "png", "safety_tolerance": "2"}
     },
     {
       "id": "fal-ai/qwen-image", "title": "Qwen-Image", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.02, "round": "up"}], "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/qwen-image"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.02, "round": "up"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/qwen-image", "unset_size": {"width": 1024, "height": 768, "source": "https://fal.ai/models/fal-ai/qwen-image/api"}},
       "size": "image_size", "steps": "num_inference_steps", "guidance": "guidance_scale", "negative_prompt": "negative_prompt", "seed": "seed",
       "defaults": {"steps": 30, "guidance": 2.5},
       "fixed": {"num_images": 1, "output_format": "png", "enable_safety_checker": true}
     },
     {
       "id": "fal-ai/z-image/turbo", "title": "Z-Image Turbo", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.005, "round": "unknown"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/z-image/turbo"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.005, "round": "unknown"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/z-image/turbo", "unset_size": {"width": 1024, "height": 768, "source": "https://fal.ai/models/fal-ai/z-image/turbo/api"}},
       "size": "image_size", "steps": "num_inference_steps", "steps_max": 8, "seed": "seed",
       "defaults": {"steps": 8},
       "fixed": {"num_images": 1, "output_format": "png", "enable_safety_checker": true}
     },
     {
       "id": "fal-ai/flux-2/klein/4b", "title": "FLUX.2 [klein] 4B", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.005, "round": "unknown"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux-2/klein/4b"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.005, "round": "unknown"}], "approximate": true, "checked": "2026-12-01", "source": "https://fal.ai/models/fal-ai/flux-2/klein/4b", "unset_size": {"width": 1024, "height": 768, "source": "https://fal.ai/models/fal-ai/flux-2/klein/4b/api"}},
       "size": "image_size", "steps": "num_inference_steps", "steps_max": 8, "seed": "seed",
       "defaults": {"steps": 4},
       "fixed": {"num_images": 1, "output_format": "png", "enable_safety_checker": true}

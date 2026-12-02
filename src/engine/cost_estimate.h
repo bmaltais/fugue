@@ -14,8 +14,10 @@
 //   - exact otherwise, to the nano-dollar.
 // A prompt's text tokens (Gemini bills them beside the picture) are not counted: a fraction of a cent.
 //
-// The output size of a node is the check's (`sizes`, port "image"), else the written width and height (both numbers); with neither
-// written and no picture going in, the model's own default width and height (describe's `defaults`); else not known.
+// The output size of a node is the check's (`sizes`, port "image": Generate Image and Edit Image predict what they send), else, for an
+// Edit Image, the first reference's own size, else the written width and height (both numbers; with a start image only those), else
+// the model's default for a side not written, else, when no size is sent, the vendor's own (the price's `unset_size`); else not known.
+// Input pictures are counted at the size they are sent at (engine/picture_fit.h, the price's `input_max_side`).
 
 #include <QJsonObject>
 #include <QMap>

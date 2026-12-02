@@ -12,7 +12,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <vips/vips8>
+
 #include "../test_paths.h"
+#include "engine/vips.h"
 
 class TestCliCost : public QObject {
     Q_OBJECT
@@ -53,7 +56,10 @@ private slots:
         QVERIFY(m_dir.isValid());
         QVERIFY(QDir().mkpath(path("home/work")));
         QVERIFY(QDir().mkpath(path("home/.config/fugue")));
-        write("home/.config/fugue/providers.json", R"({"providers": [{"name": "fal", "type": "fal", "key": "fal-test-key-0123456789abcdef"}]})");
+        write("home/.config/fugue/providers.json", R"({"providers": [{"name": "fal", "type": "fal", "key": "fal-test-key-0123456789abcdef"},
+          {"name": "replicate", "type": "replicate", "key": "r8_test0123456789abcdef"},
+          {"name": "gemini", "type": "gemini", "key": "AIza-test-0123456789abcdef"},
+          {"name": "cloudflare", "type": "cloudflare", "key": "cf-test-token-0123456789abcdef", "account_id": "0123456789abcdef"}]})");
         QFile::setPermissions(path("home/.config/fugue/providers.json"), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
         write("home/work/paid.fugue", R"({"fugue": 1, "graph": {"nodes": {
           "g": {"type": "fugue/generate-image", "version": "1.1.0", "inputs": {"prompt": "a dot", "width": 1024, "height": 1536,
@@ -65,7 +71,7 @@ private slots:
     }
 
     void validateSaysWhatAPaidNodeWouldCost() {
-        // FLUX.1 [dev] on fal.ai at 1024 x 1536: 1.5 megapixels, billed as 2, at $0.025.
+        // FLUX.1 [dev] on fal.ai at 1024 x 1536: 1.5 megapixels, billed as 2, at $0.025 (about: fal.ai says nothing of what a megapixel is).
         const QJsonObject paid = data("paid.fugue");
         const QJsonObject cost = paid.value("cost").toObject();
         QVERIFY2(paid.contains("cost"), "the JSON has no cost");
@@ -73,8 +79,118 @@ private slots:
         QCOMPARE(cost.value("nodes").toInt(), 1);
         QCOMPARE(cost.value("known").toInt(), 1);
         QVERIFY(!cost.value("at_least").toBool());
+        QVERIFY(cost.value("approximate").toBool());
         QCOMPARE(cost.value("node_usd").toObject().value("g").toDouble(), 0.05);
-        QVERIFY2(fugue({"validate", "paid.fugue"}).contains("Cost: $0.05"), "the text has no cost line");
+        QVERIFY2(fugue({"validate", "paid.fugue"}).contains("Cost: about $0.05"), "the text has no cost line");
+    }
+
+    // Every paid node of the cases people run most, in one workflow: Generate Image with no size, with a size and from a start image, Edit
+    // Image with one and with three pictures, on each vendor that offers it. `usd` is worked out by hand from the vendors' prices
+    // (share/providers/*-models.json and the prices file of #403): megapixels at 1024 x 1024 pixels, a megapixel billed whole where
+    // the vendor rounds up or does not say; `least` when something is billed that the price does not cover (input pictures on Gemini and
+    // fal's edit, the default of Replicate's klein); `unknown` when no page names what the vendor makes.
+private:
+    struct Case {
+        QString id, node, model;
+        QJsonObject inputs;
+        qint64 nano; // -1: cannot be priced
+        bool least = false;
+    };
+
+    static QJsonObject picture(const QString &from) { return QJsonObject{{"from", from}}; }
+
+private slots:
+
+    void everyPaidNodeOfTheUsualCasesIsPricedByHandOrSaidToBeUnknown() {
+        QVERIFY(fugue::initVips());
+        vips::VImage::black(1000, 600).write_to_file(path("home/work/a.png").toUtf8().constData()); // fitted: 1344 x 768
+        vips::VImage::black(1024, 1024).write_to_file(path("home/work/b.png").toUtf8().constData());
+        vips::VImage::black(1500, 1000).write_to_file(path("home/work/c.png").toUtf8().constData()); // fitted: 1280 x 832, a little over a megapixel
+        const QJsonObject three{{"images", QJsonArray{picture("la.image"), picture("lb.image"), picture("lc.image")}}};
+        const QJsonObject one{{"images", QJsonArray{picture("la.image")}}};
+        const QJsonObject start{{"image", picture("la.image")}};
+        const auto sized = [](int w, int h) { return QJsonObject{{"width", w}, {"height", h}}; };
+        const auto join = [](QJsonObject a, const QJsonObject &b) {
+            for (auto it = b.begin(); it != b.end(); ++it)
+                a.insert(it.key(), it.value());
+            return a;
+        };
+        const QString generate = "fugue/generate-image", edit = "fugue/edit-image";
+        const QList<Case> cases{
+            // fal.ai: $0.025 per megapixel, rounded up; with no size sent its own landscape_4_3 (1024 x 768, one megapixel) is made.
+            {"fal-dev-none", generate, "fal-ai/flux/dev", {}, 25000000},
+            {"fal-dev-size", generate, "fal-ai/flux/dev", sized(1024, 1536), 50000000},
+            {"fal-z-none", generate, "fal-ai/z-image/turbo", {}, 5000000},
+            {"fal-kontext-1", edit, "fal-ai/flux-pro/kontext", one, 40000000},
+            {"fal-kontext-3", edit, "fal-ai/flux-pro/kontext", three, 40000000},
+            // The size follows the first picture (1344 x 768, one megapixel) and input pictures are not priced: at least.
+            {"fal-klein-edit-1", edit, "fal-ai/flux-2/klein/4b/edit", one, 10000000, true},
+            {"fal-klein-edit-3", edit, "fal-ai/flux-2/klein/4b/edit", three, 10000000, true},
+            // Replicate: a fixed price per picture; klein is per output megapixel and bills input pictures it does not say how.
+            {"rep-schnell-none", generate, "black-forest-labs/flux-schnell", {}, 3000000},
+            {"rep-qwen-none", generate, "qwen/qwen-image", {}, 25000000},
+            {"rep-kontext-1", edit, "black-forest-labs/flux-kontext-dev", one, 25000000},
+            {"rep-qwen-edit-3", edit, "qwen/qwen-image-edit", three, 30000000},
+            {"rep-klein-none", generate, "black-forest-labs/flux-2-klein-4b", {}, -1},
+            {"rep-klein-size", generate, "black-forest-labs/flux-2-klein-4b", sized(1024, 1024), 1000000},
+            {"rep-klein-start", generate, "black-forest-labs/flux-2-klein-4b", start, 1000000, true},
+            {"rep-klein-edit-3", edit, "black-forest-labs/flux-2-klein-4b", three, 1000000, true},
+            // Gemini: a price per size tier, 1K by default for the Gemini 3 models; input pictures are billed by tokens on top.
+            {"gem-pro-none", generate, "gemini-3-pro-image", {}, 134000000},
+            {"gem-pro-2k", generate, "gemini-3-pro-image", sized(2048, 2048), 134000000},
+            {"gem-pro-4k", generate, "gemini-3-pro-image", sized(4096, 4096), 240000000},
+            {"gem-pro-start", generate, "gemini-3-pro-image", start, 134000000, true},
+            {"gem-pro-edit-1", edit, "gemini-3-pro-image", one, 134000000, true},
+            {"gem-pro-edit-3", edit, "gemini-3-pro-image", three, 134000000, true},
+            {"gem-flash-none", generate, "gemini-3.1-flash-image", {}, 67000000},
+            {"gem-21-none", generate, "gemini-nano-banana-2.1", {}, -1},
+            {"gem-21-4k", generate, "gemini-nano-banana-2.1", sized(4096, 4096), 113000000},
+            {"gem-25-none", generate, "gemini-2.5-flash-image", {}, 39000000, false},
+            // Cloudflare: 9B is $0.015 the first megapixel, $0.002 each after and $0.002 an input megapixel; every picture goes within
+            // 511 x 511 (a quarter of a megapixel, billed as one); a side is held to 256..1920 (2048 x 2560 is made 1920 x 1920: 3.5 megapixels, billed 4, not 5).
+            {"cf-9b-none", generate, "@cf/black-forest-labs/flux-2-klein-9b", {}, -1},
+            {"cf-9b-size", generate, "@cf/black-forest-labs/flux-2-klein-9b", sized(1024, 1024), 15000000},
+            {"cf-9b-clamped", generate, "@cf/black-forest-labs/flux-2-klein-9b", sized(2048, 2560), 21000000},
+            {"cf-9b-start", generate, "@cf/black-forest-labs/flux-2-klein-9b", start, 17000000},
+            {"cf-9b-edit-1", edit, "@cf/black-forest-labs/flux-2-klein-9b", one, 17000000},
+            {"cf-9b-edit-3", edit, "@cf/black-forest-labs/flux-2-klein-9b", three, 21000000},
+            {"cf-4b-start", generate, "@cf/black-forest-labs/flux-2-klein-4b", start, 1436000},
+            {"cf-4b-edit-3", edit, "@cf/black-forest-labs/flux-2-klein-4b", three, 1908000},
+            {"cf-dev-edit-1", edit, "@cf/black-forest-labs/flux-2-dev", one, 40000000, true},
+            {"cf-schnell-none", generate, "@cf/black-forest-labs/flux-1-schnell", {}, 600000},
+        };
+        QJsonObject nodes{{"la", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"file", "a.png"}}}}},
+                          {"lb", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"file", "b.png"}}}}},
+                          {"lc", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"file", "c.png"}}}}}};
+        for (const Case &c : cases) {
+            QJsonObject inputs = join(c.inputs, QJsonObject{{"model", QJsonObject{{"resource", "fugue/image-model"}, {"name", c.model}}}});
+            inputs.insert(c.node == generate ? "prompt" : "instruction", "a dot");
+            nodes.insert(c.id, QJsonObject{{"type", c.node}, {"version", c.node == generate ? "1.1.0" : "1.0.0"}, {"inputs", inputs}});
+            nodes.insert("out-" + c.id, QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", picture(c.id + ".image")}}}});
+        }
+        write("home/work/matrix.fugue", QJsonDocument(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}).toJson());
+        const QJsonObject cost = data("matrix.fugue").value("cost").toObject();
+        const QJsonObject each = cost.value("node_usd").toObject();
+        QStringList unknown, least;
+        for (const QJsonValue &id : cost.value("unknown").toArray())
+            unknown << id.toString();
+        for (const QJsonValue &id : cost.value("inputs_unpriced").toArray())
+            least << id.toString();
+        QStringList wrong; // every case is told, not only the first that fails
+        for (const Case &c : cases) {
+            if (c.nano < 0) {
+                if (!unknown.contains(c.id))
+                    wrong << c.id + " was priced, but no page names what the vendor makes";
+            } else if (!each.contains(c.id)) {
+                wrong << c.id + " has no price";
+            } else if (const qint64 got = qRound64(each.value(c.id).toDouble() * 1e9); got != c.nano) {
+                wrong << QStringLiteral("%1 costs %2 nano-dollars, not %3").arg(c.id).arg(got).arg(c.nano);
+            } else if (least.contains(c.id) != c.least) {
+                wrong << c.id + (c.least ? " is not \"at least\"" : " is \"at least\"");
+            }
+        }
+        QVERIFY2(wrong.isEmpty(), qPrintable("\n" + wrong.join("\n")));
+        QCOMPARE(unknown.size(), 3); // klein on Replicate and Cloudflare 9B with no size; Nano Banana 2.1 with no size
     }
 
     void aWorkflowThatStaysOnThisComputerHasNoCost() {
