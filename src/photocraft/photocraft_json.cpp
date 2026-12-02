@@ -208,6 +208,39 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                 made.choices << choice.toString();
             }
             made.def = def.toString();
+            // The optional keys of an input (photocraft_actions.h): a wrong type is a refusal, a missing key is none.
+            const QJsonValue actionsValue = input.value(QLatin1String("fugue_actions"));
+            if (!actionsValue.isUndefined() && !actionsValue.isNull()) {
+                if (!actionsValue.isObject())
+                    return bad(QStringLiteral("has an input whose fugue_actions is not an object"));
+                const QJsonObject byChoice = actionsValue.toObject();
+                for (auto it = byChoice.begin(); it != byChoice.end(); ++it) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        return bad(QStringLiteral("has a fugue_actions entry that is not an action name"));
+                    made.fugueActions.insert(it.key(), it.value().toString());
+                }
+            }
+            const QJsonValue dependsValue = input.value(QLatin1String("depends_on"));
+            if (!dependsValue.isUndefined() && !dependsValue.isNull()) {
+                const QJsonObject depends = dependsValue.toObject();
+                const QJsonValue follows = depends.value(QLatin1String("input"));
+                const QJsonValue byValue = depends.value(QLatin1String("choices"));
+                if (!dependsValue.isObject() || !follows.isString() || follows.toString().isEmpty() || !byValue.isObject())
+                    return bad(QStringLiteral("has an input whose depends_on has no input name and choices"));
+                made.follows = follows.toString();
+                const QJsonObject choicesObject = byValue.toObject();
+                for (auto it = choicesObject.begin(); it != choicesObject.end(); ++it) {
+                    if (!it.value().isArray())
+                        return bad(QStringLiteral("has a depends_on choice that is not a list"));
+                    QStringList offered;
+                    for (const QJsonValue &choice : it.value().toArray()) {
+                        if (!choice.isString())
+                            return bad(QStringLiteral("has a depends_on choice that is not text"));
+                        offered << choice.toString();
+                    }
+                    made.choicesBy.insert(it.key(), offered);
+                }
+            }
             row.inputs.append(made);
         }
         // A word this version has no meaning for leaves the row out, as an action it has no words for: a newer companion may say more.

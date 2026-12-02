@@ -604,6 +604,8 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   adds no detail, needs nothing to download and no GPU. A result over 16384 px a side or 67 megapixels is refused in
   words and no canvas is made: choose 2x. The result has one layer, named Upscaled: the layers of the source are flattened.
   The new canvas comes from **Canvas New** (below), a sink node any workflow can use.
+  **Upscale, best detail** is the same action with SeedVR2 7B (INT8, Restore Image) at 2x or 3x: it redraws detail a plain
+  upscale cannot, takes about 15 GB of graphics memory, and refuses a result over 16.8 megapixels (use Upscale for a big photo).
 
 ### Advanced and Count
 

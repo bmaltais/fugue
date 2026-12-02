@@ -365,6 +365,24 @@ private slots:
         QCOMPARE(rows->at(2).selection, Need::Optional);
         QCOMPARE(rows->at(2).result, ResultKind::Document);
         QVERIFY(parseActions("[]", &why) && parseActions("[]", &why)->isEmpty());
+        // The keys of a method and of a choice that depends on it; an input without them is as before.
+        rows = parseActions(R"([{"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document",
+             "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}},
+                        {"name": "scale", "choices": ["2x", "4x"], "default": "2x", "depends_on": {"input": "method", "choices": {"fast": ["2x", "4x"], "best": ["2x", "3x"]}}}]}])", &why);
+        QVERIFY2(rows, qPrintable(why));
+        QCOMPARE(rows->at(0).inputs.at(0).fugueActions.value("best"), QStringLiteral("upscale-best-detail"));
+        QVERIFY(rows->at(0).inputs.at(0).follows.isEmpty() && rows->at(0).inputs.at(1).fugueActions.isEmpty());
+        QCOMPARE(rows->at(0).inputs.at(1).follows, QStringLiteral("method"));
+        QCOMPARE(rows->at(0).inputs.at(1).choicesBy.value("best"), (QStringList{"2x", "3x"}));
+        const QList<ShownAction> shownMethod = shownActions(*rows);
+        QCOMPARE(shownMethod.at(0).inputs.at(0).choices.at(1).text, QStringLiteral("Best detail"));
+        QCOMPARE(shownMethod.at(0).inputs.at(1).choicesBy.value("best").at(1).text, QStringLiteral("3×"));
+        for (const char *bad : {R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "result": "layer", "inputs": [{"name": "m", "choices": [], "fugue_actions": 3}]}])",
+                                R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "result": "layer", "inputs": [{"name": "m", "choices": [], "depends_on": {"input": "x", "choices": {"a": "2x"}}}]}])"}) {
+            why.clear();
+            QVERIFY2(!parseActions(bad, &why), bad);
+            QVERIFY2(!why.isEmpty(), bad);
+        }
         for (const char *bad : {"", "not json", "{}", R"({"name": "fill"})", "[1]", R"([{"name": "fill"}])",
                                 R"([{"name": "", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "inputs": [], "result": "layer"}])",
                                 R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": "yes", "inputs": [], "result": "layer"}])",
@@ -787,6 +805,56 @@ wait
         QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(m_scene->dir.path())});
     }
 
+    void theMethodOfUpscaleChoosesItsScalesItsModelsAndItsRun() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        ModelsReadiness models;
+        models.kind = ModelsReadiness::Kind::Missing;
+        models.missing = 2;
+        models.size = QStringLiteral("8.8 GB");
+        models.canFetch = true;
+        QStringList asked, fetched;
+        panel.setReadiness([&](const QString &action) { asked << action; return models; }, [&](const QString &action) { fetched << action; });
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.selectAction(QStringLiteral("upscale"));
+        const auto optionsOf = [&](int input) {
+            QStringList out;
+            for (const QVariant &option : panel.inputs().at(input).toMap().value("options").toList())
+                out << option.toMap().value("value").toString();
+            return out;
+        };
+        const auto currentOf = [&](int input) { return panel.inputs().at(input).toMap().value("current").toString(); };
+        QCOMPARE(panel.inputs().at(0).toMap().value("label").toString(), QStringLiteral("Method"));
+        QCOMPARE(panel.inputs().at(0).toMap().value("options").toList().at(1).toMap().value("text").toString(), QStringLiteral("Best detail"));
+        QCOMPARE(asked.last(), QStringLiteral("upscale")); // Fast is Real-ESRGAN
+        QCOMPARE(optionsOf(1), (QStringList{"2x", "4x"}));
+        panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));
+        panel.setInput(QStringLiteral("method"), QStringLiteral("best"));
+        QCOMPARE(asked.last(), QStringLiteral("upscale-best-detail")); // SeedVR2's models are the ones to have
+        QCOMPARE(optionsOf(1), (QStringList{"2x", "3x"}));
+        QCOMPARE(currentOf(1), QStringLiteral("2x")); // 4x is not offered by this method
+        panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));  // nor can it be set
+        QCOMPARE(currentOf(1), QStringLiteral("2x"));
+        QVERIFY(panel.canGetReady());
+        panel.getReady();
+        QCOMPARE(fetched, QStringList{"upscale-best-detail"});
+        models.kind = ModelsReadiness::Kind::Ready;
+        panel.setInput(QStringLiteral("scale"), QStringLiteral("3x"));
+        panel.readinessChanged();
+        QVERIFY(panel.canGenerate());
+        m_scene->write(QStringLiteral("upscale.script"), QStringLiteral(R"({"event": "done", "layer": null, "document": "nook-3x.png", "seconds": {"out": 1, "fugue": 2, "back": 0.5}})") + "\n");
+        const int before = m_scene->started("run").size();
+        QVERIFY(panel.generate());
+        QTRY_VERIFY(!panel.resultKind().isEmpty());
+        QCOMPARE(m_scene->started("run").size(), before + 1);
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run upscale --input method=best --input scale=3x --json ")), qPrintable(m_scene->started("run").last()));
+        panel.setInput(QStringLiteral("method"), QStringLiteral("fast")); // back: Real-ESRGAN's models and its own scales; the 3x is not one of them
+        QCOMPARE(asked.last(), QStringLiteral("upscale"));
+        QCOMPARE(optionsOf(1), (QStringList{"2x", "4x"}));
+        QCOMPARE(currentOf(1), QStringLiteral("2x"));
+    }
+
     void theModelsOfTheFillGateGenerateAndGetReadyDownloadsThem() {
         PhotoCraftPanel panel;
         tune(panel);
@@ -968,7 +1036,7 @@ wait
         panel.selectAction(QStringLiteral("upscale"));
         QCOMPARE(panel.verb(), QStringLiteral("Upscale"));
         QVERIFY(!panel.showsPrompt() && !panel.showsSeed());
-        QCOMPARE(inputNames(), QStringList{"scale"});
+        QCOMPARE(inputNames(), (QStringList{"method", "scale"}));
         panel.selectAction(QStringLiteral("cutout"));
         QCOMPARE(panel.verb(), QStringLiteral("Cut out"));
         QVERIFY(!panel.showsPrompt() && !panel.showsSeed() && panel.inputs().isEmpty());
@@ -1020,7 +1088,7 @@ wait
         panel.selectAction(QStringLiteral("upscale"));
         panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));
         runOnce(QStringLiteral("upscale"), done(R"("layer": null, "document": "nook-4x.png",)"));
-        QVERIFY2(line.startsWith(QStringLiteral("run upscale --input scale=4x --json ")), qPrintable(line));
+        QVERIFY2(line.startsWith(QStringLiteral("run upscale --input method=fast --input scale=4x --json ")), qPrintable(line));
         QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 3.5 s").arg(isolated(QStringLiteral("nook-4x.png"))));
         runOnce(QStringLiteral("upscale"), done(QString()));
         QCOMPARE(panel.resultText(), QStringLiteral("Opened a picture in PhotoCraft · 3.5 s"));

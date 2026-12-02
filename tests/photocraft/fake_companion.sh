@@ -49,7 +49,7 @@ actions)
         printf '%s\n' '[{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "inputs": [], "result": "layer"},
  {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"},
  {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "none", "seed": true, "inputs": [{"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right"}, {"name": "amount", "choices": ["25%", "50%"], "default": "25%"}], "result": "grow"},
- {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "inputs": [{"name": "scale", "choices": ["2x", "4x"], "default": "2x"}], "result": "document"},
+ {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}}, {"name": "scale", "choices": ["2x", "4x"], "default": "2x", "depends_on": {"input": "method", "choices": {"fast": ["2x", "4x"], "best": ["2x", "3x"]}}}], "result": "document"},
  {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}]'
     fi
     [ -f "$dir/actions.exit" ] && code=$(cat "$dir/actions.exit")

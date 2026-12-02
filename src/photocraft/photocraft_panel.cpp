@@ -139,7 +139,7 @@ void PhotoCraftPanel::setReadiness(std::function<ModelsReadiness(const QString &
 
 void PhotoCraftPanel::readModels() {
     const ShownAction *action = selected();
-    m_models = m_readModels && action ? m_readModels(action->row.fugueAction) : ModelsReadiness();
+    m_models = m_readModels && action ? m_readModels(fugueActionOf(*action)) : ModelsReadiness();
 }
 
 void PhotoCraftPanel::readinessChanged() {
@@ -742,7 +742,7 @@ void PhotoCraftPanel::cancel() {
 
 void PhotoCraftPanel::getReady() {
     if (canGetReady())
-        m_fetchModels(selected()->row.fugueAction);
+        m_fetchModels(fugueActionOf(*selected()));
 }
 
 void PhotoCraftPanel::showSavedFile() {
@@ -807,10 +807,30 @@ QString PhotoCraftPanel::generateTip() const {
 
 QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &input) const {
     const QString chosen = m_choices.value(action.row.name + QLatin1Char('/') + input.name);
-    for (const ShownChoice &choice : input.choices)
+    const QList<ShownChoice> offered = choicesOf(action, input);
+    for (const ShownChoice &choice : offered)
         if (choice.value == chosen)
             return chosen;
-    return input.def;
+    for (const ShownChoice &choice : offered)
+        if (choice.value == input.def)
+            return input.def;
+    return offered.first().value; // the default is not offered here (another method): the first is
+}
+
+QList<ShownChoice> PhotoCraftPanel::choicesOf(const ShownAction &action, const ShownInput &input) const {
+    if (input.follows.isEmpty())
+        return input.choices;
+    for (const ShownInput &other : action.inputs)
+        if (other.name == input.follows && other.follows.isEmpty()) // one step: an input that follows a follower is not followed
+            return input.choicesBy.value(choiceOf(action, other), input.choices);
+    return input.choices;
+}
+
+QString PhotoCraftPanel::fugueActionOf(const ShownAction &action) const {
+    for (const ShownInput &input : action.inputs)
+        if (!input.fugueActions.isEmpty())
+            return input.fugueActions.value(choiceOf(action, input), action.row.fugueAction);
+    return action.row.fugueAction;
 }
 
 QVariantList PhotoCraftPanel::inputs() const {
@@ -820,7 +840,7 @@ QVariantList PhotoCraftPanel::inputs() const {
         return out;
     for (const ShownInput &input : action->inputs) {
         QVariantList options;
-        for (const ShownChoice &choice : input.choices)
+        for (const ShownChoice &choice : choicesOf(*action, input))
             options.append(QVariantMap{{"value", choice.value}, {"text", choice.text}});
         out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", choiceOf(*action, input)}});
     }
@@ -853,9 +873,11 @@ void PhotoCraftPanel::setInput(const QString &name, const QString &value) {
     for (const ShownInput &input : action->inputs) {
         if (input.name != name)
             continue;
-        for (const ShownChoice &choice : input.choices)
+        for (const ShownChoice &choice : choicesOf(*action, input))
             if (choice.value == value) {
                 m_choices.insert(action->row.name + QLatin1Char('/') + name, value);
+                if (!input.fugueActions.isEmpty())
+                    readModels(); // another method is another action, with its own models
                 emit changed();
                 return;
             }
