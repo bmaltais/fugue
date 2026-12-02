@@ -11,6 +11,7 @@
 #include "cli/runs.h"
 #include "engine/clock.h"
 #include "engine/queue.h"
+#include "engine/run_cost.h"
 #include "engine/run_folder.h"
 #include "engine/run_lane.h"
 #include "run/run_service.h"
@@ -205,7 +206,10 @@ void RunQueue::refresh() {
             if (!m_identities.contains(id))
                 m_identities.insert(id, runIdentityOf(m_paths.runsRoot, id));
             const RunIdentity &identity = m_identities[id];
-            history.append(QVariantMap{{"run", id},
+            // What its paid jobs cost, as run.json recorded it (#403): the kind says how to word it (the panel's), the amount is the figure.
+            const std::optional<CostRecord> cost = costFromJson(state.value("cost"));
+            history.append(QVariantMap{{"costKind", cost ? cost->kind() : QString()},
+                                       {"costAmount", cost ? cost->amount() : QString()},{"run", id},
                                        {"name", nameOf(workflow)},
                                        {"label", identity.label},
                                        {"lead", identity.leadPath},

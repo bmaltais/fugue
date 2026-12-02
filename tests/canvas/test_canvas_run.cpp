@@ -21,6 +21,7 @@
 #include <atomic>
 
 #include "../test_paths.h"
+#include "../window_grab.h"
 #include "canvas/widget_edit.h"
 #include "canvas_app.h"
 #include "../disk_pack.h"
@@ -3261,6 +3262,58 @@ echo '{"outputs": {"text": "painted"}}'
             QCOMPARE(item.toMap().value("run").toString(), run);
         click(r, named(r, "workflowsResultsAllRuns"));
         QTRY_VERIFY(!named(r, "workflowsResultsAllRuns")->isVisible());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // #403: a run's recorded cost is in its History row, worded as the run recorded it: "about" where a price is not confirmed, "at least" where the
+    // bill may be more, "cost unknown" where nothing was worked out, and nothing for a run with none. The window only reads run.json, so the
+    // runs are written as the scheduler leaves them (test_run_cost proves it records them). Pictures: FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<theme>]
+    // [FUGUE_SHOT_TAG=<tag>] [FUGUE_SHOT_RTL=1] save the Queue area with a run of each kind.
+    void theHistoryRowSaysWhatARunCost() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        const QString themeName = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG");
+        RunApp r(kGraph, false, imageDescription(), out.isEmpty() ? Look{} : Look{themeName, 12});
+        QVERIFY(r.app.open());
+        const QJsonObject costs[] = {
+            {{"usd", 0.0423}, {"estimated", true}, {"approximate", false}, {"at_least", false}, {"unknown", false}},
+            {{"usd", 0.05}, {"estimated", true}, {"approximate", true}, {"at_least", false}, {"unknown", false}},
+            {{"usd", 0.134}, {"estimated", true}, {"approximate", false}, {"at_least", true}, {"unknown", false}},
+            {{"usd", 0.0}, {"estimated", true}, {"approximate", false}, {"at_least", true}, {"unknown", true}},
+            {},
+        };
+        const char *words[] = {"$0.0423", "about $0.05", "at least $0.134", "cost unknown", ""};
+        QStringList runs;
+        for (int i = 0; i < 5; ++i) {
+            const QString id = QStringLiteral("20261201-12000%1-000-cost").arg(i);
+            const fugue::RunFolder folder = fugue::RunFolder::create(r.app.dir.path() + "/runs", id).value();
+            QVERIFY(folder.queued(QStringLiteral("/w/portrait.fugue")));
+            const QDateTime ended = QDateTime::currentDateTimeUtc().addSecs(-60 * (5 - i));
+            QJsonObject state = folder.state();
+            state.insert("started", ended.addSecs(-12 - 7 * i).toString(Qt::ISODateWithMs));
+            if (!costs[i].isEmpty())
+                state.insert("cost", costs[i]);
+            QVERIFY(folder.writeState(state));
+            folder.finish(fugue::RunStatus::Ok, {}, ended);
+            runs << id;
+        }
+        if (!out.isEmpty())
+            r.app.window->resize(960, 1060); // room for the five rows
+        click(r, named(r, "runQueueButton"));
+        for (int i = 0; i < 5; ++i) {
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = named(r, "historyEntry-" + runs.at(i))) && row->isVisible());
+            const QString detail = row->findChild<QQuickItem *>("historyDetail")->property("text").toString();
+            QVERIFY2(detail.startsWith("Done"), qPrintable(detail));
+            if (*words[i])
+                QVERIFY2(detail.contains(QString::fromLatin1(words[i])), qPrintable(detail));
+            else
+                QVERIFY2(!detail.contains('$') && !detail.contains("cost"), qPrintable(detail)); // a run with no recorded cost says nothing of it
+        }
+        if (!out.isEmpty()) {
+            QDir().mkpath(out);
+            QVERIFY(test_support::grab(r.app.window).save(out + "/history-cost-" + themeName + (tag.isEmpty() ? QString() : "-" + tag) + ".png"));
+        }
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 

@@ -4731,7 +4731,8 @@ they add no queue of their own.
   (waiting runs but the first) and **cancel**. *Finished* lists the last eight runs that ended, newest
   first: a **thumbnail of the first output the run made** (a frame of a video, a waveform of a sound; none when it
   made nothing), what to call it (the first Text node's text, else the first output's file name, else
-  the workflow's name, since many runs are called "workflow"), how it ended, how long it took, when, and
+  the workflow's name, since many runs are called "workflow"), how it ended, how long it took, **what its paid jobs cost** (#403: the
+  run's recorded total, 9.4, after the time: "$0.04", "about $0.04", "at least $0.04", "cost unknown"; nothing for a run that sent no paid job), when, and
   the workflow's name; a click on the row (or its results button) **opens the media browser on that
   run** (#133: the workflows panel's Results view, scoped to the one run, with an *All runs* button to
   widen it to the workflow), and it also shows the results on the nodes when it is the workflow of the

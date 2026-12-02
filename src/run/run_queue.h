@@ -25,7 +25,8 @@
 // and a row of `history` (newest first)
 //   {run, name, workflow, status: "ok"|"failed"|"cancelled", seconds (or -1), ended (ms),
 //    label (the prompt, else the first output's file name, else ""), lead (the file of the first image
-//    it made, else its first video or sound, else ""), leadKind ("image"|"video"|"audio"|"")}.
+//    it made, else its first video or sound, else ""), leadKind ("image"|"video"|"audio"|""),
+//    costKind ("exact"|"about"|"at_least"|"unknown"|"" when its paid jobs cost nothing recorded) and costAmount ("$0.042": run.json's `cost`, #403)}.
 
 #include <QFileSystemWatcher>
 #include <QHash>
