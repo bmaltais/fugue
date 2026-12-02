@@ -110,6 +110,7 @@ Rectangle {
                 id: titleText
                 Layout.fillWidth: true
                 text: row.title
+                horizontalAlignment: Text.AlignLeft // set, so it mirrors with the sheet: an implicit one follows the text's own direction
                 elide: Text.ElideRight
                 color: row.look.text
                 font.pixelSize: row.look.textSize

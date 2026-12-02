@@ -89,6 +89,9 @@ class CanvasRuns : public QObject {
     // How long the shown tab's run takes (#603): {"text", "tip"}: "about 40 s" from the last check (the runs before it), "40 s left"
     // while the run goes (the clock moves it once a second), "cached" when nothing would run. Empty when no node that would run has a history.
     Q_PROPERTY(QVariantMap runTime READ runTime NOTIFY runTimeChanged)
+    // What the shown tab's run would cost on its paid services (#403, spec 8.12), from the last check, as the run toolbar, the Run on list and Get ready
+    // say it: runCostView of it. It follows the edits, as the time does, and stays what it was while a run goes. Empty when no paid node would run.
+    Q_PROPERTY(QVariantMap runCost READ runCost NOTIFY runCostChanged)
     // The question a run waits on before it sends data to a service off this machine (8.2, #404): {run, services: [{instance, host,
     // text}]} (text: "pictures and prompts"), empty when none waits. The window shows it as a Question; answerRemote answers it.
     Q_PROPERTY(QVariantMap remoteQuestion READ remoteQuestion NOTIFY remoteQuestionChanged)
@@ -146,6 +149,11 @@ public:
     // What the run toolbar says of a check's time estimate (RunTimeEstimate::toJson) with `elapsed` seconds of a run gone by
     // (negative: none goes): {} when it is not known, else {"text", "tip"}.
     static QVariantMap runTimeView(const QJsonObject &time, double elapsed = -1);
+    QVariantMap runCost() const;
+    // What the window says of a check's cost estimate (CostEstimate::toJson): {} when no paid node would run (a cached one costs nothing), else
+    // {"text": "about $0.04" | "at least $0.13" | "$0.042" | "price unknown", "tip": the reasons, "services": [{"name", "text", "tip"}]}: the same
+    // words for each paid service, for what that service alone would charge.
+    static QVariantMap runCostView(const QJsonObject &cost);
     // What the run toolbar says of a check's estimate (engine/gpu_estimate.h gpuEstimateJson): {} when it has no place, else
     // {"text": "19 / 24 GB", "tone": "" | "warn" | "error", "tip": a sentence a place, "node": the path of the stage to show}.
     // The place shown is the one that fits worst. `title` names a node by its path.
@@ -262,6 +270,7 @@ signals:
     void errorsChanged();
     void gpuMemoryChanged();
     void runTimeChanged();
+    void runCostChanged();
     void remoteQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();
@@ -346,6 +355,7 @@ private:
         RunClock clock; // the last run's wall-clock time (#792)
         QJsonObject gpu; // the last check's memory estimate (#602)
         QJsonObject time; // the last check's run time estimate (#603)
+        QJsonObject cost; // the last check's cost estimate (#403)
         QJsonObject timeAtStart; // the estimate the running run began with: what the time left counts down from
         QHash<QString, FooterSums> footer; // the last check's footer sums (footerSums), by path id of every level
         LiveTexts writing; // the answers its text nodes are writing (#837)
@@ -386,7 +396,7 @@ private:
     QString currentTab() const;
     void onEvent(const QString &run, const QJsonObject &event);
     void onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu = {},
-                   const QJsonObject &runTime = {});
+                   const QJsonObject &runTime = {}, const QJsonObject &cost = {});
     void scheduleCheck(bool edit);
     void showTab();
     void show(const QString &tab, const QString &node);

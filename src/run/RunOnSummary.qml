@@ -10,7 +10,9 @@ import "../kit"
 // Where the workflow runs, as the run bar says it (docs/ui-ergonomics.md 2026-11-28 "Run on from the node's header"): a summary chip, not a rule
 // for every node. It shows the default's kind glyph and name, and how many nodes are set to run elsewhere ("RunPod · 1 differs"); with Automatic
 // and nothing elsewhere it is just "Automatic". A press opens a popover: the default for the AI nodes (a RunOnChoice), the nodes that are not
-// on it (a row selects that node and frames it: `nodeChosen(id)`), and, when RunPod is in use, that it bills while its pod is up.
+// on it (a row selects that node and frames it: `nodeChosen(id)`), what each paid service would charge for this workflow (`services`, #403: a
+// line a service, "fal.ai  about $0.04", from the check, so it follows every edit), and, when RunPod is in use, that it bills while its pod is up
+// (RunPod's own line: its price is by the hour, not by the job).
 // The caller gives what to say and listens; it never sets the choice itself.
 Item {
     id: summary
@@ -25,6 +27,8 @@ Item {
     // [{node, title, text, kind}]: the nodes not on the default.
     property var differing: []
     property bool billed: false
+    // [{name, text}]: each paid service the workflow's nodes go to and what it would charge (CanvasRuns::runCostView's `services`).
+    property var services: []
     readonly property bool opened: popover.opened
     signal aboutToOpen
     signal picked(string value)
@@ -167,6 +171,46 @@ Item {
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: row.choose() }
+                }
+            }
+            Text {
+                visible: summary.services.length > 0
+                text: qsTr("What each paid service would charge:")
+                color: summary.look.label
+                font.pixelSize: summary.look.labelSize
+            }
+            Repeater {
+                model: summary.services
+                delegate: Item {
+                    id: service
+                    required property var modelData
+                    objectName: "runOnServiceCost"
+                    Layout.fillWidth: true
+                    implicitHeight: line.implicitHeight
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("%1 would charge %2").arg(modelData.name).arg(modelData.text)
+                    RowLayout {
+                        id: line
+                        anchors { left: parent.left; right: parent.right; top: parent.top }
+                        spacing: 2 * summary.look.unit
+                        Text {
+                            objectName: "runOnServiceName"
+                            text: service.modelData.name
+                            textFormat: Text.PlainText
+                            horizontalAlignment: Text.AlignLeft // set, so it mirrors: an implicit one follows the text's own direction, not the window's
+                            elide: Text.ElideRight
+                            color: summary.look.text
+                            font.pixelSize: summary.look.labelSize
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            objectName: "runOnServiceAmount"
+                            text: service.modelData.text
+                            textFormat: Text.PlainText
+                            color: summary.look.text
+                            font.pixelSize: summary.look.labelSize
+                        }
+                    }
                 }
             }
             Text {

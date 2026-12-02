@@ -1087,6 +1087,7 @@ void CanvasRuns::showTab() {
     emit errorsChanged();
     emit gpuMemoryChanged();
     emit runTimeChanged();
+    emit runCostChanged();
     emit clockChanged();
     // The pill is of the shown tab's run: what it reads (running, the other runs, the node, the progress) is another's now.
     emit changed();
@@ -1687,7 +1688,7 @@ void CanvasRuns::checkNow() {
 }
 
 void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors,
-                           const QJsonObject &gpu, const QJsonObject &runTime) {
+                           const QJsonObject &gpu, const QJsonObject &runTime, const QJsonObject &cost) {
     if (ticket != m_ticket || m_asked.tab.isEmpty())
         return;
     const Ticket asked = std::exchange(m_asked, {});
@@ -1704,6 +1705,11 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         runs.time = runTime;
         if (asked.tab == m_shownTab)
             emit runTimeChanged();
+    }
+    if (runs.cost != cost) {
+        runs.cost = cost;
+        if (asked.tab == m_shownTab)
+            emit runCostChanged();
     }
     runs.footer = footerSums(nodes, runTime, gpu); // once per check, so each node's footer is a lookup
     runs.checkKeys.clear();
@@ -2193,6 +2199,57 @@ QVariantMap CanvasRuns::runTimeView(const QJsonObject &time, double elapsed) {
         return {{"text", atLeast ? tr("at least %1").arg(roughDuration(1)) : roughDuration(seconds)}, {"tip", basis}};
     const QString how = roughDuration(seconds);
     return {{"text", atLeast ? tr("at least %1").arg(how) : tr("about %1").arg(how)}, {"tip", basis}};
+}
+
+QVariantMap CanvasRuns::runCost() const {
+    return runCostView(m_tabs.value(m_shownTab).cost);
+}
+
+namespace {
+
+// The words of one estimate (the whole run's, or one service's): the figure and what qualifies it. Empty for nothing to pay.
+QString costWords(const QJsonObject &cost) {
+    const QString kind = cost.value("kind").toString();
+    const QString amount = cost.value("amount").toString();
+    if (kind == QLatin1String("exact"))
+        return amount;
+    if (kind == QLatin1String("about"))
+        return CanvasRuns::tr("about %1").arg(amount);
+    if (kind == QLatin1String("at_least"))
+        return CanvasRuns::tr("at least %1").arg(amount);
+    if (kind == QLatin1String("unknown"))
+        return CanvasRuns::tr("price unknown");
+    return {};
+}
+
+// Why the figure is what it is: how many paid nodes could be priced, and each reason it is "about" or "at least".
+QString costTip(const QJsonObject &cost) {
+    const int nodes = cost.value("nodes").toInt();
+    QStringList lines;
+    lines << (cost.value("kind").toString() == QLatin1String("unknown")
+                  ? CanvasRuns::tr("No price is known for the paid nodes of this run, so it cannot be worked out. A node whose result is cached costs nothing.")
+                  : CanvasRuns::tr("From the prices of the services the nodes run on: %1 of %2 paid nodes could be priced. A node whose result is cached costs nothing.")
+                        .arg(cost.value("known").toInt()).arg(nodes));
+    if (cost.value("approximate").toBool())
+        lines << CanvasRuns::tr("A price used is not confirmed on the vendor's page, so the figure is about.");
+    if (!cost.value("uncounted").toArray().isEmpty() || !cost.value("partial").toArray().isEmpty())
+        lines << CanvasRuns::tr("How many items a node makes, or which of them run, is known only when the run starts: the least is counted.");
+    if (!cost.value("inputs_unpriced").toArray().isEmpty())
+        lines << CanvasRuns::tr("A picture that goes in, or the prompt's tokens, may be billed besides.");
+    return lines.join(QLatin1Char('\n'));
+}
+
+} // namespace
+
+QVariantMap CanvasRuns::runCostView(const QJsonObject &cost) {
+    if (cost.value("nodes").toInt() == 0)
+        return {};
+    QVariantList services;
+    for (const QJsonValue &value : cost.value("services").toArray()) {
+        const QJsonObject service = value.toObject();
+        services.append(QVariantMap{{"name", service.value("name").toString()}, {"text", costWords(service)}});
+    }
+    return {{"text", costWords(cost)}, {"tip", costTip(cost)}, {"services", services}};
 }
 
 QVariantMap CanvasRuns::gpuMemoryView(const QJsonObject &gpu, const std::function<QString(const QString &)> &title) {

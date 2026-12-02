@@ -1504,6 +1504,9 @@ folder, a `.fuguepack` or `.fugueapp`, a run folder or a log:
   same plan and run it with the same executor: one yes covers each pack's install, its trust, its setup command and the model downloads.
   Nothing happens without that yes, a pack **update** still asks on its own, and the executor refuses a pack that differs from the one
   the list showed (another version, setup command or permissions: `pack_invalid`).
+  **What the run will cost (#403, [8.10](#810-gpu-memory-and-the-helper))** is a row of the window's sheet while it is in review and a paid service is in the
+  run: "Cost of the run", the figure of the run toolbar from the same check ("about $0.05", "at least $0.04", "price unknown"), with the reasons under
+  its chevron; none for a run that pays nothing. It follows the choice of where the workflow runs, made in the sheet.
   **Before the yes nothing is fetched or written**: a folder pack (carried, or a local source resolved against the workflow's own
   folder) is copied to a staging folder, read in full (it must load, hold no symbolic link, and be the id and major the workflow
   names), and the yes installs that same copy; a git pack's row shows only what the workflow records (id, version, source, pinned
@@ -3185,8 +3188,17 @@ it as a module folder and run it with no code of its own in Fugue.
   is 2 megapixels (rounded up) at $0.025 = $0.05, and a Replicate FLUX schnell picture is $0.003 whatever its size. **The record (part 2):** each paid job's cost is
   written when its result arrives, by the same function with what the job used (9.4, "What a run cost": run.json, `node.done`, `node.item`,
   `run.done`, `fugue runs status|result`, the Queue area's History), always marked estimated, and `fugue run --json` carries this estimate beside the run id
-  (`cost`, the same object as `fugue validate`'s: the check the run's consent needs is the one that makes it, so a run with no service off this
-  computer has none). Not done yet: the window's display before a run, a monthly budget.
+  (`cost`, the same object as `fugue validate`'s: the check the run's consent needs is the one that makes it). **The display (part 3):** the
+  window shows the estimate before a run, from its own check after every edit (`checkNow` makes it beside the time's, so it follows a
+  size, a count, a model or Run on with no run), on three surfaces ([12.13](#1213-run-toolbar-and-queue), [6.6](#66-installing)): the run toolbar's
+  readout, a line a paid service in the Run on list, and a row in Get ready. `toJson` carries `kind` (`none`, `unknown`, `at_least`, `about`,
+  `exact`), `amount` (the figure as `line` rounds it) and `services` (`{name, usd, kind, amount, nodes, known, at_least, approximate}`, the
+  nodes routed to each instance, in the graph's order: `CostEstimate::ofService`, what that service alone would charge for this workflow). **A
+  priced module that runs on this computer is estimated too:** `remoteConsentProblems` made the check only when some service was off this
+  computer or a node was placed elsewhere, so a local module that states a price was recorded after the run but never estimated before it;
+  with a registered instance that could bill (`mayBillPerJob`: not omarchy, a helper, an ssh host, a model server at an address or RunPod) it
+  now makes the check for the figure alone, and `fugue run --json` carries `cost` for it (an own-models-only run makes no check and has none). Not
+  done yet: a monthly budget.
 - Out of memory is a typed error on the node (`out_of_memory`). A helper crash kills only the helper. When another process holds the GPU's memory (a second helper: the two clips of two roots, an
   idle helper of another window), stable-diffusion.cpp does not return an error for a failed device allocation: it asserts
   and aborts the helper (seen on the RTX 3090 with two helpers, #130: `cudaMalloc failed: out of memory`, then
@@ -4743,6 +4755,16 @@ they add no queue of their own.
   the bar has (`place`: x and y, 0 to 1), so a resized window keeps it where it was relative to the
   edges; an older file's `dock` ("top" or "bottom") is read as the centered top or bottom place. `view.toggle-run-toolbar`
   (View > Bars and panels) hides and shows it. A thin bar under it shows the progress of the node going.
+- **Cost readout** (#403, part 3; `runCostReadout`): beside the time, a flat readout says what the paid services the nodes run on would charge, from
+  the same check as the time and the memory, so it follows every edit with no run: "$0.04" when the prices are confirmed, "about $0.05" when a price
+  is not confirmed on the vendor's page, "at least $0.04" when a node's cost is not known (no price, a size or number of items not written, a picture
+  or the prompt billed besides) and "price unknown" when no node could be priced, worded as the Queue's History row words a recorded cost. **Nothing
+  when no paid service runs** (a free run, this computer's own models), and nothing when every paid node is cached (the time says "Cached"). The
+  tooltip says how many of the paid nodes were priced and each reason it is "about" or "at least". It stays what it was while a run goes (the
+  time counts down; the cost does not). The Run on summary's popover ends with **What each paid service would charge**: a line a service the
+  nodes go to, its name and its own figure in the same words (`CanvasRuns::runCostView`), above RunPod's "bills while its pod is up" line, which is
+  by the hour and stays. The Get ready sheet has a **Cost of the run** row (`getReadyCost`, the same figure and tooltip as an expandable row) in
+  review, none for a free run. All read-outs; the keyboard reaches the readout and the row with Tab, and Enter opens the row's reasons.
 - **Batch count** (1 to 99): one Run makes that many runs, queued together in order, each taking the
   document as it is then, so a seed set to increment gives each its own number (ComfyUI's batch
   count). It applies to Run, Run first and Run to here.
