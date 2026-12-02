@@ -45,7 +45,7 @@ struct ModelsReadiness {
     Kind kind = Kind::Unknown; // Unknown: nothing was asked, nothing blocks
     int missing = 0;
     QString size;     // "8.9 GB", for a Missing
-    QString license;  // what the models may be used for, as the catalogs say it; empty: none said
+    QString license;  // a sentence on what the models may be used for ("License: Apache-2.0." or "License not stated."); empty: none to say
     QString progress; // "flux-2-klein-4b-Q8_0.gguf, 1 of 3 · 1.2 of 8.9 GB", for a Downloading
     QString reason;   // for a Broken: why the action cannot run (a pack missing, a file that does not read)
     bool canFetch = false; // there is something Get ready can download

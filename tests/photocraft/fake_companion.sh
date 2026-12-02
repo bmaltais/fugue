@@ -25,9 +25,9 @@ status)
     if [ -f "$dir/status.json" ]; then
         cat "$dir/status.json"
     elif [ -f "$dir/down" ]; then
-        printf '%s\n' '{"connected": false, "version": null, "document": null, "selection": null, "reason": "PhotoCraft is not running with Fugue."}'
+        printf '%s\n' '{"connected": false, "version": null, "document": null, "selection": null, "reason": "PhotoCraft was not started by `fugue-photocraft launch`. Run that first.", "code": "not_launched"}'
     else
-        printf '%s\n' '{"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 1024, "height": 1024}, "selection": {"x": 520, "y": 240, "width": 200, "height": 330}, "reason": null}'
+        printf '%s\n' '{"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 1024, "height": 1024}, "selection": {"x": 520, "y": 240, "width": 200, "height": 330}, "reason": null, "code": null}'
     fi
     [ -f "$dir/status.exit" ] && code=$(cat "$dir/status.exit")
     ;;

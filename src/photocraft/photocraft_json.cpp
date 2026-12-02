@@ -66,8 +66,10 @@ std::optional<StatusReply> parseStatus(const QByteArray &text, QString *why) {
     reply.connected = connected.toBool();
     const auto version = optionalString(*object, "version", why);
     const auto reason = version ? optionalString(*object, "reason", why) : std::nullopt;
-    if (!version || !reason)
+    const auto code = reason ? optionalString(*object, "code", why) : std::nullopt;
+    if (!version || !reason || !code)
         return std::nullopt;
+    reply.code = *code;
     reply.version = *version;
     reply.reason = *reason;
     const QJsonValue document = object->value(QLatin1String("document"));

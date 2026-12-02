@@ -217,8 +217,15 @@ private slots:
     void aStatusIsReadStrictly() {
         QString why;
         auto reply = parseStatus(R"({"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 1024, "height": 768},
-                                     "selection": {"x": 1, "y": 2, "width": 200, "height": 330}, "reason": null})", &why);
+                                     "selection": {"x": 1, "y": 2, "width": 200, "height": 330}, "reason": null, "code": null})", &why);
         QVERIFY2(reply, qPrintable(why));
+        QVERIFY(reply->code.isEmpty());
+        reply = parseStatus(R"({"connected": false, "reason": "x", "code": "not_answering"})", &why);
+        QVERIFY(reply);
+        QCOMPARE(reply->code, QStringLiteral("not_answering"));
+        QVERIFY(!parseStatus(R"({"connected": false, "code": 3})", &why));
+        reply = parseStatus(R"({"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 1024, "height": 768},
+                                     "selection": {"x": 1, "y": 2, "width": 200, "height": 330}, "reason": null, "code": null})", &why);
         QCOMPARE(phaseOfStatus(*reply), Phase::Ready);
         QCOMPARE(reply->document->height, 768);
         QCOMPARE(reply->selection->width, 200);
@@ -431,17 +438,34 @@ private slots:
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft is not running with Fugue."));
         QVERIFY(panel.canStart() && !panel.starting());
         QVERIFY(panel.statusIsProblem());
-        QVERIFY(panel.statusHint().isEmpty()); // the companion said the same
+        QVERIFY(panel.statusHint().isEmpty()); // the code is not_launched: its words, no second line
         QCOMPARE(panel.blocker(), QStringLiteral("Start PhotoCraft first."));
-        // Its advice for a terminal is left out; what it knows about a PhotoCraft that is there but unusable is kept.
-        m_scene->write("status.json", R"({"connected": false, "reason": "PhotoCraft was not started by `fugue-photocraft launch`. Run that first."})");
-        panel.refresh();
-        QTRY_VERIFY(panel.state().reason.contains(QStringLiteral("not started by")));
+        // The window words each code itself; the companion's reason is a second line only for a refusal and an unsupported version.
+        const auto answer = [&](const QString &code, const QString &reason) {
+            m_scene->write("status.json", QStringLiteral(R"({"connected": false, "version": "0.19.0", "reason": "%2", "code": "%1"})").arg(code, reason));
+            panel.refresh();
+            QTRY_COMPARE(panel.state().status.code, code);
+        };
+        answer(QStringLiteral("not_launched"), QStringLiteral("Any words, run `fugue-photocraft launch` or others."));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft is not running with Fugue."));
         QVERIFY(panel.statusHint().isEmpty());
-        m_scene->write("status.json", R"({"connected": false, "version": "0.19.0", "reason": "PhotoCraft 0.19.0 is not supported: use 0.23."})");
+        answer(QStringLiteral("not_answering"), QStringLiteral("PhotoCraft did not answer in time."));
+        QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft is not answering."));
+        QVERIFY(panel.statusHint().isEmpty());
+        answer(QStringLiteral("unsupported_version"), QStringLiteral("PhotoCraft 0.19.0 is not supported: use 0.23."));
+        QCOMPARE(panel.statusLine(), QStringLiteral("This version of PhotoCraft is not supported."));
+        QCOMPARE(panel.statusHint(), QStringLiteral("PhotoCraft 0.19.0 is not supported: use 0.23."));
+        answer(QStringLiteral("refused"), QStringLiteral("PhotoCraft refused the control token: bad."));
+        QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft refused the request."));
+        QCOMPARE(panel.statusHint(), QStringLiteral("PhotoCraft refused the control token: bad."));
+        // An unknown code, or none (an older companion), shows the reason as it is, and nothing under it.
+        answer(QStringLiteral("something_new"), QStringLiteral("A thing this Fugue has no words for."));
+        QCOMPARE(panel.statusLine(), QStringLiteral("A thing this Fugue has no words for."));
+        QVERIFY(panel.statusHint().isEmpty());
+        m_scene->write("status.json", R"({"connected": false, "reason": "Old companion words."})");
         panel.refresh();
-        QTRY_COMPARE(panel.statusHint(), QStringLiteral("PhotoCraft 0.19.0 is not supported: use 0.23."));
+        QTRY_COMPARE(panel.statusLine(), QStringLiteral("Old companion words."));
+        QVERIFY(panel.statusHint().isEmpty());
         m_scene->remove("status.json");
         m_scene->write("launch.delay", "0.2");
         panel.start();
@@ -656,7 +680,7 @@ wait
         models.kind = ModelsReadiness::Kind::Missing;
         models.missing = 3;
         models.size = QStringLiteral("8.9 GB");
-        models.license = QStringLiteral("Apache-2.0");
+        models.license = QStringLiteral("License: Apache-2.0.");
         models.canFetch = true;
         int fetched = 0;
         panel.setReadiness([&models] { return models; }, [&fetched] { ++fetched; });

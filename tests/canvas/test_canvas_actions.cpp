@@ -791,13 +791,15 @@ private slots:
                                     {"size", 10}, {"sha256", sha}, {"license", license}};
             writeFile(folder + "/a.json", QJsonDocument(QJsonObject{{"catalog", 1}, {"models", QJsonArray{model}}}).toJson());
         };
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("license not stated"));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License not stated.")); // not "License: license not stated."
         list("aaa", "other", QString(64, 'b'), "Public domain"); // the name only
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("license not stated"));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License not stated.")); // not "License: license not stated."
         list("bbb", "real", hash, "MIT");
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("MIT"));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License: MIT."));
         list("aab", "claims", hash, "Do\nanything " + QString(300, 'x'));
-        const QStringList both = r.actions->downloadLicense("remove-background-action").split("; ");
+        QString sentence = r.actions->downloadLicense("remove-background-action");
+        QVERIFY(sentence.startsWith("License: ") && sentence.endsWith('.'));
+        const QStringList both = sentence.mid(9, sentence.size() - 10).split("; ");
         QCOMPARE(both.size(), 2);
         QVERIFY(both.contains("MIT"));
         QCOMPARE(both.first().size(), 80);

@@ -66,7 +66,7 @@ bool sameStatus(const StatusReply &a, const StatusReply &b) {
         return !a.selection || (a.selection->x == b.selection->x && a.selection->y == b.selection->y && a.selection->width == b.selection->width
                                 && a.selection->height == b.selection->height);
     };
-    return a.connected == b.connected && a.version == b.version && a.reason == b.reason && sameDocument() && sameSelection();
+    return a.connected == b.connected && a.version == b.version && a.reason == b.reason && a.code == b.code && sameDocument() && sameSelection();
 }
 
 } // namespace

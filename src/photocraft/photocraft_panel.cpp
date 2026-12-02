@@ -161,7 +161,17 @@ QString PhotoCraftPanel::statusLine() const {
     case Phase::NotRunning:
         if (!m_state.launchError.isEmpty())
             return tr("PhotoCraft could not be started: %1").arg(m_state.launchError);
-        return tr("PhotoCraft is not running with Fugue.");
+        // By the companion's code, in this window's own words. A code this version does not know, or none (an older companion), shows the
+        // companion's reason as it is.
+        if (status.code == QLatin1String("not_launched") || (status.reason.isEmpty() && status.code.isEmpty()))
+            return tr("PhotoCraft is not running with Fugue.");
+        if (status.code == QLatin1String("not_answering"))
+            return tr("PhotoCraft is not answering.");
+        if (status.code == QLatin1String("unsupported_version"))
+            return tr("This version of PhotoCraft is not supported.");
+        if (status.code == QLatin1String("refused"))
+            return tr("PhotoCraft refused the request.");
+        return status.reason.isEmpty() ? tr("PhotoCraft is not running with Fugue.") : status.reason;
     case Phase::Starting:
         return tr("Starting PhotoCraft…");
     case Phase::NoDocument:
@@ -187,10 +197,12 @@ bool PhotoCraftPanel::statusIsProblem() const {
 
 QString PhotoCraftPanel::statusHint() const {
     if (m_state.phase == Phase::NotRunning && m_state.launchError.isEmpty()) {
-        // The companion's own reason says more when PhotoCraft is there but unusable (a version it does not know, no answer in time). Its
-        // answer for a PhotoCraft nobody started is advice for a terminal (run `launch`): this window has Start PhotoCraft for that.
-        const QString &why = m_state.reason;
-        return why.contains(QLatin1String("fugue-photocraft launch")) || why == statusLine() ? QString() : why;
+        // The companion's own reason says more only for a PhotoCraft that is there but unusable in a way the window cannot word: a version it
+        // does not support (which one), a refusal (what it said). The rest is worded by the code alone (and an unknown code shows the reason as
+        // the status line itself).
+        const StatusReply &status = m_state.status;
+        const bool says = status.code == QLatin1String("refused") || status.code == QLatin1String("unsupported_version");
+        return says ? status.reason : QString();
     }
     if (m_state.phase != Phase::Unavailable || m_lookup.found())
         return {};
@@ -341,7 +353,7 @@ QString PhotoCraftPanel::modelsText() const {
     case ModelsReadiness::Kind::Missing: {
         QString text = tr("Generative fill needs %n models, %1.", "", m_models.missing).arg(m_models.size);
         if (!m_models.license.isEmpty())
-            text += QLatin1Char(' ') + tr("License: %1.").arg(m_models.license);
+            text += QLatin1Char(' ') + m_models.license;
         return text;
     }
     case ModelsReadiness::Kind::Downloading:

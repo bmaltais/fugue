@@ -3,7 +3,7 @@
 // What the companion prints, read into the panel's own types (docs/photocraft-panel.md). Three shapes, all JSON, all from
 // `fugue-photocraft <command> --json`:
 //
-//   status  one object: {"connected", "version", "document": {"name","width","height"}|null, "selection": {"x","y","width","height"}|null, "reason"}
+//   status  one object: {"connected", "version", "document": {"name","width","height"}|null, "selection": {"x","y","width","height"}|null, "reason", "code"}
 //   launch  {"pid","port"} on success; {"error"} with a non-zero exit
 //   fill    one object a line: {"event":"state","state":"handing_out|generating|handing_back"}, {"event":"progress","step","of","preview"},
 //           and one ending: {"event":"done","layer","seconds":{"out","fugue","back"}}, {"event":"failed","reason","saved_to"} or {"event":"cancelled"}

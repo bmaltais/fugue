@@ -777,7 +777,7 @@ Item {
                                               : bar.current.broken === true ? bar.current.reason
                                               : bar.missingPack ? bar.current.packText
                                               : bar.missingModels ? qsTr("%1 needs %n models, %2.", "", bar.current.missing).arg(bar.current.name).arg(bar.current.size)
-                                                                    + (bar.license !== "" ? " " + qsTr("License: %1.").arg(bar.license) : "")
+                                                                    + (bar.license !== "" ? " " + bar.license : "")
                                                                     + (bar.onDisk !== "" ? " " + bar.onDisk : "")
                                               : bar.onDisk
                 readonly property bool isError: !bar.showsBusy && bar.hasWord && bar.actions.error !== ""

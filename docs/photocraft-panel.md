@@ -41,10 +41,10 @@ token and exchange folder.
 Top to bottom:
 
 1. **The status line.** `PhotoCraft 0.23.1 · nook.jpg · selection 200 × 330`, or `· nothing selected`, or `· no picture open` (the picture's name is shown in isolation marks so it stays in place in a right-to-left sentence). When PhotoCraft is not running with Fugue,
-   or the companion is missing, a notice says so, and a **Start PhotoCraft** button runs `launch`. The companion's own `reason` for a PhotoCraft that is there but unusable (a version it does not
-   support, no answer in time) is the notice's second line; its advice for a PhotoCraft nobody started (run `launch`) is left out, the button replaces it.
+   or the companion is missing, a notice says so, and a **Start PhotoCraft** button runs `launch`. The notice's words come from the companion's stable `code`, worded by this window
+   (`not_launched`, `not_answering`, `unsupported_version`, `refused`); the companion's `reason` is a second line only for `refused` and `unsupported_version`. A code this version does not know, or none (an older companion), shows the `reason` as it is.
 2. **The models.** Whether the models of Generative fill are here, from the same question the Canvas task bar asks (`CanvasActions`, `readinessOfAction`): `The models for Generative fill are here.`, or
-   `Generative fill needs 3 models, 8.9 GB. License: …` with **Get ready**, which is the task bar's own **Download** (`CanvasActions::download`, through the window's download line: the same files, the same
+   `Generative fill needs 3 models, 8.9 GB. License: Apache-2.0.` (`License not stated.` when no catalog says; the sentence is `CanvasActions::downloadLicense`, which the task bar shows too) with **Get ready**, which is the task bar's own **Download** (`CanvasActions::download`, through the window's download line: the same files, the same
    progress `Downloading …`, the same notice on failure). A broken action (a pack missing) says why. The models are first read when the window is shown.
 3. **The prompt, the seed, Generate.** Enter in the prompt generates, **Shift+Enter** is a new line. The seed is **Random** (none is sent: Fugue picks) or **Fixed**: the number is sent as `--seed`, and
    − and + step it by one (held at the ends of the range) as the App view's seed does (`engine/list_map.h`, `steppedSeed`), the dice a new number. **Generate** is disabled while it cannot run, and the reason is shown beside it:
@@ -54,6 +54,8 @@ Top to bottom:
 5. **The last result:** `Added layer “…” · 6.1 s`, or the failure's reason with **Show file** (the folder the companion kept its result in, when it says `saved_to`), or `Cancelled. The picture is as it was.` It stays until the next fill starts.
 
 A line of the fill that Fugue cannot read is shown as `The companion said something Fugue cannot read.` with the line, and the fill goes on.
+
+**Placement.** The panel floats centred; move it beside PhotoCraft's picture yourself, because on Wayland an application cannot place its own window.
 
 ## Keys
 
@@ -80,7 +82,7 @@ active in it (a transient child would otherwise get them: `ModalGuard`, the prop
 An event a phase does not take changes nothing (a status that was already on its way when Generate was pressed, a second ending line). The last result is kept through the phases that follow a fill, until the next one starts.
 Checking and Starting are the two phases beyond the ones the design named: the window must not show Start PhotoCraft before the first answer, and must not offer it again while `launch` runs.
 
-- **`status --json`** (`{connected, version, document, selection, reason}`, under 300 ms) is asked once a second, only while the window is shown and no fill or launch is going, and never two at once (a poll that finds one still running waits); one that does not answer in 5 seconds is ended and said. It is asked once more as soon as a fill ends.
+- **`status --json`** (`{connected, version, document, selection, reason, code}` (`code` is `null`, or `not_launched`, `not_answering`, `unsupported_version`, `no_document`, `no_selection`, `refused`), under 300 ms) is asked once a second, only while the window is shown and no fill or launch is going, and never two at once (a poll that finds one still running waits); one that does not answer in 5 seconds is ended and said. It is asked once more as soon as a fill ends.
 - **`launch --json`** (`{pid, port}`, or `{error}` with a non-zero exit): Start PhotoCraft. PhotoCraft may take a while to open its control channel after `launch` has answered, so it is Starting until a status says connected, for up to 20 seconds, and then NotRunning with the reason.
 - **`fill --prompt TEXT [--seed N] --json`**: JSON lines on stdout. `state` events, `progress` events (`step`, `of`, `preview`; `of` is the companion's estimate of the frame count and may be null, so `step k of n` is said only with `n`), and one of `done`, `failed` or `cancelled`. An exit with no ending line is a failure, in the last line of the companion's stderr. An `event` this version does not know is ignored.
   **Each preview frame is read as its line arrives** and kept in memory (a scaled copy in a private temporary folder), because the companion deletes its preview files when the fill ends; a missing file is no preview, never an error.
