@@ -26,6 +26,15 @@ Result<ExportedPicture> exportRevisionAsPsd(const CanvasStore &store, const QStr
 // Result's warnings list what was dropped or flattened.
 Result<CanvasInfo> importPsd(CanvasStore &store, const QString &name, const QByteArray &bytes, const QString &producer, int *width = nullptr, int *height = nullptr);
 
+// What of an edited .psd comes back into the canvas it was exported from: its layers (what importPsd keeps: groups where Fugue
+// can keep them, what Fugue cannot hold dropped), or its merged picture as ONE layer (what the editor drew).
+enum class PsdBringBack { Layers, Merged };
+
+// The .psd as ONE new revision of `canvasId`, parent and head `expectedHead` (producer `producer`): its Undo, Redo and Compare
+// are those of any revision. {moved: false} with nothing stored when the head is not `expectedHead` or the picture is the head's
+// already. The Result's warnings list what the read dropped or flattened (psd_file.h).
+Result<Commit> bringBackPsd(CanvasStore &store, const QString &canvasId, const QByteArray &bytes, PsdBringBack what, const QString &expectedHead, const QString &producer);
+
 // A new canvas from any file a canvas can be made from: a .psd as importPsd, anything else as readCanvasFile then create.
 // The warnings of either come with the Result.
 Result<CanvasInfo> createCanvasFromFile(CanvasStore &store, const QString &name, const QString &path, const QString &producer, int *width = nullptr, int *height = nullptr);

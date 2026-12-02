@@ -685,21 +685,49 @@ Result<Tree> CanvasStore::loadTree(const QString &canvasId, const QString &revis
     return tree(found->tree);
 }
 
+Result<Tree> CanvasStore::editedTreeOf(const PaintDocument &document, const std::vector<LayerEdit> &edits) {
+    Result<Tree> start = treeOf(document);
+    if (!start)
+        return start;
+    Tree current = start.value();
+    for (const LayerEdit &edit : edits) {
+        Result<Tree> next = applyLayerEdit(current, edit);
+        if (!next)
+            return next;
+        current = next.value();
+    }
+    return current;
+}
+
+Result<Commit> CanvasStore::commitWithEdits(const QString &canvasId, const PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer) {
+    const Result<Tree> edited = editedTreeOf(document, edits);
+    if (!edited)
+        return Result<Commit>(edited.errors());
+    // Checked before a tile is stored, as commitTree does: a head that is not the expected one stores nothing.
+    const Result<CanvasInfo> canvas = info(canvasId);
+    if (!canvas)
+        return Result<Commit>(canvas.errors());
+    if (canvas->head != expectedHead) {
+        const Result<Revision> from = revision(canvasId, expectedHead);
+        if (!from)
+            return Result<Commit>(from.errors());
+        return Commit{from.value(), HeadMove{false, canvas->head}};
+    }
+    // The document's tiles are stored first, then the edited tree (the groups hold the same tiles) is the new revision.
+    const Result<Tree> stored = treeOf(document, [this](const TileKey &, const QString &hash, const MaskPaint &tile) { return storeBlob(hash, tile); });
+    if (!stored)
+        return Result<Commit>(stored.errors());
+    return commitTree(canvasId, expectedHead, [&edited](const Tree &) { return edited; }, producer, true);
+}
+
 Result<CanvasInfo> CanvasStore::createWithEdits(const QString &name, const PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &producer) {
     // A document with edits is checked before anything is made on disk.
     std::optional<Tree> edited;
     if (!edits.empty()) {
-        Result<Tree> start = treeOf(document);
-        if (!start)
-            return Result<CanvasInfo>(start.errors());
-        Tree current = start.value();
-        for (const LayerEdit &edit : edits) {
-            Result<Tree> next = applyLayerEdit(current, edit);
-            if (!next)
-                return Result<CanvasInfo>(next.errors());
-            current = next.value();
-        }
-        edited = current;
+        Result<Tree> done = editedTreeOf(document, edits);
+        if (!done)
+            return Result<CanvasInfo>(done.errors());
+        edited = done.value();
     }
     const QString id = QStringLiteral("canvas-") + QUuid::createUuid().toString(QUuid::Id128).left(12);
     const QString dir = canvasDir(id);

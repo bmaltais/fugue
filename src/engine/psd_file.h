@@ -66,15 +66,53 @@ Result<PsdExported> paintToPsd(const PaintDocument &document);
 
 // What a read gives: the layers with groups as the file has them (a group that Fugue cannot keep as a group is already
 // flattened into its parent's layers with a warning), or, when no layer could be kept, the merged picture.
+//
+// What a read could not keep is also a list of kinds (`losses`), beside the English warnings, so a window can word them
+// itself: one item per layer (or group) it happened to.
+enum class PsdLoss {
+    AdjustmentLayer,    // dropped
+    LayerEffects,       // shadow, stroke, glow: dropped
+    VectorMask,         // dropped
+    Clipping,           // the clip to the layer below: dropped
+    TextAsPixels,       // kept as its pixels, no longer editable text
+    SmartObjectAsPixels, // kept as its pixels, the source dropped
+    FlattenedGroup,     // a group Fugue cannot keep as one: its layers kept in order
+    BlendMode,          // a mode Fugue does not have: shows as Normal
+    CutOff,             // a layer reaching past the canvas: the part outside was cut off
+};
+struct PsdLossItem {
+    PsdLoss kind;
+    QString layer;
+};
 struct PsdImported {
     int width = 1, height = 1;
     std::vector<PsdLayer> layers;
-    std::optional<MaskPaint> merged;
+    std::optional<MaskPaint> merged; // set when no layer could be kept, or when the read asked for it (`withMerged`)
+    std::vector<PsdLossItem> losses;
 };
-Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes);
+// `withMerged` reads the file's merged picture (what the program that saved it draws) also when layers are kept; one that
+// cannot be read then leaves `merged` empty instead of failing the read.
+Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged = false);
 // The same with the groups Fugue cannot keep as groups (a mask, an adjustment layer or clipping inside, more than 8 deep, empty)
 // flattened into their parent's layers, one warning each; the ones left are real groups.
-Result<PsdImported> paintFromPsdSettled(const QByteArray &bytes);
+Result<PsdImported> paintFromPsdSettled(const QByteArray &bytes, bool withMerged = false);
+
+// The merged picture alone, straight RGBA, as the program that saved the file drew it (the transparency Photoshop matted on
+// white is taken out again). media_unreadable when the file has none Fugue can read.
+Result<MaskPaint> paintFromPsdMerged(const QByteArray &bytes);
+
+// What bringing a file in would drop, counted by kind (a dry run of paintFromPsdSettled: nothing is stored), and whether its
+// merged picture can be read. `ok` is false for a file that cannot be read; `problems` then says why.
+struct PsdLossCount {
+    PsdLoss kind;
+    int count = 0;
+};
+struct PsdImportPreview {
+    bool ok = false;
+    bool hasMerged = false;
+    std::vector<PsdLossCount> losses; // by kind, in the enum's order; empty when nothing is lost
+};
+PsdImportPreview previewPsdImport(const QByteArray &bytes, Errors *problems = nullptr);
 
 // Reads a .psd. media_unreadable for a file that is not one, or is damaged; input_invalid for one Fugue cannot
 // hold (not 8-bit RGB, a PSB, past the canvas size or layer count limits), each saying how to convert it.

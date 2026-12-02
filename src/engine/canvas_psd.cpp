@@ -166,26 +166,64 @@ Result<ExportedPicture> exportRevisionAsPsd(const CanvasStore &store, const QStr
     return out;
 }
 
-Result<CanvasInfo> importPsd(CanvasStore &store, const QString &name, const QByteArray &bytes, const QString &producer, int *width, int *height) {
+namespace {
+
+// A PSD's layers as a document and the edits that group them (what importPsd stores as a canvas's first revision).
+struct Landing {
+    mask::PaintDocument document{1, 1};
+    std::vector<LayerEdit> edits;
+    Errors warnings;
+};
+
+Result<Landing> landingOf(const QByteArray &bytes, PsdBringBack what) {
+    Landing landing;
+    if (what == PsdBringBack::Merged) {
+        const Result<mask::MaskPaint> merged = mask::paintFromPsdMerged(bytes);
+        if (!merged)
+            return Result<Landing>(merged.errors());
+        landing.document = mask::PaintDocument(merged->width(), merged->height());
+        landing.document.loadLayer(mask::LayerKind::Paint, QStringLiteral("Edited picture"), true, 1.0, merged.value());
+        landing.warnings = merged.warnings();
+        landing.document.forgetHistory();
+        return landing;
+    }
     const Result<mask::PsdImported> read = mask::paintFromPsdSettled(bytes);
     if (!read)
-        return Result<CanvasInfo>(read.errors());
-    Errors warnings = read.warnings();
-    mask::PaintDocument document(read->width, read->height);
-    std::vector<LayerEdit> edits;
+        return Result<Landing>(read.errors());
+    landing.warnings = read.warnings();
+    landing.document = mask::PaintDocument(read->width, read->height);
     std::vector<int> items;
-    place(read->layers, document, edits, items, warnings);
-    if (document.layerCount() == 0 && read->merged)
-        document.loadLayer(mask::LayerKind::Paint, QStringLiteral("Background"), true, 1.0, *read->merged);
-    document.forgetHistory();
+    place(read->layers, landing.document, landing.edits, items, landing.warnings);
+    if (landing.document.layerCount() == 0 && read->merged)
+        landing.document.loadLayer(mask::LayerKind::Paint, QStringLiteral("Background"), true, 1.0, *read->merged);
+    landing.document.forgetHistory();
+    return landing;
+}
+
+} // namespace
+
+Result<CanvasInfo> importPsd(CanvasStore &store, const QString &name, const QByteArray &bytes, const QString &producer, int *width, int *height) {
+    const Result<Landing> landing = landingOf(bytes, PsdBringBack::Layers);
+    if (!landing)
+        return Result<CanvasInfo>(landing.errors());
     if (width)
-        *width = document.width();
+        *width = landing->document.width();
     if (height)
-        *height = document.height();
-    const Result<CanvasInfo> made = store.createWithEdits(name, document, edits, producer);
+        *height = landing->document.height();
+    const Result<CanvasInfo> made = store.createWithEdits(name, landing->document, landing->edits, producer);
     if (!made)
         return made;
-    return Result<CanvasInfo>(made.value(), warnings);
+    return Result<CanvasInfo>(made.value(), landing->warnings);
+}
+
+Result<Commit> bringBackPsd(CanvasStore &store, const QString &canvasId, const QByteArray &bytes, PsdBringBack what, const QString &expectedHead, const QString &producer) {
+    const Result<Landing> landing = landingOf(bytes, what);
+    if (!landing)
+        return Result<Commit>(landing.errors());
+    const Result<Commit> made = store.commitWithEdits(canvasId, landing->document, landing->edits, expectedHead, producer);
+    if (!made)
+        return made;
+    return Result<Commit>(made.value(), landing->warnings);
 }
 
 Result<CanvasInfo> createCanvasFromFile(CanvasStore &store, const QString &name, const QString &path, const QString &producer, int *width, int *height) {

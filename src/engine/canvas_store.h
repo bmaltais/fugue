@@ -208,6 +208,10 @@ public:
     // is stored: ONE first revision whose layers are the edited tree (a file with groups, #227). A bad edit fails with nothing made.
     Result<CanvasInfo> createWithEdits(const QString &name, const mask::PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &producer);
     Result<CanvasInfo> info(const QString &canvasId) const;
+    // The same as a new revision of an existing canvas: `document` with `edits` applied, groups kept, with parent and head
+    // `expectedHead` (producer `producer`; {moved: false} and nothing stored when the head is not it, or when the picture is the
+    // head's already). The undo, redo and compare of any revision work on it. An editor's file comes back this way (#847).
+    Result<Commit> commitWithEdits(const QString &canvasId, const mask::PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer);
     // ---- the canvas as a whole (the Canvas view's File menu, #232) ----
     // Renames the canvas (input_invalid for a blank name, canvas_not_found for an id this store lacks). Its id, history and
     // head do not change.
@@ -410,6 +414,8 @@ private:
     std::optional<Result<mask::MaskPaint>> readStoredBlob(const QString &hash, int width, int height, int channels) const;
     Result<QString> storeTree(const mask::PaintDocument &document);
     Result<QString> storeTreeRecord(const Tree &tree);
+    // The tree of `document` with `edits` applied in order (nothing stored).
+    static Result<Tree> editedTreeOf(const mask::PaintDocument &document, const std::vector<LayerEdit> &edits);
     Result<Revision> addCommit(const QString &canvasId, const QString &treeHash, const QString &parent, const QString &producer);
     // editLayers' body: `change` of the head `base`'s tree, one revision; `newTiles` lets it name tiles the base has not (SetMask, merges).
     // `keepSame`: a change that gives the same tree still makes a revision (a resize to the same rectangle), else it writes nothing.

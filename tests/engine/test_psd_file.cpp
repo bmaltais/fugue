@@ -5,6 +5,9 @@
 
 #include <QtTest>
 
+#include <algorithm>
+#include <map>
+
 #include "engine/canvas_export.h"
 #include "engine/paint_file.h"
 #include "engine/psd_file.h"
@@ -350,6 +353,79 @@ private slots:
         QVERIFY(open);
         QCOMPARE(open->layers.size(), size_t(1));
         QVERIFY(!open.warnings().isEmpty());
+    }
+
+    void whatABringBackWouldLoseIsCountedByKind() {
+        RawLayer adjust;
+        adjust.name = "Curves 1", adjust.pixels = false, adjust.tags = block("curv", QByteArray(4, '\0'));
+        RawLayer text;
+        text.name = "Title", text.tags = block("TySh", QByteArray(4, '\0')) + block("lfx2", QByteArray(4, '\0'));
+        RawLayer smart;
+        smart.name = "Logo", smart.tags = block("SoLd", QByteArray(4, '\0'));
+        RawLayer clipped;
+        clipped.name = "Clipped", clipped.clipping = 1, clipped.tags = block("vmsk", QByteArray(4, '\0'));
+        RawLayer plain;
+        plain.name = "Plain";
+        RawLayer odd;
+        odd.name = "Odd", odd.key = "diss";
+        // a group whose own mask-like loss makes it flatten: an adjustment layer inside
+        RawLayer divider, folder, inner;
+        divider.name = "</Layer group>", divider.pixels = false, divider.tags = lsct(3);
+        folder.name = "Folder", folder.pixels = false, folder.tags = lsct(1);
+        inner.name = "Inner";
+        Errors problems;
+        const PsdImportPreview preview = previewPsdImport(rawPsd({adjust, text, smart, clipped, plain, odd, divider, inner, adjust, folder}), &problems);
+        QVERIFY(preview.ok);
+        QVERIFY(preview.hasMerged);
+        std::map<int, int> counts;
+        for (const PsdLossCount &c : preview.losses)
+            counts[int(c.kind)] = c.count;
+        QCOMPARE(counts[int(PsdLoss::AdjustmentLayer)], 2);
+        QCOMPARE(counts[int(PsdLoss::LayerEffects)], 1);
+        QCOMPARE(counts[int(PsdLoss::TextAsPixels)], 1);
+        QCOMPARE(counts[int(PsdLoss::SmartObjectAsPixels)], 1);
+        QCOMPARE(counts[int(PsdLoss::VectorMask)], 1);
+        QCOMPARE(counts[int(PsdLoss::Clipping)], 1);
+        QCOMPARE(counts[int(PsdLoss::BlendMode)], 1);
+        QCOMPARE(counts[int(PsdLoss::FlattenedGroup)], 1); // the folder with the adjustment layer inside
+        QCOMPARE(counts.count(int(PsdLoss::CutOff)), size_t(0));
+        QVERIFY(std::is_sorted(preview.losses.begin(), preview.losses.end(), [](const PsdLossCount &a, const PsdLossCount &b) { return int(a.kind) < int(b.kind); }));
+    }
+
+    void aFileWithNothingToLoseHasAnEmptyPreview() {
+        RawLayer a, b;
+        a.name = "A", b.name = "B";
+        const PsdImportPreview preview = previewPsdImport(rawPsd({a, b}));
+        QVERIFY(preview.ok);
+        QVERIFY(preview.losses.empty());
+        QVERIFY(preview.hasMerged);
+        Errors problems;
+        const PsdImportPreview bad = previewPsdImport(QByteArray("not a psd at all"), &problems);
+        QVERIFY(!bad.ok);
+        QVERIFY(!problems.isEmpty());
+    }
+
+    void theMergedPictureIsReadWhileLayersAreKept() {
+        RawLayer a;
+        a.name = "A";
+        const QByteArray file = rawPsd({a});
+        const Result<PsdImported> plain = paintFromPsdLayers(file);
+        QVERIFY(plain);
+        QVERIFY(!plain->merged); // as before: only a file with no layer kept gives it
+        const Result<PsdImported> both = paintFromPsdLayers(file, true);
+        QVERIFY(both);
+        QCOMPARE(both->layers.size(), size_t(1));
+        QVERIFY(both->merged.has_value());
+        const Result<MaskPaint> merged = paintFromPsdMerged(file);
+        QVERIFY2(merged, qPrintable(merged.error().message));
+        QCOMPARE(merged->width(), 2);
+        QCOMPARE(merged->pixels().size(), size_t(2 * 2 * 4));
+        QCOMPARE(int(merged->pixels()[3]), 255); // no alpha plane read: opaque
+        // a file whose merged section is cut off cannot give it, and still reads as layers
+        QByteArray cut = file;
+        cut.chop(10);
+        QVERIFY(paintFromPsdLayers(cut, true) ? !paintFromPsdLayers(cut, true)->merged : true);
+        QVERIFY(!paintFromPsdMerged(cut));
     }
 
     void whatFugueLacksIsListed() {
