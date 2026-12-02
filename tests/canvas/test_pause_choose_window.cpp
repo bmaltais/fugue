@@ -152,14 +152,23 @@ struct RunApp {
         return {};
     }
     QString state(const QString &node) const { return role(node, NodeList::RunState).toString(); }
-    // A click on the check in the corner of strip cell `index`, as a person makes it: through the window.
-    bool clickCheck(int index) {
-        QQuickItem *check = item(app.window->contentItem(), QStringLiteral("stripCheck%1").arg(index));
-        if (!check || !check->isVisible())
+    // A click on the item named `name` at `where` (a fraction of its size), as a person makes it: through the window, on what it has
+    // drawn. A strip made or widened in the events just handled has its new cells on top of the first until the next frame (its Row
+    // places them in the polish before it), so a click before that frame lands on whichever cell is on top.
+    bool click(const QString &name, QPointF where = {0.5, 0.5}) {
+        bool swapped = false;
+        const auto connection = QObject::connect(app.window, &QQuickWindow::frameSwapped, app.window, [&swapped] { swapped = true; });
+        app.window->update();
+        const bool drawn = QTest::qWaitFor([&swapped] { return swapped; });
+        QObject::disconnect(connection);
+        QQuickItem *target = item(app.window->contentItem(), name);
+        if (!drawn || !target || !target->isVisible())
             return false;
-        QTest::mouseClick(app.window, Qt::LeftButton, {}, check->mapToScene(QPointF(check->width() / 2, check->height() / 2)).toPoint());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, target->mapToScene(QPointF(target->width() * where.x(), target->height() * where.y())).toPoint());
         return true;
     }
+    // A click on the check in the corner of strip cell `index`.
+    bool clickCheck(int index) { return click(QStringLiteral("stripCheck%1").arg(index)); }
     QStringList pickedOf(const QString &node) const {
         QStringList picked;
         const QVariantList items = role(node, NodeList::Items).toList();
@@ -232,9 +241,7 @@ private slots:
         QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"1"}));
         QVERIFY(r.clickCheck(3));
         QTRY_COMPARE(r.pickedOf("choose"), (QStringList{"1", "3"}));
-        QQuickItem *cell = item(r.app.window->contentItem(), "stripItem2");
-        QVERIFY(cell);
-        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, cell->mapToScene(QPointF(cell->width() / 4, cell->height() * 3 / 4)).toPoint());
+        QVERIFY(r.click("stripItem2", {0.25, 0.75}));
         QTRY_COMPARE(r.role("choose", NodeList::Item).toInt(), 2);
         QCOMPARE(r.pickedOf("choose"), (QStringList{"1", "3"}));
         QTRY_VERIFY(item(r.app.window->contentItem(), "continueButton"));
