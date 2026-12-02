@@ -513,7 +513,7 @@ public:
         for (const ProviderEntry &entry : std::as_const(m_providers)) {
             Candidate candidate;
             candidate.instance = entry.instance;
-            if (!entry.provider)
+            if (!entry.provider || !describes(entry.instance))
                 candidate.instance.enabled = false;
             if (candidate.instance.enabled)
                 candidate.remembered = rememberedPairedHelper(candidate.instance);
@@ -649,10 +649,15 @@ private:
 
     // --- providers ---
 
+    // Whether this check asks the instance at all (RunOptions::describeOnly).
+    bool describes(const ProviderInstance &instance) const {
+        return m_options.describeOnly.isEmpty() || m_options.describeOnly.contains(instance.name);
+    }
+
     void describeProviders() {
         for (int i = 0; i < m_providers.size(); ++i) {
             const ProviderEntry &entry = m_providers.at(i);
-            if (!entry.provider || !entry.instance.enabled)
+            if (!entry.provider || !entry.instance.enabled || !describes(entry.instance))
                 continue;
             // A run in one instance's lane (spec 9.2) never uses an ssh host, and asking one starts its session, so a second helper on a
             // host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.

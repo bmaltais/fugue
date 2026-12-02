@@ -330,8 +330,11 @@ Reply startRun(const Command &command, Context &context) {
     fetchMissing.notes = &hostNotes;
     Uses replacements;
     fetchMissing.replacements = &replacements;
-    CostEstimate estimate; // the check the consent needs is made here, so the figure costs nothing more (#403)
-    fetchMissing.cost = &estimate;
+    // The figure is only said in `run --json` (the text stays the run id, and `--wait` streams): it is asked for there alone, so a run that
+    // needs no check for consent makes none for it otherwise (#403).
+    CostEstimate estimate;
+    if (command.json && !command.has("wait"))
+        fetchMissing.cost = &estimate;
     fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records
     if (const Errors refused = remoteConsentProblems(*compilation, context, file, *allowRemote, fetchMissing); !refused.isEmpty())
         return Reply::failure(refused);

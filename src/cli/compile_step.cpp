@@ -2,6 +2,7 @@
 
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 
 #include <algorithm>
 #include <cstdio>
@@ -285,19 +286,27 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
                              const FetchMissing &fetchMissing) {
     const QList<ProviderInstance> instances = registeredInstances(context.registry);
     const bool offMachine = anyOffMachine(instances);
-    const auto checked = [&] {
+    const auto checked = [&](const QSet<QString> &only = {}) {
         const Process process(context);
         RunOptions options;
         options.workflow = QFileInfo(workflow).absoluteFilePath();
+        options.describeOnly = only;
         return checkGraph(graph, process.environment, options);
     };
     // A node a person placed on another computer (a pin, or the workflow's Run on) is checked too, as the window's run is (#405).
     if (!offMachine && !placedElsewhere(graph, instances)) {
-        // No consent is asked, but a module on this computer may still charge (it says so in its describe): the estimate is made all the same, and
-        // only when some instance could bill, so a run with nothing but this computer's own providers asks nothing more of them (#403).
-        if (fetchMissing.cost && std::any_of(instances.cbegin(), instances.cend(), mayBillPerJob)) {
-            const GraphCheck made = checked();
-            *fetchMissing.cost = estimateCost(graph, made, context.registry, made.described);
+        // No consent is asked, but a module on this computer may still charge (it says so in its describe): the estimate is made all the same,
+        // asking only the enabled instances that could bill (a stdio module is started to answer; an ssh host on the local network is never
+        // opened for a figure: that would start a second helper on its GPU), and only when the caller wants the figure (#403).
+        if (fetchMissing.cost) {
+            QSet<QString> billing;
+            for (const ProviderInstance &instance : instances)
+                if (instance.enabled && mayBillPerJob(instance))
+                    billing.insert(instance.name);
+            if (!billing.isEmpty()) {
+                const GraphCheck made = checked(billing);
+                *fetchMissing.cost = estimateCost(graph, made, context.registry, made.described);
+            }
         }
         return {};
     }

@@ -19,6 +19,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include <csignal>
@@ -780,6 +781,39 @@ private slots:
         const QString id = started.data().value("run").toString();
         QTRY_COMPARE_WITH_TIMEOUT(statusOf(id), QString("ok"), 90000);
         QCOMPARE(RunFolder::open(runsRoot(), id)->state().value("cost").toObject().value("usd").toDouble(), before.value("usd").toDouble());
+    }
+
+    // The check made only for the figure asks only the instances that may bill and are on: an ssh host on the local network is never opened for it
+    // (a session starts a second helper on its GPU). The ssh here is a stand-in that logs whoever starts a session and refuses it: the run's own worker
+    // may ask the host (a run does), the `fugue run` that works the figure out never does.
+    void theFigureNeverOpensASessionOnAnotherComputer() {
+        installToyModule(QString());
+        write(path("config/fugue/providers.json"),
+              "{\"providers\": [{\"name\": \"Cloud\", \"type\": \"io.example.toy\"}, {\"name\": \"spark\", \"type\": \"ssh\", \"address\": \"ssh://spark\"}]}");
+        write(path("fake-ssh.sh"),
+              "#!/bin/sh\n"
+              "if [ \"$1\" = \"-G\" ]; then printf 'user nobody\\nhostname 192.168.1.20\\n'; exit 0; fi\n"
+              "tr '\\0' ' ' < /proc/$PPID/cmdline >> \"$FAKE_SSH_LOG\"; echo >> \"$FAKE_SSH_LOG\"\n"
+              "echo 'ssh: no route to host' >&2; exit 255\n");
+        QFile(path("fake-ssh.sh")).setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        write(path("paid.fugue"),
+              "{\"fugue\": 1, \"graph\": {\"nodes\": {\"g\": {\"type\": \"fugue/generate-image\", \"version\": \"1.1.0\", \"inputs\": {\"prompt\": \"a dot\", \"width\": 64, \"height\": 64,"
+              " \"model\": {\"resource\": \"fugue/image-model\", \"name\": \"toy\"}}}, \"out\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"g.image\"}}}}}}");
+        qputenv("FUGUE_SSH", path("fake-ssh.sh").toUtf8());
+        qputenv("FAKE_SSH_LOG", path("ssh-sessions.log").toUtf8());
+        const auto restore = qScopeGuard([] {
+            qunsetenv("FUGUE_SSH");
+            qunsetenv("FAKE_SSH_LOG");
+        });
+        const Outcome started = fugue({"run", path("paid.fugue"), "--json"}, fugueBinary());
+        QVERIFY2(started.exitCode == 0, started.out.constData());
+        QCOMPARE(started.data().value("cost").toObject().value("usd").toDouble(), 0.02); // the figure is still made
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(started.data().value("run").toString()), QString("ok"), 90000);
+        workerHasEnded();
+        QFile log(path("ssh-sessions.log"));
+        const QList<QByteArray> callers = log.open(QIODevice::ReadOnly) ? log.readAll().split('\n') : QList<QByteArray>();
+        for (const QByteArray &caller : callers)
+            QVERIFY2(caller.isEmpty() || caller.contains("__worker"), ("a session was opened by " + caller).constData());
     }
 
     void validateWarnsWhenNoProviderCanServeANode() {

@@ -83,8 +83,8 @@ struct FetchMissing {
     Errors *notes = nullptr;
     std::function<void(const QMap<QString, QStringList> &names)> askToHash;
     // Out: what the run would cost on its paid services (#403), from the check remoteConsentProblems makes anyway, or, when none is needed (no
-    // service off this computer and no node placed elsewhere), from one made for it when an instance could bill (mayBillPerJob: a provider
-    // module that runs here and states a price). Left alone when neither (nothing to pay).
+    // service off this computer and no node placed elsewhere), from one made for it, asking only the enabled instances that could bill (mayBillPerJob: a provider
+    // module that runs here and states a price; never an ssh host), when the caller asks for the figure. Left alone when neither (nothing to pay).
     CostEstimate *cost = nullptr;
 };
 
