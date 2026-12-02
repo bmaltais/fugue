@@ -209,7 +209,8 @@ void RunQueue::refresh() {
             // What its paid jobs cost, as run.json recorded it (#403): the kind says how to word it (the panel's), the amount is the figure.
             const std::optional<CostRecord> cost = costFromJson(state.value("cost"));
             history.append(QVariantMap{{"costKind", cost ? cost->kind() : QString()},
-                                       {"costAmount", cost ? cost->amount() : QString()},{"run", id},
+                                       {"costAmount", cost ? cost->amount() : QString()},
+                                       {"run", id},
                                        {"name", nameOf(workflow)},
                                        {"label", identity.label},
                                        {"lead", identity.leadPath},

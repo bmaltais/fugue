@@ -203,16 +203,28 @@ private slots:
         }
     }
 
-    // A provider module is a service that may bill: with no price at all its nodes are unknown (never skipped, as free), and with a price for
-    // some of its models, the others are. This computer's own types stay out (above).
+    // A provider module off this machine is a service that may bill: with no price at all its nodes are unknown (never skipped, as free), and with a
+    // price for some of its models, the others are. One that runs here and states no price is free and not counted (test_run_cost has the record's
+    // side of it); one that runs here and states a price is. This computer's own types stay out (above).
     void aModuleThatGivesNoPriceMakesItsNodesUnknown() {
         Bench bench("acme-images");
+        bench.world.providers.last().instance.address = QStringLiteral("https://images.example.com/v1");
         bench.cloud->setDescription(imageDescription({"acme/model"}));
         const CostEstimate none = bench.cost(Bench::node("g", "acme/model", "'width': 1024, 'height': 1024"));
         QCOMPARE(none.nodes, 1);
         QCOMPARE(none.unknown, QStringList{"g"});
         QCOMPARE(none.line(), QStringLiteral("unknown: 1 node cannot be priced"));
         // One that has a price is priced.
+        bench.cloud->setDescription(pricedDescription());
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
+        // The same module here, with no price: free, nothing to pay and nothing unknown.
+        bench.world.providers.last().instance.address.clear();
+        bench.cloud->setDescription(imageDescription({"acme/model"}));
+        const CostEstimate free = bench.cost(Bench::node("g", "acme/model", "'width': 1024, 'height': 1024"));
+        QVERIFY(!free.hasEstimate());
+        QCOMPARE(free.nodes, 0);
+        QVERIFY(free.unknown.isEmpty());
+        // With a price it bills, here or not.
         bench.cloud->setDescription(pricedDescription());
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
     }

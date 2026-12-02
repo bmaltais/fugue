@@ -62,6 +62,12 @@ struct Finished {
                 return e.value("cost").toObject();
         return {};
     }
+    bool happened(const QString &event, const QString &node) const {
+        for (const QJsonObject &e : events)
+            if (e.value("event").toString() == event && e.value("node").toString() == node)
+                return true;
+        return false;
+    }
     bool has(const QString &event, const QString &node) const {
         for (const QJsonObject &e : events)
             if (e.value("event").toString() == event && e.value("node").toString() == node)
@@ -243,9 +249,13 @@ private slots:
         const QByteArray nodes = paid("g", kFlux, "'width': 1024, 'height': 1024");
         const Finished first = bench.runAsAsked(nodes);
         QCOMPARE(first.cost("node.done", "g").value("usd").toDouble(), 0.025);
+        QVERIFY(first.has("node.done", "g")); // the first run did record one: what is checked below is not an absent event's absent key
         const int jobs = bench.cloud->jobs().size();
         const Finished second = bench.runAsAsked(nodes);
+        QCOMPARE(second.outcome.status, RunStatus::Ok);
         QCOMPARE(bench.cloud->jobs().size(), jobs); // nothing was sent
+        QVERIFY2(second.happened("node.cached", "g"), "the second run served the node from the cache");
+        QVERIFY(!second.happened("node.done", "g"));
         QVERIFY(!second.has("node.cached", "g"));
         QVERIFY(second.cost("node.cached", "g").isEmpty());
         QVERIFY(!second.state.contains("cost"));
@@ -337,14 +347,88 @@ private slots:
         QCOMPARE(done.state.value("cost").toObject().value("tokens").toObject(), usage);
     }
 
-    // A node that bills nothing (this computer's own provider) records no cost at all, and so has no total.
-    void aLocalNodeRecordsNoCost() {
-        Bench2 bench(QStringLiteral("omarchy"));
-        const Finished done = bench.runAsAsked(paid("g", kFlux, "'width': 1024, 'height': 1024"));
-        QCOMPARE(done.outcome.status, RunStatus::Ok);
-        QVERIFY(!done.has("node.done", "g"));
-        QVERIFY(!done.state.contains("cost"));
-        QVERIFY(!done.events.last().contains("cost"));
+    // A node that bills nothing records no cost at all, and so has no total: this computer's own provider (whatever it says of itself, prices too),
+    // and a provider module that runs here and states no price (a free local module is not "cost unknown").
+    void aNodeThatBillsNothingRecordsNoCost() {
+        struct Row {
+            const char *type;
+            bool priced; // what its describe says of itself
+        };
+        for (const Row &row : {Row{"omarchy", true}, Row{"io.example.free", false}}) {
+            Bench2 bench(QString::fromLatin1(row.type));
+            if (!row.priced)
+                bench.cloud->setDescription(imageDescription({"free-model"}));
+            const Finished done = bench.runAsAsked(paid("g", row.priced ? kFlux : "free-model", "'width': 1024, 'height': 1024"));
+            QVERIFY2(done.outcome.status == RunStatus::Ok, row.type);
+            QVERIFY2(!bench.cloud->jobs().isEmpty(), row.type); // the job went out
+            QVERIFY2(done.happened("node.done", "g"), row.type);
+            QVERIFY2(!done.has("node.done", "g"), row.type);
+            QVERIFY2(!done.state.contains("cost"), row.type);
+            QVERIFY2(!done.events.last().contains("cost"), row.type);
+        }
+    }
+
+    // A provider module that runs here and states a price is paid, and one placed off this machine is paid with no price at all (unknown, never
+    // free): the rule is placement or a stated price, the same for the estimate before the run.
+    void aModuleIsPaidWhenItStatesAPriceOrRunsOffThisMachine() {
+        {
+            Bench2 bench("io.example.charging"); // here, with the shipped prices
+            const Finished done = bench.runAsAsked(paid("g", kFlux, "'width': 1024, 'height': 1024"));
+            QCOMPARE(done.cost("node.done", "g").value("usd").toDouble(), 0.025);
+            QCOMPARE(done.done().value("usd").toDouble(), 0.025);
+            QVERIFY(bench.cost(Bench::node("g", kFlux, "'width': 1024, 'height': 1024")).hasEstimate());
+        }
+        for (const bool here : {true, false}) {
+            Bench2 bench("io.example.mystery"); // no price at all
+            bench.cloud->setDescription(imageDescription({"mystery-model"}));
+            if (!here)
+                bench.world.providers.last().instance.address = QStringLiteral("https://cloud.example.com/v1");
+            const Finished done = bench.runAsAsked(paid("g", "mystery-model"));
+            QCOMPARE(done.outcome.status, RunStatus::Ok);
+            QCOMPARE(done.has("node.done", "g"), !here);
+            QCOMPARE(done.state.contains("cost"), !here);
+            if (!here) {
+                QVERIFY(done.cost("node.done", "g").value("unknown").toBool());
+                QVERIFY(done.done().value("unknown").toBool());
+            }
+            const CostEstimate estimate = bench.cost(Bench::node("g", "mystery-model"));
+            QCOMPARE(estimate.hasEstimate(), !here);
+            QCOMPARE(estimate.unknown, here ? QStringList{} : QStringList{"g"});
+        }
+    }
+
+    // A worker that dies with a paid job in flight leaves run.json as it was written last: the job was sent and has not ended, so it is counted as
+    // unknown, and what a run closed from outside copies to run.done (RunFolder::finish) says "at least", not a lower figure with no word of it.
+    void aJobInFlightIsUnknownInRunJsonUntilItEnds() {
+        Bench2 bench;
+        const QByteArray nodes = paid("g", kFlux, "'width': 1024, 'height': 1024") + paid("h", kFlux, "'width': 1024, 'height': 1024, 'steps': 2");
+        QByteArray text = nodes;
+        text.chop(1);
+        const RunFolder folder = bench.world.folder();
+        Run running(bench.world.graph("{" + text + "}"), folder, bench.world.environment(), Bench2::allowed());
+        running.start();
+        QString first;
+        QTRY_VERIFY((first = bench.cloud->jobs().value(0)) != QString());
+        // g goes first and h waits for its turn: let g come back, h goes out and stays in flight.
+        bench.cloud->finish(first, {{"result.txt", "x"}}, QJsonObject{{"width", 1024}, {"height", 1024}});
+        QTRY_COMPARE(bench.cloud->jobs().size(), 2);
+        QJsonObject cost;
+        QTRY_VERIFY((cost = folder.state().value("cost").toObject()).value("usd").toDouble() > 0); // g's, which ended
+        QCOMPARE(cost.value("usd").toDouble(), 0.025);
+        QVERIFY(cost.value("at_least").toBool()); // h's job went out and has not ended: counted unknown, so the total is a floor
+        QVERIFY(!cost.value("unknown").toBool());
+        QJsonObject open; // the node whose job is in flight is the one that is running
+        const QJsonObject states = folder.state().value("nodes").toObject();
+        for (const char *id : {"g", "h"})
+            if (states.value(id).toObject().value("state").toString() == QLatin1String("running"))
+                open = states.value(id).toObject().value("cost").toObject();
+        QVERIFY(open.value("unknown").toBool());
+        // Closed from outside, as endDeadRuns does: the total is copied as run.json has it.
+        folder.finish(RunStatus::Failed, {}, QDateTime::currentDateTimeUtc());
+        const QJsonObject copied = folder.events().last().value("cost").toObject();
+        QCOMPARE(copied, cost);
+        running.cancel();
+        QTRY_VERIFY(running.isFinished());
     }
 
     // A model the price tables do not know is unknown, never free; its run total says "unknown".
@@ -367,6 +451,16 @@ private slots:
         QCOMPARE(record(0.04239, false, false, false).amount(), QStringLiteral("$0.0424")); // up: never below the bill
         QCOMPARE(record(0.04239, false, true, false).line(), QStringLiteral("at least $0.0423")); // down: never above
         QCOMPARE(record(0, false, true, true).line(), QStringLiteral("unknown"));
+        // A job the vendor does not bill beside one nobody can price: nothing priced is above zero, so "cost unknown", never "at least $0".
+        CostRecord mixed = CostRecord::free();
+        mixed.add(CostRecord::unknownJob());
+        QCOMPARE(mixed.line(), QStringLiteral("unknown"));
+        QCOMPARE(mixed.kind(), QStringLiteral("unknown"));
+        QVERIFY(mixed.toJson().value("unknown").toBool());
+        // With a priced job above zero it is a floor.
+        mixed.add(*costFromJson(QJsonObject{{"usd", 0.0423}}));
+        QCOMPARE(mixed.line(), QStringLiteral("at least $0.0423"));
+        QVERIFY(!mixed.toJson().value("unknown").toBool());
         QCOMPARE(record(0.0423, true, true, false).kind(), QStringLiteral("at_least"));
         QVERIFY(!costFromJson(QJsonObject{}));
     }

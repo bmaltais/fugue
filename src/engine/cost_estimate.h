@@ -41,9 +41,12 @@ struct GraphCheck;
 struct ProviderInstance;
 class Registry;
 
-// A service that bills for its models: a provider on the internet, or a provider module (which may be one). This computer's own models
-// (omarchy, and a host paired with it), a model server at an address, the Fugue helper, an ssh host and RunPod (its own cost row stays) are not.
-bool billsPerJob(const ProviderInstance &instance);
+// A service that bills for its models (the one test of the estimate and of the record): an instance that runs off this machine (placementOf: a
+// provider on the internet, a module at an address out there), or one whose describe states a price (a module that runs here and charges, or
+// gave a price that was refused: it bills, and its node is unknown). A module that runs here and states no price is free. This computer's own
+// models (omarchy, and a host paired with it), a model server at an address, the Fugue helper, an ssh host and RunPod (its own cost row stays)
+// are never in it. `description` is what the instance said of itself; null when it did not answer.
+bool billsPerJob(const ProviderInstance &instance, const Description *description);
 
 // What one job cost, once it came back (#403, the record; the estimate before a run is the same sum made from what the check knows): the price
 // applied to what the provider says it used, `used` of the job's result (spec 8.1): the size of the picture it made (`width`, `height`; none: the

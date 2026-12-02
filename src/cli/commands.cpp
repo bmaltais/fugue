@@ -356,7 +356,7 @@ Reply runsResult(const Command &command, Context &context) {
     QJsonArray errors;
     for (const QJsonObject &event : events) {
         const QString kind = event.value("event").toString();
-        if (kind == "node.done" && event.value("cost").isObject()) // every node's, not only the sinks': the run's total is the sum of them
+        if ((kind == "node.done" || kind == "node.error") && event.value("cost").isObject()) // every node's, not only the sinks' and not only those that ended well: the run's total is the sum of them
             nodeCosts.insert(event.value("node").toString(), event.value("cost"));
         if (kind == "node.done" || kind == "node.cached") {
             if (!filter || isWanted(event.value("node").toString())) {

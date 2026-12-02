@@ -176,7 +176,11 @@ private slots:
         QCOMPARE(row(2).value("costAmount").toString(), QStringLiteral("$0.0423")); // down: a floor is never above
         QCOMPARE(row(1).value("costKind").toString(), QStringLiteral("unknown"));
         QVERIFY(row(1).value("costAmount").toString().isEmpty()); // never "$0"
+        // The run that recorded none says nothing of it: its row is there (the newest, with the key the others have), and the key is empty.
+        QCOMPARE(row(0).value("run").toString(), QStringLiteral("20261121-120004-000-aaaa"));
+        QVERIFY(row(0).contains("costKind") && row(0).contains("costAmount"));
         QVERIFY(row(0).value("costKind").toString().isEmpty());
+        QVERIFY(row(0).value("costAmount").toString().isEmpty());
     }
 
     void theHistoryIsTheLastEightEndedRunsNewestFirstAndOnlyWhileWatching() {

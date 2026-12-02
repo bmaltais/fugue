@@ -213,6 +213,7 @@ struct NodeRun {
     // kernel says it will make (so the nodes after it can be sent too), and the seeds drawn for the early request, which the real one reuses.
     std::optional<Link> link;
     CostRecord cost;           // what its paid jobs cost (#403): every item's, and the jobs that failed; not reset when the node is prepared again, a job that was billed stays
+    bool costOpen = false;     // a job was sent and has not been recorded yet: run.json counts it as unknown until it is, so a run closed from outside says "at least"
     double jobSeconds = 0;     // the sum of its jobs' own times on the worker (`stats.seconds`), when every job gave one (#603)
     bool jobSecondsMissing = false; // a job of it gave none (an older helper, or another kind of provider)
     bool sentEarly = false; // its job was sent before the node's own start and not dropped: its time from that start is not the job's (#603)
@@ -608,8 +609,9 @@ private:
                     QJsonObject entry{{"key", item.key}, {"state", running ? QStringLiteral("running") : itemStateName(item.state)}};
                     if (item.seed)
                         entry.insert("seed", double(*item.seed));
-                    if (item.cost.any())
-                        entry.insert("cost", item.cost.toJson());
+                    const CostRecord itemCost = costShown(n, item.cost, i == n.cursor);
+                    if (itemCost.any())
+                        entry.insert("cost", itemCost.toJson());
                     QJsonObject from;
                     for (auto it = item.from.begin(); it != item.from.end(); ++it)
                         from.insert(it.key(), it.value());
@@ -629,9 +631,10 @@ private:
                 node.insert("held", n.held);
             if (n.state == NodeState::Error)
                 node.insert("error", n.error.toJson());
-            if (n.cost.any()) {
-                node.insert("cost", n.cost.toJson());
-                total.add(n.cost);
+            const CostRecord cost = costShown(n, n.cost, true);
+            if (cost.any()) {
+                node.insert("cost", cost.toJson());
+                total.add(cost);
             }
             nodes.insert(path, node);
         }
@@ -3317,6 +3320,7 @@ private:
         if (!job)
             return failed(n, job.error());
         n.job = job.value();
+        n.costOpen = true;
         if (n.mapped && n.cursor >= 0)
             n.items[n.cursor].job = n.job;
         const QString id = jobId(n.instance, n.job);
@@ -3385,10 +3389,28 @@ private:
         });
     }
 
-    // A paid job's cost goes to its node and, for a mapped node, to the item in flight (#403). Nothing for a node that bills nothing here:
-    // this computer's own models, a host, the helper, RunPod. Never called for a cache hit: no job went out.
+    // Whether the node's provider bills for its jobs (billsPerJob, the estimate's test): this computer's own models, a host, the helper, RunPod and a
+    // module that runs here and states no price bill nothing.
+    bool bills(const NodeRun &n) const {
+        if (n.instance < 0)
+            return false;
+        const Result<Description> &said = m_candidates.at(n.instance).description;
+        return billsPerJob(m_providers.at(n.instance).instance, said.ok() ? &said.value() : nullptr);
+    }
+
+    // `cost` as run.json says it: a job sent and not recorded yet (`open`) counts as unknown, so a run whose worker dies with a paid job in flight,
+    // closed from outside (RunFolder::finish copies run.json's total), says "at least", never too little with no word of it.
+    CostRecord costShown(const NodeRun &n, CostRecord cost, bool open) const {
+        if (open && n.costOpen && bills(n))
+            cost.add(CostRecord::unknownJob());
+        return cost;
+    }
+
+    // A paid job's cost goes to its node and, for a mapped node, to the item in flight (#403). Nothing for a node that bills nothing here.
+    // Never called for a cache hit: no job went out.
     void recordCost(NodeRun &n, const CostRecord &cost) {
-        if (n.instance < 0 || !billsPerJob(m_providers.at(n.instance).instance))
+        n.costOpen = false;
+        if (!bills(n))
             return;
         n.cost.add(cost);
         if (n.mapped && n.cursor >= 0 && n.cursor < n.items.size())

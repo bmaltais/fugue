@@ -12,6 +12,7 @@
 #include "engine/picture_fit.h"
 #include "engine/provider.h"
 #include "engine/registry.h"
+#include "engine/remote_consent.h"
 #include "engine/run_times.h"
 #include "engine/scheduler.h"
 
@@ -300,9 +301,19 @@ ItemCost costOfItem(const Price &price, const Made &made, const std::optional<in
 
 } // namespace
 
-bool billsPerJob(const ProviderInstance &instance) {
+static bool statesAPrice(const Description &description) {
+    for (const CapabilityOffer &offer : description.capabilities)
+        for (const OfferedModel &model : offer.models)
+            if (model.price || !model.priceRefused.isEmpty())
+                return true;
+    return false;
+}
+
+bool billsPerJob(const ProviderInstance &instance, const Description *description) {
     static const QStringList own{QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh"), QStringLiteral("runpod")};
-    return !own.contains(instance.type);
+    if (own.contains(instance.type))
+        return false;
+    return placementOf(instance) == Placement::OffMachine || (description && statesAPrice(*description));
 }
 
 QString roughAmount(NanoUsd nano, bool up) {
@@ -361,14 +372,14 @@ CostEstimate estimateCost(const CompiledGraph &graph, const GraphCheck &check, c
         for (const ProviderEntry &entry : registry.providers())
             if (entry.instance.name == route->instance)
                 instance = &entry.instance;
-        if (!instance || !billsPerJob(*instance))
+        const auto place = described.constFind(route->instance);
+        if (!instance || !billsPerJob(*instance, place == described.cend() ? nullptr : &*place))
             continue; // this computer, a host, a helper, RunPod
         if (state == NodeState::Cached) {
             ++estimate.cached;
             continue;
         }
         ++estimate.nodes;
-        const auto place = described.constFind(route->instance);
         const CompiledNode &node = graph.nodes.value(path);
         const NodeType *type = registry.nodeType(node.type);
         const OfferedModel *model = !type || place == described.cend() || route->model.isEmpty() ? nullptr : findModel(*place, type->capabilities.toArray(), route->model);

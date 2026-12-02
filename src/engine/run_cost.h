@@ -6,7 +6,7 @@
 // saying so:
 //   - `at_least` when a job's cost is not known (a job that failed or was cancelled after it was sent, unless the vendor says it is free; a price
 //     with no figure for what was used), or the vendor bills what the price does not count (an input picture, Gemini's prompt tokens);
-//   - `unknown` when no job could be priced: `usd` is then no figure;
+//   - `unknown` when nothing priced is above zero and a job could not be priced: `usd` is then no figure;
 //   - `approximate` when a price used is not confirmed on the vendor's page ("about").
 // A job that is cached costs nothing and is not recorded at all: a node that did not run has no cost.
 
@@ -39,7 +39,8 @@ struct CostRecord {
     // Something to say: a paid job went out.
     bool any() const { return priced + unpriced > 0; }
     bool atLeast() const { return unpriced > 0 || floor; }
-    bool unknown() const { return priced == 0 && unpriced > 0; }
+    // Nothing priced is above zero and something is unknown: a free job (the vendor does not bill it) beside one nobody can price is still "cost unknown", never "at least $0".
+    bool unknown() const { return nano == 0 && unpriced > 0; }
 
     void add(const CostRecord &other);
 
