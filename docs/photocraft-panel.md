@@ -25,7 +25,16 @@ Found each time it is run, so installing it while the window is open is enough:
 
 1. the environment variable `FUGUE_PHOTOCRAFT` (a run's own choice beats a kept one),
 2. the setting `photocraft_companion` of `settings.json` (a `preferences` key),
-3. `fugue-photocraft` on `PATH`.
+3. `fugue-photocraft` on `PATH`,
+4. **the companion Fugue ships**, so nothing needs installing by hand: the package `fugue_photocraft` of
+   [bmaltais/fugue-photocraft](https://github.com/bmaltais/fugue-photocraft) (the `photocraft` submodule, pinned by each release; Python standard library only, Apache-2.0)
+   is installed to `share/fugue/photocraft/fugue_photocraft/` with its `LICENSE` and `NOTICE` beside it (`/usr/share` for a package, inside the AppImage; a build
+   folder links the submodule's `src` as `photocraft/src`, as it links `templates`). It is found beside the running binary as the bundled templates are
+   (`bundledCompanionFolder()`) and run by `python3` of `PATH` as `python3 -I -m fugue_photocraft` (the folder is put on the module path from inside, because
+   `-I` ignores `PYTHONPATH`; no launcher is installed, Fugue starts it itself).
+   It needs **Python 3.10 or newer**. When `python3` is missing, does not run or is older, the window says so in one plain line (`The PhotoCraft companion needs
+   Python 3.10 or newer, and python3 here is 3.9.`) and, under it, what to do. The version is asked once for each `python3` file as it was last changed.
+   Any companion of 1 to 3 beats it, so an installed or newer one is always used.
 
 Both are a **command line**, split into words as a shell would (quotes, no expansion): `uv run --directory ~/github/fugue-photocraft fugue-photocraft`
 works as well as a path. Only the first word is looked up (a leading `~/` is the home folder). A choice of 1 or 2 that names a program that is not there is said as it is
@@ -42,7 +51,7 @@ Top to bottom:
 
 1. **The status line.** `PhotoCraft 0.23.1 · nook.jpg · selection 200 × 330`, or `· nothing selected`, or `· no picture open` (the picture's name is shown in isolation marks so it stays in place in a right-to-left sentence). When PhotoCraft is not running with Fugue,
    or the companion is missing, a notice says so, and a **Start PhotoCraft** button runs `launch`. The notice's words come from the companion's stable `code`, worded by this window
-   (`not_launched`, `not_answering`, `unsupported_version`, `refused`); the companion's `reason` is a second line only for `refused` and `unsupported_version`. A code this version does not know, or none (an older companion), shows the `reason` as it is.
+   (`not_launched`, `not_answering`, `unsupported_version`, `refused`, `agent_link_off`: PhotoCraft runs but does not let agents in, `PhotoCraft does not let Fugue in yet.`); the companion's `reason` is a second line only for `refused`, `unsupported_version` and `agent_link_off` (it carries the menu path that lets agents in). A code this version does not know, or none (an older companion), shows the `reason` as it is.
 2. **The action picker.** One press chooses what to do: **Generative fill**, **Remove**, **Expand**, **Upscale**, **Remove background**, as the companion's list offers them. It is the Settings window's own choice control (`settings/Choices.qml`: four short texts or fewer a segmented chooser, five or more raised chips that wrap), so every action is in sight and a switch is one press (a menu would be two) and the strip stays as it is (five names are one or two rows of chips). A companion that offers one action shows no picker. The chosen action is kept across opens (`photocraft.json` in the state folder). When the list cannot be read, or has no action Fugue has words for, a notice says so with **Try again**, and there is no form.
 3. **The models.** Whether the models of the chosen action are here, from the same question the Canvas task bar asks for its Fugue action (`CanvasActions`, `readinessOfAction`): `The models for Generative fill are here.`, or
    `Generative fill needs 3 models, 8.9 GB. License: Apache-2.0.` (`License not stated.` when no catalog says; the sentence is `CanvasActions::downloadLicense`, which the task bar shows too) with **Get ready**, which is the task bar's own **Download** (`CanvasActions::download`, through the window's download line: the same files, the same

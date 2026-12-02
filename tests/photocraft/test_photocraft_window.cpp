@@ -141,6 +141,7 @@ private slots:
         PhotoCraftPanel panel; // before the app: it outlives the window
         panel.setPollInterval(40);
         panel.setSearchPaths({emptyBin.path()});
+        panel.setBundledFolder({}); // none shipped here: the notice is that of no companion at all
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
         ModelsReadiness models;
         models.kind = ModelsReadiness::Kind::Ready;

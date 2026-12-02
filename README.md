@@ -108,7 +108,8 @@ In the app, **Help > Documentation** opens this page and **Help > Keyboard short
 
 ## Build from source
 
-The bundled templates are a submodule ([fugue-workflows](https://github.com/bmaltais/fugue-workflows)): clone with
+The bundled templates ([fugue-workflows](https://github.com/bmaltais/fugue-workflows)) and the PhotoCraft companion
+([fugue-photocraft](https://github.com/bmaltais/fugue-photocraft)) are submodules: clone with
 `--recurse-submodules`, or run `git submodule update --init` once.
 
 ```sh

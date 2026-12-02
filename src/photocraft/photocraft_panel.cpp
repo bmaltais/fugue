@@ -197,6 +197,8 @@ QString PhotoCraftPanel::statusLine() const {
             return tr("This version of PhotoCraft is not supported.");
         if (status.code == QLatin1String("refused"))
             return tr("PhotoCraft refused the request.");
+        if (status.code == QLatin1String("agent_link_off"))
+            return tr("PhotoCraft does not let Fugue in yet.");
         return status.reason.isEmpty() ? tr("PhotoCraft is not running with Fugue.") : status.reason;
     case Phase::Starting:
         return tr("Starting PhotoCraft…");
@@ -224,10 +226,11 @@ bool PhotoCraftPanel::statusIsProblem() const {
 QString PhotoCraftPanel::statusHint() const {
     if (m_state.phase == Phase::NotRunning && m_state.launchError.isEmpty()) {
         // The companion's own reason says more only for a PhotoCraft that is there but unusable in a way the window cannot word: a version it
-        // does not support (which one), a refusal (what it said). The rest is worded by the code alone (and an unknown code shows the reason as
-        // the status line itself).
+        // does not support (which one), a refusal (what it said), a PhotoCraft that keeps agents out (the menu path that lets them in). The rest is
+        // worded by the code alone (and an unknown code shows the reason as the status line itself).
         const StatusReply &status = m_state.status;
-        const bool says = status.code == QLatin1String("refused") || status.code == QLatin1String("unsupported_version");
+        const bool says = status.code == QLatin1String("refused") || status.code == QLatin1String("unsupported_version")
+                          || status.code == QLatin1String("agent_link_off");
         return says ? status.reason : QString();
     }
     if (m_state.phase != Phase::Unavailable || m_lookup.found())
@@ -239,6 +242,9 @@ QString PhotoCraftPanel::hintToInstall(const Lookup &lookup) const {
     switch (lookup.source) {
     case Source::Path:
         return tr("Install fugue-photocraft (github.com/bmaltais/fugue-photocraft) and put it on your PATH, or name its command in %1 (settings.json) or in %2.")
+            .arg(QLatin1String(kSettingKey), QLatin1String(kEnvironmentVariable));
+    case Source::Bundled:
+        return tr("Install Python 3.10 or newer so that python3 on your PATH is it, or install fugue-photocraft (github.com/bmaltais/fugue-photocraft) and name its command in %1 (settings.json) or in %2.")
             .arg(QLatin1String(kSettingKey), QLatin1String(kEnvironmentVariable));
     case Source::Environment:
         return tr("Name a program that exists in the environment variable %1, or take it away to look for fugue-photocraft on your PATH.")
@@ -254,6 +260,10 @@ QString PhotoCraftPanel::whyNotFound(const Lookup &lookup) const {
     switch (lookup.source) {
     case Source::Path:
         return tr("The PhotoCraft companion is not installed.");
+    case Source::Bundled:
+        return lookup.problem == Problem::OldPython
+                   ? tr("The PhotoCraft companion needs Python 3.10 or newer, and python3 here is %1.").arg(lookup.pythonVersion)
+                   : tr("The PhotoCraft companion needs Python 3.10 or newer, and python3 was not found.");
     case Source::Environment:
         return tr("%1 names “%2”, which is not there.").arg(QLatin1String(kEnvironmentVariable), lookup.program);
     case Source::Setting:
@@ -484,7 +494,8 @@ void PhotoCraftPanel::dropProcess(QProcess *&process) {
 }
 
 bool PhotoCraftPanel::askFor() {
-    m_lookup = findCompanion(qEnvironmentVariable(kEnvironmentVariable), m_setting ? m_setting() : QString(), m_searchPaths);
+    m_lookup = findCompanion(qEnvironmentVariable(kEnvironmentVariable), m_setting ? m_setting() : QString(), m_searchPaths,
+                           m_bundledFolder ? *m_bundledFolder : bundledCompanionFolder());
     if (m_lookup.found())
         return true;
     dispatch(Event::ofText(Ev::NoCompanion, whyNotFound(m_lookup)));
