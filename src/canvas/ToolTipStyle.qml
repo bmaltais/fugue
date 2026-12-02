@@ -12,11 +12,13 @@ import Fugue
 Item {
     id: tipStyle
     required property CanvasLook look // App.theme.look
-    // The window's width: the tooltip never exceeds it.
+    // The width of the window that made this: the tooltip never exceeds it. The one popup of the engine is shown by whichever of the
+    // application's windows holds the control, and then its width counts (Settings can be narrower than the main window, #748).
     required property real windowWidth
+    readonly property real shownWidth: tip.parent && tip.parent.Window.width > 0 ? tip.parent.Window.width : windowWidth
 
     readonly property int maxUnits: 80
-    readonly property real maxWidth: Math.min(maxUnits * look.unit, windowWidth - 2 * tip.margins)
+    readonly property real maxWidth: Math.min(maxUnits * look.unit, shownWidth - 2 * tip.margins)
     // The gap between the control and its tooltip.
     readonly property real gap: look.unit
 

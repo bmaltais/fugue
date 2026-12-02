@@ -309,7 +309,7 @@ Item {
     Connections {
         target: App.settings ? App.settings.modelSetup : null
         function onChanged() {
-            if (App.settings.modelSetup.open && !root.modelSetupSheet)
+            if (App.settings.modelSetup.open && App.settings.modelSetup.where === "" && !root.modelSetupSheet)
                 root.modelSetupSheet = modelSetupComponent.createObject(root)
         }
     }

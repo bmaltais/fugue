@@ -18,6 +18,8 @@ void QmlApp::copyText(const QString &text) const {
         clipboard->setText(text);
 }
 
+bool QmlApp::modalPopupOpen(QQuickWindow *window) const { return ModalGuard::modalPopupOpen(window); }
+
 void exposeToQml(QQmlEngine &engine, const AppObjects &given) {
     AppObjects objects = given;
     if (!objects.windowView)

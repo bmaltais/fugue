@@ -203,6 +203,8 @@ signals:
     void shortcutsToggleRequested();
     // Quit was asked while there is unsaved work: the window asks first, then calls quitNow().
     void quitConfirmationRequested();
+    // The program is ending (quitNow): a window that keeps something it was told a moment ago saves it now (Settings' size, #748).
+    void quitting();
     // Close was asked with a workflow open: the window (or the workflows panel) closes it.
     void closeWorkflowRequested();
     // A command whose work is the window's (open the menu bar, a context menu, About): the

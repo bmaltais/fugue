@@ -151,9 +151,16 @@ bool ModelSetup::maybeOffer() {
 // Read once when the sheet opens (settings.json is read from disk by currentSettings()); asked often while it is open.
 QString ModelSetup::ownRoot() const { return m_open ? m_ownRoot : ModelLibrary::roots(currentSettings()).value(0); }
 
-void ModelSetup::show(bool firstRun) {
-    if (m_open)
+void ModelSetup::show(bool firstRun, const QString &where) {
+    if (m_open) {
+        // Asked from the other window: the sheet moves there as it is (what it found stays), so the ask is never dead (#748).
+        if (where != m_where) {
+            m_where = where;
+            emit changed();
+        }
         return;
+    }
+    m_where = where;
     m_generation++;
     *m_cancel = true;
     m_cancel = std::make_shared<std::atomic<bool>>(false);

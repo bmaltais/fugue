@@ -244,7 +244,17 @@ struct App {
             return false;
         canvas = item(window->contentItem(), "canvas");
         world = item(window->contentItem(), "world");
+        if (qEnvironmentVariable("FUGUE_SHOT_RTL") == "1") // the pictures of every window test, right to left (the translator sets the language's direction)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         return (canvas && world) || windowUrl != QUrl("qrc:/Main.qml");
+    }
+
+    // The Settings window (#748): a window of its own that Main.qml makes the first time it is asked for; null before that.
+    QQuickWindow *settingsWindow() const {
+        for (QWindow *candidate : QGuiApplication::allWindows())
+            if (candidate->objectName() == QLatin1String("settingsWindow"))
+                return qobject_cast<QQuickWindow *>(candidate);
+        return nullptr;
     }
 
     qreal zoom() const { return world->scale(); }

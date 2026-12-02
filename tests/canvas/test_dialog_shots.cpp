@@ -82,10 +82,12 @@ class TestDialogShots : public QObject {
     QTemporaryDir files;
     QString out, tag;
 
-    QObject *named(App &app, const char *name) const { return app.window->findChild<QObject *>(name); }
+    // The window the pictures are of: the main window, or Settings' (a window of its own, #748) while a test sets it.
+    QQuickWindow *looked = nullptr;
+    QObject *named(App &app, const char *name) const { return (looked ? looked : app.window)->findChild<QObject *>(name); }
     void save(App &app, const QString &what) {
         QTest::qWait(350);
-        QVERIFY(test_support::grab(app.window).save(QStringLiteral("%1/%2-%3.png").arg(out, what, tag)));
+        QVERIFY(test_support::grab(looked ? looked : app.window).save(QStringLiteral("%1/%2-%3.png").arg(out, what, tag)));
     }
     // Opens a popup by its name (with `props` set first), saves it, closes it.
     // `overlay`: the popup's host is hidden here (the task bar without its actions), so it opens over the window instead.
@@ -107,7 +109,7 @@ class TestDialogShots : public QObject {
         QObject *panel = named(app, "settingsPanel");
         panel->setProperty("page", page);
         QQuickItem *ask = nullptr;
-        QTRY_VERIFY((ask = app.window->findChild<QQuickItem *>(name)));
+        QTRY_VERIFY((ask = looked->findChild<QQuickItem *>(name)));
         ask->setVisible(true);
         save(app, file);
         ask->setVisible(false);
@@ -324,13 +326,14 @@ private slots:
 
         // Settings: the providers' remove question, the packs' and the cache's inline questions.
         QVERIFY(app.commands.trigger("app.settings"));
-        QTRY_VERIFY(named(app, "settingsPanel")->property("opened").toBool());
+        QTRY_VERIFY((looked = app.settingsWindow()) && looked->isExposed());
         named(app, "settingsPanel")->setProperty("page", "providers");
         popup(app, "providerRemoveAsk", "provider-remove");
         inlineQuestion(app, "packs", "packQuestion", "packs-question");
         inlineQuestion(app, "cache", "cacheQuestion", "cache-question");
-        QVERIFY(QMetaObject::invokeMethod(named(app, "settingsPanel"), "close"));
-        QTRY_VERIFY(!named(app, "settingsPanel")->property("visible").toBool());
+        looked->close();
+        QTRY_VERIFY(!looked->isVisible());
+        looked = nullptr;
 
         // The App builder on a workflow that has an app (Edit app: Remove app shows), in a tab of its own.
         app.workflows.openText(QString::fromUtf8(withApp(png(files.filePath("a.png")))));

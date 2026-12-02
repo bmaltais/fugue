@@ -100,8 +100,9 @@ class TestQuestionDialogs : public QObject {
         }
 
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(opened(app, "settingsPanel"));
-        shot(app, "question-reference-settings-" + tag);
+        QTRY_VERIFY(app.settingsWindow() && app.settingsWindow()->isExposed()); // a window of its own (#748)
+        QTest::qWait(300);
+        QVERIFY(test_support::grab(app.settingsWindow()).save(QString::fromLocal8Bit(qgetenv("FUGUE_SHOT_DIR")) + "/question-reference-settings-" + tag + ".png"));
     }
 
 private slots:

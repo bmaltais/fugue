@@ -126,10 +126,9 @@ ColumnLayout {
             addRow.focusHeader()
     }
 
-    Shortcut { // checked against the command registry: Ctrl+F is unused there
-        sequence: "Ctrl+F"
-        enabled: page.visible
-        onActivated: search.focusField()
+    Connections { // Ctrl+F, taken by the window (SettingsWindow.qml); unused in the command registry
+        target: page.host
+        function onFindRequested() { if (page.visible) search.focusField() }
     }
 
     Text {
@@ -325,7 +324,7 @@ ColumnLayout {
                         look: page.look
                         visible: row.modelData.enabled && !row.modelData.trusted
                         enabled: !page.model.busy
-                        activeFocusOnTab: enabled && row.tabStop
+                        activeFocusOnTab: (enabled && row.tabStop) || activeFocus // Qt refuses to switch it off for the item that has the focus
                         text: qsTr("Trust…")
                         Accessible.name: qsTr("Trust %1").arg(row.label)
                         onTapped: { page.noteFocus(); page.model.trust(row.modelData.folder) }

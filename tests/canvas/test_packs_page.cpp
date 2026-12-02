@@ -39,6 +39,8 @@ QQuickItem *visibleItem(QQuickItem *from, const QString &name) {
 }
 
 QQuickItem *find(QQuickWindow *window, const QString &name) {
+    if (!window)
+        return nullptr;
     QQuickItem *root = window->contentItem();
     while (root->parentItem())
         root = root->parentItem();
@@ -49,15 +51,15 @@ QPoint centerOf(QQuickItem *item) { return item->mapToScene(QPointF(item->width(
 
 QString textOf(QQuickItem *item) { return item->property("text").toString(); }
 
+// Settings is a window of its own (#748): the one the app made, once it was asked for.
 bool panelOpen(QQuickWindow *window) {
-    QObject *panel = window->findChild<QObject *>("settingsPanel");
-    return panel && panel->property("opened").toBool();
+    return window && window->isVisible() && window->isExposed();
 }
 
 #define NEED(name)                                                                                                     \
     [&] {                                                                                                              \
         QQuickItem *found = nullptr;                                                                                   \
-        [&] { QTRY_VERIFY2((found = find(app.window, name)), qPrintable(QStringLiteral("no %1").arg(name))); }();      \
+        [&] { QTRY_VERIFY2((found = find(app.settingsWindow(), name)), qPrintable(QStringLiteral("no %1").arg(name))); }();      \
         return found;                                                                                                  \
     }()
 
@@ -71,7 +73,7 @@ void click(App &app, QQuickItem *item) {
     int still = 0;
     for (int i = 0; still < 5 && i < 500; ++i) {
         QTest::qWait(10);
-        QQuickItem *now = find(app.window, name);
+        QQuickItem *now = find(app.settingsWindow(), name);
         if (!now) {
             still = 0; // gone for now: wait for the rebuilt row
             continue;
@@ -81,7 +83,7 @@ void click(App &app, QQuickItem *item) {
         at = here;
     }
     QVERIFY2(still >= 3, qPrintable(QStringLiteral("%1 never settled").arg(name)));
-    QTest::mouseClick(app.window, Qt::LeftButton, {}, at);
+    QTest::mouseClick(app.settingsWindow(), Qt::LeftButton, {}, at);
 }
 
 // Clicks the header of the disclosure row `row` once it has stayed put for a few frames; looked up again by name each frame (the
@@ -91,7 +93,7 @@ void clickHeader(App &app, const QString &row) {
     int still = 0;
     for (int i = 0; still < 5 && i < 500; ++i) {
         QTest::qWait(10);
-        QQuickItem *item = find(app.window, row);
+        QQuickItem *item = find(app.settingsWindow(), row);
         if (!item) {
             still = 0;
             continue;
@@ -101,7 +103,7 @@ void clickHeader(App &app, const QString &row) {
         at = here;
     }
     QVERIFY2(still >= 3, qPrintable(QStringLiteral("%1 never settled").arg(row)));
-    QTest::mouseClick(app.window, Qt::LeftButton, {}, at);
+    QTest::mouseClick(app.settingsWindow(), Qt::LeftButton, {}, at);
 }
 
 // True once the disclosure row `name` is open and its body has finished growing (a click on its controls before that lands on the clip).
@@ -113,21 +115,21 @@ bool openAndGrown(QQuickWindow *window, const QString &name) {
 
 // Opens the row named `row` (a KitDisclosureRow) unless `part`, something in its body, shows: a closed row's body is not visible.
 void openFor(App &app, const QString &row, const QString &part) {
-    if (find(app.window, part))
+    if (find(app.settingsWindow(), part))
         return;
     clickHeader(app, row);
-    QTRY_VERIFY_WITH_TIMEOUT(find(app.window, part), 20000);
-    QTRY_VERIFY_WITH_TIMEOUT(openAndGrown(app.window, row), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), part), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(openAndGrown(app.settingsWindow(), row), 20000);
 }
 
 // Types `text` into a field of the panel and presses Enter.
 void type(App &app, QQuickItem *field, const QString &text) {
     click(app, field);
-    QTest::keySequence(app.window, QKeySequence::SelectAll);
-    QTest::keyClick(app.window, Qt::Key_Backspace);
+    QTest::keySequence(app.settingsWindow(), QKeySequence::SelectAll);
+    QTest::keyClick(app.settingsWindow(), Qt::Key_Backspace);
     for (const QChar c : text)
-        QTest::keyClick(app.window, c.toLatin1());
-    QTest::keyClick(app.window, Qt::Key_Return);
+        QTest::keyClick(app.settingsWindow(), c.toLatin1());
+    QTest::keyClick(app.settingsWindow(), Qt::Key_Return);
 }
 
 } // namespace
@@ -163,23 +165,29 @@ private slots:
         qputenv("XDG_STATE_HOME", m_xdg.filePath("state").toUtf8());
     }
     void cleanupTestCase() { QDir(m_source).removeRecursively(); }
-    void init() { QDir(packs()).removeRecursively(); QFile::remove(trustFile()); makePack(); }
+    void cleanup() { QFile::remove(m_xdg.filePath("state/fugue/settings-window.json")); } // a shot or a layout test resizes Settings
+    void init() {
+        QDir(packs()).removeRecursively();
+        QFile::remove(trustFile());
+        QFile::remove(m_xdg.filePath("state/fugue/settings-window.json")); // the size an earlier window was left at (#748)
+        makePack();
+    }
 
     void saysNoAndNothingIsInstalled() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         openFor(app, "packAddRow", "packLocation");
         type(app, NEED("packLocation"), m_source);
         click(app, NEED("packAdd"));
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packQuestion"), 20000);
-        QVERIFY(find(app.window, "packQuestionDetail"));
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "packQuestion"), 20000);
+        QVERIFY(find(app.settingsWindow(), "packQuestionDetail"));
         QTRY_VERIFY_WITH_TIMEOUT(NEED("packNo")->isEnabled(), 20000);
         click(app, NEED("packNo"));
-        QTRY_VERIFY_WITH_TIMEOUT(!find(app.window, "packQuestion"), 20000);
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packsFailure"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(!find(app.settingsWindow(), "packQuestion"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "packsFailure"), 20000);
         QVERIFY(!QFileInfo(packs() + "/io.example.tools").exists());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
@@ -194,32 +202,32 @@ private slots:
         const auto shot = [&](const QString &what) {
             if (shots.isEmpty())
                 return;
-            app.window->resize(1000, 720);
+            app.settingsWindow()->resize(1000, 720);
             QTest::qWait(350);
-            QVERIFY(test_support::grab(app.window).save(
+            QVERIFY(test_support::grab(app.settingsWindow()).save(
                 QStringLiteral("%1/packs-question-%2-%3.png").arg(shots, what, qEnvironmentVariable("FUGUE_SHOT_TAG", "dark"))));
         };
         app.commands.trigger("app.settings");
-        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
 
         openFor(app, "packAddRow", "packLocation");
         type(app, NEED("packLocation"), m_source);
         click(app, NEED("packAdd"));
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packQuestion"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "packQuestion"), 20000);
         QVERIFY(!QFileInfo(packs() + "/io.example.tools").exists()); // nothing before the yes
         QTRY_VERIFY_WITH_TIMEOUT(NEED("packYes")->isEnabled(), 20000);
         shot("install");
         click(app, NEED("packYes"));
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(packs() + "/io.example.tools/pack.json").isFile(), 20000);
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "pack-io.example.tools"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "pack-io.example.tools"), 20000);
         // Usable at once (#70): the window's node types have it, with no restart.
         QTRY_VERIFY_WITH_TIMEOUT(app.registry.nodeType("io.example.tools/tool"), 20000);
         QCOMPARE(fugue::TrustStore(trustFile()).isTrusted("io.example.tools", "1.0.0"), false);
 
         QCOMPARE(textOf(NEED("packState-io.example.tools")), QString("not trusted")); // no "inherited," on an own pack (#541)
         click(app, NEED("packTrust-io.example.tools"));
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packQuestion"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "packQuestion"), 20000);
         QVERIFY(!textOf(NEED("packQuestionDetail")).contains("Inherited from Default")); // the warning is for inherited packs only
         QCOMPARE(fugue::TrustStore(trustFile()).isTrusted("io.example.tools", "1.0.0"), false);
         QTRY_VERIFY_WITH_TIMEOUT(NEED("packYes")->isEnabled(), 20000);
@@ -228,7 +236,7 @@ private slots:
 
         openFor(app, "pack-io.example.tools", "packRemove-io.example.tools");
         click(app, NEED("packRemove-io.example.tools"));
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packQuestion"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "packQuestion"), 20000);
         QVERIFY(QFileInfo(packs() + "/io.example.tools").isDir());
         QTRY_VERIFY_WITH_TIMEOUT(NEED("packYes")->isEnabled(), 20000);
         // A removal is the danger tint and No is the safe, highlighted answer (D8); No comes first, Remove last.
@@ -239,7 +247,7 @@ private slots:
         shot("remove");
         click(app, NEED("packYes"));
         QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo(packs() + "/io.example.tools").exists(), 20000);
-        QTRY_VERIFY_WITH_TIMEOUT(!find(app.window, "pack-io.example.tools"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(!find(app.settingsWindow(), "pack-io.example.tools"), 20000);
         QTRY_VERIFY_WITH_TIMEOUT(!app.registry.nodeType("io.example.tools/tool"), 20000);
         QCOMPARE(fugue::TrustStore(trustFile()).isTrusted("io.example.tools", "1.0.0"), false);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
@@ -258,22 +266,22 @@ private slots:
         QVERIFY2(app.model.groups()->saveGroupToLibrary(), qPrintable(app.model.groups()->problem()));
         QVERIFY(QFileInfo(packs() + "/local/group/node.json").isFile());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "libraryGroup-local/group"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "libraryGroup-local/group"), 20000);
 
         click(app, NEED("libraryRename-local/group"));
         type(app, NEED("libraryName-local/group"), "renamed");
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(packs() + "/local/renamed/node.json").isFile(), 20000);
         QVERIFY(!QFileInfo(packs() + "/local/group").exists());
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "libraryGroup-local/renamed"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "libraryGroup-local/renamed"), 20000);
         QTRY_VERIFY_WITH_TIMEOUT(app.registry.nodeType("local/renamed"), 20000);
 
         click(app, NEED("libraryRemove-local/renamed"));
         QVERIFY(QFileInfo(packs() + "/local/renamed").isDir()); // nothing before the yes
         click(app, NEED("libraryRemoveYes-local/renamed"));
         QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo(packs() + "/local/renamed").exists(), 20000);
-        QTRY_VERIFY_WITH_TIMEOUT(!find(app.window, "libraryGroup-local/renamed"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(!find(app.settingsWindow(), "libraryGroup-local/renamed"), 20000);
         QTRY_VERIFY_WITH_TIMEOUT(!app.registry.nodeType("local/renamed"), 20000);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
@@ -348,10 +356,10 @@ private slots:
         QVERIFY(!secretOf().value("set").toBool());
 
         app.commands.trigger("app.settings");
-        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         openFor(app, "pack-io.example.keyed", "packSecret-io.example.keyed-token_1");
-        QCOMPARE(find(app.window, "packSecretState-io.example.keyed-token_1")->property("text").toString(), QString("not set"));
+        QCOMPARE(find(app.settingsWindow(), "packSecretState-io.example.keyed-token_1")->property("text").toString(), QString("not set"));
         // The pack needs an origin: a value alone is refused, and nothing is stored.
         type(app, NEED("packSecret-io.example.keyed-token_1"), "made-up-key-1234");
         QTRY_VERIFY_WITH_TIMEOUT(model->failure().contains("origin"), 20000);
@@ -361,9 +369,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(secretOf().value("set").toBool(), 20000);
         QCOMPARE(secretOf().value("origin").toString(), QString("https://api.example.com"));
         QVERIFY(!QString::fromUtf8(QJsonDocument::fromVariant(model->packs()).toJson()).contains("made-up-key-1234"));
-        QTRY_COMPARE_WITH_TIMEOUT(find(app.window, "packSecretState-io.example.keyed-token_1")->property("text").toString(), QString("set"), 20000);
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packSecretOrigin-io.example.keyed-token_1"), 20000); // shown, read-only
-        QVERIFY(!find(app.window, "packSecretOnlyFor-io.example.keyed-token_1") || !find(app.window, "packSecretOnlyFor-io.example.keyed-token_1")->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(find(app.settingsWindow(), "packSecretState-io.example.keyed-token_1")->property("text").toString(), QString("set"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "packSecretOrigin-io.example.keyed-token_1"), 20000); // shown, read-only
+        QVERIFY(!find(app.settingsWindow(), "packSecretOnlyFor-io.example.keyed-token_1") || !find(app.settingsWindow(), "packSecretOnlyFor-io.example.keyed-token_1")->isVisible());
         QCOMPARE(QFileInfo(m_xdg.filePath("config/fugue/pack-secrets.json")).permissions() & QFileDevice::ReadOther, QFileDevice::Permissions());
 
         // The same rules as the command line: one line, no NUL, at most 4096 bytes, an origin that is one.
@@ -393,11 +401,11 @@ private slots:
         QVERIFY(app.open());
         QVERIFY(app.settings.packs()->setSecret("io.example.keyed", "token_1", "made-up-key-1234")); // set: the Clear chip shows too
         app.commands.trigger("app.settings");
-        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         openFor(app, "pack-io.example.keyed", "packSecret-io.example.keyed-token_1");
-        for (const QSize size : {QSize(640, 760), QSize(380, 760), QSize(340, 760)}) {
-            app.window->resize(size);
+        for (const QSize size : {QSize(640, 760), QSize(440, 760), QSize(app.settingsWindow()->minimumWidth(), 760)}) { // down to the least the window has
+            app.settingsWindow()->resize(size);
             QTest::qWait(300);
             QQuickItem *frame = NEED("settingsCard");
             const qreal right = frame->mapToScene(QPointF(frame->width(), 0)).x();
@@ -479,9 +487,9 @@ private slots:
         broken.close();
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.window->resize(1300, 850);
         app.commands.trigger("app.settings");
-        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
+        app.settingsWindow()->resize(1300, 850);
         click(app, NEED("settingsPage-packs"));
         const auto rowsNow = [&] { // the visible pack rows, top to bottom
             QList<QQuickItem *> list;
@@ -492,7 +500,7 @@ private slots:
                     walk(child);
                 }
             };
-            QQuickItem *root = app.window->contentItem();
+            QQuickItem *root = app.settingsWindow()->contentItem();
             walk(root);
             std::sort(list.begin(), list.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene(QPointF()).y() < b->mapToScene(QPointF()).y(); });
             return list;
@@ -506,19 +514,19 @@ private slots:
         QCOMPARE(stops, 1);
         // Arrows, Home and End step through every row, each its own.
         QMetaObject::invokeMethod(rowsNow().first(), "focusHeader");
-        QTRY_VERIFY(app.window->activeFocusItem() == headerOf(rowsNow().first()));
+        QTRY_VERIFY(app.settingsWindow()->activeFocusItem() == headerOf(rowsNow().first()));
         for (int i = 1; i < 3; ++i) {
-            QTest::keyClick(app.window, Qt::Key_Down);
-            QTRY_VERIFY(app.window->activeFocusItem() == headerOf(rowsNow().at(i)));
+            QTest::keyClick(app.settingsWindow(), Qt::Key_Down);
+            QTRY_VERIFY(app.settingsWindow()->activeFocusItem() == headerOf(rowsNow().at(i)));
         }
-        QTest::keyClick(app.window, Qt::Key_Home);
-        QTRY_VERIFY(app.window->activeFocusItem() == headerOf(rowsNow().first()));
-        QTest::keyClick(app.window, Qt::Key_End);
-        QTRY_VERIFY(app.window->activeFocusItem() == headerOf(rowsNow().last()));
+        QTest::keyClick(app.settingsWindow(), Qt::Key_Home);
+        QTRY_VERIFY(app.settingsWindow()->activeFocusItem() == headerOf(rowsNow().first()));
+        QTest::keyClick(app.settingsWindow(), Qt::Key_End);
+        QTRY_VERIFY(app.settingsWindow()->activeFocusItem() == headerOf(rowsNow().last()));
         // One tray at a time, even for rows of one id.
         const auto clickRow = [&](int at) { // the header of the row now at `at`, once the layout has settled
             QTest::qWait(300);
-            QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(headerOf(rowsNow().at(at))));
+            QTest::mouseClick(app.settingsWindow(), Qt::LeftButton, {}, centerOf(headerOf(rowsNow().at(at))));
         };
         clickRow(0);
         QTRY_VERIFY(rowsNow().at(0)->property("expanded").toBool());

@@ -610,6 +610,41 @@ Window { width: 220; height: 300; visible: true
         QTRY_VERIFY(hero->height() > oneLine + 20);
     }
 
+    // Right to left the header mirrors: the title starts at the right edge, the close button and the actions are at the left, the status pill
+    // beside the button. Left to right they are where they always were.
+    void theHeroMirrorsRightToLeft() {
+        Shell shell(dir.filePath("heroMirror"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import Fugue
+import "qrc:/kit"
+Window { width: 400; height: 300; visible: true
+    KitHero { objectName: "hero"; width: 400; title: "Settings"; subtitle: "Pages"; status: "Ready"; showClose: true
+        Rectangle { objectName: "action"; width: 24; height: 24 } } })", QUrl("qrc:/test_kit_hero_mirror.qml"));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto hero = window->findChild<QQuickItem *>("hero");
+        const auto title = window->findChild<QQuickItem *>("heroTitle");
+        const auto close = window->findChild<QQuickItem *>("heroClose");
+        const auto action = window->findChild<QQuickItem *>("action");
+        QVERIFY(hero && title && close && action);
+        const auto left = [&](QQuickItem *item) { return item->mapToItem(hero, QPointF(0, 0)).x(); };
+        const auto right = [&](QQuickItem *item) { return left(item) + item->width(); };
+        // Left to right: the title block from the left edge, ending before the actions; the button at the right edge.
+        QVERIFY(left(title) < hero->width() / 4);
+        QVERIFY(right(title) <= left(action));
+        QVERIFY(right(action) <= left(close));
+        QVERIFY(right(close) > hero->width() - hero->width() / 8);
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft); // the host sets nothing: the hero follows the language
+        const auto leftToRight = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        // Right to left: the mirror of it.
+        QTRY_VERIFY(right(title) > hero->width() - hero->width() / 8);
+        QCOMPARE(title->property("effectiveHorizontalAlignment").toInt(), int(Qt::AlignRight)); // the title text starts at the right edge
+        QVERIFY(left(title) >= right(action));
+        QVERIFY(left(action) >= right(close));
+        QVERIFY(left(close) < hero->width() / 8);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aMovingPictureOnlyPlaysWhileItIsWanted() {
         const QString clip = (fugueSourceDir() + QStringLiteral("/templates/remove-background/preview.webm"));
         if (!QFileInfo::exists(clip))

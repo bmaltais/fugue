@@ -62,10 +62,23 @@ bool open(QQuickWindow *window, const QString &name) {
     return popup && popup->property("opened").toBool();
 }
 
+// Settings is a window of its own (#748): an item may be in it or in the main window.
+bool settingsOpen(App &app) {
+    QQuickWindow *window = app.settingsWindow();
+    return window && window->isVisible() && window->isExposed();
+}
+QQuickItem *findAny(App &app, const QString &name) {
+    for (QQuickWindow *window : {app.window, app.settingsWindow()})
+        if (window)
+            if (QQuickItem *found = find(window, name))
+                return found;
+    return nullptr;
+}
+
 #define NEED(name)                                                                                                     \
     [&] {                                                                                                              \
         QQuickItem *found = nullptr;                                                                                   \
-        [&] { QTRY_VERIFY2((found = find(app.window, name)), qPrintable(QStringLiteral("no %1").arg(name))); }();      \
+        [&] { QTRY_VERIFY2((found = findAny(app, name)), qPrintable(QStringLiteral("no %1").arg(name))); }();      \
         return found;                                                                                                  \
     }()
 
@@ -96,7 +109,7 @@ void click(App &app, QQuickItem *item) {
     int still = 0;
     for (int i = 0; still < 5 && i < 500; ++i) {
         QTest::qWait(10);
-        QQuickItem *now = find(app.window, name);
+        QQuickItem *now = findAny(app, name);
         if (!now) {
             still = 0;
             continue;
@@ -108,15 +121,16 @@ void click(App &app, QQuickItem *item) {
         at = here;
     }
     QVERIFY2(still >= 3, qPrintable(QStringLiteral("%1 never settled").arg(name)));
-    QTest::mouseClick(app.window, Qt::LeftButton, {}, at);
+    QTest::mouseClick(item->window(), Qt::LeftButton, {}, at);
 }
 
 void type(App &app, QQuickItem *field, const QString &text) {
     click(app, field);
-    QTest::keySequence(app.window, QKeySequence::SelectAll);
-    QTest::keyClick(app.window, Qt::Key_Backspace);
+    QWindow *window = field->window();
+    QTest::keySequence(window, QKeySequence::SelectAll);
+    QTest::keyClick(window, Qt::Key_Backspace);
     for (const QChar c : text)
-        QTest::keyClick(app.window, c.toLatin1());
+        QTest::keyClick(window, c.toLatin1());
 }
 
 QString textOf(QQuickItem *item) { return item->property("text").toString(); }
@@ -128,7 +142,7 @@ void clickHeader(App &app, const QString &row) {
     int still = 0;
     for (int i = 0; still < 5 && i < 500; ++i) {
         QTest::qWait(10);
-        QQuickItem *item = find(app.window, row);
+        QQuickItem *item = findAny(app, row);
         if (!item) {
             still = 0;
             continue;
@@ -138,7 +152,7 @@ void clickHeader(App &app, const QString &row) {
         at = here;
     }
     QVERIFY2(still >= 3, qPrintable(QStringLiteral("%1 never settled").arg(row)));
-    QTest::mouseClick(app.window, Qt::LeftButton, {}, at);
+    QTest::mouseClick(findAny(app, row)->window(), Qt::LeftButton, {}, at);
 }
 
 // True once the disclosure row `name` is open and its body has finished growing (a click on its controls before that lands on the clip).
@@ -151,7 +165,7 @@ bool openAndGrown(QQuickWindow *window, const QString &name) {
 // Opens a row of the Folders page (a KitDisclosureRow) by a click on its header; one open at a time, so the one before shuts.
 void openFolderRow(App &app, const QString &key) {
     clickHeader(app, QStringLiteral("folderRow-") + key);
-    QTRY_VERIFY(openAndGrown(app.window, QStringLiteral("folderRow-") + key));
+    QTRY_VERIFY(openAndGrown(app.settingsWindow(), QStringLiteral("folderRow-") + key));
 }
 
 } // namespace
@@ -197,11 +211,12 @@ class TestProjectsWindow : public QObject {
                                          {"model_paths", QJsonArray{path("shared-models")}}}));
     }
 
+    // The Settings window when it is open (the picture is of the window being looked at), else the main window.
     void shot(App &app, const QString &name) {
         const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
         if (!dir.isEmpty()) {
             QTest::qWait(300);
-            test_support::grab(app.window).save(QString::fromUtf8(dir) + "/" + name + ".png");
+            test_support::grab(settingsOpen(app) ? app.settingsWindow() : app.window).save(QString::fromUtf8(dir) + "/" + name + ".png");
         }
     }
 
@@ -245,10 +260,10 @@ private slots:
         model = makeModel(app);
         QVERIFY(app.open());
         QCOMPARE(app.window->title(), QString("Untitled — Fugue"));
-        QVERIFY(!find(app.window, "projectChip"));
+        QVERIFY(!findAny(app, "projectChip"));
         QVERIFY(model->create("Acme", QString(), {}).value("error").toString().isEmpty());
         QTest::qWait(50);
-        QVERIFY(!find(app.window, "projectChip")); // no chip reads as the Default (owner, 2026-11-25)
+        QVERIFY(!findAny(app, "projectChip")); // no chip reads as the Default (owner, 2026-11-25)
         QCOMPARE(app.window->title(), QString("Untitled — Fugue"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
@@ -263,9 +278,9 @@ private slots:
         QCOMPARE(textOf(NEED("projectChip")), QString("Acme"));
         click(app, NEED("projectChip"));
         QTRY_VERIFY(open(app.window, "projectsDialog"));
-        QVERIFY(find(app.window, "projectCurrent-1")); // the Default is row 0, Acme row 1, marked current
-        QVERIFY(!find(app.window, "projectCurrent-0"));
-        QVERIFY(!find(app.window, "projectSwitch-1")); // no switch to where you are
+        QVERIFY(findAny(app, "projectCurrent-1")); // the Default is row 0, Acme row 1, marked current
+        QVERIFY(!findAny(app, "projectCurrent-0"));
+        QVERIFY(!findAny(app, "projectSwitch-1")); // no switch to where you are
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -313,15 +328,15 @@ private slots:
         QVERIFY(app.open());
         QVERIFY(app.commands.trigger("file.projects"));
         QTRY_VERIFY(open(app.window, "projectsDialog"));
-        QVERIFY(find(app.window, "projectCurrent-0")); // the Default, current
+        QVERIFY(findAny(app, "projectCurrent-0")); // the Default, current
         click(app, NEED("projectNew"));
         // The form's buttons: Back, Create, then the primary Create and open last at the right (the cohesion audit's D9).
         QVERIFY(NEED("newProjectBack")->mapToScene({0, 0}).x() < NEED("newProjectCreate")->mapToScene({0, 0}).x());
         QVERIFY(NEED("newProjectCreate")->mapToScene({0, 0}).x() < NEED("newProjectCreateOpen")->mapToScene({0, 0}).x());
         type(app, NEED("newProjectName"), "acme");
         click(app, NEED("newProjectCreate"));
-        QTRY_VERIFY(find(app.window, "project-1"));
-        QVERIFY(!find(app.window, "projectsError"));
+        QTRY_VERIFY(findAny(app, "project-1"));
+        QVERIFY(!findAny(app, "projectsError"));
         QVERIFY(QFileInfo::exists(baseData() + "/projects/acme/project.json"));
         click(app, NEED("projectSwitch-1"));
         QTRY_COMPARE(m_closed, 1);
@@ -354,7 +369,7 @@ private slots:
         QTRY_COMPARE(textOf(NEED("newProjectPath")), QString("The project will be made at %1").arg(path("clients/new-one/beta")));
         QCOMPARE(textOf(nameInput), QString("beta"));
         click(app, NEED("newProjectCreate"));
-        QTRY_VERIFY(find(app.window, "project-1"));
+        QTRY_VERIFY(findAny(app, "project-1"));
         QVERIFY(QFileInfo::exists(path("clients/new-one/beta/project.json"))); // the folder was not there before
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
@@ -382,7 +397,7 @@ private slots:
         QVERIFY(app.open());
         app.commands.trigger("file.projects");
         QTRY_VERIFY(open(app.window, "projectsDialog"));
-        QVERIFY(!find(app.window, "projectRemove-0")); // nothing to remove on the Default
+        QVERIFY(!findAny(app, "projectRemove-0")); // nothing to remove on the Default
         QVERIFY(NEED("projectRemove-1")->property("danger").toBool());
         click(app, NEED("projectRemove-1"));
         QVERIFY(textOf(NEED("projectRemoveQuestion-1")).contains("folder and files are kept"));
@@ -409,11 +424,11 @@ private slots:
         QTRY_VERIFY(open(app.window, "projectsDialog"));
         click(app, NEED("projectSettings"));
         QVERIFY(textOf(NEED("defaultProjectNote")).contains("Default project"));
-        QVERIFY(!find(app.window, "projectName"));
-        QVERIFY(!find(app.window, "projectSettingsSave"));
-        QVERIFY(!find(app.window, "projectInherits-models"));
+        QVERIFY(!findAny(app, "projectName"));
+        QVERIFY(!findAny(app, "projectSettingsSave"));
+        QVERIFY(!findAny(app, "projectInherits-models"));
         click(app, NEED("projectSettingsBack"));
-        QVERIFY(find(app.window, "projectNew"));
+        QVERIFY(findAny(app, "projectNew"));
     }
 
     void projectSettingsRenameAndTickWhatIsInherited() {
@@ -431,7 +446,7 @@ private slots:
         click(app, NEED("projectSettingsSave"));
         QTRY_COMPARE(model->currentName(), QString("client"));
         QCOMPARE(model->currentInherits(), (QStringList{"packs"}));
-        QVERIFY(!find(app.window, "projectsError"));
+        QVERIFY(!findAny(app, "projectsError"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -466,21 +481,23 @@ private slots:
         model = makeModel(app);
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(open(app.window, "settingsPanel"));
+        QTRY_VERIFY(settingsOpen(app));
         QQuickItem *tag = NEED("origin-navigation");
         QCOMPARE(textOf(tag), QString("Inherited from Default"));
-        QVERIFY(!find(app.window, "useDefault-navigation"));
+        QVERIFY(!findAny(app, "useDefault-navigation"));
         QCOMPARE(app.settings.navigation(), QString("standard"));
         // A choice makes it the project's own: the tag goes, the way back appears.
         click(app, NEED("navigation-legacy"));
-        QTRY_VERIFY(find(app.window, "useDefault-navigation"));
-        QVERIFY(!find(app.window, "origin-navigation"));
+        QTRY_VERIFY(findAny(app, "useDefault-navigation"));
+        QVERIFY(!findAny(app, "origin-navigation"));
         QCOMPARE(app.settings.navigation(), QString("legacy"));
         QCOMPARE(readJsonObject(fugue::settingsPath()).value().value("navigation").toString(), QString("legacy"));
         click(app, NEED("useDefault-navigation"));
-        QTRY_VERIFY(find(app.window, "origin-navigation"));
+        QTRY_VERIFY(findAny(app, "origin-navigation"));
         QCOMPARE(app.settings.navigation(), QString("standard"));
-        QVERIFY(!QFile(baseConfig() + "/settings.json").readAll().contains("legacy")); // the Default is untouched
+        QFile base(baseConfig() + "/settings.json");
+        QVERIFY(base.open(QIODevice::ReadOnly));
+        QVERIFY(!base.readAll().contains("legacy")); // the Default is untouched
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -492,9 +509,9 @@ private slots:
         model = makeModel(app);
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(open(app.window, "settingsPanel"));
-        QTRY_VERIFY(find(app.window, "navigation-legacy"));
-        QVERIFY(!find(app.window, "origin-navigation"));
+        QTRY_VERIFY(settingsOpen(app));
+        QTRY_VERIFY(findAny(app, "navigation-legacy"));
+        QVERIFY(!findAny(app, "origin-navigation"));
         QCOMPARE(app.settings.navigation(), QString("legacy"));
     }
 
@@ -506,7 +523,7 @@ private slots:
         model = makeModel(app);
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(open(app.window, "settingsPanel"));
+        QTRY_VERIFY(settingsOpen(app));
         click(app, NEED("settingsPage-folders"));
         openFolderRow(app, "model_paths");
         // The Default's own models folder first, then its model_paths.
@@ -516,7 +533,7 @@ private slots:
         click(app, NEED("model_paths-inherited-remove-1"));
         QVERIFY(textOf(NEED("settingsError")).contains("inherits from the Default"));
         QCOMPARE(app.settings.inheritedModelPaths().size(), 2); // still there
-        QVERIFY(!find(app.window, "model_paths-remove-0"));       // no own folder to remove
+        QVERIFY(!findAny(app, "model_paths-remove-0"));       // no own folder to remove
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -528,14 +545,14 @@ private slots:
         model = makeModel(app);
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(open(app.window, "settingsPanel"));
+        QTRY_VERIFY(settingsOpen(app));
         click(app, NEED("settingsPage-packs"));
         clickHeader(app, "pack-io.example.tools"); // the badge and the warning are in the open row
-        QTRY_VERIFY(openAndGrown(app.window, "pack-io.example.tools"));
+        QTRY_VERIFY(openAndGrown(app.settingsWindow(), "pack-io.example.tools"));
         QCOMPARE(textOf(NEED("packInherited-io.example.tools")), QString("Inherited from Default"));
         QVERIFY(textOf(NEED("packWarning-io.example.tools")).contains("Default"));
         click(app, NEED("packRemove-io.example.tools"));
-        QTRY_VERIFY(find(app.window, "packsFailure"));
+        QTRY_VERIFY(findAny(app, "packsFailure"));
         QVERIFY(textOf(NEED("packsFailure")).contains("inherits from the Default"));
         QVERIFY(QFileInfo::exists(baseData() + "/packs/io.example.tools/pack.json")); // the Default's pack is untouched
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
@@ -550,26 +567,26 @@ private slots:
         model = makeModel(app);
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(open(app.window, "settingsPanel"));
+        QTRY_VERIFY(settingsOpen(app));
         click(app, NEED("settingsPage-packs"));
-        QTRY_VERIFY(find(app.window, "packState-io.example.tools"));
+        QTRY_VERIFY(findAny(app, "packState-io.example.tools"));
         QCOMPARE(textOf(NEED("packState-io.example.tools")), QString("inherited, not trusted"));
         // Trusting it here is refused before any question (the Default decides), so the page says why.
         click(app, NEED("packTrust-io.example.tools"));
-        QTRY_VERIFY(find(app.window, "packsFailure"));
+        QTRY_VERIFY(findAny(app, "packsFailure"));
         QVERIFY(textOf(NEED("packsFailure")).contains("Default"));
-        QVERIFY(!find(app.window, "packQuestion"));
+        QVERIFY(!findAny(app, "packQuestion"));
         // Installing the same version asks, and that question carries the inherited warning (an own copy has none).
         QVERIFY(pack_fixture::writeSayPack(path("source"), "own"));
         clickHeader(app, "packAddRow");
-        QTRY_VERIFY(find(app.window, "packLocation"));
+        QTRY_VERIFY(findAny(app, "packLocation"));
         type(app, NEED("packLocation"), path("source/io.example.tools"));
         click(app, NEED("packAdd"));
-        QTRY_VERIFY_WITH_TIMEOUT(find(app.window, "packQuestion"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(findAny(app, "packQuestion"), 20000);
         QVERIFY(textOf(NEED("packQuestionDetail")).contains("Inherited from Default: this pack runs from the Default project's folder"));
         QTRY_VERIFY_WITH_TIMEOUT(NEED("packNo")->isEnabled(), 20000);
         click(app, NEED("packNo"));
-        QTRY_VERIFY(!find(app.window, "packQuestion"));
+        QTRY_VERIFY(!findAny(app, "packQuestion"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -628,7 +645,7 @@ private slots:
         QMetaObject::invokeMethod(app.window->findChild<QObject *>("projectsDialog"), "close");
         QTRY_VERIFY(!open(app.window, "projectsDialog"));
         app.commands.trigger("app.settings");
-        QTRY_VERIFY(open(app.window, "settingsPanel"));
+        QTRY_VERIFY(settingsOpen(app));
         shot(app, "projects-settings-general");
         click(app, NEED("settingsPage-folders"));
         shot(app, "projects-settings-folders");

@@ -3,6 +3,7 @@
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QPointerEvent>
+#include <QGuiApplication>
 #include <QQuickWindow>
 
 #include <algorithm>
@@ -58,6 +59,21 @@ QList<QQuickItem *> rootsBehind(const QQuickWindow *window, const QPointF &scene
 
 } // namespace
 
+bool ModalGuard::modalPopupOpen(const QQuickWindow *window) {
+    if (!window || !window->contentItem())
+        return false;
+    for (const QQuickItem *child : window->contentItem()->childItems()) {
+        if (!child->inherits("QQuickOverlay") || !child->isVisible())
+            continue;
+        for (const QQuickItem *item : child->childItems()) {
+            const QObject *popup = item->parent();
+            if (item->isVisible() && popup && popup->inherits("QQuickPopup") && popup->property("modal").toBool() && popup->property("visible").toBool())
+                return true;
+        }
+    }
+    return false;
+}
+
 void ModalGuard::install() {
     static QPointer<ModalGuard> guard;
     if (guard || !QCoreApplication::instance())
@@ -110,6 +126,15 @@ bool ModalGuard::guards(const QQuickWindow *window, QEvent *event) {
 bool ModalGuard::eventFilter(QObject *watched, QEvent *event) {
     if (event == m_sent)
         return false;
+    if (event->type() == QEvent::ShortcutOverride) {
+        // A window that keeps its keys (`ownKeys`, Settings) has them as plain key presses: accepted here, no shortcut of any window takes them.
+        const QWindow *focus = QGuiApplication::focusWindow();
+        if (focus && focus->property("ownKeys").toBool()) {
+            event->accept();
+            return true;
+        }
+        return false;
+    }
     switch (event->type()) {
     case QEvent::ContextMenu:
     case QEvent::MouseButtonPress:

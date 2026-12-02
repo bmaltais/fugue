@@ -496,6 +496,7 @@ void CommandRegistry::menuShown(bool shown) {
 
 void CommandRegistry::quitNow() {
     m_quitting = true;
+    emit quitting();
     QCoreApplication::quit();
 }
 

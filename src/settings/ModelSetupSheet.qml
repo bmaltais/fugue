@@ -28,7 +28,10 @@ Popup {
     readonly property bool consent: setup.phase === "consent"
     readonly property int firstRows: 8
     property bool showAll: false
-    visible: setup.open
+    // The window this sheet is in: "settings" for the Settings window's, "" for the main window's. It shows only for a setup that was
+    // asked from its own window (ModelSetup::where), never twice and never behind the window that asked (#748).
+    property string place: ""
+    visible: setup.open && setup.where === place
     closePolicy: Popup.NoAutoClose
     anchors.centerIn: Overlay.overlay
     modal: true
