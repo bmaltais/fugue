@@ -536,15 +536,23 @@ below are the rest.
 | Region padding | router: half the longer side, 64..256 | router: the same, at least 128 | 256 (context kept from the old picture) | router, as Fill |
 | Region scale | router: up to 1 MP | router | router | router |
 | Cap, feather, multiple | 1 MP, 0, 16 | 1 MP, 0, 16 | 1 MP, 0, 16 | 1 MP, 0, 16 |
-| Pre-fill | none | Fill Masked `blur` | the resize fills the new area with stretched, blurred edge pixels (G1, G4) | none |
-| Text Encode reference | the crop | the **pre-filled** crop | the crop | the crop |
-| Prompt | the person's | fixed: "Remove the object and fill in what is behind it, matching the surroundings." | the person's (a whole-scene description) or the fallback "Extend the picture beyond its edges, continuing the scene." | the person's, fallback "Refine the details, keeping everything as it is." [U] |
+| Pre-fill | Fill Masked `blur` (2026-12-02; was none) | Fill Masked `blur` | the resize fills the new area with stretched, blurred edge pixels (G1, G4) | none |
+| Text Encode reference | the **pre-filled** crop (was the plain crop) | the **pre-filled** crop | the crop | the crop |
+| Prompt | the person's words, wrapped by a Text Template: "Add {a} in the middle of the area to be filled, smaller than that area and with space left around it, so that it fits entirely inside and is not cut off." | fixed: "Remove the object and fill in what is behind it, matching the surroundings." | the person's (a whole-scene description) or the fallback "Extend the picture beyond its edges, continuing the scene." | the person's, fallback "Refine the details, keeping everything as it is." [U] |
 | Steps, guidance, strength | 4, 1, 1 | 4, 1, 1 | 4, 1, 1 | 4, 1, **0.7** (0.55 light, 0.9 restyle) |
 | Soft mask | off | off | off | off |
 | Color Match | **off** (it pulls the new object to the old colours) | off (no visible change, 4.9) | off (no visible change, 4.9) | off |
 | Canvas Write Blend | 16 | 16 | 16 | 16 |
 | Prompt enhance | off | n/a | off | off |
 | Selection | required | required (no prompt) | bounds (crop frame past the canvas, or a selection past the edge) | required, or none with a prompt |
+
+**Generative fill: does the object fit inside the selection? (2026-12-02.)** Four cases (a small ellipse and a large area
+in the nook, a tall area and one near the edge in the street), one prompt, seed 1, Klein 4B, one judge by eye, so a
+direction and not a measurement. Today's workflow (v0, the person's words and the plain crop) cut the object off at the
+selection's edge in **0 of 4** (0/4 whole). Wrapping the words as an instruction (A2, above) gave **3 of 4 whole, but
+small**. A2 together with the blurred pre-fill as the reference (B; **A2+B**) gave **3 of 4 whole and sized to the
+selection**. Both still miss the tall thin ladder. A2+B is the template since this date. Cost: with nothing to add
+(an empty or vague prompt) the model has only the blurred patch to go on and may leave it as a blurred patch.
 
 ### 5.2 Which model, and when the best one is missing
 

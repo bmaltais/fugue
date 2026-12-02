@@ -904,8 +904,8 @@ private slots:
         QCOMPARE(tmpl->extra.value("action"), bundled->extra.value("action"));
     }
 
-    // The bundled Generative fill (research 5.1): the crop is Text Encode's reference, its block fits its graph, and the
-    // bound copy compiles.
+    // The bundled Generative fill (research 5.1): Text Encode's reference is the crop pre-filled with Fill Masked blur, the prompt is
+    // wrapped by a Text Template (the action's prompt input targets wrap.a), its block fits its graph, and the bound copy compiles.
     void theBundledGenerativeFillFitsItsGraphAndItsBoundCopyCompiles() {
         const Result<Document> document = Document::loadFile(kBundled);
         QVERIFY2(document, qPrintable(firstMessage(document.errors())));
@@ -916,11 +916,15 @@ private slots:
         const Result<ActionGraph> graph = checkAction(**action, *document, m_registry);
         QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
         const auto &nodes = document->graph.nodes;
-        QCOMPARE(nodes.value("encode").inputs.value("references").items().first().from().toString(), QStringLiteral("region.image"));
+        QCOMPARE(nodes.value("encode").inputs.value("references").items().first().from().toString(), QStringLiteral("prefill.image"));
+        QCOMPARE(nodes.value("prefill").inputs.value("image").from().toString(), QStringLiteral("region.image"));
+        QCOMPARE(nodes.value("prefill").inputs.value("mode").literal(), QJsonValue("blur"));
+        QCOMPARE(nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text"));
         QVERIFY(nodes.value("region").inputs.value("canvas").literal().toString().isEmpty()); // no canvas id in the file
         ActionBinding binding{"c1", "sha256:" + QString(64, 'a'), RouteRect{100, 100, 200, 150}, {}, 100, 1.5, {{"prompt", "a red umbrella"}, {"seed", 7}}, {}};
         const Result<Document> bound = bindAction(*document, **action, *graph, binding);
         QVERIFY(bound);
+        QCOMPARE(bound->graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("a red umbrella")); // the words go into the wrapper
         QVERIFY(!hasErrors(compile(*bound, m_registry).problems()));
     }
 
