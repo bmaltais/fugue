@@ -3370,5 +3370,6 @@
   "%n layers reach past the canvas and are cut off": {
     "one": "%n layer reaches past the canvas and is cut off",
     "other": "%n layers reach past the canvas and are cut off"
-  }
+  },
+  "The last save is larger than a canvas can take.": "The last save is larger than a canvas can take."
 }

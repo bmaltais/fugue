@@ -11,6 +11,7 @@
 
 #include "engine/canvas_export.h"
 #include "engine/canvas_psd.h"
+#include "engine/paint_file.h"
 
 namespace fugue {
 
@@ -128,6 +129,14 @@ void EditInSession::check() {
     QFile file(m_file);
     if (!file.open(QIODevice::ReadOnly))
         return; // between the old file and the new one of a replace: the folder's next change brings us back
+    if (file.size() > mask::paintFileMaxBytes) {
+        const QString why = tr("The last save is larger than a canvas can take.");
+        if (m_problem != why) {
+            m_problem = why;
+            emit changed();
+        }
+        return;
+    }
     const QByteArray bytes = file.readAll();
     file.close();
     if (bytes.isEmpty() || hashOf(bytes) == m_handled)

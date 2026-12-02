@@ -288,6 +288,37 @@ private slots:
         QCOMPARE(r->store.loadTree(r->canvas, r->store.info(r->canvas)->head)->layers.back().name, QString("Saved while stopped"));
     }
 
+    void theRegistryKeepsOneSessionPerCanvasAndReplacesItForAnotherEditor() {
+        auto r = rig();
+        const QString data = m_dir.filePath("apps");
+        QVERIFY(QDir().mkpath(data + "/applications"));
+        for (const QString &id : {QString("ai.storyteller.photocraft"), QString("krita")}) {
+            QFile f(data + "/applications/" + id + ".desktop");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(("[Desktop Entry]\nType=Application\nName=" + id + "\nExec=x %F\nMimeType=image/vnd.adobe.photoshop;\n").toUtf8());
+        }
+        EditInSessions sessions;
+        QStringList launched;
+        sessions.setDataDirs({data});
+        sessions.setLauncher([&launched](const ExternalEditor &editor, const QString &file) {
+            launched << editor.id + " " + file;
+            return QString();
+        });
+        QCOMPARE(sessions.editors().size(), size_t(2));
+        QVERIFY(!sessions.start(r->store.root(), r->canvas, "nope", {}).isEmpty());
+        QVERIFY(sessions.find(r->store.root(), r->canvas) == nullptr);
+        QCOMPARE(sessions.start(r->store.root(), r->canvas, "krita", {}), QString());
+        EditInSession *first = sessions.find(r->store.root(), r->canvas);
+        QVERIFY(first);
+        QCOMPARE(sessions.start(r->store.root(), r->canvas, "krita", {}), QString());
+        QCOMPARE(sessions.find(r->store.root(), r->canvas), first); // the same session opens the same file again
+        QCOMPARE(launched.size(), 2);
+        QCOMPARE(sessions.start(r->store.root(), r->canvas, "ai.storyteller.photocraft", {}), QString());
+        QCOMPARE(sessions.find(r->store.root(), r->canvas)->editor().id, QString("ai.storyteller.photocraft"));
+        sessions.stop(r->store.root(), r->canvas);
+        QVERIFY(sessions.find(r->store.root(), r->canvas) == nullptr);
+    }
+
     void aDeletedCanvasClosesTheSession() {
         auto r = rig();
         QVERIFY(r->session->open().isEmpty());

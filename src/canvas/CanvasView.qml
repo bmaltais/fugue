@@ -562,21 +562,33 @@ Item {
     // Menu `index` of the bar, as CommandMenu shows it: the registry's rows with this view's state put in.
     function menuItems(index) {
         const editors = canvasData.editors
-        const decorate = items => items.flatMap(item => {
-            if (item.items !== undefined) {
-                const inner = decorate(item.items)
-                if (inner.length === 0)
-                    return [] // Edit in, with no editor installed
-                // One editor: its row is "Edit in <name>" in the Canvas menu itself, not a submenu of one.
-                return item.items.length === 1 && item.items[0].command === "canvas-view.edit-in" && inner.length === 1 ? inner : [Object.assign({}, item, {items: inner})]
+        // The rows of a list of menu items with this view's state put in. Edit in is one row in the registry; here it is one per editor.
+        const decorate = items => {
+            const rows = []
+            for (const item of items) {
+                if (item.items !== undefined) {
+                    const inner = decorate(item.items)
+                    if (inner.length === 0)
+                        continue // Edit in, with no editor installed
+                    // One editor: its row is "Edit in <name>" in the Canvas menu itself, not a submenu of one.
+                    if (item.items.length === 1 && item.items[0].command === "canvas-view.edit-in" && inner.length === 1)
+                        rows.push(inner[0])
+                    else
+                        rows.push(Object.assign({}, item, {items: inner}))
+                    continue
+                }
+                const state = item.command ? menuState(item.command) : undefined
+                const row = state === undefined ? item : Object.assign({}, item, state)
+                if (item.command === "canvas-view.edit-in") {
+                    // One row per editor, each opening the same command with its id as the row's value.
+                    for (const editor of editors)
+                        rows.push(Object.assign({}, row, {label: editors.length === 1 ? qsTr("Edit in %1").arg(editor.name) : editor.name, value: editor.id}))
+                } else {
+                    rows.push(row)
+                }
             }
-            const state = item.command ? menuState(item.command) : undefined
-            const row = state === undefined ? item : Object.assign({}, item, state)
-            // One row per editor, each opening the same command with its id as the row's value.
-            if (item.command === "canvas-view.edit-in")
-                return editors.map(editor => Object.assign({}, row, {label: editors.length === 1 ? qsTr("Edit in %1").arg(editor.name) : editor.name, value: editor.id}))
-            return [row]
-        })
+            return rows
+        }
         return decorate(App.commands.menu("canvas-view")[index].items)
     }
     // A command of the strip (the registry's `canvas-view.*`), from a key or a menu. While Compare is on the picture has no
@@ -2087,8 +2099,8 @@ Item {
         anchors.margins: 2 * root.u
         visible: canvasData.editIn.active === true && pictureView.visible
         look: root.look
-        tone: canvasData.editIn.asking === true || canvasData.editIn.problem !== "" ? "attention" : "info"
-        title: canvasData.editIn.problem !== "" ? canvasData.editIn.problem : (canvasData.editIn.status ?? "")
+        tone: canvasData.editIn.asking === true || (canvasData.editIn.problem ?? "") !== "" ? "attention" : "info"
+        title: canvasData.editIn.active !== true ? "" : canvasData.editIn.problem !== "" ? canvasData.editIn.problem : canvasData.editIn.status
         titleName: "canvasViewEditInToastText"
         dismissible: false
         actions: Component {
