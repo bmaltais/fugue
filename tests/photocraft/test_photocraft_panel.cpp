@@ -1423,11 +1423,16 @@ wait
         QCOMPARE(shown.at(0).inputs.at(1).choices.at(0).text, QStringLiteral("New image"));
         QCOMPARE(shown.at(0).inputs.at(1).choices.at(1).text, QStringLiteral("Layer in this image"));
         QCOMPARE(shown.at(0).inputs.at(1).results.size(), 2);
-        // A word this version cannot mean is a refusal, as for `result`.
-        for (const char *bad : {R"("results": {"image": "window"})", R"("results": ["document"])"}) {
-            QVERIFY2(!parseActions((QByteArray(R"([{"name": "create", "fugue_action": "g", "selection": "optional", "prompt": "required", "seed": true, "result": "document",
-                    "inputs": [{"name": "result_as", "choices": ["image"], )") + bad + "}]}]").constData(), &why), bad);
-        }
+        // A word this version cannot mean leaves the row out, as for `result` (a newer companion may say more); the other rows stay.
+        const auto newer = parseActions(QByteArray(R"([{"name": "create", "fugue_action": "g", "selection": "optional", "prompt": "required", "seed": true, "result": "document",
+                    "inputs": [{"name": "result_as", "choices": ["image"], "results": {"image": "window"}}]},
+                   {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document", "inputs": []}])"), &why);
+        QVERIFY2(newer, qPrintable(why));
+        QCOMPARE(newer->size(), 1);
+        QCOMPARE(newer->at(0).name, QStringLiteral("upscale"));
+        // Not an object is no list a companion sends.
+        QVERIFY(!parseActions(QByteArray(R"([{"name": "create", "fugue_action": "g", "selection": "optional", "prompt": "required", "seed": true, "result": "document",
+                    "inputs": [{"name": "result_as", "choices": ["image"], "results": ["document"]}]}])"), &why));
         const FillLine line = parseFillLine(R"j({"event": "done", "layer": null, "document": "a barn (1 of 2)", "documents": ["a barn (1 of 2)", "a barn (2 of 2)"], "seconds": {}})j");
         QVERIFY(line.kind == FillLine::Kind::Event);
         QCOMPARE(line.event.result.document, QStringLiteral("a barn (1 of 2)"));

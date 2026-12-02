@@ -191,6 +191,7 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
         if (!selection.isString() || !prompt.isString() || !result.isString())
             return bad(QStringLiteral("needs a selection, a prompt and a result"));
         ActionRow row;
+        bool unknownResult = false; // a `results` word this version has no meaning for (below)
         row.name = name.toString();
         row.fugueAction = fugueAction.toString();
         row.seed = seed.toBool();
@@ -226,7 +227,7 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                     made.fugueActions.insert(it.key(), it.value().toString());
                 }
             }
-            // How each choice answers (Create's Result as): a word this version has no meaning for is a refusal, as for `result`.
+            // How each choice answers (Create's Result as): a word this version has no meaning for leaves the row out, as for `result`.
             const QJsonValue resultsValue = input.value(QLatin1String("results"));
             if (!resultsValue.isUndefined() && !resultsValue.isNull()) {
                 if (!resultsValue.isObject())
@@ -241,7 +242,7 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                     else if (word == QLatin1String("document"))
                         made.results.insert(it.key(), ResultKind::Document);
                     else
-                        return bad(QStringLiteral("has a results entry that is not layer, grow or document"));
+                        unknownResult = true;
                 }
             }
             const QJsonValue dependsValue = input.value(QLatin1String("depends_on"));
@@ -290,7 +291,7 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
         const auto needPrompt = needOf(prompt);
         const QString resultWord = result.toString();
         const bool knownResult = resultWord == QLatin1String("layer") || resultWord == QLatin1String("grow") || resultWord == QLatin1String("document");
-        if (!needSelection || !needPrompt || !knownResult)
+        if (!needSelection || !needPrompt || !knownResult || unknownResult)
             continue;
         row.selection = *needSelection;
         row.prompt = *needPrompt;
