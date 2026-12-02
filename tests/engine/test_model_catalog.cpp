@@ -278,6 +278,14 @@ private slots:
         QCOMPARE(model->handle().value("hash").toString(), "sha256:" + QString(64, 'a'));
     }
 
+    void aVersionNeedsAtLeastItsOwnFileInMemory() {
+        QJsonObject exact = bf16(); // 7751105712 bytes are 7392.03 MiB: 7393 is the least
+        exact.insert("memory_mb", 7393);
+        const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {exact}), "flux2-klein-4b", "t");
+        QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
+        QCOMPARE(catalog.all().size(), 1);
+    }
+
     void aCuratedLicenseCanSayNoCommercialUseAndCredit() {
         QJsonObject nc = bf16();
         nc.insert("license", "CC-BY-NC-4.0");
@@ -306,6 +314,25 @@ private slots:
         QTest::newRow("memory as text") << "memory_mb" << QJsonValue("lots") << "memory_mb";
         QTest::newRow("memory of zero") << "memory_mb" << QJsonValue(0) << "memory_mb";
         QTest::newRow("a file of another family") << "name" << QJsonValue("flux-2-klein-9b-fp8.safetensors") << "not one of this family";
+        QTest::newRow("memory below the file's own size") << "memory_mb" << QJsonValue(1) << "less than its file's size";
+        QTest::newRow("memory a MiB short of the file") << "memory_mb" << QJsonValue(7392) << "less than its file's size"; // 7751105712 bytes are 7392.03 MiB
+        QTest::newRow("a size no machine has") << "size" << QJsonValue(1e300) << "size";
+        QTest::newRow("a size past what a double holds") << "size" << QJsonValue(1.8e19) << "size";
+        QTest::newRow("a memory no machine has") << "memory_mb" << QJsonValue(1e300) << "memory_mb";
+        QTest::newRow("a dot part in the URL") << "url" << QJsonValue(QString(pinned).replace("/x.safetensors", "/../flux-2-klein-4b.safetensors")) << "commit URL";
+        QTest::newRow("an encoded dot part in the URL") << "url" << QJsonValue(QString(pinned).replace("/x.safetensors", "/%2e%2E/flux-2-klein-4b.safetensors")) << "commit URL";
+        QTest::newRow("an encoded slash in the URL") << "url" << QJsonValue(QString(pinned).replace("/x.safetensors", "/a%2Fflux-2-klein-4b.safetensors")) << "commit URL";
+        QTest::newRow("an empty part in the URL") << "url" << QJsonValue(QString(pinned).replace("/x.safetensors", "//flux-2-klein-4b.safetensors")) << "commit URL";
+        QTest::newRow("an org that is dots") << "url" << QJsonValue(QString(pinned).replace("/acme/", "/../").replace("x.safetensors", "flux-2-klein-4b.safetensors")) << "commit URL";
+        QTest::newRow("a control character in the URL") << "url" << QJsonValue(QString(pinned).replace("/x.safetensors", "/flux-2-klein-4b.safetensors%1b")) << "commit URL";
+        QTest::newRow("a URL for another file than its name") << "url" << QJsonValue(QString(pinned).replace("x.safetensors", "flux-2-klein-4b-fp8.safetensors")) << "does not end in its file name";
+        QTest::newRow("a license with an escape") << "license" << QJsonValue(QString("Apache-2.0") + QChar(0x1b) + "[2J") << "license is not a short plain name";
+        QTest::newRow("a license with a bidi mark") << "license" << QJsonValue(QString("Apache") + QChar(0x202e) + "0.2") << "license is not a short plain name";
+        QTest::newRow("a license over lines") << "license" << QJsonValue("Apache-2.0\nbuy this") << "license is not a short plain name";
+        QTest::newRow("a license that is a paragraph") << "license" << QJsonValue(QString(81, 'x')) << "license is not a short plain name";
+        QTest::newRow("a license address with a space") << "license_url" << QJsonValue("https://example.org/a b") << "license_url";
+        QTest::newRow("a license address with a control") << "license_url" << QJsonValue(QString("https://example.org/") + QChar(0x1b)) << "license_url";
+        QTest::newRow("a file name with a bidi mark") << "name" << QJsonValue(QString("flux-2-klein-4b") + QChar(0x202e) + ".safetensors") << "plain relative";
         QTest::newRow("a file nobody names") << "name" << QJsonValue("mystery.gguf") << "not one of this family";
         QTest::newRow("a parent folder") << "name" << QJsonValue("../flux-2-klein-4b.safetensors") << "plain relative";
         QTest::newRow("a label with a space") << "label" << QJsonValue("full precision") << "label";
@@ -351,6 +378,64 @@ private slots:
             QVERIFY(broken.all().isEmpty());
             QCOMPARE(broken.problems().size(), 1);
         }
+    }
+
+    // A word of the feed that reaches the window is clean: the family the file claims is cut of escapes and bidi marks in the sentence.
+    void theFamilyAFileClaimsIsCleanInTheSentenceAboutIt() {
+        const QString dirty = QString("FLUX.2 ") + QChar(0x1b) + "[31m" + QChar(0x202e) + "Klein 9B";
+        const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(dirty, {bf16()}), "flux2-klein-4b", "t.json");
+        QCOMPARE(catalog.problems().size(), 1);
+        const QString sentence = catalog.problems().first();
+        QVERIFY2(sentence.contains("FLUX.2 [31mKlein 9B"), qPrintable(sentence));
+        for (const QChar c : sentence)
+            QVERIFY2(c.category() != QChar::Other_Control && c.category() != QChar::Other_Format, qPrintable(sentence));
+    }
+
+    void aFileOverItsLimitsIsRefusedWholeNotRead() {
+        QJsonArray many;
+        for (int i = 0; i < kFeedVersionLimit; ++i)
+            many.append(version(QString("v%1").arg(i), "flux-2-klein-4b-fp8.safetensors", QChar('a' + i % 6)));
+        // 64 versions are read (the duplicate files among them are left out, which is another sentence), 65 are refused whole.
+        QVERIFY(!ModelCatalog::parseFeed(familyFile(kKlein, many), "flux2-klein-4b", "t.json").problems().join(' ').contains("more than"));
+        many.append(version("one-more", "flux-2-klein-4b-fp8.safetensors", 'f'));
+        const ModelCatalog tooMany = ModelCatalog::parseFeed(familyFile(kKlein, many), "flux2-klein-4b", "t.json");
+        QVERIFY(tooMany.all().isEmpty());
+        QCOMPARE(tooMany.problems().size(), 1);
+        QVERIFY2(tooMany.problems().first().contains("more than 64 versions"), qPrintable(tooMany.problems().first()));
+
+        QJsonObject padded{{"family", kKlein}, {"resource", kDiffusion}, {"versions", QJsonArray{bf16()}}, {"note", QString(kFeedFileLimit, 'x')}};
+        const ModelCatalog big = ModelCatalog::parseFeed(QJsonDocument(padded).toJson(QJsonDocument::Compact), "flux2-klein-4b", "t.json");
+        QVERIFY(big.all().isEmpty());
+        QVERIFY2(big.problems().first().contains("larger than 256 KB"), qPrintable(big.problems().first()));
+
+        // The folder reader never reads more than one byte past the limit of a file, and says the same.
+        QTemporaryDir models;
+        writeFile(models.filePath("flux2-klein-4b.json"), QJsonDocument(padded).toJson(QJsonDocument::Compact));
+        const ModelCatalog folder = ModelCatalog::readFeedFolder(models.path());
+        QVERIFY(folder.all().isEmpty());
+        QVERIFY2(folder.problems().join(' ').contains("larger than 256 KB"), qPrintable(folder.problems().join(' ')));
+    }
+
+    void aFileNotNamedForAFamilyIdIsLeftOutWhole() {
+        for (const QString &id : {QString("Flux2-Klein-4B"), QString("flux2 klein 4b"), QString("flux2.klein-4b"), QString("-flux2")}) {
+            const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {bf16()}), id, "t.json");
+            QVERIFY2(catalog.all().isEmpty() && catalog.problems().size() == 1, qPrintable(id));
+        }
+    }
+
+    // One folder is read the way a person's Fugue reads it, so CI can judge a pull request with it: a file another file of the folder already lists is left out.
+    void aFolderLeavesOutAVersionAnotherFileAlreadyLists() {
+        QTemporaryDir models;
+        writeFile(models.filePath("flux2-klein-4b.json"), familyFile(kKlein, {bf16(), fp8()}));
+        // The 9B file lists the 4B bf16 file again, under its own name: the same sha256.
+        writeFile(models.filePath("flux2-klein-9b.json"), familyFile("FLUX.2 Klein 9B", {version("bf16", "flux-2-klein-9b.safetensors", 'a'), version("fp8", "flux-2-klein-9b-fp8.safetensors", 'd')}));
+        writeFile(models.filePath("publishers.json"), "{\"publishers\": []}");
+        const ModelCatalog catalog = ModelCatalog::readFeedFolder(models.path());
+        QCOMPARE(catalog.all().size(), 3);
+        QVERIFY(catalog.find("feed:flux2-klein-4b:bf16") && catalog.find("feed:flux2-klein-9b:fp8"));
+        QVERIFY(!catalog.find("feed:flux2-klein-9b:bf16"));
+        QCOMPARE(catalog.problems().size(), 1);
+        QVERIFY2(catalog.problems().first().contains("another file"), qPrintable(catalog.problems().first()));
     }
 
     // The curated layer adds; it never says something else of an entry another layer has, nor lists a file twice.

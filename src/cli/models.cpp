@@ -1,5 +1,6 @@
 // `fugue model list` (spec 13.1): the models found on disk (8.9) and offered by providers (8.2).
 // `fugue model get <workflow|template>`: the models it names that are not here, downloaded (#89).
+// `fugue model check-catalog <models folder>`: Fugue's own reading of a curated catalog (fugue-workflows #65), what CI judges a pull request by.
 //
 // A file on disk gets a handle only when its content hash is known (2.5: the hash is the
 // identity), and listing reads no model file: hashing a model of several GB takes from seconds to
@@ -9,8 +10,11 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 
@@ -26,6 +30,7 @@
 #include "engine/host_models.h"
 #include "engine/model_catalog.h"
 #include "engine/model_download.h"
+#include "engine/model_family.h"
 #include "engine/model_folder_finder.h"
 #include "engine/place_policy.h"
 #include "engine/model_library.h"
@@ -269,6 +274,81 @@ Reply modelList(const Command &command, Context &context) {
 // `fugue model find-folders`: the model folders a person already has (8.9, #619), found by folder names and file sizes.
 // Read-only: no file is opened, hashed or written. `--only <place,...>` restricts it to those places (a path or one of the
 // ids `places` lists); a place that is not named is never touched.
+namespace {
+
+// Every model a template of `root` requires that belongs to a family the catalog lists (the family Fugue's own table gives its file
+// name) must be one of that family's versions: the same hash, name, size and source. A template of a family with no catalog is no business of it.
+QStringList templateProblems(const ModelCatalog &catalog, const QString &root, int *checked) {
+    QHash<QString, QList<const CatalogModel *>> byFamily;
+    for (const CatalogModel &version : catalog.all())
+        byFamily[version.family] << &version;
+    QStringList problems;
+    for (const QString &template_ : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (template_.startsWith(QLatin1Char('.')) || template_ == QLatin1String("bin") || template_ == QLatin1String("models"))
+            continue;
+        QFile file(QDir(root).filePath(template_ + QStringLiteral("/workflow.fugue")));
+        if (!file.open(QIODevice::ReadOnly))
+            continue; // not a template: bin/check says what is wrong with a folder
+        const QJsonDocument document = QJsonDocument::fromJson(file.read(64 * 1024 * 1024));
+        ++*checked;
+        const QJsonArray models = document.object().value(QStringLiteral("requires")).toObject().value(QStringLiteral("models")).toArray();
+        for (const QJsonValue &value : models) {
+            const QJsonObject model = value.toObject();
+            const QString name = model.value(QStringLiteral("name")).toString();
+            const QString resource = model.value(QStringLiteral("resource")).toString();
+            const QString family = modelFamily(resource, name);
+            const QList<const CatalogModel *> versions = byFamily.value(family);
+            if (family.isEmpty() || versions.isEmpty())
+                continue;
+            const QString where = QStringLiteral("%1/workflow.fugue: requires %2").arg(template_, cleanText(name, 120));
+            QString hash = model.value(QStringLiteral("hash")).toString();
+            hash.remove(QStringLiteral("sha256:"));
+            const auto version = std::find_if(versions.cbegin(), versions.cend(), [&](const CatalogModel *each) { return each->sha256 == hash.toLower(); });
+            if (version == versions.cend()) {
+                problems << QStringLiteral("%1, which is not a version of %2 in the catalog.").arg(where, family);
+                continue;
+            }
+            const auto differs = [&](const char *what) { problems << QStringLiteral("%1 with a %2 that differs from the catalog's version %3.").arg(where, QLatin1String(what), (*version)->label); };
+            if ((*version)->file != name)
+                differs("name");
+            if (qint64(model.value(QStringLiteral("size")).toDouble()) != (*version)->size)
+                differs("size");
+            if ((*version)->url != model.value(QStringLiteral("source")).toString())
+                differs("source");
+        }
+    }
+    return problems;
+}
+
+} // namespace
+
+Reply modelCheckCatalog(const Command &command, Context &) {
+    const QString folder = QDir::cleanPath(expandHome(command.positionals.at(0)));
+    if (!QFileInfo(folder).isDir())
+        return Reply::failure(makeError("usage", QStringLiteral("%1 is not a folder.").arg(command.positionals.at(0)),
+                                        "Give the models/ folder of the fugue-workflows checkout."));
+    const ModelCatalog catalog = ModelCatalog::readFeedFolder(folder);
+    QStringList problems = catalog.problems();
+    const int files = int(QDir(folder).entryList({QStringLiteral("*.json")}, QDir::Files).size()) - int(QFileInfo::exists(folder + QStringLiteral("/publishers.json")));
+    if (files <= 0)
+        problems << QStringLiteral("%1 has no model files.").arg(folder);
+    int templates = 0;
+    if (command.has("templates")) {
+        const QString root = QDir::cleanPath(expandHome(command.value("templates")));
+        if (!QFileInfo(root).isDir())
+            return Reply::failure(makeError("usage", QStringLiteral("%1 is not a folder.").arg(command.value("templates")), "Give the templates folder."));
+        problems += templateProblems(catalog, root, &templates);
+    }
+    if (!problems.isEmpty()) {
+        Errors errors;
+        for (const QString &problem : std::as_const(problems))
+            errors.append(makeError("invalid_document", cleanText(problem, 600)));
+        return Reply::failure(errors);
+    }
+    return Reply::success(QJsonObject{{"files", files}, {"versions", int(catalog.all().size())}, {"templates", templates}},
+                          QStringLiteral("%1 model files, %2 versions, no problems.").arg(files).arg(catalog.all().size()));
+}
+
 Reply modelFindFolders(const Command &command, Context &context) {
     const FinderEnv env = FinderEnv::system();
     // The places are a table (no I/O): `--only` narrows it first, and only the chosen ones are then looked at (an lstat each, links

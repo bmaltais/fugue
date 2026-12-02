@@ -540,17 +540,17 @@ private slots:
         QFile file(templates.filePath("models/flux2-klein-4b.json"));
         QVERIFY(QDir().mkpath(templates.filePath("models")) && file.open(QIODevice::WriteOnly));
         file.write(QJsonDocument(QJsonObject{{"family", "FLUX.2 Klein 4B"}, {"resource", "fugue/diffusion-model"},
-                                             {"versions", QJsonArray{version("bf16", "flux-2-klein-4b.safetensors", 'a', 7751105712, 5500),
+                                             {"versions", QJsonArray{version("bf16", "flux-2-klein-4b.safetensors", 'a', 7751105712, 7500),
                                                                      version("fp8", "flux-2-klein-4b-fp8.safetensors", 'b', 4070624520, 0),
-                                                                     version("Q8_0", "flux-2-klein-4b-Q8_0.gguf", 'c', 4300644928, 7000)}}}).toJson());
+                                                                     version("Q8_0", "flux-2-klein-4b-Q8_0.gguf", 'c', 4300644928, 7700)}}}).toJson());
         file.close();
         qputenv("FUGUE_TEMPLATES", templates.path().toUtf8());
         const QList<KnownSource> sources = knownModelSources(nullptr);
         qunsetenv("FUGUE_TEMPLATES");
-        QVERIFY(std::any_of(sources.cbegin(), sources.cend(), [](const KnownSource &s) { return s.label == "bf16" && s.memoryMb == 5500; }));
+        QVERIFY(std::any_of(sources.cbegin(), sources.cend(), [](const KnownSource &s) { return s.label == "bf16" && s.memoryMb == 7500; }));
 
         SourceLookup lookup = lookupOf(sources);
-        lookup.hostMemoryMb = [](const QString &) -> std::optional<qint64> { return 6000; };
+        lookup.hostMemoryMb = [](const QString &) -> std::optional<qint64> { return 7600; };
         const QString fp8Hash = QStringLiteral("sha256:") + QString(64, 'b');
         const HostDownloadPlan plan = planHostDownloads({need(handleOf("flux-2-klein-4b-fp8.safetensors", fp8Hash, 4070624520))}, lookup);
         QCOMPARE(plan.items.size(), 1);
@@ -561,9 +561,9 @@ private slots:
         QCOMPARE(versions.at(2).label, QStringLiteral("Q8_0"));
         QCOMPARE(versions.at(1).name, QStringLiteral("flux-2-klein-4b.safetensors"));
         QCOMPARE(versions.at(1).source, QUrl("https://huggingface.co/acme/klein/resolve/" + QString(40, 'a') + "/flux-2-klein-4b.safetensors"));
-        QVERIFY(versions.at(0).fits);  // 3882 MiB and a fifth in 6000
-        QVERIFY(versions.at(1).fits);  // 7392 MiB by its size, but the catalog says 5500: it fits
-        QVERIFY(!versions.at(2).fits); // 4100 MiB by its size, but the catalog says 7000: it does not
+        QVERIFY(versions.at(0).fits);  // 3882 MiB and a fifth in 7600
+        QVERIFY(versions.at(1).fits);  // 7392 MiB and a fifth by its size (8870), but the catalog says 7500: it fits
+        QVERIFY(!versions.at(2).fits); // 4100 MiB and a fifth by its size (4920), but the catalog says 7700: it does not
         QVERIFY(versions.at(1).recommended && !versions.at(0).recommended && !versions.at(2).recommended); // the largest that fits
         // Each version carries its license to the question, and the item says the chosen one's (#65).
         QCOMPARE(versions.at(0).license, QStringLiteral("Apache-2.0"));

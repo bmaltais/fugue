@@ -24,6 +24,9 @@
 // It is parsed at the boundary (parseFeed) and a version is left out, with a sentence in problems(), when it is malformed, when its
 // URL is not a Hugging Face commit URL, when it has no test, or when its file name is not of the family; a file whose family is not the
 // one its own name says is left out whole. It never replaces an entry of another layer, nor repeats a file (sha256) one of them has.
+// The same reading is the one CI makes of a pull request's models/ (`fugue model check-catalog`, so there is one judge): a file over
+// kFeedFileLimit bytes or with more than kFeedVersionLimit versions is refused whole, every number is a whole number in range, and
+// every word the feed gives goes through cleanText before a person reads it.
 //
 // Nothing here fetches anything. Fetching is a person's decision (spec 6.7: nothing silent), made
 // where the model is picked, with the license shown (canvas/widget_edit.h).
@@ -38,6 +41,10 @@ namespace fugue {
 class FileHashes;
 class ModelLibrary;
 struct PortType;
+
+// What a curated file may be: its size and its number of versions (a feed that sends more is refused whole, never read in part).
+constexpr qint64 kFeedFileLimit = 256 * 1024;
+constexpr int kFeedVersionLimit = 64;
 
 struct CatalogModel {
     QString id;           // stable, lower case: replaced by a later file's entry of the same id
@@ -87,6 +94,10 @@ public:
     static ModelCatalog parse(const QByteArray &json, const QString &what);
     // One curated file (above), named `<familyId>.json`; `what` is the file in the sentences.
     static ModelCatalog parseFeed(const QByteArray &json, const QString &familyId, const QString &what);
+    // Every curated file of a `models/` folder (publishers.json is no model), one file left out never hurting the others, and a version
+    // another file of the folder already lists (its id or its sha256) left out with a sentence. No other layer is read: this is what
+    // `fugue model check-catalog` judges, and what load() adds as its last layer.
+    static ModelCatalog readFeedFolder(const QString &folder);
 
     // The entries, in the order the files list them, for one resource type.
     QList<CatalogModel> forType(const QString &resource) const;
