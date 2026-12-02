@@ -38,7 +38,9 @@ void log(const QByteArray &text) {
 }
 
 QJsonObject describeReply(bool shares) {
-    const QJsonObject toy{{"name", "toy"}, {"title", "Toy model"}, {"status", "ready"}, {"properties", QJsonObject{{"edit", false}}}};
+    // The toy is priced $0.02 an image (engine/price.h); the slow one says nothing, which is unknown, not free.
+    const QJsonObject price{{"terms", QJsonArray{QJsonObject{{"per", "image"}, {"amount_usd", 0.02}}}}, {"checked", "2026-12-01"}};
+    const QJsonObject toy{{"name", "toy"}, {"title", "Toy model"}, {"status", "ready"}, {"properties", QJsonObject{{"edit", false}}}, {"price", price}};
     const QJsonObject slow{{"name", "toy-slow"}, {"status", "loading"}, {"reason", "It is warming up."}};
     return {{"protocol", 1},
             {"engine", "toy-engine"},

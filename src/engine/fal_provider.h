@@ -55,7 +55,7 @@ struct FalModel {
 
     QString id;    // the endpoint id, such as fal-ai/flux/dev: the served name of the handle
     QString title;
-    QString price; // fal.ai's published price, for the title
+    PriceField price; // what it costs (engine/price.h): the title and the cost estimate are made from it
     Kind kind = Kind::Generate;
     QString sizeField; // "image_size" ({width, height}); empty: not sent
     QString stepsField;

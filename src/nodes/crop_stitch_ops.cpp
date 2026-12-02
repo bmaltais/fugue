@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "nodes/image_size.h"
+#include "engine/picture_fit.h"
 
 namespace fugue::nodes {
 

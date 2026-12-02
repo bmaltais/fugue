@@ -2,8 +2,8 @@
 // image.generate and image.edit (8.1). The kernels only translate (node_kernel.h): inputs to a
 // JobRequest, and the JobResult to outputs with the values actually used (3.3).
 
+#include "engine/picture_fit.h"
 #include "nodes/image_cover.h"
-#include "nodes/image_size.h"
 #include "nodes/kernels.h"
 #include "nodes/mask_ops.h"
 #include "nodes/pixel_io.h"
@@ -28,38 +28,22 @@ namespace {
 const QString kGenerate = QStringLiteral("image.generate");
 const QString kEdit = QStringLiteral("image.edit");
 
-// Fantasi's choices (generator.h, generator.cpp at 6aa8dc2), kept as Fugue's starting ones.
-constexpr int kSizeMultiple = 64;          // image sizes go in steps of 64
+// Fantasi's choices (generator.h, generator.cpp at 6aa8dc2), kept as Fugue's starting ones (engine/picture_fit.h has the sizes).
 // Edit Image's references: Fugue's starting four (14.1), when the model reports no
 // `max_reference_images`; a reported limit holds, higher or lower.
 constexpr int kReferences = 4;
 
-// The size nearest a megapixel in the shape width x height, in steps of 64 (fitMegapixel), as
-// Image Size makes it.
-QSize fitMegapixel(int width, int height) { return sizeForMegapixels(double(width) / height, 1.0, kSizeMultiple); }
-
-// A side in the shape of `aspect` (width / height) next to a given one, in steps of 64.
-int alongside(double length, double aspect) {
-    return std::max(1, int(std::lround(length * aspect / kSizeMultiple))) * kSizeMultiple;
-}
-
 // Whether a picture goes to the model as it is (prepareBase): a PNG standing upright, in steps
-// of 64 and near a megapixel (0.4 to 1.6).
+// of 64 and near a megapixel (0.4 to 1.6, mayGoAsItIs).
 bool worksAsItIs(const MediaHandle &image) {
-    if (!image.hasFile() || image.format() != QLatin1String("png"))
-        return false;
-    const double area = double(image.width()) * image.height();
-    if (image.width() % kSizeMultiple != 0 || image.height() % kSizeMultiple != 0 || area > 1.6 * kMegapixel ||
-        area < 0.4 * kMegapixel)
+    if (!image.hasFile() || image.format() != QLatin1String("png") || !mayGoAsItIs(QSize(image.width(), image.height())))
         return false;
     vips::VImage header = vips::VImage::new_from_file(QFile::encodeName(image.path()).constData());
     return header.get_typeof("orientation") == 0 || header.get_int("orientation") == 1;
 }
 
 // The size a picture goes to the model at when nothing else sets it.
-QSize ownSize(const MediaHandle &image) {
-    return worksAsItIs(image) ? QSize(image.width(), image.height()) : fitMegapixel(image.width(), image.height());
-}
+QSize ownSize(const MediaHandle &image) { return *ownSentSize(QSize(image.width(), image.height()), worksAsItIs(image)); }
 
 // The picture at exactly `size`: as it is when it already is, else scaled to cover the size,
 // cut from the middle and written as an 8-bit RGB PNG to `path` (prepareBase).
@@ -199,6 +183,11 @@ public:
     }
 
 private:
+    // A side written on the node, as request() reads it: nothing when it is left unset.
+    static std::optional<int> writtenSide(const NodeContext &context, const QString &name) {
+        return context.inputs.contains(name) ? std::optional<int>(int(context.input(name).number())) : std::nullopt;
+    }
+
     // Edit Image's references, each prepared on its own (prepareBase), into request.inputs.
     Result<std::optional<QSize>> references(const NodeContext &context, const Selection &selection,
                                             JobRequest &request) const {
@@ -236,15 +225,10 @@ private:
         if (!context.inputs.contains(QStringLiteral("image")))
             return std::optional<QSize>();
         const MediaHandle image = context.input(QStringLiteral("image")).media();
-        const double aspect = double(image.width()) / image.height();
-        const bool width = context.inputs.contains(QStringLiteral("width"));
-        const bool height = context.inputs.contains(QStringLiteral("height"));
-        const int w = int(context.input(QStringLiteral("width")).number());
-        const int h = int(context.input(QStringLiteral("height")).number());
-        const QSize size = width && height ? QSize(w, h)
-                           : width         ? QSize(w, alongside(w, 1 / aspect))
-                           : height        ? QSize(alongside(h, aspect), h)
-                                           : ownSize(image);
+        const std::optional<int> width = writtenSide(context, QStringLiteral("width"));
+        const std::optional<int> height = writtenSide(context, QStringLiteral("height"));
+        const QSize size = *startImageSize(width, height, QSize(image.width(), image.height()),
+                                           width || height ? std::nullopt : std::optional<QSize>(ownSize(image)));
         const Result<QString> path = prepared(image, size, QDir(context.workDir).filePath(QStringLiteral("start.png")));
         if (!path)
             return path.errors();

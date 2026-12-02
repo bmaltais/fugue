@@ -378,6 +378,27 @@ private slots:
         QCOMPARE(sent->params.value("steps").toInt(), 8);
     }
 
+    // --- no size before a run (#403) ---
+
+    // The service decides the size it makes (Gemini by tier, Replicate by megapixels, Cloudflare within 1920): what the node asks for is not
+    // what a check downstream can rely on, so the node says none, written or not, and a picture file that cannot be read is no crash of the
+    // check (it was read, outside the guard, to say a size).
+    void aNodeSaysNoSizeBeforeARunWhateverItIsGiven() {
+        Bench bench;
+        const auto none = [&](const QString &id, const Values &inputs) { return bench.kernel(id)->outputSizes(bench.context(id, inputs)).isEmpty(); };
+        QVERIFY(none(kGenerate, {{"prompt", "a cat"}, {"width", 8192}, {"height", 8192}}));
+        QVERIFY(none(kGenerate, {{"prompt", "a cat"}}));
+        // A cached picture the check has a handle of, whose file is no picture any more.
+        const QString path = writePng(bench.file("cached.png"), 1024, 1024);
+        const Value unreadable = bench.image(path);
+        QFile garbage(path);
+        QVERIFY(garbage.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        garbage.write("not a png");
+        garbage.close();
+        QVERIFY(none(kGenerate, {{"prompt", "a cat"}, {"image", unreadable}}));
+        QVERIFY(none(kEdit, {{"instruction", "mix"}, {"images", Value::list({unreadable})}}));
+    }
+
     // --- Generate Image: the start image (Fantasi's prepareBase) ---
 
     // A PNG a model works in (a multiple of 64, near a megapixel) goes as it is, at its own

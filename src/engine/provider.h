@@ -19,6 +19,7 @@
 #include <optional>
 
 #include "engine/error.h"
+#include "engine/price.h"
 #include "engine/result.h"
 
 namespace fugue {
@@ -51,6 +52,10 @@ struct OfferedModel {
     QJsonObject properties; // for routing (8.1): e.g. {"edit": true, "input": ["text"]}
     QJsonObject limits;     // min_width, max_width, min_height, max_height, ...
     QJsonObject defaults;   // steps, guidance, width, height
+    // What the service charges for it (engine/price.h, #403). None: not known, which is never free. A price that was given and
+    // refused (parsePrice) leaves it empty and says why in `priceRefused`, one sentence for the person.
+    std::optional<Price> price;
+    QString priceRefused;
 };
 
 struct CapabilityOffer {
@@ -99,7 +104,7 @@ struct Description {
 // ready, anonymous model each: a provider that takes its model files in the job, shown as
 // `filesTitle`), or an object by id: {"status", "reason", "hint", "properties", "limits",
 // "defaults", "models": [...]}. A model is a string (its name), or {"name", "hash", "resource",
-// "title", "status", "reason", "hint", "properties", "limits", "defaults"}, or has a "handle"
+// "title", "status", "reason", "hint", "properties", "limits", "defaults", "price"}, or has a "handle"
 // object; what the capability gives for properties, limits and defaults the model has not.
 // Without "models" the capability is one anonymous model with the capability's status.
 // A status other than ready or loading is unavailable; absent is ready. `engine` of the reply,

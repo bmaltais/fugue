@@ -97,7 +97,7 @@ QList<CloudflareModel> cloudflareShippedModels() {
         if (model.id.isEmpty())
             continue;
         model.title = row.value("title").toString(model.id);
-        model.price = row.value("price").toString();
+        model.price = priceOfRow(row, QStringLiteral("Cloudflare ") + model.id);
         model.multipart = row.value("format").toString() == QLatin1String("multipart");
         model.size = row.value("size").toBool();
         model.sizeMin = row.value("size_min").toInt();
@@ -254,7 +254,9 @@ Result<Description> CloudflareProvider::description() const {
     for (const CloudflareModel &model : models()) {
         OfferedModel offered;
         offered.handle = QJsonObject{{"resource", kImageResource}, {"name", model.id}};
-        offered.title = model.price.isEmpty() ? model.title : QStringLiteral("%1 (%2)").arg(model.title, model.price);
+        offered.title = model.price.price ? QStringLiteral("%1 (%2)").arg(model.title, model.price.price->text()) : model.title;
+        offered.price = model.price.price;
+        offered.priceRefused = model.price.refused;
         offered.status = keyed && account ? ModelStatus::Ready : ModelStatus::Unavailable;
         if (!keyed) {
             offered.reason = QStringLiteral("%1 has no API token.").arg(m_instance.name);

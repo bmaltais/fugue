@@ -180,6 +180,7 @@ private slots:
         QCOMPARE(fill->properties.value("inputs").toArray(), QJsonArray{"mask"});
         QCOMPARE(fill->status, ModelStatus::Ready);
         QVERIFY(fill->title.contains("$0.04/image"));
+        QVERIFY(fill->price && fill->price->approximate); // the vendor's page for it could not be read
         QCOMPARE(described->offer("image.generate")->models.first().defaults.value("steps").toInt(), 4);
 
         // Without a key nothing can run: the models say so, and a job is refused before anything is sent.

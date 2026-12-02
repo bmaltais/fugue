@@ -75,6 +75,10 @@ OfferedModel parseModel(const QJsonValue &entry, const QJsonObject &capability, 
     model.properties = mergedObject(capability.value("properties").toObject(), object.value("properties").toObject());
     model.limits = mergedObject(capability.value("limits").toObject(), object.value("limits").toObject());
     model.defaults = mergedObject(capability.value("defaults").toObject(), object.value("defaults").toObject());
+    // A price is the model's own: a capability's price would not say which of its models it is for.
+    const PriceField price = priceOfRow(object, model.title);
+    model.price = price.price;
+    model.priceRefused = price.refused;
     return model;
 }
 

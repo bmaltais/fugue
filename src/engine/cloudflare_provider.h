@@ -43,7 +43,7 @@ QString cloudflareAddress(const ProviderInstance &instance);
 struct CloudflareModel {
     QString id;    // @cf/black-forest-labs/flux-1-schnell: the served name of the handle
     QString title;
-    QString price; // Cloudflare's published price, for the title
+    PriceField price; // what it costs (engine/price.h): the title and the cost estimate are made from it
     bool multipart = false;
     bool size = false; // width and height are sent (clamped to sizeMin..sizeMax)
     int sizeMin = 0, sizeMax = 0;

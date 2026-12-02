@@ -189,6 +189,11 @@ Reply validateWorkflow(const Command &command, Context &context) {
         lines << QStringLiteral("Run time: %1").arg(validation.runTime.line());
         json.insert("run_time", validation.runTime.toJson());
     }
+    // What it would cost on the paid services it is routed to (#403); nothing when no node of one would run.
+    if (validation.cost.hasEstimate()) {
+        lines << QStringLiteral("Cost: %1").arg(validation.cost.line());
+        json.insert("cost", validation.cost.toJson());
+    }
     Reply reply = Reply::success(json, lines.join('\n'));
     reply.errors = validation.errors; // warnings only
     return reply;

@@ -15,6 +15,7 @@
 #include "engine/host_downloads.h"
 #include "engine/input_use.h"
 #include "engine/run_targets.h"
+#include "engine/cost_estimate.h"
 #include "engine/run_times.h"
 
 namespace fugue::cli {
@@ -50,6 +51,9 @@ struct Validation {
     QList<GpuPlaceEstimate> gpu;
     // How long a run would take, from the runs before it (engine/run_times.h, #603); hasEstimate() false when not known.
     RunTimeEstimate runTime;
+    // What it would cost on the paid services it is routed to, from their prices (engine/cost_estimate.h, #403); hasEstimate() false when
+    // no node of a paid service would run or is cached.
+    CostEstimate cost;
 };
 
 // Nothing runs. checkGraph() asks the providers to describe themselves only when some
