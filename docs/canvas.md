@@ -589,8 +589,8 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object)) can do that first fill.
 - **Expand** grows the canvas, then continues the picture into the new border. It needs no selection: the bar shows a
   **Grow the canvas** row: how the canvas grows, **One side** (Left, Right, Top or Bottom, and how much, 25% or 50% of the
-  picture's size on that side) or **to a shape**, Original, 1:1, 5:4, 4:3, 3:2 or 16:9. A shape grows the shorter axis on both
-  sides, half each (in multiples of 16), so the picture is centred; 5:4, 4:3, 3:2 and 16:9 have a second button, **Landscape** or
+  picture's size on that side) or **to a shape**, Original, 1:1, 5:4, 4:3, 3:2 or 16:9. A shape grows the shorter axis the same on both
+  sides (in multiples of 16, so it can miss the shape by up to 16 px), so the picture is centred; 5:4, 4:3, 3:2 and 16:9 have a second button, **Landscape** or
   **Portrait** (16:9 turned round is 9:16); Original, and a picture that already has the shape, grow a quarter more on every side.
   Generate first grows the canvas (one step in History, Undo takes it back; the new area is pre-filled from the edge
   pixels as a layer called "Expanded area") and then fills the new border plus 32 px of the old picture, with 256 px of the

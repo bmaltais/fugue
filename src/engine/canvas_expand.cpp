@@ -44,12 +44,9 @@ std::optional<std::pair<int, int>> ratioOf(const QString &word, bool portrait) {
     return portrait ? std::pair<int, int>{tall, wide} : std::pair<int, int>{wide, tall};
 }
 
-// The growth that gives `total` more pixels along one axis, centred: half before, half after, the odd 16 after.
-std::pair<int, int> split(int total) {
-    const int units = total / expandMultiple;
-    const int before = (units / 2) * expandMultiple;
-    return {before, total - before};
-}
+// The growth that gives `added` more pixels along one axis, the same on both sides, in multiples of 16: the picture stays in the middle, and an
+// editor that can only anchor (PhotoCraft's Canvas Size) puts the result where Fugue did. It may miss the shape by up to 16 px.
+int each(double added) { return int(std::lround(added / 2.0 / expandMultiple)) * expandMultiple; }
 
 // Each margin cut into `count` parts, in multiples of 16 where the margin is one, the larger parts first.
 QList<Margins> cut(const Margins &total, int count) {
@@ -105,13 +102,11 @@ Result<Margins> expandMargins(const QVariantMap &expand, int width, int height) 
         }
         const qint64 across = qint64(width) * rh, down = qint64(height) * rw; // width / height against rw / rh, without a division
         if (across < down) {
-            const int total = int(std::lround((double(height) * rw / rh - width) / expandMultiple)) * expandMultiple;
-            std::tie(margins.left, margins.right) = split(total);
+            margins.left = margins.right = each(double(height) * rw / rh - width);
         } else if (across > down) {
-            const int total = int(std::lround((double(width) * rh / rw - height) / expandMultiple)) * expandMultiple;
-            std::tie(margins.top, margins.bottom) = split(total);
+            margins.top = margins.bottom = each(double(width) * rh / rw - height);
         }
-        // The picture already has the ratio (or is within 8 px of it): every side grows by 25%, so a preset always adds something.
+        // The picture already has the ratio (or is within 16 px of it): every side grows by 25%, so a preset always adds something.
         if (!margins.any())
             margins = {percentOf(width, 25), percentOf(height, 25), percentOf(width, 25), percentOf(height, 25)};
     } else if (byMargins) {

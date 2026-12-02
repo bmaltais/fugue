@@ -438,23 +438,23 @@ private slots:
         QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 80);
     }
 
-    // Expand to a shape (#847): the canvas is 64 x 64, 16:9 wants 114 wide, so 48 more in 16s, half each side (the odd 16 on the right).
+    // Expand to a shape (#847): the canvas is 64 x 64, 16:9 wants 114 wide, so 50 more, 32 on each side (in 16s, the same on both).
     void expandToARatioGrowsTheShorterAxisInOneRound() {
         const QString id = canvas();
         const QString grow = write("grow.fugue", kGrow);
         const Outcome ran = fugue({"canvas", "act", id, grow, "--ratio", "16:9", "--wait", "--json"});
         QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
         const QJsonObject expanded = ran.data().value("expanded").toObject();
-        QCOMPARE(expanded.value("width").toInt(), 112);
+        QCOMPARE(expanded.value("width").toInt(), 128);
         QCOMPARE(expanded.value("height").toInt(), 64);
         QCOMPARE(expanded.value("rounds").toInt(), 1);
-        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 112);
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 128);
         // Portrait turns it round: 9:16 of 64 wide is 114 tall.
         const QString other = canvas();
         const Outcome tall = fugue({"canvas", "act", other, grow, "--ratio", "16:9", "--orientation", "portrait", "--wait", "--json"});
         QVERIFY2(tall.exitCode == 0, tall.out + tall.err);
         QCOMPARE(tall.data().value("expanded").toObject().value("width").toInt(), 64);
-        QCOMPARE(tall.data().value("expanded").toObject().value("height").toInt(), 112);
+        QCOMPARE(tall.data().value("expanded").toObject().value("height").toInt(), 128);
     }
 
     // Several sides at once redraw a ring: the Region's selection is the new border and 32 px of the old picture beside it, so the middle of

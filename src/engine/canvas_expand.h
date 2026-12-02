@@ -4,7 +4,7 @@
 //   - expandMargins(): the margins a growth asks for, from the request's `expand` map. One side by an amount (`side` and `percent` or
 //     `pixels`), the four sides at once (`margins`: left, top, right, bottom, each pixels or a percent of that axis), or the shape of the
 //     picture (`ratio`, and `orientation`): the smallest canvas of that ratio that holds the picture, grown on the axis that is too
-//     short, half on each side, in multiples of 16 (the odd 16 goes to the right or the bottom). A picture that already has the ratio,
+//     short, the same on both sides, in multiples of 16 (so it can miss the shape by up to 16 px, and an editor that can only anchor the picture, PhotoCraft's Canvas Size, puts the result where Fugue did). A picture that already has the ratio,
 //     and `original`, grow 25% on every side, so a preset always adds something. Nothing here crops: a negative margin is refused.
 //   - expandRounds(): a growth in steps. No side may grow by more than half the picture's side it grows from in one round (the canvas
 //     grows after each), so a big jump is the fewest rounds that keep to it, every margin split evenly, the larger parts first. One round

@@ -53,15 +53,15 @@ private slots:
         QTest::addColumn<QString>("ratio");
         QTest::addColumn<QString>("orientation");
         QTest::addColumn<Margins>("margins");
-        // 832 x 1216. The axis that is too short grows, half on each side in multiples of 16, the odd 16 on the right or the bottom.
+        // 832 x 1216. The axis that is too short grows, the same on both sides, in multiples of 16.
         QTest::newRow("original") << "original" << "landscape" << Margins{208, 304, 208, 304}; // 25% on every side
         QTest::newRow("1:1") << "1:1" << "landscape" << Margins{192, 0, 192, 0};                  // 1216 x 1216
         QTest::newRow("1:1 portrait is the same") << "1:1" << "portrait" << Margins{192, 0, 192, 0};
-        QTest::newRow("5:4") << "5:4" << "landscape" << Margins{336, 0, 352, 0};                  // 1520
-        QTest::newRow("4:3") << "4:3" << "landscape" << Margins{384, 0, 400, 0};                  // 1621.3 -> 1616
+        QTest::newRow("5:4") << "5:4" << "landscape" << Margins{352, 0, 352, 0};                  // 1520 wanted: 1536
+        QTest::newRow("4:3") << "4:3" << "landscape" << Margins{400, 0, 400, 0};                  // 1621.3 wanted: 1632
         QTest::newRow("3:2") << "3:2" << "landscape" << Margins{496, 0, 496, 0};                  // 1824
-        QTest::newRow("16:9") << "16:9" << "landscape" << Margins{656, 0, 672, 0};                // 2161.8 -> 2160
-        QTest::newRow("4:3 portrait") << "4:3" << "portrait" << Margins{32, 0, 48, 0};            // 3:4 is 912 wide
+        QTest::newRow("16:9") << "16:9" << "landscape" << Margins{672, 0, 672, 0};                // 2161.8 wanted: 2176
+        QTest::newRow("4:3 portrait") << "4:3" << "portrait" << Margins{48, 0, 48, 0};            // 3:4 is 912 wide: 928
         QTest::newRow("16:9 portrait") << "16:9" << "portrait" << Margins{0, 128, 0, 128};        // 9:16 is already narrower: the height grows
         QTest::newRow("3:2 portrait") << "3:2" << "portrait" << Margins{0, 16, 0, 16};            // 2:3 is 810.7 wide: 832 is over it, so the height grows
     }
@@ -76,9 +76,9 @@ private slots:
     }
 
     void aWidePictureGrowsTallWhenTheRatioIsNarrower() {
-        QCOMPARE(expandMargins(ratio("4:3"), 1216, 832).value(), (Margins{0, 32, 0, 48})); // 1216 wide is 912 tall: 80 more
+        QCOMPARE(expandMargins(ratio("4:3"), 1216, 832).value(), (Margins{0, 48, 0, 48})); // 1216 wide is 912 tall: 80 more
         QCOMPARE(expandMargins(ratio("16:9"), 1216, 832).value(), (Margins{128, 0, 128, 0})); // 832 tall is 1479 wide: 256 more
-        QCOMPARE(expandMargins(ratio("16:9", "portrait"), 1216, 832).value(), (Margins{0, 656, 0, 672})); // 9:16 of 1216 is 2162 tall
+        QCOMPARE(expandMargins(ratio("16:9", "portrait"), 1216, 832).value(), (Margins{0, 672, 0, 672})); // 9:16 of 1216 is 2162 tall
     }
 
     void everyResultHoldsThePictureAndHasTheRatio() {
@@ -98,9 +98,9 @@ private slots:
                         const QStringList parts = word.split(':');
                         const double want = orientation == QLatin1String("portrait") ? parts[1].toDouble() / parts[0].toDouble() : parts[0].toDouble() / parts[1].toDouble();
                         const double got = double(w + m.left + m.right) / double(h + m.top + m.bottom);
-                        // Within the 16 px rounding of the axis that grew, or a picture that already had the ratio: 25% on every side keeps it.
+                        // Within the 16 px rounding (both sides the same) of the axis that grew, or a picture that already had the ratio: 25% on every side keeps it.
                         const bool kept = m.sides() == 4;
-                        QVERIFY2(kept || std::abs(got - want) < 0.02 * want, qPrintable(QStringLiteral("%1 %2 %3x%4: %5 not %6").arg(word, orientation).arg(w).arg(h).arg(got).arg(want)));
+                        QVERIFY2(kept || std::abs(got - want) < 0.04 * want, qPrintable(QStringLiteral("%1 %2 %3x%4: %5 not %6").arg(word, orientation).arg(w).arg(h).arg(got).arg(want)));
                     }
     }
 
@@ -138,11 +138,11 @@ private slots:
     }
 
     void aBigJumpIsSplitIntoRoundsThatAddUp() {
-        const QList<Margins> rounds = expandRounds({656, 0, 672, 0}, 832, 1216); // 16:9 from a portrait picture
+        const QList<Margins> rounds = expandRounds({672, 0, 672, 0}, 832, 1216); // 16:9 from a portrait picture
         QCOMPARE(rounds.size(), 2);
-        QCOMPARE(sum(rounds), (Margins{656, 0, 672, 0}));
+        QCOMPARE(sum(rounds), (Margins{672, 0, 672, 0}));
         QCOMPARE(rounds.first(), (Margins{336, 0, 336, 0})); // the larger parts first
-        QCOMPARE(rounds.last(), (Margins{320, 0, 336, 0}));
+        QCOMPARE(rounds.last(), (Margins{336, 0, 336, 0}));
         // No round grows a side by more than about half of the picture's side it grows from.
         int width = 832;
         for (const Margins &round : rounds) {
