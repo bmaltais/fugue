@@ -28,6 +28,8 @@
 #include "../test_paths.h"
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
+#include "engine/host_models.h"
+#include "engine/providers.h"
 #include "engine/queue.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
@@ -167,6 +169,8 @@ class TestCliLaneRuns : public QObject {
         env.insert("FUGUE_TEST_FAKE_HOSTS_ARE_OTHER_MACHINES", "1");
         env.insert("FUGUE_TEST_HOST_POLL_MS", "50");
         env.insert("FUGUE_TEST_WAIT_ANNOUNCE_MS", "100");
+        env.insert("FUGUE_SSH", QFINDTESTDATA("../engine/fake_ssh.sh")); // the ssh provider's program: it logs each start in $FAKE_SSH_DIR
+        env.insert("FAKE_SSH_DIR", path("ssh"));
         return env;
     }
 
@@ -232,6 +236,18 @@ class TestCliLaneRuns : public QObject {
     void useHost(const QString &name) {
         write(path("config/fugue/providers.json"),
               QJsonDocument(QJsonObject{{"providers", QJsonArray{QJsonObject{{"name", name}, {"type", "fugue-helper"}, {"address", m_host->address()}, {"key", FakeHost::key}}}}}).toJson());
+    }
+
+    // How many sessions the fake ssh was started for (a start with a -L; the `-G` that asks where a host is is no session).
+    int sshSessions() const {
+        int count = 0;
+        for (const QString &name : QDir(path("ssh")).entryList({"ssh.*.log"}, QDir::Files))
+            count += contents(path("ssh/" + name)).contains("arg:-L\n");
+        return count;
+    }
+    static QByteArray contents(const QString &file) {
+        QFile handle(file);
+        return handle.open(QIODevice::ReadOnly) ? handle.readAll() : QByteArray();
     }
 
     void holdLocal() { write(localGate(), {}); QFile::remove(localGate()); }
@@ -492,6 +508,39 @@ private slots:
                 codes << error.toObject().value("code").toString();
         QVERIFY2(codes.contains("placed_elsewhere"), qPrintable(codes.join(',')));
         QCOMPARE(m_host->nodes.size(), 1); // only the first run's job was ever sent
+    }
+
+    // A lane's run never uses an ssh host, so it does not start a session on one to have the files it kept hashed: that would put a second
+    // helper on a host nobody asked for. A local run does ask (the control: without it the test could not tell a session from none).
+    void aLaneRunStartsNoSshSessionForTheKeptUnverifiedFiles() {
+        const QJsonObject spark{{"name", "spark"}, {"type", "ssh"}, {"address", "ssh://spark"}};
+        write(path("config/fugue/providers.json"),
+              QJsonDocument(QJsonObject{{"providers", QJsonArray{QJsonObject{{"name", "gx10"}, {"type", "fugue-helper"}, {"address", m_host->address()}, {"key", FakeHost::key}}, spark}}}).toJson());
+        write(path("ssh/spark/home/.keep"), {});
+        ProviderInstance instance;
+        instance.name = "spark";
+        instance.type = "ssh";
+        instance.address = "ssh://spark";
+        UnverifiedUse use;
+        use.name = "model.safetensors";
+        use.size = 1234;
+        use.expects = "sha256:" + QString(64, 'a');
+        HostModelCache(path("state/fugue/host_models")).addUnverified(instance, use);
+        QVERIFY(!HostModelCache(path("state/fugue/host_models")).unverified(instance).isEmpty());
+
+        const Started lane = start("stage.fugue");
+        QCOMPARE(lane.lane, QString("gx10"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->nodes.size(), 1, 45000); // past the place where a local worker would have asked
+        QTest::qWait(500);
+        // `fugue run` itself asks every host about the files kept for it (its own process and session, gone with it): that is the one. The
+        // lane's worker, and the scheduler it runs, ask no ssh host.
+        QCOMPARE(sshSessions(), 1);
+        // The control, which shows that a session is told from none here: a local run with a node that is placed by itself (so its
+        // scheduler asks every provider, the ssh host too) starts one in its worker, as the lane's did before.
+        const Started local = start("auto.fugue");
+        QCOMPARE(local.lane, QString("local"));
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(local.id), QString("running"), 45000);
+        QTRY_VERIFY_WITH_TIMEOUT(sshSessions() >= 2, 20000);
     }
 
     // A run that waits says which run it waits for, and that is the run of its own lane (not a local run that has nothing to do with it).

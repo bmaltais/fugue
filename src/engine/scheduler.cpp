@@ -631,6 +631,10 @@ private:
             const ProviderEntry &entry = m_providers.at(i);
             if (!entry.provider || !entry.instance.enabled)
                 continue;
+            // A run in one instance's lane (spec 9.2) never uses an ssh host, and asking one starts its session, so a second helper on a
+            // host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.
+            if (!m_options.onlyInstance.isEmpty() && entry.instance.type == QLatin1String("ssh"))
+                continue;
             connect(entry.provider.get(), &Provider::statusChanged, this,
                     [this, i](const QString &job, const JobStatus &status) { jobStatus(i, job, status); });
             ++m_describing;

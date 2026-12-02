@@ -520,16 +520,18 @@ int work(const QString &runId, Context &context) {
     }
     // An SSH host's helper lives only as long as this process's session (8.7): the files a run reads there by name and size are asked to be
     // hashed from here too, so the host hashes them while the job runs (`fugue run`'s own ask ended with its process). #814
-    for (const ProviderInstance &instance : registeredInstances(context.registry)) {
-        if (!instance.enabled || instance.type != QLatin1String("ssh"))
-            continue;
-        QStringList names;
-        for (const UnverifiedUse &use : HostModelCache::shared().unverified(instance))
-            if (!names.contains(use.name))
-                names << use.name;
-        if (!names.isEmpty())
-            requestHostHashes(instance, names);
-    }
+    // Not from a lane's run: it never uses an ssh host, and the ask would start a session, so a second helper, on a host nobody wanted.
+    if (lane.isLocal())
+        for (const ProviderInstance &instance : registeredInstances(context.registry)) {
+            if (!instance.enabled || instance.type != QLatin1String("ssh"))
+                continue;
+            QStringList names;
+            for (const UnverifiedUse &use : HostModelCache::shared().unverified(instance))
+                if (!names.contains(use.name))
+                    names << use.name;
+            if (!names.isEmpty())
+                requestHostHashes(instance, names);
+        }
     const RunOutcome outcome = runGraph(*graph, *folder, process.environment, options, &g_cancel);
     queue.remove(runId);
     process.cache.evictAtRunEnd(store); // lets the shared hold go, then evicts if no other run holds the store
