@@ -538,6 +538,19 @@ private slots:
     }
 
 
+    // A chooser with no tone to take (here no panel above) never fills its thumb with the accent: that is the primary button's (D7; owner, 2026-12-02).
+    void aChoosersThumbIsNeverTheAccent() {
+        Shell shell(dir.path(), {});
+        QQuickWindow *window = showChooser(shell, true);
+        QVERIFY(window);
+        Chooser c(window);
+        const QColor thumb = c.seg->property("toneColor").value<QColor>();
+        QVERIFY(c.seg->property("neutral").toBool());
+        QCOMPARE(thumb, QColor(Qt::white));
+        const QColor accent = c.seg->property("look").value<QObject *>()->property("accent").value<QColor>();
+        QVERIFY(thumb != accent);
+    }
+
     // A moving preview plays only while it is wanted, is stopped (not decoding, not drawing) when it is not, is not even opened until
     // it is first wanted, and never plays under reduced motion (the poster stays). The budget of docs/canvas-look.md 20.17.
     // A title too long for the header wraps to as many lines as the host allows and the header grows with it; one line elides.

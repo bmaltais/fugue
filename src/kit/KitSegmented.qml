@@ -27,7 +27,10 @@ Item {
     property real room: Infinity // the widest it makes itself (KitRow sets it); a host that sets `width` or lays it out has its own say
     signal moved(int index)
 
-    readonly property color toneColor: tone === "" || look.params.controlColour === "accent" ? look.accent : look.tone(tone).glass
+    // With no tone to take (a Flat look, or no panel above) the thumb is the neutral raised white of the knob, never the accent: the
+    // accent fill is the surface's one primary (docs/ui-ergonomics.md D7; owner, 2026-12-02).
+    readonly property bool neutral: tone === "" || look.params.controlColour === "accent"
+    readonly property color toneColor: neutral ? look.kitKnob : look.tone(tone).glass
     readonly property bool glass: look.frost > 0.001
     readonly property var pm: look.params
     readonly property real pad: 0.75 * look.unit
@@ -97,8 +100,8 @@ Item {
             radius: Math.min(seg.pm.cornerSegment * seg.look.unit, 0.5 * height)
             visible: seg.currentIndex >= 0 && seg.currentIndex < seg.count
             gradient: Gradient {
-                GradientStop { position: 0; color: seg.glass ? Qt.alpha(seg.toneColor, seg.pm.segThumbTop) : seg.toneColor }
-                GradientStop { position: 1; color: seg.glass ? Qt.alpha(seg.toneColor, seg.pm.segThumbBottom) : seg.toneColor }
+                GradientStop { position: 0; color: seg.glass && !seg.neutral ? Qt.alpha(seg.toneColor, seg.pm.segThumbTop) : seg.toneColor }
+                GradientStop { position: 1; color: seg.glass && !seg.neutral ? Qt.alpha(seg.toneColor, seg.pm.segThumbBottom) : seg.toneColor }
             }
             border.width: seg.glass ? 1 : 0
             border.color: Qt.rgba(1, 1, 1, 0.28)
@@ -136,7 +139,8 @@ Item {
                         text: String(option.modelData)
                         textFormat: Text.PlainText
                         // Light theme: the labels sit on a mid-grey track and a pale tone, so they are a step darker than the theme's text (4.5:1, #467).
-                        color: !seg.glass ? (option.chosen ? (seg.toneColor.hslLightness > 0.6 ? "#17171b" : "white")
+                        color: seg.neutral && option.chosen ? "#17171b" // dark ink on the white thumb, 15:1 or more
+                             : !seg.glass ? (option.chosen ? (seg.toneColor.hslLightness > 0.6 ? "#17171b" : "white")
                                                            : seg.look.light ? Qt.darker(seg.look.label, 1.25) : seg.look.label)
                              : seg.look.light ? (option.chosen ? Qt.darker(seg.look.text, 1.4) : seg.look.label)
                                                              : (option.chosen ? "white" : Qt.rgba(1, 1, 1, 0.72))
