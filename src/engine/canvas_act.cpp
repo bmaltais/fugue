@@ -13,6 +13,8 @@
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_router.h"
 #include "engine/canvas_store.h"
+#include "engine/mask_paint.h"
+#include "engine/new_canvas.h"
 #include "engine/edge_fill.h"
 #include "engine/registry.h"
 
@@ -225,36 +227,33 @@ Result<Shown> shownOf(const QString &canvasId, const QString &ref) {
     return Shown{full.value(), tree->width, tree->height};
 }
 
-Result<RouteRect> expandedBounds(const QVariantMap &expand, int width, int height) {
-    const QString side = expand.value("side").toString();
-    const bool horizontal = side == QLatin1String("left") || side == QLatin1String("right");
-    if (!horizontal && side != QLatin1String("top") && side != QLatin1String("bottom"))
-        return refused(QCoreApplication::translate("CanvasActions", "Pick the side to grow: left, right, top or bottom."), QStringLiteral("Give --expand left|right|top|bottom."));
-    int grow = expand.value("pixels").toInt();
-    if (grow <= 0)
-        grow = std::max(16, int(std::lround(double(horizontal ? width : height) * expand.value("percent", 25).toDouble() / 100.0 / 16.0)) * 16);
-    RouteRect to{0, 0, width, height};
-    if (side == QLatin1String("left")) {
-        to.x = -grow;
-        to.width += grow;
-    } else if (side == QLatin1String("right")) {
-        to.width += grow;
-    } else if (side == QLatin1String("top")) {
-        to.y = -grow;
-        to.height += grow;
-    } else {
-        to.height += grow;
-    }
-    return to;
-}
-
 bool takeBackGrowth(const ActPlan &plan) {
-    if (!plan.grew || plan.growRevision.isEmpty())
+    if (!plan.grew || plan.chain.isEmpty())
         return false;
     CanvasStore store = CanvasStore::forSession();
-    // undo() is a compare-and-swap on the head: it moves only when the head is still the growth revision.
-    const Result<HeadMove> undone = store.undo(plan.canvas, plan.growRevision);
-    return undone && undone->moved;
+    const Result<CanvasInfo> info = store.info(plan.canvas);
+    if (!info)
+        return false;
+    // Only when every revision from the head back to the base is one the growth made: a variation that landed on the last round, or a
+    // person's edit (also one a round's Write was put on top of), is not ours to undo. Checked whole before anything moves.
+    qsizetype steps = 0;
+    for (QString at = info->head; at != plan.base; ++steps) {
+        if (!plan.chain.contains(at) || steps > plan.chain.size())
+            return false;
+        const Result<Revision> revision = store.revision(plan.canvas, at);
+        if (!revision)
+            return false;
+        at = revision->parent;
+    }
+    QString head = info->head;
+    // undo() is a compare-and-swap on the head: it moves only when the head is still `head`. One step for each revision of the growth.
+    for (qsizetype step = 0; step < steps; ++step) {
+        const Result<HeadMove> undone = store.undo(plan.canvas, head);
+        if (!undone || !undone->moved)
+            return false;
+        head = undone->head;
+    }
+    return steps > 0 && head == plan.base;
 }
 
 QString growthTakenBack(const QString &actionName, bool cancelled) {
@@ -289,12 +288,24 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     const bool whole = action.selection == QLatin1String("none");
     if (whole)
         rect.reset();
+    // Expand's rounds: the growth asked for, cut so that no side grows by more than about half in one round; this call plans the first.
     std::optional<RouteRect> grown;
+    QList<Margins> rounds;
     if (bounds) {
-        const Result<RouteRect> to = expandedBounds(request.expand, shown->width, shown->height);
-        if (!to)
-            return to.errors();
-        grown = to.value();
+        if (request.carry) {
+            rounds = request.carry->rounds;
+        } else {
+            const Result<Margins> total = expandMargins(request.expand, shown->width, shown->height);
+            if (!total)
+                return total.errors();
+            rounds = expandRounds(total.value(), shown->width, shown->height);
+            const RouteRect all = grownBounds(total.value(), shown->width, shown->height);
+            if (const QString why = mask::canvasSizeProblem(all.width, all.height); !why.isEmpty())
+                return refused(QCoreApplication::translate("CanvasActions", "The canvas would be %1 x %2 px. %3").arg(all.width).arg(all.height).arg(why), QStringLiteral("Grow it by less."));
+        }
+        if (rounds.isEmpty())
+            return refused(QCoreApplication::translate("CanvasActions", "There is nothing to grow: every margin is 0."));
+        grown = grownBounds(rounds.first(), shown->width, shown->height);
         rect.reset();
     }
     if (rect) {
@@ -341,7 +352,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     binding.canvas = request.canvas;
     binding.revision = shown->revision;
     binding.rect = rect;
-    binding.selection = bounds || whole ? QString() : request.selection;
+    binding.selection = bounds || whole ? QString() : request.selection; // Expand's ring of several sides is set below
     binding.layer = request.layer.trimmed();
     binding.points = points;
     // An action with a layer role works on the current layer (Remove background: its mask): that layer's name goes into every target
@@ -382,9 +393,12 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     // Remove continues its surroundings, so it wants the router's Remove margin even when a prompt routed the pick elsewhere.
     if (id == QLatin1String("remove") && !bounds)
         binding.padding = std::max(binding.padding.value_or(0), RouteTuning{}.removeMinPadding);
-    // The last check: the caller may read files for it, which a run refused for anything else never needs.
+    // The last check: the caller may read files for it, which a run refused for anything else never needs. A later round of a growth is
+    // given the files of the first.
     Uses uses;
-    if (request.models) {
+    if (request.carry) {
+        uses = request.carry->uses;
+    } else if (request.models) {
         const Result<Uses> found = request.models();
         if (!found)
             return found.errors();
@@ -395,6 +409,7 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
     plan.canvas = request.canvas;
     plan.width = shown->width;
     plan.height = shown->height;
+    plan.uses = uses;
     if (bounds) {
         // The canvas grows first (one revision, undone in one step, with the new area pre-filled as a layer), then the
         // action's Region reads the grown canvas: the new strip plus the overlap, with the router's context beside it.
@@ -404,6 +419,18 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         grow.resize = grown;
         grow.hasPrompt = !prompt.isEmpty();
         const Route expanded = routeAction(grow);
+        // Several sides: what is redrawn is the ring of new border (and a little of the old picture), not the rectangle that holds it,
+        // which would take in all of the old picture. It is a mask selection of the grown canvas, made before anything is changed.
+        QString ring;
+        if (expanded.strips.size() > 1) {
+            mask::MaskPaint painted(grown->width, grown->height);
+            for (const RouteRect &strip : expanded.strips)
+                painted.fillRect(strip.x, strip.y, strip.width, strip.height);
+            const Result<QString> stored = CanvasStore::forSession().storeSelection(painted);
+            if (!stored)
+                return stored.errors();
+            ring = stored.value();
+        }
         const Result<Commit> done = CanvasStore::forSession().resize(
             request.canvas, shown->revision, mask::IRect{grown->x, grown->y, grown->width, grown->height}, edgefill::Mode::EdgeBlur,
             edgefill::defaultBlur, QStringLiteral("action:%1").arg(id));
@@ -415,8 +442,16 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         binding.rect = expanded.fill;
         binding.padding = expanded.padding;
         binding.scale = expanded.scale;
+        binding.selection = ring;
         plan.grew = true;
         plan.growRevision = done->revision.id;
+        plan.later = rounds.mid(1);
+        plan.rounds = request.carry ? request.carry->of : int(rounds.size());
+        plan.round = request.carry ? request.carry->round : 1;
+        plan.base = request.carry ? request.carry->base : shown->revision;
+        if (request.carry)
+            plan.chain = request.carry->chain;
+        plan.chain << done->revision.id;
         plan.width = grown->width;
         plan.height = grown->height;
     }
@@ -428,8 +463,9 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         binding.values.insert(QStringLiteral("prompt"), prompt);
     for (auto it = request.values.begin(); it != request.values.end(); ++it)
         binding.values.insert(it.key(), it.value());
-    // Count N: N runs of the same head and selection (an action with no seed role would repeat itself: one).
-    const int total = action.input(QStringLiteral("seed")) ? std::clamp(request.count, 1, maxActVariations) : 1;
+    // N runs of the same head and selection (an action with no seed role would repeat itself: one).
+    // Count N: the last round makes the variations; the rounds before it make one picture each.
+    const int total = action.input(QStringLiteral("seed")) && plan.later.isEmpty() ? std::clamp(request.count, 1, maxActVariations) : 1;
     for (int n = 0; n < total; ++n) {
         if (action.input(QStringLiteral("seed")))
             binding.values.insert(QStringLiteral("seed"), request.seed ? QJsonValue(*request.seed + n)
@@ -451,6 +487,38 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         plan.words = plan.runs.first().graph.nodes.value(target.node).inputs.value(target.port).literal().toString().trimmed();
     }
     return plan;
+}
+
+Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &request, const ActPlan &done, const QString &written) {
+    const QString name = entry.action ? entry.action->name : entry.id;
+    if (done.later.isEmpty())
+        return makeError(QStringLiteral("action_invalid"), QCoreApplication::translate("CanvasActions", "%1 has no round left.").arg(name));
+    CanvasStore store = CanvasStore::forSession();
+    const Result<CanvasInfo> info = store.info(done.canvas);
+    if (!info)
+        return info.errors();
+    // The round's Write, as its run reported it, is the head and a child of the round's own growth. Else it landed nothing, or the canvas
+    // changed meanwhile (a person's edit is never taken for the round's Write: it is not what the Write reported).
+    ActPlan so = done;
+    const bool nothing = written.isEmpty() || written == done.growRevision;
+    if (!nothing)
+        so.chain << written;
+    const Result<Revision> landed = store.revision(done.canvas, info->head);
+    if (nothing || info->head != written || !landed || landed->parent != done.growRevision) {
+        takeBackGrowth(so); // when nothing but the growth is on the canvas, it goes back to what it was; a person's change stays
+        return nothing ? makeError(QStringLiteral("action_invalid"), QCoreApplication::translate("CanvasActions", "%1 did not add anything to the canvas.").arg(name))
+                       : makeError(QStringLiteral("canvas_head_moved"), QCoreApplication::translate("CanvasActions", "The canvas changed while %1 was working.").arg(name));
+    }
+    ActRequest next = request;
+    next.revision = written;
+    next.rect.reset();
+    next.selection.clear();
+    next.models = nullptr;
+    next.carry = ActRequest::ExpandCarry{done.later, done.base, so.chain, done.uses, done.round + 1, done.rounds};
+    Result<ActPlan> planned = planAct(entry, next);
+    if (!planned)
+        takeBackGrowth(so); // nothing of this round was queued: the rounds before it go back too
+    return planned;
 }
 
 } // namespace fugue::canvas

@@ -106,6 +106,12 @@ Item {
     readonly property bool wholeAction: current.selection === "none" && chosen !== "auto"
     property string expandSide: "right"
     property int expandPercent: 25
+    // How the canvas grows: on one side ("", by expandSide and expandPercent) or to a shape (a ratio word of canvas_expand.h, and the way round it is).
+    property string expandRatio: ""
+    property string expandOrientation: "landscape"
+    readonly property bool expandTurns: expandRatio !== "" && expandRatio !== "original" && expandRatio !== "1:1"
+    readonly property string expandShapeText: expandRatio === "" ? qsTr("One side") : expandRatio === "original" ? qsTr("Original") : expandRatio
+    readonly property string expandTurnText: expandOrientation === "portrait" ? qsTr("Portrait") : qsTr("Landscape")
     readonly property string expandText: expandSide === "left" ? qsTr("Left, %1%").arg(expandPercent)
                                        : expandSide === "top" ? qsTr("Top, %1%").arg(expandPercent)
                                        : expandSide === "bottom" ? qsTr("Bottom, %1%").arg(expandPercent)
@@ -235,7 +241,7 @@ Item {
         if (currentLayer !== "")
             request.currentLayer = currentLayer
         if (boundsAction) {
-            request.expand = {side: expandSide, percent: expandPercent}
+            request.expand = expandRatio === "" ? {side: expandSide, percent: expandPercent} : {ratio: expandRatio, orientation: expandOrientation}
         } else if (wholeAction) {
             // the whole picture: no selection to send
         } else if (areaChoice) {
@@ -380,6 +386,19 @@ Item {
                 rows.push({text: name.arg(percent), value: side + ":" + percent, checked: expandSide === side && expandPercent === percent})
             }
         openMenu(expandButton, rows, value => { const parts = value.split(":"); bar.expandSide = parts[0]; bar.expandPercent = Number(parts[1]) }, 40, "canvasTaskExpandMenu")
+    }
+    // How the canvas grows: on one side, or to one of the shapes (the way round of a shape is the next button's).
+    function chooseExpandShape() {
+        const rows = [{text: qsTr("One side"), value: "", checked: expandRatio === ""}]
+        for (const ratio of ["original", "1:1", "5:4", "4:3", "3:2", "16:9"])
+            rows.push({text: ratio === "original" ? qsTr("Original") : ratio, value: ratio, checked: expandRatio === ratio,
+                       note: ratio === "original" ? qsTr("A quarter more on every side") : ""})
+        openMenu(expandShapeButton, rows, value => bar.expandRatio = value, 24, "canvasTaskExpandShapeMenu")
+    }
+    function chooseExpandTurn() {
+        openMenu(expandTurnButton, [{text: qsTr("Landscape"), value: "landscape", checked: expandOrientation === "landscape"},
+                                    {text: qsTr("Portrait"), value: "portrait", checked: expandOrientation === "portrait"}],
+                 value => bar.expandOrientation = value, 24, "canvasTaskExpandTurnMenu")
     }
     function chooseHistory() {
         openMenu(historyButton, history.slice(0, 20).map(text => ({text: text, value: text})),
@@ -733,7 +752,9 @@ Item {
                     }
                 }
             }
-            // Expand: which side the canvas grows on and by how much of the picture's side (one side per run).
+            // Expand: how the canvas grows. On one side, by how much of the picture's side; or to a shape (Original, 1:1, 5:4, 4:3, 3:2, 16:9),
+            // which grows the shorter axis on both sides, and a shape that has two ways round also says which. Several sides and a big jump
+            // are rounds of one growth (the task bar says "n of m").
             RowLayout {
                 id: expandRow
                 objectName: "canvasTaskExpandRow"
@@ -746,13 +767,33 @@ Item {
                     text: qsTr("Grow the canvas")
                 }
                 ViewButton {
+                    id: expandShapeButton
+                    objectName: "canvasTaskExpandShape"
+                    look: bar.look
+                    text: bar.expandShapeText
+                    trailingGlyph: "chevron-down"
+                    tip: qsTr("Grow on one side, or to a shape")
+                    onTapped: bar.chooseExpandShape()
+                }
+                ViewButton {
                     id: expandButton
                     objectName: "canvasTaskExpand"
+                    visible: bar.expandRatio === ""
                     look: bar.look
                     text: bar.expandText
                     trailingGlyph: "chevron-down"
                     tip: qsTr("The side to grow, and how much of the picture's size")
                     onTapped: bar.chooseExpand()
+                }
+                ViewButton {
+                    id: expandTurnButton
+                    objectName: "canvasTaskExpandTurn"
+                    visible: bar.expandTurns
+                    look: bar.look
+                    text: bar.expandTurnText
+                    trailingGlyph: "chevron-down"
+                    tip: qsTr("Which way round the shape is")
+                    onTapped: bar.chooseExpandTurn()
                 }
             }
             // What there is to say, one line, with its one action: progress, the missing models, the latest version, or the

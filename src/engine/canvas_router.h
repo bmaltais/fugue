@@ -80,6 +80,9 @@ struct Route {
     double strength = 1.0;   // the Sampler's denoise
     bool edgeContact = false; // the selection touches the canvas's edge (the region is moved inside)
     int passes = 1;          // Expand: how many steps the growth is split into
+    // Expand: the pieces `fill` is the bounds of, in the grown canvas's pixels: one strip per grown side, each running the whole way across and
+    // reaching `overlap` pixels into the old picture. One piece is the fill itself; several are a ring, which a mask selection must say.
+    std::vector<RouteRect> strips;
     std::vector<std::string> reasons;
 };
 

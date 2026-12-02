@@ -166,7 +166,7 @@ public:
     CanvasModel *form() const { return m_form; }
     TaskBarPlace *barPlace() const { return m_barPlace; }
     int runNumber() const;
-    int runTotal() const { return busy() ? int(m_order.size()) : 0; }
+    int runTotal() const { return busy() ? m_before + int(m_order.size()) + m_ahead : 0; }
     QString liveFrame() const { return m_liveFrame; }
     QVariantMap liveBox() const { return m_liveBox; }
     QVariantMap liveClip() const { return m_liveClip; }
@@ -350,6 +350,16 @@ private:
     QString m_noteKey, m_noteRevision;
     QSet<QString> m_ownRevisions; // revisions this runner's Generates landed: not a change the person made
     canvas::ActOutcome m_outcome; // what this Generate's runs came to: the layers, the canvases made, the errors, Expand's growth
+    // An Expand in rounds (#847): the round going is m_outcome's; when its run ends ok the next is planned from the same request. The growth
+    // is one: a round that fails or is cancelled takes back every round (canvas_act.h). Empty `later` when no round is left.
+    void nextRound();
+    void trackRuns(const Entry &chosen, const canvas::ActPlan &plan, const QStringList &started);
+    canvas::ActRequest m_roundRequest;
+    canvas::ActPlan m_roundPlan;
+    Entry m_roundEntry;
+    QJsonArray m_roundModels;
+    int m_before = 0; // runs of the rounds before this one, and the runs still to come after it (runNumber and runTotal count the whole growth)
+    int m_ahead = 0;
 };
 
 } // namespace fugue

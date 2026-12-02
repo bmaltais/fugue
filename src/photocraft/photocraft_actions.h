@@ -32,6 +32,8 @@ namespace fugue::photocraft {
 //  - `numeric`, `low` and `high` (the companion's `range`): a whole number from `low` to `high` instead of a choice (Repaint margin, 0 to 50 percent);
 //    `choices` is then empty, so an older panel that does not know `range` finds an input it has no words for and leaves it out.
 //  - `advanced`: the companion says a program should show it apart from the everyday inputs (the panel's Advanced fold).
+//  - `onlyWhen` and `onlyWhenChoices` (the companion's `only_when`): the input matters only while another input has one of these values (Expand's side and
+//    amount while its ratio is none, its orientation for a shape with two ways round); the form shows no row for it otherwise.
 //  - `results`: how each choice answers (`layer`, `grow`, `document` or `selection`), for an input that picks the result (Create's Result as). The row's `result`
 //    is the default choice's; a panel that does not know `results` words the run by the row's.
 struct ActionInput {
@@ -46,6 +48,8 @@ struct ActionInput {
     QMap<QString, ResultKind> results;
     QString follows;
     QMap<QString, QStringList> choicesBy;
+    QString onlyWhen;
+    QStringList onlyWhenChoices;
 };
 
 // One row of `actions --json`.
@@ -83,6 +87,8 @@ struct ShownInput {
     QMap<QString, ResultKind> results;                 // choice -> how the run answers (Result as); empty for any other input
     QString follows;                                   // the input whose value picks the choices below; empty: always `choices`
     QMap<QString, QList<ShownChoice>> choicesBy;       // that input's value -> the choices to show (only those Fugue has words for)
+    QString onlyWhen;                                  // the input whose value must be one of `onlyWhenChoices` for this one to be shown and sent; empty: always
+    QStringList onlyWhenChoices;
 };
 
 // An action Fugue has words for: the row, the labels, and its inputs reduced to the ones Fugue can word.

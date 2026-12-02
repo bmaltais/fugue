@@ -35,6 +35,8 @@ struct InputWords {
     const char *label;
 };
 constexpr InputWords kInputs[] = {
+    {"ratio", QT_TRANSLATE_NOOP("PhotoCraft", "Grow the canvas to")},
+    {"orientation", QT_TRANSLATE_NOOP("PhotoCraft", "Orientation")},
     {"side", QT_TRANSLATE_NOOP("PhotoCraft", "Grow the canvas on")},
     {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Grow by")},
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
@@ -51,6 +53,15 @@ struct ChoiceWords {
     const char *inSentence; // inside a sentence ("Expanded right by 25%")
 };
 constexpr ChoiceWords kChoices[] = {
+    {"ratio", "none", QT_TRANSLATE_NOOP("PhotoCraft", "One side"), QT_TRANSLATE_NOOP("PhotoCraft", "one side")},
+    {"ratio", "original", QT_TRANSLATE_NOOP("PhotoCraft", "Original"), QT_TRANSLATE_NOOP("PhotoCraft", "the original shape")},
+    {"ratio", "1:1", QT_TRANSLATE_NOOP("PhotoCraft", "1:1"), QT_TRANSLATE_NOOP("PhotoCraft", "1:1")},
+    {"ratio", "5:4", QT_TRANSLATE_NOOP("PhotoCraft", "5:4"), QT_TRANSLATE_NOOP("PhotoCraft", "5:4")},
+    {"ratio", "4:3", QT_TRANSLATE_NOOP("PhotoCraft", "4:3"), QT_TRANSLATE_NOOP("PhotoCraft", "4:3")},
+    {"ratio", "3:2", QT_TRANSLATE_NOOP("PhotoCraft", "3:2"), QT_TRANSLATE_NOOP("PhotoCraft", "3:2")},
+    {"ratio", "16:9", QT_TRANSLATE_NOOP("PhotoCraft", "16:9"), QT_TRANSLATE_NOOP("PhotoCraft", "16:9")},
+    {"orientation", "landscape", QT_TRANSLATE_NOOP("PhotoCraft", "Landscape"), QT_TRANSLATE_NOOP("PhotoCraft", "landscape")},
+    {"orientation", "portrait", QT_TRANSLATE_NOOP("PhotoCraft", "Portrait"), QT_TRANSLATE_NOOP("PhotoCraft", "portrait")},
     {"side", "left", QT_TRANSLATE_NOOP("PhotoCraft", "Left"), QT_TRANSLATE_NOOP("PhotoCraft", "left")},
     {"side", "right", QT_TRANSLATE_NOOP("PhotoCraft", "Right"), QT_TRANSLATE_NOOP("PhotoCraft", "right")},
     {"side", "top", QT_TRANSLATE_NOOP("PhotoCraft", "Top"), QT_TRANSLATE_NOOP("PhotoCraft", "top")},
@@ -132,6 +143,8 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
             for (const ShownChoice &choice : std::as_const(made.choices))
                 if (choice.value == input.def)
                     made.def = input.def;
+            made.onlyWhen = input.onlyWhen;
+            made.onlyWhenChoices = input.onlyWhenChoices;
             made.fugueActions = input.fugueActions;
             made.results = input.results;
             if (!input.follows.isEmpty())

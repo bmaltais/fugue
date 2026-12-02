@@ -274,6 +274,21 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                     made.choicesBy.insert(it.key(), offered);
                 }
             }
+            // When the input matters (`only_when`): another input's value must be one of these.
+            const QJsonValue onlyWhenValue = input.value(QLatin1String("only_when"));
+            if (!onlyWhenValue.isUndefined() && !onlyWhenValue.isNull()) {
+                const QJsonObject only = onlyWhenValue.toObject();
+                const QJsonValue other = only.value(QLatin1String("input"));
+                const QJsonValue values = only.value(QLatin1String("choices"));
+                if (!onlyWhenValue.isObject() || !other.isString() || other.toString().isEmpty() || !values.isArray())
+                    return bad(QStringLiteral("has an input whose only_when has no input name and choices"));
+                made.onlyWhen = other.toString();
+                for (const QJsonValue &choice : values.toArray()) {
+                    if (!choice.isString())
+                        return bad(QStringLiteral("has an only_when choice that is not text"));
+                    made.onlyWhenChoices << choice.toString();
+                }
+            }
             // A number instead of choices (`range`, the Repaint margin), and an input a program shows apart (`advanced`).
             const QJsonValue rangeValue = input.value(QLatin1String("range"));
             if (!rangeValue.isUndefined() && !rangeValue.isNull()) {

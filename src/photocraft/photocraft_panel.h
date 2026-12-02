@@ -258,6 +258,8 @@ private:
     const photocraft::ShownAction *selected() const;
     void actionChanged();
     QString choiceOf(const photocraft::ShownAction &action, const photocraft::ShownInput &input) const;
+    // Whether an input matters now: it has no `onlyWhen`, or that input's current value is one of its choices.
+    bool appliesNow(const photocraft::ShownAction &action, const photocraft::ShownInput &input) const;
     // The choices an input offers now: those its `follows` input's current value picks, else all of them.
     QList<photocraft::ShownChoice> choicesOf(const photocraft::ShownAction &action, const photocraft::ShownInput &input) const;
     // How the run answers now: the chosen result's (an input with `results`), else the row's.

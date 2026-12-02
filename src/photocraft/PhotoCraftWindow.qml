@@ -5,6 +5,7 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 import Fugue
 import "../canvas"
+import "../canvas/widgets"
 import "../kit"
 import "../apps"
 import "../settings"
@@ -75,6 +76,15 @@ ApplicationWindow {
     readonly property var allInputRows: JSON.parse(inputRowsKey)
     readonly property var inputRows: allInputRows.filter(row => !row.advanced) // the choosers
     readonly property var advancedRows: allInputRows.filter(row => row.advanced) // under the Advanced fold
+    // The list a chooser with many choices opens (the canvas task bar's menu).
+    Component {
+        id: listComponent
+        WidgetMenu {
+            look: win.look
+            parent: Overlay.overlay
+            onClosed: destroy()
+        }
+    }
     property bool advancedOpen: false // closed at first, and again each time the window opens
     // The strip of the variations that wait for a choice: rebuilt when what it lists changes (a pick moves the mark).
     readonly property string variationRowsKey: win.panel ? JSON.stringify(win.panel.variationRows) : "[]"
@@ -308,8 +318,30 @@ ApplicationWindow {
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                         }
+                        // More choices than fit side by side (Expand's seven shapes) are a menu on one button: the segmented chooser would stack them.
+                        readonly property bool listed: chooser.modelData.options.length > 5
+                        readonly property var picked: chooser.modelData.options.find(o => o.value === chooser.current)
+                        ViewButton {
+                            objectName: "photoCraftInputMenuButton-" + chooser.modelData.name
+                            visible: chooser.listed
+                            look: win.look
+                            Layout.fillWidth: true
+                            text: chooser.picked ? chooser.picked.text : ""
+                            trailingGlyph: "chevron-down"
+                            enabled: !win.busy
+                            tip: chooser.modelData.label
+                            onTapped: {
+                                const at = mapToItem(Overlay.overlay, 0, height)
+                                const menu = listComponent.createObject(win, {wantX: at.x, wantY: at.y, anchorWidth: width, anchorHeight: height,
+                                                                              entries: chooser.modelData.options.map(o => ({text: o.text, value: o.value, checked: o.value === chooser.current}))}) as WidgetMenu
+                                menu.objectName = "photoCraftInputMenu-" + chooser.modelData.name
+                                menu.picked.connect(value => win.panel.setInput(chooser.modelData.name, value))
+                                menu.open()
+                            }
+                        }
                         KitSegmented {
                             objectName: "photoCraftInput-" + chooser.modelData.name
+                            visible: !chooser.listed
                             look: win.look
                             Layout.fillWidth: true
                             options: chooser.modelData.options.map(o => o.text)

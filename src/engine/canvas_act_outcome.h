@@ -9,7 +9,9 @@
 //     What the run answered is checked against the plan (the second guard of canvas_action.h's rule): a Region that read another
 //     canvas or revision, a Write that landed on another canvas or at another size, a New that answered with the shown canvas or one that
 //     is not there, a Select of another canvas, revision or size, or whose stored selection is not whole, end the run as `action_invalid`, and nothing of it is reported or placed;
-//   - finish() takes an Expand's growth back when a run did not end ok and the canvas is still as the growth left it.
+//   - finish() takes an Expand's growth back when a run did not end ok, or ended ok with its result not placed, and the canvas is still as
+//     the growth left it. A Write that landed in a round that is not the last is part of the growth (it goes back with it); one of the last
+//     round is the result (a variation that landed keeps the growth).
 // Call endRun() as each run ends, so a variation that landed keeps the growth it was written on. No queue and no Qt GUI.
 
 #include <QHash>
@@ -57,6 +59,9 @@ public:
     RunEnd endRun(const QString &run, const QString &status, const Errors &errors = {});
     // Every run has ended (or was cancelled): the line saying the growth was taken back, else empty.
     QString finish();
+    // The revision a Canvas Write of these runs last reported landing on the shown canvas, else empty (after finish() too): what
+    // planNextRound() takes for an Expand round's own Write.
+    QString landed() const { return m_landed; }
 
 private:
     struct Written {
@@ -64,6 +69,7 @@ private:
         QString canvas, revision;
     };
 
+    RunEnd settle(const QString &run, const QString &status, const Errors &errors);
     // Why the results are not of the shown canvas; nothing when they are.
     std::optional<Error> elsewhere(const QString &run, const QList<Written> &writes, const QStringList &made) const;
     Error notTheShown() const;
@@ -76,7 +82,8 @@ private:
     bool m_inArea = false;
     Aim m_aim = Aim::Words;
     QString m_actionName;
-    ActPlan m_growth; // only what takeBackGrowth reads
+    ActPlan m_growth; // only what takeBackGrowth reads, and `later`; a round's Write that landed joins its chain when a round is left
+    QString m_landed;
     QString m_firstNotOk;
     QHash<QString, QList<Written>> m_writes;
     QHash<QString, QStringList> m_made;

@@ -384,6 +384,47 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // Expand's row (#847): how the canvas grows is one side by an amount, or a shape; a shape that has two ways round says which, Original and 1:1
+    // have only one. The bar sends what was chosen.
+    void growTheCanvasOnOneSideOrToAShape() {
+        Rig r;
+        r.addRepositoryTemplate("expand");
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app);
+        QTRY_VERIFY(taskBar(r.app));
+        chooseAction(r.app, indexOf(r, "expand"));
+        QTRY_VERIFY(find(r.app.window, "canvasTaskExpandRow"));
+        const auto choose = [&](const QString &button, const QString &menuName, int row) {
+            click(r.app, button);
+            QObject *menu = nullptr;
+            QTRY_VERIFY((menu = r.app.window->findChild<QObject *>(menuName)) && menu->property("opened").toBool());
+            QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, row));
+            QTRY_VERIFY(!r.app.window->findChild<QObject *>(menuName));
+        };
+        QCOMPARE(textOf(r.app.window, "canvasTaskExpandShape"), QStringLiteral("One side"));
+        QVERIFY(find(r.app.window, "canvasTaskExpand"));
+        QVERIFY(!find(r.app.window, "canvasTaskExpandTurn"));
+        QCOMPARE(taskBar(r.app)->property("expandRatio").toString(), QString());
+
+        choose("canvasTaskExpandShape", "canvasTaskExpandShapeMenu", 6); // 16:9
+        QTRY_COMPARE(textOf(r.app.window, "canvasTaskExpandShape"), QStringLiteral("16:9"));
+        QTRY_VERIFY(!find(r.app.window, "canvasTaskExpand"));
+        QTRY_VERIFY(find(r.app.window, "canvasTaskExpandTurn"));
+        QCOMPARE(textOf(r.app.window, "canvasTaskExpandTurn"), QStringLiteral("Landscape"));
+        choose("canvasTaskExpandTurn", "canvasTaskExpandTurnMenu", 1);
+        QTRY_COMPARE(textOf(r.app.window, "canvasTaskExpandTurn"), QStringLiteral("Portrait"));
+        QCOMPARE(taskBar(r.app)->property("expandRatio").toString(), QStringLiteral("16:9"));
+        QCOMPARE(taskBar(r.app)->property("expandOrientation").toString(), QStringLiteral("portrait"));
+
+        choose("canvasTaskExpandShape", "canvasTaskExpandShapeMenu", 1); // Original: one way round
+        QTRY_COMPARE(textOf(r.app.window, "canvasTaskExpandShape"), QStringLiteral("Original"));
+        QTRY_VERIFY(!find(r.app.window, "canvasTaskExpandTurn"));
+        choose("canvasTaskExpandShape", "canvasTaskExpandShapeMenu", 0); // back to one side
+        QTRY_VERIFY(find(r.app.window, "canvasTaskExpand"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // The real template, whose pack is not installed here, shows what it needs with Install… and keeps Generate off. Install… asks
     // the window (Settings > Packs, which asks the person); nothing is installed by the test.
     void aMissingPackShowsWhatItNeedsAndInstallAsksTheWindow() {

@@ -20,7 +20,11 @@
 //     two corners that are edges of a rectangle, checked once into a PointPrompt (`act_refused` with the words "Click an object on the picture
 //     first.", "The point 5000,20 is outside the canvas (4096 x 2160)."); one that takes no click refuses both, and a click role's key in `values`
 //     is not read (bindAction leaves it);
-// An Expand that ends cancelled or failed has its growth taken back (takeBackGrowth).
+//   - Expand (#847): `expand` says how far to grow, as one side, as margins or as a ratio (canvas_expand.h). A growth is one or more
+//     ROUNDS (no side grows by more than about half the picture's side in one). planAct() plans the first, grown as one revision and
+//     redrawn as one run (a ring of several sides is a mask selection of the new border and a little of the old picture); when it has
+//     more rounds, ActPlan::later has the rest and planNextRound() plans the next once the round's Write has landed.
+// An Expand that ends cancelled or failed has its WHOLE growth taken back (takeBackGrowth), every round of it.
 // Errors are coded: `mask_empty`, `canvas_head_moved`, `action_invalid`, `pack_missing`, `model_missing` (from the caller's
 // check) and `act_refused` for the rest (a word the person fixes: select an area, type a prompt, pick a side).
 
@@ -36,6 +40,7 @@
 #include <optional>
 
 #include "engine/canvas_action.h"
+#include "engine/canvas_expand.h"
 #include "engine/document.h"
 #include "engine/model_use.h"
 #include "engine/result.h"
@@ -112,10 +117,6 @@ struct Shown {
 };
 Result<Shown> shownOf(const QString &canvasId, const QString &ref);
 
-// How far an Expand grows the canvas (`expand`: {side, percent, pixels}), and the grown bounds in the old canvas's pixels.
-// An Error with `act_refused` for a side that is not left, right, top or bottom.
-Result<RouteRect> expandedBounds(const QVariantMap &expand, int width, int height);
-
 struct NodeSet {
     QString node, input;
     QJsonValue value;
@@ -129,7 +130,17 @@ struct ActRequest {
     QString selection;                    // a stored selection's hash
     QString layer;                        // the one layer Canvas Region reads instead of the whole picture
     QString currentLayer;                 // the layer a layer-role action works on
-    QVariantMap expand;                   // {side, percent | pixels}: for an action on the canvas bounds
+    QVariantMap expand;                   // for an action on the canvas bounds: {side, percent | pixels}, {margins: {left, top, right, bottom}} or {ratio, orientation} (canvas_expand.h)
+    // The rest of a growth in rounds, carried from one round's plan to the next (planNextRound): the rounds still to do (this one first),
+    // the revision before the first round grew the canvas and every revision the rounds made (what takeBackGrowth undoes through).
+    struct ExpandCarry {
+        QList<Margins> rounds;
+        QString base;
+        QStringList chain;
+        Uses uses;
+        int round = 1, of = 1;
+    };
+    std::optional<ExpandCarry> carry;
     QJsonObject values;                   // by input key: the Advanced values the person set (a choice input's word)
     QList<NodeSet> nodeSets;              // literals put straight into the copy's nodes after the binding
     QList<QPoint> include;                // the click's points, raw, in canvas pixels (#238): checked by planAct, for an action that takes a click
@@ -153,7 +164,12 @@ struct ActPlan {
     bool inArea = false;                  // an `optional` action that got a rectangle or a stored selection: it looks only there, and could look in the whole picture
     Aim aim = Aim::Words;                 // what a select action looks for: "Nothing found there" is the words of a click, "in that box" of a drag (canvas_act_outcome.h)
     bool grew = false;                    // Expand made a revision first
-    QString growRevision;
+    QString growRevision;                 // the one this round made
+    QList<Margins> later;                 // Expand: the rounds after this one
+    int round = 1, rounds = 1;            // Expand: this round's number and how many there are
+    QString base;                         // Expand: the head before the first round grew the canvas
+    QStringList chain;                    // Expand: every revision the growth made so far: the rounds' growth, the Writes that landed on it, this round's growth
+    Uses uses;                            // the files that stand in for missing models, for the next round
     QList<Document> runs;                 // one bound copy per run, in order
     QString words;                        // what a select action looks for, as its run has it (the prompt or its fallback)
 };
@@ -162,11 +178,18 @@ inline constexpr int maxActVariations = 4;
 
 Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request);
 
+// The next round of a growth in rounds: `done` is the plan of the round whose run just ended ok, `request` the one it was planned from.
+// `written` is the revision the round's Write reported landing (ActOutcome::landed()): it must be the head, on the round's own growth
+// (else the canvas changed meanwhile, `canvas_head_moved`, or the round landed nothing, `action_invalid`: the growth is taken back, as
+// for any failure). The new plan carries the same chain, base and models.
+Result<ActPlan> planNextRound(const ActionEntry &entry, const ActRequest &request, const ActPlan &done, const QString &written);
+
 // Expand grew the canvas before its runs; a run that was cancelled or failed leaves the empty strip (#310, design: Expand). Takes
-// the growth back when nothing else has changed the canvas since: the head is still `plan.growRevision`, so it moves back to the
-// revision before it, as the bar's Undo does (the growth revision stays in the history, and Redo can bring it back). Nothing when
-// the plan did not grow, or the head moved meanwhile (a Count N variation landed, a person edited): that canvas is left alone.
-// True when the head was moved back.
+// the growth back when nothing else has changed the canvas since: every revision from the head back to `plan.base` is one the growth
+// made (`plan.chain`), so the head moves back, revision by revision, to the one before the first round, as the bar's Undo does (the
+// growth's revisions stay in the history, and Redo can bring them back). Nothing when the plan did not grow, or any revision on the way
+// is not the growth's (a Count N variation landed on the last round, a person edited, even under a round's Write): that canvas is left
+// alone. True when the head was moved back to the start.
 bool takeBackGrowth(const ActPlan &plan);
 // The line that says so: "The canvas is back to its size: Expand was cancelled." / "... did not finish."
 QString growthTakenBack(const QString &actionName, bool cancelled);
