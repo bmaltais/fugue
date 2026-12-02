@@ -34,14 +34,6 @@ bool sane(const QSize &size) { return size.width() >= 1 && size.height() >= 1 &&
 
 std::optional<QSize> saneOr(const std::optional<QSize> &size) { return size && sane(*size) ? size : std::nullopt; }
 
-// A service that bills for its models: a provider on the internet, or a provider module (which may be one). This computer's own models
-// (omarchy, and a host paired with it), a model server at an address (http), the Fugue helper, an ssh host and RunPod (its own cost row stays)
-// are not.
-bool billsPerJob(const ProviderInstance &instance) {
-    static const QStringList own{QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh"), QStringLiteral("runpod")};
-    return !own.contains(instance.type);
-}
-
 // The model an instance offered under this name for one of the node's capabilities; the one with a price (or a refused one) wins over a
 // copy without. Another capability's model of the same name is no model of this node.
 const OfferedModel *findModel(const Description &description, const QJsonArray &capabilities, const QString &name) {
@@ -306,15 +298,53 @@ ItemCost costOfItem(const Price &price, const Made &made, const std::optional<in
     return cost;
 }
 
-// "$0.042" from nano-dollars: four decimals (the prices have that many), cents from ten dollars up. A figure that is exact or about rounds
-// up, so it is never below what is billed; one that is "at least" rounds down, so it is never above.
+} // namespace
+
+bool billsPerJob(const ProviderInstance &instance) {
+    static const QStringList own{QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh"), QStringLiteral("runpod")};
+    return !own.contains(instance.type);
+}
+
 QString roughAmount(NanoUsd nano, bool up) {
     const NanoUsd unit = nano >= 10 * kNanoPerUsd ? kNanoPerUsd / 100 : kNanoPerUsd / 10000;
     const NanoUsd rounded = (up ? (nano + unit - 1) / unit : nano / unit) * unit;
     return amountText(rounded);
 }
 
-} // namespace
+JobCost costOfJob(const Price &price, const QJsonObject &defaults, const QJsonObject &used) {
+    const auto whole = [](const QJsonValue &value, int most) -> std::optional<int> {
+        const double number = value.toDouble(-1);
+        return value.isDouble() && std::isfinite(number) && number >= 1 && number <= most ? std::optional<int>(int(number)) : std::nullopt;
+    };
+    Made made;
+    const std::optional<int> width = whole(used.value(QStringLiteral("width")), kMostSide), height = whole(used.value(QStringLiteral("height")), kMostSide);
+    if (width && height)
+        made.size = QSize(*width, *height);
+    else if (price.unsetSize)
+        made.size = saneOr(price.unsetSize->size); // the picture's size was not said and none was sent: the vendor's own
+    if (made.size)
+        made.pixels = pixelsOf(*made.size);
+    const double megapixels = used.value(QStringLiteral("megapixels")).toDouble();
+    if (!price.outputMegapixels.isEmpty() && std::isfinite(megapixels) && megapixels > 0 && megapixels <= kMostSide)
+        made.pixels = qint64(std::llround(megapixels * double(kPriceMegapixel)));
+    std::optional<int> steps = whole(used.value(QStringLiteral("steps")), kMostSteps);
+    if (!steps && !used.contains(QStringLiteral("steps")))
+        steps = whole(defaults.value(QStringLiteral("steps")), kMostSteps);
+    Pictures pictures;
+    QList<std::optional<QSize>> sent;
+    for (const QJsonValue &entry : used.value(QStringLiteral("input_pictures")).toArray()) {
+        const std::optional<int> w = whole(entry.toObject().value(QStringLiteral("width")), kMostSide), h = whole(entry.toObject().value(QStringLiteral("height")), kMostSide);
+        sent.append(w && h ? std::optional<QSize>(QSize(*w, *h)) : std::nullopt);
+    }
+    pictures.sizes = sent;
+    const ItemCost cost = costOfItem(price, made, steps, pictures, sent);
+    JobCost job;
+    if (cost.nano)
+        job.nano = held(*cost.nano);
+    job.inputsUnpriced = cost.nano && cost.inputsUnpriced;
+    job.approximate = price.approximate;
+    return job;
+}
 
 CostEstimate estimateCost(const CompiledGraph &graph, const GraphCheck &check, const Registry &registry,
                           const QMap<QString, Description> &described) {

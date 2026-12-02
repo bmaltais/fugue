@@ -3159,9 +3159,11 @@ it as a module folder and run it with no code of its own in Fugue.
   in words), both only when a node of a paid service would run or is cached. `fugue run --json` waits for the run lanes (#849). Examples worked from the vendors' pages (read
   2026-12-01), each a test (`tests/engine/test_cost_estimate.cpp`): Cloudflare klein 9B at 2048 x 1024 is $0.015 + $0.002 = $0.017 (about:
   the rounding is not stated), a Gemini Nano Banana 2.1 picture at 4096 x 2304 is at least $0.113 (its 4K tier; the prompt's tokens are billed too), fal's FLUX.1 [dev] at 1024 x 1536
-  is 2 megapixels (rounded up) at $0.025 = $0.05, and a Replicate FLUX schnell picture is $0.003 whatever its size. Not done in this part:
-  recording the cost after a run (no vendor answers with dollars; it would be computed and marked estimated, with Gemini's
-  `usageMetadata` tokens beside it), the window's display, a monthly budget.
+  is 2 megapixels (rounded up) at $0.025 = $0.05, and a Replicate FLUX schnell picture is $0.003 whatever its size. **The record (part 2):** each paid job's cost is
+  written when its result arrives, by the same function with what the job used (9.4, "What a run cost": run.json, `node.done`, `node.item`,
+  `run.done`, `fugue runs status|result`, the Queue area's History), always marked estimated, and `fugue run --json` carries this estimate beside the run id
+  (`cost`, the same object as `fugue validate`'s: the check the run's consent needs is the one that makes it, so a run with no service off this
+  computer has none). Not done yet: the window's display before a run, a monthly budget.
 - Out of memory is a typed error on the node (`out_of_memory`). A helper crash kills only the helper. When another process holds the GPU's memory (a second helper: the two clips of two roots, an
   idle helper of another window), stable-diffusion.cpp does not return an error for a failed device allocation: it asserts
   and aborts the helper (seen on the RTX 3090 with two helpers, #130: `cudaMalloc failed: out of memory`, then
@@ -3470,13 +3472,15 @@ Per-node events go to the canvas and, as JSON lines, to the CLI:
 | `node.progress` | `node`, `value` (0 to 1), `stage`, `message`; for a mapped node also `item` and `items` |
 | `node.preview` | `node`, `image`; for a mapped node also `item` |
 | `node.text` | `node`, `text` (what was written since the last one), `reset` (true: what came before is void, `text` starts again), `stage` (while there is nothing to show: `thinking`, or `writing`, held until it is known not to be thinking), for a mapped node also `item`. While the run goes only: not in `events.jsonl` |
-| `node.item` | `node`, `item` (its index), `items` (how many the node makes), `outputs` (the item's), `cached` (served from the cache), `key`, `seconds` (when it ran), `shown` (a sink's) |
+| `node.item` | `node`, `item` (its index), `items` (how many the node makes), `outputs` (the item's), `cached` (served from the cache), `key`, `seconds` (when it ran), `shown` (a sink's), `cost` (what the item's paid jobs cost, #403; none for a cached item) |
 | `node.cached` | `node`, `outputs`, `shown` (a sink's inputs), `key` (the cache key of the result, 10.1), `frozen` (true when it is the node's frozen result, 10.4) |
-| `node.done` | `node`, `outputs`, `seconds`, `shown` (a sink's inputs), `key` |
+| `node.done` | `node`, `outputs`, `seconds`, `shown` (a sink's inputs), `key`, `cost` (what the node's paid jobs cost, #403: all its items'; none for a node that bills nothing) |
 | `node.skipped` | `node`, `reason` (`muted`, `upstream_muted`, `upstream_failed`, `upstream_empty`, `waiting_for_you`, `cancelled`) |
 | `node.waiting` | `node`, `held` (the content hashes of what a Pause or Choose Images holds), `shown` (its inputs); the run ended at this node, 9.10 |
-| `node.error` | `node`, `error` |
-| `run.done` | `status` (`ok`, `failed`, `cancelled`), `errors` |
+| `node.error` | `node`, `error`, `cost` (a job that was sent and failed is in it, unknown unless the vendor does not bill it) |
+| `run.done` | `status` (`ok`, `failed`, `cancelled`), `errors`, `cost` (the run's total, #403) |
+
+**What a run cost** (#403). `cost` is `{usd, estimated, approximate, at_least, unknown, tokens?}` ([8.10](#810-gpu-memory-and-the-helper), the cost estimate; run.json has it as `nodes.<id>.cost`, for a mapped node's items too as `nodes.<id>.items[].cost`, and as `cost` for the run, and run.done carries the run's). It is written where a job's result arrives (the scheduler's `jobResult`; never for a cache hit, which sends no job, so a node served from the cache has no `cost` and a run that only hit the cache has none at all) for a node routed to a service that bills per job (`billsPerJob`: the same test as the estimate's), and only then. Its figure is the price of the model applied to what the job used (`JobResult.used`: the picture's real `width` and `height`, `steps`, the `megapixels` Replicate was sent, the `input_pictures` as sent, each `{width, height}` or `{}` when the provider does not know the size), by the one function the estimate before a run calls too (`costOfJob`, `engine/cost_estimate.h`): a job that came back as asked costs what `fugue validate` said. **It is always `estimated: true`**: no vendor answers with a dollar amount. **Never lower than the bill without saying so**: `at_least` when a job's cost is not known (it failed or was cancelled after it was sent, its model has no price, a size or a step count the price needs is not in `used`) or the vendor bills what the price does not count (an input picture, Gemini's prompt tokens); `unknown` when no job could be priced (`usd` is then 0 and no figure); `approximate` when a price used is not confirmed on the vendor's page ("about"). **A job that failed or was cancelled after it was sent is unknown, not zero**, unless the vendor does not bill it (`JobStatus.notBilled`, set by the provider): fal's 5xx, a Replicate prediction that failed, Gemini's 4xx and 5xx and an answer with no candidate (a prompt or picture blocked); then it is priced, zero. Everything else (Cloudflare's failures, a timeout, a cancel) is unknown. **A mapped node adds up its items** (each item's jobs; `node.item` carries the item's own); a node of several jobs adds up its jobs. `tokens` is Gemini's `usageMetadata` (`prompt_tokens`, `output_tokens`, `thinking_tokens`, `total_tokens`, summed over the jobs), kept beside the figure and not priced. The Queue area's History shows a run's total after its time ("about $0.042", "at least $0.04", "cost unknown", nothing for a run with none).
 
 A sink (Preview, which has no outputs; Save Image and Compare Images, which have) reports `shown`,
 its inputs as resolved (`{"value": ...}`), on `node.done` and `node.cached` and in the node's entry in run.json,

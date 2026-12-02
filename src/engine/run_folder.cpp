@@ -226,7 +226,9 @@ QJsonObject RunFolder::finish(RunStatus status, const Errors &errors, const QDat
     ended.insert("status", runStatusName(status));
     ended.insert("ended", isoTime(now));
     writeState(ended);
-    const QJsonObject done{{"event", "run.done"}, {"status", runStatusName(status)}, {"errors", toJson(errors)}};
+    QJsonObject done{{"event", "run.done"}, {"status", runStatusName(status)}, {"errors", toJson(errors)}};
+    if (ended.value("cost").isObject())
+        done.insert("cost", ended.value("cost")); // the run's total, which the scheduler wrote into run.json with every node's (#403)
     appendEvent(done);
     return done;
 }
