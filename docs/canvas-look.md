@@ -1273,7 +1273,7 @@ on the real GPU in a hidden sway session (RTX 3090, `QSG` loop, nothing playing)
 | App view | 321 ms warm | 321 ms warm |
 | 300 nodes, 600 wires (4155 items Compact, 3847 Flat) | 375 ms warm | about the same (cold 1.7 s) |
 
-Popups: opening Settings (a `PopupSurface` card with a `KitHero`, both Shape gradients) on the real GPU adds 30 to 50 ms of CPU to the
+Popups: opening Settings (then a popup, a `PopupSurface` card with a `KitHero`, both Shape gradients; since #748 a window of its own, `anIdleSettingsWindowDoesNotRedraw` watches its frames) on the real GPU adds 30 to 50 ms of CPU to the
 run in Calm and nothing measurable in Flat (2 runs each, total process CPU with and without the Ctrl+, key; noise is about 30 ms), so
 the gradients are built once and drawn by the GPU: nothing to fix. Nothing was over budget. Not measured: GPU time per frame (no
 counter without the owner's session), and Settings on the real GPU at rest (the headless session could not press its key before the shot).
@@ -1309,7 +1309,7 @@ compositor draws their outline (Hyprland rounds it itself); the full Fugue windo
 
 ### 20.20 Settings, Get ready and the Needs panel (Built; #464, #469)
 
-- **Settings.** A Slate `KitPanel` with a `KitHero` ("Settings", one line, close), the pages as rows on the left (the chosen one in the Slate
+- **Settings.** A window of its own (#748, `SettingsWindow.qml`: no scrim, no shadow; the card is rounded in a look that has an alpha surface, as the app's own window). A Slate `KitPanel` with a `KitHero` ("Settings", one line, close), the pages as rows on the left (the chosen one in the Slate
   tone, as the Templates categories), the page on the right. `SettingsParts` is on the kit: `Setting` is a group-glass card (title, what
   it does, origin, its control; `head` puts a control on the title's line), `Toggle` a `KitToggle`, `SmallButton` a raised `KitChip`
   (`highlighted` is the accent primary, `danger` the red tint), `Field` a `KitWell`; `Choices` is a `KitSegmented` for up to four short

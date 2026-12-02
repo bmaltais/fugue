@@ -15,7 +15,7 @@ import "../canvas"
 //
 // Its size is remembered (settings_window_size.h); its place is the window manager's, as a Wayland program cannot place itself.
 // Keys (the main window's shortcuts are not active here, and there is no second command UI: it would take the one global
-// text-field state): Escape, Ctrl+W and the key of app.settings (Ctrl+,) close it; Ctrl+Q is the quit command; Ctrl+F is the page's search;
+// text-field state): Escape, Ctrl+W and the key of app.settings (Ctrl+,) close it; Ctrl+Q is the quit command (this window steps aside for its question); Ctrl+F is the page's search;
 // Tab and the page keys are the panel's. A popup of the window takes Escape for itself, so Escape in a picker closes the picker only.
 // Closing the main window closes this one and ends the program (Main.qml).
 ApplicationWindow {
@@ -109,8 +109,12 @@ ApplicationWindow {
                 const id = App.commands.ownerOfPress(event.key, event.modifiers)
                 if (id === "app.settings")
                     win.close()
-                else if (id === "app.quit")
+                else if (id === "app.quit") {
+                    // The question, if it asks one, is the main window's, which a compositor may stack under a floating window: this one
+                    // steps aside first (Ctrl+, brings it back).
+                    win.close()
                     App.commands.trigger("app.quit")
+                }
                 else
                     return
             } else {

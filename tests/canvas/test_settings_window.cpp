@@ -168,8 +168,22 @@ private slots:
         QVERIFY(!app.settingsWindow()->isVisible());
     }
 
-    // Quit from Settings (Ctrl+Q): the question is the main window's, which comes forward first.
+    // A question of the main window, asked while Settings has the keyboard, brings the main window forward.
     void aQuestionOfTheMainWindowBringsItForward() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(shown(app));
+        QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
+        app.commands.setUnsavedWork(true);
+        app.commands.trigger("app.quit");
+        QTRY_VERIFY(find(app.window, "quitKeep"));
+        QTRY_COMPARE(QGuiApplication::focusWindow(), app.window); // QWindow::isActive counts a transient child too
+        QVERIFY(app.settingsWindow()->isVisible());
+    }
+
+    // Ctrl+Q in Settings is the quit command; its question is the main window's, so Settings steps aside for it.
+    void quitFromSettingsAsksInTheMainWindowAndSettingsStepsAside() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("app.settings");
@@ -178,7 +192,7 @@ private slots:
         app.commands.setUnsavedWork(true);
         QTest::keyClick(app.settingsWindow(), Qt::Key_Q, Qt::ControlModifier);
         QTRY_VERIFY(find(app.window, "quitKeep"));
-        QTRY_COMPARE(QGuiApplication::focusWindow(), app.window); // QWindow::isActive counts a transient child too
+        QTRY_VERIFY(!app.settingsWindow()->isVisible());
     }
 
     // What Settings opens shows in Settings: the model folder setup asked from Folders is not behind it, and the main window's own is there.
