@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -23,7 +24,7 @@ const QStringList kKeys{"navigation",     "language",       "output_folder",
                         "inputs_folder",  "model_paths",    "model_folder_kinds",
                         "download_folder", "models_setup", "pack_paths",    "new_seed",
                         "embed_workflow", "look_corners_omarchy",  "hover_magnifier",
-                        "restore_tabs",   "start_with", "fetch_templates", "update_hosts", "picture_mode", "step_preview", "use_on_disk", "cache_results_gb", "cache_thumbnails_gb", "runs_kept", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style"};
+                        "restore_tabs",   "start_with", "fetch_templates", "update_hosts", "picture_mode", "step_preview", "use_on_disk", "cache_results_gb", "cache_thumbnails_gb", "runs_kept", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "photocraft_companion"};
 
 QString oneOf(const QJsonValue &value, const QStringList &choices, const QString &key) {
     if (value.isString() && choices.contains(value.toString()))
@@ -120,6 +121,8 @@ void apply(Settings &settings, const QString &key, const QJsonValue &value) {
         settings.frost = std::clamp(value.toDouble(0.6), 0.0, 1.0);
     else if (key == QLatin1String("start_with"))
         settings.startWith = value.toString();
+    else if (key == QLatin1String("photocraft_companion"))
+        settings.photocraftCompanion = value.toString();
     else if (key == QLatin1String("restore_tabs"))
         settings.restoreTabs = value.toBool();
     else if (key == QLatin1String("fetch_templates"))
@@ -169,7 +172,7 @@ QString settingOriginName(SettingOrigin origin) {
 }
 
 SettingClass settingClass(const QString &key) {
-    static const QStringList preferences{"navigation", "language", "look_corners_omarchy", "hover_magnifier", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "new_seed", "embed_workflow", "restore_tabs", "start_with", "fetch_templates", "update_hosts", "picture_mode", "step_preview", "use_on_disk"};
+    static const QStringList preferences{"navigation", "language", "look_corners_omarchy", "hover_magnifier", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "new_seed", "embed_workflow", "restore_tabs", "start_with", "fetch_templates", "update_hosts", "picture_mode", "step_preview", "use_on_disk", "photocraft_companion"};
     if (preferences.contains(key))
         return SettingClass::Preferences;
     if (key == QLatin1String("model_paths") || key == QLatin1String("model_folder_kinds"))
@@ -261,6 +264,9 @@ QString checkSetting(const QString &key, const QJsonValue &value) {
         return oneOf(value, {"use", "ask"}, key);
     if (key == QLatin1String("start_with"))
         return oneOf(value, {"graph", "apps", "templates"}, key);
+    if (key == QLatin1String("photocraft_companion"))
+        return value.isString() && !QProcess::splitCommand(value.toString()).isEmpty()
+                   ? QString() : QStringLiteral("photocraft_companion must be a command line: a program and its arguments.");
     if (key == QLatin1String("look_corners_omarchy"))
         return value.isBool() ? QString() : QStringLiteral("look_corners_omarchy must be true or false.");
     if (key == QLatin1String("frost"))
@@ -499,6 +505,8 @@ QJsonValue settingValue(const Settings &settings, const QString &key) {
         return settings.useOnDisk;
     if (key == QLatin1String("start_with"))
         return settings.startWith;
+    if (key == QLatin1String("photocraft_companion"))
+        return settings.photocraftCompanion.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(settings.photocraftCompanion);
     if (key == QLatin1String("hover_magnifier"))
         return settings.hoverMagnifier;
     if (key == QLatin1String("frost"))

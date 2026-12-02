@@ -50,6 +50,7 @@
 #include "canvas/new_canvas_model.h" // a QML type (NewCanvasModel, the New canvas dialog's): the module registers it from here
 #include "canvas/canvas_export_model.h" // a QML type (CanvasExportModel, the two export dialogs'): the module registers it from here
 #include "menu/menu_layout_qml.h" // a QML singleton (MenuLayout): the module registers it from here
+#include "photocraft/photocraft_panel.h" // a QML type (PhotoCraftPanel, the PhotoCraft panel's model, #847): the module registers it from here
 #include "settings/project_model.h"
 #include "settings/settings_model.h"
 #include "settings/settings_window_size.h" // a QML type (SettingsWindowSize, what the Settings window remembers, #748): the module registers it from here
@@ -96,6 +97,7 @@ struct AppObjects {
     RunOnModel *runOn = nullptr;            // optional: where the workflow and its nodes run (#405); QML reads null
     ModelBrowser *modelBrowser = nullptr;   // optional, with sidePanels: the model library panel (#444); QML reads null
     WindowView *windowView = nullptr;       // what the window's body is now (apps/window_view.h); exposeToQml makes one when none is given
+    PhotoCraftPanel *photoCraft = nullptr;  // optional: the PhotoCraft panel's model (#847); QML reads null
 };
 
 class QmlApp : public QObject {
@@ -131,6 +133,7 @@ class QmlApp : public QObject {
     Q_PROPERTY(fugue::RunOnModel *runOn READ runOn CONSTANT)
     Q_PROPERTY(fugue::ModelBrowser *modelBrowser READ modelBrowser CONSTANT)
     Q_PROPERTY(fugue::WindowView *windowView READ windowView CONSTANT)
+    Q_PROPERTY(fugue::PhotoCraftPanel *photoCraft READ photoCraft CONSTANT)
 
 public:
     explicit QmlApp(const AppObjects &objects, QObject *parent = nullptr) : QObject(parent), m_objects(objects) {}
@@ -163,6 +166,7 @@ public:
     RunOnModel *runOn() const { return m_objects.runOn; }
     ModelBrowser *modelBrowser() const { return m_objects.modelBrowser; }
     WindowView *windowView() const { return m_objects.windowView; }
+    PhotoCraftPanel *photoCraft() const { return m_objects.photoCraft; }
 
     // Puts `text` on the system clipboard as plain text (KitCopyButton: an error message a person pastes into a bug report).
     Q_INVOKABLE void copyText(const QString &text) const;

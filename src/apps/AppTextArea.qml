@@ -8,6 +8,7 @@ import "../kit"
 // `singleLine`: then Enter is left to the window and pasted line breaks become spaces (a one-line value that wraps to read).
 // Tab and Shift+Tab move on (a prompt is never a place to get stuck in), and Ctrl+Enter is not taken, so the window's Run
 // reaches it. `text` in, `edited(text)` out.
+// `enterAccepts` (the PhotoCraft panel's prompt): Enter says `accepted()` and Shift+Enter is the new line.
 // `expandable` (#715 slice 5): while the pointer is over the well an expand button (Lucide `maximize-2`) shows at its top right, and
 // Alt+T in the field does the same: both ask for the text window (`expandRequested`), a larger editor on this field's own value.
 Rectangle {
@@ -18,8 +19,23 @@ Rectangle {
     property int minLines: 3
     property bool singleLine: false
     property bool expandable: false
+    property bool enterAccepts: false
+    readonly property bool focusedInside: edit.activeFocus
+    function focusEdit() { edit.forceActiveFocus() }
     signal edited(string text)
     signal expandRequested()
+    signal accepted()
+
+    // Enter in the field: left to the window in a one-line value; says accepted() when Enter accepts (a bare Enter: Shift is the new line, Ctrl
+    // and Alt are the window's); otherwise a new line.
+    function enter(event) {
+        if (enterAccepts && !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            area.accepted()
+            event.accepted = true
+        } else {
+            event.accepted = singleLine && !(event.modifiers & Qt.ControlModifier)
+        }
+    }
 
     readonly property real lineHeight: Math.round(look.textSize * 4 / 3)
     implicitHeight: Math.max(minLines, Math.min(8, edit.lineCount)) * lineHeight + 2 * look.unit + 8
@@ -73,8 +89,8 @@ Rectangle {
                     event.accepted = true
                 }
             }
-            Keys.onReturnPressed: event => { event.accepted = area.singleLine && !(event.modifiers & Qt.ControlModifier) }
-            Keys.onEnterPressed: event => { event.accepted = area.singleLine && !(event.modifiers & Qt.ControlModifier) }
+            Keys.onReturnPressed: event => area.enter(event)
+            Keys.onEnterPressed: event => area.enter(event)
             Keys.onTabPressed: event => { nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
             Keys.onBacktabPressed: event => { nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason); event.accepted = true }
             onCursorRectangleChanged: {

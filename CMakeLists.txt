@@ -114,7 +114,7 @@ qt_add_resources(fugue_engine fugue_release_key PREFIX /fugue FILES packaging/re
 # compiles once and a new file in src/ needs no line here.
 file(GLOB fugue_sources CONFIGURE_DEPENDS src/*.cpp src/*.h src/canvas/*.cpp src/canvas/*.h
      src/commands/*.cpp src/commands/*.h src/menu/*.cpp src/menu/*.h src/search/*.cpp src/search/*.h
-     src/workflow/*.cpp src/workflow/*.h src/apps/*.cpp src/apps/*.h src/run/*.cpp src/run/*.h src/settings/*.cpp src/settings/*.h
+     src/workflow/*.cpp src/workflow/*.h src/apps/*.cpp src/apps/*.h src/run/*.cpp src/run/*.h src/settings/*.cpp src/settings/*.h src/photocraft/*.cpp src/photocraft/*.h
      src/panels/*.cpp src/panels/*.h src/media/*.cpp src/media/*.h src/workspace/*.cpp src/workspace/*.h)
 list(REMOVE_ITEM fugue_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(fugue_core ${fugue_lib_type} ${fugue_sources})
@@ -241,6 +241,7 @@ fugue_add_qml(fugue_search_qml src/search /search)
 fugue_add_qml(fugue_menu_qml src/menu /menu)
 # The settings panel (#51).
 fugue_add_qml(fugue_settings_qml src/settings /settings)
+fugue_add_qml(fugue_photocraft_qml src/photocraft /photocraft)
 # The workflows (spec 11, 12.10): tabs, open, save, recovery and import.
 fugue_add_qml(fugue_workflow_qml src/workflow /workflow)
 # The run toolbar and the queue panel (#60).
@@ -479,6 +480,16 @@ endforeach()
 # and the panels in the real window), like the run ones.
 file(GLOB fugue_panels_tests CONFIGURE_DEPENDS tests/panels/*.cpp)
 foreach(test_source ${fugue_panels_tests})
+  get_filename_component(test_name ${test_source} NAME_WE)
+  add_executable(${test_name} ${test_source})
+  target_link_libraries(${test_name} PRIVATE fugue_core ${fugue_test_resources_link} fugue_nodes Qt6::Test)
+  fugue_add_test(${test_name} OFFSCREEN)
+endforeach()
+
+# PhotoCraft panel tests (#847): the state table, the companion's JSON and the processes with a fake companion (tests/photocraft/fake_companion.sh),
+# and the panel's window.
+file(GLOB fugue_photocraft_tests CONFIGURE_DEPENDS tests/photocraft/*.cpp)
+foreach(test_source ${fugue_photocraft_tests})
   get_filename_component(test_name ${test_source} NAME_WE)
   add_executable(${test_name} ${test_source})
   target_link_libraries(${test_name} PRIVATE fugue_core ${fugue_test_resources_link} fugue_nodes Qt6::Test)

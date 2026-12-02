@@ -9,6 +9,7 @@ import "canvas"
 import "kit"
 import "menu"
 import "panels"
+import "photocraft"
 import "run"
 import "search"
 import "settings"
@@ -38,6 +39,8 @@ ApplicationWindow {
         close.accepted = App.commands.mayCloseWindow()
         if (close.accepted && win.settingsWindow)
             win.settingsWindow.visible = false
+        if (close.accepted && win.photoCraftWindow)
+            win.photoCraftWindow.visible = false
     }
 
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
@@ -505,6 +508,10 @@ ApplicationWindow {
                 win.openInstead(win.appsDialog, win.templatesDialog)
                 return
             }
+            if (id === "app.photocraft") {
+                win.openPhotoCraft()
+                return
+            }
             if (id === "file.projects") {
                 if (App.projects === null)
                     return
@@ -544,6 +551,28 @@ ApplicationWindow {
         if (!win.settingsWindow)
             win.settingsWindow = settingsComponent.createObject(win.contentItem, {transientParent: win})
         win.settingsWindow.present(page)
+    }
+    // The PhotoCraft panel (#847, File > PhotoCraft panel…): a window of its own beside this one, made the first time it is asked for and kept
+    // (the poll runs only while it is shown); a transient child as Settings is, so it floats and goes with this window. Asked again it comes forward.
+    property var photoCraftWindow: null
+    function openPhotoCraft() {
+        if (App.photoCraft === null)
+            return
+        if (!win.photoCraftWindow) {
+            win.photoCraftWindow = photoCraftComponent.createObject(win.contentItem, {transientParent: win})
+            return
+        }
+        if (win.photoCraftWindow.visible) {
+            if (Qt.platform.pluginName === "xcb") // Wayland and the test platform have no raise: activating is what brings it forward there
+                win.photoCraftWindow.raise()
+            win.photoCraftWindow.requestActivate()
+        } else {
+            win.photoCraftWindow.show()
+        }
+    }
+    Component {
+        id: photoCraftComponent
+        PhotoCraftWindow {}
     }
     // The banner's Install for a workflow's missing pack (#91): Settings > Packs, which shows
     // what it is and asks before it installs and before it is trusted.

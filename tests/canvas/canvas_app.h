@@ -162,6 +162,7 @@ struct App {
     // The window's areas (#217), their layout kept in the test's own folder.
     fugue::Workspace workspace{dir.path() + "/workspaces.json"};
     fugue::WindowView windowView; // what the body is now; a test's rig gives it the App view and the shelf
+    fugue::PhotoCraftPanel *photoCraft = nullptr; // the PhotoCraft panel's model (test_photocraft_window), set before open()
     fugue::ActiveCanvas activeCanvas; // the canvas last used in a Canvas view (#246)
     // Before the engine, so it outlives it: the engine's teardown can still warn, into this list (declared after it, the list was
     // destroyed first and the warning wrote into freed memory, a heap corruption that surfaced as an abort or a 300 s hang).
@@ -226,7 +227,7 @@ struct App {
     bool open() {
         // As main() does: the English catalog gives counted strings their plural forms.
         QCoreApplication::installTranslator(&translator);
-        const fugue::AppObjects objects{&translator, &theme, &commands, &model, &workflows, &settings, runs, imageActions, &colorHistory, &layoutColors, runBar, runQueue, &sidePanels, &nodeLibrary, &recentFiles, &chrome, &mediaLibrary, projects, &workspace, canvasActions, &activeCanvas, canvasBatch, appView, appLauncher, appShelf, runOn, &modelBrowser, &windowView};
+        const fugue::AppObjects objects{&translator, &theme, &commands, &model, &workflows, &settings, runs, imageActions, &colorHistory, &layoutColors, runBar, runQueue, &sidePanels, &nodeLibrary, &recentFiles, &chrome, &mediaLibrary, projects, &workspace, canvasActions, &activeCanvas, canvasBatch, appView, appLauncher, appShelf, runOn, &modelBrowser, &windowView, photoCraft};
         fugue::followNodeTypeReloads(*reloader, objects);
         fugue::exposeToQml(engine, objects);
         // The window tests measure the layout of the canvas and the areas, not the gaps of the Calm look (docs/canvas-look.md 20.21): they run

@@ -13,6 +13,7 @@
 #include "../quick_try.h"
 
 #include "canvas/canvas_batch.h"
+#include "photocraft/photocraft_panel.h"
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
 #include "engine/model_catalog.h"
@@ -926,6 +927,21 @@ private slots:
         QVERIFY(other.row("model-fill").value("onDisk").toString().startsWith("Using flux-2-klein-4b-fp8.safetensors (same model, fp8, from another source)"));
         other.actions->cancel();
         QTRY_VERIFY(!other.actions->busy());
+    }
+
+    // The PhotoCraft panel (#847) asks the task bar's own question of the same list: what the fill lacks, its size, and what is broken.
+    void thePhotoCraftPanelReadsTheModelsOfAnActionFromTheSameList() {
+        Rig r;
+        ModelsReadiness lacking = readinessOfAction(*r.actions, "generative-fill");
+        QCOMPARE(lacking.kind, ModelsReadiness::Kind::Missing);
+        QCOMPARE(lacking.missing, 3);
+        QVERIFY(!lacking.size.isEmpty());
+        QVERIFY(lacking.canFetch); // Get ready is the bar's Download
+        QCOMPARE(readinessOfAction(*r.actions, "test-fill").kind, ModelsReadiness::Kind::Ready);
+        const ModelsReadiness broken = readinessOfAction(*r.actions, "broken");
+        QCOMPARE(broken.kind, ModelsReadiness::Kind::Broken);
+        QVERIFY(broken.reason.contains("has no node nowhere"));
+        QCOMPARE(readinessOfAction(*r.actions, "no-such-action").kind, ModelsReadiness::Kind::Broken);
     }
 
     // Nothing is looked for in the model folders until somebody looks at the list: not when the window is made.
