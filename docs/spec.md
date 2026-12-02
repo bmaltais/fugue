@@ -2101,14 +2101,16 @@ against 8.8 when its milestone comes, with no change to Fugue.
 **Prices of the paid services (#403, 2026-12-01).** Each model of the `fal`, `gemini`, `replicate` and `cloudflare` tables has a structured
 `price` (`engine/price.h`), read once where the table is read; the title text ("FLUX.1 [dev] ($0.025/MP)") is made from it and kept nowhere
 else. A price is `{"terms": [...], "approximate", "input_unpriced", "checked", "source"}`: each term is one charge, `per` an `image` (one
-output picture), `output_mp` (each megapixel of the output), `input_mp` (each megapixel of each input picture) or `step_mp` (each output
-megapixel for each step), with `amount_usd` and, where one number cannot say it, `first` (the first megapixel costs this, Cloudflare's
+output picture), `step` (each step of the job, whatever the size), `output_mp` (each megapixel of the output), `input_mp` (each megapixel
+of each input picture) or `step_mp` (each output megapixel for each step), with `amount_usd` and, where one number cannot say it, `first` (the first megapixel costs this, Cloudflare's
 klein 9B), `tiers` (one amount per output size, `512`, `1K`, `2K`, `4K`, picked by the longer side as the request picks its `imageSize`:
 Gemini) and `round` (`up`: billed a whole megapixel at a time per picture; `none`; `unknown`: the vendor does not say, taken as up). A
 megapixel is 1024 x 1024 pixels. `approximate` is a price not confirmed on a vendor page (Replicate's, but flux-schnell's; Cloudflare's
 that are worked out from tiles and neurons; fal's with an unstated rounding): the title starts with `~` and an estimate made from it says
 "about". `input_unpriced`: the vendor bills input pictures and the terms do not say how much, so a node that sends one costs "at least"
-what they add up to. `checked` is the day the terms were read and `source` the page they were read on, both kept in the table. Money is whole **nano-dollars** (1e-9 USD) in a 64-bit integer: amounts go down to fractions of a
+what they add up to. `prompt_unpriced`: the vendor bills the prompt's tokens (and a thinking model's thinking tokens) beside the terms and
+the terms do not count them (Gemini), so every node of the model costs "at least". `output_megapixels` (Replicate's klein, the model's own
+`megapixel_values`): the provider sends the nearest of them to the size asked for, and the megapixels billed are that one's. `checked` is the day the terms were read and `source` the page they were read on, both kept in the table. Money is whole **nano-dollars** (1e-9 USD) in a 64-bit integer: amounts go down to fractions of a
 thousandth of a dollar (Cloudflare's $0.000236 per input megapixel), a nano-dollar is below what any vendor bills, a $1000 unit price still
 leaves nine digits of room, and integers add without the drift of doubles; a JSON amount with more than nine decimals, a negative one, one
 over $1000, an unknown field, a tier on anything but `image`, or a `first` on anything but a megapixel term is refused. A provider module's
@@ -2117,7 +2119,8 @@ over $1000, an unknown field, a tier on anything but `image`, or a `first` on an
 shipped price was wrong or incomplete the title changed: Cloudflare klein 9B said "$0.015/MP" (it is $0.015 for the first megapixel,
 $0.002 for each further one and for each input megapixel: now "~$0.015 first MP, $0.002/MP after, $0.002/input MP"), the Gemini models
 named only 1K (and the Pro 1K or 2K): now every tier ("$0.0336/1K, $0.0504/2K, $0.113/4K image"), and a title of a price not confirmed on
-a vendor page gains `~`, and Cloudflare schnell's "~$0.0006/picture" says "/image" (a price at 1024 x 1024 and 4 steps). The fake provider (`FakeProvider`) and the fake module provider report prices as any provider does.
+a vendor page gains `~`, and Cloudflare schnell's "~$0.0006/picture", a price at 1024 x 1024 and 4 steps that grows with the steps, is now what Cloudflare bills, a 1024 x 1024
+picture (four 512 tiles at $0.0000528) and each step sent ($0.0001056): "~$0.0002112/image, $0.0001056/step". The fake provider (`FakeProvider`) and the fake module provider report prices as any provider does.
 
 **The `http` provider** (#401) is a generic endpoint: an instance of type `http` with an `address`
 (the service's API root, such as `https://api.openai.com/v1` or `http://localhost:1234/v1`), a `key`
@@ -3114,36 +3117,46 @@ it as a module folder and run it with no code of its own in Fugue.
 - **The cost estimate (#403, part 1: prices and the estimate; the record, the display and a budget come after).** Before a run Fugue says
   what the paid services it is routed to would charge, from their prices ([8.7](#87-shipped-providers)) and what the check
   (`checkGraph`) already knows: `estimateCost` (`engine/cost_estimate.h`) beside `estimateRunTime`, from the check's states, routes (the
-  instance and the model each node would use), predicted sizes, items and the instances' describe. It counts only nodes routed to an
-  instance whose describe states prices (fal, Gemini, Replicate, Cloudflare, and a module that gives a `price`): this computer's own
-  helper, a paired host and RunPod are not in it (RunPod's cost row, 8.12, stays, and its time is not summed in). A node that would run
-  costs its price for one item times the items the check says would run (the cached ones are not counted, as the time's estimate has
-  it); **a cached node, and a frozen one, costs nothing** (all of them cached: "nothing to pay"). The size of the picture a node makes
-  is the check's (`sizes`, port `image`: Generate Image and Edit Image predict the size they would send, from the functions `request()`
-  uses, `engine/picture_fit.h`), else, for an Edit Image whose references are linked one by one (the check gives a node the size of a
-  whole-input link only), the first reference's own size by the same rule; else the node's written `width` and `height` (both numbers,
-  and with a start image only those, which it is fitted to), else the model's default for a side not written, with no picture going in;
-  else, when no size is sent (a side alone is none), the size the vendor makes: a price's `unset_size`, only where the vendor's own page
-  names it (fal.ai's model pages: landscape_4_3, 1024 x 768; Google: "Gemini 3 image models generate 1K images by default"; no page
-  read says it for the others, so their cost with no size is unknown). The size is then held to the range of the provider's own clamp
-  (`output_sides`: Cloudflare's 256 to 1920 a side). A size a link decides is not known before the run. Steps are the written ones, else the
-  model's default. Input pictures go into an `input_mp` term at the size they are sent at: a reference at its own size (as the node
-  sends it: near a megapixel, or as it is when it is an upright PNG a model works in), a start image at the size the node asks for, and
-  within `input_max_side` when the provider holds them to one (Cloudflare sends each within 511 x 511, the aspect kept, none enlarged,
-  and a model takes none of 512 or more); a size the check does not settle (a picture that would go as it is were it an upright PNG, and
-  is fitted otherwise) is "not known". **A megapixel** is 1024 x 1024 pixels, Fugue's own count: no fal.ai page says whether it is that or
-  1,000,000 (read 2026-12-01: the model pages, the pricing pages and the docs), so fal's per-megapixel prices are `approximate`.
+  instance and the model each node would use), items and the instances' describe. It counts a node routed to a service that bills per
+  job: an instance of type `fal`, `gemini`, `replicate` or `cloudflare`, or a provider module (a service that gives no price at all has
+  its nodes `unknown`, not skipped as free). This computer's own models (`omarchy`, and the hosts paired with it), a model server at an
+  address (`http`), the Fugue helper, an ssh host and RunPod are not in it (RunPod's cost row, 8.12, stays, and its time is not summed
+  in). A model is found by the node's capability as well as its name. A node that would run costs its price per item times the items that
+  would run (the cached ones are not counted, as the time's estimate has it); **a cached node, and a frozen one, costs nothing** (all of
+  them cached: "nothing to pay"). **The size is worked out here**, from the route, the model and the node's own inputs, reading no file,
+  never from the check's predicted sizes: a node does not know which service serves it, and a service makes its own size (Gemini by tier,
+  Replicate by megapixels, Cloudflare within 1920), so Generate Image and Edit Image predict no size before a run (a check downstream of
+  them has none to complain of). Edit Image's is the first reference's own size, by the rule `request()` uses (`engine/picture_fit.h`: a
+  reference near a megapixel, or as it is when it is an upright PNG a model works in); Generate Image with a start image is that picture
+  fitted to the sides written (the picture's own shape for a side not written); without one the node's written `width` and `height` (both
+  numbers), the model's default for a side not written, and, when no size is sent (a side alone is none), the size the vendor makes: a
+  price's `unset_size`, only where the vendor's own page names it (fal.ai's model pages: landscape_4_3, 1024 x 768; Google: "Gemini 3
+  image models generate 1K images by default"; no page read says it for the others, so their cost with no size is unknown). A size a
+  link decides, or a file or a run settles (a picture that would go as it is were it an upright PNG, and is fitted otherwise), is "not
+  known". The service then makes of it what the provider sends: held to the sides it takes (`output_sides`: Cloudflare's 256 to 1920 a
+  side), a count of megapixels the nearest it offers (`output_megapixels`: Replicate's klein; with a picture in, none is sent and the
+  vendor's own size applies: not known), a Gemini tier by the longer side. Steps are the written ones, else the model's default. Input
+  pictures go into an `input_mp` term at the size they are sent at: a reference at its own size, a start image at the size the node asks
+  for, within `input_max_side` when the provider holds them to one (Cloudflare sends each within 511 x 511, the aspect kept, none
+  enlarged, and a model takes none of 512 or more). **A megapixel** is 1024 x 1024 pixels, Fugue's own count: no fal.ai page says whether
+  it is that or 1,000,000 (read 2026-12-01: the model pages, the pricing pages and the docs), so fal's per-megapixel prices are
+  `approximate`. **A mapped node is priced item by item** where the node lists the values (`"width": [512, 1024, 4096]`, one per item, as
+  the run zips them); a value that changes from item to item by a link (a list, a node of several items) is not known. When which of the
+  items run is not known (some are cached) and they differ, the figure is the cheapest of them and the node is `partial`; an item that
+  cannot be priced adds nothing and the node is `partial` too. A hostile description is bounded (a side above 65536, steps above 10000,
+  more items than a node may make: the node is `unknown`), sums are made in 128 bits and stop at the top of 64 (`partial`).
   **The same shape as the time:** the total is `usd`, and it is **"at least"** when a node is `unknown` (no price, a price refused, or a
   size or step count its price needs is not known: it adds nothing, never zero), when `uncounted` (the number of items only a run
-  knows: counted as one), or when `inputs_unpriced` (a picture goes in and the price does not cover it: the vendor bills input pictures and
-  the terms do not say how much, or its size is not known); it is **"about"** when a price used is `approximate`; else exact to the
-  nano-dollar. A prompt's own text tokens (Gemini bills them beside the picture) are not counted: a fraction of a cent. `fugue validate`
-  prints `Cost: about $0.017` (or `$0.05`, `at least $0.025`, `unknown: 1 node cannot be priced`, `nothing to pay: every paid node is cached`)
-  and its `--json` has `cost` (`{usd, nodes, known, cached, at_least, approximate, unknown, uncounted, inputs_unpriced, refused,
-  node_usd}`; `usd` is the integer sum divided once; `refused` is each node's price refusal in words), both only when a node of a paid
-  service would run or is cached. `fugue run --json` waits for the run lanes (#849). Examples worked from the vendors' pages (read
+  knows: counted as one), when `partial`, or when `inputs_unpriced` (a picture goes in and the price does not cover it: the vendor bills
+  input pictures and the terms do not say how much, or its size is not known; or the vendor bills the prompt's tokens,
+  `prompt_unpriced`: every Gemini figure); it is **"about"** when a price used is `approximate`; else exact to the nano-dollar. The text
+  rounds the way that keeps it on the safe side: an exact or "about" figure up, an "at least" figure down (to $0.0001, from ten dollars
+  to the cent). `fugue validate` prints `Cost: about $0.017` (or `$0.05`, `at least $0.025`, `unknown: 1 node cannot be priced`,
+  `nothing to pay: every paid node is cached`) and its `--json` has `cost` (`{usd, nodes, known, cached, at_least, approximate, unknown,
+  uncounted, partial, inputs_unpriced, refused, node_usd}`; `usd` is the integer sum divided once; `refused` is each node's price refusal
+  in words), both only when a node of a paid service would run or is cached. `fugue run --json` waits for the run lanes (#849). Examples worked from the vendors' pages (read
   2026-12-01), each a test (`tests/engine/test_cost_estimate.cpp`): Cloudflare klein 9B at 2048 x 1024 is $0.015 + $0.002 = $0.017 (about:
-  the rounding is not stated), a Gemini Nano Banana 2.1 picture at 4096 x 2304 is $0.113 (its 4K tier), fal's FLUX.1 [dev] at 1024 x 1536
+  the rounding is not stated), a Gemini Nano Banana 2.1 picture at 4096 x 2304 is at least $0.113 (its 4K tier; the prompt's tokens are billed too), fal's FLUX.1 [dev] at 1024 x 1536
   is 2 megapixels (rounded up) at $0.025 = $0.05, and a Replicate FLUX schnell picture is $0.003 whatever its size. Not done in this part:
   recording the cost after a run (no vendor answers with dollars; it would be computed and marked estimated, with Gemini's
   `usageMetadata` tokens beside it), the window's display, a monthly budget.

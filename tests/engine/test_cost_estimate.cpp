@@ -6,7 +6,10 @@
 // predicts is written in the graph, and a cached node is the check's state set by hand), then estimateCost(). No network.
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QtTest>
+
+#include <limits>
 
 #include "engine/cloudflare_provider.h"
 #include "engine/cost_estimate.h"
@@ -52,9 +55,10 @@ const char *kCloudflare9b = "@cf/black-forest-labs/flux-2-klein-9b";
 
 class Bench {
 public:
-    Bench() {
+    // `type` is the instance's provider type: a service on the internet by default (the world's own are omarchy, this computer's).
+    explicit Bench(const QString &type = QStringLiteral("fal")) {
         world.type("fugue/paid",
-                   "'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'model', 'type': 'fugue/image-model', 'optional': true},"
+                   "'capabilities': ['image.generate'], 'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'model', 'type': 'fugue/image-model', 'optional': true},"
                    " {'name': 'width', 'type': 'number', 'optional': true, 'integer': true}, {'name': 'height', 'type': 'number', 'optional': true, 'integer': true},"
                    " {'name': 'steps', 'type': 'number', 'optional': true, 'integer': true}, {'name': 'image', 'type': 'image', 'optional': true},"
                    " {'name': 'images', 'type': 'image', 'list': true, 'optional': true}],"
@@ -65,6 +69,7 @@ public:
         world.type("fugue/photo", "'inputs': [], 'outputs': [{'name': 'pic', 'type': 'image'}]", none);
         world.type("fugue/captions", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]", none);
         cloud = world.provider("cloud", {});
+        world.providers.last().instance.type = type;
         cloud->setDescription(pricedDescription());
     }
 
@@ -132,7 +137,7 @@ private slots:
         const CostEstimate fourK = bench.cost(Bench::node("g", "gemini-nano-banana-2.1", "'width': 4096, 'height': 2304"));
         QCOMPARE(fourK.nano, NanoUsd(113000000));
         QVERIFY(!fourK.approximate);
-        QCOMPARE(fourK.line(), QStringLiteral("$0.113"));
+        QCOMPARE(fourK.line(), QStringLiteral("at least $0.113")); // Google bills the prompt's tokens too
         QCOMPARE(bench.cost(Bench::node("g", "gemini-nano-banana-2.1", "'width': 1024, 'height': 1024")).nano, NanoUsd(33600000));
         QCOMPARE(bench.cost(Bench::node("g", "gemini-3-pro-image", "'width': 2048, 'height': 2048")).nano, NanoUsd(134000000));
         QCOMPARE(bench.cost(Bench::node("g", "gemini-3-pro-image", "'width': 4096, 'height': 4096")).nano, NanoUsd(240000000));
@@ -140,7 +145,7 @@ private slots:
         QCOMPARE(bench.cost(Bench::node("g", "gemini-3.1-flash-lite-image")).nano, NanoUsd(34000000));
         const CostEstimate noSize = bench.cost(Bench::node("g", "gemini-3-pro-image"));
         QCOMPARE(noSize.nano, NanoUsd(134000000)); // Gemini 3 image models make 1K by default (unset_size)
-        QCOMPARE(noSize.line(), QStringLiteral("$0.134"));
+        QCOMPARE(noSize.line(), QStringLiteral("at least $0.134"));
         // A model whose page names no default (Nano Banana 2.1) cannot be priced with no size written.
         const CostEstimate noDefault = bench.cost(Bench::node("g", "gemini-nano-banana-2.1"));
         QCOMPARE(noDefault.unknown, QStringList{"g"});
@@ -271,12 +276,139 @@ private slots:
     }
 
     // An instance that states no prices (this computer's own helper, a host) costs nothing here and is not counted.
-    void anInstanceWithoutPricesIsNotCounted() {
+    void anInstanceThatIsThisComputersIsNotCounted() {
+        for (const char *own : {"omarchy", "fugue-helper", "ssh", "runpod", "http"}) {
+            Bench bench(QString::fromLatin1(own)); // whatever it says of itself, even prices
+            const CostEstimate estimate = bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024"));
+            QVERIFY2(!estimate.hasEstimate(), own);
+            QCOMPARE(estimate.nodes, 0);
+        }
+    }
+
+    // A provider module is a service that may bill: with no price at all its nodes are unknown (never skipped, as free), and with a price for
+    // some of its models, the others are. This computer's own types stay out (above).
+    void aModuleThatGivesNoPriceMakesItsNodesUnknown() {
+        Bench bench("acme-images");
+        bench.cloud->setDescription(imageDescription({"acme/model"}));
+        const CostEstimate none = bench.cost(Bench::node("g", "acme/model", "'width': 1024, 'height': 1024"));
+        QCOMPARE(none.nodes, 1);
+        QCOMPARE(none.unknown, QStringList{"g"});
+        QCOMPARE(none.line(), QStringLiteral("unknown: 1 node cannot be priced"));
+        // One that has a price is priced.
+        bench.cloud->setDescription(pricedDescription());
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
+    }
+
+    // A model of the same name under another capability is no model of the node: its price is not this node's.
+    void aModelIsFoundByTheCapabilityOfTheNodeAsWellAsItsName() {
         Bench bench;
-        bench.cloud->setDescription(imageDescription({"fal-ai/flux/dev"}));
-        const CostEstimate estimate = bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024"));
-        QVERIFY(!estimate.hasEstimate());
-        QCOMPARE(estimate.nodes, 0);
+        Description description = imageDescription({"acme/model"}); // image.generate: no price
+        CapabilityOffer other;
+        other.capability = QStringLiteral("text.generate");
+        OfferedModel priced = offeredModel(QStringLiteral("acme/model"));
+        priced.price = *falShippedModels().at(1).price.price;
+        other.models.append(priced);
+        description.capabilities.append(other);
+        bench.cloud->setDescription(description);
+        const CostEstimate estimate = bench.cost(Bench::node("g", "acme/model", "'width': 1024, 'height': 1024"));
+        QCOMPARE(estimate.unknown, QStringList{"g"});
+        QCOMPARE(estimate.nano, NanoUsd(0));
+    }
+
+    // A mapped node whose pictures come one by one from a node of three items: the check has the size of the first item's picture and no
+    // other, so the first item is priced and the others are not known (they add nothing, and the figure says "at least"), never three times the
+    // first. The size the node's own kernel once predicted from the first item (sizes["g"]) is not used either.
+    void aMappedNodeIsPricedOnlyWhereItsItemsAreKnown() {
+        Bench bench;
+        const QByteArray graph = Bench::node("g", "fal-ai/flux/dev", "'image': {'from': 'p.pic'}") + "'p': {'type': 'fugue/photo'},";
+        const auto three = [](GraphCheck &check) {
+            check.sizes["p"] = PictureSizes{{"pic", QSize(1000, 600)}}; // the first item's: fitted to 1344 x 768, under a megapixel
+            check.sizes["g"] = PictureSizes{{"image", QSize(1344, 768)}}; // what Generate Image's kernel said of the first item
+            check.itemTotals["p"] = 3;
+        };
+        const CostEstimate estimate = bench.cost(graph, three);
+        QCOMPARE(estimate.nano, NanoUsd(25000000)); // one item, $0.025: not 3 x
+        QCOMPARE(estimate.partial, QStringList{"g"});
+        QVERIFY(estimate.atLeast());
+        QCOMPARE(estimate.line(), QStringLiteral("at least $0.025"));
+        // The same picture from a node of one item is every item's: priced once, exact.
+        const CostEstimate one = bench.cost(graph, [](GraphCheck &check) { check.sizes["p"] = PictureSizes{{"pic", QSize(1000, 600)}}; });
+        QCOMPARE(one.nano, NanoUsd(25000000));
+        QVERIFY(one.partial.isEmpty());
+        // A price that needs no size is every item's, mapped or not: $0.04 each.
+        const CostEstimate flat = bench.cost(Bench::node("g", "fal-ai/flux-pro/kontext", "'image': {'from': 'p.pic'}") + "'p': {'type': 'fugue/photo'},", three);
+        QCOMPARE(flat.nano, NanoUsd(3 * 40000000));
+        QVERIFY(flat.partial.isEmpty());
+    }
+
+    // A figure rounds the way that keeps it on the safe side: up when it is exact or about, down when it is "at least".
+    void aFigureNeverRoundsToTheWrongSideOfTheBill() {
+        Bench bench;
+        const char *schnell = "@cf/black-forest-labs/flux-1-schnell";
+        // Four 512 tiles at $0.0000528 and 4 steps at $0.0001056: $0.0006336, which is $0.0007 and not $0.0006.
+        const CostEstimate about = bench.cost(Bench::node("g", schnell));
+        QCOMPARE(about.nano, NanoUsd(633600));
+        QCOMPARE(about.line(), QStringLiteral("about $0.0007"));
+        // Another node that cannot be priced makes it a floor: $0.0006.
+        const CostEstimate least = bench.cost(Bench::node("g", schnell) + Bench::node("h", "my-org/my-model"));
+        QCOMPARE(least.line(), QStringLiteral("at least $0.0006"));
+    }
+
+    // Cloudflare bills FLUX.1 schnell by the step: the steps written are the steps billed, 4 when none is, and a count that comes by a link is not known.
+    void cloudflareSchnellIsBilledByTheStepsSent() {
+        Bench bench;
+        const char *schnell = "@cf/black-forest-labs/flux-1-schnell";
+        QCOMPARE(bench.cost(Bench::node("g", schnell, "'steps': 8")).nano, NanoUsd(211200 + 8 * 105600));
+        QCOMPARE(bench.cost(Bench::node("g", schnell, "'steps': 1")).nano, NanoUsd(211200 + 105600));
+        QCOMPARE(bench.cost(Bench::node("g", schnell, "'steps': {'from': 'n.seed'}") + "'n': {'type': 'fugue/seeded', 'inputs': {'seed': 5}},").unknown, QStringList{"g"});
+    }
+
+    // Replicate sends klein a count of megapixels, the nearest it offers to the size asked for, and bills those: 1500 x 1500 (2.25 MP) is 2, 3000 x 3000
+    // (8.6 MP) is 4. With a picture in, no count is sent and the vendor's own size applies: not known.
+    void replicateKleinIsBilledByTheMegapixelsSent() {
+        Bench bench;
+        const char *klein = "black-forest-labs/flux-2-klein-4b";
+        QCOMPARE(bench.cost(Bench::node("g", klein, "'width': 1500, 'height': 1500")).nano, NanoUsd(2000000));
+        QCOMPARE(bench.cost(Bench::node("g", klein, "'width': 3000, 'height': 3000")).nano, NanoUsd(4000000));
+        QCOMPARE(bench.cost(Bench::node("g", klein, "'width': 512, 'height': 512")).nano, NanoUsd(1000000)); // a quarter, billed as one (the vendor's rounding is not stated)
+        const CostEstimate pictured = bench.cost(Bench::node("g", klein, "'width': 1024, 'height': 1024, 'image': {'from': 'p.pic'}") + "'p': {'type': 'fugue/photo'},");
+        QCOMPARE(pictured.unknown, QStringList{"g"});
+    }
+
+    // What a hostile description says (a price at the limit, sizes and steps near 2^31, a thousand million items) is a node that cannot be priced, never a
+    // number that wrapped; a figure past what 64 bits hold stops at the top and says "at least".
+    void aHostileDescriptionIsUnknownNeverAWrappedNumber() {
+        Bench bench;
+        const Result<Price> priced = parsePrice(QJsonDocument::fromJson(R"({"terms": [{"per": "step_mp", "amount_usd": 1000}, {"per": "output_mp", "amount_usd": 1000}]})").object(), "hostile");
+        QVERIFY(priced.ok());
+        Description description;
+        CapabilityOffer offer;
+        offer.capability = QStringLiteral("image.generate");
+        OfferedModel big = offeredModel(QStringLiteral("acme/big"));
+        big.price = priced.value();
+        big.defaults = QJsonObject{{"width", 2147483647}, {"height", 2147483647}, {"steps", 2147483647}};
+        offer.models.append(big);
+        OfferedModel limit = offeredModel(QStringLiteral("acme/limit"));
+        limit.price = priced.value();
+        limit.defaults = QJsonObject{{"width", 65536}, {"height", 65536}, {"steps", 10000}};
+        offer.models.append(limit);
+        description.capabilities.append(offer);
+        bench.cloud->setDescription(description);
+        const CostEstimate beyond = bench.cost(Bench::node("g", "acme/big"));
+        QCOMPARE(beyond.unknown, QStringList{"g"});
+        QCOMPARE(beyond.nano, NanoUsd(0));
+        // At the bounds: 4096 MP x 10000 steps x $1000 does not fit in 64 bits; it stops at the top, and it says so.
+        const CostEstimate atLimit = bench.cost(Bench::node("g", "acme/limit"));
+        QCOMPARE(atLimit.nano, std::numeric_limits<NanoUsd>::max());
+        QVERIFY(atLimit.atLeast());
+        // A written side or step count beyond the bounds, and a count of items that no run makes.
+        bench.cloud->setDescription(pricedDescription());
+        const CostEstimate beyondSide = bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 100000, 'height': 1024"));
+        QCOMPARE(beyondSide.nodes, 1);
+        QCOMPARE(beyondSide.unknown, QStringList{"g"});
+        QCOMPARE(bench.cost(Bench::node("g", "@cf/black-forest-labs/flux-1-schnell", "'steps': 100000")).unknown, QStringList{"g"});
+        QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024"), [](GraphCheck &check) { check.itemTotals["g"] = 2000000000; check.items["g"] = 2000000000; }).unknown,
+                 QStringList{"g"});
     }
 
     // The default size of a model that has one prices a node that wrote none, unless a picture goes in (then it is the picture's).

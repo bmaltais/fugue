@@ -4,20 +4,27 @@
 // (checkGraph) already knows, as estimateRunTime does for the time: which nodes would run (the stale ones; a cached or frozen node
 // costs nothing), where each is routed and by which model, the size of the pictures, the items of a mapped node.
 //
-// Only a node routed to a service that states prices is counted (an instance whose models have a price, or a refused one): this
-// computer's own helper, a paired host and RunPod cost nothing here (RunPod's own cost row stays). A node of such a service whose
-// model has no price is "unknown", never free. The total is not a promise: it is
+// A node is counted when it is routed to a service that bills per job: a provider on the internet (fal.ai, Replicate, Gemini,
+// Cloudflare) or a provider module. This computer's own models (omarchy and the hosts paired with it), a model server at an address,
+// the Fugue helper, an ssh host and RunPod cost nothing here (RunPod's own cost row stays). A node of a billed service whose model has no
+// price, or whose service says none, is "unknown", never free. The total is not a promise: it is
 //   - "at least" when a node's cost is not known (no price, a size or a step count it needs is not written, a model that is no
-//     table's), when the items of a mapped node are not known (counted as one), or when a picture goes in that the price does not
-//     cover (the vendor bills input pictures and the terms do not say how much, or an input's size is not known);
+//     table's), when the items of a mapped node are not known (counted as one), when some of its items cannot be priced or which of
+//     them run (the others are cached) is not known and they differ (the cheapest count), when a picture goes in that the price does
+//     not cover (the vendor bills input pictures and the terms do not say how much, or an input's size is not known), or when the
+//     vendor bills the prompt's tokens beside the picture (Gemini: `prompt_unpriced`);
 //   - "about" when a price used is not confirmed on the vendor's page (`approximate`);
 //   - exact otherwise, to the nano-dollar.
-// A prompt's text tokens (Gemini bills them beside the picture) are not counted: a fraction of a cent.
+// A figure shown rounds up when it is exact or "about" and down when it is "at least", so it is never on the wrong side of the bill.
 //
-// The output size of a node is the check's (`sizes`, port "image": Generate Image and Edit Image predict what they send), else, for an
-// Edit Image, the first reference's own size, else the written width and height (both numbers; with a start image only those), else
-// the model's default for a side not written, else, when no size is sent, the vendor's own (the price's `unset_size`); else not known.
-// Input pictures are counted at the size they are sent at (engine/picture_fit.h, the price's `input_max_side`).
+// The size a node asks for is worked out here, from the route, the model and the node's own inputs, reading no file (the check's sizes
+// are not used: the service may make another size than the one asked for, and a node does not know which service serves it): for an Edit
+// Image the first reference's own size, for a Generate Image with a start image that picture fitted to the sides written, else the sides
+// written (both numbers), the model's default for a side not written, and, when no size is sent, the vendor's own (the price's
+// `unset_size`); not known otherwise. A size that a file or a run settles is not known. The service then makes of it what the provider
+// sends (the price's `output_sides`, `output_megapixels`, a Gemini tier). Input pictures are counted at the size they are sent at
+// (engine/picture_fit.h, the price's `input_max_side`). A mapped node is priced item by item where its inputs are listed on the node;
+// what a link brings that changes from item to item is not known.
 
 #include <QJsonObject>
 #include <QMap>
@@ -41,16 +48,17 @@ struct CostEstimate {
     bool approximate = false;     // a price that went into `nano` is not confirmed on the vendor's page
     QStringList unknown;          // path ids: no price, or a size or steps the price needs is not known
     QStringList uncounted;        // path ids: the number of items is not known before the run (counted as one)
-    QStringList inputsUnpriced;   // path ids: a picture goes in that the price does not cover, or whose size is not known
+    QStringList partial;          // path ids: an item of a mapped node could not be priced, or which of its items run is not known and they differ
+    QStringList inputsUnpriced;   // path ids: a picture goes in that the price does not cover, or whose size is not known; or the prompt is billed
     QMap<QString, QString> refused; // path id -> the words for a price that was given and refused (parsePrice)
     QMap<QString, NanoUsd> perNode; // each priced node that would run, its cost times its items
 
     // Something to say: a node of a paid service would run, or only cached ones of it exist (nothing to pay).
     bool hasEstimate() const { return nodes > 0 || cached > 0; }
     // `nano` is at least what it says.
-    bool atLeast() const { return known < nodes || !uncounted.isEmpty() || !inputsUnpriced.isEmpty(); }
+    bool atLeast() const { return known < nodes || !uncounted.isEmpty() || !partial.isEmpty() || !inputsUnpriced.isEmpty(); }
 
-    // {"usd", "nodes", "known", "cached", "at_least", "approximate", "unknown", "uncounted", "inputs_unpriced", "refused": {path id:
+    // {"usd", "nodes", "known", "cached", "at_least", "approximate", "unknown", "uncounted", "partial", "inputs_unpriced", "refused": {path id:
     // words}, "node_usd": {path id: usd}}. `usd` is the integer sum divided once, so the figures do not drift.
     QJsonObject toJson() const;
     // "$0.042", "about $0.042", "at least $0.042", "unknown: 2 nodes cannot be priced", "nothing to pay: every paid node is cached".

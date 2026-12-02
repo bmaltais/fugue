@@ -133,19 +133,20 @@ private slots:
             {"rep-qwen-edit-3", edit, "qwen/qwen-image-edit", three, 30000000},
             {"rep-klein-none", generate, "black-forest-labs/flux-2-klein-4b", {}, -1},
             {"rep-klein-size", generate, "black-forest-labs/flux-2-klein-4b", sized(1024, 1024), 1000000},
-            {"rep-klein-start", generate, "black-forest-labs/flux-2-klein-4b", start, 1000000, true},
-            {"rep-klein-edit-3", edit, "black-forest-labs/flux-2-klein-4b", three, 1000000, true},
-            // Gemini: a price per size tier, 1K by default for the Gemini 3 models; input pictures are billed by tokens on top.
-            {"gem-pro-none", generate, "gemini-3-pro-image", {}, 134000000},
-            {"gem-pro-2k", generate, "gemini-3-pro-image", sized(2048, 2048), 134000000},
-            {"gem-pro-4k", generate, "gemini-3-pro-image", sized(4096, 4096), 240000000},
+            // With a picture in, no count of megapixels is sent (the aspect follows the picture) and the vendor's own size applies: no page names it.
+            {"rep-klein-start", generate, "black-forest-labs/flux-2-klein-4b", start, -1},
+            {"rep-klein-edit-3", edit, "black-forest-labs/flux-2-klein-4b", three, -1},
+            // Gemini: a price per size tier, 1K by default for the Gemini 3 models; the prompt (and a picture that goes in) is billed by tokens on top: always at least.
+            {"gem-pro-none", generate, "gemini-3-pro-image", {}, 134000000, true},
+            {"gem-pro-2k", generate, "gemini-3-pro-image", sized(2048, 2048), 134000000, true},
+            {"gem-pro-4k", generate, "gemini-3-pro-image", sized(4096, 4096), 240000000, true},
             {"gem-pro-start", generate, "gemini-3-pro-image", start, 134000000, true},
             {"gem-pro-edit-1", edit, "gemini-3-pro-image", one, 134000000, true},
             {"gem-pro-edit-3", edit, "gemini-3-pro-image", three, 134000000, true},
-            {"gem-flash-none", generate, "gemini-3.1-flash-image", {}, 67000000},
+            {"gem-flash-none", generate, "gemini-3.1-flash-image", {}, 67000000, true},
             {"gem-21-none", generate, "gemini-nano-banana-2.1", {}, -1},
-            {"gem-21-4k", generate, "gemini-nano-banana-2.1", sized(4096, 4096), 113000000},
-            {"gem-25-none", generate, "gemini-2.5-flash-image", {}, 39000000, false},
+            {"gem-21-4k", generate, "gemini-nano-banana-2.1", sized(4096, 4096), 113000000, true},
+            {"gem-25-none", generate, "gemini-2.5-flash-image", {}, 39000000, true},
             // Cloudflare: 9B is $0.015 the first megapixel, $0.002 each after and $0.002 an input megapixel; every picture goes within
             // 511 x 511 (a quarter of a megapixel, billed as one); a side is held to 256..1920 (2048 x 2560 is made 1920 x 1920: 3.5 megapixels, billed 4, not 5).
             {"cf-9b-none", generate, "@cf/black-forest-labs/flux-2-klein-9b", {}, -1},
@@ -157,7 +158,8 @@ private slots:
             {"cf-4b-start", generate, "@cf/black-forest-labs/flux-2-klein-4b", start, 1436000},
             {"cf-4b-edit-3", edit, "@cf/black-forest-labs/flux-2-klein-4b", three, 1908000},
             {"cf-dev-edit-1", edit, "@cf/black-forest-labs/flux-2-dev", one, 40000000, true},
-            {"cf-schnell-none", generate, "@cf/black-forest-labs/flux-1-schnell", {}, 600000},
+            // FLUX.1 schnell: four 512 tiles at $0.0000528 and the 4 steps it is sent at $0.0001056.
+            {"cf-schnell-none", generate, "@cf/black-forest-labs/flux-1-schnell", {}, 633600},
         };
         QJsonObject nodes{{"la", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"file", "a.png"}}}}},
                           {"lb", QJsonObject{{"type", "fugue/load-image"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"file", "b.png"}}}}},
@@ -190,7 +192,22 @@ private slots:
             }
         }
         QVERIFY2(wrong.isEmpty(), qPrintable("\n" + wrong.join("\n")));
-        QCOMPARE(unknown.size(), 3); // klein on Replicate and Cloudflare 9B with no size; Nano Banana 2.1 with no size
+        QCOMPARE(unknown.size(), 5); // klein on Replicate with no size and with a picture (3); Cloudflare 9B with no size; Nano Banana 2.1 with no size
+    }
+
+    // The size a service makes is its own: Replicate's FLUX schnell is asked for 8192 x 8192 and makes another size, so a check downstream cannot say
+    // that Upscale Image x4 of it is past 16384 on a side. The node says no size before a run, and says nothing of the sort.
+    void aSizeAskedForIsNoSizeForTheCheckDownstream() {
+        write("home/work/asked.fugue", R"({"fugue": 1, "graph": {"nodes": {
+          "g": {"type": "fugue/generate-image", "version": "1.1.0", "inputs": {"prompt": "a dot", "width": 8192, "height": 8192,
+                "model": {"resource": "fugue/image-model", "name": "black-forest-labs/flux-schnell"}}},
+          "up": {"type": "fugue/upscale-image", "version": "1.0.0", "inputs": {"image": {"from": "g.image"}, "scale": 4}},
+          "out": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "up.image"}}}}}})");
+        const QJsonObject report = QJsonDocument::fromJson(fugue({"validate", "asked.fugue", "--json"})).object();
+        QVERIFY2(report.value("warnings").toArray().isEmpty(), qPrintable(QJsonDocument(report.value("warnings").toArray()).toJson()));
+        const QJsonObject data = report.value("data").toObject();
+        QVERIFY(!data.value("nodes").toObject().value("g").toObject().contains("sizes")); // the node says no size
+        QCOMPARE(data.value("cost").toObject().value("usd").toDouble(), 0.003); // the price of a picture on Replicate, whatever its size
     }
 
     void aWorkflowThatStaysOnThisComputerHasNoCost() {
