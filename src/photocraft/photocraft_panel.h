@@ -9,29 +9,34 @@
 //    at a time; a poll that finds one still running waits for the next tick), and once more as soon as a fill ends. A status that does not answer
 //    in 5 seconds is ended and said.
 //  - `launch --json`: Start PhotoCraft. Its answer is a pid and a port; the state then reads PhotoCraft's own status.
-//  - `fill --prompt TEXT [--seed N] --json`: Generate. JSON lines on stdout become events; a line that cannot be read is said (`problem`) and the
+//  - `actions --json`: what the companion can do (photocraft_actions.h). Read when the companion is first found and again when it changes or
+//    on `refreshActions()`, before the first status; the form is built from that table and from nothing else.
+//  - `run NAME [--prompt TEXT] [--seed N] [--input k=v]... --json`: Generate. JSON lines on stdout become events; a line that cannot be read is said (`problem`) and the
 //    fill goes on. Cancel (Escape) sends SIGINT to the companion's whole process group, as Ctrl+C in a terminal does, so a wrapper (`uv run`)
 //    passes it on; a companion that has not ended 10 seconds later is killed.
 //
 // Every process gets `FUGUE_BIN` set to this program, so the companion uses this Fugue and not an older one on PATH. The companion is found by
 // photocraft_companion.h each time it is run, so installing it while the window is open is enough.
 //
-// What Generate needs besides a Ready phase: the models of Generative fill. That is the Canvas task bar's own question, asked of the same
-// store (CanvasActions) through `setReadiness()` and answered by the same download (`Get ready`, CanvasActions::download): the panel keeps
-// no list of models.
+// What Generate needs besides a Ready phase: the models of the chosen action (its `fugue_action`). That is the Canvas task bar's own question,
+// asked of the same store (CanvasActions) through `setReadiness()` and answered by the same download (`Get ready`, CanvasActions::download): the
+// panel keeps no list of models. The chosen action is kept across opens in a small state file (`setChoicePath`).
 
 #include <functional>
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QMap>
 #include <QObject>
 #include <QProcess>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
 #include "photocraft/photocraft_state.h"
 
@@ -47,11 +52,11 @@ struct ModelsReadiness {
     QString size;     // "8.9 GB", for a Missing
     QString license;  // a sentence on what the models may be used for ("License: Apache-2.0." or "License not stated."); empty: none to say
     QString progress; // "flux-2-klein-4b-Q8_0.gguf, 1 of 3 · 1.2 of 8.9 GB", for a Downloading
-    QString reason;   // for a Broken: why the action cannot run (a pack missing, a file that does not read)
+    QString reason;   // for a Broken: why the action cannot run (a pack missing and where to install it, a file that does not read)
     bool canFetch = false; // there is something Get ready can download
 };
 
-// The models of `action` as the Canvas task bar asks for them (CanvasActions::actions(), downloading(), downloadLicense()).
+// The models of the Fugue action `action` as the Canvas task bar asks for them (CanvasActions::actions(), downloading(), downloadLicense()).
 ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action);
 
 class PhotoCraftPanel : public QObject {
@@ -60,6 +65,20 @@ class PhotoCraftPanel : public QObject {
     QML_UNCREATABLE("made in C++, read through App")
     // The phase by its name: checking, unavailable, not-running, starting, no-document, no-selection, ready, running, finished.
     Q_PROPERTY(QString phase READ phaseName NOTIFY changed)
+    // The actions: "loading" (not read yet), "ready" (the form is built from them), "failed" (`actionsProblem` says why) or "none" (the companion
+    // lists none Fugue has words for). `actionOptions` is {value, text} for the picker, `action` the chosen one's name (empty: none).
+    Q_PROPERTY(QString actionsKind READ actionsKind NOTIFY changed)
+    Q_PROPERTY(QString actionsProblem READ actionsProblem NOTIFY changed)
+    Q_PROPERTY(QVariantList actionOptions READ actionOptions NOTIFY changed)
+    Q_PROPERTY(QString action READ action NOTIFY changed)
+    // The form of the chosen action, from its row: Generate's verb and tip, whether the prompt shows (and is needed), whether the seed shows, and
+    // one chooser for each input: {name, label, options: [{value, text}], current}.
+    Q_PROPERTY(QString verb READ verb NOTIFY changed)
+    Q_PROPERTY(QString generateTip READ generateTip NOTIFY changed)
+    Q_PROPERTY(bool showsPrompt READ showsPrompt NOTIFY changed)
+    Q_PROPERTY(QString promptLabel READ promptLabel NOTIFY changed) // what the prompt is for: said by whether the action needs it
+    Q_PROPERTY(bool showsSeed READ showsSeed NOTIFY changed)
+    Q_PROPERTY(QVariantList inputs READ inputs NOTIFY changed)
     // The first line of the window: "PhotoCraft 0.23.1 · nook.jpg · selection 200 × 330", or the reason there is none.
     Q_PROPERTY(QString statusLine READ statusLine NOTIFY changed)
     // The status line is a problem to fix (no companion, a status that cannot be read, PhotoCraft not running), not a fact.
@@ -87,7 +106,7 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString resultKind READ resultKind NOTIFY changed)
     Q_PROPERTY(QString resultText READ resultText NOTIFY changed)
     Q_PROPERTY(QString savedTo READ savedTo NOTIFY changed)
-    // The models: "unknown", "ready", "missing", "downloading" or "broken", in words, with Get ready for a missing one.
+    // The models of the chosen action: "unknown", "ready", "missing", "downloading" or "broken", in words, with Get ready for a missing one.
     Q_PROPERTY(QString modelsKind READ modelsKind NOTIFY changed)
     Q_PROPERTY(QString modelsText READ modelsText NOTIFY changed)
     Q_PROPERTY(bool canGetReady READ canGetReady NOTIFY changed)
@@ -103,6 +122,7 @@ public:
     static constexpr int kStatusLimitMs = 5000;
     static constexpr int kLaunchLimitMs = 60000;
     static constexpr int kCancelLimitMs = 10000;
+    static constexpr int kActionsLimitMs = 10000;
 
     // Where things come from, for a test or main(): the settings value of `photocraft_companion` (the environment variable is read at each run),
     // the PATH the companion is looked up on (empty: this process's), and what is set as FUGUE_BIN (empty: this program).
@@ -112,9 +132,11 @@ public:
     void setPollInterval(int ms);
     // Opens a file's folder (Show file); the default is the desktop's.
     void setOpener(std::function<void(const QUrl &)> opener) { m_opener = std::move(opener); }
-    // The models of the fill: `read` says whether they are here, `fetch` downloads what is missing. Without them nothing blocks. They are first
-    // read when the panel becomes active.
-    void setReadiness(std::function<ModelsReadiness()> read, std::function<void()> fetch);
+    // The models of an action (a Fugue action's id): `read` says whether they are here, `fetch` downloads what is missing. Without them nothing
+    // blocks. They are first read when the panel becomes active.
+    void setReadiness(std::function<ModelsReadiness(const QString &)> read, std::function<void(const QString &)> fetch);
+    // The file the chosen action is kept in across opens (a small JSON file in the state folder); empty keeps nothing. Read here.
+    void setChoicePath(const QString &path);
 
     QString phaseName() const;
     photocraft::Phase phase() const { return m_state.phase; }
@@ -126,6 +148,16 @@ public:
     bool starting() const { return m_state.phase == photocraft::Phase::Starting; }
     bool canGenerate() const { return blocker().isEmpty(); }
     QString blocker() const;
+    QString actionsKind() const;
+    QString actionsProblem() const;
+    QVariantList actionOptions() const;
+    QString action() const;
+    QString verb() const;
+    QString generateTip() const;
+    bool showsPrompt() const;
+    QString promptLabel() const;
+    bool showsSeed() const;
+    QVariantList inputs() const;
     QString prompt() const { return m_prompt; }
     void setPrompt(const QString &text);
     QString seedMode() const { return m_seedFixed ? QStringLiteral("fixed") : QStringLiteral("random"); }
@@ -151,11 +183,18 @@ public:
     Q_INVOKABLE void refresh();
     // Start PhotoCraft (`launch`). Only from NotRunning.
     Q_INVOKABLE void start();
-    // Generate with the prompt: `fill`, with the seed when it is fixed. Only when canGenerate(); false (and nothing started) when not.
+    // Generate: `run` the chosen action with what its form shows (the prompt, the seed when it is fixed, a choice for each input). Only when
+    // canGenerate(); false (and nothing started) when not.
     Q_INVOKABLE bool generate();
-    // Cancel the fill that is going (SIGINT). Nothing otherwise.
+    // Cancel the run that is going (SIGINT). Nothing otherwise.
     Q_INVOKABLE void cancel();
-    // Get ready: download the models the fill lacks, through the same download the task bar uses.
+    // Another action, by the companion's name (not while a run goes, and only one the list shows); kept for the next time the panel opens.
+    Q_INVOKABLE void selectAction(const QString &name);
+    // A choice of one input of the chosen action (a value it lists); kept while the panel is open.
+    Q_INVOKABLE void setInput(const QString &name, const QString &value);
+    // Read the companion's actions again (after a failure, or a companion updated in place).
+    Q_INVOKABLE void refreshActions();
+    // Get ready: download the models the chosen action lacks, through the same download the task bar uses.
     Q_INVOKABLE void getReady();
     // Show file: the folder a failed fill kept its result in.
     Q_INVOKABLE void showSavedFile();
@@ -169,12 +208,22 @@ public:
 
 signals:
     void changed();
-    // A fill ended: "done", "failed" or "cancelled".
+    // A run ended: "done", "failed" or "cancelled".
     void finished(const QString &outcome);
 
 private:
     void dispatch(const photocraft::Event &event);
     void requestStatus();
+    void requestActions();
+    void endActions(int exitCode, QProcess::ExitStatus how);
+    void actionsFailed(const QString &why);
+    void abortActions();
+    const photocraft::ShownAction *selected() const;
+    void actionChanged();
+    QString choiceOf(const photocraft::ShownAction &action, const photocraft::ShownInput &input) const;
+    void readModels();
+    void saveChoice() const;
+    QString resultWords() const;
     void abortStatus();
     void endStatus(int exitCode, QProcess::ExitStatus how);
     void endLaunch(int exitCode, QProcess::ExitStatus how);
@@ -200,9 +249,23 @@ private:
     QStringList m_searchPaths;
     QString m_fugueBin;
     std::function<void(const QUrl &)> m_opener;
-    std::function<ModelsReadiness()> m_readModels;
-    std::function<void()> m_fetchModels;
+    std::function<ModelsReadiness(const QString &)> m_readModels;
+    std::function<void(const QString &)> m_fetchModels;
     ModelsReadiness m_models;
+
+    // The actions: the table the form is built from, read by `actions --json` from the companion in `m_actionsFrom` (one command line; a
+    // change of it reads them again). `m_wanted` is the chosen one's name (kept in `m_choicePath`), `m_choices` the choice of each input, by
+    // "action/input", kept while the panel is open.
+    enum class Listing { NotAsked, Loading, Ready, Failed };
+    Listing m_listing = Listing::NotAsked;
+    QList<photocraft::ShownAction> m_actions;
+    QString m_actionsWhy;
+    QStringList m_actionsFrom;
+    QProcess *m_actionsProcess = nullptr;
+    QTimer m_actionsLimit;
+    QString m_wanted;
+    QString m_choicePath;
+    QMap<QString, QString> m_choices;
 
     // One process per command: a status, a launch and a fill, made when they start and dropped when they end.
     QProcess *m_statusProcess = nullptr;

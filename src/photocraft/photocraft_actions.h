@@ -1,0 +1,75 @@
+#pragma once
+
+// The actions the companion offers, and the words Fugue has for them (#847, docs/photocraft-panel.md).
+//
+// `fugue-photocraft actions --json` lists what the companion can do: Fill, Remove, Expand, Upscale, Cut out. Each row says what the action asks
+// of a selection and of a prompt, whether it takes a seed, which choices it has (a side, an amount, a scale) and how it answers (a layer, a
+// grown canvas, another picture). The window is built from that table and holds no branch per action: the prompt shows when `prompt` is not
+// None, the seed when `seed`, a chooser for each input, and Generate takes the action's verb.
+//
+// The companion names things; Fugue words them. The panel never shows the companion's own text for an action, an input or a choice: each known
+// name has Fugue's words here (translated, the Canvas task bar's own labels where it has them), and a name Fugue has no words for is hidden, so a
+// newer companion may offer more without a half-worded form. Pure: no process, no window.
+
+#include <optional>
+#include <QByteArray>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+#include "photocraft/photocraft_state.h"
+
+namespace fugue::photocraft {
+
+// One input of an action as the companion lists it: a choice among `choices`, `def` the one it takes when none is sent (empty: not said).
+struct ActionInput {
+    QString name;
+    QStringList choices;
+    QString def;
+};
+
+// One row of `actions --json`.
+struct ActionRow {
+    QString name;        // the companion's name for it: fill, remove, expand, upscale, cutout
+    QString fugueAction; // the Fugue action that does the work (generative-fill, remove, ...): its models are the ones to have
+    Need selection = Need::Required;
+    Need prompt = Need::None;
+    bool seed = false;
+    QList<ActionInput> inputs;
+    ResultKind result = ResultKind::Layer;
+};
+
+// The list, or nothing with `*why` set when it is not a list of rows. A row with a value this version does not know (a `selection` or a
+// `result` it has no meaning for) is left out like an action it has no words for: a newer companion may say more.
+std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *why);
+
+// One choice of an input, as the form shows it: `value` is what is sent, `text` Fugue's word for it.
+struct ShownChoice {
+    QString value;
+    QString text;
+};
+
+struct ShownInput {
+    QString name;
+    QString label;
+    QList<ShownChoice> choices; // only the choices Fugue has words for; never empty
+    QString def;                // one of `choices`' values: the companion's default, else the first
+};
+
+// An action Fugue has words for: the row, the labels, and its inputs reduced to the ones Fugue can word.
+struct ShownAction {
+    ActionRow row;
+    QString label; // "Generative fill", "Remove background": the picker's text and the models' sentence
+    QString verb;  // "Fill", "Cut out": the Generate button's text
+    QList<ShownInput> inputs;
+};
+
+// The rows Fugue has words for, in the companion's order, each with its words. An action with no words, an input with no words and a choice
+// with no words are left out (an input with none left is left out whole: the companion then uses its own default).
+QList<ShownAction> shownActions(const QList<ActionRow> &rows);
+
+// The words, by the companion's names; empty when Fugue has none. `inSentence` is the choice as it reads inside a sentence (“right”).
+bool hasWordsForAction(const QString &name);
+QString wordsOfChoice(const QString &input, const QString &choice, bool inSentence = false);
+
+} // namespace fugue::photocraft

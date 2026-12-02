@@ -1,6 +1,7 @@
 #include "photocraft/photocraft_json.h"
 
 #include <cmath>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -135,6 +136,95 @@ std::optional<LaunchReply> parseLaunch(const QByteArray &out, int exitCode, cons
     return LaunchReply{*pid, *port};
 }
 
+namespace {
+
+// What a row's `selection` or `prompt` says, or nothing for a word this version does not know.
+std::optional<Need> needOf(const QJsonValue &value) {
+    if (!value.isString())
+        return std::nullopt;
+    const QString word = value.toString();
+    if (word == QLatin1String("required"))
+        return Need::Required;
+    if (word == QLatin1String("optional"))
+        return Need::Optional;
+    if (word == QLatin1String("none"))
+        return Need::None;
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *why) {
+    QJsonParseError parse;
+    const QJsonDocument document = QJsonDocument::fromJson(text, &parse);
+    if (parse.error != QJsonParseError::NoError) {
+        *why = QStringLiteral("The list of actions is not JSON (%1).").arg(parse.errorString());
+        return std::nullopt;
+    }
+    if (!document.isArray()) {
+        *why = QStringLiteral("The list of actions is not a JSON list.");
+        return std::nullopt;
+    }
+    QList<ActionRow> rows;
+    int index = 0;
+    for (const QJsonValue &value : document.array()) {
+        ++index;
+        const auto bad = [&](const QString &what) {
+            *why = QStringLiteral("Action %1 of the list %2.").arg(index).arg(what);
+            return std::nullopt;
+        };
+        if (!value.isObject())
+            return bad(QStringLiteral("is not an object"));
+        const QJsonObject object = value.toObject();
+        const QJsonValue name = object.value(QLatin1String("name"));
+        const QJsonValue fugueAction = object.value(QLatin1String("fugue_action"));
+        const QJsonValue seed = object.value(QLatin1String("seed"));
+        const QJsonValue inputs = object.value(QLatin1String("inputs"));
+        if (!name.isString() || name.toString().isEmpty() || !fugueAction.isString() || fugueAction.toString().isEmpty())
+            return bad(QStringLiteral("needs a name and a fugue_action"));
+        if (!seed.isBool() || !inputs.isArray())
+            return bad(QStringLiteral("needs \"seed\" true or false and a list of \"inputs\""));
+        const QJsonValue selection = object.value(QLatin1String("selection"));
+        const QJsonValue prompt = object.value(QLatin1String("prompt"));
+        const QJsonValue result = object.value(QLatin1String("result"));
+        if (!selection.isString() || !prompt.isString() || !result.isString())
+            return bad(QStringLiteral("needs a selection, a prompt and a result"));
+        ActionRow row;
+        row.name = name.toString();
+        row.fugueAction = fugueAction.toString();
+        row.seed = seed.toBool();
+        for (const QJsonValue &inputValue : inputs.toArray()) {
+            const QJsonObject input = inputValue.toObject();
+            const QJsonValue inputName = input.value(QLatin1String("name"));
+            const QJsonValue choices = input.value(QLatin1String("choices"));
+            const QJsonValue def = input.value(QLatin1String("default"));
+            if (!inputValue.isObject() || !inputName.isString() || !choices.isArray() || (!def.isUndefined() && !def.isNull() && !def.isString()))
+                return bad(QStringLiteral("has an input with no name, no list of choices or a default that is not text"));
+            ActionInput made;
+            made.name = inputName.toString();
+            for (const QJsonValue &choice : choices.toArray()) {
+                if (!choice.isString())
+                    return bad(QStringLiteral("has a choice that is not text"));
+                made.choices << choice.toString();
+            }
+            made.def = def.toString();
+            row.inputs.append(made);
+        }
+        // A word this version has no meaning for leaves the row out, as an action it has no words for: a newer companion may say more.
+        const auto needSelection = needOf(selection);
+        const auto needPrompt = needOf(prompt);
+        const QString resultWord = result.toString();
+        const bool knownResult = resultWord == QLatin1String("layer") || resultWord == QLatin1String("grow") || resultWord == QLatin1String("document");
+        if (!needSelection || !needPrompt || !knownResult)
+            continue;
+        row.selection = *needSelection;
+        row.prompt = *needPrompt;
+        row.result = resultWord == QLatin1String("layer") ? ResultKind::Layer : resultWord == QLatin1String("grow") ? ResultKind::Grow : ResultKind::Document;
+        rows.append(row);
+    }
+    return rows;
+}
+
 FillLine parseFillLine(const QByteArray &line) {
     FillLine out;
     QString why;
@@ -176,6 +266,7 @@ FillLine parseFillLine(const QByteArray &line) {
         FillResult result;
         result.outcome = Outcome::Done;
         result.layer = object->value(QLatin1String("layer")).toString();
+        result.document = object->value(QLatin1String("document")).toString();
         const QJsonObject seconds = object->value(QLatin1String("seconds")).toObject();
         result.seconds = {seconds.value(QLatin1String("out")).toDouble(), seconds.value(QLatin1String("fugue")).toDouble(),
                           seconds.value(QLatin1String("back")).toDouble()};

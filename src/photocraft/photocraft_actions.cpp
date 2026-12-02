@@ -1,0 +1,108 @@
+#include "photocraft/photocraft_actions.h"
+
+#include <QCoreApplication>
+
+namespace fugue::photocraft {
+
+namespace {
+
+// Fugue's words, one table: the companion's name, then the words. The texts are listed with QT_TRANSLATE_NOOP and translated when they are
+// shown. The labels are the Canvas task bar's (the names of its actions: Generative fill, Remove, Expand, Upscale, Remove background); the verb
+// is the button's.
+struct ActionWords {
+    const char *name;
+    const char *label;
+    const char *verb;
+};
+constexpr ActionWords kActions[] = {
+    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill"), QT_TRANSLATE_NOOP("PhotoCraft", "Fill")},
+    {"remove", QT_TRANSLATE_NOOP("PhotoCraft", "Remove"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove")},
+    {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand"), QT_TRANSLATE_NOOP("PhotoCraft", "Expand")},
+    {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale")},
+    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Cut out")},
+};
+
+struct InputWords {
+    const char *name;
+    const char *label;
+};
+constexpr InputWords kInputs[] = {
+    {"side", QT_TRANSLATE_NOOP("PhotoCraft", "Grow the canvas on")},
+    {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Grow by")},
+    {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
+};
+
+struct ChoiceWords {
+    const char *input;
+    const char *choice;
+    const char *text;       // alone, on the chooser
+    const char *inSentence; // inside a sentence ("Expanded right by 25%")
+};
+constexpr ChoiceWords kChoices[] = {
+    {"side", "left", QT_TRANSLATE_NOOP("PhotoCraft", "Left"), QT_TRANSLATE_NOOP("PhotoCraft", "left")},
+    {"side", "right", QT_TRANSLATE_NOOP("PhotoCraft", "Right"), QT_TRANSLATE_NOOP("PhotoCraft", "right")},
+    {"side", "top", QT_TRANSLATE_NOOP("PhotoCraft", "Top"), QT_TRANSLATE_NOOP("PhotoCraft", "top")},
+    {"side", "bottom", QT_TRANSLATE_NOOP("PhotoCraft", "Bottom"), QT_TRANSLATE_NOOP("PhotoCraft", "bottom")},
+    {"amount", "25%", QT_TRANSLATE_NOOP("PhotoCraft", "25%"), QT_TRANSLATE_NOOP("PhotoCraft", "25%")},
+    {"amount", "50%", QT_TRANSLATE_NOOP("PhotoCraft", "50%"), QT_TRANSLATE_NOOP("PhotoCraft", "50%")},
+    {"scale", "2x", QT_TRANSLATE_NOOP("PhotoCraft", "2×"), QT_TRANSLATE_NOOP("PhotoCraft", "2×")},
+    {"scale", "4x", QT_TRANSLATE_NOOP("PhotoCraft", "4×"), QT_TRANSLATE_NOOP("PhotoCraft", "4×")},
+};
+
+QString said(const char *text) { return QCoreApplication::translate("PhotoCraft", text); }
+
+const ActionWords *actionWords(const QString &name) {
+    for (const ActionWords &words : kActions)
+        if (name == QLatin1String(words.name))
+            return &words;
+    return nullptr;
+}
+
+} // namespace
+
+bool hasWordsForAction(const QString &name) { return actionWords(name) != nullptr; }
+
+QString wordsOfChoice(const QString &input, const QString &choice, bool inSentence) {
+    for (const ChoiceWords &words : kChoices)
+        if (input == QLatin1String(words.input) && choice == QLatin1String(words.choice))
+            return said(inSentence ? words.inSentence : words.text);
+    return {};
+}
+
+QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
+    QList<ShownAction> out;
+    for (const ActionRow &row : rows) {
+        const ActionWords *words = actionWords(row.name);
+        if (!words)
+            continue;
+        ShownAction shown;
+        shown.row = row;
+        shown.label = said(words->label);
+        shown.verb = said(words->verb);
+        for (const ActionInput &input : row.inputs) {
+            const InputWords *label = nullptr;
+            for (const InputWords &candidate : kInputs)
+                if (input.name == QLatin1String(candidate.name))
+                    label = &candidate;
+            if (!label)
+                continue;
+            ShownInput made;
+            made.name = input.name;
+            made.label = said(label->label);
+            for (const QString &choice : input.choices)
+                if (const QString text = wordsOfChoice(input.name, choice); !text.isEmpty())
+                    made.choices.append({choice, text});
+            if (made.choices.isEmpty())
+                continue;
+            made.def = made.choices.first().value;
+            for (const ShownChoice &choice : std::as_const(made.choices))
+                if (choice.value == input.def)
+                    made.def = input.def;
+            shown.inputs.append(made);
+        }
+        out.append(shown);
+    }
+    return out;
+}
+
+} // namespace fugue::photocraft

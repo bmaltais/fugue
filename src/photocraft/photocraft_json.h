@@ -5,8 +5,10 @@
 //
 //   status  one object: {"connected", "version", "document": {"name","width","height"}|null, "selection": {"x","y","width","height"}|null, "reason", "code"}
 //   launch  {"pid","port"} on success; {"error"} with a non-zero exit
-//   fill    one object a line: {"event":"state","state":"handing_out|generating|handing_back"}, {"event":"progress","step","of","preview"},
-//           and one ending: {"event":"done","layer","seconds":{"out","fugue","back"}}, {"event":"failed","reason","saved_to"} or {"event":"cancelled"}
+//   actions a list of rows (photocraft_actions.h): {"name","fugue_action","selection","prompt","seed","inputs":[{"name","choices","default"}],"result"}
+//   run     (and `fill`, which is `run fill`) one object a line: {"event":"state","state":"handing_out|generating|handing_back"},
+//           {"event":"progress","step","of","preview"}, and one ending: {"event":"done","layer","document","seconds":{"out","fugue","back"}},
+//           {"event":"failed","reason","saved_to"} or {"event":"cancelled"}
 //
 // Everything here is a boundary: a value of the wrong type, a line that is no JSON, a missing key is a refusal with a reason in plain words
 // (never a crash and never a guess). A fill line that is valid JSON with an `event` this version does not know is ignored, so a newer companion
@@ -16,6 +18,7 @@
 #include <QByteArray>
 #include <QString>
 
+#include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_state.h"
 
 namespace fugue::photocraft {
@@ -37,7 +40,7 @@ struct FillLine {
     Event event; // Kind::Event: FillStep, FillProgress or FillEnd
     QString why; // Kind::Bad
 };
-// One line of the fill's stdout, without its newline.
+// One line of the run's stdout, without its newline.
 FillLine parseFillLine(const QByteArray &line);
 
 } // namespace fugue::photocraft

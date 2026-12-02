@@ -10,21 +10,21 @@ namespace {
 enum class Go { No, Keep, Unavailable, NotRunning, Starting, ByStatus, Running, Finished };
 
 constexpr int kPhases = 9;
-constexpr int kEvents = 12;
+constexpr int kEvents = 13;
 
 // Rows are Phase in enum order, columns Ev in enum order. Read across: what a phase does with each event.
 //
-//                  Status  StatusFailed NoCompanion Launch   Launched LaunchFailed FillStart FillStep FillProgress FillBadLine FillEnd  CancelAsked
+//                  Status  StatusFailed NoCompanion Launch   Launched LaunchFailed FillStart FillStep FillProgress FillBadLine FillEnd  CancelAsked ActionChanged
 constexpr std::array<std::array<Go, kEvents>, kPhases> kTable{{
-    /* Checking    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* Unavailable */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* NotRunning  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::Starting, Go::No,  Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* Starting    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::Keep, Go::NotRunning, Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* NoDocument  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* NoSelection */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* Ready       */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::Running, Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
-    /* Running     */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::Keep, Go::Keep,     Go::Keep,    Go::Finished, Go::Keep},
-    /* Finished    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No},
+    /* Checking    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
+    /* Unavailable */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
+    /* NotRunning  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::Starting, Go::No,  Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
+    /* Starting    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::Keep, Go::NotRunning, Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
+    /* NoDocument  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus},
+    /* NoSelection */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus},
+    /* Ready       */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::Running, Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus},
+    /* Running     */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::Keep, Go::Keep,     Go::Keep,    Go::Finished, Go::Keep, Go::No},
+    /* Finished    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep},
 }};
 
 Go cell(Phase phase, Ev kind) { return kTable[size_t(phase)][size_t(kind)]; }
@@ -33,12 +33,12 @@ Go cell(Phase phase, Ev kind) { return kTable[size_t(phase)][size_t(kind)]; }
 
 bool takes(Phase phase, Ev kind) { return cell(phase, kind) != Go::No; }
 
-Phase phaseOfStatus(const StatusReply &status) {
+Phase phaseOfStatus(const StatusReply &status, Need need) {
     if (!status.connected)
         return Phase::NotRunning;
     if (!status.document)
         return Phase::NoDocument;
-    if (!status.selection)
+    if (!status.selection && need == Need::Required)
         return Phase::NoSelection;
     return Phase::Ready;
 }
@@ -49,8 +49,17 @@ bool sameRun(const Running &a, const Running &b) {
     return a.step == b.step && a.at == b.at && a.of == b.of && a.preview == b.preview && a.cancelling == b.cancelling && a.problem == b.problem;
 }
 
+bool sameRequest(const Request &a, const Request &b) {
+    if (a.action != b.action || a.result != b.result || a.inputs.size() != b.inputs.size())
+        return false;
+    for (qsizetype i = 0; i < a.inputs.size(); ++i)
+        if (a.inputs.at(i).name != b.inputs.at(i).name || a.inputs.at(i).value != b.inputs.at(i).value)
+            return false;
+    return true;
+}
+
 bool sameResult(const FillResult &a, const FillResult &b) {
-    return a.outcome == b.outcome && a.layer == b.layer && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
+    return a.outcome == b.outcome && a.layer == b.layer && a.document == b.document && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
            && a.seconds.fugue == b.seconds.fugue && a.seconds.back == b.seconds.back;
 }
 
@@ -72,8 +81,8 @@ bool sameStatus(const StatusReply &a, const StatusReply &b) {
 } // namespace
 
 bool sameState(const State &a, const State &b) {
-    return a.phase == b.phase && a.reason == b.reason && a.launchError == b.launchError && sameStatus(a.status, b.status) && sameRun(a.run, b.run)
-           && sameResult(a.last, b.last);
+    return a.phase == b.phase && a.reason == b.reason && a.launchError == b.launchError && sameStatus(a.status, b.status) && a.need == b.need
+           && sameRequest(a.request, b.request) && sameRun(a.run, b.run) && sameResult(a.last, b.last);
 }
 
 State transition(const State &state, const Event &event) {
@@ -96,7 +105,8 @@ State transition(const State &state, const Event &event) {
         next.phase = Phase::Starting;
         break;
     case Go::ByStatus:
-        next.phase = phaseOfStatus(event.status);
+        // A status stands for a phase by what the chosen action asks of a selection; a change of action reads the last status again.
+        next.phase = event.kind == Ev::ActionChanged ? phaseOfStatus(state.status, event.need) : phaseOfStatus(event.status, state.need);
         break;
     case Go::Running:
         next.phase = Phase::Running;
@@ -127,6 +137,7 @@ State transition(const State &state, const Event &event) {
         next.launchError = event.text;
         break;
     case Ev::FillStart:
+        next.request = event.request;
         next.run = Running();
         next.last = FillResult(); // the last result goes when the next fill starts
         next.reason.clear();
@@ -145,10 +156,14 @@ State transition(const State &state, const Event &event) {
         break;
     case Ev::FillEnd:
         next.last = event.result;
+        next.last.request = state.request;
         next.run = Running();
         break;
     case Ev::CancelAsked:
         next.run.cancelling = true;
+        break;
+    case Ev::ActionChanged:
+        next.need = event.need;
         break;
     }
     return next;

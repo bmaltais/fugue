@@ -1,13 +1,15 @@
 #!/bin/sh
 # A fake PhotoCraft companion, `fugue-photocraft`, for tests/photocraft and for driving the panel by hand (docs/photocraft-panel.md). It speaks
-# the same three commands as the real one (`status --json`, `launch --json`, `fill --prompt TEXT [--seed N] --json`) and does what the files in
-# $FAKE_PC_DIR say, so a test sets the scene by writing files and reads what happened from `calls`:
+# the same commands as the real one (`status --json`, `launch --json`, `actions --json`, `run NAME [--prompt TEXT] [--seed N] [--input k=v]... --json`,
+# and `fill`, which is `run fill`) and does what the files in $FAKE_PC_DIR say, so a test sets the scene by writing files and reads what happened
+# from `calls`:
 #
 #   status.json   what `status` prints (default: PhotoCraft 0.23.1 with nook.jpg and a 200 x 330 selection); status.delay seconds before it
 #                 answers; status.exit its exit code; status.err what it writes on stderr
 #   down          while this file is there `status` says PhotoCraft is not running; a `launch` that succeeds takes it away
 #   launch.json   what `launch` prints (default {"pid": 4242, "port": 51234}); launch.exit its exit code; launch.delay; launch.err on stderr
-#   fill.script   what `fill` does, one line at a time: `sleep N`, `stderr TEXT`, `exit N`, `rm FILE`, `wait` (until it is interrupted), or any
+#   actions.json  what `actions` prints (default: the five rows fill, remove, expand, upscale and cutout); actions.delay, actions.exit, actions.err
+#   fill.script   what `run` and `fill` do, one line at a time (`<name>.script` first when there is one, so each action may do its own): `sleep N`, `stderr TEXT`, `exit N`, `rm FILE`, `wait` (until it is interrupted), or any
 #                 other line printed as it is (a JSON line, or a line that is not JSON)
 #   calls         one line per call: "<time> start|end <command> <arguments> FUGUE_BIN=<value>", and "interrupted" when SIGINT came
 #
@@ -38,7 +40,25 @@ launch)
     [ -f "$dir/launch.exit" ] && code=$(cat "$dir/launch.exit")
     [ "$code" = 0 ] && rm -f "$dir/down"
     ;;
-fill)
+actions)
+    [ -f "$dir/actions.delay" ] && sleep "$(cat "$dir/actions.delay")"
+    [ -f "$dir/actions.err" ] && cat "$dir/actions.err" >&2
+    if [ -f "$dir/actions.json" ]; then
+        cat "$dir/actions.json"
+    else
+        printf '%s\n' '[{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "inputs": [], "result": "layer"},
+ {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"},
+ {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "none", "seed": true, "inputs": [{"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right"}, {"name": "amount", "choices": ["25%", "50%"], "default": "25%"}], "result": "grow"},
+ {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "inputs": [{"name": "scale", "choices": ["2x", "4x"], "default": "2x"}], "result": "document"},
+ {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}]'
+    fi
+    [ -f "$dir/actions.exit" ] && code=$(cat "$dir/actions.exit")
+    ;;
+fill|run)
+    name=fill
+    [ "$command" = run ] && name=$1
+    script=$dir/$name.script
+    [ -f "$script" ] || script=$dir/fill.script
     sleeper=
     trap 'log interrupted; printf "%s\n" "{\"event\": \"cancelled\"}"; [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null; log "end $command"; exit 130' INT
     while IFS= read -r line; do
@@ -50,7 +70,7 @@ fill)
         wait) sleep 30 & sleeper=$!; wait "$sleeper" ;;
         *) printf '%s\n' "$line" ;;
         esac
-    done <"$dir/fill.script"
+    done <"$script"
     ;;
 *)
     echo "unknown command: $command" >&2
