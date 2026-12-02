@@ -871,6 +871,37 @@ private slots:
         QTRY_VERIFY(!r.runs->busy());
     }
 
+    // The run toolbar floats over the canvas, which is never mirrored, and so was not mirrored itself: right to left its grip is at the right and the
+    // queue at the left, and the arrow keys go to the next control on screen.
+    void theToolbarMirrorsRightToLeft_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theToolbarMirrorsRightToLeft() {
+        QFETCH(bool, mirrored);
+        Rig r(graphOf({generated(0, "flat")}));
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        const auto centre = [](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, 0)).x(); };
+        QQuickItem *grip = nullptr, *queue = nullptr, *run = nullptr, *menu = nullptr, *cancel = nullptr;
+        QTRY_VERIFY((grip = r.itemNamed("runToolbarGrip")) && (queue = r.itemNamed("runQueueButton")) && (run = r.itemNamed("runButton")) &&
+                    (menu = r.itemNamed("runMenuButton")) && (cancel = r.itemNamed("runCancelButton")));
+        QTRY_VERIFY(mirrored ? centre(grip) > centre(queue) : centre(grip) < centre(queue));
+        QVERIFY(mirrored ? centre(run) > centre(cancel) : centre(run) < centre(cancel));
+        QVERIFY(mirrored ? centre(run) > centre(menu) : centre(run) < centre(menu)); // Run, then its menu, in the direction of reading
+        // The next control on screen: the menu's, to the right in left to right and to the left in right to left.
+        run->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(run->hasActiveFocus());
+        QTest::keyClick(r.app.window, mirrored ? Qt::Key_Left : Qt::Key_Right);
+        QTRY_VERIFY(menu->hasActiveFocus());
+        QTest::keyClick(r.app.window, mirrored ? Qt::Key_Right : Qt::Key_Left);
+        QTRY_VERIFY(run->hasActiveFocus());
+    }
+
     // Right to left the Run on list and Get ready mirror: the service's name at the start edge (the right), its figure after it (to the left).
     void theLinesMirrorRightToLeft_data() {
         QTest::addColumn<bool>("mirrored");

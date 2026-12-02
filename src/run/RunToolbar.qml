@@ -109,14 +109,19 @@ Item {
         color: bar.look.popup
         border.width: 1
         border.color: bar.look.hairline
+        // It floats over the canvas, which is never mirrored (a graph flows left to right in every language), so the bar takes the window's direction itself:
+        // right to left the grip is at the right and Cancel and the queue at the left.
+        LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
 
         Row {
             id: row
             anchors.centerIn: parent
             spacing: 3 * bar.u
-            // Left and Right move along the controls once one has the focus (Tab is the window's own key).
-            Keys.onLeftPressed: bar.step(false)
-            Keys.onRightPressed: bar.step(true)
+            // Left and Right move along the controls once one has the focus (Tab is the window's own key): to the next one on screen, so the other
+            // way round when the bar is mirrored.
+            Keys.onLeftPressed: bar.step(box.LayoutMirroring.enabled)
+            Keys.onRightPressed: bar.step(!box.LayoutMirroring.enabled)
 
             // Chunk 1: the grip.
             MoveGrip {
