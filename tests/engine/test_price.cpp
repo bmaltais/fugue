@@ -84,6 +84,13 @@ private slots:
             {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'input_max_side': 0}", "whole number of pixels"},
             {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_sides': {'min': 2000, 'max': 256}}", "\"output_sides\""},
             {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_sides': {'min': 256}}", "\"output_sides\""},
+            {"{'terms': [{'per': 'step', 'amount_usd': 0.04, 'round': 'up'}]}", "only a megapixel term takes"},
+            {"{'terms': [{'per': 'step', 'amount_usd': 0.04, 'first': 0.1}]}", "only an output_mp or input_mp term takes"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'prompt_unpriced': 'yes'}", "not true or false"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_megapixels': []}", "\"output_megapixels\""},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_megapixels': [1, 0]}", "not a number above 0"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_megapixels': [1, 'two']}", "not a number above 0"},
+            {"{'terms': [{'per': 'image', 'amount_usd': 0.04}], 'output_megapixels': [1, 100000]}", "not a number above 0"},
         };
         for (const Bad &entry : bad) {
             QByteArray text = entry.price;
@@ -113,6 +120,21 @@ private slots:
         QVERIFY(again.ok());
         QCOMPARE(again->toJson(), price->toJson());
         QVERIFY(!parsePrice(priceOf("[{'per': 'image', 'amount_usd': 0.04}]"), "toy")->unsetSize); // none: unknown, never a guess
+    }
+
+    // What the vendor bills beside the terms, and the megapixels a provider sends: read, written back as read, and in the title only as the terms.
+    void aPriceCarriesWhatItDoesNotCountAndTheMegapixelsSent() {
+        const Result<Price> price = parsePrice(priceOf("[{'per': 'image', 'amount_usd': 0.0002112}, {'per': 'step', 'amount_usd': 0.0001056}]",
+                                                       "'prompt_unpriced': true, 'output_megapixels': [0.25, 1, 4], 'approximate': true"),
+                                               "toy");
+        QVERIFY2(price.ok(), qPrintable(price.error().message));
+        QVERIFY(price->promptUnpriced);
+        QCOMPARE(price->outputMegapixels, (QList<double>{0.25, 1, 4}));
+        QCOMPARE(price->terms.at(1).per, PriceTerm::Per::Step);
+        QCOMPARE(price->terms.at(1).amount, NanoUsd(105600));
+        QCOMPARE(price->text(), QStringLiteral("~$0.0002112/image, $0.0001056/step"));
+        QCOMPARE(parsePrice(price->toJson(), "toy")->toJson(), price->toJson());
+        QVERIFY(!parsePrice(priceOf("[{'per': 'image', 'amount_usd': 0.04}]"), "toy")->promptUnpriced);
     }
 
     // A picture sent within a side keeps its aspect, is never enlarged, and has at least a pixel: a few of the sizes Cloudflare is sent.
@@ -223,6 +245,26 @@ private slots:
         QCOMPARE(named, 6 + 3); // the six fal.ai models that make a picture from words, the three Gemini 3 ones
     }
 
+    // Replicate's output_megapixels is the model's own megapixel_values (the provider sends the nearest of them), so the megapixels billed are the ones sent;
+    // every Gemini model says its prompt is billed beside the picture; a Cloudflare model whose steps are billed has them as a term.
+    void theShippedPricesSayWhatTheProvidersSend() {
+        int counted = 0;
+        for (const ReplicateModel &model : replicateShippedModels()) {
+            const QList<double> sent = model.price.price->outputMegapixels;
+            if (sent.isEmpty())
+                continue;
+            ++counted;
+            QList<double> own;
+            for (const QString &value : model.megapixelValues)
+                own << value.toDouble();
+            QCOMPARE(sent, own);
+            QCOMPARE(model.price.price->terms.first().per, PriceTerm::Per::OutputMp); // a per-image price needs none of it
+        }
+        QCOMPARE(counted, 1);
+        for (const GeminiModel &model : geminiShippedModels())
+            QVERIFY2(model.price.price->promptUnpriced, qPrintable(model.id));
+    }
+
     // A Gemini price with tiers has the model's own imageSize values, so the tier the node's size picks is the one Gemini is asked for.
     void geminiTiersAreTheImageSizesTheModelTakes() {
         for (const GeminiModel &model : geminiShippedModels()) {
@@ -247,7 +289,7 @@ private slots:
         QCOMPARE(textOf(replicate, "black-forest-labs/flux-schnell"), QStringLiteral("$0.003/image"));
         QCOMPARE(textOf(replicate, "black-forest-labs/flux-fill-dev"), QStringLiteral("~$0.04/image")); // not read from a vendor page
         const auto cloudflare = cloudflareShippedModels();
-        QCOMPARE(textOf(cloudflare, "@cf/black-forest-labs/flux-1-schnell"), QStringLiteral("~$0.0006/image"));
+        QCOMPARE(textOf(cloudflare, "@cf/black-forest-labs/flux-1-schnell"), QStringLiteral("~$0.0002112/image, $0.0001056/step"));
         QCOMPARE(textOf(cloudflare, "@cf/black-forest-labs/flux-2-klein-9b"), QStringLiteral("~$0.015 first MP, $0.002/MP after, $0.002/input MP"));
         const auto gemini = geminiShippedModels();
         QCOMPARE(textOf(gemini, "gemini-nano-banana-2.1"), QStringLiteral("$0.0336/1K, $0.0504/2K, $0.113/4K image"));

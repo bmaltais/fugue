@@ -14,14 +14,17 @@
 //              {"per": "input_mp", "amount_usd": 0.002, "round": "unknown"}],
 //    "approximate": false, "checked": "2026-12-01", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"}
 //
-// `per`: image (one output picture; with `tiers`, by the picture's longer side), output_mp (each megapixel of the output), input_mp
-// (each megapixel of each input picture) or step_mp (each output megapixel for each step). A
+// `per`: image (one output picture; with `tiers`, by the picture's longer side), step (each step of the job, whatever the size),
+// output_mp (each megapixel of the output), input_mp (each megapixel of each input picture) or step_mp (each output megapixel for
+// each step). A
 // megapixel is 1024 x 1024 pixels, as Fugue's Image Size counts it and Cloudflare's own tiles do: fal.ai, whose prices are per megapixel,
 // states none (1024 x 1024 or 1,000,000: read 2026-12-01), so its per-megapixel prices are `approximate`. `round` says how a megapixel count
 // is billed: up (a whole megapixel at a time, per picture), none, or unknown (the vendor does not say: taken as up). `approximate`:
 // not confirmed on a vendor's page, so an estimate made from it says "about". `input_unpriced`: the vendor bills input pictures
-// but the terms do not say how much, so a node that sends one costs "at least" what they add up to. `unset_size` and
-// `input_max_side` say what the vendor does with the size and the pictures a node sends (UnsetSize, Price::inputMaxSide).
+// but the terms do not say how much, so a node that sends one costs "at least" what they add up to. `prompt_unpriced`: the vendor
+// bills the prompt's tokens (and, for a model that thinks, its thinking tokens) beside the terms, and the terms do not count them, so
+// every node of the model costs "at least". `unset_size`, `input_max_side`, `output_sides` and `output_megapixels` say what the
+// vendor does with the size and the pictures a node sends (UnsetSize and Price's fields): the cost is that of what is sent.
 
 #include <QDate>
 #include <QJsonObject>
@@ -48,7 +51,7 @@ struct PriceTier {
 };
 
 struct PriceTerm {
-    enum class Per { Image, OutputMp, InputMp, StepMp };
+    enum class Per { Image, Step, OutputMp, InputMp, StepMp };
     enum class Round { Unknown, Up, None };
 
     Per per = Per::Image;
@@ -69,6 +72,8 @@ struct Price {
     QList<PriceTerm> terms;
     bool approximate = false;
     bool inputUnpriced = false;
+    // The vendor bills the prompt's tokens (and thinking tokens) beside the terms: the terms are a floor (Gemini).
+    bool promptUnpriced = false;
     std::optional<UnsetSize> unsetSize;
     // The longest side of an input picture as the provider sends it (`input_max_side`: Cloudflare takes none of 512 or more, so the
     // provider sends each within 511 x 511, aspect kept, never enlarged): input pictures are priced at that size. None: sent as they are.
@@ -76,6 +81,10 @@ struct Price {
     // The range each side of the output is held to by the provider (`output_sides`: {"min", "max"}; Cloudflare clamps a width and a
     // height to 256..1920): the megapixels billed are those of the picture made, not of the size asked for.
     std::optional<std::pair<int, int>> outputSides;
+    // The output megapixels the provider sends (`output_megapixels`, Replicate's klein): the one nearest to the size asked for, on a log
+    // scale, with no input picture (a picture sets the shape, and the vendor's own default size applies: not known). The megapixels billed are
+    // that value's.
+    QList<double> outputMegapixels;
     QDate checked;                    // when the terms were read from the vendor; null when not said
     QString source;                   // where
 

@@ -150,7 +150,7 @@ private slots:
         const OfferedModel &first = described->offer("image.generate")->models.first();
         QCOMPARE(first.handle, (QJsonObject{{"resource", "fugue/image-model"}, {"name", kSchnell}}));
         QCOMPARE(first.status, ModelStatus::Ready);
-        QVERIFY(first.title.contains("$0.0006"));
+        QVERIFY(first.title.contains("$0.0002112/image, $0.0001056/step"));
         QVERIFY(first.price && first.price->approximate);
         QCOMPARE(first.defaults.value("steps").toInt(), 4);
 

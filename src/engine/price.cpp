@@ -15,12 +15,14 @@ constexpr double kMostUsd = 1000.0; // a price above this per unit is a typo, no
 constexpr int kMostTerms = 8;
 constexpr int kMostTiers = 8;
 constexpr int kMostSide = 65536; // a side of a picture above this is a typo
+constexpr double kMostMegapixels = 4096; // a picture of kMostSide x kMostSide
 
 struct PerName {
     PriceTerm::Per per;
     const char *name;
 };
 constexpr PerName kPers[] = {{PriceTerm::Per::Image, "image"},
+                             {PriceTerm::Per::Step, "step"},
                              {PriceTerm::Per::OutputMp, "output_mp"},
                              {PriceTerm::Per::InputMp, "input_mp"},
                              {PriceTerm::Per::StepMp, "step_mp"}};
@@ -112,6 +114,8 @@ QString termText(const PriceTerm &term) {
     }
     case PriceTerm::Per::StepMp:
         return QStringLiteral("%1/MP/step").arg(amountText(term.amount));
+    case PriceTerm::Per::Step:
+        return QStringLiteral("%1/step").arg(amountText(term.amount));
     }
     return {};
 }
@@ -155,6 +159,8 @@ QJsonObject Price::toJson() const {
     QJsonObject object{{"terms", array}, {"approximate", approximate}};
     if (inputUnpriced)
         object.insert("input_unpriced", true);
+    if (promptUnpriced)
+        object.insert("prompt_unpriced", true);
     if (checked.isValid())
         object.insert("checked", checked.toString(Qt::ISODate));
     if (!source.isEmpty())
@@ -165,6 +171,12 @@ QJsonObject Price::toJson() const {
         object.insert("input_max_side", *inputMaxSide);
     if (outputSides)
         object.insert("output_sides", QJsonObject{{"min", outputSides->first}, {"max", outputSides->second}});
+    if (!outputMegapixels.isEmpty()) {
+        QJsonArray values;
+        for (const double value : outputMegapixels)
+            values.append(value);
+        object.insert("output_megapixels", values);
+    }
     return object;
 }
 
@@ -193,7 +205,7 @@ Result<Price> parsePrice(const QJsonValue &value, const QString &where) {
         return invalid(where, QStringLiteral("it is not an object"));
     const QJsonObject object = value.toObject();
     for (auto it = object.begin(); it != object.end(); ++it)
-        if (!QSet<QString>{"terms", "approximate", "input_unpriced", "checked", "source", "unset_size", "input_max_side", "output_sides"}.contains(it.key()))
+        if (!QSet<QString>{"terms", "approximate", "input_unpriced", "checked", "source", "unset_size", "input_max_side", "output_sides", "prompt_unpriced", "output_megapixels"}.contains(it.key()))
             return invalid(where, QStringLiteral("\"%1\" is not a field of a price").arg(it.key()));
     Price price;
     if (!object.value("terms").isArray() || object.value("terms").toArray().isEmpty())
@@ -217,7 +229,7 @@ Result<Price> parsePrice(const QJsonValue &value, const QString &where) {
                 known = true;
             }
         if (!known)
-            return invalid(where, QStringLiteral("%1 is per \"%2\", which is none of image, output_mp, input_mp, step_mp")
+            return invalid(where, QStringLiteral("%1 is per \"%2\", which is none of image, step, output_mp, input_mp, step_mp")
                                       .arg(at, row.value("per").isString() ? row.value("per").toString() : QStringLiteral("?")));
         const bool megapixels = term.per == PriceTerm::Per::OutputMp || term.per == PriceTerm::Per::InputMp;
         QString why;
@@ -273,11 +285,12 @@ Result<Price> parsePrice(const QJsonValue &value, const QString &where) {
         }
         price.terms.append(term);
     }
-    for (const char *flag : {"approximate", "input_unpriced"})
+    for (const char *flag : {"approximate", "input_unpriced", "prompt_unpriced"})
         if (object.contains(QLatin1String(flag)) && !object.value(QLatin1String(flag)).isBool())
             return invalid(where, QStringLiteral("\"%1\" is not true or false").arg(QLatin1String(flag)));
     price.approximate = object.value("approximate").toBool(false);
     price.inputUnpriced = object.value("input_unpriced").toBool(false);
+    price.promptUnpriced = object.value("prompt_unpriced").toBool(false);
     if (object.contains("checked")) {
         price.checked = QDate::fromString(object.value("checked").toString(), Qt::ISODate);
         if (!price.checked.isValid())
@@ -312,6 +325,16 @@ Result<Price> parsePrice(const QJsonValue &value, const QString &where) {
             most < least || most > kMostSide)
             return invalid(where, QStringLiteral("\"output_sides\" is not {\"min\": a, \"max\": b} with 1 <= a <= b <= %1").arg(kMostSide));
         price.outputSides = std::pair<int, int>(least, most);
+    }
+    if (object.contains("output_megapixels")) {
+        const QJsonArray values = object.value("output_megapixels").toArray();
+        if (!object.value("output_megapixels").isArray() || values.isEmpty() || values.size() > kMostTiers)
+            return invalid(where, QStringLiteral("\"output_megapixels\" is not a list of 1 to %1 numbers").arg(kMostTiers));
+        for (const QJsonValue &value : values) {
+            if (!value.isDouble() || !std::isfinite(value.toDouble()) || value.toDouble() <= 0 || value.toDouble() > kMostMegapixels)
+                return invalid(where, QStringLiteral("\"output_megapixels\" has a value that is not a number above 0 and up to %1").arg(kMostMegapixels));
+            price.outputMegapixels.append(value.toDouble());
+        }
     }
     return price;
 }

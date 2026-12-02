@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "The official Replicate models the `replicate` provider offers (spec 8.7). Per model: how Fugue's standard parameters (8.1) map to the model's own input fields, read from each model's published input schema. A field left out is not sent. `aspect` takes the nearest of `aspects` to the node's size; `megapixels` the nearest of `megapixel_values`; `aspect_follow` is sent as the aspect when a picture goes in. `fixed` is sent as it is. Each `price` is Replicate's published one (engine/price.h): its terms, whether it is approximate (not confirmed on a vendor page), the day it was read and where; the model's title is made from it.",
+  "note": "The official Replicate models the `replicate` provider offers (spec 8.7). Per model: how Fugue's standard parameters (8.1) map to the model's own input fields, read from each model's published input schema. A field left out is not sent. `aspect` takes the nearest of `aspects` to the node's size; `megapixels` the nearest of `megapixel_values`; `aspect_follow` is sent as the aspect when a picture goes in. `fixed` is sent as it is. Each `price` is Replicate's published one (engine/price.h): its terms, whether it is approximate (not confirmed on a vendor page), the day it was read and where; the model's title is made from it. `output_megapixels` repeats the model's `megapixel_values` as numbers: the megapixels the provider sends are the nearest to the size asked for, and a per-megapixel price is for those (none is sent when a picture goes in: the vendor's own size applies, which no page names).",
   "models": [
     {
       "id": "black-forest-labs/flux-schnell", "title": "FLUX.1 [schnell]", "capability": "generate",
@@ -13,7 +13,7 @@
     },
     {
       "id": "black-forest-labs/flux-2-klein-4b", "title": "FLUX.2 [klein] 4B", "capability": "generate",
-      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.001, "round": "unknown"}], "approximate": true, "input_unpriced": true, "checked": "2026-11-25", "source": "https://replicate.com/black-forest-labs/flux-2-klein-4b"},
+      "price": {"terms": [{"per": "output_mp", "amount_usd": 0.001, "round": "unknown"}], "approximate": true, "input_unpriced": true, "output_megapixels": [0.25, 0.5, 1, 2, 4], "checked": "2026-11-25", "source": "https://replicate.com/black-forest-labs/flux-2-klein-4b"},
       "aspect": "aspect_ratio", "aspects": ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "21:9", "9:21"], "aspect_follow": "match_input_image",
       "megapixels": "output_megapixels", "megapixel_values": ["0.25", "0.5", "1", "2", "4"],
       "seed": "seed", "image": "images", "image_list": true, "images_max": 5,
