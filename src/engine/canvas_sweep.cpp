@@ -1,17 +1,25 @@
 // CanvasStore::sweep (spec 14.5): the mark of everything a canvas names, then the removal of what nothing does. The store is the one
 // owner of the format, so what names what (a commit names a tree and its parent, a tree names tiles) is read here with the store's
-// own readers: revision(), tree(), tileHashesOf() and selectionRecord(), never a second parser.
+// own readers: revision(), tree(), tileHashesOf() and selectionRecord(), never a second parser. Those readers say whether a file can be
+// trusted; what is kept is also every `sha256:` string found anywhere in what they read (collectHashes), so a field this version does
+// not know is never a reason to take a picture.
 
 #include "canvas_store.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QLockFile>
 #include <QSet>
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstring>
+#include <memory>
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -26,6 +34,7 @@ namespace fugue::canvas {
 struct CanvasStore::LiveObjects {
     QSet<QString> trees;
     QSet<QString> tiles;
+    QSet<QString> found; // every `sha256:` string anywhere in a commit, tree or selection the mark read: kept whatever the field is called
     int canvases = 0;
     int revisions = 0;
     int selections = 0;
@@ -92,7 +101,55 @@ Listing listFolder(const QString &path, QStringList *names) {
     return listing;
 }
 
+// stat through links, as the store's readers go. A link that leads nowhere is not "missing": what it stood for may be there, out of reach
+// (a folder moved off the volume, a canvas.json kept elsewhere), so it is Failed and stops the mark. Only a name that is not there at all
+// (or a folder or file that went between the two calls) is Missing.
+FileState stateFollowingLinks(const QString &path) {
+    FileState state = stateOf(path, true);
+    if (state.kind == FileState::Missing && stateOf(path, false).kind == FileState::Other)
+        state.kind = FileState::Failed;
+    return state;
+}
+
 bool endsWith(const QString &name, const char *suffix) { return name.endsWith(QLatin1String(suffix)); }
+
+// Every `sha256:` string in a JSON value, keys and values alike, wherever it stands. The typed readers know the fields of today's
+// format; this keeps whatever a field added later (or written by a newer Fugue) names, with no change here.
+void collectHashes(const QJsonValue &value, QSet<QString> *into) {
+    switch (value.type()) {
+    case QJsonValue::String:
+        if (isSha256(value.toString()))
+            into->insert(value.toString());
+        break;
+    case QJsonValue::Array:
+        for (const QJsonValue &item : value.toArray())
+            collectHashes(item, into);
+        break;
+    case QJsonValue::Object: {
+        const QJsonObject object = value.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            if (isSha256(it.key()))
+                into->insert(it.key());
+            collectHashes(it.value(), into);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+// Reads the JSON file `path` for collectHashes. False when it cannot be read or is not JSON (the typed reader has read it a moment ago).
+bool collectHashesOfFile(const QString &path, QSet<QString> *into) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (document.isNull())
+        return false;
+    collectHashes(document.isObject() ? QJsonValue(document.object()) : QJsonValue(document.array()), into);
+    return true;
+}
 
 constexpr const char setAsideSuffix[] = ".sweep";
 
@@ -143,6 +200,7 @@ QJsonObject SweepReport::toJson() const {
                        {"kept", young},
                        {"kept_bytes", youngBytes},
                        {"in_use", named},
+                       {"put_back", putBack},
                        {"canvases", canvases},
                        {"revisions", revisions},
                        {"selections", selections},
@@ -182,14 +240,14 @@ Result<CanvasStore::LiveObjects> CanvasStore::liveObjects() const {
     std::sort(canvasNames.begin(), canvasNames.end());
     for (const QString &name : canvasNames) {
         const QString dir = canvasesDir + QLatin1Char('/') + name;
-        const FileState folder = stateOf(dir, true);
+        const FileState folder = stateFollowingLinks(dir);
         if (folder.kind == FileState::Missing)
             continue; // went while we listed
         if (folder.kind == FileState::Failed)
-            return Result<LiveObjects>(stopped(QStringLiteral("the folder %1").arg(dir)));
+            return Result<LiveObjects>(stopped(QStringLiteral("the folder %1 (unreadable, or a link that leads nowhere)").arg(dir)));
         if (folder.kind != FileState::Folder)
             continue;
-        const FileState marker = stateOf(dir + QStringLiteral("/canvas.json"), true);
+        const FileState marker = stateFollowingLinks(dir + QStringLiteral("/canvas.json"));
         if (marker.kind == FileState::Failed)
             return Result<LiveObjects>(stopped(QStringLiteral("%1/canvas.json").arg(dir)));
         if (marker.kind == FileState::Missing)
@@ -218,6 +276,8 @@ Result<CanvasStore::LiveObjects> CanvasStore::liveObjects() const {
             const Result<Revision> found = revision(name, id);
             if (!found)
                 return Result<LiveObjects>(stopped(QStringLiteral("the revision %1 of canvas %2").arg(id, name), found.errors()));
+            if (!collectHashesOfFile(dir + QStringLiteral("/commits/") + file, &live.found))
+                return Result<LiveObjects>(stopped(QStringLiteral("the revision %1 of canvas %2").arg(id, name)));
             ++live.revisions;
             if (!found->parent.isEmpty()) {
                 const Result<Revision> parent = revision(name, found->parent);
@@ -227,8 +287,14 @@ Result<CanvasStore::LiveObjects> CanvasStore::liveObjects() const {
             if (live.trees.contains(found->tree))
                 continue;
             const Result<Tree> stored = tree(found->tree);
-            if (!stored)
-                return Result<LiveObjects>(stopped(QStringLiteral("the tree %1 (of revision %2 of canvas %3)").arg(found->tree, id, name), stored.errors()));
+            if (!stored) {
+                QString what = QStringLiteral("the tree %1 (of revision %2 of canvas %3)").arg(found->tree, id, name);
+                if (QFileInfo::exists(treePath(found->tree) + QString::fromLatin1(setAsideSuffix)))
+                    what += QStringLiteral(", which an earlier sweep set aside and did not finish (a sweep without --dry-run puts it back first)");
+                return Result<LiveObjects>(stopped(what, stored.errors()));
+            }
+            if (!collectHashesOfFile(treePath(found->tree), &live.found))
+                return Result<LiveObjects>(stopped(QStringLiteral("the tree %1 (of revision %2 of canvas %3)").arg(found->tree, id, name)));
             live.trees.insert(found->tree);
             for (const QString &hash : tileHashesOf(stored.value()))
                 live.tiles.insert(hash);
@@ -248,6 +314,8 @@ Result<CanvasStore::LiveObjects> CanvasStore::liveObjects() const {
         const Result<SelectionRecord> record = selectionRecord(hash);
         if (!record)
             return Result<LiveObjects>(stopped(QStringLiteral("the selection %1").arg(hash), record.errors()));
+        if (!collectHashesOfFile(selectionPath(hash), &live.found))
+            return Result<LiveObjects>(stopped(QStringLiteral("the selection %1").arg(hash)));
         ++live.selections;
         for (const auto &entry : record->tiles)
             live.tiles.insert(entry.second);
@@ -255,16 +323,110 @@ Result<CanvasStore::LiveObjects> CanvasStore::liveObjects() const {
     return live;
 }
 
+namespace {
+
+// One sweep at a time in a store: the file is held for the life of the call (QLockFile checks the holder's pid, so a killed sweep leaves
+// nothing behind that blocks the next). A dry run reads only and takes none.
+constexpr const char sweepLockName[] = "/sweep.lock";
+
+Error sweepIsGoing() {
+    return makeError(QStringLiteral("cache_busy"), QStringLiteral("A sweep is already going in this canvas store."),
+                     QStringLiteral("Two sweeps at once would only get in each other's way. Run this again when the other has ended."));
+}
+
+bool sameBytes(const QString &a, const QString &b) {
+    QFile first(a), second(b);
+    return first.open(QIODevice::ReadOnly) && second.open(QIODevice::ReadOnly) && first.size() == second.size() && first.readAll() == second.readAll();
+}
+
+} // namespace
+
+// What a sweep killed between its rename and its delete left: `<object>.sweep`. Whether the object is named is the mark's to say, so
+// the first thing a real sweep does is put the store back as it was: a file whose plain name is gone is renamed back (the mark cannot
+// read a tree that is under its other name), and one whose plain name holds the same bytes (it was written again) is removed. Anything
+// else under that name is left, and judged like any file.
+int CanvasStore::putBackSetAside(Errors *problems) {
+    int restored = 0;
+    const auto settle = [&](const QString &object) {
+        const QString aside = object + QString::fromLatin1(setAsideSuffix);
+        if (stateOf(aside, false).kind != FileState::Regular)
+            return;
+        const FileState there = stateOf(object, false);
+        if (there.kind == FileState::Missing) {
+            if (::rename(QFile::encodeName(aside).constData(), QFile::encodeName(object).constData()) == 0) {
+                ++restored;
+                return;
+            }
+            Error warning = makeError(QStringLiteral("canvas_sweep_incomplete"),
+                                      QStringLiteral("%1 was set aside by an earlier sweep and could not be put back.").arg(withoutRoot(aside, m_root)));
+            warning.severity = Error::Severity::Warning;
+            *problems << warning;
+        } else if (there.kind == FileState::Regular && sameBytes(object, aside)) {
+            ::unlink(QFile::encodeName(aside).constData());
+        }
+    };
+    QStringList names;
+    (void)listFolder(m_root + QStringLiteral("/trees"), &names);
+    for (const QString &name : names) {
+        if (!endsWith(name, setAsideSuffix))
+            continue;
+        const QString plain = name.chopped(int(std::strlen(setAsideSuffix)));
+        const QString hash = QStringLiteral("sha256:") + plain.chopped(5);
+        if (endsWith(plain, ".json") && isSha256(hash))
+            settle(treePath(hash));
+    }
+    QStringList shards;
+    (void)listFolder(m_root + QStringLiteral("/blobs"), &shards);
+    for (const QString &shard : shards) {
+        names.clear();
+        (void)listFolder(m_root + QStringLiteral("/blobs/") + shard, &names);
+        for (const QString &name : names) {
+            if (!endsWith(name, setAsideSuffix))
+                continue;
+            const QString plain = name.chopped(int(std::strlen(setAsideSuffix)));
+            const QString hash = QStringLiteral("sha256:") + plain.chopped(4);
+            if (endsWith(plain, ".png") && isSha256(hash) && blobPath(hash) == m_root + QStringLiteral("/blobs/") + shard + QLatin1Char('/') + plain)
+                settle(blobPath(hash));
+        }
+    }
+    return restored;
+}
+
+bool CanvasStore::sweepGoing() const {
+    QLockFile lock(m_root + QString::fromLatin1(sweepLockName));
+    qint64 pid = 0;
+    QString host, app;
+    return lock.getLockInfo(&pid, &host, &app) && pid > 0 && (::kill(pid_t(pid), 0) == 0 || errno == EPERM);
+}
+
 Result<SweepReport> CanvasStore::sweep(qint64 olderThanSeconds, bool dryRun) {
-    if (olderThanSeconds < 1)
-        return Result<SweepReport>(makeError(QStringLiteral("input_invalid"), QStringLiteral("A sweep needs an age of at least one second."),
-                                             QStringLiteral("Files younger than the age are never removed, which is what keeps a revision that is being written; use 1d or more.")));
+    if (olderThanSeconds < minSweepAgeSeconds)
+        return Result<SweepReport>(makeError(QStringLiteral("input_invalid"), QStringLiteral("A sweep needs an age of at least one hour."),
+                                             QStringLiteral("Files younger than the age are never removed, which is what keeps the pictures of a revision that is being written "
+                                                            "(an import or a run takes seconds to minutes, and nothing stops a sweep meanwhile); use 1h or more (the default is 1d).")));
+    std::unique_ptr<QLockFile> lock;
+    if (!dryRun && QFileInfo(m_root).isDir()) { // no folder, no store: nothing to hold and nothing to take
+        lock = std::make_unique<QLockFile>(m_root + QString::fromLatin1(sweepLockName));
+        lock->setStaleLockTime(0); // stale only when its process is gone, however long a sweep takes
+        if (!lock->tryLock(0))
+            return Result<SweepReport>(lock->error() == QLockFile::LockFailedError
+                                           ? sweepIsGoing()
+                                           : makeError(QStringLiteral("permission_denied"), QStringLiteral("The canvas store at %1 cannot be locked for a sweep.").arg(m_root),
+                                                       QStringLiteral("Check that the folder is writable by this user.")));
+    }
     // Taken before anything is read: whatever is written after this is younger than the cutoff.
     const qint64 cutoffMs = QDateTime::currentMSecsSinceEpoch() - olderThanSeconds * 1000;
+    int putBack = 0;
+    Errors setAsideProblems;
+    if (!dryRun)
+        putBack = putBackSetAside(&setAsideProblems);
     const Result<LiveObjects> marked = liveObjects();
     if (!marked)
         return Result<SweepReport>(marked.errors());
     const LiveObjects &live = marked.value();
+    // What the typed readers named, and every hash found anywhere in what they read: a tree is kept by either, and so is a tile.
+    const QSet<QString> keepTrees = QSet<QString>(live.trees).unite(live.found);
+    const QSet<QString> keepTiles = QSet<QString>(live.tiles).unite(live.found);
 
     SweepReport report;
     report.dryRun = dryRun;
@@ -274,6 +436,8 @@ Result<SweepReport> CanvasStore::sweep(qint64 olderThanSeconds, bool dryRun) {
     report.trees = int(live.trees.size());
     report.tiles = int(live.tiles.size());
     report.selections = live.selections;
+    report.putBack = putBack;
+    report.problems << setAsideProblems;
 
     const auto problem = [&report](const QString &what) {
         Error warning = makeError(QStringLiteral("canvas_sweep_incomplete"), what);
@@ -353,7 +517,7 @@ Result<SweepReport> CanvasStore::sweep(qint64 olderThanSeconds, bool dryRun) {
                 continue;
             const QString hash = QStringLiteral("sha256:") + plain.chopped(5);
             if (isSha256(hash))
-                judge(folder + QLatin1Char('/') + name, hash, treePath(hash), live.trees);
+                judge(folder + QLatin1Char('/') + name, hash, treePath(hash), keepTrees);
         }
     }
     // blobs/<aa>/<hex>.png
@@ -376,7 +540,7 @@ Result<SweepReport> CanvasStore::sweep(qint64 olderThanSeconds, bool dryRun) {
                     continue;
                 const QString hash = QStringLiteral("sha256:") + plain.chopped(4);
                 if (isSha256(hash))
-                    judge(folder + QLatin1Char('/') + shard + QLatin1Char('/') + name, hash, blobPath(hash), live.tiles);
+                    judge(folder + QLatin1Char('/') + shard + QLatin1Char('/') + name, hash, blobPath(hash), keepTiles);
             }
         }
     }

@@ -338,17 +338,22 @@ Errors CanvasStore::storeBlob(const QString &hash, const MaskPaint &tile) {
     return replaceFile(path, png.value(), QStringLiteral("a canvas tile"));
 }
 
-Result<MaskPaint> CanvasStore::readBlob(const QString &hash, int width, int height, int channels) const {
+std::optional<Result<MaskPaint>> CanvasStore::readStoredBlob(const QString &hash, int width, int height, int channels) const {
     QByteArray png;
     if (!readFile(blobPath(hash), &png))
-        return corrupt(QStringLiteral("the tile %1 is missing").arg(hash));
+        return std::nullopt;
     Result<MaskPaint> tile = tileFromPng(png, channels);
     if (!tile)
-        return corrupt(QStringLiteral("the tile %1 does not decode").arg(hash));
+        return Result<MaskPaint>(corrupt(QStringLiteral("the tile %1 does not decode").arg(hash)));
     const QString actual = tileHash(tile->width(), tile->height(), tile->channels(), tileBytes(*tile, mask::IRect{0, 0, tile->width(), tile->height()}));
     if (actual != hash || tile->width() != width || tile->height() != height)
-        return corrupt(QStringLiteral("the tile %1 does not hold the pixels it is named for").arg(hash));
+        return Result<MaskPaint>(corrupt(QStringLiteral("the tile %1 does not hold the pixels it is named for").arg(hash)));
     return tile;
+}
+
+Result<MaskPaint> CanvasStore::readBlob(const QString &hash, int width, int height, int channels) const {
+    const std::optional<Result<MaskPaint>> found = readStoredBlob(hash, width, height, channels);
+    return found ? *found : Result<MaskPaint>(corrupt(QStringLiteral("the tile %1 is missing").arg(hash)));
 }
 
 Result<QString> CanvasStore::storeTree(const PaintDocument &document) {
@@ -509,6 +514,21 @@ Errors CanvasStore::setGuides(const QString &canvasId, const GuideSet &set) {
     return replaceFile(canvasDir(canvasId) + QStringLiteral("/guides.json"), guidesToJson(set), QStringLiteral("the canvas's guides"));
 }
 
+void CanvasStore::touchObjectsOfCommits(const QString &canvasId) const {
+    std::set<QString> trees, tiles;
+    QDirIterator it(canvasDir(canvasId) + QStringLiteral("/commits"), {QStringLiteral("*.json")}, QDir::Files);
+    while (it.hasNext()) {
+        const Result<Revision> found = revision(canvasId, QStringLiteral("sha256:") + QFileInfo(it.next()).completeBaseName());
+        if (!found || !trees.insert(found->tree).second)
+            continue;
+        (void)touchObject(treePath(found->tree));
+        if (const Result<Tree> stored = tree(found->tree))
+            for (const QString &hash : tileHashesOf(stored.value()))
+                if (tiles.insert(hash).second)
+                    (void)touchObject(blobPath(hash));
+    }
+}
+
 Result<CanvasInfo> CanvasStore::duplicate(const QString &canvasId, const QString &name) {
     const Result<CanvasInfo> canvas = info(canvasId);
     if (!canvas)
@@ -527,6 +547,9 @@ Result<CanvasInfo> CanvasStore::duplicate(const QString &canvasId, const QString
     lock.setStaleLockTime(30000);
     if (!lock.tryLock(10000))
         return fail({makeError(QStringLiteral("node_failed"), QStringLiteral("Another process holds the lock of canvas %1.").arg(canvasId))});
+    // A remove() that took the lock first has deleted canvas.json by now, and what is left of the folder is no canvas to copy.
+    if (const Result<CanvasInfo> still = info(canvasId); !still)
+        return fail(still.errors());
     for (const QString &sub : {QStringLiteral("commits"), QStringLiteral("resolved")}) {
         const Errors made = makeFolder(to + QLatin1Char('/') + sub);
         if (hasErrors(made))
@@ -544,6 +567,10 @@ Result<CanvasInfo> CanvasStore::duplicate(const QString &canvasId, const QString
         if (hasErrors(written))
             return fail(written);
     }
+    // The copy names the trees and tiles of every revision it holds, and they are the old canvas's: say they are used now, before the
+    // copy is a canvas (canvas.json is last) and while the lock keeps remove() from deleting the old one. A sweep that is marking meanwhile
+    // sees neither canvas (the old one gone, the new one with no canvas.json yet), and would take them as unused.
+    touchObjectsOfCommits(id);
     lock.unlock();
     if (QByteArray guideBytes; readFile(from + QStringLiteral("/guides.json"), &guideBytes)) { // the guides go with it (#253)
         const Errors copied = replaceFile(to + QStringLiteral("/guides.json"), guideBytes, QStringLiteral("the canvas's guides"));
@@ -764,10 +791,13 @@ Result<CanvasInfo> CanvasStore::importCanvas(const QString &wantedId, const QStr
                     const QString place = QStringLiteral("%1|%2|%3|%4").arg(hash).arg(rect.width).arg(rect.height).arg(channels);
                     if (verified.contains(place))
                         continue;
-                    if (QFileInfo::exists(blobPath(hash))) {
-                        if (const Result<MaskPaint> have = readBlob(hash, rect.width, rect.height, channels); !have)
-                            return have.errors();
-                        if (touchObject(blobPath(hash))) { // used now, so a sweep that is judging it leaves it
+                    // A tile that is stored and whole is touched (used now, so a sweep that is judging it leaves it). One that cannot be opened is
+                    // not stored: it is fetched and written, as it is when a sweep has set it aside at this very moment. Only a file that is there
+                    // and wrong is refused.
+                    if (const std::optional<Result<MaskPaint>> have = readStoredBlob(hash, rect.width, rect.height, channels)) {
+                        if (!*have)
+                            return have->errors();
+                        if (touchObject(blobPath(hash))) {
                             verified.insert(place);
                             continue;
                         }

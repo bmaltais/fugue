@@ -178,6 +178,7 @@ struct SweepReport {
     int tiles = 0;      // distinct tiles the trees and selections name
     int selections = 0;
     int named = 0;      // files of blobs/ and trees/ that a canvas or selection names: kept
+    int putBack = 0;    // files an earlier sweep that was killed had set aside, put back before this one began
     std::vector<SweptFile> files;
     int young = 0;      // files nothing names but that are newer than the age: kept
     qint64 youngBytes = 0;
@@ -345,15 +346,27 @@ public:
     // nothing removed. A folder of canvases/ is a canvas when it holds a canvas.json (remove() takes that first, and an import
     // writes it last), and then it must be readable whole.
     //
-    // Only a file older than `olderThanSeconds` (its mtime; at least 1) goes, so a revision being written (its tiles are
-    // stored before the head moves) is never taken; a writer that reuses a tile that is already there touches it
-    // (touching it is what storeBlob and the like do, instead of leaving it). A file is set aside by a rename before it is
-    // deleted and put back when it was touched meanwhile, so a writer never loses a tile to the gap between looking and deleting.
+    // Only a file older than `olderThanSeconds` (its mtime) goes, and the age is at least minSweepAgeSeconds (an hour; input_invalid
+    // below it), enforced here and not only by the command: a revision is made of tiles stored first and a head moved last, and an
+    // import or a run takes seconds to minutes between the two, while nothing locks the store against a sweep (a window edit, an
+    // import, `canvas new`, a duplicate and a remote run never take the engine lock). So a file the writer has touched in the last
+    // hour is never taken. A writer that reuses a tile that is already there touches it (what storeBlob, writeOnce, importCanvas,
+    // storeSelection and duplicate do, instead of leaving it). A file is set aside by a rename before it is deleted and put back
+    // when it was touched meanwhile, so a writer never loses a tile to the gap between looking and deleting; a reader that finds
+    // the name gone writes the object again, as for a file that is not there.
     // Only files named as the store names its objects, and regular files, are ever removed; anything else in the folders is left.
+    //
+    // Besides the typed readers, the mark keeps every `sha256:` string found anywhere in each commit, tree and selection it reads,
+    // so a field a later Fugue adds is never swept. A real sweep (not a dry run) takes sweep.lock in the store's folder: a second one
+    // at the same time is refused (cache_busy, sweepGoing()). Before it marks, it puts back what an earlier sweep that was killed
+    // left under a `.sweep` name.
     //
     // `dryRun` removes nothing and lists what would go. The head lock is not taken: the mark reads only files that are written
     // once, by a rename, and the head is a ref the mark only checks.
+    static constexpr qint64 minSweepAgeSeconds = 3600;
     Result<SweepReport> sweep(qint64 olderThanSeconds, bool dryRun);
+    // Whether a real sweep holds sweep.lock now (for a message; sweep() itself refuses a second one).
+    bool sweepGoing() const;
     // The tree hash a document would have, with nothing written.
     static Result<QString> treeHashOf(const mask::PaintDocument &document);
     // The revision with these fields and the hash its commit record is named by (what addRevision stores).
@@ -377,6 +390,9 @@ private:
     // "" for an open one, else "accepted" or "dropped".
     QString resolution(const QString &canvasId, const QString &revisionId) const;
     Result<QStringList> historyOfHead(const QString &canvasId, QString *head) const;
+    // Sets the mtime of every tree and tile the revisions in `canvasId`'s commits/ name to now (duplicate(): the copy's revisions name
+    // what the old canvas's did). One that is not there is the canvas's own damage and is left for whoever loads it to report.
+    void touchObjectsOfCommits(const QString &canvasId) const;
     // The size and tiles of a stored selection, checked against its name (selection() reads the pixels too).
     struct SelectionRecord {
         int width = 0;
@@ -387,6 +403,11 @@ private:
     // What sweep() keeps (canvas_sweep.cpp).
     struct LiveObjects;
     Result<LiveObjects> liveObjects() const;
+    // The first step of a real sweep: what an earlier, killed sweep left under a `.sweep` name goes back (how many).
+    int putBackSetAside(Errors *problems);
+    // readBlob, but nullopt when the file cannot be opened (never stored, or a sweep has it set aside this moment) and not an error: a
+    // writer that finds no tile stores it.
+    std::optional<Result<mask::MaskPaint>> readStoredBlob(const QString &hash, int width, int height, int channels) const;
     Result<QString> storeTree(const mask::PaintDocument &document);
     Result<QString> storeTreeRecord(const Tree &tree);
     Result<Revision> addCommit(const QString &canvasId, const QString &treeHash, const QString &parent, const QString &producer);

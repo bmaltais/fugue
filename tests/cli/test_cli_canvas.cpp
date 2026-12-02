@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
@@ -250,6 +251,16 @@ private slots:
         QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
         const QStringList all = pictures();
         makeOld(2 * 3600);
+        // An age under an hour is refused by the store, not only by the command: nothing is taken, a dry run included.
+        for (const char *age : {"1s", "30m", "59m"}) {
+            for (const bool dry : {true, false}) {
+                const Outcome refused = fugue(QStringList{"cache", "clear", "--kind", "canvas", "--older-than", age, "--json"} + (dry ? QStringList{"--dry-run"} : QStringList{}));
+                QVERIFY2(refused.exitCode != 0, age);
+                QCOMPARE(refused.errorCode(), QString("input_invalid"));
+                QVERIFY(refused.out.contains("one hour"));
+                QCOMPARE(pictures(), all);
+            }
+        }
         // Two hours old: a day keeps it, an hour takes it.
         QCOMPARE(fugue({"cache", "clear", "--kind", "canvas", "--older-than", "1d", "--json"}).data().value("removed").toInt(), 0);
         QCOMPARE(pictures(), all);
@@ -301,9 +312,34 @@ private slots:
         const Outcome busy = fugue({"cache", "clear", "--kind", "canvas", "--json"});
         QVERIFY2(busy.exitCode == 0, busy.out + busy.err);
         QCOMPARE(busy.json().value("warnings").toArray().at(0).toObject().value("code").toString(), QString("cache_busy"));
+        QVERIFY(busy.out.contains("a run is going"));
         QCOMPARE(pictures(), all);
         QVERIFY(fugue({"cache", "clear", "--kind", "canvas", "--dry-run", "--json"}).data().value("removed").toInt() > 0); // a dry run takes no lock
         engine.release();
+        QVERIFY(fugue({"cache", "clear", "--kind", "canvas", "--json"}).data().value("removed").toInt() > 0);
+    }
+
+    // Two sweeps at once: the second says a sweep is going, not that a run is (a sweep holds the engine lock as it goes).
+    void cacheClearCanvasSaysWhenASweepIsGoing() {
+        const QString gone = newCanvas("#20aa20");
+        QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
+        makeOld(3 * 86400);
+        const QStringList all = pictures();
+        QLockFile sweeping(store() + "/sweep.lock"); // the first sweep: the store's own lock, and the engine lock as the command takes it
+        sweeping.setStaleLockTime(0);
+        QVERIFY(sweeping.tryLock(0));
+        fugue::Lock engine(path("home/.local/state/fugue/engine.lock"));
+        QVERIFY(engine.tryAcquire());
+        for (const bool engineHeld : {true, false}) {
+            if (!engineHeld)
+                engine.release();
+            const Outcome busy = fugue({"cache", "clear", "--kind", "canvas", "--json"});
+            QVERIFY2(busy.exitCode == 0, busy.out + busy.err);
+            QCOMPARE(busy.json().value("warnings").toArray().at(0).toObject().value("code").toString(), QString("cache_busy"));
+            QVERIFY2(busy.out.contains("a sweep is already going") && !busy.out.contains("a run is going"), busy.out);
+            QCOMPARE(pictures(), all);
+        }
+        sweeping.unlock();
         QVERIFY(fugue({"cache", "clear", "--kind", "canvas", "--json"}).data().value("removed").toInt() > 0);
     }
 
