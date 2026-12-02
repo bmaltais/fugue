@@ -106,6 +106,8 @@ private slots:
         QCOMPARE(view.revisionA(), m_head); // against the head
         QCOMPARE(view.pictureSource(), view.sourceB());
         QVERIFY(view.hasParent());
+        QVERIFY(view.sourceDifference().isEmpty()); // |A - B| is made only for a view that compares
+        view.setDifferenceWanted(true);
         QVERIFY(view.sourceDifference().isValid() && !view.sourceDifference().isEmpty());
         view.show(m_head);
         QCOMPARE(view.pictureSource(), view.sourceB());

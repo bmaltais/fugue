@@ -206,14 +206,26 @@ private slots:
         CanvasViewModel model;
         MaskLayer layer;
         open(model, layer);
+        // The row's mask thumbnail is named by the mask's pixels: a new picture when they change, the same one when they come back.
+        const auto maskThumbnail = [&model] {
+            for (const QVariant &row : model.layers())
+                if (row.toMap().value("position").toInt() == 1)
+                    return row.toMap().value("maskThumbnail").toUrl();
+            return QUrl();
+        };
         QVERIFY(model.addMask(1));
+        const QUrl white = maskThumbnail();
+        QVERIFY(QFile::exists(white.toLocalFile()));
         QVERIFY(model.invertMask());
         QCOMPARE(revisionCount(), 3);
         QCOMPARE(layer.valueAt(5, 5), 0);
         QVERIFY(top().maskTiles.empty()); // all black: no tiles
         QCOMPARE(store().revision(m_canvas, model.head())->producer, QString("canvas-view:mask-invert"));
+        QVERIFY(maskThumbnail() != white);
+        QVERIFY(QFile::exists(maskThumbnail().toLocalFile()));
         QVERIFY(model.fillMask());
         QCOMPARE(revisionCount(), 4);
+        QCOMPARE(maskThumbnail(), white);
         QVERIFY(model.clearMask());
         QCOMPARE(revisionCount(), 5);
         QVERIFY(!model.clearMask()); // nothing changes: nothing written

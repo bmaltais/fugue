@@ -3,6 +3,7 @@
 // to, undo and redo along the head's parents, solo as a view-only state, and nothing editable off the head.
 // No window: CanvasViewModel on a store of the test's own.
 
+#include <QDir>
 #include <QFile>
 #include <QQuickStyle>
 #include <QTemporaryDir>
@@ -246,6 +247,28 @@ private slots:
         QVERIFY(model.toggleLocked(at({1})));      // all locked: unlocks
         QVERIFY(!model.layers().at(1).toMap().value("locked").toBool());
         QVERIFY(model.removeLayers(at({1})));
+    }
+
+    // A layer shown or hidden changes no pixel of any layer: the thumbnails stay the files they were, and the view read again
+    // (the store's watcher does it after every edit) decodes no tile; the slow toggle of 2026-12-02 decoded the canvas seven times.
+    void showingALayerReadsNoPixelsAgain() {
+        CanvasViewModel model;
+        open(model);
+        const QVariantList before = model.layers();
+        QVERIFY(model.setVisible(at({2}), false));
+        const QVariantList after = model.layers();
+        QCOMPARE(after.size(), before.size());
+        for (qsizetype i = 0; i < after.size(); ++i) {
+            QVERIFY(!after.at(i).toMap().value("thumbnail").toUrl().isEmpty());
+            QCOMPARE(after.at(i).toMap().value("thumbnail"), before.at(i).toMap().value("thumbnail"));
+            QCOMPARE(after.at(i).toMap().value("maskThumbnail"), before.at(i).toMap().value("maskThumbnail"));
+        }
+        const QUrl picture = model.pictureSource();
+        QVERIFY(QDir(m_dir.filePath("store/blobs")).removeRecursively()); // no tile can be read now
+        model.reload();
+        QCOMPARE(model.error(), QString());
+        QCOMPARE(model.pictureSource(), picture);
+        QCOMPARE(model.layers().size(), before.size());
     }
 
     void aGenerateReadsOneNamedPaintLayerAsAViewStateNotARevision() {

@@ -12,6 +12,7 @@
 // or empty), capitalized (docs/ui-ergonomics.md D3). Candidates come first, then the history from
 // the head back. Selecting a revision compares it (B) with its parent (A); compare(a, b) picks both.
 
+#include <QCache>
 #include <QObject>
 #include <QSize>
 #include <QString>
@@ -37,7 +38,10 @@ class CanvasHistory : public QObject {
     Q_PROPERTY(QString revisionB READ revisionB NOTIFY compareChanged)
     Q_PROPERTY(QUrl sourceA READ sourceA NOTIFY compareChanged)
     Q_PROPERTY(QUrl sourceB READ sourceB NOTIFY compareChanged)
-    Q_PROPERTY(QUrl sourceDifference READ sourceDifference NOTIFY compareChanged)
+    // |A - B| as a picture, made only while `differenceWanted` (the view is comparing): a picture to decode, subtract and
+    // encode is too slow to make for every revision shown (a layer shown or hidden made two, about 0.65 s).
+    Q_PROPERTY(QUrl sourceDifference READ sourceDifference NOTIFY differenceChanged)
+    Q_PROPERTY(bool differenceWanted READ differenceWanted WRITE setDifferenceWanted NOTIFY differenceChanged)
     Q_PROPERTY(QSize sizeA READ sizeA NOTIFY compareChanged)
     Q_PROPERTY(QSize sizeB READ sizeB NOTIFY compareChanged)
     // What differs between A and B, one line each (layers, tiles, the rectangle, a size change).
@@ -67,6 +71,8 @@ public:
     QUrl sourceA() const { return m_sourceA; }
     QUrl sourceB() const { return m_sourceB; }
     QUrl sourceDifference() const { return m_difference; }
+    bool differenceWanted() const { return m_differenceWanted; }
+    void setDifferenceWanted(bool wanted);
     QSize sizeA() const { return m_sizeA; }
     QSize sizeB() const { return m_sizeB; }
     QStringList summary() const { return m_summary; }
@@ -112,6 +118,7 @@ signals:
     void canvasChanged();
     void revisionsChanged();
     void compareChanged();
+    void differenceChanged();
     void errorChanged();
     void noticeChanged();
 
@@ -121,8 +128,14 @@ protected:
     canvas::CanvasStore store() const;
     void fail(const Errors &errors);
     void clearCompare();
-    // The picture of a revision as a PNG file in the history's own folder (made once); false when it cannot be.
+    // The picture of a revision as a PNG file in the history's own folder (the latest few kept, one dropped made again); false when it cannot be.
     bool picture(const QString &revision, QUrl *url, QSize *size);
+    QString picturePath(const QString &revision) const;
+    // A revision as a document, and one stored tile, read through the decoded tiles kept here (`m_tiles`).
+    Result<mask::PaintDocument> loadDocument(const QString &revision);
+    Result<mask::MaskPaint> tilePixels(const canvas::CanvasStore &store, const QString &hash, int width, int height, int channels);
+    // Makes (once per pair) or clears `sourceDifference` for A and B as they are; true when it changed.
+    bool updateDifference();
 
     QString m_root;
     QString m_canvas;
@@ -132,10 +145,16 @@ protected:
     QString m_a, m_b;
     QUrl m_sourceA, m_sourceB, m_difference;
     QSize m_sizeA, m_sizeB;
+    bool m_differenceWanted = false;
     QStringList m_summary;
     QString m_error;
     QString m_notice;
     QTemporaryDir m_folder;
+    // Decoded tiles by hash, the latest used kept (cost in KiB, 256 MiB in all). A tile is named by its pixels, so it is right
+    // for every revision: a layer shown, hidden, moved or renamed composites the same tiles again without decoding them
+    // (decoding was 0.17 s of a 0.25 s toggle on a 1080 × 993 canvas of four layers).
+    QCache<QString, mask::MaskPaint> m_tiles{256 * 1024};
+    QStringList m_pictures; // the revisions with a picture in the folder, the latest used last
 };
 
 } // namespace fugue

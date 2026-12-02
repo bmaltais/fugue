@@ -18,6 +18,7 @@
 #include <cstring>
 
 #include "canvas/picture_import.h"
+#include "engine/canonical.h"
 #include "engine/canvas_copy.h"
 #include "workflow/image_inputs.h"
 #include "canvas/region_pick.h"
@@ -645,54 +646,76 @@ const canvas::LayerRecord *CanvasViewModel::layerAt(const canvas::LayerPath &pat
     return found;
 }
 
-QString CanvasViewModel::thumbnailPath(const QString &revision, int id, bool ofMask) const {
-    return m_folder.filePath(QStringLiteral("t-%1-%2%3.png").arg(hexOf(revision)).arg(id).arg(ofMask ? "m" : ""));
+// A thumbnail is named by what its pixels are made of, not by the revision: an edit that changes no pixel of a layer (showing,
+// opacity, blend, a name, a lock) finds every thumbnail made and decodes nothing. A paint layer's are its tiles, a mask's its
+// mask tiles; a group's composite is its whole record but the words (its children and its own look are kept to be safe).
+QString CanvasViewModel::thumbnailPath(const canvas::LayerRecord &layer, bool ofMask) const {
+    canvas::LayerRecord own;
+    if (ofMask) {
+        own.kind = mask::LayerKind::Mask;
+        own.tiles = layer.maskTiles;
+    } else if (layer.group) {
+        own = layer;
+        own.name.clear();
+        own.locked = false;
+        own.producer.clear();
+        own.created.clear();
+    } else {
+        own.kind = layer.kind;
+        own.tiles = layer.tiles;
+    }
+    canvas::Tree tree;
+    tree.width = m_tree.width;
+    tree.height = m_tree.height;
+    tree.layers = {own};
+    return m_folder.filePath(QStringLiteral("t-%1.png").arg(hexOf(canonicalHash(canvas::treeToJson(tree)))));
 }
 
-// The thumbnails of a revision, made once (a revision never changes): the top level's from the document (a group is its composite),
-// the layers inside a group from their own tiles (a group inside a group has none: the row draws a folder).
+// The thumbnails of a revision, each made once: the top level's from the document (a group is its composite), the layers
+// inside a group from their own tiles (a group inside a group has none: the row draws a folder). The document is read only
+// when one is missing.
 void CanvasViewModel::writeThumbnails(const canvas::CanvasStore &s, const QString &revision) {
     const int count = m_outline.topCount();
     bool missing = false;
     for (int i = 0; i < count && !missing; ++i) {
         const canvas::LayerRecord &layer = m_tree.layers[size_t(i)];
-        missing = (layer.kind != mask::LayerKind::Picture && !QFile::exists(thumbnailPath(revision, i, false))) || (layer.hasMask && !QFile::exists(thumbnailPath(revision, i, true)));
+        missing = (layer.kind != mask::LayerKind::Picture && !QFile::exists(thumbnailPath(layer, false))) || (layer.hasMask && !QFile::exists(thumbnailPath(layer, true)));
     }
     if (missing) {
-        const Result<mask::PaintDocument> document = s.load(canvasId(), revision);
+        const Result<mask::PaintDocument> document = loadDocument(revision);
         if (document)
-            for (int i = 0; i < document->layerCount(); ++i) {
+            for (int i = 0; i < document->layerCount() && i < count; ++i) {
                 const mask::LayerInfo info = document->layer(i);
+                const canvas::LayerRecord &layer = m_tree.layers[size_t(i)];
                 if (const mask::MaskPaint *pixels = info.kind != mask::LayerKind::Picture ? document->pixels(info.id) : nullptr)
-                    writeThumbnail(*pixels, thumbnailPath(revision, i, false));
+                    writeThumbnail(*pixels, thumbnailPath(layer, false));
                 if (const mask::MaskPaint *maskPixels = document->maskPixels(info.id))
-                    writeThumbnail(*maskPixels, thumbnailPath(revision, i, true));
+                    writeThumbnail(*maskPixels, thumbnailPath(layer, true));
             }
     }
     const int width = m_tree.width, height = m_tree.height;
     const auto assemble = [&](const canvas::TileMap &tiles, int channels) {
         return canvas::assembleLayer(width, height, channels, tiles, [&](const canvas::TileKey &key, const QString &hash) {
             const mask::IRect rect = canvas::tileRect(key, width, height);
-            return s.tilePixels(hash, rect.width, rect.height, channels);
+            return tilePixels(s, hash, rect.width, rect.height, channels);
         });
     };
     for (const canvas::OutlineRow &row : m_outline.allRows()) {
         const canvas::LayerRecord *layer = row.id >= count ? layerAt(row.path) : nullptr;
         if (!layer)
             continue;
-        if (!layer->group && layer->kind != mask::LayerKind::Picture && !QFile::exists(thumbnailPath(revision, row.id, false)))
+        if (!layer->group && layer->kind != mask::LayerKind::Picture && !QFile::exists(thumbnailPath(*layer, false)))
             if (const Result<mask::MaskPaint> pixels = assemble(layer->tiles, layer->channels()))
-                writeThumbnail(pixels.value(), thumbnailPath(revision, row.id, false));
-        if (layer->hasMask && !QFile::exists(thumbnailPath(revision, row.id, true)))
+                writeThumbnail(pixels.value(), thumbnailPath(*layer, false));
+        if (layer->hasMask && !QFile::exists(thumbnailPath(*layer, true)))
             if (const Result<mask::MaskPaint> pixels = assemble(layer->maskTiles, 1))
-                writeThumbnail(pixels.value(), thumbnailPath(revision, row.id, true));
+                writeThumbnail(pixels.value(), thumbnailPath(*layer, true));
     }
 }
 
 // The rows the list shows, top first: the open groups' children right under them.
 void CanvasViewModel::buildRows() {
     m_layers.clear();
-    const QString shown = revisionB();
     std::vector<int> fitted = m_outline.fitSelection(std::vector<int>(m_selected.cbegin(), m_selected.cend()));
     m_selected = QList<int>(fitted.cbegin(), fitted.cend());
     for (const canvas::OutlineRow &row : m_outline.rows()) {
@@ -703,7 +726,7 @@ void CanvasViewModel::buildRows() {
         bool known = true;
         const mask::Blend blend = mask::blendOfOp(layer.compositeOp, &known);
         const QString kind = layer.group ? QStringLiteral("group") : layer.kind == mask::LayerKind::Mask ? QStringLiteral("mask") : layer.kind == mask::LayerKind::Picture ? QStringLiteral("picture") : QStringLiteral("paint");
-        const QString thumb = thumbnailPath(shown, row.id, false), maskThumb = thumbnailPath(shown, row.id, true);
+        const QString thumb = thumbnailPath(layer, false), maskThumb = thumbnailPath(layer, true);
         m_layers.append(QVariantMap{{"position", row.id},
                                     {"name", layer.name},
                                     {"kind", kind},

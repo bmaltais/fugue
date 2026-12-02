@@ -332,7 +332,7 @@ private:
     static QList<canvas::LayerPath> topPaths(const QList<int> &positions);
     QList<canvas::LayerPath> selectedPaths() const;
     const canvas::LayerRecord *layerAt(const canvas::LayerPath &path) const;
-    QString thumbnailPath(const QString &revision, int id, bool ofMask) const;
+    QString thumbnailPath(const canvas::LayerRecord &layer, bool ofMask) const;
     void writeThumbnails(const canvas::CanvasStore &store, const QString &revision);
     void buildRows();
     // Says why a layer inside a group cannot be taken here yet, when `position` is one.
