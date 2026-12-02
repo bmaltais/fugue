@@ -1249,10 +1249,6 @@
     "one": "%n result",
     "other": "%n results"
   },
-  "%n runs": {
-    "one": "%n run",
-    "other": "%n runs"
-  },
   "1 GB": "1 GB",
   "10 GB": "10 GB",
   "2 GB": "2 GB",
