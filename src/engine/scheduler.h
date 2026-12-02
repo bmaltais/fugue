@@ -148,10 +148,12 @@ struct RunOptions {
     // one fails with consent_needed before anything is sent (8.2, #404).
     QSet<QString> remoteAllowed;
     // The provider instances whose monthly budget (`monthly_budget_usd`, engine/spend_ledger.h, #403 part 4) the person said this run may go
-    // past: a node that would take a service over its budget, or that cannot be priced while a budget is set, is refused at the node with
-    // `budget_exceeded` or `budget_unpriced` before anything is sent unless its instance is here. `fugue run --over-budget <instance>` and the
-    // window's "Run anyway" fill it, for that run alone.
+    // past (`overBudget`), and those it may send a node nobody can price to (`unpricedBudget`): a node that would take a service over its budget
+    // ends in `budget_exceeded`, and one that cannot be priced while a budget is set in `budget_unpriced`, before anything is sent, unless its
+    // instance is in the set for that kind. Two sets, because a yes is for what was asked. `fugue run --over-budget <instance>` fills both and the
+    // window's "Run anyway" the kinds its question named, for that run alone.
     QSet<QString> overBudget;
+    QSet<QString> unpricedBudget;
     // The spend ledger's file (engine/spend_ledger.h); empty: the state folder's own. Tests.
     QString spendPath;
     // For a run in the lane of one provider instance (engine/run_lane.h, spec 9.8): the instance's name. The run holds no lock of the local

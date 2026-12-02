@@ -78,6 +78,8 @@ constexpr const char *kOther = "Other module";
 
 // The monthly budget of the paid module, in dollars, for the Rig being made; none below zero (#403 part 4).
 double g_budget = -1;
+// Where the paid module is, when the Rig makes it a service off this machine (a run then asks the person's consent before it sends data there).
+QString g_address;
 
 QList<ProviderInstance> instances() {
     QList<ProviderInstance> list;
@@ -87,6 +89,8 @@ QList<ProviderInstance> instances() {
         instance.type = QStringLiteral("fake"); // a module that runs here: it is paid when its describe states a price
         if (g_budget >= 0 && instance.name == QLatin1String(kPaid))
             instance.settings.insert("monthly_budget_usd", g_budget);
+        if (!g_address.isEmpty() && instance.name == QLatin1String(kPaid))
+            instance.address = g_address;
         list.append(instance);
     }
     return list;
@@ -206,8 +210,9 @@ struct Rig {
     std::unique_ptr<AppShelf> shelf;
     std::unique_ptr<AppView> appView;
 
-    explicit Rig(const QByteArray &document, const QString &theme = {}, double budget = -1) : app(load(document), {}, Look{theme, 12}) {
+    explicit Rig(const QByteArray &document, const QString &theme = {}, double budget = -1, const QString &address = {}) : app(load(document), {}, Look{theme, 12}) {
         g_budget = budget;
+        g_address = address;
         addManyType(app.registry);
         RunSetup setup;
         setup.addNodeTypes = [](Registry &registry) {
@@ -266,6 +271,7 @@ struct Rig {
     }
     ~Rig() {
         g_budget = -1;
+        g_address.clear();
         delete checks;
         qDeleteAll(app.engine.rootObjects());
         app.appView = nullptr;
@@ -283,6 +289,14 @@ struct Rig {
         const NanoUsd nano = NanoUsd(std::llround(usd * double(kNanoPerUsd)));
         const QString token = l.reserve(kPaid, nano, std::nullopt, false)->token;
         l.settle(token, nano, false);
+    }
+    // Ends every run of the window: each Cancel ends one (the one going, then those waiting), and the run thread answers meanwhile.
+    void cancelAll() {
+        for (int i = 0; i < 6 && runs->busy(); ++i) {
+            runs->cancel();
+            QTest::qWait(30);
+        }
+        QTRY_VERIFY(!runs->busy());
     }
     bool toolbarWarns() const {
         QQuickItem *readout = itemNamed("runCostReadout");
@@ -718,6 +732,129 @@ private slots:
         QVERIFY(free.runs->budgetQuestion().isEmpty());
         free.runs->cancel();
         QTRY_VERIFY(!free.runs->busy());
+    }
+
+    // The runs of one click of Run (a batch of three) are alike, so one question covers them and it says what they cost together; one run alone fits
+    // the month, three do not. They were each looked at alone before: nothing was asked, and the later two failed at their node. The yes starts all
+    // three, the no ends all three.
+    void aBatchAsksOnceForAllItsRuns() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.10); // one run is 40% of it, three are 120%
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · 40% of budget"), 8000);
+        r.runs->setBatch(3);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        const QString words = r.runs->budgetQuestion().value("services").toList().first().toMap().value("text").toString();
+        QVERIFY2(words.contains("the 3 runs of this batch cost $0.12 together") && words.contains("$0.10"), qPrintable(words));
+        QCOMPARE(r.jobsSent(), 0);
+        QTRY_COMPARE(r.service->askedRuns(), 3); // the other two have joined it
+        r.runs->answerBudget(false); // no: all three end, and there is no second question
+        QTRY_VERIFY(!r.runs->busy());
+        QVERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.jobsSent(), 0);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QTRY_COMPARE(r.service->askedRuns(), 3);
+        r.runs->answerBudget(true); // yes: all three go (one job at a time on the service)
+        QTRY_COMPARE(r.jobsSent(), 1);
+        QVERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.runs->count(), 3);
+        r.cancelAll();
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Two clicks of Run are two questions: a yes to the first lets that run go, and the second, which may cost far more, asks for itself. (It joined the
+    // first's question when it named the same services, and one "Run anyway" started both.)
+    void runsOfSeparateClicksDoNotShareAQuestion() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);
+        r.runs->start(false);
+        r.runs->start(false);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        r.runs->answerBudget(true);
+        QTRY_COMPARE(r.jobsSent(), 1); // the first goes
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty()); // and the second asks
+        QCOMPARE(r.jobsSent(), 1);
+        r.runs->answerBudget(false);
+        r.cancelAll();
+    }
+
+    // A yes is for the question as it was shown: when a run of the batch joins and the month has moved so that it asks about more, the question is a new
+    // revision, and a yes to the old one starts nothing and asks again as it is now.
+    void aYesToAQuestionThatWidenedStartsNothingAndAsksAgain() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03);
+        QVERIFY(r.app.open());
+        QSignalSpy asked(r.service.get(), &RunService::budgetQuestionNeeded);
+        RunRequest request;
+        request.document = r.app.model.document();
+        request.batch = QStringLiteral("one click");
+        request.batchRuns = 2;
+        const QString first = r.service->start(request);
+        QTRY_COMPARE(asked.size(), 1);
+        const int shown = asked.first().at(2).toInt();
+        r.spendBefore(0.01); // the month moved
+        const QString second = r.service->start(request);
+        QTRY_COMPARE(asked.size(), 2); // it joined, and widened the question
+        QVERIFY(asked.last().at(2).toInt() > shown);
+        QCOMPARE(asked.last().at(0).toString(), first); // the first run is still its lead
+        r.service->answerBudget(first, true, shown); // the person answered what they saw
+        QTRY_COMPARE(asked.size(), 3); // asked again as it is now
+        QCOMPARE(r.jobsSent(), 0);
+        r.service->answerBudget(first, true, asked.last().at(2).toInt());
+        QTRY_COMPARE(r.jobsSent(), 1);
+        r.service->cancel(first);
+        r.service->cancel(second);
+        QTRY_COMPARE(r.jobsSent(), 1);
+    }
+
+    // The budget is the first question: a run past it asks that before the consent for a service off this machine (and so before anything is looked
+    // up, planned for download or sent). The consent came first, then the models, and the budget last, after the files had gone.
+    void theBudgetIsAskedBeforeTheConsentAndNothingIsSentMeanwhile() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03, "https://paid.example.com/v1");
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);
+        r.runs->start(false);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QVERIFY(r.runs->remoteQuestion().isEmpty());
+        r.runs->answerBudget(true);
+        QTRY_VERIFY(!r.runs->remoteQuestion().isEmpty()); // now the consent, for what the yes let through
+        QVERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.jobsSent(), 0);
+        r.runs->answerRemote(true);
+        QTRY_COMPARE(r.jobsSent(), 1);
+        QVERIFY(r.runs->budgetQuestion().isEmpty()); // no second budget question after the consent
+        r.runs->cancel();
+        QTRY_VERIFY(!r.runs->busy());
+    }
+
+    // A ledger that does not read keeps no month: no question is asked about a budget nobody can keep, and the run ends with the reason, naming the file.
+    void aLedgerThatDoesNotReadEndsTheRunWithTheReason() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.10);
+        QFile ledger(r.app.dir.path() + "/spend.json");
+        QVERIFY(ledger.open(QIODevice::WriteOnly) && ledger.write("{not json") > 0);
+        ledger.close();
+        QVERIFY(r.app.open());
+        QSignalSpy events(r.service.get(), &RunService::event);
+        r.runs->start(false);
+        QString code, message;
+        QTRY_VERIFY2_WITH_TIMEOUT(([&] {
+            for (const QList<QVariant> &event : events) {
+                const QJsonObject object = event.at(1).toJsonObject();
+                if (object.value("event").toString() == QLatin1String("run.done") && object.value("status").toString() == QLatin1String("failed")) {
+                    code = object.value("errors").toArray().at(0).toObject().value("code").toString();
+                    message = object.value("errors").toArray().at(0).toObject().value("message").toString();
+                    return true;
+                }
+            }
+            return false;
+        })(), "the run did not end", 8000);
+        QCOMPARE(code, QString("invalid_json"));
+        QVERIFY2(message.contains("spend.json") && message.contains(kPaid), qPrintable(message));
+        for (const QList<QVariant> &event : events) // refused before it was queued: no run folder, no worker made for it (the node refused it, after both, before)
+            QVERIFY2(event.at(1).toJsonObject().value("event").toString() != QLatin1String("run.queued"), "the run was queued");
+        QVERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.jobsSent(), 0);
     }
 
     // Right to left the Run on list and Get ready mirror: the service's name at the start edge (the right), its figure after it (to the left).

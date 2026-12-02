@@ -593,16 +593,17 @@ QString budgetText(NanoUsd nano) {
     return nano % kNanoPerUsd == 0 ? QString::number(dollars) : QStringLiteral("%1.%2").arg(dollars).arg(cents);
 }
 
-// What a paid service has cost this month, and what is held by runs going, as the row under the budget says it.
+// What a paid service has cost this month, and what is held by runs going, as the row under the budget says it ("$1.20 of $5.00 spent in December"):
+// the figures as the run's own check says them (roughAmount: up for what is spent, down for a budget), not to the ninth decimal.
 QString spendLine(const Spend &spend, const std::optional<NanoUsd> &budget) {
     const QDate month = QDate::fromString(spend.month + QStringLiteral("-01"), Qt::ISODate);
     const QString name = month.isValid() ? QLocale().monthName(month.month(), QLocale::LongFormat) : spend.month;
-    QString line = budget ? QCoreApplication::translate("fugue::SettingsModel", "$%1 of $%2 spent in %3").arg(budgetText(spend.spent), budgetText(*budget), name)
-                          : QCoreApplication::translate("fugue::SettingsModel", "$%1 spent in %2").arg(budgetText(spend.spent), name);
+    QString line = budget ? QCoreApplication::translate("fugue::SettingsModel", "%1 of %2 spent in %3").arg(roughAmount(spend.spent, true), roughAmount(*budget, false), name)
+                          : QCoreApplication::translate("fugue::SettingsModel", "%1 spent in %2").arg(roughAmount(spend.spent, true), name);
     if (spend.reserved > 0)
-        line += QStringLiteral(". ") + QCoreApplication::translate("fugue::SettingsModel", "$%1 is held by runs going").arg(budgetText(spend.reserved));
+        line += QStringLiteral(". ") + QCoreApplication::translate("fugue::SettingsModel", "%1 is held by runs going").arg(roughAmount(spend.reserved, true));
     if (spend.unknown > 0)
-        line += QStringLiteral(". ") + QCoreApplication::translate("fugue::SettingsModel", "%n jobs of unknown cost are counted at their estimate", nullptr, spend.unknown);
+        line += QStringLiteral(". ") + QCoreApplication::translate("fugue::SettingsModel", "%n jobs of unknown cost, counted at their estimate where there was one", nullptr, spend.unknown);
     return line;
 }
 
@@ -698,7 +699,7 @@ QVariantList SettingsModel::providers() const {
                                 {"paid", mayBillPerJob(instance)}, // bills per job: it can have a monthly budget (#403)
                                 {"budget", monthlyBudget(instance) ? budgetText(*monthlyBudget(instance)) : QString()},
                                 {"spendLine", mayBillPerJob(instance) ? spendLine(ledger.spend(instance.name), monthlyBudget(instance)) : QString()},
-                                {"spendProblem", mayBillPerJob(instance) ? ledger.problem() : QString()},
+                                {"spendProblem", !mayBillPerJob(instance) ? QString() : !monthlyBudgetProblem(instance).isEmpty() ? monthlyBudgetProblem(instance) : ledger.problem()},
                                 {"fields", fields}});
     }
     return list;

@@ -62,6 +62,24 @@ struct Validation {
 // that file's folder's (file_roots.h inputFilePath).
 Validation validateDocument(const Document &document, Context &context, const QString &workflow);
 
+// A monthly budget (#403 part 4, engine/budget_check.h) against a run: the figures of every service of `estimate` that has one, the refusals
+// they make unless `leave` covers them (budget_exceeded, budget_unpriced; a ledger that does not read: before a run folder is made), and a warning
+// (budget_near, severity warning) for a service the run takes to kBudgetWarnPercent of its month.
+struct BudgetVerdict {
+    QList<BudgetFigure> figures;
+    Errors refused;
+    Errors warnings;
+    // `figures` as `run --json` says them ({"budget": [...]}), empty when none.
+    QJsonArray toJson() const;
+};
+// The monthly budget a run is held to: asked of remoteConsentProblems through FetchMissing::budget, which decides it as soon as the estimate is
+// made, before the consent and before any model is downloaded or any file sent to a host (a run refused for its budget has moved nothing).
+struct BudgetCheck {
+    BudgetLeave leave;
+    BudgetWay way = BudgetWay::Settings;
+    BudgetVerdict verdict; // out: what the check found, empty while it was not made (no service with a budget on the run)
+};
+
 // Download on run for the CLI (spec 8.3, 13.1): `--fetch-missing` and what a test replaces.
 struct FetchMissing {
     bool offered = false;      // the command takes --fetch-missing (`fugue run`): the refusal names it
@@ -87,6 +105,9 @@ struct FetchMissing {
     // service off this computer and no node placed elsewhere), from one made for it, asking only the enabled instances that could bill (mayBillPerJob: a provider
     // module that runs here and states a price; never an ssh host), when the caller asks for the figure. Left alone when neither (nothing to pay).
     CostEstimate *cost = nullptr;
+    // The monthly budget to hold the run to (#403 part 4): made right after the estimate, which is then made for it, and its refusals returned
+    // before anything else is looked at. Null: no budget is checked here.
+    BudgetCheck *budget = nullptr;
 };
 
 // What a run does about the models its hosts lack: one `model_missing` error that lists them (name, size, where each comes from, the host that
@@ -113,21 +134,11 @@ QList<ProviderInstance> registeredInstances(const Registry &registry);
 // a model it needs, is refused with an error naming the node, the target and why (run_targets.h preRunRefusals), as the window's run is.
 // A node whose host lacks a model is not refused when Fugue can say where the model comes from: after the consent, `fugue run` lists the models
 // (hostDownloadProblems) and refuses, naming `--fetch-missing`, or with `--fetch-missing` has each host fetch its files and goes on.
+// The monthly budget (`fetchMissing.budget`) is decided first of all, right after the estimate: before the consent, and before any download or upload.
 Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow,
                              const FetchMissing &fetchMissing = {});
 
-// A monthly budget (#403 part 4, engine/budget_check.h) against a run: the figures of every service of `estimate` that has one, the refusals
-// they make unless the instance is in `overBudget` (budget_exceeded, budget_unpriced: before a run folder is made), and a warning
-// (budget_near, severity warning) for a service the run takes to kBudgetWarnPercent of its month. `estimate` is the one remoteConsentProblems made
-// (FetchMissing::cost), which `fugue run` asks for whenever a budget is set.
-struct BudgetVerdict {
-    QList<BudgetFigure> figures;
-    Errors refused;
-    Errors warnings;
-    // `figures` as `run --json` says them ({"budget": [...]}), empty when none.
-    QJsonArray toJson() const;
-};
-BudgetVerdict budgetVerdict(const CostEstimate &estimate, const Context &context, const QStringList &overBudget);
+BudgetVerdict budgetVerdict(const CostEstimate &estimate, const Context &context, const BudgetLeave &leave, BudgetWay way);
 // Whether an enabled instance that may bill has `monthly_budget_usd`: the cost estimate is then made for the budget's sake.
 bool anyBudget(const QList<ProviderInstance> &instances);
 // `--over-budget` names, each checked to be a provider instance (`unknown_provider` otherwise).

@@ -181,6 +181,20 @@ std::optional<NanoUsd> monthlyBudget(const ProviderInstance &instance) {
     return std::nullopt;
 }
 
+QString monthlyBudgetProblem(const ProviderInstance &instance) {
+    const QJsonValue value = instance.settings.value(QLatin1String("monthly_budget_usd"));
+    if (value.isUndefined() || value.isNull() || monthlyBudget(instance))
+        return {};
+    if (value.isString()) {
+        if (value.toString().trimmed().isEmpty())
+            return {}; // empty is none
+        return QStringLiteral("monthly_budget_usd of %1 is \"%2\": it must be %3, so the service has no monthly budget.")
+            .arg(instance.name, value.toString(), QStringLiteral("a sum of money in dollars, such as 5 or 5.50"));
+    }
+    return QStringLiteral("monthly_budget_usd of %1 is not a sum of money in dollars between 0 and %2, so the service has no monthly budget.")
+        .arg(instance.name).arg(int(kMostBudgetUsd));
+}
+
 QString SpendLedger::defaultPath() { return stateDir() + QStringLiteral("/spend.json"); }
 
 SpendLedger::SpendLedger(QString path, Clock clock, Alive alive)
@@ -245,7 +259,7 @@ Result<SpendLedger::Reserved> SpendLedger::reserve(const QString &instance, Nano
     return reserved;
 }
 
-Result<bool> SpendLedger::settle(const QString &token, NanoUsd spent, bool unknown) {
+Result<bool> SpendLedger::settle(const QString &token, NanoUsd spent, int unknown) {
     bool found = false;
     const Errors failed = transact(m_path, m_clock, m_alive, [&](QJsonObject &instances, const QString &) {
         for (const QString &name : instances.keys()) {
@@ -256,8 +270,8 @@ Result<bool> SpendLedger::settle(const QString &token, NanoUsd spent, bool unkno
             reservations.remove(token);
             record.insert(QStringLiteral("reservations"), reservations);
             record.insert(QStringLiteral("spent"), QString::number(added(nanoOf(record.value(QLatin1String("spent"))), std::max<NanoUsd>(0, spent))));
-            if (unknown)
-                record.insert(QStringLiteral("unknown"), record.value(QLatin1String("unknown")).toInt() + 1);
+            if (unknown > 0)
+                record.insert(QStringLiteral("unknown"), record.value(QLatin1String("unknown")).toInt() + unknown);
             instances.insert(name, record);
             found = true;
             return;

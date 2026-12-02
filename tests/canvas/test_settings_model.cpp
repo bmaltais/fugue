@@ -22,6 +22,7 @@
 #include "engine/providers_file.h"
 #include "engine/registry.h"
 #include "engine/runpod.h"
+#include "engine/spend_ledger.h"
 #include "engine/ssh_session.h"
 #include "fugue_version.h"
 #include "nodes/builtin.h"
@@ -53,6 +54,10 @@ private slots:
         QDir(m_home.filePath("config")).removeRecursively();
         qputenv("XDG_CONFIG_HOME", m_home.filePath("config").toUtf8());
         QVERIFY(configDir().startsWith(m_home.path()));
+        // And a state folder: the month's spend ledger (#403 part 4) is kept there, and ctest's home would keep it for the next run.
+        QDir(m_home.filePath("state")).removeRecursively();
+        qputenv("XDG_STATE_HOME", m_home.filePath("state").toUtf8());
+        QVERIFY(stateDir().startsWith(m_home.path()));
     }
 
     // #379: Settings > Folders' "Download models into" is the banner's old choice with the same key.
@@ -375,6 +380,31 @@ private slots:
         QCOMPARE(first.value("saved").toBool(), false);
         QCOMPARE(model.providersProblem(), QString());
         QVERIFY(!QFile::exists(providersFile())); // only a change writes it
+    }
+
+    // #403 part 4: the line under a paid service's budget says the month's figures as a run's own check does ($0.0263, never nine decimals), and what it
+    // counts truthfully: a job of unknown cost is counted at its estimate where it had one (a job sent with no price held none).
+    void theSpendLineIsRoundedAndSaysWhatUnknownJobsAreCountedAt() {
+        SettingsModel model;
+        QCOMPARE(model.addPreset("fal"), QString());
+        const int fal = model.providers().size() - 1;
+        SpendLedger ledger;
+        const QString token = ledger.reserve("fal.ai", 26214400, std::nullopt, false)->token; // $0.0262144
+        ledger.settle(token, 26214400, 2);
+        QString line = model.providers().at(fal).toMap().value("spendLine").toString();
+        QVERIFY2(line.startsWith("$0.0263 spent in ") && !line.contains("0.0262144"), qPrintable(line));
+        QVERIFY2(line.contains("2 jobs of unknown cost, counted at their estimate where there was one"), qPrintable(line));
+        QCOMPARE(model.setProviderField(fal, "monthly_budget_usd", "5"), QString());
+        line = model.providers().at(fal).toMap().value("spendLine").toString();
+        QVERIFY2(line.startsWith("$0.0263 of $5.00 spent in "), qPrintable(line));
+        // A budget the file holds that cannot be one is said, not shown as none.
+        QCOMPARE(loadProviderInstances(providersFile()).value().last().settings.value("monthly_budget_usd").toDouble(), 5.0);
+        QByteArray file = [&] { QFile f(providersFile()); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }();
+        file.replace("\"monthly_budget_usd\": 5", "\"monthly_budget_usd\": \"five\"");
+        writeFile(providersFile(), file);
+        SettingsModel again;
+        const QString problem = again.providers().at(fal).toMap().value("spendProblem").toString();
+        QVERIFY2(problem.contains("monthly_budget_usd") && problem.contains("five"), qPrintable(problem));
     }
 
     void anHttpProviderCanBeAddedWithItsSettings() {

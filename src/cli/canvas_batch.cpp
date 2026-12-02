@@ -81,20 +81,17 @@ void installStopHandlers() {
 bool stopRequested() { return g_stop.load(); }
 
 Result<RunFolder> startBoundRun(const Document &bound, const QString &workflow, Context &context, const QJsonObject &allowRemote,
-                                const CompileSettings &settings, const QStringList &alsoRead, const QStringList &overBudget) {
+                                const CompileSettings &settings, const QStringList &alsoRead, const QStringList &overBudget, BudgetWay way) {
     const Compilation compilation = compileDocument(bound, context.registry, settings);
     if (!compilation.ok())
         return compilation.errors();
-    CostEstimate estimate;
     FetchMissing fetchMissing;
+    BudgetCheck budget{BudgetLeave::both(overBudget), way, {}};
     if (anyBudget(registeredInstances(context.registry)))
-        fetchMissing.cost = &estimate; // a monthly budget is checked against it (#403 part 4)
+        fetchMissing.budget = &budget; // a monthly budget is decided first, with the estimate (#403 part 4)
     if (const Errors refused = remoteConsentProblems(*compilation, context, workflow, allowRemote, fetchMissing); !refused.isEmpty())
         return refused;
-    const BudgetVerdict budget = budgetVerdict(estimate, context, overBudget);
-    if (!budget.refused.isEmpty())
-        return budget.refused;
-    for (const Error &warning : budget.warnings)
+    for (const Error &warning : budget.verdict.warnings)
         context.log(warning.message);
     return startCompiledRun(compilation, bound.toJson(), workflow, false, context, allowRemote, alsoRead, {}, false, overBudget);
 }

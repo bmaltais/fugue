@@ -16,6 +16,7 @@
 
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
+#include "engine/budget_check.h"
 #include "engine/cost_estimate.h"
 #include "engine/file_roots.h"
 #include "engine/freeze.h"
@@ -208,13 +209,21 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
         if (m_remoteAsks.size() == 1)
             emit remoteQuestionChanged();
     });
-    connect(m_service, &RunService::budgetQuestionNeeded, this, [this](const QString &run, const QJsonArray &services) {
+    connect(m_service, &RunService::budgetQuestionNeeded, this, [this](const QString &run, const QJsonArray &services, int revision) {
+        // The same run asked again: the question it is in widened (a run joined and needs more), or the run thread refused a yes given to an
+        // older one.
         for (auto &ask : m_budgetAsks)
-            if (ask.run == run) { // the lead run of a question changed hands: its words stay
+            if (ask.run == run) {
                 ask.services = services;
+                ask.revision = revision;
+                if (&ask == &m_budgetAsks.first())
+                    emit budgetQuestionChanged();
                 return;
             }
-        m_budgetAsks.append({run, services});
+        // As for the consent's: a copy of a question already answered at this revision or a newer one is late, and its answer would do nothing.
+        if (const auto it = m_answeredBudget.constFind(run); it != m_answeredBudget.constEnd() && revision <= it.value())
+            return;
+        m_budgetAsks.append({run, services, revision});
         if (m_budgetAsks.size() == 1)
             emit budgetQuestionChanged();
     });
@@ -251,6 +260,7 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
         if (event.value("event").toString() != QLatin1String("run.done"))
             return;
         m_answeredRevision.remove(run);
+        m_answeredBudget.remove(run);
         const bool first = !m_remoteAsks.isEmpty() && m_remoteAsks.first().run == run;
         m_remoteAsks.removeIf([&](const auto &ask) { return ask.run == run; });
         if (first)
@@ -450,8 +460,10 @@ QString CanvasRuns::startRun(const QString &target, bool first, const QString &f
     // The last run's mark goes with the person's next start; the later runs of a batch, queued at once, are not "the next start".
     m_endedMark.remove(tab);
     QString firstId;
-    for (int i = 0; i < (once ? 1 : m_batch); ++i) { // a Continue is one run, whatever the batch
-        const QString id = startOne(tab, target, first, from, held, extra);
+    const int runs = once ? 1 : m_batch; // a Continue is one run, whatever the batch
+    const QString batch = runs > 1 ? newRunId() : QString(); // the runs of one click are alike: one question about the month's budget covers them
+    for (int i = 0; i < runs; ++i) {
+        const QString id = startOne(tab, target, first, from, held, extra, batch, runs);
         if (firstId.isEmpty())
             firstId = id;
     }
@@ -622,7 +634,7 @@ bool CanvasRuns::showResults(const QString &run, const QString &workflow) {
 }
 
 QString CanvasRuns::startOne(const QString &tab, const QString &target, bool first, const QString &from,
-                             const WidgetEdit::HeldSeeds &toHold, const QList<InputOverride> &extra) {
+                             const WidgetEdit::HeldSeeds &toHold, const QList<InputOverride> &extra, const QString &batch, int batchRuns) {
     RunRequest request;
     // Run from here: the run's copy has the seeds before the node as their shown results; the canvas's document stays as it is.
     QSet<QString> held;
@@ -638,6 +650,8 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     // one tab never go at once, whatever their lanes (the key of the tab: RunRequest::serial). Batch and Continue are runs of the tab.
     request.lanes = true;
     request.serial = tab;
+    request.batch = batch;
+    request.batchRuns = batchRuns;
     const QString id = m_service->start(request);
     // The seeds this run was sent: a Continue holds them (an Increment seed is no output and no `auto`), and the check after a
     // Continue uses its answers.
@@ -2277,33 +2291,32 @@ QVariantMap CanvasRuns::runCostView(const QJsonObject &cost) {
     // would pass a budget, near it (80%) or whose price cannot be kept to one has the readout warn.
     const QJsonArray budgets = cost.value("budget").toArray();
     if (!budgets.isEmpty()) {
-        QJsonObject worst;
+        BudgetFigure worst;
         int rank = -1;
         QStringList lines;
         for (const QJsonValue &value : budgets) {
-            const QJsonObject figure = value.toObject();
-            const QString state = figure.value("state").toString();
-            const int level = state == QLatin1String("over") ? 3 : state == QLatin1String("unpriced") ? 2 : state == QLatin1String("near") ? 1 : 0;
-            if (level > rank || (level == rank && figure.value("percent").toInt() > worst.value("percent").toInt())) {
+            const BudgetFigure figure = BudgetFigure::fromJson(value.toObject());
+            const BudgetFigure::State state = figure.state();
+            const int level = state == BudgetFigure::State::Over ? 3 : state == BudgetFigure::State::Unpriced ? 2 : state == BudgetFigure::State::Near ? 1 : 0;
+            if (level > rank || (level == rank && figure.percentAfter() > worst.percentAfter())) {
                 worst = figure;
                 rank = level;
             }
-            const QString budget = roughAmount(NanoUsd(std::llround(figure.value("budget_usd").toDouble() * double(kNanoPerUsd))), false);
-            const QString taken = roughAmount(NanoUsd(std::llround((figure.value("spent_usd").toDouble() + figure.value("reserved_usd").toDouble()) * double(kNanoPerUsd))), true);
-            lines << (state == QLatin1String("unpriced")
-                          ? tr("%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.").arg(figure.value("instance").toString(), budget, monthWords(figure.value("month").toString()))
+            const QString budget = roughAmount(figure.budget, false);
+            lines << (state == BudgetFigure::State::Unpriced
+                          ? tr("%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.").arg(figure.instance, budget, monthWords(figure.spend.month))
                           : tr("%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.")
-                                .arg(figure.value("instance").toString(), taken, budget, monthWords(figure.value("month").toString())).arg(figure.value("percent").toInt()));
+                                .arg(figure.instance, roughAmount(figure.spend.taken(), true), budget, monthWords(figure.spend.month)).arg(figure.percentAfter()));
         }
-        const QString state = worst.value("state").toString();
-        const QString words = state == QLatin1String("over") ? tr("over budget")
-                              : state == QLatin1String("unpriced") ? tr("budget can't be kept")
-                                                                   : tr("%1% of budget").arg(worst.value("percent").toInt());
+        const BudgetFigure::State state = worst.state();
+        const QString words = state == BudgetFigure::State::Over ? tr("over budget")
+                              : state == BudgetFigure::State::Unpriced ? tr("budget can't be kept")
+                                                                       : tr("%1% of budget").arg(worst.percentAfter());
         const QString figureWords = view.value("text").toString();
         view.insert("text", figureWords.isEmpty() ? words : tr("%1 · %2").arg(figureWords, words));
         view.insert("tip", view.value("tip").toString() + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
-        view.insert("warning", state != QLatin1String("ok"));
-        view.insert("budgetState", state);
+        view.insert("warning", state != BudgetFigure::State::Ok);
+        view.insert("budgetState", worst.stateName());
     }
     return view;
 }
@@ -2558,23 +2571,19 @@ void CanvasRuns::answerDownload(bool allow) {
 
 namespace {
 
-// "$0.04" or "at least $0.04": a figure of the question, in the same words as the toolbar's.
-QString budgetFigureWords(const QJsonObject &figure, const QString &key, bool floor) {
-    const NanoUsd nano = NanoUsd(std::llround(figure.value(key).toDouble() * double(kNanoPerUsd)));
-    const QString amount = roughAmount(nano, !floor);
-    return floor ? CanvasRuns::tr("at least %1").arg(amount) : amount;
-}
-
-// The sentence of one service of the budget question.
-QString budgetServiceWords(const QJsonObject &figure) {
-    const QString name = figure.value("instance").toString();
-    const QString budget = roughAmount(NanoUsd(std::llround(figure.value("budget_usd").toDouble() * double(kNanoPerUsd))), false);
-    const QString held = roughAmount(NanoUsd(std::llround((figure.value("spent_usd").toDouble() + figure.value("reserved_usd").toDouble()) * double(kNanoPerUsd))), true);
-    if (figure.value("state").toString() == QLatin1String("over"))
-        return CanvasRuns::tr("%1: this run costs %2, and %3 of the %4 budget for %5 is already spent or held.")
-            .arg(name, budgetFigureWords(figure, QStringLiteral("estimate_usd"), figure.value("at_least").toBool()), held, budget, monthWords(figure.value("month").toString()));
-    return CanvasRuns::tr("%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.")
-        .arg(name, budget, monthWords(figure.value("month").toString()));
+// The sentence of one service of the budget question. The runs of a batch are one figure: what they cost together.
+QString budgetServiceWords(const BudgetFigure &figure) {
+    const QString budget = roughAmount(figure.budget, false);
+    const QString month = monthWords(figure.spend.month);
+    if (!figure.asksOver)
+        return CanvasRuns::tr("%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.").arg(figure.instance, budget, month);
+    const QString estimate = roughAmount(figure.estimate, !figure.atLeast);
+    const QString costs = figure.atLeast ? CanvasRuns::tr("at least %1").arg(estimate) : estimate;
+    const QString taken = roughAmount(figure.spend.taken(), true);
+    if (figure.runs > 1)
+        return CanvasRuns::tr("%1: the %n runs of this batch cost %2 together, and %3 of the %4 budget for %5 is already spent or held.", nullptr, figure.runs)
+            .arg(figure.instance, costs, taken, budget, month);
+    return CanvasRuns::tr("%1: this run costs %2, and %3 of the %4 budget for %5 is already spent or held.").arg(figure.instance, costs, taken, budget, month);
 }
 
 } // namespace
@@ -2586,9 +2595,9 @@ QVariantMap CanvasRuns::budgetQuestion() const {
     QVariantList services;
     bool over = false;
     for (const QJsonValue &value : ask.services) {
-        const QJsonObject figure = value.toObject();
-        over = over || figure.value("state").toString() == QLatin1String("over");
-        services.append(QVariantMap{{"instance", figure.value("instance").toString()}, {"state", figure.value("state").toString()}, {"text", budgetServiceWords(figure)}});
+        const BudgetFigure figure = BudgetFigure::fromJson(value.toObject());
+        over = over || figure.asksOver;
+        services.append(QVariantMap{{"instance", figure.instance}, {"state", figure.stateName()}, {"text", budgetServiceWords(figure)}});
     }
     return {{"run", ask.run},
             {"title", over ? tr("This run would go past a monthly budget") : tr("This run has a job nobody can price")},
@@ -2601,7 +2610,8 @@ void CanvasRuns::answerBudget(bool allow) {
         return;
     const BudgetAsk ask = m_budgetAsks.takeFirst();
     emit budgetQuestionChanged();
-    m_service->answerBudget(ask.run, allow);
+    m_answeredBudget.insert(ask.run, ask.revision);
+    m_service->answerBudget(ask.run, allow, ask.revision);
 }
 
 void CanvasRuns::answerRemote(bool allow) {

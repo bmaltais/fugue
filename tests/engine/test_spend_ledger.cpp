@@ -5,6 +5,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QTimeZone>
 #include <QtTest>
@@ -282,6 +284,24 @@ private slots:
         QVERIFY(!monthlyBudget(instance));
         instance.settings.insert("monthly_budget_usd", "");
         QVERIFY(!monthlyBudget(instance));
+    }
+
+    // A value that is set and cannot be a budget ("five", -5, five billion dollars) is no budget, which the person who wrote it did not mean: it has
+    // a problem that says so, where an absent or empty one, and every good one, has none.
+    void aBudgetThatCannotBeOneHasAProblemToSay() {
+        ProviderInstance instance;
+        instance.name = "fal.ai";
+        QVERIFY(monthlyBudgetProblem(instance).isEmpty()); // none set
+        for (const QJsonValue &good : {QJsonValue(5), QJsonValue(0), QJsonValue("5.50"), QJsonValue(""), QJsonValue("$2"), QJsonValue(QJsonValue::Null)}) {
+            instance.settings.insert("monthly_budget_usd", good);
+            QVERIFY2(monthlyBudgetProblem(instance).isEmpty(), qPrintable(QJsonDocument(QJsonArray{good}).toJson()));
+        }
+        for (const QJsonValue &bad : {QJsonValue("five"), QJsonValue(-5), QJsonValue(5e10), QJsonValue(true), QJsonValue("1e3")}) {
+            instance.settings.insert("monthly_budget_usd", bad);
+            const QString problem = monthlyBudgetProblem(instance);
+            QVERIFY2(!monthlyBudget(instance) && problem.contains("fal.ai") && problem.contains("monthly_budget_usd") && problem.contains("no monthly budget"),
+                     qPrintable(QJsonDocument(QJsonArray{bad}).toJson() + problem));
+        }
     }
 };
 

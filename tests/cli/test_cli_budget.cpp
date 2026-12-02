@@ -276,6 +276,58 @@ private slots:
         QCOMPARE(spendOf("Cloud").value("reserved_usd").toDouble(), 0.0);
     }
 
+    // The budget is decided first, with the estimate: a run past it is refused for that, before the consent is asked (and so before any model is
+    // fetched or any file sent to a host, which come after the consent). The consent was asked first, and said consent_needed, before.
+    void theBudgetIsDecidedBeforeTheConsentIsAsked() {
+        installCloud("0.01");
+        const int runs = runCount();
+        const Outcome refused = fugue({"run", picture("a.fugue", "a dot"), "--json"}); // no --allow-remote: it would send a prompt off this machine
+        QCOMPARE(refused.firstCode(), QString("budget_exceeded"));
+        QCOMPARE(runCount(), runs);
+        // With room in the month the consent is the question, as ever.
+        installCloud("1");
+        QCOMPARE(fugue({"run", picture("a.fugue", "a dot"), "--json"}).firstCode(), QString("consent_needed"));
+    }
+
+    // A ledger that does not read keeps no month: with a budget set the run is refused before a run folder is made, the message naming the file
+    // (the worker failed at its node, after a run folder and a worker were made, before).
+    void aLedgerThatDoesNotReadRefusesTheRunBeforeAFolderIsMade() {
+        installCloud("5");
+        write(path("state/fugue/spend.json"), "{not json");
+        const int runs = runCount();
+        const Outcome refused = fugue({"run", picture("a.fugue", "a dot"), "--allow-remote", "Cloud", "--json"});
+        QCOMPARE(refused.exitCode, 1);
+        QCOMPARE(refused.firstCode(), QString("invalid_json"));
+        const QString message = refused.json().value("errors").toArray().at(0).toObject().value("message").toString();
+        QVERIFY2(message.contains("spend.json") && message.contains("Cloud"), qPrintable(message));
+        QCOMPARE(runCount(), runs);
+        QCOMPARE(jobsSent(), 0);
+        // No budget, no ledger kept: the same file is no concern of a service with none.
+        installCloud(QString());
+        const Outcome free = fugue({"run", picture("b.fugue", "a dot"), "--allow-remote", "Cloud", "--json"});
+        QVERIFY2(free.exitCode == 0, free.out.constData());
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(free.data().value("run").toString()), QString("ok"), 90000);
+    }
+
+    // A budget in providers.json that cannot be one ("five") is no budget, and says so: a warning when providers are registered, and an invalid budget
+    // in `provider list`, where it said "no budget" before.
+    void aBudgetThatCannotBeOneIsSaidNotGuessed() {
+        installCloud("\"five\"");
+        const Outcome listed = fugue({"provider", "list", "--json"});
+        const QJsonObject spend = listed.data().value("providers").toArray().at(0).toObject().value("spend").toObject();
+        QVERIFY(!spend.contains("budget_usd"));
+        QVERIFY2(spend.value("budget_problem").toString().contains("five"), qPrintable(spend.value("budget_problem").toString()));
+        QVERIFY2(fugue({"provider", "list"}).out.contains("budget invalid"), "provider list says it");
+        const Outcome run = fugue({"run", picture("a.fugue", "a dot"), "--allow-remote", "Cloud", "--json"});
+        QVERIFY2(run.exitCode == 0, run.out.constData());
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(run.data().value("run").toString()), QString("ok"), 90000);
+        const QJsonObject state = fugue::RunFolder::open(runsRoot(), run.data().value("run").toString())->state(); // the worker registers the providers, and says it
+        QStringList codes;
+        for (const QJsonValue &error : state.value("errors").toArray())
+            codes << error.toObject().value("code").toString() + ":" + error.toObject().value("message").toString();
+        QVERIFY2(codes.join(' ').contains("invalid_document:monthly_budget_usd of Cloud"), qPrintable(QJsonDocument(state).toJson()));
+    }
+
     // `fugue provider list` says where each instance runs and, for a paid one, its budget and the month: it asks no provider anything.
     void providerListSaysTheBudgetAndTheMonth() {
         installCloud("5.50");

@@ -36,6 +36,9 @@ namespace fugue {
 // The instance's `monthly_budget_usd` as whole nano-dollars; nothing when none is set (absent, empty, not a number, below zero). 0 is a
 // budget of nothing: no paid job goes (the opposite of RunPod's session budget, where 0 is none). A JSON number or a text ("5", "$5.50").
 std::optional<NanoUsd> monthlyBudget(const ProviderInstance &instance);
+// Why `monthly_budget_usd` is no budget when it is set but cannot be one ("five", a negative number, more than a billion dollars), else empty:
+// the instance then runs with no budget, which a person who wrote one did not mean, so it is said where providers are registered.
+QString monthlyBudgetProblem(const ProviderInstance &instance);
 // A budget a person typed: "5", "$5.50", "0.5". Nothing for empty text, an error text for what is not a sum of money.
 std::optional<NanoUsd> budgetFromText(const QString &text, QString *problem = nullptr);
 // "2026-12": the local calendar month of a time.
@@ -75,9 +78,10 @@ public:
     // kept so a budget set later counts it). The one error is the ledger's own: the lock not had, or the file does not read.
     Result<Reserved> reserve(const QString &instance, NanoUsd estimate, std::optional<NanoUsd> budget, bool allowOver, const QString &run = {});
     // The job's end. `spent` is what to keep of the reservation: nothing for a job never sent, the record's figure for one that was priced,
-    // the larger of that and the reservation for one whose cost is not known (`unknown`, counted). Unknown token (settled already, or folded
-    // in as dead): nothing changes and the answer is false.
-    Result<bool> settle(const QString &token, NanoUsd spent, bool unknown);
+    // the larger of that and the reservation for one whose cost is not known (`unknown` of them, counted). Unknown token (settled already, or
+    // folded in as dead): nothing changes and the answer is false. An error (the lock not had, a file that does not read) settles nothing: the
+    // caller keeps the settle and tries it again.
+    Result<bool> settle(const QString &token, NanoUsd spent, int unknown);
 
     // The process that makes reservations here: its pid and the start time of that pid (clock ticks since boot, /proc/<pid>/stat).
     struct Holder {

@@ -11,6 +11,7 @@
 #include "engine/cache_manager.h"
 #include "engine/paths.h"
 #include "engine/rw_lock.h"
+#include "engine/spend_ledger.h"
 
 namespace fugue::cli {
 
@@ -40,6 +41,13 @@ Errors registerProviders(Registry &registry) {
     // models it holds (#382: Klein's DiT read again, 4 s, on every run).
     const QList<ProviderEntry> previous = registry.providers();
     Errors problems;
+    for (const ProviderInstance &instance : instances.value()) { // a budget that cannot be one is no budget: said, not guessed (#403 part 4)
+        if (const QString problem = monthlyBudgetProblem(instance); !problem.isEmpty()) {
+            Error warning = makeError(QStringLiteral("invalid_document"), problem, QStringLiteral("Fix it in Settings > Providers, \"Monthly budget (USD)\"."));
+            warning.severity = Error::Severity::Warning;
+            problems << warning;
+        }
+    }
     QList<ProviderEntry> entries;
     for (const ProviderInstance &instance : instances.value()) {
         ProviderEntry entry;

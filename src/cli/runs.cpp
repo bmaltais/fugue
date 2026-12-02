@@ -339,15 +339,17 @@ Reply startRun(const Command &command, Context &context) {
     // The figure is only said in `run --json` (the text stays the run id, and `--wait` streams): it is asked for there alone, so a run that
     // needs no check for consent makes none for it otherwise (#403).
     CostEstimate estimate;
-    if ((command.json && !command.has("wait")) || anyBudget(registeredInstances(context.registry)))
-        fetchMissing.cost = &estimate; // a monthly budget is checked against it (#403 part 4)
+    if (command.json && !command.has("wait"))
+        fetchMissing.cost = &estimate;
+    // The month's budget of each paid service the run uses (#403 part 4): decided with the estimate, before the consent, any download or upload and
+    // the run folder; the worker keeps to it again at each node.
+    BudgetCheck budgetCheck{BudgetLeave::both(*overBudget), BudgetWay::Flag, {}};
+    if (anyBudget(registeredInstances(context.registry)))
+        fetchMissing.budget = &budgetCheck;
     fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records
     if (const Errors refused = remoteConsentProblems(*compilation, context, file, *allowRemote, fetchMissing); !refused.isEmpty())
         return Reply::failure(refused);
-    // The month's budget of each paid service the run uses (#403 part 4), before a run folder is made; the worker keeps to it again at each node.
-    const BudgetVerdict budget = budgetVerdict(estimate, context, *overBudget);
-    if (!budget.refused.isEmpty())
-        return Reply::failure(budget.refused);
+    const BudgetVerdict &budget = budgetCheck.verdict;
     Compilation ran = compilation;
     QJsonObject ranDocument = plan.document;
     if (!replacements.isEmpty()) {
@@ -536,8 +538,10 @@ int work(const QString &runId, Context &context) {
         const QList<ProviderInstance> instances = registeredInstances(context.registry);
         options.remoteAllowed = RemoteConsent().allowedNames(instances);
         options.remoteAllowed += RemoteConsent::matching(folder->remoteAllowed(), instances);
-        for (const QString &name : folder->overBudget())
+        for (const QString &name : folder->overBudget()) { // `--over-budget` is a yes to both kinds
             options.overBudget.insert(name);
+            options.unpricedBudget.insert(name);
+        }
     }
     // An SSH host's helper lives only as long as this process's session (8.7): the files a run reads there by name and size are asked to be
     // hashed from here too, so the host hashes them while the job runs (`fugue run`'s own ask ended with its process). #814

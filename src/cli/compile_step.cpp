@@ -120,17 +120,19 @@ bool anyBudget(const QList<ProviderInstance> &instances) {
     });
 }
 
-BudgetVerdict budgetVerdict(const CostEstimate &estimate, const Context &context, const QStringList &overBudget) {
+BudgetVerdict budgetVerdict(const CostEstimate &estimate, const Context &context, const BudgetLeave &leave, BudgetWay way) {
     BudgetVerdict verdict;
-    verdict.figures = budgetFigures(estimate, registeredInstances(context.registry), SpendLedger());
-    verdict.refused = budgetRefusals(verdict.figures, QSet<QString>(overBudget.cbegin(), overBudget.cend()), estimate);
+    const SpendLedger ledger;
+    verdict.figures = budgetFigures(estimate, registeredInstances(context.registry), ledger);
+    // A ledger that does not read keeps no month: with a budget set the run is refused, as the node would, before a folder is made.
+    verdict.refused = budgetRefusals(verdict.figures, leave, estimate, way, verdict.figures.isEmpty() ? QString() : ledger.problem());
     for (const BudgetFigure &figure : std::as_const(verdict.figures)) {
         if (figure.state() != BudgetFigure::State::Near)
             continue;
         Error warning = makeError(QStringLiteral("budget_near"),
                                   QStringLiteral("%1 would be at %2% of its monthly budget of %3 after this run (%4 of it spent or held, this run %5%6).")
-                                      .arg(figure.instance).arg(figure.percentAfter()).arg(budgetAmount(figure.budget), budgetAmount(figure.spend.taken()),
-                                                                                            figure.atLeast ? QStringLiteral("at least ") : QString(), budgetAmount(figure.estimate, !figure.atLeast)));
+                                      .arg(figure.instance).arg(figure.percentAfter()).arg(roughAmount(figure.budget, false), roughAmount(figure.spend.taken(), true),
+                                                                                            figure.atLeast ? QStringLiteral("at least ") : QString(), roughAmount(figure.estimate, !figure.atLeast)));
         warning.severity = Error::Severity::Warning;
         verdict.warnings.append(warning);
     }
@@ -337,26 +339,36 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
         options.describeOnly = only;
         return checkGraph(graph, process.environment, options);
     };
+    // The estimate is said to the caller, and the monthly budget (#403 part 4) is decided on it at once: a run it refuses has fetched and sent
+    // nothing, not a model to a host and not a file.
+    const auto estimated = [&](const GraphCheck &made) -> Errors {
+        const CostEstimate estimate = estimateCost(graph, made, context.registry, made.described);
+        if (fetchMissing.cost)
+            *fetchMissing.cost = estimate; // #403
+        if (!fetchMissing.budget)
+            return {};
+        fetchMissing.budget->verdict = budgetVerdict(estimate, context, fetchMissing.budget->leave, fetchMissing.budget->way);
+        return fetchMissing.budget->verdict.refused;
+    };
     // A node a person placed on another computer (a pin, or the workflow's Run on) is checked too, as the window's run is (#405).
     if (!offMachine && !placedElsewhere(graph, instances)) {
         // No consent is asked, but a module on this computer may still charge (it says so in its describe): the estimate is made all the same,
         // asking only the enabled instances that could bill (a stdio module is started to answer; an ssh host on the local network is never
-        // opened for a figure: that would start a second helper on its GPU), and only when the caller wants the figure (#403).
-        if (fetchMissing.cost) {
+        // opened for a figure: that would start a second helper on its GPU), and only when the caller wants the figure or a budget (#403).
+        if (fetchMissing.cost || fetchMissing.budget) {
             QSet<QString> billing;
             for (const ProviderInstance &instance : instances)
                 if (instance.enabled && mayBillPerJob(instance))
                     billing.insert(instance.name);
-            if (!billing.isEmpty()) {
-                const GraphCheck made = checked(billing);
-                *fetchMissing.cost = estimateCost(graph, made, context.registry, made.described);
-            }
+            if (!billing.isEmpty())
+                return estimated(checked(billing));
         }
         return {};
     }
     const GraphCheck check = checked();
-    if (fetchMissing.cost)
-        *fetchMissing.cost = estimateCost(graph, check, context.registry, check.described); // #403
+    if (fetchMissing.cost || fetchMissing.budget)
+        if (const Errors over = estimated(check); !over.isEmpty())
+            return over;
     QList<HostModelNeed> lacking;
     if (const Errors refused = preRunRefusals(graph, check, context.registry, instances, fetchMissing.hostHas, {}, nullptr, nullptr, &lacking);
         !refused.isEmpty())

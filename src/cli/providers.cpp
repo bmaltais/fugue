@@ -28,8 +28,6 @@ QString placementName(Placement placement) {
     return QStringLiteral("cloud");
 }
 
-double usd(NanoUsd nano) { return double(nano) / double(kNanoPerUsd); }
-
 } // namespace
 
 Reply providerList(const Command &, Context &) {
@@ -52,16 +50,22 @@ Reply providerList(const Command &, Context &) {
             const Spend spend = ledger.spend(instance.name);
             const std::optional<NanoUsd> budget = monthlyBudget(instance);
             QJsonObject month{{"month", spend.month},
-                              {"spent_usd", usd(spend.spent)},
-                              {"reserved_usd", usd(spend.reserved)},
+                              {"spent_usd", usdOf(spend.spent)},
+                              {"reserved_usd", usdOf(spend.reserved)},
                               {"unknown_jobs", spend.unknown}};
-            text += QStringLiteral("  %1 spent").arg(budgetAmount(spend.spent));
+            text += QStringLiteral("  %1 spent").arg(roughAmount(spend.spent, true));
             if (spend.reserved > 0)
-                text += QStringLiteral(", %1 held").arg(budgetAmount(spend.reserved));
+                text += QStringLiteral(", %1 held").arg(roughAmount(spend.reserved, true));
             if (budget) {
-                month.insert("budget_usd", usd(*budget));
-                month.insert("remaining_usd", usd(spend.taken() >= *budget ? 0 : *budget - spend.taken()));
-                text += QStringLiteral(" of a budget of %1 (%2 left) in %3").arg(budgetAmount(*budget), budgetAmount(spend.taken() >= *budget ? 0 : *budget - spend.taken(), false), spend.month);
+                BudgetFigure figure; // the month as the run's own check says it
+                figure.budget = *budget;
+                figure.spend = spend;
+                month.insert("budget_usd", usdOf(*budget));
+                month.insert("remaining_usd", usdOf(figure.remaining()));
+                text += QStringLiteral(" of a budget of %1 (%2 left) in %3").arg(roughAmount(*budget, false), roughAmount(figure.remaining(), false), spend.month);
+            } else if (const QString bad = monthlyBudgetProblem(instance); !bad.isEmpty()) {
+                month.insert("budget_problem", bad); // set, and not a budget: it is none, and says so
+                text += QStringLiteral(" in %1, budget invalid: %2").arg(spend.month, bad);
             } else {
                 text += QStringLiteral(" in %1, no budget").arg(spend.month);
             }

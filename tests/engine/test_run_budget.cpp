@@ -34,9 +34,12 @@ public:
     SpendLedger ledger() { return SpendLedger(ledgerFile(), [this] { return world.clock.now(); }); }
     Spend spend() { return ledger().spend("cloud"); }
 
-    RunOptions options(const QSet<QString> &over = {}) const {
+    // The person's yes: to going past the budget, and to sending what has no price (the flag says both; the window's question the kind it asked).
+    RunOptions options(const QSet<QString> &over = {}) const { return options(over, over); }
+    RunOptions options(const QSet<QString> &over, const QSet<QString> &unpriced) const {
         RunOptions run = allowed();
         run.overBudget = over;
+        run.unpricedBudget = unpriced;
         return run;
     }
 
@@ -58,6 +61,13 @@ public:
         return {};
     }
 };
+
+// A node of three items (a counted list of prompts), each a 1024 x 1024 picture of a cent and a half more than two: 7.5 cents in all.
+QByteArray threePictures() {
+    return "'m': {'type': 'fugue/captions-run'},"
+           " 'g': {'type': 'fugue/paid-run', 'inputs': {'prompt': {'from': 'm.items'}, 'width': 1024, 'height': 1024, 'model': {'resource': 'fugue/image-model', 'name': 'fal-ai/flux/dev'}}},"
+           " 'sg': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}},";
+}
 
 } // namespace
 
@@ -85,7 +95,8 @@ private slots:
         QCOMPARE(done.outcome.status, RunStatus::Failed);
         QCOMPARE(BudgetBench::errorCode(done), QString("budget_exceeded"));
         QCOMPARE(BudgetBench::errorOf(done).node, QString("g"));
-        QVERIFY2(BudgetBench::errorOf(done).hint.contains("--over-budget cloud"), "the hint says how to go past it");
+        QVERIFY2(BudgetBench::errorOf(done).hint.contains("Settings > Providers") && !BudgetBench::errorOf(done).hint.contains("--over-budget"),
+                 qPrintable(BudgetBench::errorOf(done).hint)); // a node's refusal may be the window's or canvas act's: no flag there
         QVERIFY(bench.cloud->jobs().isEmpty());
         QCOMPARE(bench.spend().spent, NanoUsd(0));
         QCOMPARE(bench.spend().reserved, NanoUsd(0));
@@ -215,9 +226,7 @@ private slots:
     // A node of several items holds every item that would run, all at once.
     void aMappedNodeHoldsAllItsItemsAtOnce() {
         BudgetBench bench(5 * kCent);
-        const QByteArray nodes = "'m': {'type': 'fugue/captions-run'},"
-                                 " 'g': {'type': 'fugue/paid-run', 'inputs': {'prompt': {'from': 'm.items'}, 'width': 1024, 'height': 1024, 'model': {'resource': 'fugue/image-model', 'name': 'fal-ai/flux/dev'}}},"
-                                 " 'sg': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}},";
+        const QByteArray nodes = threePictures();
         const Finished done = bench.run(nodes, BudgetBench::asAsked, bench.options()); // three pictures: 7.5 cents
         QCOMPARE(BudgetBench::errorCode(done), QString("budget_exceeded"));
         QVERIFY(bench.cloud->jobs().isEmpty());
@@ -225,6 +234,124 @@ private slots:
         BudgetBench roomy(10 * kCent);
         QCOMPARE(roomy.run(nodes, BudgetBench::asAsked, roomy.options()).outcome.status, RunStatus::Ok);
         QCOMPARE(roomy.spend().spent, 3 * kJob);
+    }
+
+    // Each item of a mapped node is a job of its own: one that failed after it was sent keeps its own estimate (unknown), the one that came back
+    // keeps its record, and the items never sent give theirs back. (The node's whole hold, 7.5 cents, was kept before: $0.075 of a $0.05 job.)
+    void aMappedNodeThatFailsKeepsOnlyTheItemsItSent() {
+        BudgetBench bench(10 * kCent);
+        const Finished done = bench.run(threePictures(), [](FakeProvider &provider, const QString &job, int index) {
+            if (index == 0)
+                BudgetBench::asAsked(provider, job, index);
+            else
+                provider.fail(job, makeError(QStringLiteral("node_failed"), QStringLiteral("it broke")));
+        }, bench.options());
+        QCOMPARE(done.outcome.status, RunStatus::Failed);
+        QCOMPARE(bench.cloud->jobs().size(), 2); // the third was never sent
+        const Spend spend = bench.spend();
+        QCOMPARE(spend.reserved, NanoUsd(0));
+        QCOMPARE(spend.spent, 2 * kJob); // the first item's record and the second's hold
+        QCOMPARE(spend.unknown, 1);
+    }
+
+    // The same when the run is cancelled with an item in flight: that item's hold stays, the two that waited give theirs back.
+    void aCancelledMappedNodeKeepsTheItemInFlightOnly() {
+        BudgetBench bench(10 * kCent);
+        const CompiledGraph graph = bench.world.graph("{" + threePictures().chopped(1) + "}");
+        const RunFolder folder = bench.world.folder();
+        Run run(graph, folder, bench.world.environment(), bench.options());
+        run.start();
+        QTRY_COMPARE(bench.cloud->jobs().size(), 1);
+        QCOMPARE(bench.spend().reserved, 3 * kJob);
+        run.cancel();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(bench.spend().reserved, NanoUsd(0));
+        QCOMPARE(bench.spend().spent, kJob);
+        QCOMPARE(bench.spend().unknown, 1);
+    }
+
+    // A yes is for what was asked: past the budget is one answer and sending what has no price another, so a yes to one passes none of the other's
+    // check (a "Run anyway" to a node nobody can price let a job past the budget too).
+    void aYesToOneKindDoesNotPassTheOther() {
+        BudgetBench small(2 * kCent); // a job costs two and a half cents
+        QCOMPARE(BudgetBench::errorCode(small.run(picture("g", 1), BudgetBench::asAsked, small.options({}, {"cloud"}))), QString("budget_exceeded"));
+        QVERIFY(small.cloud->jobs().isEmpty());
+        QCOMPARE(small.run(picture("g", 1), BudgetBench::asAsked, small.options({"cloud"}, {})).outcome.status, RunStatus::Ok);
+        const QByteArray unpriced = picture("g", 1, "my-org/my-model");
+        BudgetBench big(5 * kCent);
+        QCOMPARE(BudgetBench::errorCode(big.run(unpriced, BudgetBench::asAsked, big.options({"cloud"}, {}))), QString("budget_unpriced"));
+        QVERIFY(big.cloud->jobs().isEmpty());
+        QCOMPARE(big.run(unpriced, BudgetBench::asAsked, big.options({}, {"cloud"})).outcome.status, RunStatus::Ok);
+        QCOMPARE(big.cloud->jobs().size(), 1);
+    }
+
+    // A job handed to the provider whose reply has not come when the run is closed was sent as far as anyone can say: its hold stays as one of unknown
+    // cost (it was given back, as a job never sent, before).
+    void aJobHandedOverWhenTheRunIsClosedIsKept() {
+        BudgetBench bench(5 * kCent);
+        bench.cloud->holdSubmitReplies(true);
+        {
+            const CompiledGraph graph = bench.world.graph("{" + picture("g", 1).chopped(1) + "}");
+            const RunFolder folder = bench.world.folder();
+            auto run = std::make_unique<Run>(graph, folder, bench.world.environment(), bench.options());
+            run->start();
+            QTRY_COMPARE(bench.cloud->jobs().size(), 1); // the provider has the request and has not answered
+            QCOMPARE(bench.spend().reserved, kJob);
+        } // closed here
+        QCOMPARE(bench.spend().reserved, NanoUsd(0));
+        QCOMPARE(bench.spend().spent, kJob);
+        QCOMPARE(bench.spend().unknown, 1);
+    }
+
+    // A settle the ledger did not take (its file does not read at that moment) is not dropped, which left the hold standing for the whole session: it
+    // is tried again at the next transaction of the run, and at its end.
+    void aSettleTheLedgerDidNotTakeIsTriedAgain() {
+        BudgetBench bench(5 * kCent);
+        const CompiledGraph graph = bench.world.graph("{" + (picture("g", 1) + picture("h", 2)).chopped(1) + "}");
+        const RunFolder folder = bench.world.folder();
+        auto run = std::make_unique<Run>(graph, folder, bench.world.environment(), bench.options());
+        run->start();
+        QTRY_COMPARE(bench.cloud->jobs().size(), 1); // g is out, h waits holding its estimate
+        QFile file(bench.ledgerFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray good = file.readAll();
+        file.close();
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write("not json") > 0);
+        file.close();
+        BudgetBench::asAsked(*bench.cloud, bench.cloud->jobs().at(0), 0); // g ends: its settle finds a file that does not read
+        QTRY_COMPARE(bench.cloud->jobs().size(), 2); // h's turn
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(good) == good.size()); // the file reads again
+        file.close();
+        BudgetBench::asAsked(*bench.cloud, bench.cloud->jobs().at(1), 1);
+        QTRY_VERIFY(run->isFinished());
+        QCOMPARE(run->outcome().status, RunStatus::Ok);
+        QCOMPARE(bench.spend().reserved, NanoUsd(0)); // g's hold did not stand
+        QCOMPARE(bench.spend().spent, 2 * kJob);
+        QCOMPARE(bench.spend().unknown, 0);
+    }
+
+    // ... and when nothing comes after it, at the run's end: the run is destroyed with a settle waiting.
+    void aSettleStillWaitingIsTriedAtTheEndOfTheRun() {
+        BudgetBench bench(5 * kCent);
+        const CompiledGraph graph = bench.world.graph("{" + picture("g", 1).chopped(1) + "}");
+        const RunFolder folder = bench.world.folder();
+        auto run = std::make_unique<Run>(graph, folder, bench.world.environment(), bench.options());
+        run->start();
+        QTRY_COMPARE(bench.cloud->jobs().size(), 1);
+        QFile file(bench.ledgerFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray good = file.readAll();
+        file.close();
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write("not json") > 0);
+        file.close();
+        BudgetBench::asAsked(*bench.cloud, bench.cloud->jobs().at(0), 0);
+        QTRY_VERIFY(run->isFinished());
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(good) == good.size());
+        file.close();
+        QCOMPARE(bench.spend().reserved, kJob); // still held: the settle has not been taken
+        run.reset();
+        QCOMPARE(bench.spend().reserved, NanoUsd(0));
+        QCOMPARE(bench.spend().spent, kJob);
     }
 
     // The figures before a run: ok, then a warning at 80% of the month, then over; an unpriced node on its own; an allowed service passes.
@@ -264,7 +391,13 @@ private slots:
         const Errors refused = budgetRefusals(figures, {}, estimate);
         QCOMPARE(refused.size(), 1);
         QCOMPARE(refused.first().code, QString("budget_exceeded"));
-        QVERIFY(budgetRefusals(figures, {"cloud"}, estimate).isEmpty());
+        QVERIFY(budgetRefusals(figures, BudgetLeave::both({"cloud"}), estimate).isEmpty());
+        // What the refusal says: the month's figure reads as a sentence, the flag is named only where there is one (the command line's run).
+        QVERIFY2(refused.first().message.contains("$0.09 of the budget for November is already spent or held by runs going"), qPrintable(refused.first().message));
+        QVERIFY2(!refused.first().hint.contains("--over-budget"), qPrintable(refused.first().hint)); // the window's and canvas act's: Settings only
+        QVERIFY(refused.first().hint.contains("Settings > Providers"));
+        const Errors flagged = budgetRefusals(figures, {}, estimate, BudgetWay::Flag);
+        QVERIFY2(flagged.first().hint.contains("--over-budget cloud"), qPrintable(flagged.first().hint));
         // A model with no price cannot be kept to a budget, though nothing is spent.
         QFile::remove(bench.ledgerFile());
         const CostEstimate unknown = bench.cost(Bench::node("g", "my-org/my-model", "'width': 1024, 'height': 1024"));

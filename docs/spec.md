@@ -3213,7 +3213,7 @@ it as a module folder and run it with no code of its own in Fugue.
   `{month, spent, unknown, reservations}` in whole nano-dollars as text, read again after the lock is taken and written back whole, as `RunPod::update`
   does it, under a flock (`RwLock`) that every Fugue process takes: **a process killed while it holds the lock blocks nobody** (the system lets it go),
   and a lock not had in five seconds, or a file that does not read, is an error, never a guess: the file is copied aside (`spend.json.corrupt`) and
-  an instance with a budget runs no job until it is fixed or removed (one with none runs untracked). A month later than the file's starts at nothing,
+  an instance with a budget runs no job until it is fixed or removed (one with none runs untracked); **the check before the run says so too**, in the window (the run ends with the reason, naming the file, and nothing is asked) and at the command line (`invalid_json` before a run folder is made; `--over-budget <instance>` runs it untracked, as at the node). A settle the ledger does not take (the lock not had in time, a file that does not read) is **kept and tried again** at the run's next ledger transaction and when the run ends, so a hold is not left standing for the session. A month later than the file's starts at nothing,
   and never the other way (a clock stepped back, a process in another time zone: the file keeps its later month and its figures); holds of runs still going stay. **A job is held before it is sent, and settled when its node ends.** `Scheduler::missed()`, the node's last line
   after the cache and the consent, holds the node's estimate (`costOfNodeItem`, the estimate's own sums over the values the node has *now*: a
   number a link brought is a number, a picture has its real size; the items that would run, each by itself) against `spent + held`: past the
@@ -3221,7 +3221,9 @@ it as a module folder and run it with no code of its own in Fugue.
   once, in one process or two, under a budget with room for one**: each sees what the other holds. When the node ends (done, failed, cancelled, or the
   run is dropped) the hold becomes what the node cost: **nothing sent releases it; a priced job keeps its record's figure; a job that went out and whose
   cost is not known (it failed or was cancelled after it was sent, the record says `unknown`, its model has no price) keeps the larger of its
-  record and its hold, and counts as a job of unknown cost** (`unknown` in the ledger, said beside the spend); a job the vendor does not bill (the
+  record and its hold, and counts as a job of unknown cost**; **each item of a mapped node is such a job of its own** (a node of 100 pictures that
+  fails on the first keeps that picture's estimate, not 100 of them; the items never sent give theirs back), and **a job handed to the provider whose
+  reply has not come when the run is closed counts as sent** (`unknown` in the ledger, said beside the spend); a job the vendor does not bill (the
   record's free failures, 9.4) keeps zero. **A process that dies leaves its holds** (each names its pid and start time): the next reader finds the
   process gone and keeps each as spent, unknown, because the job may have been billed and a budget is never held back by guessing low; the person can
   fix the file. **An "at least" estimate holds the figure it says** (a floor): a job that cost more settles for what it cost, and the next job is
@@ -3230,7 +3232,8 @@ it as a module folder and run it with no code of its own in Fugue.
   kept to a budget, so with a budget set it is asked or refused, never passed silently**: the node ends in `budget_unpriced`; the window asks before
   the run, the command line refuses before the run folder is made, and **the person's yes** (`fugue run --over-budget <instance>`, repeatable, also on
   `fugue app run` and a sweep; the window's "Run anyway") **lets that run go past the budget and send what it cannot price, for that run alone**
-  (`RunOptions::overBudget`; the run folder keeps the names in `over-budget.json` for the worker). A job sent that way holds nothing (it has no
+  (`RunOptions::overBudget` and `unpricedBudget`; the run folder keeps the names in `over-budget.json` for the worker). **They are two answers**: the
+  flag says both, and the window's question says only the kinds it asked (a yes to "this job has no price" does not pass the budget too). A job sent that way holds nothing (it has no
   figure) and its record says unknown, so the month counts a job of unknown cost. `fugue canvas act` and `canvas batch` take no flag: their node's
   refusal names Settings > Providers. **Before the run** `fugue run`, `fugue app run`, a sweep's cells and the window check the figures of
   the estimate (`ofService`) of each service the run uses that has a budget against the ledger, which includes what other runs hold (`budgetFigures`,
@@ -3238,10 +3241,16 @@ it as a module folder and run it with no code of its own in Fugue.
   after this run: a warning, never a stop (`fugue run` carries a `budget_near` warning, the window colours the toolbar's figure and its tip says
   it); **over**, when it would pass the budget (`budget_exceeded`: the window's question, the command line's refusal, naming what is spent, held and
   estimated, and `--over-budget <instance>`); **unpriced**, when a node of the service cannot be priced (`budget_unpriced`, the same way). The figures
-  are the run's: a run that is cached all through has none. `fugue run --json` has `budget` beside `cost`: for each such service `{instance, month,
-  budget_usd, spent_usd, reserved_usd, remaining_usd, unknown_jobs, estimate_usd, at_least, approximate, unpriced, nodes, state, percent}`. The check
+  are the run's: a run that is cached all through has none. **The budget is decided first, with the estimate**: before the consent is asked, and so
+  before any model is looked for, planned for download or fetched and any file is sent to a host (the window asks its question first, the command line
+  refuses first). `fugue run --json` has `budget` beside `cost`: for each such service `{instance, month,
+  budget_usd, spent_usd, reserved_usd, remaining_usd, unknown_jobs, estimate_usd, at_least, approximate, unpriced, nodes, runs, state, percent}`.
+  **A refusal names the way past only where there is one**: `fugue run`, `app run` and a sweep say `--over-budget <instance>`; the window and
+  `canvas act` and `canvas batch` say Settings > Providers alone (`canvas` has no flag; the window asks). The check
   before a run cannot see what the runs queued ahead of it will spend (they have not reached their nodes), which is why the hold at the node is the
-  last line, and the one that counts. `fugue provider list` shows each billing instance's budget and the month's spend. The window's questions, 12.13.
+  last line, and the one that counts. `fugue provider list` shows each billing instance's budget and the month's spend. **A `monthly_budget_usd` that is set and cannot be a budget**
+  ("five", a negative number, over a billion dollars) **is no budget, and is said, not guessed**: a warning (`invalid_document`) when the providers are
+  registered, `budget_problem` in `provider list` and its line ("budget invalid"), and the hint under the budget field in Settings. The window's questions, 12.13.
 - Out of memory is a typed error on the node (`out_of_memory`). A helper crash kills only the helper. When another process holds the GPU's memory (a second helper: the two clips of two roots, an
   idle helper of another window), stable-diffusion.cpp does not return an error for a failed device allocation: it asserts
   and aborts the helper (seen on the RTX 3090 with two helpers, #130: `cudaMalloc failed: out of memory`, then
@@ -3506,7 +3515,7 @@ judged. Each node's row in [14](#14-built-in-nodes) says what its check reports.
 - **A paid node holds its estimate against the month's budget** (#403 part 4, [8.10](#810-gpu-memory-and-the-helper), the monthly budget): when
   it is placed to run (`missed`, after the cache and the consent, before it is Ready), a node routed to a service that bills per job holds the
   estimate of its items under the ledger's lock, or ends in `budget_exceeded` / `budget_unpriced` with nothing sent; it settles when it ends
-  (`done`, `failed`, `skipped`) or when the run is dropped. A node that waits for its instance holds its estimate meanwhile. A node sent early to a
+  (`done`, `failed`, `skipped`) or when the run is dropped. A node that waits for its instance holds its estimate meanwhile; a mapped node holds each item's own. A node sent early to a
   host (linked jobs) is never one of these: a host bills no job.
 - **Demand** ([3.4](#34-what-runs)): a node waits until it is demanded and its inputs that are not lazy are in. When they are, its kernel names the lazy inputs it needs (`NodeKernel::lazyInputs`, on the scheduler thread), the nodes feeding those are demanded, and the node waits for them. A node a consumer let go of is skipped as `not_chosen` once no other node can still demand it, and the same goes upstream. A node let go because its reader could not ask (the reader failed upstream, or a required input of it came back empty, so nothing is asked of its lazy inputs) is `not_chosen` too: nothing upstream of it failed, and only the reader and what reads it are `upstream_failed` or `upstream_empty`. A node that declines a lazy input stops counting as a reader of what feeds it at once, so the decoded images of a node a Switch declined but another node still reads are let go when that other node finishes, not when the Switch does. A run's last pass skips whatever is still waiting with nothing left to ask for it (`upstream_failed` when a node failed before it could ask, else `not_chosen`). Under validate ([10.3](#103-per-node-state)) every lazy input is taken as needed: both sides show as they would run, never skipped. When every input of the node that is not lazy is known (cached or literal), the hook is still asked and the inputs it declines stay out of the key, as in a run, so the node and what reads it show `cached` after a run; while one is unknown (not run yet, a random seed) nothing is declined and the node is `stale`.
 - **One run is active at a time in each lane** ([9.8](#98-runs-across-processes)). Further runs of a lane queue first in, first
@@ -4815,16 +4824,20 @@ they add no queue of their own.
   review, none for a free run. All read-outs; the keyboard reaches the readout and the row with Tab, and Enter opens the row's reasons.
 - **The monthly budget in the window** (#403 part 4, [8.10](#810-gpu-memory-and-the-helper), the monthly budget). **Settings > Providers:** a paid
   service (`mayBillPerJob`) has a **Monthly budget (USD)** row in its card, a field in US dollars ("5", "$5.50"; empty is "No limit", 0 allows no paid job),
-  and under it the month so far ("$1.20 of $5 spent in December", with what runs going hold and a count of jobs of unknown cost); RunPod has none
+  and under it the month so far ("$1.20 of $5.00 spent in December", with what runs going hold and a count of jobs of unknown cost, counted at their estimate where they had one; the figures as the run's check says them, never nine decimals); RunPod has none
   (its own budget per session is in its card). The check the window makes after every edit puts `budget` (the figures of `budgetFigures`) beside the
   cost, and **the toolbar's readout** says how much of the budget the run uses next to the figure: "$0.04 · 40% of budget", "$0.04 · over budget",
   "price unknown · budget can't be kept"; it takes the error ink from 80% on, past the budget and when a node cannot be priced, and its tooltip adds a
   line a service ("Paid module: $0.03 of the $0.10 budget for December is spent or held; with this run 70%."). **The question:** `Run` (every way a run
   starts but a live preview) on a run that would pass a budget, or send a node nobody can price to a service that has one, asks before anything is
-  queued (`budgetAsk`, a `Question` like the consent's: a title, a line a service, "Fugue starts no paid job past a budget unless you say so."). It
-  opens on **Cancel the run** (Enter or Escape cancels; Tab then Enter is **Run anyway**, which lets that run go past the services it named, for that
-  run alone: the next asks again). The runs of one batch that ask about the same services share a question; Cancel on a waiting run takes it out. The
-  window checks again after a consent's yes, so a run is never queued past a budget by answering the other question first. A run near its budget
+  queued (`budgetAsk`, a `Question` like the consent's: a title, a line a service, "Fugue starts no paid job past a budget unless you say so."), **and
+  before the consent's question and the models'** (nothing is looked up, planned for download or sent while it waits). It
+  opens on **Cancel the run** (Enter or Escape cancels; Tab then Enter is **Run anyway**, which lets that run go past what it asked, for that
+  run alone: the next asks again). **The runs of one click of Run (a batch of 3) are one question, and it says what they cost together** ("the 3 runs
+  of this batch cost $0.12 together, and ..."): each was looked at alone before and a batch past the budget asked nothing; runs of separate clicks are
+  separate questions, never joined. A run that joins and needs more than the question shows (the month moved) widens it, and the question is a new
+  revision: a yes to the old one starts nothing and asks again, as the consent's does. Cancel on a waiting run takes it out. While a run waits for any
+  question the run pill says "Waiting for your answer", not that it waits for the GPU. A run near its budget
   (80%) is not asked: the toolbar has said so. The scheduler's last line (9.2) stands behind it for a node whose figure changed since.
 - **Batch count** (1 to 99): one Run makes that many runs, queued together in order, each taking the
   document as it is then, so a seed set to increment gives each its own number (ComfyUI's batch

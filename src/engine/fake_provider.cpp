@@ -4,6 +4,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <utility>
+
 namespace fugue {
 
 namespace {
@@ -33,7 +35,16 @@ void FakeProvider::submit(const JobRequest &request, Reply<QString> reply) {
     job.status.state = QStringLiteral("queued");
     m_jobs.insert(id, job);
     m_order.append(id);
+    if (m_holdSubmits) {
+        m_heldSubmits.append([reply = std::move(reply), id] { reply(Result<QString>(id)); });
+        return;
+    }
     later(std::move(reply), Result<QString>(id));
+}
+
+void FakeProvider::releaseSubmitReplies() {
+    for (const std::function<void()> &deliver : std::exchange(m_heldSubmits, {}))
+        deliver();
 }
 
 void FakeProvider::status(const QString &job, Reply<JobStatus> reply) {

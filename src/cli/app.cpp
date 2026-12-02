@@ -562,7 +562,7 @@ Reply appRun(const Command &command, Context &context) {
     if (!overBudget)
         return Reply::failure(overBudget.errors());
     installStopHandlers();
-    const Result<RunFolder> folder = startBoundRun(*bound, loaded->file, context, *allowRemote, CompileSettings{{}, {}, {}, command.pauses()}, {}, *overBudget);
+    const Result<RunFolder> folder = startBoundRun(*bound, loaded->file, context, *allowRemote, CompileSettings{{}, {}, {}, command.pauses()}, {}, *overBudget, BudgetWay::Flag);
     if (!folder)
         return Reply::failure(folder.errors());
     const canvas::BatchRunResult result = waitForRun(*folder, context, [&context](const QJsonObject &event) {

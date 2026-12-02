@@ -390,7 +390,7 @@ private:
     QString startRun(const QString &target, bool first, const QString &from = {}, const QList<fugue::InputOverride> &extra = {},
                      const QJsonObject &resolved = {}, bool once = false);
     QString startOne(const QString &tab, const QString &target, bool first, const QString &from,
-                     const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {});
+                     const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {}, const QString &batch = {}, int batchRuns = 1);
     // The hashes picked on a waiting node, read from its `picks` input.
     QStringList picksOf(const QString &row) const;
     int m_waitingTold = 0;
@@ -491,8 +491,10 @@ private:
     struct BudgetAsk {
         QString run;
         QJsonArray services; // BudgetFigure::toJson of each service asked about
+        int revision = 0;    // of the question as shown, given back with the answer
     };
     QList<BudgetAsk> m_budgetAsks; // runs waiting for the budget question (#403 part 4), oldest first
+    QHash<QString, int> m_answeredBudget; // run -> the budget question revision answered here, until its run.done (a late copy is dropped)
     struct DownloadAsk {
         QString run;
         QJsonObject plan;

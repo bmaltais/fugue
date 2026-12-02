@@ -48,7 +48,7 @@ CellOutcome runCell(const Document &bound, const QString &workflow, const QStrin
     CellOutcome outcome;
     if (stopRequested())
         return {QStringLiteral("cancelled"), {}, QStringLiteral("Cancelled."), {}, {}};
-    const Result<RunFolder> folder = startBoundRun(bound, workflow, context, allowRemote, settings, {}, overBudget);
+    const Result<RunFolder> folder = startBoundRun(bound, workflow, context, allowRemote, settings, {}, overBudget, BudgetWay::Flag);
     if (!folder)
         return {QStringLiteral("failed"), folder.errors().first().code, folder.errors().first().message, {}, {}};
     const canvas::BatchRunResult result = waitForRun(*folder, context);
