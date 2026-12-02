@@ -82,6 +82,9 @@ struct FetchMissing {
     // the run itself. Null: they are said on the log instead.
     Errors *notes = nullptr;
     std::function<void(const QMap<QString, QStringList> &names)> askToHash;
+    // Out: what the run would cost on its paid services (#403), from the check remoteConsentProblems makes anyway. Left alone when no check is
+    // made (no service off this computer and no node placed elsewhere: nothing to pay).
+    CostEstimate *cost = nullptr;
 };
 
 // What a run does about the models its hosts lack: one `model_missing` error that lists them (name, size, where each comes from, the host that

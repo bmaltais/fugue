@@ -291,6 +291,8 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
     RunOptions options;
     options.workflow = QFileInfo(workflow).absoluteFilePath();
     const GraphCheck check = checkGraph(graph, process.environment, options);
+    if (fetchMissing.cost)
+        *fetchMissing.cost = estimateCost(graph, check, context.registry, check.described); // #403
     QList<HostModelNeed> lacking;
     if (const Errors refused = preRunRefusals(graph, check, context.registry, instances, fetchMissing.hostHas, {}, nullptr, nullptr, &lacking);
         !refused.isEmpty())

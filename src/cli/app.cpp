@@ -579,8 +579,10 @@ Reply appRun(const Command &command, Context &context) {
     const QStringList hosts = hostsOfRun(*folder);
     if (!hosts.isEmpty())
         context.log(QStringLiteral("Ran on %1.").arg(hosts.join(QStringLiteral(", "))));
-    Reply reply = Reply::success(QJsonObject{{"app", loaded->id}, {"run", folder->id()}, {"status", "ok"}, {"ran_on", QJsonArray::fromStringList(hosts)}, {"outputs", results}, {"files", QJsonArray::fromStringList(files)}},
-                                 files.join(QLatin1Char('\n')));
+    QJsonObject data{{"app", loaded->id}, {"run", folder->id()}, {"status", "ok"}, {"ran_on", QJsonArray::fromStringList(hosts)}, {"outputs", results}, {"files", QJsonArray::fromStringList(files)}};
+    if (const QJsonValue cost = folder->state().value("cost"); cost.isObject())
+        data.insert("cost", cost); // what its paid jobs cost (#403, spec 9.4): an estimate, never lower than the bill without saying so
+    Reply reply = Reply::success(data, files.join(QLatin1Char('\n')));
     reply.errors = loaded->stale;
     return reply;
 }

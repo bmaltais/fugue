@@ -330,6 +330,8 @@ Reply startRun(const Command &command, Context &context) {
     fetchMissing.notes = &hostNotes;
     Uses replacements;
     fetchMissing.replacements = &replacements;
+    CostEstimate estimate; // the check the consent needs is made here, so the figure costs nothing more (#403)
+    fetchMissing.cost = &estimate;
     fetchMissing.documentModels = plan.document.value("requires").toObject().value("models").toArray(); // the sources the workflow records
     if (const Errors refused = remoteConsentProblems(*compilation, context, file, *allowRemote, fetchMissing); !refused.isEmpty())
         return Reply::failure(refused);
@@ -358,8 +360,10 @@ Reply startRun(const Command &command, Context &context) {
         reply.exitCode = streamEvents(*folder, context, true) == RunStatus::Ok ? 0 : 1;
         return reply;
     }
-    Reply reply = Reply::success(QJsonObject{{"run", folder->id()}, {"status", runStatusName(RunStatus::Queued)},
-                                             {"lane", folder->state().value("lane").toString()}}, folder->id());
+    QJsonObject queued{{"run", folder->id()}, {"status", runStatusName(RunStatus::Queued)}, {"lane", folder->state().value("lane").toString()}};
+    if (estimate.hasEstimate()) // what the run will cost, before it does; the record after it is run.json's `cost` (spec 8.12). The text stays the run id alone: scripts capture it.
+        queued.insert("cost", estimate.toJson());
+    Reply reply = Reply::success(queued, folder->id());
     reply.errors = plan.notes + hostNotes; // warnings only
     return reply;
 }
