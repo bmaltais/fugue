@@ -140,11 +140,20 @@ private slots:
         QCOMPARE(now.month, QString("2027-01"));
         QCOMPARE(now.spent, NanoUsd(0)); // read before anything is written
         QCOMPARE(now.reserved, kCent);    // the hold of a job still going is not forgotten
-        QVERIFY(january.reserve("fal", 4 * kCent, budget, false)->granted); // the month has its whole budget less that hold
+        const QString spentInJanuary = january.reserve("fal", 4 * kCent, budget, false)->token; // the month has its whole budget less that hold
+        QVERIFY(!spentInJanuary.isEmpty());
         QVERIFY(!january.reserve("fal", 1, budget, false)->granted);
         QCOMPARE(january.spend("fal").spent, NanoUsd(0));
-        // And back: the file now holds January, December's figure is not kept.
-        QCOMPARE(ledger(utc(2026, 12, 20)).spend("fal").spent, NanoUsd(0));
+        january.settle(spentInJanuary, 4 * kCent, false);
+        // And back (a clock stepped back, a process with another time zone): the month rolls forward only. January's figures stay, they are not
+        // wiped for a month that has not come, and a job is refused for them.
+        SpendLedger back = ledger(utc(2026, 12, 20));
+        const Spend again = back.spend("fal");
+        QCOMPARE(again.month, QString("2027-01"));
+        QCOMPARE(again.spent, 4 * kCent);
+        QCOMPARE(again.reserved, kCent);
+        QVERIFY(!back.reserve("fal", kCent, budget, false)->granted); // 4 + 1 + 1 is over
+        QCOMPARE(january.spend("fal").spent, 4 * kCent);
     }
 
     // A process that dies with a job held may have sent it: its hold stays as spent, counted as a job of unknown cost, and nobody waits for it.

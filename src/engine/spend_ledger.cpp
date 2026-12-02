@@ -63,9 +63,12 @@ QJsonObject emptyMonth(const QString &month) {
     return {{"month", month}, {"spent", QStringLiteral("0")}, {"unknown", 0}, {"reservations", QJsonObject()}};
 }
 
-// The month rolled over and the reservations of processes that are gone kept as spent (a job of unknown cost).
+// The month rolled over and the reservations of processes that are gone kept as spent (a job of unknown cost). Forward only: a file whose month
+// is later than the reader's (a clock stepped back, a process with another time zone) is kept as it is, never reset for a month that has not come.
 QJsonObject normalised(QJsonObject instance, const QString &month, const SpendLedger::Alive &alive) {
-    if (instance.value(QLatin1String("month")).toString() != month) {
+    const QString stored = instance.value(QLatin1String("month")).toString();
+    static const QRegularExpression monthText(QStringLiteral("^\\d{4}-\\d{2}$"));
+    if (stored < month || !monthText.match(stored).hasMatch()) { // "yyyy-MM" sorts as time does; a month that reads as no month is none
         instance.insert(QStringLiteral("month"), month);
         instance.insert(QStringLiteral("spent"), QStringLiteral("0"));
         instance.insert(QStringLiteral("unknown"), 0);

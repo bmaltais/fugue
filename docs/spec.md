@@ -3213,8 +3213,8 @@ it as a module folder and run it with no code of its own in Fugue.
   `{month, spent, unknown, reservations}` in whole nano-dollars as text, read again after the lock is taken and written back whole, as `RunPod::update`
   does it, under a flock (`RwLock`) that every Fugue process takes: **a process killed while it holds the lock blocks nobody** (the system lets it go),
   and a lock not had in five seconds, or a file that does not read, is an error, never a guess: the file is copied aside (`spend.json.corrupt`) and
-  an instance with a budget runs no job until it is fixed or removed (one with none runs untracked). A month that is not the file's starts at nothing;
-  holds of runs still going stay. **A job is held before it is sent, and settled when its node ends.** `Scheduler::missed()`, the node's last line
+  an instance with a budget runs no job until it is fixed or removed (one with none runs untracked). A month later than the file's starts at nothing,
+  and never the other way (a clock stepped back, a process in another time zone: the file keeps its later month and its figures); holds of runs still going stay. **A job is held before it is sent, and settled when its node ends.** `Scheduler::missed()`, the node's last line
   after the cache and the consent, holds the node's estimate (`costOfNodeItem`, the estimate's own sums over the values the node has *now*: a
   number a link brought is a number, a picture has its real size; the items that would run, each by itself) against `spent + held`: past the
   budget the node ends in `budget_exceeded` before anything is sent, and it holds nothing. Under the ledger's lock this is what keeps **two runs at
