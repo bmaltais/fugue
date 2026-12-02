@@ -8,6 +8,8 @@ import "../kit"
 // `singleLine`: then Enter is left to the window and pasted line breaks become spaces (a one-line value that wraps to read).
 // Tab and Shift+Tab move on (a prompt is never a place to get stuck in), and Ctrl+Enter is not taken, so the window's Run
 // reaches it. `text` in, `edited(text)` out.
+// `placeholder` (the PhotoCraft panel's prompt, as the Canvas task bar's field has its own): words in the label colour while the field is empty,
+// in place of a label above it.
 // `enterAccepts` (the PhotoCraft panel's prompt): Enter says `accepted()` and Shift+Enter is the new line.
 // `expandable` (#715 slice 5): while the pointer is over the well an expand button (Lucide `maximize-2`) shows at its top right, and
 // Alt+T in the field does the same: both ask for the text window (`expandRequested`), a larger editor on this field's own value.
@@ -16,6 +18,7 @@ Rectangle {
     required property CanvasLook look
     property string text
     property string label // the screen reader's name
+    property string placeholder
     property int minLines: 3
     property bool singleLine: false
     property bool expandable: false
@@ -69,6 +72,17 @@ Rectangle {
             activeFocusOnTab: true
             Accessible.role: Accessible.EditableText
             Accessible.name: area.label
+            Text {
+                objectName: area.objectName + "-placeholder"
+                visible: edit.length === 0 && edit.preeditText.length === 0 && area.placeholder !== ""
+                width: parent.width
+                text: area.placeholder
+                color: area.look.label
+                font.pixelSize: area.look.textSize
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+            }
             onTextChanged: {
                 // A paste into a one-line value: its line breaks are spaces.
                 // Sent out, not assigned: the value comes back through `text: area.text`, and assigning `text` here would cut

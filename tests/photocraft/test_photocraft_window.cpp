@@ -68,7 +68,7 @@ private slots:
     }
 
     // The form is the chosen action's row and nothing else: the prompt, the seed and one chooser for each input show or not as the row says,
-    // Generate takes the verb, and a selection is asked for only by the actions that need one.
+    // Generate is Generate for each of them, and a selection is asked for only by the actions that need one.
     void theFormChangesWithTheChosenAction() {
         QTemporaryDir scene;
         QTemporaryDir kept;
@@ -95,16 +95,16 @@ private slots:
         // Fill: the prompt, the seed, no chooser; it needs a selection and says so.
         QTRY_VERIFY(find(window, "photoCraftActions"));
         QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
-        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Fill"));
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate")); // the task bar's word, whichever the action
         form(true, true, {});
-        // Remove: the same form, its own verb; it needs a selection too.
+        // Remove: the same form; it needs a selection too.
         pick("remove");
-        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Remove"));
+        QTRY_VERIFY(find(window, "photoCraftAction-remove") && panel.action() == QStringLiteral("remove"));
         form(true, true, {});
         QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
         // Expand: no prompt, the seed, a side and an amount; no selection needed, so Generate is ready with none.
         pick("expand");
-        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Expand"));
+        QTRY_VERIFY(panel.action() == QStringLiteral("expand"));
         form(false, true, {"side", "amount"});
         QVERIFY(find(window, "photoCraftInput-side-left") && find(window, "photoCraftInput-amount-50%"));
         QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
@@ -114,20 +114,20 @@ private slots:
         QTRY_COMPARE(panel.inputs().at(0).toMap().value("current").toString(), QStringLiteral("bottom"));
         // Upscale: no prompt, no seed, a scale.
         pick("upscale");
-        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Upscale"));
+        QTRY_VERIFY(panel.action() == QStringLiteral("upscale"));
         form(false, false, {"method", "scale"});
         QVERIFY(find(window, "photoCraftInput-method-best") && find(window, "photoCraftInput-scale-4x") && !find(window, "photoCraftInput-scale-3x"));
         tap(window, find(window, "photoCraftInput-method-best")); // Best detail offers 2× and 3×
         QTRY_VERIFY(find(window, "photoCraftInput-scale-3x") && !find(window, "photoCraftInput-scale-4x"));
-        // Cut out: nothing but the button.
+        // Remove background: nothing but the button.
         pick("cutout");
-        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Cut out"));
+        QTRY_VERIFY(panel.action() == QStringLiteral("cutout"));
         form(false, false, {});
         QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
         // The choice is kept for the next open.
         QCOMPARE(panel.action(), QStringLiteral("cutout"));
         pick("fill");
-        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Fill"));
+        QTRY_VERIFY(panel.action() == QStringLiteral("fill"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-selection"));
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
@@ -175,7 +175,7 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftStart"));
         QCOMPARE(noticeTitle(window, "photoCraftProblem"), QStringLiteral("PhotoCraft is not running with Fugue."));
         QVERIFY(find(window, "photoCraftStart")->isEnabled());
-        QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Start PhotoCraft first.")); // the actions are read: the form is there
+        QVERIFY(!find(window, "photoCraftGenerate") && !find(window, "photoCraftPrompt") && !find(window, "photoCraftActions")); // one notice and Start PhotoCraft, no dead form
         tap(window, find(window, "photoCraftStart"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
 
@@ -189,12 +189,15 @@ private slots:
         QTRY_VERIFY(edit->hasActiveFocus());
         QVERIFY(!find(window, "photoCraftGenerate")->isEnabled());
         QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Describe what to put in the selection."));
-        QVERIFY(find(window, "photoCraftModelsText")); // ready models: said quietly, no Get ready
-        QCOMPARE(textOf(window, "photoCraftModelsText"), QStringLiteral("The models for Generative fill are here."));
+        QVERIFY(!find(window, "photoCraftModelsText")); // models that are here say nothing, as the task bar's status row
         QVERIFY(!find(window, "photoCraftGetReady"));
         QVERIFY(find(window, "photoCraftSeedMode"));
-        QVERIFY(!find(window, "photoCraftSeedLess")); // random: no number to step
-        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Fill"));
+        QVERIFY(!find(window, "photoCraftSeed") && !find(window, "photoCraftSeedLess")); // random: no number
+        panel.setSeedMode(QStringLiteral("fixed")); // Fixed adds the number, − and + under the mode
+        QTRY_VERIFY(find(window, "photoCraftSeed") && find(window, "photoCraftSeedLess"));
+        panel.setSeedMode(QStringLiteral("random"));
+        QTRY_VERIFY(!find(window, "photoCraftSeed"));
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
         QVERIFY(find(window, "photoCraftActions"));
 
         // Shift+Enter is a new line; Enter runs.

@@ -801,7 +801,6 @@ QVariantList PhotoCraftPanel::actionOptions() const {
 }
 
 QString PhotoCraftPanel::action() const { return selected() ? selected()->row.name : QString(); }
-QString PhotoCraftPanel::verb() const { return selected() ? selected()->verb : tr("Generate"); }
 bool PhotoCraftPanel::showsPrompt() const { return selected() && selected()->row.prompt != Need::None; }
 // A needed prompt says what it is for (Fill: what goes in the selection); one that is only allowed says it may be left empty.
 QString PhotoCraftPanel::promptLabel() const {

@@ -7,19 +7,18 @@ namespace fugue::photocraft {
 namespace {
 
 // Fugue's words, one table: the companion's name, then the words. The texts are listed with QT_TRANSLATE_NOOP and translated when they are
-// shown. The labels are the Canvas task bar's (the names of its actions: Generative fill, Remove, Expand, Upscale, Remove background); the verb
-// is the button's.
+// shown. The labels are the Canvas task bar's (the names of its actions: Generative fill, Remove, Expand, Upscale, Remove background). The button
+// is Generate for every action, as the task bar's is.
 struct ActionWords {
     const char *name;
     const char *label;
-    const char *verb;
 };
 constexpr ActionWords kActions[] = {
-    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill"), QT_TRANSLATE_NOOP("PhotoCraft", "Fill")},
-    {"remove", QT_TRANSLATE_NOOP("PhotoCraft", "Remove"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove")},
-    {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand"), QT_TRANSLATE_NOOP("PhotoCraft", "Expand")},
-    {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale")},
-    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Cut out")},
+    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill")},
+    {"remove", QT_TRANSLATE_NOOP("PhotoCraft", "Remove")},
+    {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand")},
+    {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale")},
+    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background")},
 };
 
 struct InputWords {
@@ -82,7 +81,6 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
         ShownAction shown;
         shown.row = row;
         shown.label = said(words->label);
-        shown.verb = said(words->verb);
         for (const ActionInput &input : row.inputs) {
             const InputWords *label = nullptr;
             for (const InputWords &candidate : kInputs)

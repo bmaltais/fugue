@@ -414,9 +414,7 @@ private slots:
             names << action.row.name;
         QCOMPARE(names, (QStringList{"fill", "expand", "upscale", "cutout"})); // an action with no words is hidden, the rest keep the companion's order
         QCOMPARE(shown.at(0).label, QStringLiteral("Generative fill"));
-        QCOMPARE(shown.at(0).verb, QStringLiteral("Fill"));
-        QCOMPARE(shown.at(3).label, QStringLiteral("Remove background")); // the task bar's name, and the button's verb is another word
-        QCOMPARE(shown.at(3).verb, QStringLiteral("Cut out"));
+        QCOMPARE(shown.at(3).label, QStringLiteral("Remove background")); // the task bar's name
         // An input with no words, and a choice with no words, are left out; an input with no choice left is left out whole.
         QCOMPARE(shown.at(1).inputs.size(), 1);
         QCOMPARE(shown.at(1).inputs.first().name, QStringLiteral("side"));
@@ -1087,17 +1085,14 @@ wait
             return names;
         };
         // Fill: a prompt that is needed, a seed, no inputs.
-        QCOMPARE(panel.verb(), QStringLiteral("Fill"));
         QVERIFY(panel.showsPrompt() && panel.showsSeed() && panel.inputs().isEmpty());
         QCOMPARE(panel.blocker(), QStringLiteral("Describe what to put in the selection."));
         QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection"));
         panel.selectAction(QStringLiteral("remove")); // a prompt that is optional: no blocker with none
         QCOMPARE(panel.promptLabel(), QStringLiteral("Describe it (optional)"));
-        QCOMPARE(panel.verb(), QStringLiteral("Remove"));
         QVERIFY(panel.showsPrompt() && panel.showsSeed());
         QVERIFY(panel.canGenerate());
         panel.selectAction(QStringLiteral("expand"));
-        QCOMPARE(panel.verb(), QStringLiteral("Expand"));
         QVERIFY(!panel.showsPrompt() && panel.showsSeed());
         QCOMPARE(inputNames(), (QStringList{"side", "amount"}));
         const QVariantMap side = panel.inputs().at(0).toMap();
@@ -1106,11 +1101,9 @@ wait
         QCOMPARE(side.value("options").toList().at(0).toMap().value("text").toString(), QStringLiteral("Left"));
         QCOMPARE(side.value("options").toList().at(0).toMap().value("value").toString(), QStringLiteral("left"));
         panel.selectAction(QStringLiteral("upscale"));
-        QCOMPARE(panel.verb(), QStringLiteral("Upscale"));
         QVERIFY(!panel.showsPrompt() && !panel.showsSeed());
         QCOMPARE(inputNames(), (QStringList{"method", "scale"}));
         panel.selectAction(QStringLiteral("cutout"));
-        QCOMPARE(panel.verb(), QStringLiteral("Cut out"));
         QVERIFY(!panel.showsPrompt() && !panel.showsSeed() && panel.inputs().isEmpty());
         QCOMPARE(panel.generateTip(), QStringLiteral("Remove background in PhotoCraft"));
         panel.selectAction(QStringLiteral("fill"));
@@ -1203,7 +1196,6 @@ wait
             panel.refresh();
             QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
             QCOMPARE(panel.action(), QStringLiteral("expand")); // as it was left
-            QCOMPARE(panel.verb(), QStringLiteral("Expand"));
             QVERIFY(panel.canGenerate());
         }
         // A kept name the companion no longer lists falls back to its first, and is not lost: a companion that has it again shows it.

@@ -5,7 +5,7 @@
 // `fugue-photocraft actions --json` lists what the companion can do: Fill, Remove, Expand, Upscale, Cut out. Each row says what the action asks
 // of a selection and of a prompt, whether it takes a seed, which choices it has (a side, an amount, a scale) and how it answers (a layer, a
 // grown canvas, another picture). The window is built from that table and holds no branch per action: the prompt shows when `prompt` is not
-// None, the seed when `seed`, a chooser for each input, and Generate takes the action's verb.
+// None, the seed when `seed`, a chooser for each input.
 //
 // The companion names things; Fugue words them. The panel never shows the companion's own text for an action, an input or a choice: each known
 // name has Fugue's words here (translated, the Canvas task bar's own labels where it has them), and a name Fugue has no words for is hidden, so a
@@ -72,7 +72,6 @@ struct ShownInput {
 struct ShownAction {
     ActionRow row;
     QString label; // "Generative fill", "Remove background": the picker's text and the models' sentence
-    QString verb;  // "Fill", "Cut out": the Generate button's text
     QList<ShownInput> inputs;
 };
 
