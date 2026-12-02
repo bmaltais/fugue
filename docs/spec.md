@@ -3049,14 +3049,14 @@ it as a module folder and run it with no code of its own in Fugue.
   was its child ended with it, so each call loaded the models again (a fill of the reading nook on the RTX 3090: 9.0 s from a cold command
   line, 7.1 s on a warm helper, prototype 2026-12-02). In a command-line process (`cli::run`, and so a run's worker too; never the window or an
   app's window) the local `fugue-helper` provider therefore starts its helper **detached** and leaves it running for the provider's
-  `idle_timeout_s` (default 600) after the process ends; the next call on this machine finds it and reuses it, models loaded. Nothing is
+  `idle_timeout_s` (default 600; the first call's setting is the one the helper is started with, a later call with another reuses it) after the process ends; the next call on this machine finds it and reuses it, models loaded. Nothing is
   asked of a caller: the companion program of #847 and every script call the command as before. Detail:
   - *Where.* `fugue-helper --serve --socket <path> --idle-exit <seconds>`: the same protocol of 8.8 as `--serve`, on a Unix socket (0600) in
     `<baseRuntimeDir()>/fugue-helper/` (the ordinary session's runtime folder, where every root meets, made mode 0700 and refused when it is
     not the user's own or is a link), named `<backend>-<16 hex>.sock` (`engine/shared_helper.h`). The 16 digits are the SHA-256 of the Fugue
     home (`FUGUE_HOME`, or none), the helper program's real path, its size and its modification time: a scratch home or a project root never
     reaches another's helper, and a rebuilt or replaced helper never reuses an older one's. `<name>.lock` is the start's lock, `<name>.log` the
-    helper's stderr (truncated at each start; its last lines are what a crash and a failed start say).
+    helper's stderr (truncated at each start, so it grows with the helper's life and is gone with the session's runtime folder; its last lines are what a crash and a failed start say).
   - *Starting is idempotent and race-safe.* A call connects; when nobody answers it takes an exclusive `flock` on `<name>.lock` (polling, up to
     20 s, closed on exec so the helper never holds it), connects again (another call started it meanwhile), else removes the socket file (a helper
     that is gone, by a kill or a reboot, leaves it), starts the helper detached (own session, stdin and stdout to /dev/null, stderr to the log) and
@@ -3083,6 +3083,7 @@ it as a module folder and run it with no code of its own in Fugue.
   - *Not solved here.* The window keeps its own helper (a child of the window). A window and a warm command-line helper both holding models on one
     card is the case of two helpers on one GPU that was already possible (a second root's, another window's; #130 below): each frees its own
     least recently used models for a load and neither asks the other, so the second load may be `out_of_memory`, and the message names the holders.
+    A call that arrives in the instant the helper ends at its timeout meets a closed connection: that call's job fails as a helper that died does, and the next call starts another.
     The idle yield of 1.4.2 (a run of another root that waits for the GPU stops a helper that idles) reaches a helper of the same call only: a
     helper a finished call left is not stopped for a waiting run; it ends at its timeout (set `idle_timeout_s` lower on a card that two roots share).
 - Before starting GPU work Fugue measures free GPU memory itself against what the nodes declare,
